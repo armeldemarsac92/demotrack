@@ -59,7 +59,7 @@ export function ImportRuns({ runs }: { runs: ImportRun[] }) {
             <div><dt>Début de l’import</dt><dd>{formatDate(run.startedAt)}</dd></div>
             <div><dt>Fin de l’import</dt><dd>{formatDate(run.finishedAt)}</dd></div>
             <div><dt>Version à la source</dt><dd>{formatDate(run.publishedAt)}</dd></div>
-            <div><dt>{run.source === "dila" ? "Dernière projection publiée" : "Dernier import réussi"}</dt><dd>{formatDate(run.lastSuccessfulAt)}</dd></div>
+            <div><dt>{run.lastAcceptedAt ? "Dernière projection publiée" : "Dernier import réussi"}</dt><dd>{formatDate(run.lastSuccessfulAt)}</dd></div>
             {run.lastAcceptedAt && <div><dt>Dernière version validée</dt><dd>{formatDate(run.acceptedPublishedAt)}{run.projectionPending && " · En attente de projection"}</dd></div>}
             <div><dt>Lignes reçues</dt><dd>{formatNumber(run.received)}</dd></div>
             <div><dt>Lignes valides</dt><dd>{formatNumber(run.valid)}</dd></div>
