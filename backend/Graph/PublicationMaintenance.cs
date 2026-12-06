@@ -32,7 +32,8 @@ internal sealed partial class GraphStore
                     AND (split(fact.id, ':')[0] = split(target.id, ':')[0] AND (
                         type(link) = 'HELD' AND fact:Position OR
                         type(link) = 'DECLARED' AND fact:Declaration OR
-                        type(link) = 'SUBJECT_OF' AND fact:Decision
+                        type(link) = 'SUBJECT_OF' AND fact:Decision OR
+                        type(link) = 'HAS_CANDIDATE' AND fact:BiographyTarget AND target.id STARTS WITH 'senat:person:'
                     ) OR type(link) = 'HAS_CANDIDATE' AND fact:WikidataCandidate
                         AND target.id STARTS WITH 'biographies:person:' AND fact.id STARTS WITH 'wikidata:')
                     AND NOT EXISTS {
