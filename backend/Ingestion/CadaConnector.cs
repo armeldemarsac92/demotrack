@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record CadaSubmission(SourceDocument Document, string Origin, string Kind, string Locator,
+internal sealed record CadaSubmission(string CollectionId, SourceDocument Document, string Origin, string Kind, string Locator,
     string? CommunicatedAt, string? UpdatedAt, IReadOnlyList<CadaAssertion> Assertions)
 {
     public string Status => CadaConnector.PendingStatus;
@@ -108,7 +108,7 @@ internal sealed class CadaConnector(TimeProvider clock)
             reference, OfficialUrl(manifest.OfficialUrl), RequiredText(manifest.Title, "title", 240),
             clock.GetUtcNow().ToString("O"), AttestedDate(manifest.PublishedAt, "publishedAt"),
             "piece-locale", RequiredText(manifest.ReuseTerms, "reuseTerms", 300), hash);
-        return new CadaSubmission(document, manifest.Origin, manifest.Kind, RequiredText(manifest.Locator, "locator", 120),
+        return new CadaSubmission($"{Source}:{sourceReference}", document, manifest.Origin, manifest.Kind, RequiredText(manifest.Locator, "locator", 120),
             AttestedDate(manifest.CommunicatedAt, "communicatedAt"), AttestedDate(manifest.UpdatedAt, "updatedAt"),
             ReadAssertions(manifest.Assertions, document.Id, token));
     }
