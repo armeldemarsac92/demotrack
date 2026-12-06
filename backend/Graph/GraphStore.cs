@@ -24,6 +24,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT public_contract_id IF NOT EXISTS FOR (n:PublicContract) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT public_contract_version_id IF NOT EXISTS FOR (n:PublicContractVersion) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT public_contract_modification_id IF NOT EXISTS FOR (n:PublicContractModification) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT decp_month_filename IF NOT EXISTS FOR (n:DecpMonth) REQUIRE n.filename IS UNIQUE",
             "CREATE CONSTRAINT lobbying_exercise_id IF NOT EXISTS FOR (n:LobbyingExercise) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT lobbying_activity_id IF NOT EXISTS FOR (n:LobbyingActivity) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT lobbying_action_id IF NOT EXISTS FOR (n:LobbyingAction) REQUIRE n.id IS UNIQUE",

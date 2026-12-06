@@ -11,18 +11,19 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider 
     public async Task Consume(ConsumeContext<SourceSnapshotValidated> context)
     {
         var message = context.Message;
-        if (message.Source is not (DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source or LobbyingConnector.Source))
-        {
-            throw new InvalidDataException("La projection de photographies ne reconnaît pas cette source.");
-        }
         using var activity = Telemetry.Activities.StartActivity($"projection.{message.Source}");
         activity?.SetTag("source", message.Source);
         activity?.SetTag("event.id", message.EventId);
         activity?.SetTag("source.document.id", message.SourceDocumentId);
         var now = clock.GetUtcNow().ToString("O");
-        var outcome = message.Source == JorfConnector.Source
-            ? await graph.ProjectJorfArchiveAsync(message, now, context.CancellationToken)
-            : await graph.ProjectSnapshotAsync(message, now, context.CancellationToken);
+        var outcome = message.Source switch
+        {
+            JorfConnector.Source => await graph.ProjectJorfArchiveAsync(message, now, context.CancellationToken),
+            DecpConnector.Source => await graph.ProjectDecpSnapshotAsync(message, now, context.CancellationToken),
+            DilaConnector.Source or HatvpConnector.Source or LobbyingConnector.Source =>
+                await graph.ProjectSnapshotAsync(message, now, context.CancellationToken),
+            _ => throw new InvalidDataException("La projection de photographies ne reconnaît pas cette source.")
+        };
         activity?.SetTag("outcome", outcome);
         logger.LogInformation("Projection {Source} de l’événement {EventId}, séquence {Sequence}, résultat {Outcome}",
             message.Source.ToUpperInvariant(), message.EventId, message.AggregateSequence, outcome);
