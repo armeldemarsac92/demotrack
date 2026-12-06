@@ -139,7 +139,7 @@ internal sealed class DailyImportWorker(
             {
                 await services.GetRequiredService<QualityChecks>().RunAsync(ct);
                 return new CheckResult();
-            }, CanWait: true)
+            })
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
         return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}",
