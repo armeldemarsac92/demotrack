@@ -29,6 +29,7 @@ internal sealed partial class GraphStore
                 message.claimId = CASE WHEN NOT exhausted THEN randomUUID() END,
                 message.availableAt = CASE WHEN NOT exhausted THEN now + duration({milliseconds: $leaseMilliseconds}) END,
                 message.deadLetteredAt = CASE WHEN exhausted THEN now END
+            WITH message, exhausted
             OPTIONAL MATCH (event:DomainEvent {id: message.id, eventType: 'SourceSnapshotValidated', schemaVersion: 1})
             RETURN message.id AS eventId, message.claimId AS claimId, message.attempts AS attempt, exhausted,
                    event.source AS source, event.sourceDocumentId AS sourceDocumentId,
