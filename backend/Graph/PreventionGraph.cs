@@ -95,7 +95,8 @@ internal sealed partial class GraphStore
         return unchanged;
     }
 
-    public async Task<string> ProjectPreventionAsync(SourceSnapshotValidated snapshot, string now, CancellationToken token)
+    public async Task<string> ProjectPreventionAsync(SourceSnapshotValidated snapshot, string now, CancellationToken token,
+        bool rebuild = false)
     {
         var rows = await ExecuteAsync(
             """
@@ -113,11 +114,12 @@ internal sealed partial class GraphStore
             WITH event, documents, state, run
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
             WITH event, documents, state, run,
-                CASE WHEN processed IS NOT NULL THEN 'duplicate'
+                CASE WHEN $rebuild AND state.acceptedSequence = event.aggregateSequence THEN 'rebuilt'
+                    WHEN processed IS NOT NULL THEN 'duplicate'
                     WHEN coalesce(state.projectedSequence, 0) >= event.aggregateSequence
                         OR state.acceptedSequence > event.aggregateSequence THEN 'superseded'
                     ELSE 'projected' END AS outcome
-            FOREACH (_ IN CASE WHEN outcome = 'projected' THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET state.publicReferenceIds = [document IN documents | document.id],
                     state.collectionVersion = event.collectionVersion, state.records = event.records,
                     state.projectedSequence = event.aggregateSequence, state.lastSuccessfulAt = $now,
@@ -127,15 +129,16 @@ internal sealed partial class GraphStore
             FOREACH (_ IN CASE WHEN outcome = 'superseded' THEN [1] ELSE [] END |
                 SET run.status = 'superseded'
             )
-            FOREACH (_ IN CASE WHEN outcome = 'duplicate' THEN [] ELSE [1] END |
-                CREATE (:ProcessedMessage {id: event.id, projection: $source, processedAt: $now, outcome: outcome})
+            FOREACH (_ IN CASE WHEN processed IS NOT NULL OR outcome = 'duplicate' THEN [] ELSE [1] END |
+                MERGE (receipt:ProcessedMessage {id: event.id})
+                ON CREATE SET receipt.projection = $source, receipt.processedAt = $now, receipt.outcome = outcome
             )
             RETURN outcome
             """,
             new
             {
                 eventId = snapshot.EventId.ToString("D"), source = snapshot.Source, documentId = snapshot.SourceDocumentId,
-                sequence = snapshot.AggregateSequence, now
+                sequence = snapshot.AggregateSequence, now, rebuild
             }, write: true, token);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException($"Le message de la source {snapshot.Source} ne correspond à aucune collection validée.");
