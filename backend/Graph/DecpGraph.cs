@@ -8,10 +8,43 @@ using Demotrack.Ingestion;
 namespace Demotrack.Graph;
 
 internal sealed record DecpCounts(long Contracts, long Versions, long Occurrences);
-internal sealed record DecpPublication(string Id, string? PublishedAt, bool IdentifiersValidated, string? Url);
+internal sealed record DecpPublication(string Id, string? PublishedAt, bool IdentifiersValidated, string? Url,
+    string? ResourceId, string? CatalogSha1);
 
 internal sealed partial class GraphStore
 {
+    private const string ProcurementOrganizationOccurrences = """
+        CALL (organization, document) {
+            MATCH (organization)-[:AWARDED]->(contract:PublicContract)-[:HAS_VERSION]->(version:PublicContractVersion)
+                -[occurrence:SUPPORTED_BY]->(document)
+            RETURN contract, version, null AS modificationId, occurrence.locator + '.acheteur.id' AS occurrenceLocator
+            UNION ALL
+            MATCH (organization)<-[party:AWARDED_TO]-(version:PublicContractVersion)
+                -[occurrence:SUPPORTED_BY]->(document)
+            MATCH (contract:PublicContract)-[:HAS_VERSION]->(version)
+            RETURN contract, version, null AS modificationId, occurrence.locator + party.locator AS occurrenceLocator
+            UNION ALL
+            MATCH (organization)<-[party:AWARDED_TO]-(modification:PublicContractModification)
+                <-[:HAS_MODIFICATION]-(version:PublicContractVersion)-[occurrence:SUPPORTED_BY]->(document)
+            MATCH (contract:PublicContract)-[:HAS_VERSION]->(version)
+            RETURN contract, version, modification.id AS modificationId, occurrence.locator + party.locator AS occurrenceLocator
+        }
+        WITH contract, version, modificationId, occurrenceLocator, document
+        WHERE occurrenceLocator IS NOT NULL AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+            AND none(id IN [contract.id, version.id, modificationId] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+        """;
+
+    private const string VisibleProcurementOrganizationProof = $$"""
+        EXISTS { {{ProcurementOrganizationOccurrences}} }
+        """;
+
+    private const string ProcurementOrganizationLocator = $$"""
+        head(COLLECT {
+            {{ProcurementOrganizationOccurrences}}
+            RETURN occurrenceLocator ORDER BY occurrenceLocator LIMIT 1
+        })
+        """;
+
     public Task WriteDecpDocumentAsync(string runId, SourceDocument document, CancellationToken token) =>
         WriteDocumentAsync(DecpConnector.Source, runId, document, token);
 
@@ -27,11 +60,14 @@ internal sealed partial class GraphStore
             MATCH (document:SourceDocument {id: priorId, filename: $filename, connector: 'decp'})
             WHERE month IS NOT NULL OR document.imported = true
             RETURN DISTINCT document.id AS id, document.publishedAt AS publishedAt, document.url AS url,
-                month IS NOT NULL OR coalesce(document.decpIdentifiersValidated, false) AS identifiersValidated
+                month IS NOT NULL OR coalesce(document.decpIdentifiersValidated, false) AS identifiersValidated,
+                document.externalId AS resourceId,
+                CASE WHEN month IS NOT NULL THEN document.decpCatalogSha1 END AS catalogSha1
             """, new { filename }, write: false, token);
         var row = rows.SingleOrDefault();
         return row is null ? null : new DecpPublication((string)row["id"], (string?)row["publishedAt"],
-            (bool)row["identifiersValidated"], (string?)row["url"]);
+            (bool)row["identifiersValidated"], (string?)row["url"], (string?)row["resourceId"],
+            (string?)row["catalogSha1"]);
     }
 
     public Task WriteDecpAsync(string runId, string documentId, IReadOnlyList<DecpRecord> records, CancellationToken token) =>
@@ -43,13 +79,16 @@ internal sealed partial class GraphStore
                 UNWIND [row.buyer] + row.suppliers +
                     reduce(suppliers = [], modification IN row.modifications | suppliers + modification.suppliers) AS party
                 MERGE (organization:Organization {id: party.organizationId})
-                SET organization.decpSiren = party.siren, organization.decpIdentifierValidated = party.siren IS NOT NULL
+                SET organization.decpSiren = party.siren, organization.decpIdentifierValidated = party.siren IS NOT NULL,
+                    organization.decpIdentifierType = party.identifierType,
+                    organization.decpDeclaredIdentifier = party.identifier
                 MERGE (record:OrganizationRecord {id: party.organizationId + ':' + document.id})
                 ON CREATE SET record.organizationId = organization.id, record.documentId = document.id,
                     record.externalId = party.identifier, record.searchName = party.identifier
                 SET record.siren = party.siren, record.siret = party.siret,
-                    record.type = CASE WHEN party.siren IS NULL THEN 'Identifiant déclaré DECP (clé invalide)'
-                        ELSE 'Identifiant juridique publié' END
+                    record.type = CASE WHEN party.siren IS NOT NULL THEN 'Identifiant juridique publié'
+                        WHEN party.identifierType IN ['SIREN', 'SIRET'] THEN 'Identifiant déclaré DECP (clé invalide)'
+                        ELSE 'Identifiant déclaré DECP' END
                 MERGE (organization)-[:DESCRIBED_BY]->(record)
                 MERGE (record)-[proof:SUPPORTED_BY]->(document)
                 ON CREATE SET proof.locator = row.locator + party.locator, proof.nature = 'procurement-identifier'
@@ -110,11 +149,12 @@ internal sealed partial class GraphStore
         return (long)rows.Single()["missing"];
     }
 
-    public async Task AcceptDecpSnapshotAsync(string runId, SourceDocument sourceDocument, DecpPublication? prior,
-        bool unchanged, string now, DecpCounts counts, CancellationToken token)
+    public async Task AcceptDecpSnapshotAsync(string runId, SourceDocument? sourceDocument, DecpPublication? prior,
+        bool unchanged, string? catalogSha1, string now, DecpCounts counts, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
         var eventId = Guid.ParseExact(runId, "N").ToString("D");
+        var documentId = sourceDocument?.Id ?? prior!.Id;
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: 'decp'})
@@ -122,6 +162,7 @@ internal sealed partial class GraphStore
             WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
             MATCH (run:ImportRun {id: $runId, source: state.id}),
                 (document:SourceDocument {id: $documentId, connector: state.id})
+            SET document.decpCatalogSha1 = coalesce($catalogSha1, document.decpCatalogSha1)
             WITH state, run, document, coalesce(state.acceptedSequence, 0) + 1 AS sequence
             FOREACH (_ IN CASE WHEN $unchanged THEN [] ELSE [1] END |
                 MERGE (month:DecpMonth {filename: document.filename})
@@ -151,10 +192,10 @@ internal sealed partial class GraphStore
             RETURN run.id AS id
             """, new
             {
-                runId, eventId, documentId = sourceDocument.Id, now, unchanged,
-                publishedAt = prior?.Id == sourceDocument.Id ? prior.PublishedAt : sourceDocument.PublishedAt,
+                runId, eventId, documentId, now, unchanged, catalogSha1,
+                publishedAt = prior?.Id == documentId ? prior.PublishedAt : sourceDocument?.PublishedAt,
                 mode = prior is null ? "bootstrap" : "live",
-                observedAt = sourceDocument.CollectedAt,
+                observedAt = sourceDocument?.CollectedAt,
                 traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString,
                 contracts = counts.Contracts, versions = counts.Versions, occurrences = counts.Occurrences
             }, write: true, token);
@@ -164,7 +205,7 @@ internal sealed partial class GraphStore
         }
         activity?.SetTag("source", DecpConnector.Source);
         activity?.SetTag("event.id", unchanged ? null : eventId);
-        activity?.SetTag("source.document.id", sourceDocument.Id);
+        activity?.SetTag("source.document.id", documentId);
     }
 
     public async Task<string> ProjectDecpSnapshotAsync(SourceSnapshotValidated snapshot, string now, CancellationToken token,
@@ -319,8 +360,8 @@ internal sealed partial class GraphStore
             """, new { organizationId, skip, limit }, token);
 
     private const string DecpSupplier =
-        "supplier {.id, identifier: split(supplier.id, ':')[-1], " +
-        "identifierType: toUpper(split(supplier.id, ':')[-2]), " +
+        "supplier {.id, identifier: coalesce(supplier.decpDeclaredIdentifier, split(supplier.id, ':')[-1]), " +
+        "identifierType: coalesce(supplier.decpIdentifierType, toUpper(split(supplier.id, ':')[-2])), " +
         "sources: [source IN sources | source {.*, locator: source.locator + award.locator}]}";
 
     private static Dictionary<string, object?> DecpRow(DecpRecord record)
@@ -363,7 +404,8 @@ internal sealed partial class GraphStore
     private static Dictionary<string, object?> DecpParty(string type, string identifier, bool identifierValid, string locator) => new()
     {
         ["organizationId"] = $"decp:organization:{type.ToLowerInvariant()}:{identifier}",
-        ["identifier"] = identifier, ["siren"] = identifierValid ? identifier[..9] : null,
+        ["identifier"] = identifier, ["identifierType"] = type,
+        ["siren"] = identifierValid && type is "SIREN" or "SIRET" ? identifier[..9] : null,
         ["siret"] = identifierValid && type == "SIRET" ? identifier : null,
         ["locator"] = locator
     };

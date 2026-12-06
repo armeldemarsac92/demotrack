@@ -20,6 +20,9 @@ internal sealed partial class GraphStore
                     $$"""
                     MATCH (document:SourceDocument {id: $documentId})
                     UNWIND $rows AS row
+                    WITH document, row WHERE NOT EXISTS {
+                        MATCH (tombstone:Withdrawal {id: row.id}) WHERE tombstone.purgedAt IS NOT NULL
+                    }
                     MERGE (fact:{{label}} {id: row.id})
                     MERGE (fact)-[proof:SUPPORTED_BY]->(document)
                     ON CREATE SET proof += row
@@ -31,9 +34,9 @@ internal sealed partial class GraphStore
                             ["id"] = fact.Id, ["number"] = fact.Number, ["title"] = fact.Title,
                             ["date"] = fact.Date, ["locator"] = fact.Locator, ["referenceUrl"] = fact.ReferenceUrl,
                             ["outcome"] = fact.Outcome, ["scope"] = fact.Scope, ["transferTo"] = fact.TransferTo,
-                            ["effectiveAt"] = fact.EffectiveAt
+                            ["effectiveAt"] = fact.EffectiveAt, ["excerpt"] = fact.Excerpt
                         }).ToArray()
-                    }, token, source);
+                    }, token, source, allowEmpty: true);
             }
         }
     }
@@ -155,15 +158,31 @@ internal sealed partial class GraphStore
         return rows.Count != 0;
     }
 
+    public async Task<bool> HasAcceptedRecusalArchiveAsync(string filename, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (state:SourceState {id: $source})
+            MATCH (:SourceDocument {id: state.acceptedDocumentId, filename: $filename, connector: $source})
+            RETURN state.id
+            """, new { source = PreventionImport.ArchiveSource, filename }, write: false, token);
+        return rows.Count > 0;
+    }
+
     public Task<Dictionary<string, object?>[]> PreventionAsync(string source, int skip, int limit, CancellationToken token) =>
         MapsAsync(
             """
-            MATCH (state:SourceState {id: $source})
+            MATCH (state:SourceState)
+            WHERE state.id = $source OR ($source = 'recusals' AND state.id = $archiveSource)
             UNWIND state.publicReferenceIds AS sourceId
             MATCH (fact)-[proof:SUPPORTED_BY]->(document:SourceDocument {id: sourceId})
             WHERE (fact:EthicsOpinion OR fact:Recusal) AND NOT EXISTS { MATCH (:Withdrawal {id: fact.id}) }
-            RETURN proof {.*, sources: [document {.*, locator: proof.locator, recordUrl: proof.referenceUrl,
-                nature: CASE WHEN fact:EthicsOpinion THEN 'ethics-opinion' ELSE 'recusal' END}]} AS data
+            WITH fact, proof, document ORDER BY proof.scope IS NULL, document.publishedAt DESC, document.id
+            WITH fact, head(collect(proof)) AS preferred, collect(document {.*, locator: proof.locator,
+                recordUrl: proof.referenceUrl, excerpt: proof.excerpt,
+                nature: CASE WHEN fact:EthicsOpinion THEN 'ethics-opinion' ELSE 'recusal' END}) AS sources
+            WHERE $source <> 'recusals' OR any(source IN sources WHERE source.connector = $source)
+            RETURN preferred {.*, sources: sources} AS data
             ORDER BY data.date DESC, data.id SKIP $skip LIMIT $limit
-            """, new { source, skip, limit }, token);
+            """, new { source, archiveSource = PreventionImport.ArchiveSource, skip, limit }, token);
 }

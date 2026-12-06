@@ -44,6 +44,7 @@ Le stock du 8 novembre 2026 représente 1,75 Go. `stock` sélectionne les trente
 
 ```sh
 docker compose exec backend dotnet Demotrack.dll import biographies
+docker compose exec backend dotnet Demotrack.dll import ecologie-biographies
 docker compose exec backend dotnet Demotrack.dll import assemblee
 docker compose exec backend dotnet Demotrack.dll import assemblee-votes
 docker compose exec backend dotnet Demotrack.dll import assemblee-amendments
@@ -52,14 +53,18 @@ docker compose exec backend dotnet Demotrack.dll import senat-votes
 docker compose exec backend dotnet Demotrack.dll import senat-amendments
 docker compose exec backend dotnet Demotrack.dll import lobbying
 docker compose exec backend dotnet Demotrack.dll import decp 2026-12
+docker compose exec backend dotnet Demotrack.dll import decp 2022
 docker compose exec backend dotnet Demotrack.dll import ethics
 docker compose exec backend dotnet Demotrack.dll import recusals
+docker compose exec backend dotnet Demotrack.dll import recusals-stock
 docker compose exec backend dotnet Demotrack.dll verify recusals-archives
 ```
 
 Importer les acteurs avant leurs votes et amendements. Les contrôles par SIREN portent sur des identifiants déjà attestés dans les sources. Les documents de revue CADA, Wikidata et RNE sont traités par les commandes décrites dans les [procédures d’exploitation](docs/exploitation.md).
 
-L’import des déports lit l’export XML du Premier ministre. La commande `verify recusals-archives` contrôle séparément trois articles dans le stock du JORF et affiche leurs références.
+L’import des déports lit l’export XML du Premier ministre. L’import du stock joint les articles originaux du JORF aux décrets recensés dans le registre. La commande `verify recusals-archives` vérifie les articles sélectionnés et affiche leurs références.
+
+Le connecteur de biographies du ministère de la Transition écologique découvre les notices depuis l’index des ministres. Il publie les fonctions et périodes étayées par les notices. [Périmètre des sources et qualification](docs/qualite-carrieres.md)
 
 ```sh
 docker compose logs backend

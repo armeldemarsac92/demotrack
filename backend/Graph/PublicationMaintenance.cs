@@ -10,7 +10,7 @@ internal sealed partial class GraphStore
         using var activity = Telemetry.Activities.StartActivity("publication.purge");
         // Serialize deletion with the source writes managed by WriteOwnedAsync.
         var rows = await ExecuteAsync(
-            """
+            $$$"""
             MATCH (withdrawal:Withdrawal {id: $id})
             CALL () {
                 MATCH (state:SourceState)
@@ -18,14 +18,47 @@ internal sealed partial class GraphStore
                 SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
                 RETURN count(*) AS lockedSources
             }
+            CALL () {
+                MATCH (state:SourceState {id: '{{{HatvpParliamentProofSource}}}'})
+                {{{NormalizeHatvpParliamentXml}}}
+            }
             OPTIONAL MATCH (person:Person {id: $id})
             OPTIONAL MATCH (position:Position {id: $id})
             OPTIONAL MATCH (declaration:Declaration {id: $id})
             OPTIONAL MATCH (decision:Decision {id: $id})
-            WITH withdrawal, [node IN [person, position, declaration, decision]
+            OPTIONAL MATCH (recusal:Recusal {id: $id})
+            OPTIONAL MATCH (ethics:EthicsOpinion {id: $id})
+            WITH withdrawal, [node IN [person, position, declaration, decision, recusal, ethics]
                 WHERE node IS NOT NULL AND NOT (node:Organization OR node:SourceDocument)] AS targets
-            WITH withdrawal, CASE WHEN size(targets) = 1 THEN head(targets) END AS target
+            WITH withdrawal, targets, CASE WHEN size(targets) = 1 THEN head(targets) END AS target
             WITH withdrawal, target, COLLECT {
+                WITH targets, target
+                WHERE $id STARTS WITH 'hatvp:position:' AND (size(targets) = 0 OR target:Position)
+                MATCH (person:Person)-[:HELD]->(successor:Position {legacyId: $id, kind: 'public_mandate'})
+                    -[:DECLARED_IN]->(declaration:Declaration)
+                WHERE successor.id STARTS WITH 'hatvp:position:' AND successor.id <> $id
+                    AND NOT (successor:Organization OR successor:SourceDocument)
+                    AND declaration.id STARTS WITH 'hatvp:declaration:'
+                    AND EXISTS { MATCH (person)-[:DECLARED]->(declaration) }
+                    AND NOT EXISTS {
+                        MATCH (other:Person)-[:HELD]->(successor) WHERE other <> person
+                    }
+                    AND NOT EXISTS {
+                        MATCH (successor)-[:DECLARED_IN]->(other:Declaration) WHERE other <> declaration
+                    }
+                    AND (target IS NULL OR EXISTS {
+                        MATCH (person)-[:HELD]->(target)-[:DECLARED_IN]->(declaration)
+                    })
+                RETURN DISTINCT successor
+                UNION
+                WITH targets, target
+                WHERE $id STARTS WITH 'biographies:position:ecologie-' AND (size(targets) = 0 OR target:Position)
+                MATCH (person:Person)-[:HELD]->(successor:Position {previousId: $id})
+                WHERE successor.id STARTS WITH 'biographies:position:ecologie-'
+                    AND NOT (successor:Organization OR successor:SourceDocument)
+                    AND (target IS NULL OR EXISTS { MATCH (person)-[:HELD]->(target) })
+                RETURN DISTINCT successor
+            } AS correctedPositions, COLLECT {
                 MATCH (target)-[link:HELD|DECLARED|SUBJECT_OF|HAS_CANDIDATE]->(fact)
                 WHERE target:Person AND fact.id IS NOT NULL
                     AND NOT (fact:Organization OR fact:SourceDocument)
@@ -70,46 +103,110 @@ internal sealed partial class GraphStore
                     MATCH (review)-[:HAS_CANDIDATE]->(other:Person) WHERE other <> target
                 }
                 RETURN DISTINCT review
-            } AS emptyReviews
-            WITH CASE
-                    WHEN target IS NOT NULL THEN 'purged'
+            } AS emptyReviews, COLLECT {
+                MATCH (vote:UnresolvedVote {personId: $id}) RETURN vote
+            } AS unresolvedVotes
+            WITH withdrawal, CASE
+                    WHEN target IS NOT NULL OR size(correctedPositions) > 0 OR size(unresolvedVotes) > 0 THEN 'purged'
                     WHEN withdrawal.purgedAt IS NOT NULL THEN 'already_purged'
                     ELSE 'unsupported_or_missing_target'
                 END AS status,
-                CASE WHEN target IS NULL THEN [] ELSE [target] + personalFacts
+                correctedPositions + CASE WHEN target IS NULL THEN [] ELSE [target] + personalFacts
                     + [entry IN declarationPositions WHERE entry.exclusive | entry.position] END AS facts,
                 [entry IN declarationPositions WHERE NOT entry.exclusive | entry.position.id] AS preservedPositionIds,
-                emptyReviews
+                emptyReviews, unresolvedVotes
+            FOREACH (_ IN CASE WHEN status = 'purged' THEN [1] ELSE [] END |
+                SET withdrawal.purgedAt = coalesce(withdrawal.purgedAt, $now))
+            WITH status, facts, preservedPositionIds, emptyReviews, unresolvedVotes
+            CALL (unresolvedVotes) {
+                UNWIND unresolvedVotes AS vote
+                DETACH DELETE vote
+                RETURN count(*) AS deletedUnresolvedVotes
+            }
+            CALL (facts) {
+                UNWIND facts AS person
+                MATCH (person:Person)-[:SUPPORTED_BY]->(notice:SourceDocument)
+                WHERE notice.connector IN $biographySources AND NOT EXISTS {
+                    MATCH (other:Person)-[:SUPPORTED_BY]->(notice) WHERE other <> person
+                }
+                REMOVE notice.title, notice.url, notice.filename, notice.externalId
+            }
             CALL (facts) {
                 UNWIND facts AS fact
-                MATCH (event:DomainEvent {source: 'identity'})-[:OBSERVED_IDENTITY|USES_POSITION]->(fact)
+                WITH fact, facts
+                WHERE fact:Declaration AND fact.id STARTS WITH 'hatvp:declaration:'
+                    AND fact.externalId IS NOT NULL AND fact.version IS NOT NULL
+                    AND NOT EXISTS {
+                        MATCH (other:Declaration {externalId: fact.externalId, version: fact.version})
+                            -[:SUPPORTED_BY]->(export:SourceDocument {connector: 'hatvp', imported: true})
+                        MATCH (:SourceState {id: 'hatvp', currentDocumentId: export.id})
+                        WHERE NOT other IN facts
+                            AND NOT EXISTS { MATCH (:Withdrawal {id: other.id}) }
+                            AND EXISTS {
+                                MATCH (declarant:Person)-[:DECLARED]->(other)
+                                WHERE NOT declarant IN facts AND NOT EXISTS { MATCH (:Withdrawal {id: declarant.id}) }
+                            }
+                    }
+                WITH DISTINCT fact.externalId AS externalId, fact.version AS version
+                MERGE (tombstone:Withdrawal {id: '{{{HatvpParliamentTuplePrefix}}}' + externalId + ':' + version})
+                ON CREATE SET tombstone.createdAt = $now, tombstone.reason = 'privacy-purge', tombstone.purgedAt = $now
+                RETURN collect({externalId: externalId, version: version}) AS withdrawnTuples
+            }
+            CALL (facts, withdrawnTuples) {
+                CALL (facts, withdrawnTuples) {
+                    UNWIND facts AS actor
+                    WITH actor WHERE actor:Person AND (actor.id STARTS WITH 'assemblee:person:' OR actor.id STARTS WITH 'senat:person:')
+                    MATCH (reference:HatvpParliamentReference {actorId: actor.id})
+                    RETURN reference
+                    UNION
+                    UNWIND withdrawnTuples AS tuple
+                    MATCH (reference:HatvpParliamentReference {externalId: tuple.externalId, version: tuple.version})
+                    RETURN reference
+                    UNION
+                    UNWIND facts AS fact
+                    MATCH (event:DomainEvent {source: 'identity'})-[:OBSERVED_IDENTITY|USES_DECLARATION]->(fact)
+                    MATCH (reference:HatvpParliamentReference {id: event.hatvpReferenceId})
+                    RETURN reference
+                }
+                WITH DISTINCT reference
+                SET reference = {id: reference.id, purgedAt: coalesce(reference.purgedAt, $now)}
+                WITH reference
+                MATCH (:SourceDocument)-[row:INDEXES_HATVP_DECLARATION]->(reference)
+                DELETE row
+                RETURN count(*) AS deletedHatvpProofs
+            }
+            CALL (facts) {
+                UNWIND facts AS fact
+                MATCH (event:DomainEvent {source: 'identity'})-[:OBSERVED_IDENTITY|USES_POSITION|USES_DECISION|USES_DECLARATION]->(fact)
                 MATCH (link:IdentityLink {id: event.aggregateId})
                 WITH DISTINCT link ORDER BY link.id
                 SET link.lockVersion = coalesce(link.lockVersion, 0) + 1,
                     link.active = false, link.reconciliationDisabled = true
                 REMOVE link.reviewKey, link.biographyId, link.senatorId, link.biographyCollectionVersion,
                     link.biographyDocumentId, link.senateDocumentId, link.biographyPositionId, link.firstMandateId,
-                    link.lastMandateId, link.biographyLocator, link.senatorLocator, link.firstMandateLocator, link.lastMandateLocator
+                    link.lastMandateId, link.biographyLocator, link.senatorLocator, link.firstMandateLocator, link.lastMandateLocator,
+                    link.dilaLocator, link.jorfLocator, link.officialReference, link.hatvpReferenceId
                 WITH link
                 CALL (link) {
-                    MATCH (link)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->()
+                    MATCH (link)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION|USES_DECLARATION]->()
                     DELETE proof
                 }
                 MATCH (event:DomainEvent {source: 'identity', aggregateId: link.id})
                 SET event.privacyRedactedAt = coalesce(event.privacyRedactedAt, $now)
                 REMOVE event.biographyId, event.senatorId, event.biographyCollectionVersion,
                     event.biographyDocumentId, event.senateDocumentId, event.biographyPositionId, event.firstMandateId,
-                    event.lastMandateId, event.biographyLocator, event.senatorLocator, event.firstMandateLocator, event.lastMandateLocator
+                    event.lastMandateId, event.biographyLocator, event.senatorLocator, event.firstMandateLocator, event.lastMandateLocator,
+                    event.dilaLocator, event.jorfLocator, event.officialReference, event.hatvpReferenceId
                 WITH event
                 CALL (event) {
-                    MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->()
+                    MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION|USES_DECLARATION]->()
                     DELETE proof
                 }
             }
             CALL (facts) {
                 UNWIND facts AS position
                 MATCH (position:Position)-[:AT]->(:Organization)-[:DESCRIBED_BY]->(:OrganizationRecord)
-                    -[proof:SUPPORTED_BY {positionId: position.id}]->(:SourceDocument)
+                    -[proof:SUPPORTED_BY|IDENTIFIER_SUPPORTED_BY {positionId: position.id}]->(:SourceDocument)
                 WITH DISTINCT proof
                 DELETE proof
                 RETURN count(*) AS deletedProofs
@@ -124,14 +221,14 @@ internal sealed partial class GraphStore
                 SET tombstone.purgedAt = coalesce(tombstone.purgedAt, $now)
                 DETACH DELETE fact)
             FOREACH (review IN emptyReviews | DETACH DELETE review)
-            WITH status, facts, emptyReviews, deletedProofs
+            WITH status, facts, emptyReviews, deletedUnresolvedVotes, deletedProofs + deletedHatvpProofs AS deletedProofs
             CALL () {
                 MATCH (capture:InternalEvidenceCollection {source: 'wikidata', personId: $id})
                 REMOVE capture.payload
             }
-            RETURN status, size(facts) + size(emptyReviews) AS deletedNodes, deletedProofs
+            RETURN status, size(facts) + size(emptyReviews) + deletedUnresolvedVotes AS deletedNodes, deletedProofs
             """,
-            new { id, now }, write: true, cancellationToken);
+            new { id, now, biographySources = BiographySources }, write: true, cancellationToken);
 
         if (rows.Count == 0)
         {

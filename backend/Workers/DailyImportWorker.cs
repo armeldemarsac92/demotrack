@@ -121,8 +121,9 @@ internal sealed class DailyImportWorker(
         Job[] jobs =
         [
             new("dila", (_, ct) => ProbeAsync("dila", DilaConnector.ExportUrl, services.GetRequiredService<DilaImport>().RunAsync, ct)),
-            new("hatvp", (_, ct) => RefreshSnapshotAsync(HatvpConnector.Source, HatvpConnector.ExportUrl,
-                services.GetRequiredService<HatvpImport>().RunAsync, ct)),
+            new("hatvp", async (_, ct) => await ProbeAsync(HatvpConnector.Source, HatvpConnector.ExportUrl,
+                services.GetRequiredService<HatvpImport>().RunAsync, ct,
+                force: !await graph.HasAcceptedSnapshotAsync(HatvpConnector.Source, ct, ":v" + HatvpImport.MappingVersion))),
             new("jorf", (_, ct) => ImportResultAsync(RefreshJorfAsync(ct))),
             new("jorf-history", (_, ct) => ImportResultAsync(RefreshJorfHistoryAsync(ct)), CadenceDays: 7, CanWait: true),
             new("lobbying", (_, ct) => RefreshSnapshotAsync(LobbyingConnector.Source, LobbyingConnector.ExportUrl,
@@ -134,11 +135,23 @@ internal sealed class DailyImportWorker(
                 cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct,
                 force: await graph.NeedsPreventionSnapshotBootstrapAsync("ethics", ct))),
             new("recusals", (_, ct) => ImportResultAsync(services.GetRequiredService<PreventionImport>().RunAsync("recusals", ct))),
+            new(PreventionImport.ArchiveSource, (_, ct) => ImportResultAsync(RefreshRecusalArchiveAsync(ct)),
+                CadenceDays: 7, CanWait: true),
             new("biographies", (_, ct) => ImportResultAsync(services.GetRequiredService<BiographyImport>().RunAsync(
                 Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
+            new(EcologieBiographyConnector.Source, (_, ct) => ImportResultAsync(
+                services.GetRequiredService<BiographyImport>().RunEcologieAsync(ct)), CadenceDays: 7, CanWait: true),
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
                 CadenceDays: 7, CanWait: true),
             new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true),
+            new(GraphStore.HatvpParliamentProofSource, async (_, ct) =>
+            {
+                var limit = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchSize", HatvpParliamentProofWorker.BatchLimit),
+                    1, HatvpParliamentProofWorker.BatchLimit);
+                var result = await services.GetRequiredService<HatvpParliamentProofWorker>().RunAsync(ct, limit);
+                await services.GetRequiredService<IdentityReconciler>().ReconcileHatvpAsync(ct);
+                return new CheckResult(result.Deferred > 0 ? "provider_deferred" : null);
+            }, CanWait: true),
             new("identity", async (_, ct) =>
             {
                 await services.GetRequiredService<IdentityReconciler>().RunAsync(ct);
@@ -151,11 +164,16 @@ internal sealed class DailyImportWorker(
             })
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
+        var hatvpParliamentEnabled = configuration.GetValue("Sync:Sources:hatvp", true) &&
+            (configuration.GetValue("Sync:Sources:senat", true) || configuration.GetValue("Sync:Sources:assemblee", true));
         return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
         {
-            "wikidata" => biographiesEnabled,
-            "identity" => biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true),
+            "wikidata" or EcologieBiographyConnector.Source => biographiesEnabled,
+            GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
+            "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
+                (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
             "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
+            PreventionImport.ArchiveSource => configuration.GetValue("Sync:Sources:recusals", true),
             _ => true
         })).ToArray();
     }
@@ -310,7 +328,7 @@ internal sealed class DailyImportWorker(
     {
         var actors = await ProbeAsync(AssembleeConnector.Source, AssembleeConnector.ExportUrl,
             services.GetRequiredService<AssembleeImport>().RunAsync, token,
-            force: !await graph.HasAcceptedParliamentSnapshotAsync(AssembleeConnector.Source, token));
+            force: !await graph.HasAcceptedSnapshotAsync(AssembleeConnector.Source, token, AssembleeImport.MandateDocumentSuffix));
         if (!actors.Succeeded) return actors;
 
         var actorDocumentId = await graph.CurrentParliamentActorsAsync(AssembleeConnector.Source, token);
@@ -329,7 +347,7 @@ internal sealed class DailyImportWorker(
     {
         var actors = await ProbeAsync(SenatConnector.Source, SenatConnector.ExportUrl,
             services.GetRequiredService<SenatImport>().RunAsync, token,
-            force: !await graph.HasAcceptedParliamentSnapshotAsync(SenatConnector.Source, token));
+            force: !await graph.HasAcceptedSnapshotAsync(SenatConnector.Source, token));
         if (!actors.Succeeded) return actors;
 
         var actorDocumentId = await graph.CurrentParliamentActorsAsync(SenatConnector.Source, token);
@@ -404,6 +422,13 @@ internal sealed class DailyImportWorker(
         return completed;
     }
 
+    private async Task<bool> RefreshRecusalArchiveAsync(CancellationToken token)
+    {
+        var catalogue = await services.GetRequiredService<JorfCatalogueReader>().ReadAsync(token);
+        return await graph.HasAcceptedRecusalArchiveAsync(catalogue.LatestStock, token)
+            || await services.GetRequiredService<PreventionImport>().RunAsync(PreventionImport.ArchiveSource, token);
+    }
+
     private async Task<bool> RefreshJorfHistoryAsync(CancellationToken token)
     {
         if (!await graph.HasJorfStockAsync(token)) return false;
@@ -411,7 +436,8 @@ internal sealed class DailyImportWorker(
         var catalogue = await services.GetRequiredService<JorfCatalogueReader>().ReadAsync(token);
         var coverage = await graph.JorfStockCoverageAsync(token, includeAccepted: true);
         if (coverage.Any(window => window.CoverageStart == new DateOnly(1990, 1, 1) &&
-            window.CoverageEnd == window.ArchiveDate && window.Filename == catalogue.LatestStock))
+            window.CoverageEnd == window.ArchiveDate && window.Filename == catalogue.LatestStock &&
+            window.ExtractionVersion == JorfConnector.ExtractionVersion))
         {
             return true;
         }
@@ -433,10 +459,15 @@ internal sealed class DailyImportWorker(
         }
 
         var connector = services.GetRequiredService<EntrepriseConnector>();
-        foreach (var (key, name) in await graph.EmployerNamesToCheckAsync(token))
+        var employerBatch = Math.Clamp(configuration.GetValue("Sync:EmployerCandidateBatchSize", 96), 1, 96);
+        var stageId = Guid.NewGuid().ToString("N");
+        using var candidateSearch = Telemetry.Activities.StartActivity("organization.resolve");
+        var dueNames = await graph.EmployerNamesToCheckAsync(employerBatch, stageId, token);
+        candidateSearch?.SetTag("organization.candidate.searches", dueNames.Length);
+        foreach (var (key, name) in dueNames)
         {
             var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
-            await graph.RecordEmployerCandidatesAsync(key, url, candidates, clock.GetUtcNow().ToString("O"), token);
+            await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token);
         }
 
         return success;

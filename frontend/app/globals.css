@@ -175,6 +175,28 @@ h3, h4 { line-height: 1.28; }
 .diagram-arm-bottom span { top: 100%; }
 
 .search-form { display: flex; align-items: stretch; gap: 10px; max-width: 660px; }
+.search-with-career-filters { flex-wrap: wrap; }
+.career-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  flex-basis: 100%;
+  min-width: 0;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 0 0;
+  border: 0;
+}
+.career-filters legend { padding: 0; font-weight: 600; }
+.career-filters label { display: grid; align-content: start; gap: 4px; font-size: .9rem; }
+.career-filters select, .career-filters input {
+  width: 100%;
+  min-height: 43px;
+  padding: 6px 9px;
+  border: 1px solid #9baa9d;
+  border-radius: 7px;
+  background: var(--white);
+  color: var(--ink);
+}
 .search-field {
   display: flex;
   align-items: center;

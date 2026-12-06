@@ -11,6 +11,8 @@ internal sealed partial class GraphStore(IDriver driver)
         [
             "CREATE CONSTRAINT organization_id IF NOT EXISTS FOR (n:Organization) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT person_id IF NOT EXISTS FOR (n:Person) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT unresolved_vote_id IF NOT EXISTS FOR (n:UnresolvedVote) REQUIRE n.id IS UNIQUE",
+            "CREATE INDEX unresolved_vote_person IF NOT EXISTS FOR (n:UnresolvedVote) ON (n.personId)",
             "CREATE CONSTRAINT position_id IF NOT EXISTS FOR (n:Position) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT document_id IF NOT EXISTS FOR (n:SourceDocument) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT organization_record_id IF NOT EXISTS FOR (n:OrganizationRecord) REQUIRE n.id IS UNIQUE",
@@ -32,6 +34,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT ethics_opinion_id IF NOT EXISTS FOR (n:EthicsOpinion) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT recusal_id IF NOT EXISTS FOR (n:Recusal) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT identity_candidate_group IF NOT EXISTS FOR (n:IdentityCandidateGroup) REQUIRE n.searchName IS UNIQUE",
+            "CREATE CONSTRAINT hatvp_parliament_reference_id IF NOT EXISTS FOR (n:HatvpParliamentReference) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT internal_evidence_collection_id IF NOT EXISTS FOR (n:InternalEvidenceCollection) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT cada_assertion_id IF NOT EXISTS FOR (n:CadaAssertion) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT amendment_id IF NOT EXISTS FOR (n:Amendment) REQUIRE n.id IS UNIQUE",
@@ -45,18 +48,31 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE INDEX outbox_ready IF NOT EXISTS FOR (n:OutboxMessage) ON (n.status, n.availableAt)",
             "CREATE CONSTRAINT source_schedule_id IF NOT EXISTS FOR (n:SourceSchedule) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT identity_link_id IF NOT EXISTS FOR (n:IdentityLink) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT canonical_identity_review_id IF NOT EXISTS FOR (n:CanonicalIdentityReview) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT canonical_person_id IF NOT EXISTS FOR (n:CanonicalPerson) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT employer_candidate_search_id IF NOT EXISTS FOR (n:EmployerCandidateSearch) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT graph_quality_id IF NOT EXISTS FOR (n:GraphQuality) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX organization_snapshot IF NOT EXISTS FOR (n:OrganizationRecord) ON (n.documentId)",
             "CREATE INDEX organization_siren IF NOT EXISTS FOR (n:OrganizationRecord) ON (n.siren)",
+            "CREATE INDEX declaration_provider_key IF NOT EXISTS FOR (n:Declaration) ON (n.externalId, n.version)",
+            "CREATE INDEX hatvp_reference_declaration IF NOT EXISTS FOR (n:HatvpParliamentReference) ON (n.externalId, n.version)",
+            "CREATE INDEX hatvp_reference_actor IF NOT EXISTS FOR (n:HatvpParliamentReference) ON (n.actorId)",
+            "CREATE INDEX hatvp_reference_xml IF NOT EXISTS FOR (n:HatvpParliamentReference) ON (n.xmlDocumentId)",
             "CREATE INDEX decp_siren IF NOT EXISTS FOR (n:Organization) ON (n.decpSiren)",
             "CREATE INDEX position_sector IF NOT EXISTS FOR (n:Position) ON (n.sector)",
             "CREATE INDEX import_source IF NOT EXISTS FOR (n:ImportRun) ON (n.source)"
         ];
         foreach (var constraint in constraints)
         {
-            await ExecuteAsync(constraint, null, write: true, cancellationToken);
+            try
+            {
+                await ExecuteAsync(constraint, null, write: true, cancellationToken);
+            }
+            catch (ClientException exception) when (exception.Code == "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists")
+            {
+                // A concurrent API or worker may have finished the same IF NOT EXISTS statement.
+                await ExecuteAsync(constraint, null, write: true, cancellationToken);
+            }
         }
     }
 

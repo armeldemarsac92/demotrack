@@ -10,6 +10,7 @@ export type Entity = {
 
 export type Evidence = {
   id: string;
+  publicReference?: boolean;
   producer: string;
   dataset: string;
   externalId: string;
@@ -17,18 +18,23 @@ export type Evidence = {
   title: string;
   collectedAt: string;
   publishedAt?: string | null;
+  updatedAt?: string | null;
   filename?: string | null;
   license: string;
   locator?: string | null;
+  excerpt?: string | null;
   nature?: string | null;
   recordUrl?: string | null;
   references?: string[] | null;
   version?: string | null;
   locators?: string[] | null;
   filedAt?: string | null;
+  declaredStartDate?: string | null;
+  declaredEndDate?: string | null;
 };
 
 export type Position = {
+  legalIdentity?: { siren: string; sources: Evidence[] };
   id: string;
   title: string;
   status: string;
@@ -72,6 +78,8 @@ export type Organization = Entity & {
 };
 
 export type Decision = {
+  contextExcerpt?: string | null;
+  governmentRole?: string | null;
   id: string;
   kind: string;
   title: string;
@@ -259,6 +267,13 @@ export function readKind(value: string): Kind | undefined {
 
 export function readCareer(value: string): Career | undefined {
   if (value === "mixed" || value === "private-to-public" || value === "public-to-private") return value;
+}
+
+export const careerFilterKeys = ["source", "sector", "roleKind", "proofNature", "fromYear", "toYear"] as const;
+export type CareerFilters = Partial<Record<typeof careerFilterKeys[number], string>>;
+
+export function readCareerFilters(query: Query): CareerFilters {
+  return Object.fromEntries(careerFilterKeys.map((key) => [key, readParam(query, key) || undefined]));
 }
 
 export function readSearch(query: Query) {

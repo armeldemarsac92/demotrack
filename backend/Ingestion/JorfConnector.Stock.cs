@@ -13,7 +13,8 @@ internal sealed partial class JorfConnector
     private const long MaxStockBytes = 4L * 1024 * 1024 * 1024;
     private const long MaxStockTarBytes = 32L * 1024 * 1024 * 1024;
     private const int MaxStockEntries = 15_000_000;
-    private const long MaxStockRetainedBytes = 256L * 1024 * 1024;
+    // The complete November 2026 stock retains 338 MiB with signature delegations enabled.
+    private const long MaxStockRetainedBytes = 384L * 1024 * 1024;
 
     private async Task<JorfSnapshot> ReadLatestStockAsync(
         (int FirstYear, int LastYear)? years, CancellationToken cancellationToken)

@@ -26,7 +26,8 @@ internal sealed partial class GraphStore
                 ON CREATE SET declaration.externalId = row.externalId, declaration.version = row.version
                 MERGE (person)-[:DECLARED]->(declaration)
                 MERGE (declaration)-[proof:SUPPORTED_BY]->(document)
-                SET proof.locator = row.locator, proof.filedAt = row.filedAt
+                SET proof.locator = row.locator, proof.filedAt = row.filedAt,
+                    proof.publicTitle = row.publicTitle, proof.publicTitleLocator = row.publicTitleLocator
                 """,
                 new Dictionary<string, object?>
                 {
@@ -34,7 +35,8 @@ internal sealed partial class GraphStore
                     {
                         ["id"] = declaration.Id, ["personId"] = declaration.PersonId, ["name"] = declaration.Name,
                         ["externalId"] = declaration.ExternalId, ["version"] = declaration.Version,
-                        ["filedAt"] = declaration.FiledAt, ["locator"] = declaration.Locator
+                        ["filedAt"] = declaration.FiledAt, ["locator"] = declaration.Locator,
+                        ["publicTitle"] = declaration.PublicTitle, ["publicTitleLocator"] = declaration.PublicTitleLocator
                     }).ToArray()
                 }, token, source, allowEmpty: true);
         }
@@ -42,7 +44,8 @@ internal sealed partial class GraphStore
         var records = declarations.SelectMany(declaration => declaration.Positions.Select(position =>
             new Dictionary<string, object?>
             {
-                ["id"] = position.Id, ["personId"] = declaration.PersonId, ["declarationId"] = declaration.Id,
+                ["id"] = position.Id, ["legacyId"] = position.LegacyId, ["personId"] = declaration.PersonId,
+                ["declarationId"] = declaration.Id,
                 ["externalId"] = declaration.ExternalId, ["version"] = declaration.Version, ["filedAt"] = declaration.FiledAt,
                 ["organizationId"] = position.OrganizationId, ["name"] = position.OrganizationName,
                 ["title"] = position.Title, ["sector"] = position.Sector, ["kind"] = position.Kind,
@@ -57,7 +60,9 @@ internal sealed partial class GraphStore
                 MATCH (document:SourceDocument {id: $documentId})
                 UNWIND $rows AS row
                 MATCH (person:Person {id: row.personId}), (declaration:Declaration {id: row.declarationId})
-                WHERE NOT EXISTS { MATCH (tombstone:Withdrawal {id: row.id}) WHERE tombstone.purgedAt IS NOT NULL }
+                WHERE none(id IN [candidate IN [row.id, row.legacyId] WHERE candidate IS NOT NULL] WHERE EXISTS {
+                    MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
+                })
                 MERGE (organization:Organization {id: row.organizationId})
                 MERGE (record:OrganizationRecord {id: row.organizationId + ':' + $documentId})
                 ON CREATE SET record.documentId = $documentId, record.organizationId = row.organizationId,
@@ -71,6 +76,7 @@ internal sealed partial class GraphStore
                     position.status = 'declared', position.startDate = row.startDate,
                     position.startPrecision = row.startPrecision, position.endDate = row.endDate,
                     position.endPrecision = row.endPrecision, position.dateConflict = row.dateConflict
+                SET position.legacyId = row.legacyId
                 MERGE (person)-[:HELD]->(position)
                 MERGE (position)-[:AT]->(organization)
                 MERGE (position)-[:DECLARED_IN]->(declaration)
@@ -92,5 +98,6 @@ internal sealed partial class GraphStore
                 ["unresolved"] = snapshot.Declarations.Count, ["duplicates"] = snapshot.Duplicates,
                 ["contradictions"] = contradictions
             }, token, records: snapshot.Declarations.Count,
-            exportLastModified: snapshot.ExportLastModified?.ToString("O", CultureInfo.InvariantCulture));
+            exportLastModified: snapshot.ExportLastModified?.ToString("O", CultureInfo.InvariantCulture),
+            collectionVersion: HatvpImport.MappingVersion);
 }
