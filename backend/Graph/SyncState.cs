@@ -46,6 +46,9 @@ internal sealed partial class GraphStore
     {
         var rows = await ExecuteAsync(
             """
+            MATCH (month:DecpMonth)
+            RETURN month.filename AS filename
+            UNION
             MATCH (state:SourceState {id: 'decp'})
             UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS priorId
             MATCH (document:SourceDocument {id: priorId, imported: true})

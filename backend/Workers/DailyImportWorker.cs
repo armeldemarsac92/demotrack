@@ -340,9 +340,9 @@ internal sealed class DailyImportWorker(
         var success = true;
         foreach (var edition in editions)
         {
-            var current = await graph.GetCurrentDecpPublicationAsync($"decp-{edition.Month}.json", token);
-            if (edition.PublishedAt is not null && current is { IdentifiersValidated: true } &&
-                current.Url == edition.Url && current.PublishedAt == edition.PublishedAt)
+            var latest = await graph.GetLatestDecpPublicationAsync($"decp-{edition.Month}.json", token);
+            if (edition.PublishedAt is not null && latest is { IdentifiersValidated: true } &&
+                latest.Url == edition.Url && latest.PublishedAt == edition.PublishedAt)
             {
                 continue;
             }
