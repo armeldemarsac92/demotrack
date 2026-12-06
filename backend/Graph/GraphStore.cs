@@ -35,6 +35,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT cada_assertion_id IF NOT EXISTS FOR (n:CadaAssertion) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT amendment_id IF NOT EXISTS FOR (n:Amendment) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT inpi_record_id IF NOT EXISTS FOR (n:InpiReviewedRecord) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT legal_identity_siren IF NOT EXISTS FOR (n:LegalIdentityState) REQUIRE n.siren IS UNIQUE",
             "CREATE CONSTRAINT sync_check_source IF NOT EXISTS FOR (n:SyncCheck) REQUIRE n.source IS UNIQUE",
             "CREATE CONSTRAINT domain_event_id IF NOT EXISTS FOR (n:DomainEvent) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT domain_event_key IF NOT EXISTS FOR (n:DomainEvent) REQUIRE n.idempotencyKey IS UNIQUE",

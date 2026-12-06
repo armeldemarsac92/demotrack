@@ -12,15 +12,17 @@ internal sealed partial class GraphStore
             """,
             new Dictionary<string, object?>
             {
-                ["properties"] = new Dictionary<string, object?>
-                {
-                    ["producer"] = document.Producer, ["dataset"] = document.Dataset,
-                    ["externalId"] = document.ExternalId, ["url"] = document.Url,
-                    ["title"] = document.Title, ["collectedAt"] = document.CollectedAt,
-                    ["publishedAt"] = document.PublishedAt, ["filename"] = document.Filename,
-                    ["license"] = document.License, ["sha256"] = document.Sha256
-                }
+                ["properties"] = SourceDocumentProperties(document)
             }, token, source);
+
+    private static Dictionary<string, object?> SourceDocumentProperties(SourceDocument document) => new()
+    {
+        ["producer"] = document.Producer, ["dataset"] = document.Dataset,
+        ["externalId"] = document.ExternalId, ["url"] = document.Url,
+        ["title"] = document.Title, ["collectedAt"] = document.CollectedAt,
+        ["publishedAt"] = document.PublishedAt, ["filename"] = document.Filename,
+        ["license"] = document.License, ["sha256"] = document.Sha256
+    };
 
     private async Task CompleteSnapshotAsync(string source, string runId, SourceDocument document, bool unchanged,
         string now, Dictionary<string, object?> counts, CancellationToken token, string? collectionVersion = null)
