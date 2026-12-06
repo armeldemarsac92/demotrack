@@ -157,7 +157,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
             size.ValueKind != JsonValueKind.Number || !size.TryGetInt32(out var length) ||
             length is <= 0 or > MaxFileBytes ||
             !Uri.TryCreate(ReadText(match, "url"), UriKind.Absolute, out var url) ||
-            !IsEligibleDownload(url, id, filename))
+            !IsEligibleDownload(url, filename))
         {
             throw new InvalidDataException("Les métadonnées de la ressource DECP sont invalides.");
         }
@@ -222,10 +222,10 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
             resource.Filename, "Licence Ouverte / Open Licence", hash);
     }
 
-    private static bool IsEligibleDownload(Uri url, Guid id, string filename) =>
+    private static bool IsEligibleDownload(Uri url, string filename) =>
         url.Scheme == Uri.UriSchemeHttps && url.Host == "static.data.gouv.fr" && url.IsDefaultPort &&
         url.UserInfo.Length == 0 && url.Query.Length == 0 && url.Fragment.Length == 0 &&
-        url.AbsolutePath.StartsWith($"/resources/{DatasetSlug}/{id:D}/", StringComparison.Ordinal) &&
+        url.AbsolutePath.StartsWith($"/resources/{DatasetSlug}/", StringComparison.Ordinal) &&
         url.AbsolutePath.EndsWith('/' + filename, StringComparison.Ordinal);
 
     private static List<DecpTitulaire> ReadHolders(JsonElement parent, string locator, ref int invalid,
