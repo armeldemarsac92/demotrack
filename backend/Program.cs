@@ -133,7 +133,8 @@ if (args.Length != 0)
     if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
         or "biographies" or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
-        or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit" or "reconcile"]
+        or ["import", "cada", _, _] or ["verify", "recusals-archives"] or ["withdraw", _, _]
+        or ["purge-withdrawn", _] or ["identity", "audit" or "reconcile"]
         or ["identity", "revoke" or "restore", _] or ["sync"] or ["quality"]
         or ["outbox", "retry" or "replay", _] or ["outbox", "recover"]
         or ["projection", "rebuild", "entreprises", _]
@@ -158,6 +159,18 @@ if (args.Length != 0)
     {
         Console.Error.WriteLine(InpiConnector.AccessPrerequisite);
         return 2;
+    }
+
+    if (args is ["verify", "recusals-archives"])
+    {
+        var verified = await app.Services.GetRequiredService<RecusalConnector>().ReadHistoricalAsync(command.Token);
+        foreach (var measure in verified)
+        {
+            Console.WriteLine($"Décret n° {measure.ActNumber} du {measure.SignedAt}. {measure.Locator}. {measure.ReferenceUrl}");
+        }
+        traces.ForceFlush();
+        metrics.ForceFlush();
+        return 0;
     }
 
     await graph.InitializeAsync(command.Token);
