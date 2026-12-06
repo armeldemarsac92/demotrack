@@ -26,7 +26,7 @@ export default async function PreventionPage({ searchParams }: { searchParams: P
     <div className="frame standard-page narrow">
       <header className="page-heading">
         <h1>Déports et avis déontologiques</h1>
-        <p>Les déports définissent les attributions transférées pour prévenir un conflit d’intérêts. Les avis de mobilité examinent des projets.</p>
+        <p>Les déports présentés proviennent des éditions du registre gouvernemental. La date affichée est celle de la signature du décret. Les avis de mobilité examinent des projets.</p>
       </header>
       <nav className="filters" aria-label="Type de mesure">
         <Link className="filter" href="/mesures" aria-current={type === "deports" ? "page" : undefined}>Déports</Link>

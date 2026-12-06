@@ -130,7 +130,7 @@ internal sealed class DailyImportWorker(
             new("ethics", async (_, ct) => await ProbeAsync("ethics", EthicsConnector.CatalogueUrl,
                 cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct,
                 force: await graph.NeedsPreventionSnapshotBootstrapAsync("ethics", ct))),
-            new("recusals", (checks, ct) => ImportResultAsync(RefreshRecusalsAsync(checks, ct))),
+            new("recusals", (_, ct) => ImportResultAsync(services.GetRequiredService<PreventionImport>().RunAsync("recusals", ct))),
             new("biographies", (_, ct) => ImportResultAsync(services.GetRequiredService<BiographyImport>().RunAsync(
                 Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
@@ -184,7 +184,7 @@ internal sealed class DailyImportWorker(
 
             foreach (var observation in observations)
             {
-                if (observation.Source == "recusals-stock" || observation.Source.StartsWith("entreprises:", StringComparison.Ordinal))
+                if (observation.Source.StartsWith("entreprises:", StringComparison.Ordinal))
                     continue;
 
                 Telemetry.SourceChecks.Add(1, new TagList
@@ -376,23 +376,6 @@ internal sealed class DailyImportWorker(
         }
 
         return completed;
-    }
-
-    private async Task<bool> RefreshRecusalsAsync(List<SourceCheckObservation> observations, CancellationToken token)
-    {
-        var catalogue = await services.GetRequiredService<JorfCatalogueReader>().ReadAsync(token);
-        var previous = await graph.GetSourceValidatorAsync("recusals-stock", token);
-        if (previous?.Etag == catalogue.LatestStock && !await graph.NeedsPreventionSnapshotBootstrapAsync("recusals", token))
-        {
-            return true;
-        }
-
-        var success = await services.GetRequiredService<PreventionImport>().RunAsync("recusals", token);
-        if (success)
-        {
-            observations.Add(new SourceCheckObservation("recusals-stock", true, new SourceValidator(catalogue.LatestStock, null)));
-        }
-        return success;
     }
 
     private async Task<bool> RefreshCompaniesAsync(List<SourceCheckObservation> observations, CancellationToken token)
