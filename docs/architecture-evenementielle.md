@@ -38,6 +38,8 @@ docker compose exec backend dotnet Demotrack.dll projection rebuild entreprises 
 
 `retry` remet en file un événement dont la livraison a épuisé ses tentatives. `replay` peut aussi republier une livraison déjà confirmée. Le consommateur utilise son registre Neo4j pour rendre ce rejeu idempotent. `projection rebuild` restaure la projection de la dernière photographie validée à partir des preuves présentes. Ces opérations passent par la CLI.
 
+Au premier contrôle après mise à niveau, les archives JORF et les éditions DECP déjà publiées entrent dans le journal à partir de leurs imports réussis. Une reconstruction manuelle déclenche aussi cette reprise. Elle s’appuie sur les empreintes et les versions conservées en base. Dans l’environnement de qualification, cette opération a repris 56 archives et deux éditions existantes. La propagation des incréments JORF reprend à l’archive suivante. Si une lecture du stock compressé est interrompue en cours de fichier, le worker reprend cette archive entière.
+
 Pour sauvegarder Neo4j Community, arrêter le worker, l’API et Neo4j. Écrire le dump dans un dossier protégé par des permissions privées. Restaurer sur un projet Compose dédié avec un volume neuf, puis démarrer Neo4j et l’API. Vérifier les retraits applicables avant de relancer le worker. [Sauvegarde Neo4j à froid](https://neo4j.com/docs/operations-manual/current/backup-restore/offline-backup/) · [Restauration](https://neo4j.com/docs/operations-manual/current/backup-restore/restore-dump/)
 
 ```sh

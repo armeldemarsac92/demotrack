@@ -358,6 +358,7 @@ internal sealed class DailyImportWorker(
 
     private async Task<bool> RefreshDecpAsync(CancellationToken token)
     {
+        await graph.MigrateLegacyPublicationEventsAsync(DecpConnector.Source, clock.GetUtcNow().ToString("O"), token);
         var followed = await graph.FollowedDecpFilenamesAsync(token);
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
         var editions = await services.GetRequiredService<DecpConnector>().ReadEditionsAsync(today, followed, token);
@@ -379,6 +380,7 @@ internal sealed class DailyImportWorker(
 
     private async Task<bool> RefreshJorfAsync(CancellationToken token)
     {
+        await graph.MigrateLegacyPublicationEventsAsync(JorfConnector.Source, clock.GetUtcNow().ToString("O"), token);
         var connector = services.GetRequiredService<JorfCatalogueReader>();
         var import = services.GetRequiredService<JorfImport>();
         var catalogue = await connector.ReadAsync(token);
