@@ -152,6 +152,10 @@ internal sealed partial class GraphStore
                 legalIdentity: head(COLLECT {
                     MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                     WHERE identity.siren = record.siren
+                        AND NOT EXISTS {
+                            MATCH (legal:LegalIdentityState {siren: record.siren})
+                            WHERE legal.currentDocumentId <> registry.id
+                        }
                     RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}]} AS entry
                     ORDER BY coalesce(identity.lastObservedAt, registry.collectedAt) DESC, registry.id LIMIT 1
                 }),
@@ -267,13 +271,18 @@ internal sealed partial class GraphStore
             RETURN run { .source, .startedAt, .finishedAt, .status, .received, .valid, .rejected, .unresolved,
                 .duplicates, .excluded, .contradictions, publishedAt: state.publishedAt, lastSuccessfulAt: state.lastSuccessfulAt,
                 acceptedPublishedAt: CASE WHEN state.id = 'jorf' THEN state.acceptedPublishedAt ELSE accepted.sourcePublishedAt END,
-                lastAcceptedAt: CASE WHEN state.id = 'jorf' THEN state.lastAcceptedAt ELSE accepted.recordedAt END,
+                lastAcceptedAt: coalesce(accepted.recordedAt, state.lastAcceptedAt),
                 projectionPending: CASE state.id
                     WHEN 'jorf' THEN coalesce(state.pendingProjections, 0) > 0
                     WHEN 'decp' THEN EXISTS {
-                    MATCH (month:DecpMonth)
-                    WHERE month.acceptedSequence > month.projectedSequence
-                } ELSE coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) END } AS data
+                        MATCH (month:DecpMonth)
+                        WHERE month.acceptedSequence > month.projectedSequence
+                    }
+                    WHEN 'entreprises' THEN EXISTS {
+                        MATCH (legal:LegalIdentityState)
+                        WHERE NOT EXISTS { MATCH (:ProcessedMessage {id: legal.acceptedEventId}) }
+                    }
+                    ELSE coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) END } AS data
             ORDER BY run.source
             """, null, cancellationToken);
 
