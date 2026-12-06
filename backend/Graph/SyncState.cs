@@ -73,7 +73,7 @@ internal sealed partial class GraphStore
         MapsAsync("""
             MATCH (check:SyncCheck)
             WHERE NOT check.source STARTS WITH 'entreprises:'
-                AND NOT check.source IN ['recusals-stock', 'wikidata', 'cada', 'inpi']
+                AND NOT check.source IN ['recusals-stock', 'wikidata', 'identity', 'cada', 'inpi']
             OPTIONAL MATCH (schedule:SourceSchedule {id: check.source})
             RETURN check {.source, .checkedAt, .status,
                 nextDueAt: toString(schedule.nextDueAt), lastAttemptAt: toString(schedule.lastAttemptAt),

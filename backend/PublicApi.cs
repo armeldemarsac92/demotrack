@@ -35,6 +35,8 @@ internal static class PublicApi
             OrganizationPageAsync(graph, id, page, pageSize, graph.LobbyingClientsAsync, token));
         api.MapGet("/persons/{id}", async (GraphStore graph, string id, CancellationToken token) =>
             ValidId(id) ? Found(await graph.PersonAsync(id, token)) : InvalidId());
+        api.MapGet("/persons/{id}/verified-identity", async (GraphStore graph, string id, CancellationToken token) =>
+            ValidId(id) ? Found(await graph.ReadCanonicalIdentityAsync(id, token)) : InvalidId());
         api.MapGet("/persons/{id}/career", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.CareerAsync, token));
         api.MapGet("/persons/{id}/decisions", async (GraphStore graph, string id, CancellationToken token) =>

@@ -189,6 +189,7 @@ internal sealed partial class GraphStore
             """, new { id }, cancellationToken);
 
     public Task<Dictionary<string, object?>?> PersonAsync(string id, CancellationToken cancellationToken) =>
+        id.StartsWith("canonical:person:", StringComparison.Ordinal) ? ReadCanonicalPersonAsync(id, cancellationToken) :
         id.StartsWith("jorf:", StringComparison.Ordinal) ? JorfPersonAsync(id, cancellationToken) :
         SingleMapAsync(
             ActiveSnapshot +
@@ -307,7 +308,7 @@ internal sealed partial class GraphStore
             CALL () {
                 MATCH (target {id: $id})
                 WHERE target:Person OR target:Position OR target:Organization OR target:Declaration OR
-                    target:Decision OR target:PublicContract OR target:PublicContractVersion OR
+                    target:Decision OR target:CanonicalPerson OR target:PublicContract OR target:PublicContractVersion OR
                     target:PublicContractModification OR target:LobbyingExercise OR target:LobbyingActivity
                     OR target:EthicsOpinion OR target:Recusal OR target:Amendment
                 RETURN coalesce(target.stableId, target.id) AS targetId
