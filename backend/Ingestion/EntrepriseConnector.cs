@@ -204,7 +204,7 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         cooldownStarted = clock.GetTimestamp();
     }
 
-    private static bool IsSiren(string? siren)
+    public static bool IsSiren(string? siren)
     {
         if (siren is not { Length: 9 } || siren == "000000000" || !siren.All(char.IsAsciiDigit))
         {
