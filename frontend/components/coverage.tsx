@@ -26,6 +26,17 @@ const importStates = {
   unchanged: "Sans changement",
 };
 
+const sourceNames: Record<string, string> = {
+  dila: "DILA",
+  hatvp: "Déclarations d’intérêts HATVP",
+  jorf: "Journal officiel",
+  "jorf-history": "Stock historique du Journal officiel",
+  entreprises: "Recherche d’entreprises",
+  decp: "Commande publique",
+  ethics: "Avis déontologiques",
+  recusals: "Registre des déports",
+};
+
 export function Indicators({ statistics }: { statistics: Statistics }) {
   return (
     <dl className="indicators">
@@ -54,13 +65,14 @@ export function ImportRuns({ runs }: { runs: ImportRun[] }) {
     <ul className="imports">
       {runs.map((run, index) => (
         <li key={`${run.source}:${run.startedAt}:${index}`}>
-          <div className="card-title"><h3>{run.source === "dila" ? "DILA" : run.source}</h3><span className="tag">{displayStatus(run.status, importStates)}</span></div>
+          <div className="card-title"><h3>{sourceNames[run.source] ?? run.source}</h3><span className="tag">{displayStatus(run.status, importStates)}</span></div>
           <dl className="metadata">
             <div><dt>Début de l’import</dt><dd>{formatDate(run.startedAt)}</dd></div>
             <div><dt>Fin de l’import</dt><dd>{formatDate(run.finishedAt)}</dd></div>
             <div><dt>Version à la source</dt><dd>{formatDate(run.publishedAt)}</dd></div>
             <div><dt>{run.lastAcceptedAt ? "Dernière projection publiée" : "Dernier import réussi"}</dt><dd>{formatDate(run.lastSuccessfulAt)}</dd></div>
-            {run.lastAcceptedAt && <div><dt>Dernière version validée</dt><dd>{formatDate(run.acceptedPublishedAt)}{run.projectionPending && " · En attente de projection"}</dd></div>}
+            {run.lastAcceptedAt && <div><dt>Dernière validation</dt><dd>{formatDate(run.lastAcceptedAt)}{run.projectionPending && " · En attente de projection"}</dd></div>}
+            {run.projectionPending && run.acceptedPublishedAt && <div><dt>Date à la source de la version en attente</dt><dd>{formatDate(run.acceptedPublishedAt)}</dd></div>}
             <div><dt>Lignes reçues</dt><dd>{formatNumber(run.received)}</dd></div>
             <div><dt>Lignes valides</dt><dd>{formatNumber(run.valid)}</dd></div>
             <div><dt>Lignes rejetées</dt><dd>{formatNumber(run.rejected)}</dd></div>
@@ -81,7 +93,7 @@ export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
     <dl className="definitions">
       {checks.map((check) => (
         <div key={check.source}>
-          <dt>{check.source === "dila" ? "DILA" : check.source}</dt>
+          <dt>{sourceNames[check.source] ?? check.source}</dt>
           <dd>
             {check.checkedAt && <><time dateTime={check.checkedAt}>{formatDate(check.checkedAt)}</time> · </>}
             {check.scheduleStatus === "running" ? "Contrôle en cours"
@@ -90,6 +102,9 @@ export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
               : check.status === "checked" ? "Vérifiée"
               : check.status === "failed" ? "Contrôle en échec"
               : "Premier contrôle attendu"}
+            {check.status === "failed" && check.lastSuccessAt && (
+              <> · Dernier contrôle réussi le <time dateTime={check.lastSuccessAt}>{formatDate(check.lastSuccessAt)}</time></>
+            )}
             {check.nextDueAt && Number.isFinite(Date.parse(check.nextDueAt)) && (
               <> · Prochaine échéance <time dateTime={check.nextDueAt}>{dateTime.format(new Date(check.nextDueAt))} UTC</time></>
             )}

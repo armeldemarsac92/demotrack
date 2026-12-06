@@ -2,17 +2,18 @@ import { ArrowUpRight, BookOpen } from "lucide-react";
 import Link from "next/link";
 import { ImportRuns, Indicators, SourceChecks } from "@/components/coverage";
 import { Empty } from "@/components/directory";
-import { type ImportRun, type SourceCheck, type Statistics, readApi } from "@/lib/api";
-import { formatDate } from "@/lib/format";
+import { type GraphQuality, type ImportRun, type SourceCheck, type Statistics, readApi } from "@/lib/api";
+import { formatDate, formatNumber } from "@/lib/format";
 
 export const metadata = { title: "Sources et méthode" };
 export const dynamic = "force-dynamic";
 
 export default async function MethodPage() {
-  const [statistics, freshness, jorfCoverage] = await Promise.allSettled([
+  const [statistics, freshness, jorfCoverage, quality] = await Promise.allSettled([
     readApi<Statistics>("/api/statistics"),
     readApi<{ items: ImportRun[]; checks?: SourceCheck[] }>("/api/data-freshness"),
     readApi<{ items: { documentId: string; coverageStart: string; coverageEnd: string; filename: string }[] }>("/api/jorf/coverage"),
+    readApi<GraphQuality>("/api/quality"),
   ]);
   const contact = process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
   return (
@@ -39,6 +40,13 @@ export default async function MethodPage() {
             {freshness.status === "fulfilled" ? <ImportRuns runs={freshness.value.items} /> : <Empty>Le suivi des imports est temporairement indisponible.</Empty>}
             <h3>Derniers contrôles des producteurs</h3>
             {freshness.status === "fulfilled" ? <SourceChecks checks={freshness.value.checks ?? []} /> : <Empty>Le suivi des contrôles est temporairement indisponible.</Empty>}
+            <p>Le registre national des entreprises de l’INPI nécessite un accès dédié. Les pièces CADA sont intégrées à réception et examinées avant publication.</p>
+            {quality.status === "fulfilled" && (
+              <>
+                <h3>Dernier contrôle de cohérence</h3>
+                <p>Le {formatDate(quality.value.checkedAt)}, le contrôle a relevé {formatNumber(quality.value.contradictoryDates)} périodes contradictoires et {formatNumber(quality.value.unresolvedIdentityGroups)} groupes de mentions à vérifier.</p>
+              </>
+            )}
             <h3>Périodes traitées dans les stocks JORF</h3>
             <p>Les dates indiquent la période de publication parcourue. Les actes retenus dépendent des formats et des mesures que l’importateur sait reconnaître.</p>
             {jorfCoverage.status === "fulfilled" && jorfCoverage.value.items.length > 0 ? (

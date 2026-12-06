@@ -207,9 +207,16 @@ export type ImportRun = {
 export type SourceCheck = {
   source: string;
   checkedAt?: string | null;
+  lastSuccessAt?: string | null;
   status: "checked" | "failed" | "pending";
   nextDueAt?: string | null;
   scheduleStatus?: "running" | "interrupted" | "late" | "checked" | "failed" | null;
+};
+
+export type GraphQuality = {
+  checkedAt: string;
+  contradictoryDates: number;
+  unresolvedIdentityGroups: number;
 };
 
 export type Graph = {
