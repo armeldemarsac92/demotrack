@@ -89,13 +89,20 @@ export function Hierarchy({ related, empty }: { related: Related[]; empty: strin
   );
 }
 
+const decisionLabels: Partial<Record<string, string>> = {
+  nomination: "Nomination",
+  fin_fonctions: "Fin de fonctions",
+  delegation_signature: "Délégation de signature",
+  maintien_detachement: "Maintien en détachement",
+};
+
 export function Decisions({ decisions }: { decisions: Decision[] }) {
   return (
     <ol className="timeline">
       {decisions.map((decision) => (
         <li key={decision.id}>
           <div className="position-tags">
-            <span className="tag">{decision.kind === "nomination" ? "Nomination" : "Fin de fonctions"}</span>
+            <span className="tag">{decisionLabels[decision.kind] ?? "Mesure officielle"}</span>
           </div>
           <h3>{decision.title}</h3>
           {decision.contextExcerpt && <blockquote>{decision.contextExcerpt}</blockquote>}

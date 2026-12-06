@@ -26,7 +26,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 5;
+    internal const int ExtractionVersion = 6;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -277,7 +277,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                     article.PublishedAt == version.PublishedAt && article.SignedAt == version.SignedAt &&
                     article.Nature == version.Nature &&
                     article.Nor == version.Nor &&
-                    (version.GovernmentComposition ? article.GovernmentTitle == version.Title : article.GovernmentTitle is null))
+                    (version.GovernmentComposition ? article.GovernmentTitle == version.Title : article.GovernmentTitle is null) &&
+                    (version.AdditionalMeasure ? article.AdditionalMeasureTitle == version.Title : article.AdditionalMeasureTitle is null))
                 {
                     facts.AddRange(article.Facts);
                 }
@@ -332,15 +333,18 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         var nature = Field(common, "NATURE");
         var publishedAt = ParsePublication(Field(chronicle, "DATE_PUBLI"), window);
         var governmentComposition = IsGovernmentComposition(nature, title);
+        var additionalMeasure = ReadAdditionalMeasureKind(title) is not null;
         if (nature is not ("ARRETE" or "DECRET" or "DECISION") || publishedAt is null ||
             Field(chronicle, "CID") != Field(common, "ID") ||
-            title is null || title.Length > 700 || (!governmentComposition && !ActTitle().IsMatch(title)) || ExcludedScope().IsMatch(title))
+            title is null || title.Length > 700 || ExcludedScope().IsMatch(title) ||
+            (!governmentComposition && !additionalMeasure && !ActTitle().IsMatch(title)))
         {
             return null;
         }
 
         return new TextVersion(title, nature, Field(chronicle, "NOR"), publishedAt.Value,
-            ParseDate(Field(chronicle, "DATE_TEXTE")), Field(details, "AUTORITE"), Field(details, "MINISTERE"), governmentComposition);
+            ParseDate(Field(chronicle, "DATE_TEXTE")), Field(details, "AUTORITE"), Field(details, "MINISTERE"),
+            governmentComposition, additionalMeasure);
     }
 
     private static ArticleStatements? ReadArticle(XElement article, string id, string path, PublicationWindow window)
@@ -357,15 +361,20 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         }
 
         var governmentTitle = ReadGovernmentTitle(context, textId, nature);
+        var title = context?.Elements("TITRE_TXT")
+            .FirstOrDefault(element => Attribute(element, "id_txt") == textId)?.Value.Trim();
+        var additionalMeasure = ReadAdditionalMeasureKind(title);
         var excerpts = ArticleLines(content);
-        var facts = governmentTitle is null
-            ? ReadInstitutionalFacts(id, path, excerpts)
-            : ReadGovernmentFacts(id, path, excerpts);
+        var facts = governmentTitle is not null
+            ? ReadGovernmentFacts(id, path, excerpts)
+            : additionalMeasure is not null
+                ? ReadAdditionalMeasureFacts(id, path, excerpts, additionalMeasure)
+                : ReadInstitutionalFacts(id, path, excerpts);
         return facts.Count == 0
             ? null
             : new ArticleStatements(textId, nature, Attribute(context, "nor"), publishedAt.Value,
                 ParseDate(Attribute(context, "date_signature")),
-                facts.DistinctBy(fact => fact.Id).ToArray(), governmentTitle);
+                facts.DistinctBy(fact => fact.Id).ToArray(), governmentTitle, additionalMeasure is null ? null : title);
     }
 
     private static List<JorfFact> ReadInstitutionalFacts(string id, string path, string[] excerpts)
@@ -498,7 +507,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     private sealed record TextVersion(
         string Title, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, string? Authority, string? Ministry,
-        bool GovernmentComposition)
+        bool GovernmentComposition, bool AdditionalMeasure)
     {
         public long RetainedBytes => 384 + 2L *
             (Title.Length + Nature.Length + (Nor?.Length ?? 0) + (Authority?.Length ?? 0) + (Ministry?.Length ?? 0));
@@ -506,9 +515,10 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     private sealed record ArticleStatements(
         string TextId, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, IReadOnlyList<JorfFact> Facts,
-        string? GovernmentTitle)
+        string? GovernmentTitle, string? AdditionalMeasureTitle)
     {
-        public long RetainedBytes => 256 + 2L * (TextId.Length + Nature.Length + (Nor?.Length ?? 0) + (GovernmentTitle?.Length ?? 0)) +
+        public long RetainedBytes => 256 + 2L * (TextId.Length + Nature.Length + (Nor?.Length ?? 0) +
+            (GovernmentTitle?.Length ?? 0) + (AdditionalMeasureTitle?.Length ?? 0)) +
             Facts.Sum(fact => 320 + 2L * (fact.Id.Length + fact.Kind.Length + fact.PersonName.Length +
                 (fact.EffectiveAt?.Length ?? 0) + fact.ArticleId.Length + fact.Locator.Length + fact.Excerpt.Length +
                 (fact.ContextLocator?.Length ?? 0) + (fact.ContextExcerpt?.Length ?? 0) + (fact.GovernmentRole?.Length ?? 0)));
