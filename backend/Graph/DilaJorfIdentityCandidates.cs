@@ -26,16 +26,6 @@ internal sealed partial class GraphStore
         """;
 
     private static string DilaJorfCandidateProofs => $$"""
-        CALL () {
-            MATCH (archive:SourceDocument {connector: 'jorf', imported: true})
-            WHERE archive.id IN coalesce($jorfDocumentIds, [])
-                AND NOT EXISTS { MATCH (:Withdrawal {id: archive.id}) }
-            MATCH (archive)<-[:SUPPORTED_BY]-(fact:Decision)-[:ESTABLISHED_BY]->(target:LegalText)
-            MATCH (name:Person)-[:SUBJECT_OF]->(fact)
-            WHERE fact.kind IN ['nomination', 'fin_fonctions'] AND name.name IS NOT NULL
-            RETURN collect(DISTINCT target.id) AS targetedTexts,
-                collect(DISTINCT CASE WHEN fact.kind = 'fin_fonctions' THEN {{DilaJorfName("name.name")}} END) AS targetedNames
-        }
         MATCH (directory:SourceState {id: 'dila'})
         MATCH (dilaDocument:SourceDocument {id: directory.currentDocumentId, connector: 'dila', imported: true})
         MATCH (dilaPerson:Person)-[:HELD]->(position:Position)-[assignment:SUPPORTED_BY]->(dilaDocument)
@@ -50,12 +40,23 @@ internal sealed partial class GraphStore
             dilaPerson.givenName + ' ' + dilaPerson.familyName AS dilaName
         UNWIND references AS reference
         MATCH (:LegalText {id: reference.textId})
-        WITH dilaDocument, targetedTexts, targetedNames, dilaPerson, dilaName, position, organization, service, assignment,
+        WITH dilaDocument, dilaPerson, dilaName, position, organization, service, assignment,
             collect(DISTINCT reference) AS references
-        WITH dilaDocument, targetedTexts, targetedNames,
+        WITH dilaDocument,
             collect({ personId: dilaPerson.id, name: dilaName, positionId: position.id, organizationId: organization.id,
                 role: position.title, organization: service.name, locator: assignment.locator, references: references,
                 normalizedName: {{DilaJorfName("dilaName")}} }) AS assignments
+        // Keep the archive scope out of the grouping keys for individual assignments.
+        CALL () {
+            MATCH (archive:SourceDocument {connector: 'jorf', imported: true})
+            WHERE archive.id IN coalesce($jorfDocumentIds, [])
+                AND NOT EXISTS { MATCH (:Withdrawal {id: archive.id}) }
+            MATCH (archive)<-[:SUPPORTED_BY]-(fact:Decision)-[:ESTABLISHED_BY]->(target:LegalText)
+            MATCH (name:Person)-[:SUBJECT_OF]->(fact)
+            WHERE fact.kind IN ['nomination', 'fin_fonctions'] AND name.name IS NOT NULL
+            RETURN collect(DISTINCT target.id) AS targetedTexts,
+                collect(DISTINCT CASE WHEN fact.kind = 'fin_fonctions' THEN {{DilaJorfName("name.name")}} END) AS targetedNames
+        }
         WITH dilaDocument, assignments, [a IN assignments
             WHERE ($dilaPersonId IS NULL OR a.personId = $dilaPersonId)
                 AND ($jorfDocumentIds IS NULL OR a.normalizedName IN targetedNames
