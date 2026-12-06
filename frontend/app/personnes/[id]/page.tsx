@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { EvidenceList } from "@/components/evidence";
 import { Decisions, ProfileHeader, Timeline } from "@/components/profile";
-import { type Person, getApi, readEntitySegment } from "@/lib/api";
+import { type Person, type VerifiedIdentity, entityPath, getApi, readEntitySegment } from "@/lib/api";
 import { displayStatus } from "@/lib/format";
 
 type Props = { params: Promise<{ id: string }> };
@@ -12,6 +13,7 @@ const resolutionLabels = {
   "source-scoped": "Identité propre à la source",
   "source-local": "Identité propre à la source",
   corroborated: "Identité corroborée",
+  "documented-identity": "Identité consolidée avec preuves",
   ambiguous: "Identité ambiguë",
   unknown: "État inconnu",
 };
@@ -26,7 +28,10 @@ export async function generateMetadata({ params }: Props) {
 export default async function PersonPage({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
-  const person = await getApi<Person>(`/api/persons/${encodeURIComponent(id)}`);
+  const [person, identity] = await Promise.all([
+    getApi<Person>(`/api/persons/${encodeURIComponent(id)}`),
+    getApi<VerifiedIdentity>(`/api/persons/${encodeURIComponent(id)}/verified-identity`).catch(() => null),
+  ]);
   if (!person) notFound();
 
   return (
@@ -56,6 +61,24 @@ export default async function PersonPage({ params }: Props) {
           <dl className="metadata">
             <div className="metadata-full"><dt>État du rapprochement</dt><dd>{displayStatus(person.resolutionStatus, resolutionLabels)}</dd></div>
           </dl>
+          {identity && identity.id !== person.id && (
+            <p><Link className="text-link" href={entityPath(identity)}>Voir le parcours consolidé</Link></p>
+          )}
+          {identity && identity.id === person.id && (
+            <>
+              <p>La notice et l’export parlementaire concordent sur le nom, l’institution et les années du premier et du dernier mandat.</p>
+              <ul>
+                {identity.identities.map(observed => (
+                  <li key={observed.id}>
+                    <Link className="text-link" href={entityPath(observed)}>
+                      {observed.id.startsWith("senat:") ? "Fiche du Sénat" : "Fiche de la notice institutionnelle"}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <EvidenceList sources={identity.sources} />
+            </>
+          )}
           <Link className="text-link" href="/methode#identites">Règles de rapprochement</Link>
         </aside>
       </div>

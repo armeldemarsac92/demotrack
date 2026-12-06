@@ -66,16 +66,17 @@ internal sealed class OutboxRelay(GraphStore graph, IBus bus, ILogger<OutboxRela
         activity?.SetTag("messaging.message.id", reservation.EventId);
         activity?.SetTag("outbox.attempt", reservation.Attempt);
 
-        var failure = "unsupported_event";
-        TimeSpan? retryDelay = null;
-        if (reservation.Message is { } message)
+        var failure = reservation switch
         {
-            failure = await PublishAsync(message, token);
-            if (failure is not null && reservation.Attempt < MaxAttempts)
-            {
-                var seconds = Math.Min(240, 5 * Math.Pow(2, reservation.Attempt - 1));
-                retryDelay = TimeSpan.FromSeconds(seconds * (1 + Random.Shared.NextDouble() / 4));
-            }
+            { Message: { } snapshot } => await PublishAsync(snapshot, reservation.EventId, token),
+            { IdentityChange: { } identity } => await PublishAsync(identity, reservation.EventId, token),
+            _ => "unsupported_event"
+        };
+        TimeSpan? retryDelay = null;
+        if (failure is not null and not "unsupported_event" && reservation.Attempt < MaxAttempts)
+        {
+            var seconds = Math.Min(240, 5 * Math.Pow(2, reservation.Attempt - 1));
+            retryDelay = TimeSpan.FromSeconds(seconds * (1 + Random.Shared.NextDouble() / 4));
         }
 
         if (failure is not null) activity?.SetStatus(ActivityStatusCode.Error, failure);
@@ -103,7 +104,7 @@ internal sealed class OutboxRelay(GraphStore graph, IBus bus, ILogger<OutboxRela
         }
     }
 
-    private async Task<string?> PublishAsync(SourceSnapshotValidated message, CancellationToken token)
+    private async Task<string?> PublishAsync<T>(T message, Guid eventId, CancellationToken token) where T : class
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(PublishTimeout);
@@ -111,8 +112,8 @@ internal sealed class OutboxRelay(GraphStore graph, IBus bus, ILogger<OutboxRela
         {
             await bus.Publish(message, context =>
             {
-                context.MessageId = message.EventId;
-                context.CorrelationId = message.EventId;
+                context.MessageId = eventId;
+                context.CorrelationId = eventId;
                 context.Durable = true;
                 context.Mandatory = true;
             }, timeout.Token);
@@ -129,7 +130,7 @@ internal sealed class OutboxRelay(GraphStore graph, IBus bus, ILogger<OutboxRela
         catch (Exception exception) when (!token.IsCancellationRequested)
         {
             logger.LogWarning("Publication de l’événement {EventId} interrompue ({ExceptionType})",
-                message.EventId, exception.GetType().Name);
+                eventId, exception.GetType().Name);
             return "publish_failed";
         }
     }

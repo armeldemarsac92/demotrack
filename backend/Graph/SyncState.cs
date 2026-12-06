@@ -10,25 +10,25 @@ internal sealed partial class GraphStore
     {
         var rows = await ExecuteAsync(
             """
-            MATCH (check:SyncCheck {source: $source, status: 'checked'})
+            MATCH (check:SyncCheck {source: $source})
             RETURN check.etag AS etag, check.lastModified AS lastModified
             """,
             new { source }, write: false, token);
         return rows.Count == 0 ? null : new SourceValidator(rows[0]["etag"] as string, rows[0]["lastModified"] as string);
     }
 
-    public async Task RecordSourceCheckAsync(
-        string source, string checkedAt, string status, SourceValidator? validator, CancellationToken token)
+    public async Task<bool> NeedsHatvpSnapshotBootstrapAsync(CancellationToken token)
     {
-        await ExecuteAsync(
+        var rows = await ExecuteAsync(
             """
-            MERGE (check:SyncCheck {source: $source})
-            SET check.checkedAt = $checkedAt, check.status = $status
-            FOREACH (_ IN CASE WHEN $acceptValidator THEN [1] ELSE [] END |
-                SET check.etag = $etag, check.lastModified = $lastModified)
-            """,
-            new { source, checkedAt, status, acceptValidator = validator is not null,
-                etag = validator?.Etag, lastModified = validator?.LastModified }, write: true, token);
+            MATCH (state:SourceState {id: 'hatvp'})
+            WHERE state.currentDocumentId IS NOT NULL AND NOT EXISTS {
+                MATCH (:DomainEvent {idempotencyKey: state.id + ':' + toString(state.acceptedSequence),
+                    eventType: 'SourceSnapshotValidated', schemaVersion: 1})
+            }
+            RETURN state.id
+            """, null, write: false, token);
+        return rows.Count != 0;
     }
 
     public async Task<string[]> ImportedJorfFilenamesAsync(CancellationToken token)
@@ -85,8 +85,26 @@ internal sealed partial class GraphStore
 
     public Task<Dictionary<string, object?>[]> SyncChecksAsync(CancellationToken token) =>
         MapsAsync("""
-            MATCH (check:SyncCheck)
-            WHERE NOT check.source STARTS WITH 'entreprises:' AND check.source <> 'recusals-stock'
-            RETURN check {.source, .checkedAt, .status} AS data ORDER BY check.source
+            CALL () {
+                MATCH (check:SyncCheck) RETURN check.source AS source
+                UNION
+                MATCH (schedule:SourceSchedule) RETURN schedule.id AS source
+            }
+            WITH source WHERE NOT source STARTS WITH 'entreprises:'
+                AND NOT source IN ['recusals-stock', 'wikidata', 'identity', 'cada', 'inpi']
+            OPTIONAL MATCH (check:SyncCheck {source: source})
+            OPTIONAL MATCH (schedule:SourceSchedule {id: source})
+            WITH source, check, schedule, datetime.realtime('+00:00') AS now
+            RETURN {source: source, checkedAt: check.checkedAt, status: coalesce(check.status, 'pending'),
+                nextDueAt: toString(schedule.nextDueAt), lastAttemptAt: toString(schedule.lastAttemptAt),
+                lastSuccessAt: toString(schedule.lastSuccessAt), lastFailureAt: toString(schedule.lastFailureAt),
+                lastFailure: schedule.lastFailure, consecutiveFailures: schedule.consecutiveFailures,
+                cadenceDays: schedule.cadenceDays,
+                scheduleStatus: CASE
+                    WHEN schedule.claimId IS NOT NULL AND schedule.leaseUntil > now THEN 'running'
+                    WHEN schedule.claimId IS NOT NULL THEN 'interrupted'
+                    WHEN schedule.nextDueAt <= now AND schedule.lastOutcome IS NULL THEN 'late'
+                    ELSE schedule.lastOutcome END
+            } AS data ORDER BY source
             """, null, token);
 }

@@ -189,6 +189,7 @@ internal sealed partial class GraphStore
             """, new { id }, cancellationToken);
 
     public Task<Dictionary<string, object?>?> PersonAsync(string id, CancellationToken cancellationToken) =>
+        id.StartsWith("canonical:person:", StringComparison.Ordinal) ? ReadCanonicalPersonAsync(id, cancellationToken) :
         id.StartsWith("jorf:", StringComparison.Ordinal) ? JorfPersonAsync(id, cancellationToken) :
         SingleMapAsync(
             ActiveSnapshot +
@@ -261,9 +262,11 @@ internal sealed partial class GraphStore
                 MATCH (run:ImportRun {source: state.id})
                 RETURN run ORDER BY run.startedAt DESC LIMIT 1
             }
+            OPTIONAL MATCH (accepted:DomainEvent {idempotencyKey: state.id + ':' + toString(state.acceptedSequence),
+                eventType: 'SourceSnapshotValidated', schemaVersion: 1})
             RETURN run { .source, .startedAt, .finishedAt, .status, .received, .valid, .rejected, .unresolved,
                 .duplicates, .excluded, .contradictions, publishedAt: state.publishedAt, lastSuccessfulAt: state.lastSuccessfulAt,
-                acceptedPublishedAt: state.acceptedPublishedAt, lastAcceptedAt: state.lastAcceptedAt,
+                acceptedPublishedAt: accepted.sourcePublishedAt, lastAcceptedAt: accepted.recordedAt,
                 projectionPending: coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) } AS data
             ORDER BY run.source
             """, null, cancellationToken);
@@ -307,7 +310,7 @@ internal sealed partial class GraphStore
             CALL () {
                 MATCH (target {id: $id})
                 WHERE target:Person OR target:Position OR target:Organization OR target:Declaration OR
-                    target:Decision OR target:PublicContract OR target:PublicContractVersion OR
+                    target:Decision OR target:CanonicalPerson OR target:PublicContract OR target:PublicContractVersion OR
                     target:PublicContractModification OR target:LobbyingExercise OR target:LobbyingActivity
                     OR target:EthicsOpinion OR target:Recusal OR target:Amendment
                 RETURN coalesce(target.stableId, target.id) AS targetId

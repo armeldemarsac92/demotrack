@@ -65,9 +65,10 @@ builder.Services.AddSingleton<BiographyConnector>();
 builder.Services.AddSingleton<BiographyImport>();
 builder.Services.AddSingleton<JorfCatalogueReader>();
 builder.Services.AddSingleton<DailyImportWorker>();
+builder.Services.AddSingleton<IdentityReconciler>();
 if (args is ["worker"])
 {
-    builder.Services.AddEventDelivery<DilaProjectionConsumer>(builder.Configuration);
+    builder.Services.AddEventDelivery<SnapshotProjectionConsumer>(builder.Configuration);
     builder.Services.AddHostedService(provider => provider.GetRequiredService<DailyImportWorker>());
 }
 foreach (var source in new[]
@@ -130,8 +131,9 @@ if (args.Length != 0)
     if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
         or "biographies" or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
-        or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit"] or ["sync"]
-        or ["outbox", "retry" or "replay", _] or ["projection", "rebuild", "dila"]))
+        or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit" or "reconcile"]
+        or ["identity", "revoke" or "restore", _] or ["sync"]
+        or ["outbox", "retry" or "replay", _] or ["outbox", "recover"] or ["projection", "rebuild", "dila" or "hatvp"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
         return 2;
@@ -153,10 +155,18 @@ if (args.Length != 0)
     }
 
     await graph.InitializeAsync(command.Token);
-    if (args is ["projection", "rebuild", "dila"])
+    if (args is ["outbox", "recover"])
     {
-        var rebuilt = await graph.RebuildDilaProjectionAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);
-        Console.WriteLine(rebuilt ? "Projection DILA reconstruite." : "Aucune photographie DILA validée à reconstruire.");
+        var count = await graph.RecoverUnprojectedOutboxAsync(command.Token);
+        Console.WriteLine($"{count} événements confirmés sans projection remis en file.");
+        return 0;
+    }
+
+    if (args is ["projection", "rebuild", var projectionSource])
+    {
+        var rebuilt = await graph.RebuildSnapshotProjectionAsync(projectionSource, DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        var label = projectionSource.ToUpperInvariant();
+        Console.WriteLine(rebuilt ? $"Projection {label} reconstruite." : $"Aucune photographie {label} validée à reconstruire.");
         traces.ForceFlush();
         return rebuilt ? 0 : 1;
     }
@@ -187,6 +197,28 @@ if (args.Length != 0)
         Console.WriteLine($"{groups} groupes d’homonymes, {candidates} fiches à vérifier.");
         traces.ForceFlush();
         return 0;
+    }
+
+    if (args is ["identity", "reconcile"])
+    {
+        var count = await app.Services.GetRequiredService<IdentityReconciler>().RunAsync(command.Token);
+        Console.WriteLine($"{count} rapprochements validés et remis au worker de projection.");
+        traces.ForceFlush();
+        return 0;
+    }
+
+    if (args is ["identity", "revoke", var canonicalId])
+    {
+        var revoked = await graph.RevokeCanonicalIdentityAsync(canonicalId, DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        Console.WriteLine(revoked ? "Rapprochement révoqué." : "Aucun rapprochement actif à révoquer.");
+        return revoked ? 0 : 1;
+    }
+
+    if (args is ["identity", "restore", var reviewedId])
+    {
+        var restored = await app.Services.GetRequiredService<IdentityReconciler>().RestoreAsync(reviewedId, command.Token);
+        Console.WriteLine(restored ? "Rapprochement revalidé et remis en file." : "Aucun rapprochement révoqué avec des preuves actuelles concordantes.");
+        return restored ? 0 : 1;
     }
 
     if (args is ["purge-withdrawn", var id])

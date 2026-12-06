@@ -165,6 +165,11 @@ export type Person = Entity & {
   decisions?: Decision[];
 };
 
+export type VerifiedIdentity = Entity & {
+  identities: Entity[];
+  sources: Evidence[];
+};
+
 export type Paged<T> = {
   items: T[];
   page: number;
@@ -201,8 +206,10 @@ export type ImportRun = {
 
 export type SourceCheck = {
   source: string;
-  checkedAt: string;
-  status: "checked" | "failed";
+  checkedAt?: string | null;
+  status: "checked" | "failed" | "pending";
+  nextDueAt?: string | null;
+  scheduleStatus?: "running" | "interrupted" | "late" | "checked" | "failed" | null;
 };
 
 export type Graph = {

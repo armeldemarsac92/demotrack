@@ -10,6 +10,11 @@ internal sealed class WikidataImport(
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
         runner.RunAsync(Source, async (runId, _, token) =>
         {
+            if (!await graph.HasCurrentBiographySnapshotAsync(token))
+            {
+                throw new InvalidOperationException("La collecte Wikidata attend les premières notices biographiques publiées.");
+            }
+
             var snapshots = await connector.ReadAsync(token);
             foreach (var snapshot in snapshots)
             {

@@ -1,0 +1,153 @@
+namespace Demotrack.Graph;
+
+internal sealed record SourceScheduleClaim(string Source, string Id);
+
+internal sealed record SourceCheckObservation(string Source, bool Succeeded, SourceValidator? Validator);
+
+internal sealed partial class GraphStore
+{
+    public async Task PrepareSourceSchedulesAsync(
+        IReadOnlyDictionary<string, int> cadences, int hourUtc, bool updateExisting, CancellationToken token)
+    {
+        await ExecuteAsync(
+            """
+            UNWIND $sources AS source
+            WITH source, datetime.realtime('+00:00') AS now ORDER BY source.id
+            MERGE (schedule:SourceSchedule {id: source.id})
+            ON CREATE SET schedule.nextDueAt = datetime.truncate('day', now, {hour: $hourUtc}),
+                schedule.hourUtc = $hourUtc, schedule.cadenceDays = source.cadenceDays, schedule.consecutiveFailures = 0
+            WITH schedule, source, now WHERE $updateExisting
+            SET schedule._writeLock = true
+            REMOVE schedule._writeLock
+            WITH schedule, source, now
+            WHERE schedule.hourUtc <> $hourUtc OR schedule.cadenceDays <> source.cadenceDays
+            WITH schedule, source, now, datetime.truncate('day', coalesce(schedule.lastSuccessAt, now), {hour: $hourUtc}) AS slot
+            SET schedule.nextDueAt = CASE
+                    WHEN schedule.consecutiveFailures > 0 OR schedule.claimId IS NOT NULL THEN schedule.nextDueAt
+                    WHEN schedule.lastSuccessAt IS NULL THEN slot
+                    ELSE slot + duration({days: source.cadenceDays - CASE WHEN schedule.lastSuccessAt < slot THEN 1 ELSE 0 END})
+                END,
+                schedule.hourUtc = $hourUtc, schedule.cadenceDays = source.cadenceDays
+            """,
+            new
+            {
+                hourUtc, updateExisting,
+                sources = cadences.Select(entry => new Dictionary<string, object>
+                {
+                    ["id"] = entry.Key, ["cadenceDays"] = entry.Value
+                }).ToArray()
+            }, write: true, token);
+    }
+
+    public async Task<string[]> ReadySourceSchedulesAsync(
+        string[] sources, string? forceSince, int limit, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            UNWIND range(0, size($sources) - 1) AS priority
+            MATCH (schedule:SourceSchedule {id: $sources[priority]})
+            WITH schedule, priority, datetime.realtime('+00:00') AS now
+            WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
+                AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
+                     ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
+            RETURN schedule.id AS source
+            ORDER BY coalesce(schedule.leaseUntil, schedule.nextDueAt), priority
+            LIMIT $limit
+            """,
+            new { sources, forceSince, limit }, write: false, token);
+        return rows.Select(row => (string)row["source"]).ToArray();
+    }
+
+    public async Task<SourceScheduleClaim?> ClaimSourceScheduleAsync(
+        string source, string? forceSince, TimeSpan lease, CancellationToken token)
+    {
+        // Take the node's write lock before rechecking the deadline and ownership.
+        var rows = await ExecuteAsync(
+            """
+            MATCH (schedule:SourceSchedule {id: $source})
+            SET schedule._writeLock = true
+            REMOVE schedule._writeLock
+            WITH schedule, datetime.realtime('+00:00') AS now
+            WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
+                AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
+                     ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
+            WITH schedule, now, schedule.claimId IS NOT NULL AS expired
+            SET schedule.lastAttemptAt = now, schedule.claimId = randomUUID(),
+                schedule.leaseUntil = now + duration({seconds: $leaseSeconds}),
+                schedule.consecutiveFailures = schedule.consecutiveFailures + CASE WHEN expired THEN 1 ELSE 0 END,
+                schedule.lastFailure = CASE WHEN expired THEN 'lease_expired' ELSE schedule.lastFailure END,
+                schedule.lastFailureAt = CASE WHEN expired THEN now ELSE schedule.lastFailureAt END
+            RETURN schedule.claimId AS claimId
+            """,
+            new { source, forceSince, leaseSeconds = (long)lease.TotalSeconds }, write: true, token);
+        return rows.Count == 0 ? null : new SourceScheduleClaim(source, (string)rows[0]["claimId"]);
+    }
+
+    public async Task<bool> RenewSourceScheduleAsync(
+        SourceScheduleClaim claim, TimeSpan lease, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (schedule:SourceSchedule {id: $source})
+            SET schedule._writeLock = true
+            REMOVE schedule._writeLock
+            WITH schedule, datetime.realtime('+00:00') AS now
+            WHERE schedule.claimId = $claimId AND schedule.leaseUntil > now
+            SET schedule.leaseUntil = now + duration({seconds: $leaseSeconds})
+            RETURN schedule.id AS source
+            """,
+            new { source = claim.Source, claimId = claim.Id, leaseSeconds = (long)lease.TotalSeconds }, write: true, token);
+        return rows.Count != 0;
+    }
+
+    public async Task<bool> CompleteSourceScheduleAsync(SourceScheduleClaim claim, string? failure,
+        IReadOnlyList<SourceCheckObservation> observations, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (schedule:SourceSchedule {id: $source})
+            SET schedule._writeLock = true
+            REMOVE schedule._writeLock
+            WITH schedule, datetime.realtime('+00:00') AS now
+            WHERE schedule.claimId = $claimId AND schedule.leaseUntil > now
+            WITH schedule, now, datetime.truncate('day', now, {hour: schedule.hourUtc}) AS slot,
+                CASE WHEN $failure IS NULL THEN 0 WHEN $failure = 'interrupted' THEN schedule.consecutiveFailures
+                     ELSE schedule.consecutiveFailures + 1 END AS failures
+            SET schedule.lastOutcome = CASE WHEN $failure IS NULL THEN 'checked'
+                    WHEN $failure = 'interrupted' THEN 'interrupted' ELSE 'failed' END,
+                schedule.lastSuccessAt = CASE WHEN $failure IS NULL THEN now ELSE schedule.lastSuccessAt END,
+                schedule.lastFailureAt = CASE WHEN $failure IS NULL OR $failure = 'interrupted'
+                    THEN schedule.lastFailureAt ELSE now END,
+                schedule.lastFailure = CASE WHEN $failure = 'interrupted' THEN schedule.lastFailure
+                    ELSE coalesce($failure, schedule.lastFailure) END,
+                schedule.consecutiveFailures = failures,
+                schedule.nextDueAt = CASE
+                    WHEN $failure IS NULL
+                    THEN slot + duration({days: schedule.cadenceDays - CASE WHEN now < slot THEN 1 ELSE 0 END})
+                    WHEN $failure = 'interrupted' THEN now
+                    ELSE now + duration({minutes: CASE WHEN failures >= 8 THEN 360
+                        ELSE toInteger(5 * 2 ^ (failures - 1)) END})
+                END
+            REMOVE schedule.claimId, schedule.leaseUntil
+            FOREACH (observation IN $observations |
+                MERGE (check:SyncCheck {source: observation.source})
+                SET check.checkedAt = toString(now), check.status = observation.status
+                FOREACH (_ IN CASE WHEN observation.acceptValidator THEN [1] ELSE [] END |
+                    SET check.etag = observation.etag, check.lastModified = observation.lastModified))
+            RETURN schedule.id AS source
+            """,
+            new
+            {
+                source = claim.Source, claimId = claim.Id, failure,
+                observations = observations.Select(observation => new Dictionary<string, object?>
+                {
+                    ["source"] = observation.Source,
+                    ["status"] = observation.Succeeded ? "checked" : "failed",
+                    ["acceptValidator"] = observation.Validator is not null,
+                    ["etag"] = observation.Validator?.Etag,
+                    ["lastModified"] = observation.Validator?.LastModified
+                }).ToArray()
+            }, write: true, token);
+        return rows.Count != 0;
+    }
+}
