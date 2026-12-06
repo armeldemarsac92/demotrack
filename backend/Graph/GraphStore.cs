@@ -32,6 +32,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT ethics_opinion_id IF NOT EXISTS FOR (n:EthicsOpinion) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT recusal_id IF NOT EXISTS FOR (n:Recusal) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT identity_candidate_group IF NOT EXISTS FOR (n:IdentityCandidateGroup) REQUIRE n.searchName IS UNIQUE",
+            "CREATE CONSTRAINT internal_evidence_collection_id IF NOT EXISTS FOR (n:InternalEvidenceCollection) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT cada_assertion_id IF NOT EXISTS FOR (n:CadaAssertion) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT amendment_id IF NOT EXISTS FOR (n:Amendment) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT inpi_record_id IF NOT EXISTS FOR (n:InpiReviewedRecord) REQUIRE n.id IS UNIQUE",
