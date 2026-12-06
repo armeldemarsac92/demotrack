@@ -262,7 +262,9 @@ internal sealed partial class GraphStore
                 RETURN run ORDER BY run.startedAt DESC LIMIT 1
             }
             RETURN run { .source, .startedAt, .finishedAt, .status, .received, .valid, .rejected, .unresolved,
-                .duplicates, .excluded, .contradictions, publishedAt: state.publishedAt, lastSuccessfulAt: state.lastSuccessfulAt } AS data
+                .duplicates, .excluded, .contradictions, publishedAt: state.publishedAt, lastSuccessfulAt: state.lastSuccessfulAt,
+                acceptedPublishedAt: state.acceptedPublishedAt, lastAcceptedAt: state.lastAcceptedAt,
+                projectionPending: coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) } AS data
             ORDER BY run.source
             """, null, cancellationToken);
 

@@ -1,8 +1,10 @@
 using System.Threading.RateLimiting;
 using Demotrack;
+using Demotrack.Events;
 using Demotrack.Graph;
 using Demotrack.Ingestion;
 using Demotrack.Workers;
+using MassTransit.Logging;
 using Neo4j.Driver;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -65,6 +67,7 @@ builder.Services.AddSingleton<JorfCatalogueReader>();
 builder.Services.AddSingleton<DailyImportWorker>();
 if (args is ["worker"])
 {
+    builder.Services.AddEventDelivery<DilaProjectionConsumer>(builder.Configuration);
     builder.Services.AddHostedService(provider => provider.GetRequiredService<DailyImportWorker>());
 }
 foreach (var source in new[]
@@ -95,7 +98,7 @@ builder.Services.AddOpenTelemetry().ConfigureResource(resource => resource.AddSe
     {
         tracing.AddAspNetCoreInstrumentation(options =>
             options.EnrichWithHttpResponse = (activity, _) => activity.SetTag("url.query", null))
-            .AddHttpClientInstrumentation().AddSource(Telemetry.Name);
+            .AddHttpClientInstrumentation().AddSource(Telemetry.Name, DiagnosticHeaders.DefaultListenerName);
         if (consoleTelemetry) tracing.AddConsoleExporter();
         if (otlpTelemetry) tracing.AddOtlpExporter();
     })
@@ -127,7 +130,8 @@ if (args.Length != 0)
     if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
         or "biographies" or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
-        or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit"] or ["sync"]))
+        or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit"] or ["sync"]
+        or ["outbox", "retry" or "replay", _] or ["projection", "rebuild", "dila"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
         return 2;
@@ -149,6 +153,26 @@ if (args.Length != 0)
     }
 
     await graph.InitializeAsync(command.Token);
+    if (args is ["projection", "rebuild", "dila"])
+    {
+        var rebuilt = await graph.RebuildDilaProjectionAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        Console.WriteLine(rebuilt ? "Projection DILA reconstruite." : "Aucune photographie DILA validée à reconstruire.");
+        traces.ForceFlush();
+        return rebuilt ? 0 : 1;
+    }
+
+    if (args is ["outbox", var operation, var eventId])
+    {
+        if (!Guid.TryParseExact(eventId, "D", out var parsedEventId))
+        {
+            Console.Error.WriteLine("Indiquer l’identifiant UUID de l’événement.");
+            return 2;
+        }
+        var queued = await graph.RequeueOutboxAsync(parsedEventId, command.Token, includePublished: operation == "replay");
+        Console.WriteLine(queued ? "Événement remis en file." : "Aucune livraison réactivable pour cet événement.");
+        return queued ? 0 : 1;
+    }
+
     if (args is ["sync"])
     {
         var success = await app.Services.GetRequiredService<DailyImportWorker>().RunOnceAsync(command.Token);
@@ -221,10 +245,18 @@ await graph.InitializeAsync(app.Lifetime.ApplicationStopping);
 app.UseExceptionHandler();
 app.UseRateLimiter();
 app.MapOpenApi();
+app.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));
 app.MapGet("/health", async (CancellationToken cancellationToken) =>
 {
-    await graph.CheckAsync(cancellationToken);
-    return Results.Ok(new { status = "ready" });
+    try
+    {
+        await graph.CheckAsync(cancellationToken);
+        return Results.Ok(new { status = "ready" });
+    }
+    catch (Neo4jException) when (!cancellationToken.IsCancellationRequested)
+    {
+        return Results.Json(new { status = "not_ready" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
 });
 app.MapPublicApi();
 await app.RunAsync();

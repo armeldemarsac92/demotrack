@@ -4,7 +4,7 @@ namespace Demotrack.Graph;
 
 internal sealed record SourceLease(
     string? CurrentDocumentId, string? PublishedAt, long Organizations, long Positions, long Links, long Records,
-    string? ExportLastModified, string? CollectionVersion);
+    string? ExportLastModified, string? CollectionVersion, string? AcceptedDocumentId, string? AcceptedPublishedAt);
 
 internal sealed partial class GraphStore
 {
@@ -22,10 +22,12 @@ internal sealed partial class GraphStore
             SET state.owner = $runId, state.leaseUntil = datetime() + duration({minutes: $leaseMinutes})
             CREATE (:ImportRun {id: $runId, source: $source, startedAt: $now, status: 'running'})
             RETURN state.currentDocumentId AS documentId, state.publishedAt AS publishedAt,
-                coalesce(state.organizations, 0) AS organizations,
-                coalesce(state.positions, 0) AS positions, coalesce(state.hierarchyLinks, 0) AS links,
+                coalesce(state.acceptedOrganizations, state.organizations, 0) AS organizations,
+                coalesce(state.acceptedPositions, state.positions, 0) AS positions,
+                coalesce(state.acceptedHierarchyLinks, state.hierarchyLinks, 0) AS links,
                 coalesce(state.records, 0) AS records, state.exportLastModified AS lastModified,
-                state.collectionVersion AS collectionVersion
+                state.collectionVersion AS collectionVersion,
+                state.acceptedDocumentId AS acceptedDocumentId, state.acceptedPublishedAt AS acceptedPublishedAt
             """,
             new { source, runId, now, leaseMinutes = source is "jorf" or "recusals" ? 30 : 15 }, write: true, cancellationToken);
         if (result.Count == 0)
@@ -36,7 +38,8 @@ internal sealed partial class GraphStore
         var row = result[0];
         return new SourceLease(row["documentId"] as string, row["publishedAt"] as string,
             (long)row["organizations"], (long)row["positions"], (long)row["links"], (long)row["records"],
-            row["lastModified"] as string, row["collectionVersion"] as string);
+            row["lastModified"] as string, row["collectionVersion"] as string,
+            row["acceptedDocumentId"] as string, row["acceptedPublishedAt"] as string);
     }
 
     public async Task WriteDilaAsync(string runId, DilaSnapshot snapshot, CancellationToken cancellationToken)
@@ -145,39 +148,6 @@ internal sealed partial class GraphStore
         if (rows.Count == 0 || (!allowEmpty && (long)rows.Single()["written"] == 0))
         {
             throw new InvalidOperationException($"Le lot de la source {source} n’a pas été écrit.");
-        }
-    }
-
-    public async Task CompleteDilaAsync(
-        string runId, DilaSnapshot snapshot, bool unchanged, string now, CancellationToken cancellationToken)
-    {
-        var rows = await ExecuteAsync(
-            """
-            MATCH (state:SourceState {id: 'dila'})
-            SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
-            WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
-            MATCH (run:ImportRun {id: $runId}), (document:SourceDocument {id: $documentId})
-            SET state.currentDocumentId = document.id, state.publishedAt = document.publishedAt,
-                state.organizations = $organizations, state.positions = $positions, state.hierarchyLinks = $hierarchyLinks,
-                state.lastSuccessfulAt = $now, state.owner = null, state.leaseUntil = null
-            SET run.finishedAt = $now, run.status = $status, run.publishedAt = document.publishedAt,
-                run.received = $received, run.valid = $valid, run.rejected = $rejected, run.unresolved = $positions,
-                run.duplicates = $duplicates
-            MERGE (run)-[:USED]->(document)
-            SET document.imported = true
-            RETURN run.id AS id
-            """,
-            new
-            {
-                runId, documentId = snapshot.Document.Id, now, status = unchanged ? "unchanged" : "succeeded",
-                received = snapshot.Received, rejected = snapshot.Rejected, duplicates = snapshot.Duplicates,
-                organizations = snapshot.Organizations.Count, positions = snapshot.Positions.Count,
-                hierarchyLinks = snapshot.Hierarchy.Count,
-                valid = snapshot.Organizations.Count + snapshot.Positions.Count + snapshot.Hierarchy.Count
-            }, write: true, cancellationToken);
-        if (rows.Count == 0)
-        {
-            throw new InvalidOperationException("La publication DILA a perdu son verrou.");
         }
     }
 
