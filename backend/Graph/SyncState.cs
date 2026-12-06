@@ -17,17 +17,17 @@ internal sealed partial class GraphStore
         return rows.Count == 0 ? null : new SourceValidator(rows[0]["etag"] as string, rows[0]["lastModified"] as string);
     }
 
-    public async Task<bool> NeedsHatvpSnapshotBootstrapAsync(CancellationToken token)
+    public async Task<bool> NeedsSnapshotBootstrapAsync(string source, CancellationToken token)
     {
         var rows = await ExecuteAsync(
             """
-            MATCH (state:SourceState {id: 'hatvp'})
+            MATCH (state:SourceState {id: $source})
             WHERE state.currentDocumentId IS NOT NULL AND NOT EXISTS {
                 MATCH (:DomainEvent {idempotencyKey: state.id + ':' + toString(state.acceptedSequence),
                     eventType: 'SourceSnapshotValidated', schemaVersion: 1})
             }
             RETURN state.id
-            """, null, write: false, token);
+            """, new { source }, write: false, token);
         return rows.Count != 0;
     }
 
