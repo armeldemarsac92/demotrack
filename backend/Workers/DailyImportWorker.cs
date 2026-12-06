@@ -404,10 +404,18 @@ internal sealed class DailyImportWorker(
             var imported = await importer.RunAsync(siren, token);
             success &= imported;
             observations.Add(new SourceCheckObservation("entreprises:" + siren, imported, null));
-            await Task.Delay(TimeSpan.FromMilliseconds(250), clock, token);
         }
 
-        return success;
+        if (!success) return false;
+
+        var connector = services.GetRequiredService<EntrepriseConnector>();
+        foreach (var (key, name) in await graph.EmployerNamesToCheckAsync(token))
+        {
+            var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
+            await graph.RecordEmployerCandidatesAsync(key, url, candidates, clock.GetUtcNow().ToString("O"), token);
+        }
+
+        return true;
     }
 
     private async Task<CheckResult> ProbeAsync(

@@ -60,12 +60,8 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
             return null;
         }
 
-        var nature = ReadString(result, "nature_juridique");
-        if (nature is not { Length: 4 } || !nature.All(char.IsAsciiDigit) || nature[0] < '3' ||
-            (result.TryGetProperty("complements", out var complements) &&
-             complements.ValueKind == JsonValueKind.Object &&
-             complements.TryGetProperty("est_entrepreneur_individuel", out var individu) &&
-             individu.ValueKind == JsonValueKind.True))
+        var nature = CorporateLegalForm(result);
+        if (nature is null)
         {
             return null;
         }
@@ -101,6 +97,39 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
             "Données agrégées, licence selon la source primaire", hash);
         return new EntrepriseRecord(document, siren, denomination, sigle, activityCode, nature, state,
             created, closed, headquarters);
+    }
+
+    public async Task<(string Url, string[] Sirens)> FindCorporateCandidatesAsync(string name, CancellationToken token)
+    {
+        var url = SearchUrl + Uri.EscapeDataString(name) + "&per_page=5";
+        var payload = await DownloadAsync(url, token);
+        using var json = JsonDocument.Parse(payload);
+        var root = json.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("results", out var results) ||
+            results.ValueKind != JsonValueKind.Array || results.GetArrayLength() > 5)
+        {
+            throw new InvalidDataException("La réponse de recherche des unités légales est incohérente.");
+        }
+
+        var candidates = results.EnumerateArray().Where(result => result.ValueKind == JsonValueKind.Object &&
+            ReadString(result, "statut_diffusion") == "O" && CorporateLegalForm(result) is not null)
+            .Select(result => ReadString(result, "siren")).OfType<string>()
+            .Where(IsSiren).Distinct(StringComparer.Ordinal).ToArray();
+        return (url, candidates);
+    }
+
+    private static string? CorporateLegalForm(JsonElement result)
+    {
+        var nature = ReadString(result, "nature_juridique");
+        if (nature is not { Length: 4 } || !nature.All(char.IsAsciiDigit) || nature[0] < '3' ||
+            (result.TryGetProperty("complements", out var complements) &&
+             complements.ValueKind == JsonValueKind.Object &&
+             complements.TryGetProperty("est_entrepreneur_individuel", out var individual) &&
+             individual.ValueKind == JsonValueKind.True))
+        {
+            return null;
+        }
+        return nature;
     }
 
     private async Task<byte[]> DownloadAsync(string url, CancellationToken cancellationToken)
