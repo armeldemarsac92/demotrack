@@ -15,6 +15,7 @@ var builder = WebApplication.CreateBuilder();
 var consoleTelemetry = builder.Configuration.GetValue<bool>("Telemetry:Console");
 var otlpTelemetry = !string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.None);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(_ =>
 {
@@ -98,9 +99,9 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddOpenTelemetry().ConfigureResource(resource => resource.AddService("demotrack"))
     .WithTracing(tracing =>
     {
-        tracing.AddAspNetCoreInstrumentation(options =>
-            options.EnrichWithHttpResponse = (activity, _) => activity.SetTag("url.query", null))
-            .AddHttpClientInstrumentation().AddSource(Telemetry.Name, DiagnosticHeaders.DefaultListenerName);
+        tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation()
+            .AddSource(Telemetry.Name, DiagnosticHeaders.DefaultListenerName)
+            .AddProcessor(new HttpUrlRedaction());
         if (consoleTelemetry) tracing.AddConsoleExporter();
         if (otlpTelemetry) tracing.AddOtlpExporter();
     })
@@ -136,7 +137,7 @@ if (args.Length != 0)
         or ["identity", "revoke" or "restore", _] or ["sync"] or ["quality"]
         or ["outbox", "retry" or "replay", _] or ["outbox", "recover"]
         or ["projection", "rebuild", "entreprises", _]
-        or ["projection", "rebuild", "wikidata" or "cada"]
+        or ["projection", "rebuild", "wikidata" or "cada" or "identity"]
         or ["projection", "rebuild", "dila" or "hatvp" or "lobbying" or "ethics" or "recusals" or "biographies" or "jorf" or "decp"
             or "assemblee" or "senat" or "assemblee-votes" or "senat-votes" or "assemblee-amendments" or "senat-amendments"]))
     {
@@ -192,9 +193,13 @@ if (args.Length != 0)
     if (args is ["projection", "rebuild", var projectionSource])
     {
         var now = DateTimeOffset.UtcNow.ToString("O");
-        var rebuilt = projectionSource is WikidataConnector.Source or CadaConnector.Source
-            ? await graph.RebuildInternalEvidenceAsync(projectionSource, now, command.Token)
-            : await graph.RebuildSnapshotProjectionAsync(projectionSource, now, command.Token);
+        var rebuilt = projectionSource switch
+        {
+            "identity" => await graph.RebuildCanonicalIdentitiesAsync(now, command.Token),
+            WikidataConnector.Source or CadaConnector.Source =>
+                await graph.RebuildInternalEvidenceAsync(projectionSource, now, command.Token),
+            _ => await graph.RebuildSnapshotProjectionAsync(projectionSource, now, command.Token)
+        };
         var label = projectionSource.ToUpperInvariant();
         Console.WriteLine(rebuilt ? $"Projection {label} reconstruite." : $"Aucune photographie {label} validée à reconstruire.");
         traces.ForceFlush();
