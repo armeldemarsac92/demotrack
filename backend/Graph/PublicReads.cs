@@ -264,7 +264,8 @@ internal sealed partial class GraphStore
             RETURN run { .source, .startedAt, .finishedAt, .status, .received, .valid, .rejected, .unresolved,
                 .duplicates, .excluded, .contradictions, publishedAt: state.publishedAt, lastSuccessfulAt: state.lastSuccessfulAt,
                 acceptedPublishedAt: state.acceptedPublishedAt, lastAcceptedAt: state.lastAcceptedAt,
-                projectionPending: coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) } AS data
+                projectionPending: CASE WHEN state.id = 'jorf' THEN coalesce(state.pendingProjections, 0) > 0
+                    ELSE coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) END } AS data
             ORDER BY run.source
             """, null, cancellationToken);
 
