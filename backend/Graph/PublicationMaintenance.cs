@@ -81,6 +81,32 @@ internal sealed partial class GraphStore
                 [entry IN declarationPositions WHERE NOT entry.exclusive | entry.position.id] AS preservedPositionIds,
                 emptyReviews
             CALL (facts) {
+                UNWIND facts AS fact
+                MATCH (event:DomainEvent {source: 'identity'})-[:OBSERVED_IDENTITY|USES_POSITION]->(fact)
+                MATCH (link:IdentityLink {id: event.aggregateId})
+                WITH DISTINCT link ORDER BY link.id
+                SET link.lockVersion = coalesce(link.lockVersion, 0) + 1,
+                    link.active = false, link.reconciliationDisabled = true
+                REMOVE link.reviewKey, link.biographyId, link.senatorId, link.biographyCollectionVersion,
+                    link.biographyDocumentId, link.senateDocumentId, link.biographyPositionId, link.firstMandateId,
+                    link.lastMandateId, link.biographyLocator, link.senatorLocator, link.firstMandateLocator, link.lastMandateLocator
+                WITH link
+                CALL (link) {
+                    MATCH (link)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->()
+                    DELETE proof
+                }
+                MATCH (event:DomainEvent {source: 'identity', aggregateId: link.id})
+                SET event.privacyRedactedAt = coalesce(event.privacyRedactedAt, $now)
+                REMOVE event.biographyId, event.senatorId, event.biographyCollectionVersion,
+                    event.biographyDocumentId, event.senateDocumentId, event.biographyPositionId, event.firstMandateId,
+                    event.lastMandateId, event.biographyLocator, event.senatorLocator, event.firstMandateLocator, event.lastMandateLocator
+                WITH event
+                CALL (event) {
+                    MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->()
+                    DELETE proof
+                }
+            }
+            CALL (facts) {
                 UNWIND facts AS position
                 MATCH (position:Position)-[:AT]->(:Organization)-[:DESCRIBED_BY]->(:OrganizationRecord)
                     -[proof:SUPPORTED_BY {positionId: position.id}]->(:SourceDocument)

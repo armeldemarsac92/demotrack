@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Demotrack.Graph;
@@ -148,7 +149,8 @@ internal sealed partial class GraphStore
             RETURN event.id AS id
             """, new
             {
-                eventId, now, restore, canonicalId = evidence.CanonicalId, reviewKey = JsonSerializer.Serialize(evidence),
+                eventId, now, restore, canonicalId = evidence.CanonicalId,
+                reviewKey = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(evidence))),
                 evidence = new
                 {
                     biographyId = evidence.BiographyId, senatorId = evidence.SenatorId,
@@ -198,6 +200,7 @@ internal sealed partial class GraphStore
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
             WITH event, link, CASE
                 WHEN processed IS NOT NULL THEN 'duplicate'
+                WHEN event.privacyRedactedAt IS NOT NULL THEN 'redacted'
                 WHEN link.reviewSequence > event.aggregateSequence
                     OR coalesce(link.projectedSequence, 0) >= event.aggregateSequence THEN 'superseded'
                 ELSE 'projected' END AS outcome
