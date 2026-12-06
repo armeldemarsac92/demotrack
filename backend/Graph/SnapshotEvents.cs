@@ -113,16 +113,17 @@ internal sealed partial class GraphStore
                     WHEN processed IS NOT NULL THEN 'duplicate'
                     WHEN coalesce(state.projectedSequence, 0) >= event.aggregateSequence THEN 'superseded'
                     // A more recent collection can already have removed a declaration or biography.
-                    WHEN $source IN ['hatvp', 'biographies'] AND state.acceptedSequence > event.aggregateSequence THEN 'superseded'
+                    WHEN ($source = 'hatvp' OR $source IN $biographySources)
+                        AND state.acceptedSequence > event.aggregateSequence THEN 'superseded'
                     ELSE 'projected' END AS outcome
             CALL (document, outcome) {
                 WITH document, outcome
-                WHERE $source = 'biographies' AND outcome IN ['projected', 'rebuilt']
-                MATCH (document)-[:HAS_BIOGRAPHY_NOTICE]->(notice:SourceDocument {connector: 'biographies'})
+                WHERE $source IN $biographySources AND outcome IN ['projected', 'rebuilt']
+                MATCH (document)-[:HAS_BIOGRAPHY_NOTICE]->(notice:SourceDocument {connector: $source})
                 RETURN collect(notice) AS biographyNotices
             }
             WITH event, document, run, state, outcome, biographyNotices
-            WHERE $source <> 'biographies' OR NOT outcome IN ['projected', 'rebuilt']
+            WHERE NOT $source IN $biographySources OR NOT outcome IN ['projected', 'rebuilt']
                 OR size(biographyNotices) = event.records
             CALL (biographyNotices) {
                 UNWIND biographyNotices AS notice
@@ -130,7 +131,20 @@ internal sealed partial class GraphStore
                 SET position.sector = proof.sector
                 RETURN count(*) AS biographyPositions
             }
-            FOREACH (_ IN CASE WHEN $source = 'biographies' AND outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
+            CALL (document, state, outcome) {
+                WITH document, state, outcome
+                WHERE $source = 'dila' AND outcome = 'projected'
+                MATCH (person:Person)-[:HELD]->(position:Position)-[role:SUPPORTED_BY]->(document)
+                MATCH (position)-[:AT]->(:Organization)-[:DESCRIBED_BY]->(organization:OrganizationRecord {documentId: document.id})
+                WHERE toLower(position.title) STARTS WITH 'ministre' AND role.locator IS NOT NULL
+                    AND (organization.website = 'https://www.ecologie.gouv.fr'
+                        OR organization.website STARTS WITH 'https://www.ecologie.gouv.fr/')
+                    AND NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
+                    AND NOT EXISTS { MATCH (:Withdrawal {id: position.id}) }
+                    AND NOT EXISTS { MATCH (position)-[:SUPPORTED_BY]->(:SourceDocument {id: state.currentDocumentId}) }
+                RETURN count(*) > 0 AS newEcologieRole
+            }
+            FOREACH (_ IN CASE WHEN $source IN $biographySources AND outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET state.currentDocumentIds = [notice IN biographyNotices | notice.id]
                 FOREACH (notice IN biographyNotices |
                     SET notice.imported = true
@@ -144,8 +158,8 @@ internal sealed partial class GraphStore
                     state.positions = coalesce(event.positions, state.positions),
                     state.hierarchyLinks = coalesce(event.hierarchyLinks, state.hierarchyLinks),
                     state.records = coalesce(event.records, state.records),
-                    state.collectionVersion = CASE $source
-                        WHEN 'biographies' THEN coalesce(event.collectionVersion, document.sha256)
+                    state.collectionVersion = CASE
+                        WHEN $source IN $biographySources THEN coalesce(event.collectionVersion, document.sha256)
                         ELSE coalesce(event.collectionVersion, state.collectionVersion) END,
                     state.exportLastModified = coalesce(event.exportLastModified, state.exportLastModified),
                     document.imported = true,
@@ -158,19 +172,21 @@ internal sealed partial class GraphStore
             FOREACH (_ IN CASE WHEN outcome = 'superseded' AND NOT $rebuild THEN [1] ELSE [] END |
                 SET run.status = 'superseded'
             )
-            FOREACH (_ IN CASE WHEN outcome = 'projected' AND $source IN ['dila', 'hatvp', 'lobbying', 'biographies'] THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN outcome = 'projected' AND
+                ($source IN ['dila', 'hatvp', 'lobbying'] OR $source IN $biographySources) THEN [1] ELSE [] END |
                 MERGE (schedule:SourceSchedule {id: 'entreprises'})
                 ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = 1, schedule.consecutiveFailures = 0,
                     schedule.nextDueAt = datetime.realtime('+00:00')
                 SET schedule.requestedAt = datetime.realtime('+00:00')
             )
-            FOREACH (target IN CASE
+            FOREACH (target IN (CASE
                 WHEN outcome = 'projected' AND $source = 'senat' THEN ['identity', 'biographies', 'hatvp-parliament-proofs']
                 WHEN outcome = 'projected' AND $source IN ['hatvp', 'assemblee'] THEN ['identity', 'hatvp-parliament-proofs']
                 WHEN outcome = 'projected' AND $source IN ['biographies', 'dila'] THEN ['identity']
-                ELSE [] END |
+                ELSE [] END) + (CASE WHEN newEcologieRole THEN [$ecologieSource] ELSE [] END) |
                 MERGE (schedule:SourceSchedule {id: target})
-                ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = CASE target WHEN 'biographies' THEN 30 ELSE 1 END,
+                ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = CASE target
+                        WHEN 'biographies' THEN 30 WHEN $ecologieSource THEN 7 ELSE 1 END,
                     schedule.consecutiveFailures = 0, schedule.nextDueAt = datetime.realtime('+00:00')
                 SET schedule.requestedAt = datetime.realtime('+00:00')
             )
@@ -183,7 +199,9 @@ internal sealed partial class GraphStore
             new
             {
                 eventId = snapshot.EventId.ToString("D"), source = snapshot.Source, documentId = snapshot.SourceDocumentId,
-                sequence = snapshot.AggregateSequence, now, rebuild, voteSources = new[] { AssembleeVotes.Source, SenatVotes.Source }
+                sequence = snapshot.AggregateSequence, now, rebuild, biographySources = BiographySources,
+                ecologieSource = EcologieBiographyConnector.Source,
+                voteSources = new[] { AssembleeVotes.Source, SenatVotes.Source }
             }, write: true, token);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException($"Le message de la source {snapshot.Source} ne correspond à aucun événement validé.");

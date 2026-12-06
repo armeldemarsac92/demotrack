@@ -2,7 +2,7 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    private static readonly string[] EmployerCandidateSources = ["biographies", "hatvp"];
+    private static readonly string[] EmployerCandidateSources = [.. BiographySources, "hatvp"];
     private const int EmployerCandidateMaxBatchSize = 1_000;
     private const int EmployerCandidateRetryDays = 30;
     private const int EmployerCandidateMaxEmptyAttempts = 3;

@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
@@ -211,6 +212,15 @@ internal sealed record BiographyProfile(string Id, string GivenName, string Fami
 internal sealed record BiographyPosition(string Id, string OrganizationId, string OrganizationName, string OrganizationType,
     string Title, string Sector, string? StartsAt, string? EndsAt, string Locator)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Excerpt { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Kind { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyId { get; init; }
+
     public string? StartPrecision => Precision(StartsAt);
     public string? EndPrecision => Precision(EndsAt);
 

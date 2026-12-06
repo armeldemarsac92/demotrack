@@ -114,6 +114,14 @@ internal sealed partial class GraphStore
                 RETURN count(*) AS deletedUnresolvedVotes
             }
             CALL (facts) {
+                UNWIND facts AS person
+                MATCH (person:Person)-[:SUPPORTED_BY]->(notice:SourceDocument)
+                WHERE notice.connector IN $biographySources AND NOT EXISTS {
+                    MATCH (other:Person)-[:SUPPORTED_BY]->(notice) WHERE other <> person
+                }
+                REMOVE notice.title, notice.url, notice.filename, notice.externalId
+            }
+            CALL (facts) {
                 UNWIND facts AS fact
                 WITH fact, facts
                 WHERE fact:Declaration AND fact.id STARTS WITH 'hatvp:declaration:'
@@ -210,7 +218,7 @@ internal sealed partial class GraphStore
             }
             RETURN status, size(facts) + size(emptyReviews) + deletedUnresolvedVotes AS deletedNodes, deletedProofs
             """,
-            new { id, now }, write: true, cancellationToken);
+            new { id, now, biographySources = BiographySources }, write: true, cancellationToken);
 
         if (rows.Count == 0)
         {

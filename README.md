@@ -44,6 +44,7 @@ Le stock du 8 novembre 2026 représente 1,75 Go. `stock` sélectionne les trente
 
 ```sh
 docker compose exec backend dotnet Demotrack.dll import biographies
+docker compose exec backend dotnet Demotrack.dll import ecologie-biographies
 docker compose exec backend dotnet Demotrack.dll import assemblee
 docker compose exec backend dotnet Demotrack.dll import assemblee-votes
 docker compose exec backend dotnet Demotrack.dll import assemblee-amendments

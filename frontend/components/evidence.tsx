@@ -35,6 +35,7 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <div><dt>Identifiant source</dt><dd>{evidence.externalId}</dd></div>
         <div><dt>Nature</dt><dd>{evidence.nature ? displayStatus(evidence.nature, natureLabels) : "Non précisée"}</dd></div>
         <div><dt>Publication</dt><dd>{formatDate(evidence.publishedAt)}</dd></div>
+        {evidence.updatedAt && <div><dt>Mise à jour de la source</dt><dd>{formatDate(evidence.updatedAt)}</dd></div>}
         {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatDate(evidence.filedAt)}</dd></div>}
         {evidence.version && <div><dt>Version</dt><dd>{evidence.version}</dd></div>}
         <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
@@ -48,6 +49,7 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
           <dt>URL de la notice</dt><dd><SourceLink value={evidence.recordUrl} /></dd>
         </div>}
       </dl>
+      {evidence.excerpt && <blockquote>{evidence.excerpt}</blockquote>}
       {!!evidence.references?.length && <div className="metadata-full">
         <p>Textes cités par la source</p>
         <ul>{evidence.references.map((reference) => <li key={reference}><SourceLink value={reference} /></li>)}</ul>

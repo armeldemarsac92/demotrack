@@ -137,6 +137,8 @@ internal sealed class DailyImportWorker(
             new("recusals", (_, ct) => ImportResultAsync(services.GetRequiredService<PreventionImport>().RunAsync("recusals", ct))),
             new("biographies", (_, ct) => ImportResultAsync(services.GetRequiredService<BiographyImport>().RunAsync(
                 Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
+            new(EcologieBiographyConnector.Source, (_, ct) => ImportResultAsync(
+                services.GetRequiredService<BiographyImport>().RunEcologieAsync(ct)), CadenceDays: 7, CanWait: true),
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
                 CadenceDays: 7, CanWait: true),
             new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true),
@@ -164,7 +166,7 @@ internal sealed class DailyImportWorker(
             (configuration.GetValue("Sync:Sources:senat", true) || configuration.GetValue("Sync:Sources:assemblee", true));
         return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
         {
-            "wikidata" => biographiesEnabled,
+            "wikidata" or EcologieBiographyConnector.Source => biographiesEnabled,
             GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
             "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
                 (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),

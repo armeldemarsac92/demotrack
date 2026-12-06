@@ -65,6 +65,7 @@ builder.Services.AddSingleton<InpiConnector>();
 builder.Services.AddSingleton<InternalDocumentImport>();
 InpiConnector.AddClient(builder.Services);
 builder.Services.AddSingleton<BiographyConnector>();
+builder.Services.AddSingleton<EcologieBiographyConnector>();
 builder.Services.AddSingleton<BiographyImport>();
 builder.Services.AddSingleton<JorfCatalogueReader>();
 builder.Services.AddSingleton<DailyImportWorker>();
@@ -78,7 +79,8 @@ if (args is ["worker"])
 foreach (var source in new[]
 {
     DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, HatvpParliamentReferences.ClientName, EntrepriseConnector.Source,
-    AssembleeConnector.Source, SenatConnector.Source, BiographyConnector.Source, DecpConnector.Source, LobbyingConnector.Source,
+    AssembleeConnector.Source, SenatConnector.Source, BiographyConnector.Source, EcologieBiographyConnector.Source,
+    DecpConnector.Source, LobbyingConnector.Source,
     EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source,
     AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource, "source-check"
 })
@@ -88,7 +90,7 @@ foreach (var source in new[]
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)");
     })
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-    if (source == HatvpParliamentReferences.ClientName)
+    if (source is HatvpParliamentReferences.ClientName or EcologieBiographyConnector.Source)
         sourceClient.RemoveAllLoggers();
 }
 builder.Services.AddOpenApi();
@@ -135,7 +137,7 @@ if (args is ["worker"])
 if (args.Length != 0)
 {
     if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
-        or "biographies" or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
+        or "biographies" or EcologieBiographyConnector.Source or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
         or ["import", "cada", _, _] or ["verify", "recusals-archives"] or ["withdraw", _, _]
         or ["purge-withdrawn", _] or ["identity", "audit" or "reconcile"]
@@ -145,7 +147,8 @@ if (args.Length != 0)
         or ["projection", "rebuild", "entreprises", _]
         or ["projection", "rebuild", "wikidata" or "cada" or "identity"]
         or ["projection", "rebuild", "dila" or "hatvp" or "lobbying" or "ethics" or "recusals" or "biographies" or "jorf" or "decp"
-            or "assemblee" or "senat" or "assemblee-votes" or "senat-votes" or "assemblee-amendments" or "senat-amendments"]))
+            or EcologieBiographyConnector.Source or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
+            or "assemblee-amendments" or "senat-amendments"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
         return 2;
@@ -310,6 +313,8 @@ if (args.Length != 0)
             "biographies" => await app.Services.GetRequiredService<BiographyImport>().RunAsync(
                 args.Length == 3 ? args[2] : Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath),
                 command.Token),
+            EcologieBiographyConnector.Source =>
+                await app.Services.GetRequiredService<BiographyImport>().RunEcologieAsync(command.Token),
             "decp" => await app.Services.GetRequiredService<DecpImport>().RunAsync(args[2], command.Token),
             "lobbying" => await app.Services.GetRequiredService<LobbyingImport>().RunAsync(command.Token),
             "ethics" or "recusals" => await app.Services.GetRequiredService<PreventionImport>().RunAsync(args[1], command.Token),

@@ -125,7 +125,8 @@ internal sealed partial class GraphStore
                 AND NOT coalesce(privateRole.proof.dateConflict, false) AND NOT coalesce(publicRole.proof.dateConflict, false)
                 AND any(role IN [privateRole, publicRole] WHERE
                     ($organizationId IS NULL OR role.organization IN organizations)
-                    AND ($source IS NULL OR role.document.connector = $source)
+                    AND ($source IS NULL OR role.document.connector = $source
+                        OR ($source = 'biographies' AND role.document.connector = 'ecologie-biographies'))
                     AND ($sector IS NULL OR coalesce(role.proof.sector, role.position.sector) = $sector)
                     AND ($roleKind IS NULL OR role.kind = $roleKind)
                     AND ($proofNature IS NULL OR role.proof.nature = $proofNature)

@@ -10,7 +10,7 @@ internal sealed partial class GraphStore
     private const string PositionEvidence =
         "document {.*, externalId: coalesce(proof.externalId, document.externalId), version: proof.version, " +
         "filedAt: proof.filedAt, locator: proof.locator, nature: proof.nature, recordUrl: record.recordUrl, " +
-        "publishedAt: coalesce(proof.publishedAt, document.publishedAt), references: proof.references}";
+        "publishedAt: coalesce(proof.publishedAt, document.publishedAt), references: proof.references, excerpt: proof.excerpt}";
 
     private const string OrganizationEvidence = $$"""
         document {.*, externalId: coalesce(recordProof.externalId, document.externalId), version: recordProof.version,
@@ -77,8 +77,8 @@ internal sealed partial class GraphStore
         """;
 
     private static readonly string VisibleSourceDocument = $$"""
-        (document.connector IS NULL OR document.connector <> 'biographies' OR EXISTS {
-            MATCH (state:SourceState {id: 'biographies'})
+        (document.connector IS NULL OR NOT document.connector IN ['biographies', '{{Ingestion.EcologieBiographyConnector.Source}}'] OR EXISTS {
+            MATCH (state:SourceState {id: document.connector})
             MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
             MATCH (position)-[relation:AT]->(organization:Organization)
             WHERE document.id IN state.currentDocumentIds

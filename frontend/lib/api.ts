@@ -18,9 +18,11 @@ export type Evidence = {
   title: string;
   collectedAt: string;
   publishedAt?: string | null;
+  updatedAt?: string | null;
   filename?: string | null;
   license: string;
   locator?: string | null;
+  excerpt?: string | null;
   nature?: string | null;
   recordUrl?: string | null;
   references?: string[] | null;

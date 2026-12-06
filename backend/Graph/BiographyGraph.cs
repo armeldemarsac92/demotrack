@@ -4,18 +4,21 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    public async Task WriteBiographyAsync(string runId, BiographyProfile profile, CancellationToken token)
+    private static readonly string[] BiographySources = [BiographyConnector.Source, EcologieBiographyConnector.Source];
+
+    public async Task WriteBiographyAsync(string source, string runId, BiographyProfile profile, CancellationToken token)
     {
-        const string source = BiographyConnector.Source;
         var document = profile.Document;
-        await WriteDocumentAsync(source, runId, document, token);
         await WriteOwnedAsync(runId, document.Id,
             """
-            MATCH (document:SourceDocument {id: $documentId})
-            SET document.updatedAt = $updatedAt
-            WITH document WHERE NOT EXISTS {
+            WITH EXISTS {
                 MATCH (tombstone:Withdrawal {id: $personId}) WHERE tombstone.purgedAt IS NOT NULL
-            }
+            } AS purged
+            MERGE (document:SourceDocument {id: $documentId})
+            ON CREATE SET document += CASE WHEN purged THEN {} ELSE $properties END, document.connector = $source
+            WITH document WHERE NOT purged
+            SET document.updatedAt = $updatedAt
+            WITH document
             MERGE (person:Person {id: $personId})
             ON CREATE SET person.name = $name, person.searchName = $name,
                 person.resolutionStatus = 'source-scoped', person.createdAt = document.collectedAt
@@ -25,6 +28,8 @@ internal sealed partial class GraphStore
             UNWIND $rows AS row
             WITH person, document, row WHERE NOT EXISTS {
                 MATCH (tombstone:Withdrawal {id: row.id}) WHERE tombstone.purgedAt IS NOT NULL
+            } AND NOT EXISTS {
+                MATCH (tombstone:Withdrawal {id: row.legacyId}) WHERE tombstone.purgedAt IS NOT NULL
             }
             MERGE (organization:Organization {id: row.organizationId})
             MERGE (record:OrganizationRecord {id: organization.id + ':' + document.id})
@@ -34,32 +39,53 @@ internal sealed partial class GraphStore
             MERGE (record)-[recordProof:SUPPORTED_BY {positionId: row.id}]->(document)
             SET recordProof.locator = row.locator, recordProof.nature = 'institutional-biography'
             MERGE (position:Position {id: row.id})
-            ON CREATE SET position.status = 'documented', position.sector = row.sector
+            ON CREATE SET position.status = 'documented', position.sector = row.sector, position.kind = row.kind,
+                position.legacyId = row.legacyId
             MERGE (person)-[:HELD]->(position)
             MERGE (position)-[:AT {documentId: document.id}]->(organization)
             MERGE (position)-[proof:SUPPORTED_BY]->(document)
             SET proof.locator = row.locator, proof.nature = 'institutional-biography', proof.title = row.title,
-                proof.startDate = row.startDate, proof.endDate = row.endDate, proof.sector = row.sector
+                proof.startDate = row.startDate, proof.endDate = row.endDate, proof.sector = row.sector,
+                proof.excerpt = row.excerpt
             """,
             new Dictionary<string, object?>
             {
                 ["personId"] = $"biographies:person:{profile.Id}", ["name"] = $"{profile.GivenName} {profile.FamilyName}",
+                ["properties"] = SourceDocumentProperties(document),
                 ["updatedAt"] = profile.UpdatedAt,
                 ["rows"] = profile.Positions.Select(position => new Dictionary<string, object?>
                 {
                     ["id"] = $"biographies:position:{profile.Id}:{position.Id}",
+                    ["legacyId"] = position.LegacyId is null ? null : $"biographies:position:{profile.Id}:{position.LegacyId}",
                     ["organizationId"] = $"biographies:org:{profile.Id}:{position.OrganizationId}",
                     ["organization"] = position.OrganizationName, ["organizationType"] = position.OrganizationType,
                     ["title"] = position.Title, ["sector"] = position.Sector, ["startDate"] = position.StartsAt,
-                    ["endDate"] = position.EndsAt, ["locator"] = position.Locator
+                    ["endDate"] = position.EndsAt, ["locator"] = position.Locator,
+                    ["excerpt"] = position.Excerpt, ["kind"] = position.Kind
                 }).ToArray()
             }, token, source, allowEmpty: true);
     }
 
-    public async Task WriteBiographyCollectionAsync(string runId, SourceDocument collection,
+    public async Task<bool> WouldLoseBiographyPositionsAsync(string source, string[] emptyProfiles, CancellationToken token)
+    {
+        if (emptyProfiles.Length == 0)
+            return false;
+
+        var rows = await ExecuteAsync(
+            $$"""
+            MATCH (state:SourceState {id: $source})
+            UNWIND $personIds AS personId
+            MATCH (person:Person {id: personId})-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document:SourceDocument)
+            MATCH (position)-[relation:AT]->(organization:Organization)
+            WHERE document.id IN state.currentDocumentIds AND {{VisiblePosition}}
+            RETURN personId LIMIT 1
+            """, new { source, personIds = emptyProfiles.Select(id => $"biographies:person:{id}").ToArray() }, write: false, token);
+        return rows.Count > 0;
+    }
+
+    public async Task WriteBiographyCollectionAsync(string source, string runId, SourceDocument collection,
         IReadOnlyList<BiographyProfile> profiles, CancellationToken token)
     {
-        const string source = BiographyConnector.Source;
         await WriteDocumentAsync(source, runId, collection, token);
         if (profiles.Count == 0)
         {
@@ -82,9 +108,9 @@ internal sealed partial class GraphStore
             }, token, source);
     }
 
-    public Task AcceptBiographySnapshotAsync(string runId, SourceDocument document, BiographyCollection collection,
+    public Task AcceptBiographySnapshotAsync(string source, string runId, SourceDocument document, BiographyCollection collection,
         bool unchanged, string now, CancellationToken token) =>
-        AcceptSnapshotAsync(BiographyConnector.Source, runId, document, unchanged, now,
+        AcceptSnapshotAsync(source, runId, document, unchanged, now,
             null, collection.Profiles.Sum(profile => profile.Positions.Count), new Dictionary<string, object?>
             {
                 ["received"] = collection.Received, ["valid"] = collection.Profiles.Count, ["rejected"] = 0,

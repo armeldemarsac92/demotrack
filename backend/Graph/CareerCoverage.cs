@@ -37,7 +37,8 @@ internal sealed partial class GraphStore
                     count(CASE WHEN ('public' IN sectors OR 'dila' IN sources) AND firstEnd < date(left($now, 10))
                         THEN 1 END) AS sourcePublicResponsibilityCareersWithEndedExperience,
                     count(CASE WHEN 'dila' IN sources THEN 1 END) AS dilaIdentities,
-                    count(CASE WHEN 'biographies' IN sources THEN 1 END) AS biographyIdentities
+                    count(CASE WHEN any(source IN sources WHERE source IN ['biographies', 'ecologie-biographies'])
+                        THEN 1 END) AS biographyIdentities
             }
             CALL () {
                 {{CanonicalIdentityMatch}}
