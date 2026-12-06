@@ -6,7 +6,7 @@ using Demotrack.Ingestion;
 namespace Demotrack.Graph;
 
 internal sealed record DecpCounts(long Contracts, long Versions, long Occurrences);
-internal sealed record DecpPublication(string Id, string? PublishedAt, bool IdentifiersValidated);
+internal sealed record DecpPublication(string Id, string? PublishedAt, bool IdentifiersValidated, string? Url);
 
 internal sealed partial class GraphStore
 {
@@ -20,12 +20,12 @@ internal sealed partial class GraphStore
             MATCH (state:SourceState {id: 'decp'})
             UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS priorId
             MATCH (document:SourceDocument {id: priorId, filename: $filename, imported: true})
-            RETURN DISTINCT document.id AS id, document.publishedAt AS publishedAt,
+            RETURN DISTINCT document.id AS id, document.publishedAt AS publishedAt, document.url AS url,
                 coalesce(document.decpIdentifiersValidated, false) AS identifiersValidated
             """, new { filename }, write: false, token);
         var row = rows.SingleOrDefault();
         return row is null ? null : new DecpPublication((string)row["id"], (string?)row["publishedAt"],
-            (bool)row["identifiersValidated"]);
+            (bool)row["identifiersValidated"], (string?)row["url"]);
     }
 
     public Task WriteDecpAsync(string runId, string documentId, IReadOnlyList<DecpRecord> records, CancellationToken token) =>

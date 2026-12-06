@@ -10,10 +10,8 @@ internal sealed class AmendmentsImport(
         {
             var isAssembly = source == AmendmentsConnector.AssembleeSource;
             var actorSource = isAssembly ? AssembleeConnector.Source : SenatConnector.Source;
-            if (!await graph.HasCurrentSourceAsync(actorSource, token))
-            {
-                throw new InvalidOperationException("Importer les acteurs et mandats avant les amendements.");
-            }
+            var actorDocumentId = await graph.CurrentParliamentActorsAsync(actorSource, token)
+                ?? throw new InvalidOperationException("Importer les acteurs et mandats avant les amendements.");
 
             var stream = isAssembly ? connector.ReadAssembleeAsync(token) : connector.ReadSenatAsync(token);
             SourceDocument? document = null;
@@ -26,7 +24,7 @@ internal sealed class AmendmentsImport(
                 if (document is null)
                 {
                     document = amendment.Document;
-                    unchanged = document.Id == lease.CurrentDocumentId;
+                    unchanged = document.Id == lease.CurrentDocumentId && actorDocumentId == lease.CollectionVersion;
                     if (!unchanged)
                     {
                         await graph.WriteDocumentAsync(source, runId, document, token);
@@ -47,7 +45,7 @@ internal sealed class AmendmentsImport(
                 batch.Add(amendment);
                 if (batch.Count == 250)
                 {
-                    await graph.WriteAmendmentsAsync(source, actorSource, runId, document, batch, token);
+                    await graph.WriteAmendmentsAsync(source, actorSource, runId, document, actorDocumentId, batch, token);
                     batch.Clear();
                 }
             }
@@ -59,11 +57,11 @@ internal sealed class AmendmentsImport(
 
             if (batch.Count > 0)
             {
-                await graph.WriteAmendmentsAsync(source, actorSource, runId, document, batch, token);
+                await graph.WriteAmendmentsAsync(source, actorSource, runId, document, actorDocumentId, batch, token);
             }
 
-            await graph.CompleteAmendmentsAsync(source, runId, document, unchanged, clock.GetUtcNow().ToString("O"),
-                count, signatories, token);
+            await graph.CompleteAmendmentsAsync(source, runId, document, actorDocumentId, unchanged,
+                clock.GetUtcNow().ToString("O"), count, signatories, token);
             logger.LogInformation("Import {Source} {ImportId}. {Amendments} amendements et {Signatories} mentions nominatives reçues",
                 source, runId, count, signatories);
             return unchanged;
