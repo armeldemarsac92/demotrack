@@ -14,27 +14,27 @@ internal sealed class LobbyingImport(
         runner.RunAsync(Source, async (runId, lease, token) =>
         {
             var snapshot = await connector.ReadAsync(token);
-            var previous = lease.CurrentDocumentId is { } currentId
-                ? await graph.LobbyingCoverageAsync(currentId, token)
+            var previous = (lease.AcceptedDocumentId ?? lease.CurrentDocumentId) is { } previousId
+                ? await graph.LobbyingCoverageAsync(previousId, token)
                 : null;
             LobbyingCoverage coverage;
             using (var validation = Telemetry.Activities.StartActivity("quality.validate"))
             {
-                coverage = Validate(snapshot, previous, token);
+                coverage = Validate(snapshot, previous, lease.ExportLastModified ?? previous?.LastModified, token);
             }
 
             var document = snapshot.Document with
             {
                 PublishedAt = snapshot.ExportLastModified?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             };
-            var unchanged = document.Id == lease.CurrentDocumentId;
-            if (!unchanged)
+            var unchanged = document.Id == lease.AcceptedDocumentId;
+            if (!unchanged && document.Id != lease.CurrentDocumentId)
             {
                 await graph.WriteLobbyingAsync(runId, document, snapshot.Organizations, coverage, token);
             }
 
             var duplicates = snapshot.Organizations.Count - coverage.Declarants;
-            await graph.CompleteLobbyingAsync(runId, document, unchanged, clock.GetUtcNow().ToString("O"),
+            await graph.AcceptLobbyingSnapshotAsync(runId, document, unchanged, clock.GetUtcNow().ToString("O"),
                 snapshot.Organizations.Count, duplicates, coverage, token);
             ImportRunner.Count(Source, "received", snapshot.Organizations.Count);
             ImportRunner.Count(Source, "duplicate_identity", duplicates);
@@ -44,9 +44,10 @@ internal sealed class LobbyingImport(
                 Source, runId, snapshot.Organizations.Count, coverage.Declarants, coverage.Exercises, coverage.Activities,
                 coverage.Clients, unchanged);
             return unchanged;
-        }, cancellationToken);
+        }, cancellationToken, changedOutcome: "accepted");
 
-    private static LobbyingCoverage Validate(LobbyingSnapshot snapshot, LobbyingCoverage? previous, CancellationToken token)
+    private static LobbyingCoverage Validate(LobbyingSnapshot snapshot, LobbyingCoverage? previous,
+        string? previousLastModified, CancellationToken token)
     {
         var declarants = new HashSet<string>(StringComparer.Ordinal);
         var exercises = new HashSet<(string Declarant, long Exercise)>();
@@ -81,14 +82,14 @@ internal sealed class LobbyingImport(
             activities.Count < Math.Max(90_000, (previous?.Activities ?? 0) * 0.8) ||
             clients.Count < Math.Max(18_000, (previous?.Clients ?? 0) * 0.8) ||
             (snapshot.ExportLastModified is { } current &&
-                DateTimeOffset.TryParse(previous?.LastModified, CultureInfo.InvariantCulture, DateTimeStyles.None,
+                DateTimeOffset.TryParse(previousLastModified, CultureInfo.InvariantCulture, DateTimeStyles.None,
                     out var previousDate) && current < previousDate))
         {
             throw new InvalidDataException("La couverture ou la fraîcheur de l’export du répertoire HATVP est anormale.");
         }
 
         return new LobbyingCoverage(declarants.Count, exercises.Count, activities.Count, clients.Count,
-            lastModified ?? previous?.LastModified);
+            lastModified ?? previousLastModified);
     }
 
     internal static string OrganizationId(string type, string identifier) =>
