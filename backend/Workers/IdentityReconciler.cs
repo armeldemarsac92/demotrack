@@ -31,8 +31,10 @@ internal sealed class IdentityReconciler(GraphStore graph, TimeProvider clock, I
                 new KeyValuePair<string, object?>("rule", "dila-jorf"));
         }
         var (hatvpCandidates, acceptedHatvp) = await ReconcileHatvpAsync(token);
-        accepted += acceptedHatvp;
-        var candidateCount = candidates.Length + dilaJorfCandidates + hatvpCandidates;
+        var (governmentCandidates, acceptedGovernment) =
+            await graph.ReconcileHatvpGovernmentIdentitiesAsync(clock.GetUtcNow().ToString("O"), token);
+        accepted += acceptedHatvp + acceptedGovernment;
+        var candidateCount = candidates.Length + dilaJorfCandidates + hatvpCandidates + governmentCandidates;
         activity?.SetTag("identity.candidates", candidateCount);
         activity?.SetTag("identity.accepted", accepted);
         Telemetry.IdentityReviews.Add(accepted, new KeyValuePair<string, object?>("status", "confirmed"));
@@ -66,13 +68,18 @@ internal sealed class IdentityReconciler(GraphStore graph, TimeProvider clock, I
         const string canonicalPrefix = "canonical:person:";
         if (id.StartsWith(canonicalPrefix + "dila:person:", StringComparison.Ordinal))
         {
+            var restoredAppointment = false;
             var batch = await graph.ReadDilaJorfReviewBatchAsync(token, pendingOnly: false);
-            if (batch is null) return false;
-
-            var review = await graph.ReviewDilaJorfIdentitiesAsync(token, id[canonicalPrefix.Length..]);
-            var appointment = review.Corroborated.SingleOrDefault();
-            return appointment is not null &&
-                await graph.AcceptDilaJorfIdentityAsync(appointment, batch, clock.GetUtcNow().ToString("O"), token, restore: true);
+            if (batch is not null)
+            {
+                var review = await graph.ReviewDilaJorfIdentitiesAsync(token, id[canonicalPrefix.Length..]);
+                var appointment = review.Corroborated.SingleOrDefault();
+                restoredAppointment = appointment is not null &&
+                    await graph.AcceptDilaJorfIdentityAsync(appointment, batch, clock.GetUtcNow().ToString("O"), token, restore: true);
+            }
+            var (_, restoredGovernment) =
+                await graph.ReconcileHatvpGovernmentIdentitiesAsync(clock.GetUtcNow().ToString("O"), token, restoreId: id);
+            return restoredAppointment || restoredGovernment > 0;
         }
         var candidates = await graph.FindSenateIdentityEvidenceAsync(token);
         var evidence = candidates.SingleOrDefault(candidate => candidate.CanonicalId == id);

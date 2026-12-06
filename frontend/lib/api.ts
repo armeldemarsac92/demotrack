@@ -29,6 +29,8 @@ export type Evidence = {
   version?: string | null;
   locators?: string[] | null;
   filedAt?: string | null;
+  declaredStartDate?: string | null;
+  declaredEndDate?: string | null;
 };
 
 export type Position = {
@@ -77,6 +79,7 @@ export type Organization = Entity & {
 
 export type Decision = {
   contextExcerpt?: string | null;
+  governmentRole?: string | null;
   id: string;
   kind: string;
   title: string;

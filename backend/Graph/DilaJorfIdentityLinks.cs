@@ -121,15 +121,15 @@ internal sealed partial class GraphStore
                 AND coalesce(gazette.identityEvidenceRevision, 0) = $jorfRevision
             MATCH (document:SourceDocument {id: directory.currentDocumentId, connector: 'dila', imported: true}),
                 (person:Person {id: $dilaPersonId}), (position:Position {id: $dilaPositionId}),
-                (organization:Organization {id: $dilaOrganizationId}), (jorf:Person {id: $jorfPersonId}),
-                (decision:Decision {id: $jorfDecisionId}), (archive:SourceDocument {id: $jorfDocumentId}),
-                (text:LegalText {id: $jorfTextId})
-            CALL (document, person, position, organization, jorf, decision, archive, text) {
+                (jorf:Person {id: $jorfPersonId}), (decision:Decision {id: $jorfDecisionId}),
+                (archive:SourceDocument {id: $jorfDocumentId}), (text:LegalText {id: $jorfTextId})
+            CALL (document, person, position, jorf, decision, archive, text) {
                 {{DilaJorfLinkEvidence}}
-                WITH assignment, position, person, record, document, jorf, proof
+                WITH assignment, position, person, organization, record, document, jorf, proof
                 WHERE assignment.locator = $dilaLocator AND $reference IN assignment.references
                     AND position.title = $dilaRole AND person.givenName + ' ' + person.familyName = $dilaName
-                    AND record.name = $dilaOrganization AND document.publishedAt = $dilaEvidenceDate
+                    AND organization.id = $dilaOrganizationId AND record.name = $dilaOrganization
+                    AND document.publishedAt = $dilaEvidenceDate
                     AND jorf.name = $jorfName AND proof.locator = $jorfLocator AND proof.articleId = $jorfArticleId
                     AND proof.excerpt = $jorfExcerpt AND proof.effectiveAt = $jorfEffectiveDate
                     AND proof.publishedAt = $jorfPublicationDate

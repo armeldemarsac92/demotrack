@@ -15,12 +15,14 @@ internal sealed partial class GraphStore
         "identity:link:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{rule}\n{anchorId}\n{sourceId}")));
 
     // Keep the manual decision across link replacements and recover older revocations on first use.
-    private const string LockCanonicalIdentityReview = """
-        MERGE (review:CanonicalIdentityReview {id: $canonicalId})
+    private static string LockCanonicalIdentityReview => LockCanonicalIdentityReviewFor("$canonicalId");
+
+    private static string LockCanonicalIdentityReviewFor(string canonicalId) => $$"""
+        MERGE (review:CanonicalIdentityReview {id: {{canonicalId}}})
         SET review.lockVersion = coalesce(review.lockVersion, 0) + 1
         SET review.reconciliationDisabled = coalesce(review.reconciliationDisabled, EXISTS {
             MATCH (revoked:IdentityLink {reconciliationDisabled: true})
-            WHERE revoked.id = $canonicalId OR revoked.canonicalId = $canonicalId
+            WHERE revoked.id = {{canonicalId}} OR revoked.canonicalId = {{canonicalId}}
             MATCH (:DomainEvent {idempotencyKey: revoked.id + ':' + toString(revoked.reviewSequence),
                 derivationRuleVersion: 'manual-revocation-1'})
         })
@@ -282,7 +284,7 @@ internal sealed partial class GraphStore
             """, new
             {
                 eventId = eventId.ToString("D"), canonicalId, sequence, now, rebuild,
-                referenceRules = new[] { DilaJorfRule, HatvpParliamentRule }
+                referenceRules = new[] { DilaJorfRule, HatvpParliamentRule, HatvpGovernmentRule }
             }, write: true, token);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le rapprochement n’a pas d’événement accepté.");
@@ -375,7 +377,7 @@ internal sealed partial class GraphStore
                     export {.*, locator: senatorName.locator, nature: 'parliamentary-record'},
                     export {.*, locator: firstTerm.locator, nature: 'parliamentary-record'},
                     export {.*, locator: lastTerm.locator, nature: 'parliamentary-record'}
-                ] AS evidence, [] AS acts
+                ] AS evidence, [] AS acts, [] AS governmentMandates
             UNION ALL
             WITH target AS canonical
             {{DilaJorfIdentityMatch}}
@@ -383,7 +385,7 @@ internal sealed partial class GraphStore
                 [{person: person, document: document, name: person.name},
                     {person: jorf, document: archive, name: jorf.name}] AS observed,
                 [] AS excluded, [document {.*, locator: link.dilaLocator, nature: 'observed'}, act.evidence] AS evidence,
-                [act] AS acts
+                [act] AS acts, [] AS governmentMandates
             UNION ALL
             WITH target AS canonical
             {{HatvpParliamentIdentityMatch}}
@@ -402,22 +404,40 @@ internal sealed partial class GraphStore
                         url: reference.dossierUrl, recordUrl: reference.dossierUrl,
                         externalId: declaration.externalId, version: declaration.version,
                         locator: declarationProof.locator, nature: 'declaration'}
-                ] AS evidence, [] AS acts
+                ] AS evidence, [] AS acts, [] AS governmentMandates
+            UNION ALL
+            WITH target AS canonical
+            {{HatvpGovernmentIdentityMatch}}
+            WITH *, hatvp {.*, externalId: declaration.externalId, version: declaration.version, filedAt: declarationProof.filedAt,
+                locator: declarationProof.locator, declaredStartDate: mandate.startDate, declaredEndDate: mandate.endDate,
+                locators: [declarationProof.publicTitleLocator, mandateProof.locator, declarationProof.locator + '/general/dateDebutMandat']
+                    + CASE WHEN mandate.endDate IS NOT NULL THEN [declarationProof.locator + '/general/dateFinMandat'] ELSE [] END,
+                nature: 'declaration'} AS hatvpEvidence
+            RETURN canonical, person.name AS name,
+                [{person: person, document: directory, name: person.name},
+                    {person: jorf, document: archive, name: jorf.name},
+                    {person: declarant, document: hatvp, name: declarant.name}] AS observed,
+                [] AS excluded,
+                [directory {.*, locator: link.dilaLocator, nature: 'observed'}, act.evidence, hatvpEvidence] AS evidence,
+                [act] AS acts,
+                [{observedId: assignment.id, declaredId: mandate.id,
+                    declaration: hatvpEvidence, appointment: act.evidence}] AS governmentMandates
         }
         WITH canonical, min(name) AS name,
             reduce(members = [], entry IN collect(observed) | members + entry) AS observations,
             reduce(ids = [], entry IN collect(excluded) | ids + entry) AS excludedPositions,
             reduce(sources = [], entry IN collect(evidence) | sources + entry) AS proofs,
-            reduce(entries = [], entry IN collect(acts) | entries + entry) AS officialActs
+            reduce(entries = [], entry IN collect(acts) | entries + entry) AS officialActs,
+            reduce(mandates = [], entry IN collect(governmentMandates) | mandates + entry) AS corroboratedMandates
         WHERE $id IS NULL OR canonical.id = $id OR any(entry IN observations WHERE entry.person.id = $id)
-        WITH canonical, name, excludedPositions, officialActs,
+        WITH canonical, name, excludedPositions, officialActs, corroboratedMandates,
             reduce(sources = [], proof IN proofs | CASE
                 WHEN any(existing IN sources WHERE existing.id = proof.id AND existing.locator = proof.locator)
                 THEN sources ELSE sources + [proof] END) AS evidence,
             reduce(members = [], entry IN observations | CASE
                 WHEN any(existing IN members WHERE existing.person = entry.person AND existing.document = entry.document)
                 THEN members ELSE members + [entry] END) AS members
-        WITH canonical, name, excludedPositions, officialActs, evidence, members,
+        WITH canonical, name, excludedPositions, officialActs, corroboratedMandates, evidence, members,
             reduce(identities = [], entry IN members | CASE
                 WHEN any(existing IN identities WHERE existing.id = entry.person.id)
                 THEN identities ELSE identities + [{id: entry.person.id, name: entry.name, kind: 'person'}] END) AS identities
@@ -438,11 +458,12 @@ internal sealed partial class GraphStore
         SingleMapAsync(CanonicalIdentityMatch + $$"""
             CALL (officialActs) {
                 UNWIND officialActs AS act
-                WITH act.decision AS decision, act.proof AS proof, act.evidence AS actEvidence
+                WITH DISTINCT act.decision AS decision, act.proof AS proof, act.evidence AS actEvidence
                 WITH decision, head(collect(proof)) AS proof, collect(DISTINCT actEvidence) AS sources
                 WITH decision { .id, .kind, title: proof.title, nor: proof.nor, publishedAt: proof.publishedAt,
                     signedAt: proof.signedAt, effectiveAt: proof.effectiveAt, authority: proof.authority,
-                    ministry: proof.ministry, excerpt: proof.excerpt, sources: sources } AS item
+                    ministry: proof.ministry, excerpt: proof.excerpt, contextExcerpt: proof.contextExcerpt,
+                    governmentRole: proof.governmentRole, sources: sources } AS item
                 ORDER BY item.publishedAt DESC, item.id
                 RETURN collect(item) AS decisions
             }

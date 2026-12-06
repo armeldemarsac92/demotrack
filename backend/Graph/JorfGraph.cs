@@ -335,7 +335,7 @@ internal sealed partial class GraphStore
                 RETURN decision { .id, .kind, title: preferred.title, nor: preferred.nor,
                     publishedAt: preferred.publishedAt, signedAt: preferred.signedAt, effectiveAt: preferred.effectiveAt,
                     authority: preferred.authority, ministry: preferred.ministry, excerpt: preferred.excerpt,
-                    contextExcerpt: preferred.contextExcerpt, sources: sources } AS item
+                    contextExcerpt: preferred.contextExcerpt, governmentRole: preferred.governmentRole, sources: sources } AS item
                 ORDER BY item.publishedAt DESC, item.id LIMIT 100
             } AS decisions
             WHERE size(decisions) > 0
