@@ -15,6 +15,7 @@ public static class EventDelivery
         services.Configure<MassTransitHostOptions>(options => options.WaitUntilStarted = false);
         services.AddMassTransit(registration =>
         {
+            registration.DisableUsageTelemetry();
             registration.AddConsumer<TConsumer>();
             registration.AddConsumer<IdentityProjectionConsumer>();
             registration.UsingRabbitMq((context, bus) =>

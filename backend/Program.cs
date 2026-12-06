@@ -135,6 +135,7 @@ if (args.Length != 0)
         or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit" or "reconcile"]
         or ["identity", "revoke" or "restore", _] or ["sync"] or ["quality"]
         or ["outbox", "retry" or "replay", _] or ["outbox", "recover"]
+        or ["projection", "rebuild", "entreprises", _]
         or ["projection", "rebuild", "dila" or "hatvp" or "lobbying" or "ethics" or "recusals" or "biographies" or "jorf" or "decp"
             or "assemblee" or "senat" or "assemblee-votes" or "senat-votes" or "assemblee-amendments" or "senat-amendments"]))
     {
@@ -172,6 +173,19 @@ if (args.Length != 0)
         var count = await graph.RecoverUnprojectedOutboxAsync(command.Token);
         Console.WriteLine($"{count} événements confirmés sans projection remis en file.");
         return 0;
+    }
+
+    if (args is ["projection", "rebuild", "entreprises", var rebuildSiren])
+    {
+        if (!EntrepriseConnector.IsSiren(rebuildSiren))
+        {
+            Console.Error.WriteLine("Indiquer un SIREN valide de neuf chiffres.");
+            return 2;
+        }
+        var rebuilt = await graph.RebuildEntrepriseProjectionAsync(rebuildSiren, DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        Console.WriteLine(rebuilt ? "Projection juridique reconstruite." : "Aucune identité juridique validée à reconstruire.");
+        traces.ForceFlush();
+        return rebuilt ? 0 : 1;
     }
 
     if (args is ["projection", "rebuild", var projectionSource])
