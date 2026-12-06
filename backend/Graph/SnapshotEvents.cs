@@ -166,7 +166,7 @@ internal sealed partial class GraphStore
             )
             FOREACH (target IN CASE
                 WHEN outcome = 'projected' AND $source = 'senat' THEN ['identity', 'biographies']
-                WHEN outcome = 'projected' AND $source = 'biographies' THEN ['identity']
+                WHEN outcome = 'projected' AND $source IN ['biographies', 'dila'] THEN ['identity']
                 ELSE [] END |
                 MERGE (schedule:SourceSchedule {id: target})
                 ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = CASE target WHEN 'biographies' THEN 30 ELSE 1 END,

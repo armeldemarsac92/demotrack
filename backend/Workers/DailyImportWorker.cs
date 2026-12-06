@@ -154,7 +154,8 @@ internal sealed class DailyImportWorker(
         return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
         {
             "wikidata" => biographiesEnabled,
-            "identity" => biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true),
+            "identity" => (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
+                (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
             "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
             _ => true
         })).ToArray();

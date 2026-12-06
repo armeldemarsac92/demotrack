@@ -11,9 +11,12 @@ internal sealed record JorfStockCoverage(
 
 internal sealed partial class GraphStore
 {
-    private const string JorfEvidence =
-        "document {.*, archivePublishedAt: document.publishedAt, publishedAt: proof.publishedAt, " +
-        "externalId: text.id, title: proof.title, recordUrl: proof.url, locator: proof.locator, nature: 'official-act'}";
+    private static string JorfEvidence => JorfEvidenceFrom("document");
+
+    private static string JorfEvidenceFrom(string document) => $$"""
+        {{document}} {.*, archivePublishedAt: {{document}}.publishedAt, publishedAt: proof.publishedAt,
+            externalId: text.id, title: proof.title, recordUrl: proof.url, locator: proof.locator, nature: 'official-act'}
+        """;
 
     private const string JorfArchiveAccepted =
         "(coalesce(document.imported, false) OR EXISTS { " +
@@ -142,9 +145,12 @@ internal sealed partial class GraphStore
             WITH event, document, run, state
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
             WITH event, document, run, state, processed IS NULL AS firstDelivery,
+                NOT coalesce(document.imported, false) AS newEvidence,
                 CASE WHEN event.migrationVersion IS NULL THEN $now ELSE run.finishedAt END AS successfulAt
             FOREACH (_ IN CASE WHEN firstDelivery OR $rebuild THEN [1] ELSE [] END |
-                SET document.imported = true,
+                SET state.identityEvidenceRevision = coalesce(state.identityEvidenceRevision, 0) +
+                        CASE WHEN newEvidence THEN 1 ELSE 0 END,
+                    document.imported = true,
                     run.status = 'succeeded', run.projectedAt = $now,
                     state.projectedSequence = CASE
                         WHEN coalesce(state.projectedSequence, 0) < event.aggregateSequence
@@ -160,6 +166,12 @@ internal sealed partial class GraphStore
                 SET state.pendingProjections = CASE WHEN state.pendingProjections > 0
                     THEN state.pendingProjections - 1 ELSE 0 END
                 CREATE (:ProcessedMessage {id: event.id, projection: 'jorf', processedAt: $now, outcome: 'projected'})
+            )
+            FOREACH (_ IN CASE WHEN firstDelivery AND event.migrationVersion IS NULL THEN [1] ELSE [] END |
+                MERGE (schedule:SourceSchedule {id: 'identity'})
+                ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = 1, schedule.consecutiveFailures = 0,
+                    schedule.nextDueAt = datetime.realtime('+00:00')
+                SET schedule.requestedAt = datetime.realtime('+00:00')
             )
             RETURN CASE WHEN $rebuild THEN 'rebuilt' WHEN firstDelivery THEN 'projected' ELSE 'duplicate' END AS outcome
             """,

@@ -14,15 +14,44 @@ internal sealed class IdentityReconciler(GraphStore graph, TimeProvider clock, I
             if (await graph.AcceptSenateIdentityAsync(evidence, clock.GetUtcNow().ToString("O"), token))
                 accepted++;
         }
-        activity?.SetTag("identity.candidates", candidates.Length);
+        var dilaJorfCandidates = 0;
+        if (await graph.ReadDilaJorfReviewBatchAsync(token) is { } batch)
+        {
+            var review = await graph.ReviewDilaJorfIdentitiesAsync(token, jorfDocumentIds: batch.JorfDocumentIds);
+            dilaJorfCandidates = review.Corroborated.Length;
+            await graph.InvalidateDilaJorfIdentitiesAsync(batch, review, clock.GetUtcNow().ToString("O"), token);
+            foreach (var evidence in review.Corroborated.Where(evidence => evidence.DilaDocumentId == batch.DilaDocumentId))
+            {
+                if (await graph.AcceptDilaJorfIdentityAsync(evidence, batch, clock.GetUtcNow().ToString("O"), token))
+                    accepted++;
+            }
+            await graph.CompleteDilaJorfReviewAsync(batch, token);
+            Telemetry.IdentityReviews.Add(review.AffectedPeople.Length - dilaJorfCandidates,
+                new KeyValuePair<string, object?>("status", "unconfirmed"),
+                new KeyValuePair<string, object?>("rule", "dila-jorf"));
+        }
+        var candidateCount = candidates.Length + dilaJorfCandidates;
+        activity?.SetTag("identity.candidates", candidateCount);
         activity?.SetTag("identity.accepted", accepted);
+        Telemetry.IdentityReviews.Add(accepted, new KeyValuePair<string, object?>("status", "confirmed"));
         logger.LogInformation("Réconciliation d’identité, {Candidates} rapprochements corroborés, {Accepted} validations nouvelles",
-            candidates.Length, accepted);
+            candidateCount, accepted);
         return accepted;
     }
 
     public async Task<bool> RestoreAsync(string id, CancellationToken token)
     {
+        const string canonicalPrefix = "canonical:person:";
+        if (id.StartsWith(canonicalPrefix + "dila:person:", StringComparison.Ordinal))
+        {
+            var batch = await graph.ReadDilaJorfReviewBatchAsync(token, pendingOnly: false);
+            if (batch is null) return false;
+
+            var review = await graph.ReviewDilaJorfIdentitiesAsync(token, id[canonicalPrefix.Length..]);
+            var appointment = review.Corroborated.SingleOrDefault();
+            return appointment is not null &&
+                await graph.AcceptDilaJorfIdentityAsync(appointment, batch, clock.GetUtcNow().ToString("O"), token, restore: true);
+        }
         var candidates = await graph.FindSenateIdentityEvidenceAsync(token);
         var evidence = candidates.SingleOrDefault(candidate => candidate.CanonicalId == id);
         return evidence is not null &&

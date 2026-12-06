@@ -82,27 +82,29 @@ internal sealed partial class GraphStore
                 emptyReviews
             CALL (facts) {
                 UNWIND facts AS fact
-                MATCH (event:DomainEvent {source: 'identity'})-[:OBSERVED_IDENTITY|USES_POSITION]->(fact)
+                MATCH (event:DomainEvent {source: 'identity'})-[:OBSERVED_IDENTITY|USES_POSITION|USES_DECISION]->(fact)
                 MATCH (link:IdentityLink {id: event.aggregateId})
                 WITH DISTINCT link ORDER BY link.id
                 SET link.lockVersion = coalesce(link.lockVersion, 0) + 1,
                     link.active = false, link.reconciliationDisabled = true
                 REMOVE link.reviewKey, link.biographyId, link.senatorId, link.biographyCollectionVersion,
                     link.biographyDocumentId, link.senateDocumentId, link.biographyPositionId, link.firstMandateId,
-                    link.lastMandateId, link.biographyLocator, link.senatorLocator, link.firstMandateLocator, link.lastMandateLocator
+                    link.lastMandateId, link.biographyLocator, link.senatorLocator, link.firstMandateLocator, link.lastMandateLocator,
+                    link.dilaLocator, link.jorfLocator, link.officialReference
                 WITH link
                 CALL (link) {
-                    MATCH (link)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->()
+                    MATCH (link)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION]->()
                     DELETE proof
                 }
                 MATCH (event:DomainEvent {source: 'identity', aggregateId: link.id})
                 SET event.privacyRedactedAt = coalesce(event.privacyRedactedAt, $now)
                 REMOVE event.biographyId, event.senatorId, event.biographyCollectionVersion,
                     event.biographyDocumentId, event.senateDocumentId, event.biographyPositionId, event.firstMandateId,
-                    event.lastMandateId, event.biographyLocator, event.senatorLocator, event.firstMandateLocator, event.lastMandateLocator
+                    event.lastMandateId, event.biographyLocator, event.senatorLocator, event.firstMandateLocator, event.lastMandateLocator,
+                    event.dilaLocator, event.jorfLocator, event.officialReference
                 WITH event
                 CALL (event) {
-                    MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->()
+                    MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION]->()
                     DELETE proof
                 }
             }

@@ -18,6 +18,7 @@ internal static class Telemetry
     public static readonly Counter<long> GraphChanges = Meter.CreateCounter<long>("demotrack.graph.changes");
     public static readonly Counter<long> SourceChecks = Meter.CreateCounter<long>("demotrack.source.checks");
     public static readonly Histogram<double> SourceAge = Meter.CreateHistogram<double>("demotrack.source.age", "s");
+    public static readonly Counter<long> IdentityReviews = Meter.CreateCounter<long>("demotrack.identity.reviews");
 }
 
 internal sealed class HttpUrlRedaction : BaseProcessor<Activity>

@@ -41,7 +41,7 @@ internal sealed partial class GraphStore
             }
             CALL () {
                 {{CanonicalIdentityMatch}}
-                CALL (biography, senator, notice, export, summary) {
+                CALL (members, excludedPositions) {
                     {{CanonicalCareerMatch}}
                     WITH person, document, position, proof WHERE trim(proof.locator) <> ''
                     RETURN count(DISTINCT position) AS positions,
@@ -50,7 +50,8 @@ internal sealed partial class GraphStore
                         collect(DISTINCT CASE WHEN document.connector = 'dila' THEN person.id END) AS dilaIds
                 }
                 RETURN count(DISTINCT canonical) AS canonicalPeople,
-                    count(DISTINCT CASE WHEN notice.connector <> export.connector THEN canonical END) AS multisourcePeople,
+                    count(DISTINCT CASE WHEN any(member IN members WHERE member.document.connector <> head(members).document.connector)
+                        THEN canonical END) AS multisourcePeople,
                     count(DISTINCT CASE WHEN positions > 0 THEN canonical END) AS canonicalCareers,
                     count(DISTINCT CASE WHEN positions > 1 THEN canonical END) AS canonicalCareersWithSeveralPositions,
                     count(DISTINCT CASE WHEN 'public' IN sectors AND 'private' IN sectors THEN canonical END) AS canonicalMixedCareers,
