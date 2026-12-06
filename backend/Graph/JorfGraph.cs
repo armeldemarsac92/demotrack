@@ -18,6 +18,10 @@ internal sealed partial class GraphStore
     private const string JorfArchiveAccepted =
         "(coalesce(document.imported, false) OR EXISTS { " +
         "MATCH (:DomainEvent {source: 'jorf', eventType: 'SourceSnapshotValidated'})-[:BASED_ON]->(document) })";
+    private const string JorfRecentCoverage =
+        "(document.stockSelector = 'stock' OR document.id = 'jorf:' + document.sha256 OR " +
+        "(document.coverageEnd = document.publishedAt AND " +
+        "date(document.coverageStart) <= date(document.publishedAt) - duration('P30D')))";
 
     public async Task WriteJorfAsync(string runId, JorfSnapshot snapshot, CancellationToken cancellationToken)
     {
@@ -191,7 +195,7 @@ internal sealed partial class GraphStore
             $$"""
             MATCH (document:SourceDocument {connector: 'jorf'})
             WHERE document.filename STARTS WITH 'Freemium_jorf_global_'
-                AND coalesce(document.stockSelector = 'stock', document.id = 'jorf:' + document.sha256)
+                AND {{JorfRecentCoverage}}
                 AND {{JorfArchiveAccepted}}
             RETURN document.id LIMIT 1
             """, null, write: false, cancellationToken);
@@ -203,7 +207,9 @@ internal sealed partial class GraphStore
         var rows = await ExecuteAsync(
             $$"""
             MATCH (document:SourceDocument {connector: 'jorf'})
-            WHERE NOT document.id CONTAINS ':year:' AND {{JorfArchiveAccepted}}
+            WHERE {{JorfArchiveAccepted}} AND
+                (document.filename STARTS WITH 'JORF_' OR
+                    (document.filename STARTS WITH 'Freemium_jorf_global_' AND {{JorfRecentCoverage}}))
             RETURN DISTINCT document.filename AS filename
             """, null, write: false, cancellationToken);
         return rows.Select(row => (string)row["filename"]).ToArray();
