@@ -81,6 +81,10 @@ Le maintien en détachement exige à la fois un acte portant maintien et une cla
 
 Sur les XML officiels de cet échantillon, la version 6 retrouve 19 mesures auparavant manquées, dont deux délégations individuelles, seize délégations nominatives simples et un maintien. Les deux articles du ministère de la Justice comptent 51 bénéficiaires répartis dans 33 entrées. L’extraction retient les 16 bénéficiaires des entrées simples et omet les 35 bénéficiaires des 17 entrées qui réunissent plusieurs personnes. Les cinq articles du décret d’attributions ne produisent aucune mesure individuelle. Le contrôle porte sur ces formulations et sur les identifiants des mesures existantes dans une archive quotidienne de référence.
 
+La lecture du stock officiel du 8 novembre 2026 dans les fenêtres 1990–2012 et 2013–2026 a fourni 38 880 identifiants distincts. Elle conserve les 10 347 mesures de la version 5 et ajoute 28 380 délégations de signature et 153 maintiens en détachement.
+
+La lecture complète du même fichier estime les jointures et extraits conservés à 338 Mio. Le plafond de ces données passe de 256 à 384 Mio. Le pic résident du processus de qualification était d’environ 1,13 Gio. La commande d’import complète a extrait 38 880 mesures. RabbitMQ a livré l’événement, puis Neo4j a projeté 38 879 décisions. Une nomination précédemment purgée est restée absente.
+
 ## Scrutins historiques de l’Assemblée nationale
 
 Le référentiel AMO20 inclut les députés sortis de la législature courante et les mandats parlementaires qui leur sont rattachés. Le fichier contient les identifiants correspondant aux 90 001 positions initialement sans acteur. Sur la copie de qualification, la projection finale relie les 1 519 969 positions des 10 362 scrutins à un acteur exact, avec zéro position sans acteur ou sans scrutin. Le référentiel projeté comprend 657 acteurs et 19 396 mandats. [Export officiel de l’Assemblée nationale](https://data.assemblee-nationale.fr/acteurs/deputes-en-exercice)
