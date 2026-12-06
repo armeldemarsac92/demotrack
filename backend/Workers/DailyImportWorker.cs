@@ -121,10 +121,12 @@ internal sealed class DailyImportWorker(
         Job[] jobs =
         [
             new("dila", (_, ct) => ProbeAsync("dila", DilaConnector.ExportUrl, services.GetRequiredService<DilaImport>().RunAsync, ct)),
-            new("hatvp", (_, ct) => RefreshHatvpAsync(ct)),
+            new("hatvp", (_, ct) => RefreshSnapshotAsync(HatvpConnector.Source, HatvpConnector.ExportUrl,
+                services.GetRequiredService<HatvpImport>().RunAsync, ct)),
             new("jorf", (_, ct) => ImportResultAsync(RefreshJorfAsync(ct))),
             new("jorf-history", (_, ct) => ImportResultAsync(RefreshJorfHistoryAsync(ct)), CadenceDays: 7, CanWait: true),
-            new("lobbying", (_, ct) => ProbeAsync("lobbying", LobbyingConnector.ExportUrl, services.GetRequiredService<LobbyingImport>().RunAsync, ct)),
+            new("lobbying", (_, ct) => RefreshSnapshotAsync(LobbyingConnector.Source, LobbyingConnector.ExportUrl,
+                services.GetRequiredService<LobbyingImport>().RunAsync, ct)),
             new("assemblee", RefreshAssemblyAsync),
             new("senat", RefreshSenateAsync),
             new("decp", (_, ct) => ImportResultAsync(RefreshDecpAsync(ct))),
@@ -292,13 +294,11 @@ internal sealed class DailyImportWorker(
     private static async Task<CheckResult> ImportResultAsync(Task<bool> import) =>
         new(await import ? null : "import_failed");
 
-    private async Task<CheckResult> RefreshHatvpAsync(CancellationToken token)
-    {
-        var import = services.GetRequiredService<HatvpImport>();
-        return await graph.NeedsHatvpSnapshotBootstrapAsync(token)
-            ? await ImportResultAsync(import.RunAsync(token))
-            : await ProbeAsync(HatvpConnector.Source, HatvpConnector.ExportUrl, import.RunAsync, token);
-    }
+    private async Task<CheckResult> RefreshSnapshotAsync(string source, string url,
+        Func<CancellationToken, Task<bool>> import, CancellationToken token) =>
+        await graph.NeedsSnapshotBootstrapAsync(source, token)
+            ? await ImportResultAsync(import(token))
+            : await ProbeAsync(source, url, import, token);
 
     private async Task<CheckResult> RefreshAssemblyAsync(List<SourceCheckObservation> observations, CancellationToken token)
     {
