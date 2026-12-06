@@ -16,16 +16,10 @@ internal sealed class WikidataImport(
             }
 
             var snapshots = await connector.ReadAsync(token);
-            foreach (var snapshot in snapshots)
-            {
-                await graph.WriteWikidataCandidatesAsync(runId, snapshot, token);
-            }
-
+            var unchanged = await graph.AcceptWikidataEvidenceAsync(runId, snapshots, clock.GetUtcNow().ToString("O"), token);
             var count = snapshots.Sum(snapshot => snapshot.Statements.Count);
-            await graph.CompleteInternalImportAsync(Source, runId, snapshots.Select(snapshot => snapshot.Document.Id).ToArray(),
-                count, clock.GetUtcNow().ToString("O"), token);
             ImportRunner.Count(Source, "needs_review", count);
-            logger.LogInformation("Import {Source} {ImportId}. {Candidates} déclarations conservées pour vérification", Source, runId, count);
-            return false;
-        }, cancellationToken);
+            logger.LogInformation("Import {Source} {ImportId}. {Candidates} déclarations validées pour examen", Source, runId, count);
+            return unchanged;
+        }, cancellationToken, changedOutcome: "accepted");
 }

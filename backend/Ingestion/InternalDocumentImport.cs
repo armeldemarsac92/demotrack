@@ -10,13 +10,11 @@ internal sealed class InternalDocumentImport(
         runner.RunAsync(CadaConnector.Source, async (runId, _, token) =>
         {
             var submission = await cada.ReadAsync(manifestPath, documentPath, token);
-            await graph.WriteCadaAsync(runId, submission, token);
-            await graph.CompleteInternalImportAsync(CadaConnector.Source, runId, [submission.Document.Id],
-                submission.Assertions.Count, clock.GetUtcNow().ToString("O"), token);
+            var unchanged = await graph.AcceptCadaEvidenceAsync(runId, submission, clock.GetUtcNow().ToString("O"), token);
             logger.LogInformation("Import CADA {ImportId}. {Assertions} assertions en attente de vérification",
                 runId, submission.Assertions.Count);
-            return false;
-        }, cancellationToken);
+            return unchanged;
+        }, cancellationToken, changedOutcome: "accepted");
 
     public Task<bool> ReadInpiAsync(string siren, CancellationToken cancellationToken) =>
         runner.RunAsync(InpiConnector.Source, async (runId, _, token) =>
