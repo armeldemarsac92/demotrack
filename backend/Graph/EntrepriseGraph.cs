@@ -56,11 +56,12 @@ internal sealed partial class GraphStore
             WHERE {{DocumentedSirenProof}}
             RETURN organization
             UNION
-            MATCH (state:SourceState {id: '{{EcologieBiographyConnector.Source}}'})
+            MATCH (state:SourceState)
+            WHERE state.id IN ['{{BiographyConnector.Source}}', '{{EcologieBiographyConnector.Source}}']
             UNWIND state.currentDocumentIds AS noticeId
             MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)
                 -[recordProof:SUPPORTED_BY {attestedSiren: siren}]->(document:SourceDocument {id: noticeId})
-            WHERE {{DocumentedSirenProof}}
+            WHERE document.connector = state.id AND {{DocumentedSirenProof}}
             RETURN organization
         }
         """;

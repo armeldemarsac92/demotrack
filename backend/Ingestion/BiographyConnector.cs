@@ -8,7 +8,8 @@ using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
 
-internal sealed partial class BiographyConnector(IHttpClientFactory clients, TimeProvider clock)
+internal sealed partial class BiographyConnector(IHttpClientFactory clients, TimeProvider clock,
+    ILogger<BiographyConnector> logger)
 {
     public const string Source = "biographies";
     public const string DefaultManifestPath = "Data/biographies.json";
@@ -100,7 +101,30 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             notice.Url.Segments[^1], notice.License, hash);
         var positions = notice.Positions.Select(p => new BiographyPosition(p.Id, p.OrganizationId, p.OrganizationName,
             p.OrganizationType, p.Title, p.Sector, p.StartsAt, p.EndsAt, p.Locator)).ToArray();
+        var groupamaPosition = Array.FindIndex(positions, position => BiographyBodaccEvidence.IsGroupamaRole(notice, position));
+        if (groupamaPosition >= 0)
+        {
+            positions[groupamaPosition] = positions[groupamaPosition] with
+            {
+                OrganizationAttestation = await ReadGroupamaEvidenceAsync(client, cancellationToken)
+            };
+        }
         return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions);
+    }
+
+    private async Task<BiographyOrganizationAttestation?> ReadGroupamaEvidenceAsync(HttpClient client, CancellationToken token)
+    {
+        try
+        {
+            return await BiographyBodaccEvidence.ObserveGroupamaAsync(client, clock, token);
+        }
+        catch (Exception exception) when (IsDiscoveryFailure(exception, token) ||
+            exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            logger.LogWarning("Attestations BODACC indisponibles pour le rattachement de l’entreprise ({ErrorType}).",
+                exception.GetType().Name);
+            return null;
+        }
     }
 
     private static async Task<(byte[] Payload, string Html)> ReadOfficialHtmlAsync(HttpResponseMessage response, Uri url,
