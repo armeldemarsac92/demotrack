@@ -64,8 +64,9 @@ internal sealed partial class GraphStore
             WITH DISTINCT record.siren AS siren
             OPTIONAL MATCH (check:SyncCheck {source: 'entreprises:' + siren})
             WITH siren, check
-            WHERE check.checkedAt IS NULL OR date(datetime(check.checkedAt)) < date.realtime('+00:00')
-            RETURN siren ORDER BY coalesce(check.checkedAt, ''), siren LIMIT $limit
+            WHERE coalesce(check.status, 'pending') <> 'checked' OR check.checkedAt IS NULL
+                OR date(datetime(check.checkedAt)) < date.realtime('+00:00')
+            RETURN siren ORDER BY CASE WHEN check.status = 'failed' THEN 0 ELSE 1 END, coalesce(check.checkedAt, ''), siren LIMIT $limit
             """, new { limit }, write: false, token);
         return rows.Select(row => (string)row["siren"]).ToArray();
     }
