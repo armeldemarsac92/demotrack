@@ -50,6 +50,7 @@ services:
     image: demotrack-backend:latest
     command: ["worker"]
     restart: unless-stopped
+    stop_grace_period: 35s
     depends_on:
       neo4j:
         condition: service_healthy
