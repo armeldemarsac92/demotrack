@@ -47,6 +47,7 @@ internal sealed partial class GraphStore
                     'Fonction dirigeante déclarée']
                 AND position.startDate IS NOT NULL AND position.startPrecision IS NOT NULL
                 AND position.endDate IS NOT NULL AND position.endPrecision IS NOT NULL
+                AND (position.startDate <= position.endDate OR position.startDate STARTS WITH position.endDate)
                 AND NOT coalesce(position.dateConflict, false) AND NOT coalesce(proof.dateConflict, false)
                 AND (proof.startDate IS NULL OR proof.startDate = position.startDate)
                 AND (proof.endDate IS NULL OR proof.endDate = position.endDate)
