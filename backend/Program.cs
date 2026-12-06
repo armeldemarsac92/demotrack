@@ -136,6 +136,7 @@ if (args.Length != 0)
         or ["identity", "revoke" or "restore", _] or ["sync"] or ["quality"]
         or ["outbox", "retry" or "replay", _] or ["outbox", "recover"]
         or ["projection", "rebuild", "entreprises", _]
+        or ["projection", "rebuild", "wikidata" or "cada"]
         or ["projection", "rebuild", "dila" or "hatvp" or "lobbying" or "ethics" or "recusals" or "biographies" or "jorf" or "decp"
             or "assemblee" or "senat" or "assemblee-votes" or "senat-votes" or "assemblee-amendments" or "senat-amendments"]))
     {
@@ -190,7 +191,10 @@ if (args.Length != 0)
 
     if (args is ["projection", "rebuild", var projectionSource])
     {
-        var rebuilt = await graph.RebuildSnapshotProjectionAsync(projectionSource, DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var rebuilt = projectionSource is WikidataConnector.Source or CadaConnector.Source
+            ? await graph.RebuildInternalEvidenceAsync(projectionSource, now, command.Token)
+            : await graph.RebuildSnapshotProjectionAsync(projectionSource, now, command.Token);
         var label = projectionSource.ToUpperInvariant();
         Console.WriteLine(rebuilt ? $"Projection {label} reconstruite." : $"Aucune photographie {label} validée à reconstruire.");
         traces.ForceFlush();
