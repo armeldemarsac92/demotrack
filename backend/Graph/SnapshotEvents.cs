@@ -191,20 +191,32 @@ internal sealed partial class GraphStore
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: $source})
-            MATCH (event:DomainEvent {source: state.id, aggregateSequence: state.acceptedSequence,
-                eventType: 'SourceSnapshotValidated', schemaVersion: 1})
+            MATCH (event:DomainEvent {source: $source, eventType: 'SourceSnapshotValidated', schemaVersion: 1})
+                -[:BASED_ON]->(document:SourceDocument {connector: $source})
+            WHERE event.sourceDocumentId = document.id AND (
+                $source = 'jorf' OR
+                ($source = 'decp' AND EXISTS {
+                    MATCH (:DecpMonth {filename: document.filename, acceptedSequence: event.aggregateSequence,
+                        acceptedDocumentId: document.id})
+                }) OR
+                (NOT $source IN ['decp', 'jorf'] AND event.aggregateSequence = state.acceptedSequence))
             RETURN event.id AS id, event.sourceDocumentId AS documentId, event.aggregateSequence AS sequence
+            ORDER BY sequence
             """, new { source }, write: false, token);
-        var row = rows.SingleOrDefault();
-        if (row is null)
+        var rebuilt = false;
+        foreach (var row in rows)
         {
-            return false;
+            var snapshot = new SourceSnapshotValidated(Guid.ParseExact((string)row["id"], "D"), source,
+                (string)row["documentId"], (long)row["sequence"]);
+            var outcome = source switch
+            {
+                JorfConnector.Source => await ProjectJorfArchiveAsync(snapshot, now, token, rebuild: true),
+                DecpConnector.Source => await ProjectDecpSnapshotAsync(snapshot, now, token, rebuild: true),
+                EthicsConnector.Source or RecusalConnector.Source => await ProjectPreventionAsync(snapshot, now, token, rebuild: true),
+                _ => await ProjectSnapshotAsync(snapshot, now, token, rebuild: true)
+            };
+            rebuilt |= outcome == "rebuilt";
         }
-        var snapshot = new SourceSnapshotValidated(Guid.ParseExact((string)row["id"], "D"), source,
-            (string)row["documentId"], (long)row["sequence"]);
-        var outcome = source is EthicsConnector.Source or RecusalConnector.Source
-            ? await ProjectPreventionAsync(snapshot, now, token, rebuild: true)
-            : await ProjectSnapshotAsync(snapshot, now, token, rebuild: true);
-        return outcome == "rebuilt";
+        return rebuilt;
     }
 }
