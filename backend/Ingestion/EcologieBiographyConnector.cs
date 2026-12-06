@@ -137,11 +137,6 @@ internal sealed partial class EcologieBiographyConnector(IHttpClientFactory clie
             var locator = $"{section}, élément {index + 1}";
             positions.AddRange(ReadPositions(item, link.Name, locator));
         }
-        if (positions.Select(position => position.Id).Distinct(StringComparer.Ordinal).Count() != positions.Count)
-        {
-            throw new InvalidDataException("La notice contient des fonctions en double.");
-        }
-
         var updatedAt = ReadEditorialDate(page.Content, "Mis à jour le ");
         var publishedAt = ReadEditorialDate(page.Content, "Publié le ");
         if (updatedAt is null && publishedAt is null)
@@ -155,8 +150,34 @@ internal sealed partial class EcologieBiographyConnector(IHttpClientFactory clie
             "Notices biographiques des ministres", slug, link.Url.AbsoluteUri, link.Name, clock.GetUtcNow().ToString("O"),
             publishedAt, slug, License, page.Hash);
         var space = link.Name.IndexOf(' ');
-        return new BiographyProfile(id, link.Name[..space], link.Name[(space + 1)..], document, updatedAt, positions);
+        return new BiographyProfile(id, link.Name[..space], link.Name[(space + 1)..], document, updatedAt,
+            positions.GroupBy(position => position.Id, StringComparer.Ordinal).SelectMany(IdentifyPeriods).ToArray());
     }
+
+    private static IEnumerable<BiographyPosition> IdentifyPeriods(IGrouping<string, BiographyPosition> group)
+    {
+        var periods = group.DistinctBy(position => (position.StartsAt, position.EndsAt)).ToArray();
+        if (periods.Length == 1)
+        {
+            return periods;
+        }
+
+        var years = periods.ToLookup(position => PeriodKey(position, 4), StringComparer.Ordinal);
+        var months = periods.ToLookup(position => PeriodKey(position, 7), StringComparer.Ordinal);
+        return periods.Select(position =>
+        {
+            // Use the least precise bounds that distinguish the terms. A correction at that precision can change the ID.
+            var year = PeriodKey(position, 4);
+            var month = PeriodKey(position, 7);
+            var period = years[year].Count() == 1 ? year : months[month].Count() == 1 ? month : PeriodKey(position, 10);
+            return position with { Id = Fingerprint($"{group.Key}|{period}")[..32], PreviousId = group.Key };
+        });
+    }
+
+    private static string PeriodKey(BiographyPosition position, int precision) =>
+        $"{DatePrefix(position.StartsAt, precision)}|{DatePrefix(position.EndsAt, precision)}";
+
+    private static string? DatePrefix(string? date, int precision) => date is null ? null : date[..Math.Min(precision, date.Length)];
 
     private static async Task<Page?> ReadPageAsync(HttpClient client, Uri url, CancellationToken token)
     {

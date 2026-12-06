@@ -221,6 +221,9 @@ internal sealed record BiographyPosition(string Id, string OrganizationId, strin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LegacyId { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreviousId { get; init; }
+
     public string? StartPrecision => Precision(StartsAt);
     public string? EndPrecision => Precision(EndsAt);
 

@@ -76,7 +76,7 @@ internal sealed partial class GraphStore
                 WHERE {{PositionOrganization("privateRole", "privateRelation", "privateOrg")}}
                     AND {{PositionOrganization("publicRole", "publicRelation", "publicOrg")}}
                     AND none(id IN [person.id, privateRole.id, publicRole.id, privateOrg.id, publicOrg.id,
-                        privateRole.legacyId, publicRole.legacyId]
+                        privateRole.legacyId, publicRole.legacyId, privateRole.previousId, publicRole.previousId]
                         WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
                     AND NOT EXISTS { MATCH (privateRole)-[:DECLARED_IN]->(decl:Declaration) MATCH (:Withdrawal {id: decl.id}) }
                     AND NOT EXISTS { MATCH (publicRole)-[:DECLARED_IN]->(decl:Declaration) MATCH (:Withdrawal {id: decl.id}) }

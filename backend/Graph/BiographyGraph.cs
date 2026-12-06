@@ -26,11 +26,9 @@ internal sealed partial class GraphStore
             SET identity.name = $name
             WITH person, document
             UNWIND $rows AS row
-            WITH person, document, row WHERE NOT EXISTS {
-                MATCH (tombstone:Withdrawal {id: row.id}) WHERE tombstone.purgedAt IS NOT NULL
-            } AND NOT EXISTS {
-                MATCH (tombstone:Withdrawal {id: row.legacyId}) WHERE tombstone.purgedAt IS NOT NULL
-            }
+            WITH person, document, row WHERE none(id IN [row.id, row.legacyId, row.previousId] WHERE EXISTS {
+                MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
+            })
             MERGE (organization:Organization {id: row.organizationId})
             MERGE (record:OrganizationRecord {id: organization.id + ':' + document.id})
             SET record.organizationId = organization.id, record.documentId = document.id,
@@ -40,7 +38,7 @@ internal sealed partial class GraphStore
             SET recordProof.locator = row.locator, recordProof.nature = 'institutional-biography'
             MERGE (position:Position {id: row.id})
             ON CREATE SET position.status = 'documented', position.sector = row.sector, position.kind = row.kind,
-                position.legacyId = row.legacyId
+                position.legacyId = row.legacyId, position.previousId = row.previousId
             MERGE (person)-[:HELD]->(position)
             MERGE (position)-[:AT {documentId: document.id}]->(organization)
             MERGE (position)-[proof:SUPPORTED_BY]->(document)
@@ -57,6 +55,7 @@ internal sealed partial class GraphStore
                 {
                     ["id"] = $"biographies:position:{profile.Id}:{position.Id}",
                     ["legacyId"] = position.LegacyId is null ? null : $"biographies:position:{profile.Id}:{position.LegacyId}",
+                    ["previousId"] = position.PreviousId is null ? null : $"biographies:position:{profile.Id}:{position.PreviousId}",
                     ["organizationId"] = $"biographies:org:{profile.Id}:{position.OrganizationId}",
                     ["organization"] = position.OrganizationName, ["organizationType"] = position.OrganizationType,
                     ["title"] = position.Title, ["sector"] = position.Sector, ["startDate"] = position.StartsAt,

@@ -77,6 +77,8 @@ Une fiche d’organisation donne accès aux fonctions attestées par ses sources
 
 Le worker recherche les noms éligibles une seule fois par lot et rattache les nouveaux relevés aux résultats précédents. Les réponses sans résultat sont reprises après un délai de trente jours, au plus trois fois. Une réponse de l’API par nom fournit des candidats internes. Sur la base de qualification, vingt SIREN déjà attestés ont été vérifiés auprès du fournisseur et vingt-deux organisations sont juridiquement résolues dans le relevé. Les employeurs privés identifiés restent sans SIREN suffisamment corroboré. [API Recherche d’entreprises](https://www.data.gouv.fr/dataservices/api-recherche-dentreprises)
 
+Le lot réel suivant a interrogé 96 noms d’organisations. Dix-sept recherches ont renvoyé un résultat vide et 79 ont fourni des SIREN candidats. Les liens établis à cette étape restent internes à la revue.
+
 La recherche combine les critères de source, de secteur, d’organisme, de type de rôle, de preuve et d’années sur une même fonction. Une transition exige que la dernière date possible de fin précède la première date possible de début. Les dates absentes restent inconnues. Le parcours Jean-Marie Rausch a été vérifié avec une preuve institutionnelle de l’activité privée et le référentiel officiel du Sénat. Les exports CSV et JSON reprennent les critères et les preuves de la recherche. Le retrait d’une version ou d’une modification DECP retire aussi de ces exports les localisateurs des occurrences masquées.
 
 ## Notices du ministère de la Transition écologique
@@ -84,6 +86,8 @@ La recherche combine les critères de source, de secteur, d’organisme, de type
 L’ordonnanceur lit l’index des ministres et découvre les notices qu’il référence. Une nouvelle fonction ministérielle attestée dans l’annuaire DILA pour le site de ce ministère demande une vérification anticipée. Le job est indépendant de l’import de l’annuaire, s’exécute au plus tôt selon le bail et le délai de reprise existants, et cède la priorité lorsque les projections prennent du retard. Sur une copie isolée, un import DILA officiel a déclenché la collecte avant son échéance et les sept notices ont été projetées via RabbitMQ. [Index officiel](https://www.ecologie.gouv.fr/ministres)
 
 La collecte a publié sept notices et 23 fonctions étayées. Le parseur lit les périodes effectivement écrites et rattache chaque fonction à un organisme explicitement cité. La notice de Catherine Chabaud documente une activité de diffusion sur Europe 1 entre 2002 et 2005, puis de réalisation pour France Télévisions entre 2006 et 2007. Ces preuves laissent le statut contractuel et le secteur d’exercice indéterminés. La collecte se limite aux passages professionnels et à leurs localisateurs. [Notice ministérielle](https://www.ecologie.gouv.fr/catherine-chabaud) · [Conditions de réutilisation](https://www.ecologie.gouv.fr/mentions-legales)
+
+Les fonctions répétées au même organisme sont distinguées par la précision minimale de leurs périodes. Un raffinement des dates conserve l’identifiant tant que les bornes qui distinguent les fonctions concordent. Les retraits du rôle d’origine couvrent les identifiants qui en dérivent. Une réécriture des bornes au niveau qui distingue deux mandats peut demander une rectification explicite.
 
 Le site info.gouv.fr renvoie un challenge Cloudflare aux requêtes depuis ce runtime. Les notices nominatives de la Cour des comptes ont été écartées à cause de la clause d’accord préalable. L’échantillon Sénat et le champ professionnel d’AMO20 renseignent une profession sans documenter à eux seuls un employeur pendant une période. Ces limites s’appliquent à l’extension de la découverte, qui reste ciblée sur un fournisseur vérifié. [Mentions légales de la Cour des comptes](https://www.ccomptes.fr/fr/mentions-legales)
 
@@ -122,6 +126,8 @@ La colonne initiale reprend le relevé décrit en tête de ce document. La colon
 
 Les 208 fiches canoniques de la copie se répartissent entre 130 rapprochements DILA–JORF, 77 HATVP–Parlement et un rapprochement Sénat–biographie. Les preuves DILA–JORF documentent des nominations. Le compteur de plusieurs expériences provenant de différentes sources exige des fonctions sur ces sources et reste à zéro dans le sous-ensemble DILA. Aucune association directe DILA–HATVP ou HATVP–JORF n’a été confirmée par les preuves examinées.
 
+Le relevé des groupes au même nom conserve la règle initiale pour la comparaison. L’audit interne regroupe aussi les variantes de casse, d’accents, de séparateurs et d’ordre des mots. Les règles qui publient un rapprochement continuent d’exiger leurs preuves documentaires propres. Six couples de fonctions HATVP aux mêmes libellés, organismes et mois ont aussi été examinés. La déclaration distingue une activité professionnelle et une activité de conseil, et chaque qualification conserve sa preuve.
+
 Les 9 732 positions du Sénat sans identifiant de scrutin exploitable restent comptées à part. Sur la copie, le contrôle qualité compte quatre contradictions de dates et aucun événement confirmé sans projection à l’instant du relevé. Un test de reprise a remis en file un message confirmé dont le reçu de projection manquait. Les traces d’import contiennent des opérations de découverte et d’extraction avec des compteurs agrégés. Les URL nominatives ont été retirées des attributs de requête échantillonnés.
 
 Les recherches et rapprochements utilisent des données officielles sans appel à un modèle. Les contrôles portent sur les échantillons décrits. Les sauvegardes et copies existantes restent soumises à leurs durées de conservation et au cadre juridique applicable avant toute diffusion publique.
@@ -134,3 +140,4 @@ Les recherches et rapprochements utilisent des données officielles sans appel �
 - [Référentiel des scrutins historiques](https://github.com/armeldemarsac92/demotrack/pull/21)
 - [Nominations collectives du Journal officiel](https://github.com/armeldemarsac92/demotrack/pull/22)
 - [Fonctions, recherches et exports](https://github.com/armeldemarsac92/demotrack/pull/23)
+- [Notices ministérielles, déports et bilan](https://github.com/armeldemarsac92/demotrack/pull/24)

@@ -45,6 +45,7 @@ internal sealed partial class GraphStore
     private static readonly string VisiblePosition =
         "NOT EXISTS { MATCH (:Withdrawal {id: position.id}) } AND " +
         "NOT EXISTS { MATCH (:Withdrawal {id: position.legacyId}) } AND " +
+        "NOT EXISTS { MATCH (:Withdrawal {id: position.previousId}) } AND " +
         "NOT EXISTS { MATCH (:Withdrawal {id: person.id}) } AND " +
         "NOT EXISTS { MATCH (position)-[:DECLARED_IN]->(declaration:Declaration) " +
         "MATCH (:Withdrawal {id: declaration.id}) } AND " + VisibleOrganization +

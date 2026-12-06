@@ -24,7 +24,13 @@ internal sealed partial class GraphStore
         var rows = await ExecuteAsync(
             $$"""
             {{IdentityCandidatePeople}}
-            WITH toLower(trim(person.name)) AS searchName, collect(DISTINCT person) AS people
+            WITH person, reduce(name = '', character IN split(normalize(toLower(person.name), NFD), '') |
+                name + CASE WHEN character =~ '\\p{M}' THEN ''
+                    WHEN character =~ '[\\p{L}\\p{N}]' THEN character ELSE ' ' END) AS candidateName
+            UNWIND [part IN split(candidateName, ' ') WHERE part <> ''] AS part
+            WITH person, part ORDER BY part
+            WITH person, reduce(name = '', part IN collect(part) | name + ' ' + part) AS candidateKey
+            WITH trim(candidateKey) AS searchName, collect(DISTINCT person) AS people
             WHERE size(people) > 1
             MERGE (review:IdentityCandidateGroup {searchName: searchName})
             SET review.lastObservedAt = $now, review.status = 'unresolved'

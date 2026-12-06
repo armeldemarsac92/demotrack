@@ -50,6 +50,14 @@ internal sealed partial class GraphStore
                         MATCH (person)-[:HELD]->(target)-[:DECLARED_IN]->(declaration)
                     })
                 RETURN DISTINCT successor
+                UNION
+                WITH targets, target
+                WHERE $id STARTS WITH 'biographies:position:ecologie-' AND (size(targets) = 0 OR target:Position)
+                MATCH (person:Person)-[:HELD]->(successor:Position {previousId: $id})
+                WHERE successor.id STARTS WITH 'biographies:position:ecologie-'
+                    AND NOT (successor:Organization OR successor:SourceDocument)
+                    AND (target IS NULL OR EXISTS { MATCH (person)-[:HELD]->(target) })
+                RETURN DISTINCT successor
             } AS correctedPositions, COLLECT {
                 MATCH (target)-[link:HELD|DECLARED|SUBJECT_OF|HAS_CANDIDATE]->(fact)
                 WHERE target:Person AND fact.id IS NOT NULL
