@@ -28,7 +28,7 @@ internal sealed partial class HatvpImport(
             {
                 if (snapshot.Declarations.Count < Math.Max(1_000, lease.Records * 0.8) ||
                     snapshot.Rejected > snapshot.Received / 20 ||
-                    ExportIsOlder(snapshot.ExportLastModified, lease.ExportLastModified))
+                    ExportIsOlder(snapshot.ExportLastModified, lease.LatestObservedExportLastModified))
                 {
                     throw new InvalidDataException("La couverture ou la fraîcheur de l’export HATVP est anormale.");
                 }
