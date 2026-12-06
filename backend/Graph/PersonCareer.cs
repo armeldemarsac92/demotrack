@@ -7,7 +7,7 @@ internal sealed partial class GraphStore
             ActiveSnapshot +
             $$"""
             MATCH (person:Person {id: $id})-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-            MATCH (position)-[:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+            MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
             WHERE {{VisiblePosition}}
             RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
                 startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
