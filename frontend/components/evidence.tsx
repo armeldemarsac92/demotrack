@@ -1,0 +1,73 @@
+import Link from "next/link";
+import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
+import { externalLink, sourcePath, type Evidence } from "@/lib/api";
+import { displayStatus, formatDate, formatNumber } from "@/lib/format";
+
+const natureLabels = {
+  fact: "Fait documenté",
+  declaration: "Déclaration publiée",
+  match: "Rapprochement",
+  observation: "Observation documentaire",
+  observed: "Observation documentaire",
+  administrative: "Document administratif",
+  "official-act": "Acte officiel",
+  "legal-register": "Registre d’entreprises",
+};
+
+function SourceLink({ value }: { value: string }) {
+  const url = externalLink(value);
+  if (!url) return value;
+  return <a className="source-url" href={url}>{value} <ArrowUpRight size={14} aria-hidden="true" /></a>;
+}
+
+export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evidence; permalink?: boolean }) {
+  return (
+    <>
+      <dl className="metadata">
+        <div><dt>Producteur</dt><dd>{evidence.producer}</dd></div>
+        <div><dt>Jeu de données</dt><dd>{evidence.dataset}</dd></div>
+        <div><dt>Identifiant source</dt><dd>{evidence.externalId}</dd></div>
+        <div><dt>Nature</dt><dd>{evidence.nature ? displayStatus(evidence.nature, natureLabels) : "Non précisée"}</dd></div>
+        <div><dt>Publication</dt><dd>{formatDate(evidence.publishedAt)}</dd></div>
+        {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatDate(evidence.filedAt)}</dd></div>}
+        {evidence.version && <div><dt>Version</dt><dd>{evidence.version}</dd></div>}
+        <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
+        <div><dt>Licence</dt><dd>{evidence.license}</dd></div>
+        <div><dt>Fichier</dt><dd>{evidence.filename || "Non précisé"}</dd></div>
+        <div className="metadata-full"><dt>Localisation dans le document</dt><dd>{evidence.locator || "Non précisée"}</dd></div>
+        <div className="metadata-full"><dt>URL originale</dt><dd><SourceLink value={evidence.url} /></dd></div>
+        {evidence.recordUrl && evidence.recordUrl !== evidence.url && <div className="metadata-full">
+          <dt>URL de la notice</dt><dd><SourceLink value={evidence.recordUrl} /></dd>
+        </div>}
+      </dl>
+      {!!evidence.references?.length && <div className="metadata-full">
+        <p>Textes cités par la source</p>
+        <ul>{evidence.references.map((reference) => <li key={reference}><SourceLink value={reference} /></li>)}</ul>
+      </div>}
+      {permalink && <Link className="text-link" href={sourcePath(evidence.id)}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>}
+    </>
+  );
+}
+
+export function EvidenceList({ sources, label }: { sources: Evidence[]; label?: string }) {
+  if (sources.length === 0) return <p className="muted note">Aucune référence associée.</p>;
+  return (
+    <details className="evidence">
+      <summary>
+        <FileText size={17} aria-hidden="true" />
+        {label || (sources.length === 1 ? "Voir la preuve" : `Voir les ${formatNumber(sources.length)} preuves`)}
+        <ChevronDown className="evidence-chevron" size={17} aria-hidden="true" />
+      </summary>
+      <div className="evidence-body">
+        <ul className="evidence-list">
+          {sources.map((evidence, index) => (
+            <li key={`${evidence.id}:${index}`}>
+              <h4>{evidence.title}</h4>
+              <EvidenceDetails evidence={evidence} permalink />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}

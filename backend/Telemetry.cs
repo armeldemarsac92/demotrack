@@ -1,0 +1,17 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+
+namespace Demotrack;
+
+internal static class Telemetry
+{
+    public const string Name = "Demotrack";
+    public static readonly ActivitySource Activities = new(Name);
+    private static readonly Meter Meter = new(Name);
+    public static readonly Counter<long> Imports = Meter.CreateCounter<long>("demotrack.imports");
+    public static readonly Histogram<double> ImportDuration = Meter.CreateHistogram<double>("demotrack.import.duration", "s");
+    public static readonly Counter<long> Records = Meter.CreateCounter<long>("demotrack.import.records");
+    public static readonly Counter<long> DownloadBytes = Meter.CreateCounter<long>("demotrack.download.bytes", "By");
+    public static readonly Counter<long> ProviderErrors = Meter.CreateCounter<long>("demotrack.provider.errors");
+    public static readonly Histogram<double> GraphDuration = Meter.CreateHistogram<double>("demotrack.graph.duration", "ms");
+}

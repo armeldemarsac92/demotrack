@@ -1,0 +1,60 @@
+import { ArrowUpRight, BookOpen } from "lucide-react";
+import { ImportRuns, Indicators } from "@/components/coverage";
+import { Empty } from "@/components/directory";
+import { type ImportRun, type Statistics, readApi } from "@/lib/api";
+
+export const metadata = { title: "Sources et méthode" };
+export const dynamic = "force-dynamic";
+
+export default async function MethodPage() {
+  const [statistics, freshness] = await Promise.allSettled([
+    readApi<Statistics>("/api/statistics"),
+    readApi<{ items: ImportRun[] }>("/api/data-freshness"),
+  ]);
+  const contact = process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
+  return (
+    <div className="frame standard-page">
+      <header className="page-heading">
+        <div className="overline"><BookOpen size={18} aria-hidden="true" /> Transparence</div>
+        <h1>Sources et méthode</h1>
+        <p>Demotrack facilite la vérification des liens professionnels et institutionnels à partir de documents identifiables.</p>
+      </header>
+      <div className="methods-layout">
+        <nav className="method-index" aria-label="Dans cette page">
+          <a href="#couverture">Couverture</a>
+          <a href="#identites">Identités et preuves</a>
+          <a href="#rectification">Rectification</a>
+        </nav>
+        <div className="prose">
+          <section id="couverture">
+            <h2>Couverture et mises à jour</h2>
+            <p>La première source est le Référentiel de l’organisation administrative de l’État. La Direction de l’information légale et administrative (DILA) y publie des services, leurs rattachements et les responsables indiqués dans l’annuaire.</p>
+            <p><a className="text-link" href="https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat">Consulter le référentiel de la DILA <ArrowUpRight size={16} aria-hidden="true" /></a></p>
+            <p>La couverture dépend de la dernière photographie publiée et des faits qu’elle documente. Les indicateurs comptent les éléments disponibles dans Demotrack. Pour chaque source, le dernier import et la dernière mise en ligne sont indiqués lorsqu’ils sont disponibles.</p>
+            {statistics.status === "fulfilled" ? <Indicators statistics={statistics.value} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
+            <h3>Derniers imports par source</h3>
+            {freshness.status === "fulfilled" ? <ImportRuns runs={freshness.value.items} /> : <Empty>Le suivi des imports est temporairement indisponible.</Empty>}
+          </section>
+          <section id="identites">
+            <h2>Identités et preuves</h2>
+            <p>Une fiche conserve l’identité telle qu’elle est documentée. Deux noms identiques signalent un homonyme possible. Un rapprochement exige une corroboration professionnelle, par exemple un identifiant fiable ou des éléments documentés concordants.</p>
+            <dl className="definitions">
+              <div><dt>Fait documenté</dt><dd>Information qu’un document atteste directement, comme un rattachement administratif.</dd></div>
+              <div><dt>Déclaration</dt><dd>Information qu’une personne ou une organisation a déclarée et qui figure dans un document publié.</dd></div>
+              <div><dt>Rapprochement</dt><dd>Lien établi entre des mentions après examen des éléments qui corroborent l’identité.</dd></div>
+            </dl>
+            <p>Une fonction observée provient d’une photographie du référentiel. Cette observation renseigne la présence dans le document à une date donnée. Le début et la fin restent inconnus quand les sources ne les précisent pas.</p>
+          </section>
+          <section id="rectification">
+            <h2>Rectification et retrait</h2>
+            <p>Pour signaler une erreur, indiquez le lien de la fiche, le fait concerné et, si vous l’avez, la référence qui permet de le vérifier. Pour exercer vos droits ou demander un retrait, utilisez le même canal.</p>
+            {contact && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)
+              ? <p><a className="text-link" href={`mailto:${encodeURIComponent(contact).replace("%40", "@")}`}>Contacter l’équipe Demotrack <ArrowUpRight size={16} aria-hidden="true" /></a></p>
+              : <p>Adressez la demande au responsable de cette instance. Cette instance n’affiche pas d’adresse de contact.</p>}
+            <p><a className="text-link" href="https://www.cnil.fr/fr/recommandations-reutilisateurs-donnees-internet">Recommandations de la CNIL sur la réutilisation des données <ArrowUpRight size={16} aria-hidden="true" /></a></p>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

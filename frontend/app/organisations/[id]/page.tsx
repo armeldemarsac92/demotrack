@@ -1,0 +1,71 @@
+import { ArrowUpRight } from "lucide-react";
+import { notFound } from "next/navigation";
+import { EvidenceList } from "@/components/evidence";
+import { Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
+import { externalLink, getApi, readEntitySegment, type Organization } from "@/lib/api";
+import { formatDate } from "@/lib/format";
+
+type Props = { params: Promise<{ id: string }> };
+
+export async function generateMetadata({ params }: Props) {
+  const id = readEntitySegment((await params).id);
+  if (!id) return { title: "Organisation" };
+  const organization = await getApi<Organization>(`/api/organizations/${encodeURIComponent(id)}`).catch(() => null);
+  return { title: organization?.name || "Organisation" };
+}
+
+export default async function OrganizationPage({ params }: Props) {
+  const id = readEntitySegment((await params).id);
+  if (!id) notFound();
+  const organization = await getApi<Organization>(`/api/organizations/${encodeURIComponent(id)}`);
+  if (!organization) notFound();
+
+  const website = externalLink(organization.website);
+  const identity = organization.legalIdentity;
+  return (
+    <div className="frame standard-page">
+      <ProfileHeader entity={organization} />
+      <div className="profile-columns">
+        <div className="profile-primary">
+          <section className="profile-section">
+            <h2>Présentation</h2>
+            <p>{organization.mission || "Missions non renseignées dans les données disponibles."}</p>
+            {(organization.acronym || organization.siren || website || Boolean(organization.formerNames?.length)) && (
+              <dl className="metadata">
+                {organization.acronym && <div><dt>Sigle</dt><dd>{organization.acronym}</dd></div>}
+                {organization.siren && <div><dt>SIREN</dt><dd>{organization.siren}</dd></div>}
+                {website && <div className="metadata-full"><dt>Site officiel</dt><dd><a className="text-link" href={website}>{website} <ArrowUpRight size={16} aria-hidden="true" /></a></dd></div>}
+                {Boolean(organization.formerNames?.length) && <div className="metadata-full"><dt>Anciennes dénominations</dt><dd>{organization.formerNames?.join(" · ")}</dd></div>}
+              </dl>
+            )}
+            <EvidenceList sources={organization.sources} label="Références de l’organisation" />
+          </section>
+          {identity && <section className="profile-section">
+            <h2>Identité juridique</h2>
+            <dl className="metadata">
+              <div><dt>Dénomination</dt><dd>{identity.name}</dd></div>
+              <div><dt>Catégorie juridique</dt><dd>{identity.legalForm}</dd></div>
+              {identity.activityCode && <div><dt>Activité principale</dt><dd>{identity.activityCode}</dd></div>}
+              <div><dt>État administratif</dt><dd>{identity.administrativeStatus === "A" ? "Active" : "Cessée"}</dd></div>
+              {identity.createdAt && <div><dt>Création</dt><dd>{formatDate(identity.createdAt)}</dd></div>}
+              {identity.closedAt && <div><dt>Fermeture</dt><dd>{formatDate(identity.closedAt)}</dd></div>}
+              {identity.headquartersSiret && <div><dt>SIRET du siège</dt><dd>{identity.headquartersSiret}</dd></div>}
+            </dl>
+            <EvidenceList sources={identity.sources} />
+          </section>}
+          <section className="profile-section">
+            <h2>Fonctions documentées</h2>
+            <Timeline positions={organization.positions} entity={organization} />
+          </section>
+        </div>
+        <aside className="profile-sidebar" aria-labelledby="hierarchie">
+          <h2 id="hierarchie">Place dans l’annuaire</h2>
+          <h3>Au niveau supérieur</h3>
+          <Hierarchy related={organization.parents} empty="Aucun niveau supérieur documenté." />
+          <h3>Au niveau inférieur</h3>
+          <Hierarchy related={organization.children} empty="Aucun niveau inférieur documenté." />
+        </aside>
+      </div>
+    </div>
+  );
+}

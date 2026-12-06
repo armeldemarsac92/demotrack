@@ -15,8 +15,8 @@
 
 ## Lots
 
-- [ ] **0. Socle.** Dans `backend/`, configurer .NET LTS, le driver Neo4j, OpenAPI et OpenTelemetry. Dans `compose.yaml` et `.env.example`, définir les services locaux et l’accès à la base. Vérifier la connexion à Neo4j, le démarrage et le statut HTTP.
-- [ ] **1. DILA.** Valider le ZIP officiel, mapper les services, les affectations et les liens hiérarchiques, puis publier après contrôle. Vérifier les volumes par Cypher, les documents et localisateurs par HTTP et la stabilité du graphe au second import.
+- [x] **0. Socle.** Dans `backend/`, configurer .NET LTS, le driver Neo4j, OpenAPI et OpenTelemetry. Dans `compose.yaml` et `.env.example`, définir les services locaux et l’accès à la base. Vérifier la connexion à Neo4j, le démarrage et le statut HTTP.
+- [x] **1. DILA.** Valider le ZIP officiel, mapper les services, les affectations et les liens hiérarchiques, puis publier après contrôle. Vérifier les volumes dans le graphe, les documents et localisateurs par HTTP et la stabilité du graphe au second import.
 - [ ] **2. JORF.** Vérifier les archives et la licence. Relier les articles à leurs actes, extraire des mesures nominatives récentes avec leur portée et leurs dates et n’effectuer les rapprochements qu’avec des preuves corroborantes. Vérifier plusieurs parcours et étendre la couverture vers 1990.
 - [ ] **3. Parcours déclarés.** Importer les rubriques d’intérêts HATVP retenues en lecture XML sécurisée, lier chaque expérience à sa version publiée et gérer les dépublications. Résoudre les sociétés concernées via Recherche d’entreprises avec identifiant fiable. Vérifier des séquences public–privé réelles et la minimisation.
 - [ ] **4. Consultation.** Dans `frontend/`, livrer accueil, recherche et export, annuaire, fiches, chronologie et exploration de voisinage. Vérifier en navigateur un parcours de recherche vers une relation et sa preuve, sur ordinateur et mobile. Présenter les lacunes par source.
