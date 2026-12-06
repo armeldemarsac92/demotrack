@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { EvidenceList } from "@/components/evidence";
 import { Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
-import { entityPath, externalLink, getApi, readEntitySegment, type Organization } from "@/lib/api";
+import { entityPath, externalLink, getApi, readEntitySegment, type Organization, withQuery } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
 type Props = { params: Promise<{ id: string }> };
@@ -62,6 +62,9 @@ export default async function OrganizationPage({ params }: Props) {
           </section>}
           <section className="profile-section">
             <h2>Fonctions documentées</h2>
+            <Link className="text-link" href={withQuery("/recherche", { career: "mixed", organizationId: organization.id })}>
+              Voir les parcours public et privé liés à cette organisation
+            </Link>
             <Timeline positions={organization.positions} entity={organization} />
           </section>
         </div>

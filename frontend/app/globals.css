@@ -287,6 +287,8 @@ h3, h4 { line-height: 1.28; }
 .pagination > :first-child { justify-self: start; }
 .pagination > :last-child { justify-self: end; }
 .search-results { margin-top: 42px; }
+.career-results { list-style: none; padding: 0; }
+.career-results > li + li { margin-top: 28px; }
 .directory-shortcut { margin-top: 20px; color: var(--muted); }
 
 .profile-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
