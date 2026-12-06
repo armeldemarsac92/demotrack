@@ -1,0 +1,72 @@
+import { Building2, FileText, GitFork, IdCard, UsersRound } from "lucide-react";
+import { type ImportRun, type Statistics } from "@/lib/api";
+import { displayStatus, formatDate, formatNumber } from "@/lib/format";
+import { Empty } from "./directory";
+
+const indicators = [
+  { key: "organizations", title: "Fiches d’organisation", Icon: Building2 },
+  { key: "persons", title: "Fiches individuelles", Icon: UsersRound },
+  { key: "positions", title: "Fonctions", Icon: IdCard },
+  { key: "hierarchyLinks", title: "Liens hiérarchiques", Icon: GitFork },
+  { key: "sources", title: "Sources importées", Icon: FileText },
+] as const;
+
+const importStates = {
+  completed: "Terminé",
+  success: "Réussi",
+  succeeded: "Réussi",
+  published: "Publié",
+  failed: "Échoué",
+  cancelled: "Annulé",
+  rejected: "Rejeté",
+  running: "En cours",
+  started: "En cours",
+  unchanged: "Sans changement",
+};
+
+export function Indicators({ statistics }: { statistics: Statistics }) {
+  return (
+    <dl className="indicators">
+      {indicators.map(({ key, title, Icon }) => (
+        <div key={key}>
+          <Icon size={20} strokeWidth={1.6} aria-hidden="true" />
+          <dt>{title}</dt>
+          <dd>{formatNumber(statistics[key])}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function latestSuccessfulImport(items: ImportRun[]) {
+  return items.reduce<string | null>((latest, item) => {
+    const publication = item.lastSuccessfulAt;
+    if (publication && (!latest || Date.parse(publication) > Date.parse(latest))) return publication;
+    return latest;
+  }, null);
+}
+
+export function ImportRuns({ runs }: { runs: ImportRun[] }) {
+  if (runs.length === 0) return <Empty>Aucun import enregistré.</Empty>;
+  return (
+    <ul className="imports">
+      {runs.map((run, index) => (
+        <li key={`${run.source}:${run.startedAt}:${index}`}>
+          <div className="card-title"><h3>{run.source === "dila" ? "DILA" : run.source}</h3><span className="tag">{displayStatus(run.status, importStates)}</span></div>
+          <dl className="metadata">
+            <div><dt>Début de l’import</dt><dd>{formatDate(run.startedAt)}</dd></div>
+            <div><dt>Fin de l’import</dt><dd>{formatDate(run.finishedAt)}</dd></div>
+            <div><dt>Version à la source</dt><dd>{formatDate(run.publishedAt)}</dd></div>
+            <div><dt>Dernier import réussi</dt><dd>{formatDate(run.lastSuccessfulAt)}</dd></div>
+            <div><dt>Lignes reçues</dt><dd>{formatNumber(run.received)}</dd></div>
+            <div><dt>Lignes valides</dt><dd>{formatNumber(run.valid)}</dd></div>
+            <div><dt>Lignes rejetées</dt><dd>{formatNumber(run.rejected)}</dd></div>
+            <div><dt>Éléments non résolus</dt><dd>{formatNumber(run.unresolved)}</dd></div>
+            <div><dt>Doublons</dt><dd>{formatNumber(run.duplicates)}</dd></div>
+            {run.contradictions != null && <div><dt>Périodes contradictoires</dt><dd>{formatNumber(run.contradictions)}</dd></div>}
+          </dl>
+        </li>
+      ))}
+    </ul>
+  );
+}
