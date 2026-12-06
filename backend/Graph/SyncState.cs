@@ -66,7 +66,7 @@ internal sealed partial class GraphStore
             WITH siren, check
             WHERE coalesce(check.status, 'pending') <> 'checked' OR check.checkedAt IS NULL
                 OR date(datetime(check.checkedAt)) < date.realtime('+00:00')
-            RETURN siren ORDER BY CASE WHEN check.status = 'failed' THEN 0 ELSE 1 END, coalesce(check.checkedAt, ''), siren LIMIT $limit
+            RETURN siren ORDER BY coalesce(check.checkedAt, ''), siren LIMIT $limit
             """, new { limit }, write: false, token);
         return rows.Select(row => (string)row["siren"]).ToArray();
     }
