@@ -7,7 +7,7 @@ namespace Demotrack.Graph;
 
 internal sealed record JorfStockCoverage(
     string Selector, DateOnly CoverageStart, DateOnly CoverageEnd, string DocumentId, string Filename,
-    string Sha256, DateOnly ArchiveDate);
+    string Sha256, DateOnly ArchiveDate, long ExtractionVersion);
 
 internal sealed partial class GraphStore
 {
@@ -15,7 +15,9 @@ internal sealed partial class GraphStore
 
     private static string JorfEvidenceFrom(string document) => $$"""
         {{document}} {.*, archivePublishedAt: {{document}}.publishedAt, publishedAt: proof.publishedAt,
-            externalId: text.id, title: proof.title, recordUrl: proof.url, locator: proof.locator, nature: 'official-act'}
+            externalId: text.id, title: proof.title, recordUrl: proof.url, locator: proof.locator, nature: 'official-act',
+            locators: CASE WHEN proof.contextLocator IS NOT NULL THEN [proof.contextLocator, proof.locator] END,
+            contextLocator: proof.contextLocator, contextExcerpt: proof.contextExcerpt}
         """;
 
     private const string JorfArchiveAccepted =
@@ -25,6 +27,22 @@ internal sealed partial class GraphStore
         "(document.stockSelector = 'stock' OR document.id = 'jorf:' + document.sha256 OR " +
         "(document.coverageEnd = document.publishedAt AND " +
         "date(document.coverageStart) <= date(document.publishedAt) - duration('P30D')))";
+
+    private static string JorfStockBoundary(string archive, string boundary, string legacyDate) =>
+        $$"""
+        coalesce(date({{archive}}.{{boundary}}),
+            CASE WHEN {{archive}}.id = 'jorf:' + {{archive}}.sha256 THEN {{legacyDate}} END)
+        """;
+
+    private static string JorfCovers(string archive, string other) => $$"""
+        (coalesce({{archive}}.archiveKey, {{archive}}.id) = coalesce({{other}}.archiveKey, {{other}}.id)
+            OR ({{archive}}.filename STARTS WITH 'Freemium_jorf_global_'
+                AND {{other}}.filename STARTS WITH 'Freemium_jorf_global_'
+                AND {{JorfStockBoundary(archive, "coverageStart", $"date({archive}.publishedAt) - duration('P30D')")}}
+                    <= {{JorfStockBoundary(other, "coverageStart", $"date({other}.publishedAt) - duration('P30D')")}}
+                AND {{JorfStockBoundary(archive, "coverageEnd", $"date({archive}.publishedAt)")}}
+                    >= {{JorfStockBoundary(other, "coverageEnd", $"date({other}.publishedAt)")}}))
+        """;
 
     public async Task WriteJorfAsync(string runId, JorfSnapshot snapshot, CancellationToken cancellationToken)
     {
@@ -39,7 +57,8 @@ internal sealed partial class GraphStore
             ["signedAt"] = act.SignedAt, ["authority"] = act.Authority, ["ministry"] = act.Ministry,
             ["decisionId"] = $"jorf:decision:{fact.Id}", ["personId"] = $"jorf:person:{fact.Id}",
             ["kind"] = fact.Kind, ["personName"] = fact.PersonName, ["effectiveAt"] = fact.EffectiveAt,
-            ["articleId"] = fact.ArticleId, ["locator"] = fact.Locator, ["excerpt"] = fact.Excerpt
+            ["articleId"] = fact.ArticleId, ["locator"] = fact.Locator, ["excerpt"] = fact.Excerpt,
+            ["contextLocator"] = fact.ContextLocator, ["contextExcerpt"] = fact.ContextExcerpt
         }));
         foreach (var batch in records.Chunk(250))
         {
@@ -63,7 +82,8 @@ internal sealed partial class GraphStore
                 SET proof.nor = row.nor, proof.title = row.title, proof.nature = row.nature, proof.url = row.url,
                     proof.publishedAt = row.publishedAt, proof.signedAt = row.signedAt, proof.authority = row.authority,
                     proof.ministry = row.ministry, proof.effectiveAt = row.effectiveAt, proof.articleId = row.articleId,
-                    proof.locator = row.locator, proof.excerpt = row.excerpt
+                    proof.locator = row.locator, proof.excerpt = row.excerpt,
+                    proof.contextLocator = row.contextLocator, proof.contextExcerpt = row.contextExcerpt
                 """, new Dictionary<string, object?> { ["rows"] = batch }, cancellationToken, source, allowEmpty: true);
         }
     }
@@ -87,6 +107,7 @@ internal sealed partial class GraphStore
             FOREACH (_ IN CASE WHEN unchanged THEN [] ELSE [1] END |
                 SET state.acceptedSequence = sequence,
                     state.pendingProjections = coalesce(state.pendingProjections, 0) + 1,
+                    document.archiveKey = $archiveKey, document.extractionVersion = $extractionVersion,
                     document.stockSelector = $stockSelector,
                     document.coverageStart = $coverageStart, document.coverageEnd = $coverageEnd
                 CREATE (event:DomainEvent {
@@ -95,7 +116,7 @@ internal sealed partial class GraphStore
                     source: 'jorf', sourceDocumentId: document.id, importRunId: run.id,
                     observedAt: document.collectedAt, recordedAt: $now, sourcePublishedAt: document.publishedAt,
                     idempotencyKey: document.id, partitionKey: 'jorf', correlationId: run.id,
-                    producerVersion: '1', derivationRuleVersion: '1', reconciliationMode: 'additive',
+                    producerVersion: '1', derivationRuleVersion: toString($extractionVersion), reconciliationMode: 'additive',
                     records: $valid
                 })
                 SET event.traceParent = $traceParent, event.traceState = $traceState
@@ -117,6 +138,7 @@ internal sealed partial class GraphStore
             new
             {
                 runId, eventId, documentId = snapshot.Document.Id, now,
+                archiveKey = snapshot.ArchiveKey, extractionVersion = JorfConnector.ExtractionVersion,
                 traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString,
                 received = snapshot.Articles + snapshot.Texts, valid = factCount,
                 stockSelector = snapshot.Stock?.Selector,
@@ -136,7 +158,7 @@ internal sealed partial class GraphStore
     {
         // Every archive contributes its own proofs, regardless of the order of delivery.
         var rows = await ExecuteAsync(
-            """
+            $$"""
             MATCH (event:DomainEvent {id: $eventId, source: 'jorf', eventType: 'SourceSnapshotValidated', schemaVersion: 1})
                 -[:BASED_ON]->(document:SourceDocument {id: $documentId, connector: 'jorf'})
             WHERE event.sourceDocumentId = document.id AND event.aggregateSequence = $sequence
@@ -144,10 +166,22 @@ internal sealed partial class GraphStore
             SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
             WITH event, document, run, state
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
-            WITH event, document, run, state, processed IS NULL AS firstDelivery,
-                NOT coalesce(document.imported, false) AS newEvidence,
+            CALL (document) {
+                MATCH (peer:SourceDocument {connector: 'jorf', sha256: document.sha256, imported: true})
+                WHERE peer <> document
+                WITH document, peer,
+                    coalesce(peer.extractionVersion, 1) - coalesce(document.extractionVersion, 1) AS versionDifference,
+                    {{JorfCovers("peer", "document")}} AS peerCovers,
+                    {{JorfCovers("document", "peer")}} AS documentCovers
+                RETURN collect(CASE WHEN documentCovers AND
+                    (versionDifference < 0 OR (versionDifference = 0 AND NOT coalesce(peerCovers, false))) THEN peer END) AS replaced,
+                    count(CASE WHEN peerCovers AND
+                        (versionDifference > 0 OR (versionDifference = 0 AND NOT coalesce(documentCovers, false))) THEN 1 END) > 0 AS superseded
+            }
+            WITH event, document, run, state, processed IS NULL AS firstDelivery, replaced, superseded,
+                NOT coalesce(document.imported, false) OR size(replaced) > 0 AS newEvidence,
                 CASE WHEN event.migrationVersion IS NULL THEN $now ELSE run.finishedAt END AS successfulAt
-            FOREACH (_ IN CASE WHEN firstDelivery OR $rebuild THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN (firstDelivery OR $rebuild) AND NOT superseded THEN [1] ELSE [] END |
                 SET state.identityEvidenceRevision = coalesce(state.identityEvidenceRevision, 0) +
                         CASE WHEN newEvidence THEN 1 ELSE 0 END,
                     document.imported = true,
@@ -162,18 +196,24 @@ internal sealed partial class GraphStore
                         WHEN state.lastSuccessfulAt IS NULL OR state.lastSuccessfulAt < successfulAt
                         THEN successfulAt ELSE state.lastSuccessfulAt END
             )
+            FOREACH (peer IN CASE WHEN (firstDelivery OR $rebuild) AND NOT superseded THEN replaced ELSE [] END |
+                SET peer.imported = false
+            )
             FOREACH (_ IN CASE WHEN firstDelivery THEN [1] ELSE [] END |
                 SET state.pendingProjections = CASE WHEN state.pendingProjections > 0
-                    THEN state.pendingProjections - 1 ELSE 0 END
-                CREATE (:ProcessedMessage {id: event.id, projection: 'jorf', processedAt: $now, outcome: 'projected'})
+                    THEN state.pendingProjections - 1 ELSE 0 END,
+                    run.status = CASE WHEN superseded THEN 'superseded' ELSE run.status END
+                CREATE (:ProcessedMessage {id: event.id, projection: 'jorf', processedAt: $now,
+                    outcome: CASE WHEN superseded THEN 'superseded' ELSE 'projected' END})
             )
-            FOREACH (_ IN CASE WHEN firstDelivery AND event.migrationVersion IS NULL THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN (firstDelivery OR $rebuild) AND newEvidence AND NOT superseded THEN [1] ELSE [] END |
                 MERGE (schedule:SourceSchedule {id: 'identity'})
                 ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = 1, schedule.consecutiveFailures = 0,
                     schedule.nextDueAt = datetime.realtime('+00:00')
                 SET schedule.requestedAt = datetime.realtime('+00:00')
             )
-            RETURN CASE WHEN $rebuild THEN 'rebuilt' WHEN firstDelivery THEN 'projected' ELSE 'duplicate' END AS outcome
+            RETURN CASE WHEN superseded THEN 'superseded' WHEN $rebuild THEN 'rebuilt'
+                WHEN firstDelivery THEN 'projected' ELSE 'duplicate' END AS outcome
             """,
             new
             {
@@ -223,11 +263,11 @@ internal sealed partial class GraphStore
         var rows = await ExecuteAsync(
             $$"""
             MATCH (document:SourceDocument {connector: 'jorf'})
-            WHERE {{JorfArchiveAccepted}} AND
+            WHERE {{JorfArchiveAccepted}} AND document.extractionVersion = $extractionVersion AND
                 (document.filename STARTS WITH 'JORF_' OR
                     (document.filename STARTS WITH 'Freemium_jorf_global_' AND {{JorfRecentCoverage}}))
             RETURN DISTINCT document.filename AS filename
-            """, null, write: false, cancellationToken);
+            """, new { extractionVersion = JorfConnector.ExtractionVersion }, write: false, cancellationToken);
         return rows.Select(row => (string)row["filename"]).ToArray();
     }
 
@@ -245,11 +285,12 @@ internal sealed partial class GraphStore
                     THEN 'stock:' + split(document.id, ':')[3]
                 END) AS selector
             WHERE selector IS NOT NULL
-            ORDER BY document.publishedAt DESC, document.filename DESC, document.collectedAt DESC, document.id DESC
+            ORDER BY document.publishedAt DESC, document.filename DESC, coalesce(document.extractionVersion, 1) DESC,
+                document.collectedAt DESC, document.id DESC
             WITH selector, head(collect(document)) AS document
             RETURN selector, document.id AS documentId, document.filename AS filename, document.sha256 AS sha256,
                 document.publishedAt AS archiveDate, document.coverageStart AS coverageStart,
-                document.coverageEnd AS coverageEnd
+                document.coverageEnd AS coverageEnd, coalesce(document.extractionVersion, 1) AS extractionVersion
             ORDER BY selector
             """, new { includeAccepted }, write: false, cancellationToken);
 
@@ -261,7 +302,7 @@ internal sealed partial class GraphStore
                 ? (ReadJorfDate(startDate), ReadJorfDate(endDate))
                 : LegacyJorfCoverage(selector, archiveDate);
             return new JorfStockCoverage(selector, start, end, (string)row["documentId"],
-                (string)row["filename"], (string)row["sha256"], archiveDate);
+                (string)row["filename"], (string)row["sha256"], archiveDate, (long)row["extractionVersion"]);
         }).ToArray();
     }
 
@@ -291,7 +332,8 @@ internal sealed partial class GraphStore
                 WITH decision, collect(proof)[0] AS preferred, collect({{JorfEvidence}}) AS sources
                 RETURN decision { .id, .kind, title: preferred.title, nor: preferred.nor,
                     publishedAt: preferred.publishedAt, signedAt: preferred.signedAt, effectiveAt: preferred.effectiveAt,
-                    authority: preferred.authority, ministry: preferred.ministry, excerpt: preferred.excerpt, sources: sources } AS item
+                    authority: preferred.authority, ministry: preferred.ministry, excerpt: preferred.excerpt,
+                    contextExcerpt: preferred.contextExcerpt, sources: sources } AS item
                 ORDER BY item.publishedAt DESC, item.id LIMIT 100
             } AS decisions
             WHERE size(decisions) > 0

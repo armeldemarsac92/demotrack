@@ -323,9 +323,15 @@ internal sealed partial class GraphStore
 
     public Task<Dictionary<string, object?>?> SourceAsync(string id, CancellationToken cancellationToken) =>
         SingleMapAsync($$"""
-            MATCH (document:SourceDocument {id: $id, imported: true})
+            MATCH (document:SourceDocument {id: $id})
             WHERE {{VisibleSourceDocument}} AND (document.connector IS NULL OR document.connector <> 'hatvp' OR
                 EXISTS { MATCH (:SourceState {id: 'hatvp', currentDocumentId: document.id}) })
+                AND (document.imported = true OR (document.connector = 'jorf' AND {{JorfArchiveAccepted}}
+                    AND EXISTS {
+                        MATCH (current:SourceDocument {connector: 'jorf', sha256: document.sha256, imported: true})
+                        WHERE {{JorfCovers("current", "document")}}
+                            AND coalesce(current.extractionVersion, 1) >= coalesce(document.extractionVersion, 1)
+                    }))
             RETURN document {.*} AS data
             """, new { id }, cancellationToken);
 

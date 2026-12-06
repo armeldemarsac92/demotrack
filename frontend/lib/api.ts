@@ -73,6 +73,7 @@ export type Organization = Entity & {
 };
 
 export type Decision = {
+  contextExcerpt?: string | null;
   id: string;
   kind: string;
   title: string;
