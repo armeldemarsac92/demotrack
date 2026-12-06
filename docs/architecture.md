@@ -19,3 +19,9 @@ Les services et les rubriques du référentiel sont navigables. Les liens vers u
 L’enrichissement Recherche d’entreprises associe des métadonnées juridiques à une organisation au moyen d’un SIREN déjà documenté. La relation `REGISTERED_AS` garde les métadonnées de l’unité légale et leur preuve. Elle ne modifie pas une fonction passée sur la base de l’état administratif actuel.
 
 `Withdrawal` conserve la clé d’un fait ou d’une fiche retirés. Les lectures qui exposent faits ou fiches consultent ce registre, notamment la recherche et l’exploration.
+
+Les décisions nominatives JORF portent un lien vers l’acte et l’article qui les attestent. Les scrutins et amendements conservent les identifiants parlementaires et la version du référentiel d’acteurs utilisée. Un marché et ses éditions gardent leurs acheteurs, titulaires et preuves propres à chaque version. Les avis déontologiques et les mesures de déport sont consultables à partir des références de leurs documents.
+
+`CanonicalPerson` relie des identités sources via un `IdentityLink` réversible. L’activation dépend des documents et des mandats qui corroborent le rapprochement. Les modifications de preuve, les révocations et la purge agissent sur les lectures actives.
+
+Le parcours d’un fait depuis la collecte jusqu’à sa publication est décrit dans [Synchronisation événementielle](architecture-evenementielle.md).
