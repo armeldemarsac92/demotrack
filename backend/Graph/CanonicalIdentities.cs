@@ -187,7 +187,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectCanonicalIdentityAsync(Guid eventId, string canonicalId, long sequence, string now,
-        CancellationToken token)
+        CancellationToken token, bool rebuild = false)
     {
         var rows = await ExecuteAsync(
             """
@@ -199,14 +199,16 @@ internal sealed partial class GraphStore
             WITH event, link
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
             WITH event, link, CASE
-                WHEN processed IS NOT NULL THEN 'duplicate'
                 WHEN event.privacyRedactedAt IS NOT NULL THEN 'redacted'
+                WHEN $rebuild AND link.reviewSequence = event.aggregateSequence THEN 'rebuilt'
+                WHEN processed IS NOT NULL THEN 'duplicate'
                 WHEN link.reviewSequence > event.aggregateSequence
                     OR coalesce(link.projectedSequence, 0) >= event.aggregateSequence THEN 'superseded'
                 ELSE 'projected' END AS outcome
-            FOREACH (_ IN CASE WHEN outcome = 'projected' THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET link.projectedSequence = event.aggregateSequence,
-                    link.active = event.eventType = 'PersonIdentityLinked' AND event.biographyCollectionVersion IS NOT NULL,
+                    link.active = event.eventType = 'PersonIdentityLinked' AND event.biographyCollectionVersion IS NOT NULL
+                        AND NOT coalesce(link.reconciliationDisabled, false),
                     link.projectedAt = $now, link.biographyId = event.biographyId, link.senatorId = event.senatorId,
                     link.biographyCollectionVersion = event.biographyCollectionVersion,
                     link.biographyDocumentId = event.biographyDocumentId, link.senateDocumentId = event.senateDocumentId,
@@ -217,17 +219,17 @@ internal sealed partial class GraphStore
             )
             WITH event, link, outcome
             CALL (link, outcome) {
-                WITH link, outcome WHERE outcome = 'projected'
+                WITH link, outcome WHERE outcome IN ['projected', 'rebuilt']
                 MATCH (link)-[previous:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->()
                 DELETE previous
             }
-            FOREACH (_ IN CASE WHEN outcome = 'projected' AND link.active THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND link.active THEN [1] ELSE [] END |
                 MERGE (canonical:CanonicalPerson {id: link.id})
                 MERGE (canonical)-[:RESOLVED_FROM]->(link)
             )
             WITH event, link, outcome
             CALL (event, link, outcome) {
-                WITH event, link, outcome WHERE outcome = 'projected' AND link.active
+                WITH event, link, outcome WHERE outcome IN ['projected', 'rebuilt'] AND link.active
                 MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->(target)
                 FOREACH (_ IN CASE WHEN type(proof) = 'OBSERVED_IDENTITY' THEN [1] ELSE [] END |
                     MERGE (link)-[:OBSERVED_IDENTITY {role: proof.role}]->(target))
@@ -236,13 +238,33 @@ internal sealed partial class GraphStore
                 FOREACH (_ IN CASE WHEN type(proof) = 'USES_POSITION' THEN [1] ELSE [] END |
                     MERGE (link)-[:USES_POSITION {role: proof.role}]->(target))
             }
-            FOREACH (_ IN CASE WHEN outcome = 'duplicate' THEN [] ELSE [1] END |
-                CREATE (:ProcessedMessage {id: event.id, projection: 'identity', processedAt: $now, outcome: outcome})
+            FOREACH (_ IN CASE WHEN outcome = 'duplicate' OR ($rebuild AND outcome = 'superseded') THEN [] ELSE [1] END |
+                MERGE (receipt:ProcessedMessage {id: event.id})
+                ON CREATE SET receipt.projection = 'identity', receipt.processedAt = $now, receipt.outcome = outcome
             )
             RETURN outcome
-            """, new { eventId = eventId.ToString("D"), canonicalId, sequence, now }, write: true, token);
+            """, new { eventId = eventId.ToString("D"), canonicalId, sequence, now, rebuild }, write: true, token);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le rapprochement n’a pas d’événement accepté.");
+    }
+
+    public async Task<bool> RebuildCanonicalIdentitiesAsync(string now, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (link:IdentityLink)
+            MATCH (event:DomainEvent {source: 'identity', aggregateId: link.id, aggregateSequence: link.reviewSequence})
+            WHERE event.privacyRedactedAt IS NULL
+            RETURN event.id AS id, link.id AS canonicalId, event.aggregateSequence AS sequence
+            """, null, write: false, token);
+        var rebuilt = false;
+        foreach (var row in rows)
+        {
+            var outcome = await ProjectCanonicalIdentityAsync(Guid.ParseExact((string)row["id"], "D"),
+                (string)row["canonicalId"], (long)row["sequence"], now, token, rebuild: true);
+            rebuilt |= outcome == "rebuilt";
+        }
+        return rebuilt;
     }
 
     private static string CanonicalIdentityMatch => $$"""
