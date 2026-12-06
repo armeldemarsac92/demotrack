@@ -160,8 +160,15 @@ internal sealed partial class GraphStore
             RETURN event.id AS id, event.sourceDocumentId AS documentId, event.aggregateSequence AS sequence
             """, new { source }, write: false, token);
         var row = rows.SingleOrDefault();
-        return row is not null && await ProjectSnapshotAsync(
-            new SourceSnapshotValidated(Guid.ParseExact((string)row["id"], "D"), source,
-                (string)row["documentId"], (long)row["sequence"]), now, token, rebuild: true) == "rebuilt";
+        if (row is null)
+        {
+            return false;
+        }
+        var snapshot = new SourceSnapshotValidated(Guid.ParseExact((string)row["id"], "D"), source,
+            (string)row["documentId"], (long)row["sequence"]);
+        var outcome = source is EthicsConnector.Source or RecusalConnector.Source
+            ? await ProjectPreventionAsync(snapshot, now, token, rebuild: true)
+            : await ProjectSnapshotAsync(snapshot, now, token, rebuild: true);
+        return outcome == "rebuilt";
     }
 }
