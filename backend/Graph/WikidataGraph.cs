@@ -5,6 +5,17 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
+    public async Task<bool> HasCurrentBiographySnapshotAsync(CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (state:SourceState {id: 'biographies'})
+            WHERE size(state.currentDocumentIds) > 0
+            RETURN state.id
+            """, null, write: false, token);
+        return rows.Count != 0;
+    }
+
     public async Task WriteWikidataCandidatesAsync(string runId, WikidataSnapshot snapshot, CancellationToken token)
     {
         const string source = WikidataConnector.Source;

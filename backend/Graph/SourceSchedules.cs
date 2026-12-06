@@ -7,7 +7,7 @@ internal sealed record SourceCheckObservation(string Source, bool Succeeded, Sou
 internal sealed partial class GraphStore
 {
     public async Task PrepareSourceSchedulesAsync(
-        IReadOnlyDictionary<string, int> cadences, int hourUtc, CancellationToken token)
+        IReadOnlyDictionary<string, int> cadences, int hourUtc, bool updateExisting, CancellationToken token)
     {
         await ExecuteAsync(
             """
@@ -16,6 +16,7 @@ internal sealed partial class GraphStore
             MERGE (schedule:SourceSchedule {id: source.id})
             ON CREATE SET schedule.nextDueAt = datetime.truncate('day', now, {hour: $hourUtc}),
                 schedule.hourUtc = $hourUtc, schedule.cadenceDays = source.cadenceDays, schedule.consecutiveFailures = 0
+            WITH schedule, source, now WHERE $updateExisting
             SET schedule._writeLock = true
             REMOVE schedule._writeLock
             WITH schedule, source, now
@@ -30,7 +31,7 @@ internal sealed partial class GraphStore
             """,
             new
             {
-                hourUtc,
+                hourUtc, updateExisting,
                 sources = cadences.Select(entry => new Dictionary<string, object>
                 {
                     ["id"] = entry.Key, ["cadenceDays"] = entry.Value
