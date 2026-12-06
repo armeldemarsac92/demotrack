@@ -33,9 +33,22 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     public async Task<JorfSnapshot> ReadAsync(string archiveName, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(archiveName);
         if (archiveName == "stock")
         {
-            return await ReadLatestStockAsync(cancellationToken);
+            return await ReadLatestStockAsync(null, cancellationToken);
+        }
+
+        if (archiveName.StartsWith("stock:", StringComparison.Ordinal))
+        {
+            var selection = StockSelection().Match(archiveName);
+            int? year = selection.Success ? int.Parse(selection.Groups["year"].ValueSpan, CultureInfo.InvariantCulture) : null;
+            if (year is null or < 1990)
+            {
+                throw new ArgumentException("Indiquez une année JORF au format stock:AAAA, à partir de 1990.", nameof(archiveName));
+            }
+
+            return await ReadLatestStockAsync(year, cancellationToken);
         }
 
         var archiveDate = GetArchiveDate(archiveName);
@@ -51,14 +64,19 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         using var tar = new MemoryStream();
         await CopyBoundedAsync(gzip, tar, MaxTarBytes, timeout.Token);
         tar.Position = 0;
-        var parsed = await ParseAsync(tar, $"{archiveName[5..20]}/jorf/global/", archiveDate, stock: false, timeout.Token);
+        var parsed = await ParseAsync(tar, $"{archiveName[5..20]}/jorf/global/",
+            PublicationWindow.Recent(archiveDate), stock: false, timeout.Token);
         return CreateSnapshot(parsed, archiveName, url, archiveDate, hash);
     }
 
-    private JorfSnapshot CreateSnapshot(ParsedArchive parsed, string archiveName, string url, DateOnly archiveDate, string hash)
+    private JorfSnapshot CreateSnapshot(
+        ParsedArchive parsed, string archiveName, string url, DateOnly archiveDate, string hash, int? publicationYear = null)
     {
+        var documentId = publicationYear is { } year
+            ? $"jorf:{hash}:year:{year.ToString(CultureInfo.InvariantCulture)}"
+            : $"jorf:{hash}";
         var document = new SourceDocument(
-            $"jorf:{hash}", "Direction de l’information légale et administrative (DILA)", Dataset,
+            documentId, "Direction de l’information légale et administrative (DILA)", Dataset,
             archiveName, url, Dataset, clock.GetUtcNow().ToString("O"), IsoDate(archiveDate),
             archiveName, "Licence ouverte Etalab 2.0", hash);
         return new JorfSnapshot(document, parsed.Acts, parsed.Texts, parsed.Articles);
@@ -66,11 +84,11 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     private static DateOnly GetArchiveDate(string archiveName)
     {
-        if (archiveName is null || !ArchiveName().IsMatch(archiveName) ||
+        if (!ArchiveName().IsMatch(archiveName) ||
             !DateTime.TryParseExact(archiveName.AsSpan(5, 15), "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var archiveTime) || archiveTime.Year < 1990)
         {
-            throw new ArgumentException("Indiquez « stock » ou un fichier quotidien DILA au format JORF_aaaaMMdd-HHmmss.tar.gz.", nameof(archiveName));
+            throw new ArgumentException("Indiquez « stock », « stock:AAAA » ou un fichier quotidien DILA au format JORF_aaaaMMdd-HHmmss.tar.gz.", nameof(archiveName));
         }
 
         return DateOnly.FromDateTime(archiveTime);
@@ -119,7 +137,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     }
 
     private static async Task<ParsedArchive> ParseAsync(
-        Stream tar, string prefix, DateOnly archiveDate, bool stock, CancellationToken cancellationToken)
+        Stream tar, string prefix, PublicationWindow window, bool stock, CancellationToken cancellationToken)
     {
         using var reader = new TarReader(tar, leaveOpen: true);
         var settings = new XmlReaderSettings
@@ -177,7 +195,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             if (isArticle && xml.Name == "ARTICLE" && ArticleId().IsMatch(id))
             {
                 articleCount++;
-                var article = ReadArticle(xml, id, path, archiveDate);
+                var article = ReadArticle(xml, id, path, window);
                 if (article is not null && !statements.TryAdd(id, article))
                 {
                     throw new InvalidDataException("L’archive JORF contient des extraits d’article en double.");
@@ -186,7 +204,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             else if (isStructure && xml.Name == "TEXTELR" && TextId().IsMatch(id))
             {
                 textCount++;
-                if (stock && !MayContainRelevantStructure(xml, common, archiveDate))
+                if (stock && !MayContainRelevantStructure(xml, common, window))
                 {
                     continue;
                 }
@@ -201,7 +219,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             else if (isVersion && xml.Name == "TEXTE_VERSION" && TextId().IsMatch(id))
             {
                 textCount++;
-                var version = ReadVersion(xml, common, archiveDate);
+                var version = ReadVersion(xml, common, window);
                 if (version is not null && !versions.TryAdd(id, version))
                 {
                     throw new InvalidDataException("L’archive JORF contient des versions d’acte en double.");
@@ -271,7 +289,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         return await XElement.LoadAsync(dailyReader, LoadOptions.PreserveWhitespace, cancellationToken);
     }
 
-    private static bool MayContainRelevantStructure(XElement structure, XElement? common, DateOnly archiveDate)
+    private static bool MayContainRelevantStructure(XElement structure, XElement? common, PublicationWindow window)
     {
         if (Field(common, "NATURE") is not (null or "ARRETE" or "DECRET" or "DECISION"))
         {
@@ -279,19 +297,18 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         }
 
         var chronicle = structure.Element("META")?.Element("META_SPEC")?.Element("META_TEXTE_CHRONICLE");
-        return !DateOnly.TryParseExact(Field(chronicle, "DATE_PUBLI"), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var publication) ||
-            IsRecentPublication(publication, archiveDate);
+        return DateOnly.TryParseExact(Field(chronicle, "DATE_PUBLI"), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var publication) ? window.Includes(publication) : window.AllowUndatedStructure;
     }
 
-    private static TextVersion? ReadVersion(XElement version, XElement? common, DateOnly archiveDate)
+    private static TextVersion? ReadVersion(XElement version, XElement? common, PublicationWindow window)
     {
         var meta = version.Element("META")?.Element("META_SPEC");
         var chronicle = meta?.Element("META_TEXTE_CHRONICLE");
         var details = meta?.Element("META_TEXTE_VERSION");
         var title = Field(details, "TITREFULL") ?? Field(details, "TITRE");
         var nature = Field(common, "NATURE");
-        var publishedAt = ParseRecentPublication(Field(chronicle, "DATE_PUBLI"), archiveDate);
+        var publishedAt = ParsePublication(Field(chronicle, "DATE_PUBLI"), window);
         if (nature is not ("ARRETE" or "DECRET" or "DECISION") || publishedAt is null ||
             Field(chronicle, "CID") != Field(common, "ID") ||
             title is null || title.Length > 700 || !ActTitle().IsMatch(title) || ExcludedScope().IsMatch(title))
@@ -303,12 +320,12 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             ParseDate(Field(chronicle, "DATE_TEXTE")), Field(details, "AUTORITE"), Field(details, "MINISTERE"));
     }
 
-    private static ArticleStatements? ReadArticle(XElement article, string id, string path, DateOnly archiveDate)
+    private static ArticleStatements? ReadArticle(XElement article, string id, string path, PublicationWindow window)
     {
         var context = article.Element("CONTEXTE")?.Element("TEXTE");
         var textId = Attribute(context, "cid");
         var nature = Attribute(context, "nature");
-        var publishedAt = ParseRecentPublication(Attribute(context, "date_publi"), archiveDate);
+        var publishedAt = ParsePublication(Attribute(context, "date_publi"), window);
         var content = article.Element("BLOC_TEXTUEL")?.Element("CONTENU");
         if (textId is null || !TextId().IsMatch(textId) || nature is not ("ARRETE" or "DECRET" or "DECISION") ||
             publishedAt is null || content is null)
@@ -382,14 +399,11 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             "d MMMM yyyy", French, DateTimeStyles.None, out var effectiveAt) ? IsoDate(effectiveAt) : null;
     }
 
-    private static DateOnly? ParseRecentPublication(string? value, DateOnly archiveDate)
+    private static DateOnly? ParsePublication(string? value, PublicationWindow window)
     {
         var date = ParseDate(value);
-        return date is { } publication && IsRecentPublication(publication, archiveDate) ? publication : null;
+        return date is { } publication && window.Includes(publication) ? publication : null;
     }
-
-    private static bool IsRecentPublication(DateOnly publication, DateOnly archiveDate) =>
-        publication <= archiveDate && publication >= archiveDate.AddDays(-RecentPublicationDays);
 
     private static DateOnly? ParseDate(string? value) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) &&
@@ -410,6 +424,17 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         string TextId, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, IReadOnlyList<JorfFact> Facts);
 
     private sealed record ParsedArchive(IReadOnlyList<JorfAct> Acts, int Texts, int Articles);
+
+    private readonly record struct PublicationWindow(DateOnly Start, DateOnly End, bool AllowUndatedStructure)
+    {
+        public static PublicationWindow Recent(DateOnly archiveDate) =>
+            new(archiveDate.AddDays(-RecentPublicationDays), archiveDate, AllowUndatedStructure: true);
+
+        public bool Includes(DateOnly date) => date >= Start && date <= End;
+    }
+
+    [GeneratedRegex(@"\Astock:(?<year>[0-9]{4})\z", RegexOptions.CultureInvariant)]
+    private static partial Regex StockSelection();
 
     [GeneratedRegex(@"\AJORF_[0-9]{8}-[0-9]{6}\.tar\.gz\z", RegexOptions.CultureInvariant)]
     private static partial Regex ArchiveName();

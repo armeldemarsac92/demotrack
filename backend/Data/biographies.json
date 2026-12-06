@@ -1,0 +1,72 @@
+[
+  {
+    "id": "pannier-runacher-agnes",
+    "givenName": "Agnès",
+    "familyName": "Pannier-Runacher",
+    "url": "https://www.ecologie.gouv.fr/agnes-pannier-runacher",
+    "producer": "Ministère de la Transition écologique (ecologie.gouv.fr)",
+    "title": "Agnès Pannier-Runacher",
+    "license": "Licence ouverte Etalab 2.0",
+    "publishedAt": "2024-09-23",
+    "updatedAt": "2025-10-06",
+    "positions": [
+      {
+        "id": "division-rd",
+        "organizationId": "faurecia-interior-systems",
+        "organizationName": "Faurecia Interior Systems",
+        "organizationType": "Entreprise privée",
+        "title": "Directrice d’une division R&D",
+        "sector": "private",
+        "locator": "Biographie, paragraphe sur Faurecia Interior Systems",
+        "evidence": ["directrice d’une division R&D", "Faurecia Interior Systems"]
+      },
+      {
+        "id": "ministre-deleguee-agriculture",
+        "organizationId": "ministere-agriculture",
+        "organizationName": "Ministère de l’Agriculture",
+        "organizationType": "Ministère",
+        "title": "Ministre déléguée à l’Agriculture",
+        "sector": "public",
+        "startsAt": "2024-02",
+        "endsAt": "2024-09",
+        "locator": "Biographie, paragraphe des précédentes fonctions ministérielles",
+        "evidence": ["ministre déléguée à l’Agriculture", "février à septembre 2024"]
+      }
+    ]
+  },
+  {
+    "id": "rausch-jean-marie",
+    "givenName": "Jean-Marie",
+    "familyName": "Rausch",
+    "url": "https://www.elysee.fr/emmanuel-macron/2024/01/08/deces-de-jean-marie-rausch",
+    "producer": "Présidence de la République (elysee.fr)",
+    "title": "Décès de Jean-Marie Rausch",
+    "license": "Licence ouverte (mentions légales de l’Élysée)",
+    "publishedAt": "2024-01-06",
+    "positions": [
+      {
+        "id": "direction-moulins-rausch",
+        "organizationId": "moulins-rausch",
+        "organizationName": "Moulins Rausch",
+        "organizationType": "Entreprise privée",
+        "title": "Direction des Moulins Rausch",
+        "sector": "private",
+        "endsAt": "1976",
+        "locator": "Communiqué, paragraphe sur les Moulins Rausch",
+        "evidence": ["reprit la direction", "Moulins Rausch", "jusqu’en 1976"]
+      },
+      {
+        "id": "senateur-moselle",
+        "organizationId": "senat",
+        "organizationName": "Sénat",
+        "organizationType": "Institution parlementaire",
+        "title": "Sénateur de Moselle",
+        "sector": "public",
+        "startsAt": "1974",
+        "endsAt": "2001",
+        "locator": "Communiqué, paragraphe sur les mandats électifs",
+        "evidence": ["sénateur de Moselle", "de 1974 à 2001"]
+      }
+    ]
+  }
+]
