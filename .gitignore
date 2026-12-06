@@ -1,0 +1,7 @@
+.env
+**/bin/
+**/obj/
+**/.next/
+**/node_modules/
+**/tsconfig.tsbuildinfo
+.worktrees/

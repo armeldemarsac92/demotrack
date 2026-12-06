@@ -1,0 +1,84 @@
+services:
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Définir NEO4J_PASSWORD dans .env}
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+      NEO4J_dbms_usage__report_enabled: "false"
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "NEO4J_PASSWORD=\"$${NEO4J_AUTH#neo4j/}\" cypher-shell -u neo4j --non-interactive 'RETURN 1' > /dev/null"]
+      interval: 15s
+      timeout: 8s
+      retries: 8
+      start_period: 15s
+  rabbitmq:
+    image: rabbitmq:4.4.1-alpine
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: demotrack
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Définir RABBITMQ_PASSWORD dans .env}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+  backend:
+    image: demotrack-backend:latest
+    build: ./backend
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    environment:
+      Neo4j__Uri: bolt://neo4j:7687
+      Neo4j__Password: ${NEO4J_PASSWORD:?Définir NEO4J_PASSWORD dans .env}
+      Sync__HourUtc: ${DEMOTRACK_SYNC_HOUR_UTC:-5}
+      Telemetry__Console: ${DEMOTRACK_OTEL_CONSOLE:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      Inpi__Username: ${INPI_USERNAME:-}
+      Inpi__Password: ${INPI_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${DEMOTRACK_API_PORT:-5080}:8080"
+  worker:
+    image: demotrack-backend:latest
+    command: ["worker"]
+    restart: unless-stopped
+    stop_grace_period: 35s
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      backend:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+    environment:
+      Neo4j__Uri: bolt://neo4j:7687
+      Neo4j__Password: ${NEO4J_PASSWORD:?Définir NEO4J_PASSWORD dans .env}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: demotrack
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Définir RABBITMQ_PASSWORD dans .env}
+      ASPNETCORE_URLS: http://127.0.0.1:8080
+      Sync__Enabled: ${DEMOTRACK_SYNC_ENABLED:-true}
+      Sync__HourUtc: ${DEMOTRACK_SYNC_HOUR_UTC:-5}
+      Sync__RunOnStart: ${DEMOTRACK_SYNC_ON_START:-false}
+      Telemetry__Console: ${DEMOTRACK_OTEL_CONSOLE:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+    environment:
+      DEMOTRACK_API_URL: http://backend:8080
+      DEMOTRACK_RECTIFICATION_EMAIL: ${DEMOTRACK_RECTIFICATION_EMAIL:-}
+    ports:
+      - "127.0.0.1:${DEMOTRACK_WEB_PORT:-3000}:3000"
+volumes:
+  neo4j-data:
+  rabbitmq-data:

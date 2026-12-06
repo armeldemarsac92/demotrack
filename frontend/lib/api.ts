@@ -1,0 +1,325 @@
+export type Kind = "organization" | "person";
+export type Career = "mixed" | "private-to-public" | "public-to-private";
+
+export type Entity = {
+  id: string;
+  name: string;
+  kind: Kind;
+  subtitle?: string | null;
+};
+
+export type Evidence = {
+  id: string;
+  producer: string;
+  dataset: string;
+  externalId: string;
+  url: string;
+  title: string;
+  collectedAt: string;
+  publishedAt?: string | null;
+  filename?: string | null;
+  license: string;
+  locator?: string | null;
+  nature?: string | null;
+  recordUrl?: string | null;
+  references?: string[] | null;
+  version?: string | null;
+  locators?: string[] | null;
+  filedAt?: string | null;
+};
+
+export type Position = {
+  id: string;
+  title: string;
+  status: string;
+  sector?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  dateConflict?: boolean | null;
+  observedAt?: string | null;
+  person?: Entity | null;
+  organization?: Entity | null;
+  sources: Evidence[];
+};
+
+export type Related = Entity & { sources: Evidence[]; directoryGrouping?: boolean };
+
+export type Organization = Entity & {
+  acronym?: string | null;
+  mission?: string | null;
+  website?: string | null;
+  siren?: string | null;
+  siret?: string | null;
+  sectors?: string[] | null;
+  lobbyingCategories?: string[] | null;
+  lobbyingOrganization?: Entity | null;
+  formerNames?: string[] | null;
+  isDirectory?: boolean;
+  legalIdentity?: {
+    name: string;
+    activityCode?: string | null;
+    legalForm: string;
+    administrativeStatus: string;
+    createdAt?: string | null;
+    closedAt?: string | null;
+    headquartersSiret?: string | null;
+    sources: Evidence[];
+  } | null;
+  sources: Evidence[];
+  parents: Related[];
+  children: Related[];
+  positions: Position[];
+};
+
+export type Decision = {
+  id: string;
+  kind: string;
+  title: string;
+  nor?: string | null;
+  publishedAt?: string | null;
+  signedAt?: string | null;
+  effectiveAt?: string | null;
+  excerpt?: string | null;
+  sources: Evidence[];
+};
+
+export type Vote = {
+  id: string;
+  number: string;
+  title: string;
+  date?: string | null;
+  position: string;
+  byDelegation?: boolean | null;
+  delegatorId?: string | null;
+  sourceStatus?: string | null;
+  positionReasonCode?: string | null;
+  sources: Evidence[];
+};
+
+export type ProcurementParty = {
+  id: string;
+  identifier: string;
+  identifierType: string;
+  sources: Evidence[];
+};
+
+export type ContractChange = {
+  id: string;
+  number: number;
+  notificationDate?: string | null;
+  publicationDate?: string | null;
+  amount?: string | null;
+  durationMonths?: number | null;
+  dateConflict?: boolean | null;
+  suppliers: ProcurementParty[];
+  sources: Evidence[];
+};
+
+export type Contract = ContractChange & {
+  contractId: string;
+  marketId: string;
+  object: string;
+  cpv?: string | null;
+  procedure?: string | null;
+  buyer: ProcurementParty;
+  modifications: ContractChange[];
+};
+
+export type LobbyingExercise = {
+  id: string;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  expenseBandEuro?: string | null;
+  sources: Evidence[];
+};
+
+export type LobbyingAction = {
+  types: string[];
+  publicOfficialCategories: string[];
+  decisionTypes: string[];
+  beneficiaries: string[];
+  sources: Evidence[];
+};
+
+export type LobbyingActivity = {
+  id: string;
+  subject: string;
+  publishedAt?: string | null;
+  domains: string[];
+  exercise: LobbyingExercise;
+  actions: LobbyingAction[];
+  sources: Evidence[];
+};
+
+export type LobbyingClient = {
+  id: string;
+  name: string;
+  externalId: string;
+  isFormer?: boolean | null;
+  sources: Evidence[];
+};
+
+export type Person = Entity & {
+  resolutionStatus: string;
+  positions: Position[];
+  decisions?: Decision[];
+};
+
+export type VerifiedIdentity = Entity & {
+  identities: Entity[];
+  sources: Evidence[];
+};
+
+export type Paged<T> = {
+  items: T[];
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+};
+
+export type Statistics = {
+  organizations: number;
+  directories?: number;
+  persons: number;
+  positions: number;
+  hierarchyLinks: number;
+  sources: number;
+};
+
+export type ImportRun = {
+  source: string;
+  startedAt: string;
+  finishedAt?: string | null;
+  publishedAt?: string | null;
+  lastSuccessfulAt?: string | null;
+  acceptedPublishedAt?: string | null;
+  lastAcceptedAt?: string | null;
+  projectionPending?: boolean;
+  status: string;
+  received?: number | null;
+  valid?: number | null;
+  rejected?: number | null;
+  unresolved?: number | null;
+  duplicates?: number | null;
+  contradictions?: number | null;
+};
+
+export type SourceCheck = {
+  source: string;
+  checkedAt?: string | null;
+  lastSuccessAt?: string | null;
+  status: "checked" | "failed" | "pending";
+  nextDueAt?: string | null;
+  scheduleStatus?: "running" | "interrupted" | "late" | "checked" | "failed" | null;
+};
+
+export type GraphQuality = {
+  checkedAt: string;
+  contradictoryDates: number;
+  unresolvedIdentityGroups: number;
+};
+
+export type Graph = {
+  nodes: Entity[];
+  edges: { from: string; to: string; label: string; sources: Evidence[] }[];
+  truncated?: boolean;
+};
+
+export type Query = Record<string, string | string[] | undefined>;
+
+export const MAX_SEARCH_LENGTH = 120;
+export const MAX_PAGE = 2000;
+
+export function readParam(query: Query, key: string) {
+  const value = query[key];
+  return typeof value === "string" ? value : "";
+}
+
+export function readPage(query: Query) {
+  const value = Number(readParam(query, "page"));
+  return Number.isSafeInteger(value) && value > 0 && value <= MAX_PAGE ? value : 1;
+}
+
+export function isEntityId(value: string) {
+  return /^[a-z0-9:_ -]{1,128}$/i.test(value);
+}
+
+export function readEntitySegment(segment: string): string | null {
+  try {
+    const id = decodeURIComponent(segment);
+    return isEntityId(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readKind(value: string): Kind | undefined {
+  if (value === "person" || value === "organization") return value;
+}
+
+export function readCareer(value: string): Career | undefined {
+  if (value === "mixed" || value === "private-to-public" || value === "public-to-private") return value;
+}
+
+export function readSearch(query: Query) {
+  return {
+    q: readParam(query, "q").trim().slice(0, MAX_SEARCH_LENGTH),
+    kind: readKind(readParam(query, "kind")),
+    career: readCareer(readParam(query, "career")),
+  };
+}
+
+export function withQuery(path: string, query: Record<string, string | number | undefined>) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const search = params.toString();
+  return search ? `${path}?${search}` : path;
+}
+
+export function fetchApi(path: string) {
+  const origin = process.env.DEMOTRACK_API_URL ?? "http://localhost:5080";
+  return fetch(new URL(path, origin), {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+    headers: { Accept: "application/json" },
+  });
+}
+
+export async function getApi<T>(path: string): Promise<T | null> {
+  const response = await fetchApi(path);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Réponse API ${response.status}`);
+  return response.json();
+}
+
+export async function readApi<T>(path: string): Promise<T> {
+  const result = await getApi<T>(path);
+  if (result === null) throw new Error("Ressource API indisponible");
+  return result;
+}
+
+export function entityPath(entity: Pick<Entity, "kind" | "id">) {
+  return `/${entity.kind === "person" ? "personnes" : "organisations"}/${encodeURIComponent(entity.id)}`;
+}
+
+export function graphPath(entity: Pick<Entity, "kind" | "id">) {
+  return withQuery("/explorer", { kind: entity.kind, id: entity.id });
+}
+
+export function sourcePath(id: string) {
+  return `/sources/${encodeURIComponent(id)}`;
+}
+
+export function externalLink(value?: string | null) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) return value;
+  } catch {
+    return null;
+  }
+  return null;
+}

@@ -1,0 +1,374 @@
+namespace Demotrack.Graph;
+
+internal sealed partial class GraphStore
+{
+    private const string ActiveSnapshot =
+        "MATCH (state:SourceState) " +
+        "UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS activeDocumentId " +
+        "MATCH (document:SourceDocument {id: activeDocumentId})\n";
+
+    private const string PositionEvidence =
+        "document {.*, externalId: coalesce(proof.externalId, document.externalId), version: proof.version, " +
+        "filedAt: proof.filedAt, locator: proof.locator, nature: proof.nature, recordUrl: record.recordUrl, " +
+        "publishedAt: coalesce(proof.publishedAt, document.publishedAt), references: proof.references}";
+
+    private const string OrganizationEvidence =
+        "document {.*, externalId: coalesce(recordProof.externalId, document.externalId), version: recordProof.version, " +
+        "filedAt: recordProof.filedAt, locator: coalesce(recordProof.locator, record.locator), " +
+        "locators: record.locators, nature: coalesce(recordProof.nature, 'observed'), recordUrl: record.recordUrl}";
+
+    private const string VisibleOrganization =
+        "NOT EXISTS { MATCH (:Withdrawal {id: organization.id}) }";
+
+    // Older biographies identify the organization through the record proof for that position and document.
+    private static string PositionOrganization(string position, string relation, string organization) => $$"""
+        ({{relation}}.documentId = document.id OR ({{relation}}.documentId IS NULL AND (
+            NOT {{position}}.id STARTS WITH 'biographies:position:' OR (
+                NOT EXISTS { MATCH ({{position}})-[:AT {documentId: document.id}]->(:Organization) }
+                AND EXISTS {
+                    MATCH ({{organization}})-[:DESCRIBED_BY]->(:OrganizationRecord)
+                        -[:SUPPORTED_BY {positionId: {{position}}.id}]->(document)
+                }
+            )
+        )))
+        """;
+
+    private static readonly string VisiblePosition =
+        "NOT EXISTS { MATCH (:Withdrawal {id: position.id}) } AND " +
+        "NOT EXISTS { MATCH (:Withdrawal {id: position.legacyId}) } AND " +
+        "NOT EXISTS { MATCH (:Withdrawal {id: person.id}) } AND " +
+        "NOT EXISTS { MATCH (position)-[:DECLARED_IN]->(declaration:Declaration) " +
+        "MATCH (:Withdrawal {id: declaration.id}) } AND " + VisibleOrganization +
+        " AND " + PositionOrganization("position", "relation", "organization");
+
+    private static readonly string VisibleRecordProof = $$"""
+        (recordProof.positionId IS NULL OR EXISTS {
+            MATCH (person:Person)-[:HELD]->(position:Position {id: recordProof.positionId})-[relation:AT]->(organization)
+            MATCH (position)-[:SUPPORTED_BY]->(document)
+            WHERE {{VisiblePosition}}
+        })
+        """;
+
+    private const string OrganizationEntity =
+        "organization { .id, name: record.name, kind: 'organization', subtitle: record.type }";
+
+    private const string PersonEntity = "person { .id, name: coalesce(nameProof.name, person.name), kind: 'person' }";
+
+    private static string VisibleLegalDocument(string document) => $$"""
+        NOT EXISTS {
+            MATCH (legal:LegalIdentityState {siren: {{document}}.externalId})
+            WHERE legal.restrictedSequence IS NOT NULL AND (
+                legal.diffusionRestricted OR NOT EXISTS {
+                    MATCH (legal)-[authorization:AUTHORIZES_LEGAL_DOCUMENT]->({{document}})
+                    WHERE authorization.sequence > legal.restrictedSequence
+                }
+            )
+        }
+        """;
+
+    private static readonly string VisibleSourceDocument = $$"""
+        (document.connector IS NULL OR document.connector <> 'biographies' OR EXISTS {
+            MATCH (state:SourceState {id: 'biographies'})
+            MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
+            MATCH (position)-[relation:AT]->(organization:Organization)
+            WHERE document.id IN state.currentDocumentIds
+                AND {{VisiblePosition}}
+        })
+        AND (coalesce(document.connector, '') <> 'entreprises' OR {{VisibleLegalDocument("document")}})
+        """;
+
+    public async Task<Dictionary<string, object?>[]> SearchAsync(
+        string query, string? kind, bool roots, int skip, int limit, CancellationToken cancellationToken,
+        string? source = null, string? career = null, string? organizationId = null) =>
+        career is null ? await MapsAsync(
+            $$"""
+            CALL () {
+                {{ActiveSnapshot}}
+                MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
+                WHERE ($kind IS NULL OR $kind = 'organization') AND toLower(record.searchName) CONTAINS $query
+                    AND ($source IS NULL OR state.id = $source)
+                    AND {{VisibleOrganization}} AND {{VisibleRecordProof}}
+                    AND (NOT $roots OR (state.id = 'dila' AND NOT EXISTS {
+                        MATCH (organization)-[:PART_OF {documentId: document.id}]->(parent:Organization)
+                        WHERE NOT EXISTS { MATCH (:Withdrawal {id: parent.id}) }
+                    }))
+                WITH organization, record, document, recordProof ORDER BY recordProof.positionId
+                WITH organization, record, document, collect(recordProof)[0] AS recordProof
+                WITH organization, record, document, recordProof
+                ORDER BY coalesce(document.publishedAt, document.collectedAt) DESC, document.id DESC
+                WITH organization, collect({ name: coalesce(record.name, record.externalId), type: record.type,
+                    directory: record.isDirectory, evidence: {{OrganizationEvidence}} })[0] AS hit
+                RETURN organization.id AS id, hit.name AS name, 'organization' AS kind,
+                    CASE WHEN hit.directory THEN 'Rubrique de l’annuaire' ELSE hit.type END AS subtitle,
+                    [hit.evidence] AS sources
+                UNION
+                {{ActiveSnapshot}}
+                MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
+                MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+                WHERE ($kind IS NULL OR $kind = 'person') AND ($source IS NULL OR state.id = $source)
+                    AND {{VisiblePosition}}
+                OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
+                WITH person, proof, position, document, record, nameProof
+                WHERE toLower(coalesce(nameProof.name, person.searchName)) CONTAINS $query
+                WITH person, proof, position, document, record, coalesce(nameProof.name, person.name) AS name
+                ORDER BY coalesce(proof.startDate, position.startDate) DESC, position.id
+                WITH person, name, collect({
+                    subtitle: coalesce(proof.title, position.title), evidence: {{PositionEvidence}}
+                })[0] AS hit
+                RETURN person.id AS id, name, 'person' AS kind,
+                    hit.subtitle AS subtitle, [hit.evidence] AS sources
+                UNION
+                MATCH (person:Person)-[:SUBJECT_OF]->(decision:Decision)-[:ESTABLISHED_BY]->(text:LegalText)
+                MATCH (decision)-[proof:SUPPORTED_BY]->(document:SourceDocument {connector: 'jorf', imported: true})
+                WHERE ($kind IS NULL OR $kind = 'person') AND toLower(person.searchName) CONTAINS $query
+                    AND ($source IS NULL OR $source = 'jorf')
+                    AND NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
+                    AND NOT EXISTS { MATCH (:Withdrawal {id: decision.id}) }
+                WITH person, proof, text, document ORDER BY document.publishedAt DESC, document.id
+                WITH person, collect({ subtitle: proof.title, evidence: {{JorfEvidence}} })[0] AS hit
+                RETURN person.id AS id, person.name AS name, 'person' AS kind,
+                    hit.subtitle AS subtitle, [hit.evidence] AS sources
+            }
+            WITH id, name, kind, subtitle, sources
+            ORDER BY CASE WHEN toLower(name) = $query THEN 0 ELSE 1 END,
+                     CASE WHEN toLower(name) STARTS WITH $query THEN 0 ELSE 1 END, toLower(name), id
+            SKIP $skip LIMIT $limit
+            RETURN {id: id, name: name, kind: kind, subtitle: subtitle, sources: sources} AS data
+            """,
+            new { query, kind, roots, skip, limit, source }, cancellationToken)
+        : kind == "organization" ? [] : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId);
+
+    public Task<Dictionary<string, object?>?> OrganizationAsync(string id, CancellationToken cancellationToken) =>
+        SingleMapAsync(
+            ActiveSnapshot +
+            $$"""
+            MATCH (organization:Organization {id: $id})-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
+            WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
+            WITH organization, record, document, recordProof ORDER BY recordProof.positionId
+            WITH organization, record, document, collect(recordProof)[0] AS recordProof
+            ORDER BY coalesce(document.publishedAt, document.collectedAt) DESC, document.id DESC LIMIT 1
+            RETURN organization {
+                .id, name: coalesce(record.name, record.externalId), kind: 'organization',
+                subtitle: CASE WHEN record.isDirectory THEN 'Rubrique de l’annuaire' ELSE record.type END,
+                isDirectory: coalesce(record.isDirectory, false), acronym: record.acronym,
+                mission: record.mission, website: record.website, siren: record.siren, siret: record.siret,
+                formerNames: record.formerNames, sectors: record.sectors, lobbyingCategories: record.lobbyingCategories,
+                lobbyingOrganization: head(COLLECT {
+                    MATCH (registry:SourceState {id: 'lobbying'})
+                    MATCH (declarant:Organization)-[:DESCRIBED_BY]->(declaration:OrganizationRecord {siren: record.siren})
+                    WHERE declaration.documentId = registry.currentDocumentId AND declarant <> organization
+                        AND NOT EXISTS { MATCH (:Withdrawal {id: declarant.id}) }
+                    RETURN declarant {.id, name: declaration.name, kind: 'organization'} AS entry
+                    ORDER BY declarant.id LIMIT 1
+                }),
+                sources: [{{OrganizationEvidence}}],
+                legalIdentity: head(COLLECT {
+                    MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
+                    WHERE identity.siren = record.siren
+                        AND {{VisibleLegalDocument("registry")}}
+                        AND NOT EXISTS {
+                            MATCH (legal:LegalIdentityState {siren: record.siren})
+                            WHERE legal.currentDocumentId <> registry.id
+                        }
+                    RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}]} AS entry
+                    ORDER BY coalesce(identity.lastObservedAt, registry.collectedAt) DESC, registry.id LIMIT 1
+                }),
+                parents: COLLECT {
+                    MATCH (organization)-[relation:PART_OF {documentId: document.id}]->(parent:Organization)
+                    MATCH (parent)-[:DESCRIBED_BY]->(related:OrganizationRecord {documentId: document.id})
+                    WHERE NOT EXISTS { MATCH (:Withdrawal {id: parent.id}) }
+                    RETURN parent {.id, name: related.name, kind: 'organization', subtitle: related.type,
+                        directoryGrouping: coalesce(relation.isDirectoryGrouping, false),
+                        sources: [document {.*, locator: relation.locator, nature: 'observed'}]} AS entity
+                    ORDER BY entity.name, entity.id LIMIT 250
+                },
+                children: COLLECT {
+                    MATCH (child:Organization)-[relation:PART_OF {documentId: document.id}]->(organization)
+                    MATCH (child)-[:DESCRIBED_BY]->(related:OrganizationRecord {documentId: document.id})
+                    WHERE NOT EXISTS { MATCH (:Withdrawal {id: child.id}) }
+                    RETURN child {.id, name: related.name, kind: 'organization', subtitle: related.type,
+                        directoryGrouping: coalesce(relation.isDirectoryGrouping, false),
+                        sources: [document {.*, locator: relation.locator, nature: 'observed'}]} AS entity
+                    ORDER BY entity.name, entity.id LIMIT 250
+                },
+                positions: COLLECT {
+                    MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization)
+                    MATCH (position)-[proof:SUPPORTED_BY]->(document)
+                    WHERE {{VisiblePosition}}
+                    OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
+                    RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
+                        startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
+                        endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
+                        observedAt: document.publishedAt,
+                        person: {{PersonEntity}}, sources: [{{PositionEvidence}}]} AS entry
+                    ORDER BY entry.person.name, entry.id LIMIT 100
+                }
+            } AS data
+            """, new { id }, cancellationToken);
+
+    public Task<Dictionary<string, object?>?> PersonAsync(string id, CancellationToken cancellationToken) =>
+        id.StartsWith("canonical:person:", StringComparison.Ordinal) ? ReadCanonicalPersonAsync(id, cancellationToken) :
+        id.StartsWith("jorf:", StringComparison.Ordinal) ? JorfPersonAsync(id, cancellationToken) :
+        SingleMapAsync(
+            ActiveSnapshot +
+            $$"""
+            MATCH (person:Person {id: $id})
+            OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
+            WITH person, coalesce(nameProof.name, person.name) AS name, COLLECT {
+                MATCH (person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
+                MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+                WHERE {{VisiblePosition}}
+                RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
+                    startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
+                    endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
+                    observedAt: document.publishedAt,
+                    organization: {{OrganizationEntity}}, sources: [{{PositionEvidence}}]} AS entry
+                ORDER BY entry.observedAt DESC, entry.id LIMIT 100
+            } AS positions
+            WHERE size(positions) > 0
+            RETURN person { .id, name: name, kind: 'person', .resolutionStatus, positions: positions } AS data
+            """, new { id }, cancellationToken);
+
+    public Task<Dictionary<string, object?>?> StatisticsAsync(CancellationToken cancellationToken) =>
+        SingleMapAsync(
+            $$"""
+            RETURN {
+                organizations: COUNT {
+                    {{ActiveSnapshot}}
+                    MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
+                    WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}} AND NOT coalesce(record.isDirectory, false)
+                    RETURN DISTINCT organization
+                },
+                directories: COUNT {
+                    {{ActiveSnapshot}}
+                    MATCH (organization:Organization)-[:DESCRIBED_BY]->(:OrganizationRecord {isDirectory: true})-[:SUPPORTED_BY]->(document)
+                    WHERE {{VisibleOrganization}}
+                },
+                persons: COUNT {
+                    {{ActiveSnapshot}}
+                    MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization:Organization)
+                    MATCH (position)-[:SUPPORTED_BY]->(document) WHERE {{VisiblePosition}}
+                    RETURN DISTINCT person
+                    UNION
+                    MATCH (person:Person)-[:SUBJECT_OF]->(decision:Decision)-[:SUPPORTED_BY]->(:SourceDocument {connector: 'jorf', imported: true})
+                    WHERE NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
+                        AND NOT EXISTS { MATCH (:Withdrawal {id: decision.id}) }
+                    RETURN DISTINCT person
+                },
+                positions: COUNT {
+                    {{ActiveSnapshot}}
+                    MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization:Organization)
+                    MATCH (position)-[:SUPPORTED_BY]->(document) WHERE {{VisiblePosition}}
+                },
+                hierarchyLinks: COUNT {
+                    {{ActiveSnapshot}}
+                    MATCH (organization:Organization)-[:PART_OF {documentId: document.id}]->(parent:Organization)
+                    WHERE {{VisibleOrganization}} AND NOT EXISTS { MATCH (:Withdrawal {id: parent.id}) }
+                },
+                sources: COUNT {
+                    MATCH (source:SourceState) WHERE source.lastSuccessfulAt IS NOT NULL AND NOT coalesce(source.internalOnly, false)
+                }
+            } AS data
+            """, null, cancellationToken);
+
+    public Task<Dictionary<string, object?>[]> FreshnessAsync(CancellationToken cancellationToken) =>
+        MapsAsync(
+            """
+            MATCH (state:SourceState)
+            WHERE NOT coalesce(state.internalOnly, false) AND NOT state.id IN ['wikidata', 'cada', 'inpi']
+            CALL (state) {
+                MATCH (run:ImportRun {source: state.id})
+                RETURN run ORDER BY run.startedAt DESC LIMIT 1
+            }
+            OPTIONAL MATCH (accepted:DomainEvent {idempotencyKey: state.id + ':' + toString(state.acceptedSequence),
+                eventType: 'SourceSnapshotValidated', schemaVersion: 1})
+            RETURN run { .source, .startedAt, .finishedAt, .status, .received, .valid, .rejected, .unresolved,
+                .duplicates, .excluded, .contradictions, publishedAt: state.publishedAt, lastSuccessfulAt: state.lastSuccessfulAt,
+                acceptedPublishedAt: CASE WHEN state.id = 'jorf' THEN state.acceptedPublishedAt ELSE accepted.sourcePublishedAt END,
+                lastAcceptedAt: coalesce(accepted.recordedAt, state.lastAcceptedAt),
+                projectionPending: CASE state.id
+                    WHEN 'jorf' THEN coalesce(state.pendingProjections, 0) > 0
+                    WHEN 'decp' THEN EXISTS {
+                        MATCH (month:DecpMonth)
+                        WHERE month.acceptedSequence > month.projectedSequence
+                    }
+                    WHEN 'entreprises' THEN EXISTS {
+                        MATCH (legal:LegalIdentityState)
+                        WHERE NOT EXISTS { MATCH (:ProcessedMessage {id: legal.acceptedEventId}) }
+                    }
+                    ELSE coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) END } AS data
+            ORDER BY run.source
+            """, null, cancellationToken);
+
+    public Task<Dictionary<string, object?>[]> SourcesAsync(
+        int skip, int limit, CancellationToken cancellationToken) =>
+        MapsAsync($$"""
+            MATCH (document:SourceDocument {imported: true})
+            WHERE {{VisibleSourceDocument}} AND (document.connector IN ['jorf', 'entreprises'] OR EXISTS {
+                MATCH (state:SourceState)
+                WHERE document.id IN coalesce(state.currentDocumentIds, [state.currentDocumentId])
+                    OR document.id IN state.publicReferenceIds
+            })
+            RETURN document {.*} AS data ORDER BY document.id SKIP $skip LIMIT $limit
+            """, new { skip, limit }, cancellationToken);
+
+    public Task<Dictionary<string, object?>?> SourceAsync(string id, CancellationToken cancellationToken) =>
+        SingleMapAsync($$"""
+            MATCH (document:SourceDocument {id: $id, imported: true})
+            WHERE {{VisibleSourceDocument}} AND (document.connector IS NULL OR document.connector <> 'hatvp' OR
+                EXISTS { MATCH (:SourceState {id: 'hatvp', currentDocumentId: document.id}) })
+            RETURN document {.*} AS data
+            """, new { id }, cancellationToken);
+
+    public async Task WithdrawAsync(string id, string reason, string now, CancellationToken cancellationToken)
+    {
+        using var activity = Telemetry.Activities.StartActivity("publication.withdraw");
+        var voteId = await ResolveVoteWithdrawalIdAsync(id, cancellationToken);
+        if (voteId is not null)
+        {
+            await ExecuteAsync(
+                """
+                MERGE (withdrawal:Withdrawal {id: $id})
+                ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
+                """, new { id = voteId, reason, now }, write: true, cancellationToken);
+            return;
+        }
+
+        var result = await ExecuteAsync(
+            """
+            CALL () {
+                MATCH (target {id: $id})
+                WHERE target:Person OR target:Position OR target:Organization OR target:Declaration OR
+                    target:Decision OR target:CanonicalPerson OR target:PublicContract OR target:PublicContractVersion OR
+                    target:PublicContractModification OR target:LobbyingExercise OR target:LobbyingActivity
+                    OR target:EthicsOpinion OR target:Recusal OR target:Amendment
+                RETURN coalesce(target.stableId, target.id) AS targetId
+                UNION
+                MATCH (amendment:Amendment {stableId: $id}) RETURN amendment.stableId AS targetId
+            }
+            MERGE (withdrawal:Withdrawal {id: targetId})
+            ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
+            RETURN withdrawal.id AS id
+            """,
+            new { id, reason, now }, write: true, cancellationToken);
+        if (result.Count == 0)
+        {
+            throw new ArgumentException("Identifiant de fait ou de fiche inconnu.");
+        }
+    }
+
+    private async Task<Dictionary<string, object?>?> SingleMapAsync(
+        string cypher, object? parameters, CancellationToken cancellationToken)
+    {
+        var rows = await MapsAsync(cypher, parameters, cancellationToken);
+        return rows.SingleOrDefault();
+    }
+
+    private async Task<Dictionary<string, object?>[]> MapsAsync(
+        string cypher, object? parameters, CancellationToken cancellationToken)
+    {
+        var rows = await ExecuteAsync(cypher, parameters, write: false, cancellationToken);
+        return rows.Select(row => new Dictionary<string, object?>(
+            (IDictionary<string, object?>)row["data"])).ToArray();
+    }
+}

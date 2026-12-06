@@ -1,0 +1,109 @@
+import Link from "next/link";
+import { ArrowLeft, ArrowRight, Network } from "lucide-react";
+import { entityPath, graphPath, type Decision, type Entity, type Position, type Related } from "@/lib/api";
+import { displayStatus, formatDate } from "@/lib/format";
+import { Empty, EntityIcon, kindLabels } from "./directory";
+import { EvidenceList } from "./evidence";
+
+const statusLabels = {
+  observed: "Fonction observée",
+  current: "Fonction en cours",
+  ended: "Fonction terminée",
+  historical: "Fonction passée",
+  appointed: "Nomination",
+  declared: "Fonction déclarée",
+  "parliamentary-mandate": "Mandat parlementaire",
+  documented: "Fonction documentée",
+  planned: "Fonction envisagée",
+  unknown: "Statut inconnu",
+};
+
+const sectorLabels = { public: "Secteur public", private: "Secteur privé" };
+
+export function ProfileHeader({ entity }: { entity: Entity }) {
+  return (
+    <>
+      <Link className="back-link" href={entity.kind === "person" ? "/personnes" : "/annuaire"}><ArrowLeft size={17} aria-hidden="true" /> {entity.kind === "person" ? "Les personnes" : "L’annuaire"}</Link>
+      <header className="page-heading profile-heading">
+        <div>
+          <div className="overline"><EntityIcon kind={entity.kind} /> {kindLabels[entity.kind]}</div>
+          <h1>{entity.name}</h1>
+          {entity.subtitle && <p>{entity.subtitle}</p>}
+        </div>
+        <Link className="button button-outline" href={graphPath(entity)}><Network size={18} aria-hidden="true" /> Explorer les liens</Link>
+      </header>
+    </>
+  );
+}
+
+export function Timeline({ positions, entity }: { positions: Position[]; entity: Entity }) {
+  if (positions.length === 0) return <Empty>Aucune fonction documentée sur cette fiche.</Empty>;
+  const chronology = [...positions].sort((a, b) => {
+    const knownA = a.startDate ?? "";
+    const knownB = b.startDate ?? "";
+    return knownB.localeCompare(knownA) || (b.observedAt ?? "").localeCompare(a.observedAt ?? "");
+  });
+
+  return (
+    <ol className="timeline">
+      {chronology.map((position) => {
+        const counterpart = entity.kind === "person" ? position.organization : position.person;
+        return (
+          <li key={position.id}>
+            <div className="position-tags">
+              <span className="tag">{displayStatus(position.status, statusLabels)}</span>
+              {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}
+            </div>
+            <h3>{position.title}</h3>
+            {counterpart && <Link className="text-link" href={entityPath(counterpart)}>{counterpart.name} <ArrowRight size={16} aria-hidden="true" /></Link>}
+            <dl className="position-dates">
+              <div><dt>Début</dt><dd>{formatDate(position.startDate)}</dd></div>
+              <div><dt>Fin</dt><dd>{formatDate(position.endDate)}</dd></div>
+              <div><dt>Observation</dt><dd>{formatDate(position.observedAt)}</dd></div>
+            </dl>
+            {position.dateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
+            <EvidenceList sources={position.sources} />
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function Hierarchy({ related, empty }: { related: Related[]; empty: string }) {
+  if (related.length === 0) return <Empty>{empty}</Empty>;
+  return (
+    <ul className="hierarchy">
+      {related.map((entity) => (
+        <li key={entity.id}>
+          <Link className="text-link" href={entityPath(entity)}>{entity.name} <ArrowRight size={16} aria-hidden="true" /></Link>
+          {entity.directoryGrouping && <p className="note">Classement dans l’annuaire</p>}
+          <EvidenceList sources={entity.sources} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Decisions({ decisions }: { decisions: Decision[] }) {
+  return (
+    <ol className="timeline">
+      {decisions.map((decision) => (
+        <li key={decision.id}>
+          <div className="position-tags">
+            <span className="tag">{decision.kind === "nomination" ? "Nomination" : "Fin de fonctions"}</span>
+          </div>
+          <h3>{decision.title}</h3>
+          {decision.excerpt && <blockquote>{decision.excerpt}</blockquote>}
+          <dl className="position-dates">
+            <div><dt>Signature</dt><dd>{formatDate(decision.signedAt)}</dd></div>
+            <div><dt>Publication</dt><dd>{formatDate(decision.publishedAt)}</dd></div>
+            <div><dt>Prise d’effet</dt><dd>{formatDate(decision.effectiveAt)}</dd></div>
+            {decision.nor && <div><dt>NOR</dt><dd>{decision.nor}</dd></div>}
+          </dl>
+          <EvidenceList sources={decision.sources} />
+        </li>
+      ))}
+    </ol>
+  );
+}

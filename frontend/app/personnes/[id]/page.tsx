@@ -1,0 +1,87 @@
+import { notFound } from "next/navigation";
+import Link from "next/link";
+import { EvidenceList } from "@/components/evidence";
+import { Decisions, ProfileHeader, Timeline } from "@/components/profile";
+import { type Person, type VerifiedIdentity, entityPath, getApi, readEntitySegment } from "@/lib/api";
+import { displayStatus } from "@/lib/format";
+
+type Props = { params: Promise<{ id: string }> };
+
+const resolutionLabels = {
+  resolved: "Identité résolue",
+  unresolved: "Identité non résolue",
+  "source-scoped": "Identité propre à la source",
+  "source-local": "Identité propre à la source",
+  corroborated: "Identité corroborée",
+  "documented-identity": "Identité consolidée avec preuves",
+  ambiguous: "Identité ambiguë",
+  unknown: "État inconnu",
+};
+
+export async function generateMetadata({ params }: Props) {
+  const id = readEntitySegment((await params).id);
+  if (!id) return { title: "Personne" };
+  const person = await getApi<Person>(`/api/persons/${encodeURIComponent(id)}`).catch(() => null);
+  return { title: person?.name || "Personne" };
+}
+
+export default async function PersonPage({ params }: Props) {
+  const id = readEntitySegment((await params).id);
+  if (!id) notFound();
+  const [person, identity] = await Promise.all([
+    getApi<Person>(`/api/persons/${encodeURIComponent(id)}`),
+    getApi<VerifiedIdentity>(`/api/persons/${encodeURIComponent(id)}/verified-identity`).catch(() => null),
+  ]);
+  if (!person) notFound();
+
+  return (
+    <div className="frame standard-page">
+      <ProfileHeader entity={person} />
+      <div className="profile-columns">
+        <section className="profile-section profile-primary">
+          <h2>Chronologie des fonctions</h2>
+          <p>Les dates indiquent le début, la fin ou l’observation d’une fonction selon le document disponible.</p>
+          <Timeline positions={person.positions} entity={person} />
+          {person.positions.length >= 100 && (
+            <Link className="text-link" href={`/personnes/${encodeURIComponent(person.id)}/carriere`}>Voir toutes les fonctions</Link>
+          )}
+          {(/^(assemblee|senat):person:/.test(person.id)) && (
+            <nav className="filters" aria-label="Travaux parlementaires">
+              <Link className="filter" href={`/personnes/${encodeURIComponent(person.id)}/votes`}>Votes nominatifs</Link>
+              <Link className="filter" href={`/personnes/${encodeURIComponent(person.id)}/amendements`}>Amendements signés</Link>
+            </nav>
+          )}
+          {!!person.decisions?.length && <>
+            <h2>Actes concernant cette personne</h2>
+            <Decisions decisions={person.decisions} />
+          </>}
+        </section>
+        <aside className="profile-sidebar">
+          <h2>Identité professionnelle</h2>
+          <dl className="metadata">
+            <div className="metadata-full"><dt>État du rapprochement</dt><dd>{displayStatus(person.resolutionStatus, resolutionLabels)}</dd></div>
+          </dl>
+          {identity && identity.id !== person.id && (
+            <p><Link className="text-link" href={entityPath(identity)}>Voir le parcours consolidé</Link></p>
+          )}
+          {identity && identity.id === person.id && (
+            <>
+              <p>La notice et l’export parlementaire concordent sur le nom, l’institution et les années du premier et du dernier mandat.</p>
+              <ul>
+                {identity.identities.map(observed => (
+                  <li key={observed.id}>
+                    <Link className="text-link" href={entityPath(observed)}>
+                      {observed.id.startsWith("senat:") ? "Fiche du Sénat" : "Fiche de la notice institutionnelle"}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <EvidenceList sources={identity.sources} />
+            </>
+          )}
+          <Link className="text-link" href="/methode#identites">Règles de rapprochement</Link>
+        </aside>
+      </div>
+    </div>
+  );
+}
