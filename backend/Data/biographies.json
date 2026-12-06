@@ -176,5 +176,38 @@
         "evidence": ["Secrétaire d’État auprès du ministre", "Enseignement supérieur et de la Recherche", "Intelligence artificielle et du Numérique", "septembre 2024 à décembre 2024"]
       }
     ]
+  },
+  {
+    "id": "papin-serge",
+    "givenName": "Serge",
+    "familyName": "Papin",
+    "url": "https://agriculture.gouv.fr/egalim-rendre-les-prix-dachat-des-produits-agricoles-plus-remunerateurs-pour-les-agriculteurs",
+    "producer": "Ministère de l’Agriculture (agriculture.gouv.fr)",
+    "title": "Ministère de l’Agriculture (agriculture.gouv.fr) – Atelier EGalim sur les prix agricoles",
+    "license": "Lien attribué au ministère de l’Agriculture. Conditions de citation et de reproduction dans les mentions légales d’agriculture.gouv.fr.",
+    "publishedAt": "2017-10-03",
+    "positions": [
+      {
+        "id": "direction-systeme-u",
+        "organizationId": "systeme-u",
+        "organizationName": "Système U",
+        "organizationType": "Entreprise privée",
+        "title": "Président-directeur général",
+        "sector": "private",
+        "startsAt": "2005",
+        "locator": "Les parcours des co-présidents (#section-2), premier paragraphe consacré à Serge Papin",
+        "evidence": ["président-directeur général de Système U", "depuis 2005"]
+      },
+      {
+        "id": "copresidence-atelier-egalim",
+        "organizationId": "etats-generaux-alimentation",
+        "organizationName": "États généraux de l’alimentation",
+        "organizationType": "Consultation gouvernementale",
+        "title": "Coprésident de l’atelier sur la rémunération des produits agricoles",
+        "sector": "public",
+        "locator": "Chapeau de l’article, paragraphe précédant Les sujets abordés (#section-1)",
+        "evidence": ["Cet atelier centré sur la valeur est co-présidé", "et Serge Papin, président directeur général de l’enseigne Système U"]
+      }
+    ]
   }
 ]

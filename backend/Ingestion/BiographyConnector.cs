@@ -14,6 +14,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     public const string Source = "biographies";
     public const string DefaultManifestPath = "Data/biographies.json";
     private const string BercyHost = "presse.economie.gouv.fr";
+    private const string PapinAgricultureUrl = "https://agriculture.gouv.fr/egalim-rendre-les-prix-dachat-des-produits-agricoles-plus-remunerateurs-pour-les-agriculteurs";
     private const int MaxProfiles = 20;
     private const int MaxPageBytes = 2 * 1024 * 1024;
     private static readonly JsonSerializerOptions ManifestOptions = new(JsonSerializerDefaults.Web)
@@ -66,19 +67,23 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         var (payload, html) = await ReadOfficialHtmlAsync(response, notice.Url, timeout.Token);
         var page = NonContent().Replace(html, "");
         var identity = Normalize($"{notice.GivenName} {notice.FamilyName}");
-        if (!Headings().Matches(page).Any(heading => Normalize(heading.Groups[1].Value).Contains(identity, StringComparison.OrdinalIgnoreCase)))
+        var content = MainContent().Match(page).Groups[1].Value;
+        var papinAgricultureNotice = notice.Url.AbsoluteUri == PapinAgricultureUrl;
+        if (papinAgricultureNotice)
+        {
+            CheckPapinAgricultureNotice(notice, content, identity);
+        }
+        else if (!Headings().Matches(page).Any(heading => Normalize(heading.Groups[1].Value).Contains(identity, StringComparison.OrdinalIgnoreCase)))
         {
             throw new InvalidDataException($"L’identité de la notice {notice.Id} n’a pas été retrouvée dans le titre.");
         }
 
-        var content = MainContent().Match(page).Groups[1].Value;
-        var paragraphs = ReadParagraphs(content).ToArray();
-        foreach (var position in notice.Positions)
+        if (!papinAgricultureNotice)
         {
-            var evidence = position.Evidence.Select(Normalize).ToArray();
-            if (!paragraphs.Any(paragraph => evidence.All(fragment => paragraph.Contains(fragment, StringComparison.OrdinalIgnoreCase))))
+            var paragraphs = ReadParagraphs(content).ToArray();
+            foreach (var position in notice.Positions)
             {
-                throw new InvalidDataException($"La preuve de la fonction {notice.Id}/{position.Id} n’a pas été retrouvée ({position.Locator}).");
+                CheckPositionEvidence(notice.Id, position, paragraphs);
             }
         }
 
@@ -88,7 +93,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             CheckBercyDate(notice.Id, dates, "published", notice.PublishedAt);
             CheckBercyDate(notice.Id, dates, "modified", notice.UpdatedAt);
         }
-        else
+        else if (!papinAgricultureNotice)
         {
             var pageParagraphs = ReadParagraphs(page).ToArray();
             CheckPublicationDate(notice.Id, pageParagraphs, "Publié le ", notice.PublishedAt);
@@ -101,22 +106,27 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             notice.Url.Segments[^1], notice.License, hash);
         var positions = notice.Positions.Select(p => new BiographyPosition(p.Id, p.OrganizationId, p.OrganizationName,
             p.OrganizationType, p.Title, p.Sector, p.StartsAt, p.EndsAt, p.Locator)).ToArray();
-        var groupamaPosition = Array.FindIndex(positions, position => BiographyBodaccEvidence.IsGroupamaRole(notice, position));
-        if (groupamaPosition >= 0)
+        for (var index = 0; index < positions.Length; index++)
         {
-            positions[groupamaPosition] = positions[groupamaPosition] with
-            {
-                OrganizationAttestation = await ReadGroupamaEvidenceAsync(client, cancellationToken)
-            };
+            var position = positions[index];
+            if (BiographyBodaccEvidence.IsGroupamaRole(notice, position))
+                positions[index] = position with { OrganizationAttestation = await ReadBodaccEvidenceAsync(client, BiographyBodaccEvidence.ObserveGroupamaAsync, cancellationToken) };
+            else if (papinAgricultureNotice && position.Id == "direction-systeme-u")
+                positions[index] = position with
+                {
+                    Kind = "management",
+                    OrganizationAttestation = await ReadBodaccEvidenceAsync(client, BiographyBodaccEvidence.ObserveSystemeUAsync, cancellationToken)
+                };
         }
         return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions);
     }
 
-    private async Task<BiographyOrganizationAttestation?> ReadGroupamaEvidenceAsync(HttpClient client, CancellationToken token)
+    private async Task<BiographyOrganizationAttestation?> ReadBodaccEvidenceAsync(HttpClient client,
+        Func<HttpClient, TimeProvider, CancellationToken, Task<BiographyOrganizationAttestation?>> observe, CancellationToken token)
     {
         try
         {
-            return await BiographyBodaccEvidence.ObserveGroupamaAsync(client, clock, token);
+            return await observe(client, clock, token);
         }
         catch (Exception exception) when (IsDiscoveryFailure(exception, token) ||
             exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
@@ -143,7 +153,8 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     private static void Validate(BiographyNotice notice)
     {
         if (notice.Url is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0,
-            Query.Length: 0, Fragment.Length: 0, Host: "www.ecologie.gouv.fr" or "www.elysee.fr" or BercyHost } ||
+            Query.Length: 0, Fragment.Length: 0, Host: "www.ecologie.gouv.fr" or "www.elysee.fr" or BercyHost or "agriculture.gouv.fr" } ||
+            (notice.Url.Host == "agriculture.gouv.fr" && notice.Url.AbsoluteUri != PapinAgricultureUrl) ||
             notice.Id is null || !Slug().IsMatch(notice.Id) ||
             Missing(notice.GivenName, notice.FamilyName, notice.Producer, notice.License, notice.Title) ||
             !ValidPublicationDate(notice.PublishedAt) || !ValidPublicationDate(notice.UpdatedAt) ||
@@ -202,11 +213,53 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         }
 
         var displayed = paragraphs.FirstOrDefault(paragraph => paragraph.StartsWith(label, StringComparison.Ordinal));
-        if (displayed is null || !DateOnly.TryParseExact(displayed[label.Length..], ["d MMMM yyyy", "dd MMMM yyyy"],
-                CultureInfo.GetCultureInfo("fr-FR"), DateTimeStyles.None, out var date) ||
-            date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) != expected)
+        if (displayed is null || !MatchesFrenchDate(displayed[label.Length..], expected))
         {
             throw new InvalidDataException($"La date éditoriale de la notice {id} n’a pas été retrouvée ({label.TrimEnd()}).");
+        }
+    }
+
+    private static bool MatchesFrenchDate(string displayed, string expected) =>
+        DateOnly.TryParseExact(displayed, ["d MMMM yyyy", "dd MMMM yyyy"], CultureInfo.GetCultureInfo("fr-FR"),
+            DateTimeStyles.None, out var date) && date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) == expected;
+
+    private static void CheckPositionEvidence(string noticeId, BiographySelection position, IEnumerable<string> paragraphs)
+    {
+        var evidence = position.Evidence.Select(Normalize).ToArray();
+        if (!paragraphs.Any(paragraph => evidence.All(fragment => paragraph.Contains(fragment, StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidDataException($"La preuve de la fonction {noticeId}/{position.Id} n’a pas été retrouvée ({position.Locator}).");
+    }
+
+    private static void CheckPapinAgricultureNotice(BiographyNotice notice, string content, string identity)
+    {
+        var article = AgricultureArticle().Match(content).Groups[1].Value;
+        var title = Normalize(Headings().Match(article).Groups[1].Value);
+        var date = Normalize(AgricultureDate().Match(article).Groups[1].Value);
+        var introduction = Normalize(AgricultureIntroduction().Match(article).Groups[1].Value);
+        var biography = AgricultureBiography().Match(article);
+        var heading = Normalize(biography.Groups[1].Value);
+        var nominativeParagraphs = ReadParagraphs(biography.Groups[2].Value)
+            .Where(paragraph => paragraph.StartsWith($"{identity} est le président-directeur général de Système U, depuis 2005.", StringComparison.Ordinal));
+        if (notice.Id != "papin-serge" || identity != "Serge Papin" ||
+            title != "#EGalim : Rendre les prix d'achat des produits agricoles plus rémunérateurs pour les agriculteurs" ||
+            heading != "Les parcours des co-présidents" ||
+            notice.PublishedAt is null || !MatchesFrenchDate(date, notice.PublishedAt) || notice.UpdatedAt is not null)
+        {
+            throw new InvalidDataException($"La section biographique ou la date éditoriale de la notice {notice.Id} n’a pas été retrouvée.");
+        }
+
+        foreach (var position in notice.Positions)
+        {
+            var paragraphs = position switch
+            {
+                { Id: "direction-systeme-u", OrganizationId: "systeme-u", OrganizationName: "Système U",
+                    Title: "Président-directeur général", Sector: "private", StartsAt: "2005", EndsAt: null } => nominativeParagraphs,
+                { Id: "copresidence-atelier-egalim", OrganizationId: "etats-generaux-alimentation",
+                    OrganizationName: "États généraux de l’alimentation", Title: "Coprésident de l’atelier sur la rémunération des produits agricoles", Sector: "public",
+                    StartsAt: null, EndsAt: null } when introduction.Contains($"et {identity}, président directeur général de l'enseigne Système U.", StringComparison.Ordinal) => [introduction],
+                _ => []
+            };
+            CheckPositionEvidence(notice.Id, position, paragraphs);
         }
     }
 
@@ -240,6 +293,18 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
 
     [GeneratedRegex(@"<main\b[^>]*>([\s\S]*?)</main\s*>", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex MainContent();
+
+    [GeneratedRegex(@"<article\b[^>]*>([\s\S]*?)</article\s*>", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex AgricultureArticle();
+
+    [GeneratedRegex(@"<p\b[^>]*\sclass=""c-head__metas\b[^""]*""[^>]*>\s*<span>([^<]+)</span>", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex AgricultureDate();
+
+    [GeneratedRegex(@"<div\s+class=""toc-filter"">\s*<p\b[^>]*>([\s\S]*?)</p\s*>", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex AgricultureIntroduction();
+
+    [GeneratedRegex(@"<h2\b[^>]*\sid=""section-2""[^>]*>([\s\S]*?)</h2\s*>([\s\S]*?)(?=<h[1-6]\b|\z)", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex AgricultureBiography();
 
     [GeneratedRegex(@"<meta\s+property=""article:(published|modified)_time""\s+content=""([^""]+)""\s*/?>", RegexOptions.None, 1000)]
     private static partial Regex BercyArticleDates();

@@ -18,6 +18,16 @@ internal static class BiographyBodaccEvidence
     private const string LegalPerson = "pm";
     private const string Representation = "représentée par LESCURE, Roland,";
     private const string Administrator = "modification de l'Administrateur";
+    private const string SystemeUSiren = "304602956";
+    private const string SystemeUFormerName = "SYSTEME U CENTRALE NATIONALE";
+    private const string SystemeURenamedName = "COOPERATIVE U ENSEIGNE";
+    private const string SystemeUFormerNameId = "B201701461424";
+    private const string SystemeURenamedId = "B201701461446";
+    private const string SystemeUNoticeDate = "2017-08-02";
+    private const string SystemeULegalForm = "Société coopérative à forme anonyme à capital variable";
+    private const string SystemeUPresident = "Président du conseil d'administration Directeur général : PAPIN Serge modification le 21 Février 2005";
+    private const string DenominationModification = "Modification de la dénomination.";
+    private const string ModificationFields = ",familleavis,modificationsgenerales";
     private const string Records = "https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records";
     private const int MaxResponseBytes = 32 * 1024;
     private static readonly string[] RequiredOfficeFields = ["numeroVoie", "typeVoie", "nomVoie", "codePostal", "ville"];
@@ -33,21 +43,11 @@ internal static class BiographyBodaccEvidence
     public static async Task<BiographyOrganizationAttestation?> ObserveGroupamaAsync(HttpClient client,
         TimeProvider clock, CancellationToken token)
     {
-        var url = RecordsUrl($"id in ('{RegistrationId}','{FundId}')");
-        using var activity = Telemetry.Activities.StartActivity("organization.resolve");
-        activity?.SetTag("source", "bodacc");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        var url = new Uri(RecordsUrl($"id in ('{RegistrationId}','{FundId}')"));
+        using var json = await ReadNoticesAsync(client, url, token);
+        if (json is null)
             return null;
 
-        response.EnsureSuccessStatusCode();
-        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType != "application/json")
-            return null;
-
-        await response.Content.LoadIntoBufferAsync(MaxResponseBytes, timeout.Token);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
         var records = json.RootElement.GetProperty("results");
         if (json.RootElement.GetProperty("total_count").GetInt32() != 2 || records.GetArrayLength() != 2)
             return null;
@@ -89,6 +89,78 @@ internal static class BiographyBodaccEvidence
         ]);
     }
 
+    public static async Task<BiographyOrganizationAttestation?> ObserveSystemeUAsync(HttpClient client,
+        TimeProvider clock, CancellationToken token)
+    {
+        var url = new Uri(RecordsUrl($"id in ('{SystemeUFormerNameId}','{SystemeURenamedId}')", ModificationFields));
+        using var json = await ReadNoticesAsync(client, url, token);
+        if (json is null)
+            return null;
+
+        var records = json.RootElement.GetProperty("results");
+        if (json.RootElement.GetProperty("total_count").GetInt32() != 2 || records.GetArrayLength() != 2)
+            return null;
+
+        var formerName = records.EnumerateArray().SingleOrDefault(record => record.GetProperty("id").GetString() == SystemeUFormerNameId);
+        var renamed = records.EnumerateArray().SingleOrDefault(record => record.GetProperty("id").GetString() == SystemeURenamedId);
+        if (!IsSystemeUNotice(formerName, SystemeUFormerName) || !IsSystemeUNotice(renamed, SystemeURenamedName))
+            return null;
+
+        using var changes = JsonDocument.Parse(renamed.GetProperty("modificationsgenerales").GetString() ?? "");
+        if (changes.RootElement.GetProperty("descriptif").GetString()?.StartsWith(DenominationModification, StringComparison.Ordinal) != true)
+            return null;
+
+        const string companyAndRole = "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, $.personne.formeJuridique, $.personne.administration (président du conseil d’administration et directeur général : Serge Papin)";
+        var observedAt = clock.GetUtcNow().ToString("O");
+        return new BiographyOrganizationAttestation(SystemeUSiren,
+        [
+            Evidence(SystemeUFormerNameId, SystemeUNoticeDate, observedAt, "Avis de modification de Système U Centrale Nationale",
+                companyAndRole, "official-act", new
+                {
+                    name = SystemeUFormerName, siren = SystemeUSiren, personType = LegalPerson,
+                    legalForm = SystemeULegalForm, role = SystemeUPresident
+                }, ModificationFields),
+            Evidence(SystemeURenamedId, SystemeUNoticeDate, observedAt, "Avis de changement de dénomination en Coopérative U Enseigne",
+                $"{companyAndRole} ; modificationsgenerales $.descriptif (changement de dénomination)", "administrative", new
+                {
+                    name = SystemeURenamedName, siren = SystemeUSiren, personType = LegalPerson,
+                    legalForm = SystemeULegalForm, role = SystemeUPresident, modification = DenominationModification
+                }, ModificationFields)
+        ]);
+    }
+
+    private static async Task<JsonDocument?> ReadNoticesAsync(HttpClient client, Uri url, CancellationToken token)
+    {
+        using var activity = Telemetry.Activities.StartActivity("organization.resolve");
+        activity?.SetTag("source", "bodacc");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            return null;
+
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != url ||
+            response.Content.Headers.ContentType?.MediaType != "application/json")
+            return null;
+
+        await response.Content.LoadIntoBufferAsync(MaxResponseBytes, timeout.Token);
+        return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
+    }
+
+    private static bool IsSystemeUNotice(JsonElement announcement, string name)
+    {
+        if (announcement.ValueKind != JsonValueKind.Object || announcement.GetProperty("familleavis").GetString() != "modification")
+            return false;
+
+        using var details = ReadDetails(announcement);
+        var company = details.RootElement.GetProperty("personne");
+        return IsUnit(announcement, company, SystemeUNoticeDate, SystemeUSiren, name) &&
+            company.GetProperty("formeJuridique").GetString() == SystemeULegalForm &&
+            company.GetProperty("administration").GetString()?.Split(';', StringSplitOptions.TrimEntries)
+                .Count(entry => entry == SystemeUPresident) == 1;
+    }
+
     private static JsonDocument ReadDetails(JsonElement record) =>
         JsonDocument.Parse(record.GetProperty("listepersonnes").GetString() ?? "");
 
@@ -119,16 +191,16 @@ internal static class BiographyBodaccEvidence
         return office;
     }
 
-    private static string RecordsUrl(string filter) =>
-        $"{Records}?where={Uri.EscapeDataString(filter)}&select=id,dateparution,registre,listepersonnes&limit=2";
+    private static string RecordsUrl(string filter, string additionalFields = "") =>
+        $"{Records}?where={Uri.EscapeDataString(filter)}&select=id,dateparution,registre,listepersonnes{additionalFields}&limit=2";
 
     private static BiographyOrganizationEvidence Evidence(string id, string publishedAt, string observedAt, string title,
-        string locator, string nature, object verifiedFacts)
+        string locator, string nature, object verifiedFacts, string additionalFields = "")
     {
         var facts = JsonSerializer.SerializeToUtf8Bytes(new { id, publishedAt, verifiedFacts });
         var hash = Convert.ToHexStringLower(SHA256.HashData(facts));
         var document = new SourceDocument($"bodacc:{id}:{hash}", "Direction de l’information légale et administrative",
-            "BODACC, annonces commerciales", id, RecordsUrl($"id = '{id}'"), title, observedAt,
+            "BODACC, annonces commerciales", id, RecordsUrl($"id = '{id}'", additionalFields), title, observedAt,
             publishedAt, "", "Licence ouverte Etalab 2.0", hash);
         return new BiographyOrganizationEvidence(document, locator, nature,
             $"https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:{id}");
