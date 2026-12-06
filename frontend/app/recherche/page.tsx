@@ -1,10 +1,17 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Download, Search } from "lucide-react";
 import { Empty, EntityRows, Pagination } from "@/components/directory";
+import { Timeline } from "@/components/profile";
 import { SearchForm } from "@/components/search-form";
-import { readApi, readPage, readSearch, type Career, type Entity, type Kind, type Paged, type Query, withQuery } from "@/lib/api";
+import {
+  entityPath, getApi, isEntityId, readApi, readPage, readParam, readSearch,
+  type Career, type Entity, type Kind, type Paged, type Position, type Query, withQuery,
+} from "@/lib/api";
 
 export const metadata = { title: "Recherche" };
+
+type SearchMatch = Entity & { positions?: Position[] };
 
 const filters: { title: string; kind?: Kind }[] = [
   { title: "Tous les résultats" },
@@ -21,34 +28,44 @@ const careers: { label: string; value: Career }[] = [
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
   const { q, kind, career } = readSearch(query);
-  const result = q || career ? await readApi<Paged<Entity>>(withQuery("/api/search", {
-    q, kind: career ? "person" : kind, career, page: readPage(query), pageSize: 24,
-  })) : null;
+  const organizationId = readParam(query, "organizationId") || undefined;
+  if (query.organizationId !== undefined && (!career || !organizationId || !isEntityId(organizationId))) notFound();
+
+  const search = { q, kind, career, organizationId };
+  const [organization, result] = await Promise.all([
+    organizationId ? getApi<Entity>(`/api/organizations/${encodeURIComponent(organizationId)}`) : null,
+    q || career ? readApi<Paged<SearchMatch>>(withQuery("/api/search", {
+      ...search, kind: career ? "person" : kind, page: readPage(query), pageSize: 24,
+    })) : null,
+  ]);
+  if (organizationId && !organization) notFound();
   return (
     <div className="frame standard-page">
       <header className="page-heading">
         <div className="overline"><Search size={18} aria-hidden="true" /> Recherche</div>
-        <h1>Trouver une fiche</h1>
-        <p>Recherchez une personne ou une organisation par nom ou par sigle.</p>
+        <h1>{career ? "Trouver un parcours professionnel" : "Trouver une fiche"}</h1>
+        {organization
+          ? <p>Organisation étudiée · <Link className="text-link" href={entityPath(organization)}>{organization.name}</Link></p>
+          : !career && <p>Recherchez une personne ou une organisation par nom ou par sigle.</p>}
       </header>
-      <SearchForm key={`${q}:${kind}:${career}`} q={q} kind={kind} career={career} />
+      <SearchForm key={`${q}:${kind}:${career}:${organizationId}`} {...search} />
       <nav className="filters" aria-label="Parcours professionnels">
         <Link className="filter" href={withQuery("/recherche", { q, kind })} aria-current={!career ? "page" : undefined}>Tous les parcours</Link>
         {careers.map(({ label, value }) => (
-          <Link className="filter" key={value} href={withQuery("/recherche", { q, career: value })}
+          <Link className="filter" key={value} href={withQuery("/recherche", { q, career: value, organizationId })}
             aria-current={career === value ? "page" : undefined}>{label}</Link>
         ))}
       </nav>
       {career && <p className="note">
         {career === "mixed"
-          ? "Chaque résultat réunit deux fonctions sourcées de secteurs différents sur la même fiche."
+          ? "Chaque résultat réunit deux fonctions, l’une publique et l’autre privée, attribuées à la même personne dans un même document."
           : "Chaque résultat comporte une fonction dont la fin connue précède le début connu de la suivante, dans un autre secteur."}
       </p>}
       {result ? (
         <section className="search-results">
           <div className="section-lead">
             <h2>{q ? <>Résultats pour «&nbsp;{q}&nbsp;»</> : "Parcours documentés"}</h2>
-            {result.items.length > 0 && <a className="button button-outline" href={withQuery("/api/search/export", { q, kind, career })}>
+            {result.items.length > 0 && <a className="button button-outline" href={withQuery("/api/search/export", search)}>
               <Download size={17} aria-hidden="true" /> Exporter en JSON
             </a>}
           </div>
@@ -59,8 +76,17 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
               </Link>
             ))}
           </nav>}
-          {result.items.length ? <EntityRows entities={result.items} /> : <Empty>Aucun résultat sur cette page pour cette recherche.</Empty>}
-          <Pagination result={result} path="/recherche" query={{ q, kind, career }} />
+          {result.items.length === 0 ? <Empty>Aucun résultat sur cette page pour cette recherche.</Empty>
+            : career ? <ul className="career-results">
+              {result.items.map((person) => (
+                <li key={person.id}>
+                  <Link className="text-link" href={entityPath(person)}>{person.name}</Link>
+                  <Timeline positions={person.positions ?? []} entity={person} />
+                </li>
+              ))}
+            </ul>
+            : <EntityRows entities={result.items} />}
+          <Pagination result={result} path="/recherche" query={search} />
         </section>
       ) : <p className="directory-shortcut">Vous pouvez aussi <Link className="text-link" href="/annuaire">parcourir l’annuaire</Link>.</p>}
     </div>

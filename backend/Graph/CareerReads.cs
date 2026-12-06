@@ -3,7 +3,7 @@ namespace Demotrack.Graph;
 internal sealed partial class GraphStore
 {
     private Task<Dictionary<string, object?>[]> SearchCareersAsync(
-        string query, string career, int skip, int limit, CancellationToken token) =>
+        string query, string career, int skip, int limit, CancellationToken token, string? organizationId) =>
         MapsAsync(
             $$"""
             MATCH (person:Person)-[:HELD]->(privateRole:Position {sector: 'private'})
@@ -14,6 +14,7 @@ internal sealed partial class GraphStore
             MATCH (publicRole)-[publicRelation:AT]->(publicOrg:Organization)
             MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
             WHERE toLower(nameProof.name) CONTAINS $query
+                AND ($organizationId IS NULL OR $organizationId IN [privateOrg.id, publicOrg.id])
                 AND {{PositionOrganization("privateRole", "privateRelation", "privateOrg")}}
                 AND {{PositionOrganization("publicRole", "publicRelation", "publicOrg")}}
                 AND EXISTS {
@@ -26,7 +27,7 @@ internal sealed partial class GraphStore
                 AND NOT EXISTS { MATCH (privateRole)-[:DECLARED_IN]->(decl:Declaration) MATCH (:Withdrawal {id: decl.id}) }
                 AND NOT EXISTS { MATCH (publicRole)-[:DECLARED_IN]->(decl:Declaration) MATCH (:Withdrawal {id: decl.id}) }
                 AND NOT coalesce(privateRole.dateConflict, false) AND NOT coalesce(publicRole.dateConflict, false)
-            WITH person, nameProof.name AS name, document, publicProof, privateProof, publicRole, privateRole,
+            WITH person, nameProof.name AS name, document, publicProof, privateProof, publicRole, privateRole, publicOrg, privateOrg,
                 CASE WHEN $career = 'private-to-public' THEN coalesce(privateProof.endDate, privateRole.endDate)
                     ELSE coalesce(publicProof.endDate, publicRole.endDate) END AS earlierEnd,
                 CASE WHEN $career = 'private-to-public' THEN coalesce(publicProof.startDate, publicRole.startDate)
@@ -44,13 +45,29 @@ internal sealed partial class GraphStore
                     ELSE date(laterStart)
                 END
             )
-            WITH person, name, document, publicProof, privateProof, publicRole, privateRole
+            WITH person, name, document, publicProof, privateProof, publicRole, privateRole, publicOrg, privateOrg
             ORDER BY publicRole.id, privateRole.id, document.id
-            WITH person, collect({name: name, sources: [
-                document {.*, locator: privateProof.locator, nature: privateProof.nature, role: coalesce(privateProof.title, privateRole.title), sector: 'private'},
-                document {.*, locator: publicProof.locator, nature: publicProof.nature, role: coalesce(publicProof.title, publicRole.title), sector: 'public'}
-            ]})[0] AS hit
-            RETURN person { .id, name: hit.name, kind: 'person', sources: hit.sources } AS data
-            ORDER BY toLower(data.name), data.id SKIP $skip LIMIT $limit
-            """, new { query, career, skip, limit }, token);
+            WITH person, head(collect({
+                name: name, document: document,
+                roles: [
+                    {position: privateRole, proof: privateProof, organization: privateOrg},
+                    {position: publicRole, proof: publicProof, organization: publicOrg}
+                ]
+            })) AS hit
+            ORDER BY toLower(hit.name), person.id SKIP $skip LIMIT $limit
+            UNWIND hit.roles AS role
+            WITH person, hit.name AS name, hit.document AS document, role.position AS position,
+                role.proof AS proof, role.organization AS organization
+            OPTIONAL MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+            WITH person, name, position { .id, .sector, .status, .kind, title: coalesce(proof.title, position.title),
+                startDate: coalesce(proof.startDate, position.startDate), endDate: coalesce(proof.endDate, position.endDate),
+                observedAt: document.publishedAt,
+                organization: CASE WHEN record IS NOT NULL THEN {{OrganizationEntity}} END } AS role,
+                {{PositionEvidence}} AS evidence
+            ORDER BY role.sector
+            WITH person, name, collect(role {.*, sources: [evidence]}) AS positions,
+                collect(evidence {.*, role: role.title, sector: role.sector}) AS sources
+            RETURN person { .id, name: name, kind: 'person', positions: positions, sources: sources } AS data
+            ORDER BY toLower(data.name), data.id
+            """, new { query, career, skip, limit, organizationId }, token);
 }

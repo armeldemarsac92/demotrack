@@ -7,20 +7,20 @@ internal static class PublicApi
     public static void MapPublicApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
-        api.MapGet("/search", (GraphStore graph, string? q, string? kind, int? page, int? pageSize, string? career, CancellationToken token) =>
-            SearchAsync(graph, q, kind, false, page, pageSize, token, career: career));
+        api.MapGet("/search", (GraphStore graph, string? q, string? kind, int? page, int? pageSize, string? career, string? organizationId, CancellationToken token) =>
+            SearchAsync(graph, q, kind, false, page, pageSize, token, career: career, organizationId: organizationId));
         api.MapGet("/persons", (GraphStore graph, int? page, int? pageSize, CancellationToken token) =>
             SearchAsync(graph, null, "person", false, page, pageSize, token));
         api.MapGet("/organizations", (GraphStore graph, bool? roots, int? page, int? pageSize, string? source, CancellationToken token) =>
             SearchAsync(graph, null, "organization", roots.GetValueOrDefault(), page, pageSize, token, source));
-        api.MapGet("/search/export", async (GraphStore graph, string? q, string? kind, string? career, CancellationToken token) =>
+        api.MapGet("/search/export", async (GraphStore graph, string? q, string? kind, string? career, string? organizationId, CancellationToken token) =>
         {
-            if (!ValidSearch(q, kind, career))
+            if (!ValidSearch(q, kind, career, organizationId))
             {
                 return Results.BadRequest(new { message = "Recherche ou type invalide." });
             }
 
-            var matches = await graph.SearchAsync(SearchTerm(q), kind, false, 0, 101, token, career: career);
+            var matches = await graph.SearchAsync(SearchTerm(q), kind, false, 0, 101, token, career: career, organizationId: organizationId);
             return Results.Ok(new { items = matches.Take(100), truncated = matches.Length > 100 });
         });
         api.MapGet("/organizations/{id}", async (GraphStore graph, string id, CancellationToken token) =>
@@ -89,9 +89,9 @@ internal static class PublicApi
 
     private static async Task<IResult> SearchAsync(
         GraphStore graph, string? query, string? kind, bool roots, int? page, int? pageSize, CancellationToken token,
-        string? source = null, string? career = null)
+        string? source = null, string? career = null, string? organizationId = null)
     {
-        if (!ValidSearch(query, kind, career) || source is not (null or "dila" or "hatvp"))
+        if (!ValidSearch(query, kind, career, organizationId) || source is not (null or "dila" or "hatvp"))
         {
             return Results.BadRequest(new { message = "Recherche ou type invalide." });
         }
@@ -101,7 +101,7 @@ internal static class PublicApi
             return InvalidPage();
         }
 
-        var matches = await graph.SearchAsync(SearchTerm(query), kind, roots, (number - 1) * size, size + 1, token, source, career);
+        var matches = await graph.SearchAsync(SearchTerm(query), kind, roots, (number - 1) * size, size + 1, token, source, career, organizationId);
         return Page(matches, number, size);
     }
 
@@ -235,9 +235,10 @@ internal static class PublicApi
     private static bool ValidId(string id) =>
         id.Length is > 0 and <= 128 && id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-' or '_' or ' ');
 
-    private static bool ValidSearch(string? query, string? kind, string? career) =>
+    private static bool ValidSearch(string? query, string? kind, string? career, string? organizationId) =>
         (query?.Length ?? 0) <= 120 && kind is null or "person" or "organization"
-        && career is null or "mixed" or "private-to-public" or "public-to-private";
+        && career is null or "mixed" or "private-to-public" or "public-to-private"
+        && (organizationId is null || career is not null && ValidId(organizationId));
 
     private static string SearchTerm(string? query) => query?.Trim().ToLowerInvariant() ?? "";
 
