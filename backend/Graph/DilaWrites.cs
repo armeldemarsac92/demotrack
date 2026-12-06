@@ -19,14 +19,14 @@ internal sealed partial class GraphStore
             OPTIONAL MATCH (previous:ImportRun {id: state.owner})
             FOREACH (_ IN CASE WHEN previous IS NULL THEN [] ELSE [1] END |
                 SET previous.status = 'abandoned', previous.finishedAt = $now)
-            SET state.owner = $runId, state.leaseUntil = datetime() + duration('PT15M')
+            SET state.owner = $runId, state.leaseUntil = datetime() + duration({minutes: $leaseMinutes})
             CREATE (:ImportRun {id: $runId, source: $source, startedAt: $now, status: 'running'})
             RETURN state.currentDocumentId AS documentId, state.publishedAt AS publishedAt,
                 coalesce(state.organizations, 0) AS organizations,
                 coalesce(state.positions, 0) AS positions, coalesce(state.hierarchyLinks, 0) AS links,
                 coalesce(state.records, 0) AS records, state.exportLastModified AS lastModified
             """,
-            new { source, runId, now }, write: true, cancellationToken);
+            new { source, runId, now, leaseMinutes = source is "jorf" or "recusals" ? 30 : 15 }, write: true, cancellationToken);
         if (result.Count == 0)
         {
             return null;
