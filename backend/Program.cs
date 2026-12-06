@@ -38,6 +38,8 @@ builder.Services.AddSingleton<JorfConnector>();
 builder.Services.AddSingleton<JorfImport>();
 builder.Services.AddSingleton<HatvpConnector>();
 builder.Services.AddSingleton<HatvpImport>();
+builder.Services.AddSingleton<HatvpParliamentReferences>();
+builder.Services.AddSingleton<HatvpParliamentProofWorker>();
 builder.Services.AddSingleton<EntrepriseConnector>();
 builder.Services.AddSingleton<EntrepriseImport>();
 builder.Services.AddSingleton<AssembleeConnector>();
@@ -75,17 +77,19 @@ if (args is ["worker"])
 }
 foreach (var source in new[]
 {
-    DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, EntrepriseConnector.Source,
+    DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, HatvpParliamentReferences.ClientName, EntrepriseConnector.Source,
     AssembleeConnector.Source, SenatConnector.Source, BiographyConnector.Source, DecpConnector.Source, LobbyingConnector.Source,
     EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source,
     AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource, "source-check"
 })
 {
-    builder.Services.AddHttpClient(source, client =>
+    var sourceClient = builder.Services.AddHttpClient(source, client =>
     {
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)");
     })
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    if (source == HatvpParliamentReferences.ClientName)
+        sourceClient.RemoveAllLoggers();
 }
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();

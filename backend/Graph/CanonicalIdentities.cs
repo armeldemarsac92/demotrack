@@ -236,10 +236,11 @@ internal sealed partial class GraphStore
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET link.projectedSequence = event.aggregateSequence,
                     link.active = event.eventType = 'PersonIdentityLinked'
-                        AND (event.biographyCollectionVersion IS NOT NULL OR event.derivationRuleVersion = $dilaJorfRule)
+                        AND (event.biographyCollectionVersion IS NOT NULL OR event.derivationRuleVersion IN $referenceRules)
                         AND NOT coalesce(link.reconciliationDisabled, false),
                     link.derivationRuleVersion = event.derivationRuleVersion,
                     link.dilaLocator = event.dilaLocator, link.jorfLocator = event.jorfLocator, link.officialReference = event.officialReference,
+                    link.hatvpReferenceId = event.hatvpReferenceId,
                     link.projectedAt = $now, link.biographyId = event.biographyId, link.senatorId = event.senatorId,
                     link.biographyCollectionVersion = event.biographyCollectionVersion,
                     link.biographyDocumentId = event.biographyDocumentId, link.senateDocumentId = event.senateDocumentId,
@@ -251,7 +252,7 @@ internal sealed partial class GraphStore
             WITH event, link, outcome
             CALL (link, outcome) {
                 WITH link, outcome WHERE outcome IN ['projected', 'rebuilt']
-                MATCH (link)-[previous:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION]->()
+                MATCH (link)-[previous:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION|USES_DECLARATION]->()
                 DELETE previous
             }
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND link.active THEN [1] ELSE [] END |
@@ -261,7 +262,7 @@ internal sealed partial class GraphStore
             WITH event, link, outcome
             CALL (event, link, outcome) {
                 WITH event, link, outcome WHERE outcome IN ['projected', 'rebuilt'] AND link.active
-                MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION]->(target)
+                MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION|USES_DECLARATION]->(target)
                 FOREACH (_ IN CASE WHEN type(proof) = 'OBSERVED_IDENTITY' THEN [1] ELSE [] END |
                     MERGE (link)-[:OBSERVED_IDENTITY {role: proof.role}]->(target))
                 FOREACH (_ IN CASE WHEN type(proof) = 'BASED_ON' THEN [1] ELSE [] END |
@@ -270,13 +271,19 @@ internal sealed partial class GraphStore
                     MERGE (link)-[:USES_POSITION {role: proof.role}]->(target))
                 FOREACH (_ IN CASE WHEN type(proof) = 'USES_DECISION' THEN [1] ELSE [] END |
                     MERGE (link)-[:USES_DECISION {role: proof.role}]->(target))
+                FOREACH (_ IN CASE WHEN type(proof) = 'USES_DECLARATION' THEN [1] ELSE [] END |
+                    MERGE (link)-[:USES_DECLARATION {role: proof.role}]->(target))
             }
             FOREACH (_ IN CASE WHEN outcome = 'duplicate' OR ($rebuild AND outcome = 'superseded') THEN [] ELSE [1] END |
                 MERGE (receipt:ProcessedMessage {id: event.id})
                 ON CREATE SET receipt.projection = 'identity', receipt.processedAt = $now, receipt.outcome = outcome
             )
             RETURN outcome
-            """, new { eventId = eventId.ToString("D"), canonicalId, sequence, now, rebuild, dilaJorfRule = DilaJorfRule }, write: true, token);
+            """, new
+            {
+                eventId = eventId.ToString("D"), canonicalId, sequence, now, rebuild,
+                referenceRules = new[] { DilaJorfRule, HatvpParliamentRule }
+            }, write: true, token);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le rapprochement n’a pas d’événement accepté.");
     }
@@ -332,8 +339,28 @@ internal sealed partial class GraphStore
 
         """;
 
-    private static string CanonicalIdentityMatch => $$"""
+    private static string CanonicalIdentityMatch => CanonicalTargets + "\n" + CanonicalIdentityForTargets;
+
+    private const string CanonicalTargets = """
         CALL () {
+            MATCH (target:CanonicalPerson {id: $id})
+            WHERE $id IS NOT NULL
+            RETURN target
+            UNION
+            MATCH (:Person {id: $id})<-[:OBSERVED_IDENTITY]-(:IdentityLink {active: true})
+                <-[:RESOLVED_FROM]-(target:CanonicalPerson)
+            WHERE $id IS NOT NULL
+            RETURN DISTINCT target
+            UNION
+            MATCH (target:CanonicalPerson)
+            WHERE $id IS NULL
+            RETURN target
+        }
+        """;
+
+    private static string CanonicalIdentityForTargets => $$"""
+        CALL (target) {
+            WITH target AS canonical
             {{SenateIdentityMatch}}
             RETURN canonical, senatorName.name AS name,
                 [{person: biography, document: notice, name: biographyName.name},
@@ -346,12 +373,32 @@ internal sealed partial class GraphStore
                     export {.*, locator: lastTerm.locator, nature: 'parliamentary-record'}
                 ] AS evidence, [] AS acts
             UNION ALL
+            WITH target AS canonical
             {{DilaJorfIdentityMatch}}
             RETURN canonical, person.name AS name,
                 [{person: person, document: document, name: person.name},
                     {person: jorf, document: archive, name: jorf.name}] AS observed,
                 [] AS excluded, [document {.*, locator: link.dilaLocator, nature: 'observed'}, act.evidence] AS evidence,
                 [act] AS acts
+            UNION ALL
+            WITH target AS canonical
+            {{HatvpParliamentIdentityMatch}}
+            RETURN canonical, actorName.name AS name,
+                [{person: actor, document: actorDocument, name: actorName.name},
+                    {person: declarant, document: hatvpDocument, name: declarant.name}] AS observed,
+                [] AS excluded,
+                [
+                    actorDocument {.*, locator: actorName.locator, nature: 'parliamentary-record'},
+                    index {.*, locator: row.locator, nature: 'institutional-identifier', publicReference: false},
+                    xml {.id, .sha256, .producer, .dataset, .license, .collectedAt,
+                        title: 'Déclaration individuelle HATVP', url: reference.dossierUrl, externalId: declaration.externalId,
+                        locator: '/declaration/uuid et /declaration/declarationVersion', nature: 'declaration',
+                        publicReference: false},
+                    hatvpDocument {.id, .sha256, .producer, .dataset, .title, .license, .collectedAt, .publishedAt,
+                        url: reference.dossierUrl, recordUrl: reference.dossierUrl,
+                        externalId: declaration.externalId, version: declaration.version,
+                        locator: declarationProof.locator, nature: 'declaration'}
+                ] AS evidence, [] AS acts
         }
         WITH canonical, min(name) AS name,
             reduce(members = [], entry IN collect(observed) | members + entry) AS observations,

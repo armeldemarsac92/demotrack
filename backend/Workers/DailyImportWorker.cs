@@ -121,8 +121,9 @@ internal sealed class DailyImportWorker(
         Job[] jobs =
         [
             new("dila", (_, ct) => ProbeAsync("dila", DilaConnector.ExportUrl, services.GetRequiredService<DilaImport>().RunAsync, ct)),
-            new("hatvp", (_, ct) => RefreshSnapshotAsync(HatvpConnector.Source, HatvpConnector.ExportUrl,
-                services.GetRequiredService<HatvpImport>().RunAsync, ct)),
+            new("hatvp", async (_, ct) => await ProbeAsync(HatvpConnector.Source, HatvpConnector.ExportUrl,
+                services.GetRequiredService<HatvpImport>().RunAsync, ct,
+                force: !await graph.HasAcceptedSnapshotAsync(HatvpConnector.Source, ct, ":v" + HatvpImport.MappingVersion))),
             new("jorf", (_, ct) => ImportResultAsync(RefreshJorfAsync(ct))),
             new("jorf-history", (_, ct) => ImportResultAsync(RefreshJorfHistoryAsync(ct)), CadenceDays: 7, CanWait: true),
             new("lobbying", (_, ct) => RefreshSnapshotAsync(LobbyingConnector.Source, LobbyingConnector.ExportUrl,
@@ -139,6 +140,14 @@ internal sealed class DailyImportWorker(
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
                 CadenceDays: 7, CanWait: true),
             new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true),
+            new(GraphStore.HatvpParliamentProofSource, async (_, ct) =>
+            {
+                var limit = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchSize", HatvpParliamentProofWorker.BatchLimit),
+                    1, HatvpParliamentProofWorker.BatchLimit);
+                var result = await services.GetRequiredService<HatvpParliamentProofWorker>().RunAsync(ct, limit);
+                await services.GetRequiredService<IdentityReconciler>().ReconcileHatvpAsync(ct);
+                return new CheckResult(result.Deferred > 0 ? "provider_deferred" : null);
+            }, CanWait: true),
             new("identity", async (_, ct) =>
             {
                 await services.GetRequiredService<IdentityReconciler>().RunAsync(ct);
@@ -151,10 +160,13 @@ internal sealed class DailyImportWorker(
             })
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
+        var hatvpParliamentEnabled = configuration.GetValue("Sync:Sources:hatvp", true) &&
+            (configuration.GetValue("Sync:Sources:senat", true) || configuration.GetValue("Sync:Sources:assemblee", true));
         return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
         {
             "wikidata" => biographiesEnabled,
-            "identity" => (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
+            GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
+            "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
                 (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
             "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
             _ => true
@@ -311,7 +323,7 @@ internal sealed class DailyImportWorker(
     {
         var actors = await ProbeAsync(AssembleeConnector.Source, AssembleeConnector.ExportUrl,
             services.GetRequiredService<AssembleeImport>().RunAsync, token,
-            force: !await graph.HasAcceptedParliamentSnapshotAsync(AssembleeConnector.Source, token));
+            force: !await graph.HasAcceptedSnapshotAsync(AssembleeConnector.Source, token));
         if (!actors.Succeeded) return actors;
 
         var actorDocumentId = await graph.CurrentParliamentActorsAsync(AssembleeConnector.Source, token);
@@ -330,7 +342,7 @@ internal sealed class DailyImportWorker(
     {
         var actors = await ProbeAsync(SenatConnector.Source, SenatConnector.ExportUrl,
             services.GetRequiredService<SenatImport>().RunAsync, token,
-            force: !await graph.HasAcceptedParliamentSnapshotAsync(SenatConnector.Source, token));
+            force: !await graph.HasAcceptedSnapshotAsync(SenatConnector.Source, token));
         if (!actors.Succeeded) return actors;
 
         var actorDocumentId = await graph.CurrentParliamentActorsAsync(SenatConnector.Source, token);

@@ -31,14 +31,15 @@ internal sealed partial class GraphStore
         return rows.Count != 0;
     }
 
-    public async Task<bool> HasAcceptedParliamentSnapshotAsync(string source, CancellationToken token)
+    public async Task<bool> HasAcceptedSnapshotAsync(string source, CancellationToken token, string? documentSuffix = null)
     {
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: $source})
             WHERE state.acceptedDocumentId IS NOT NULL
+                AND ($documentSuffix IS NULL OR state.acceptedDocumentId ENDS WITH $documentSuffix)
             RETURN state.id
-            """, new { source }, write: false, token);
+            """, new { source, documentSuffix }, write: false, token);
         return rows.Count > 0;
     }
 
@@ -102,7 +103,7 @@ internal sealed partial class GraphStore
                 MATCH (schedule:SourceSchedule) RETURN schedule.id AS source
             }
             WITH source WHERE NOT source STARTS WITH 'entreprises:'
-                AND NOT source IN ['recusals-stock', 'wikidata', 'identity', 'quality', 'cada', 'inpi']
+                AND NOT source IN ['recusals-stock', 'wikidata', 'identity', 'quality', 'cada', 'inpi', 'hatvp-parliament-proofs']
             OPTIONAL MATCH (check:SyncCheck {source: source})
             OPTIONAL MATCH (schedule:SourceSchedule {id: source})
             WITH source, check, schedule, datetime.realtime('+00:00') AS now

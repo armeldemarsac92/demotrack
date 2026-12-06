@@ -165,7 +165,8 @@ internal sealed partial class GraphStore
                 SET schedule.requestedAt = datetime.realtime('+00:00')
             )
             FOREACH (target IN CASE
-                WHEN outcome = 'projected' AND $source = 'senat' THEN ['identity', 'biographies']
+                WHEN outcome = 'projected' AND $source = 'senat' THEN ['identity', 'biographies', 'hatvp-parliament-proofs']
+                WHEN outcome = 'projected' AND $source IN ['hatvp', 'assemblee'] THEN ['identity', 'hatvp-parliament-proofs']
                 WHEN outcome = 'projected' AND $source IN ['biographies', 'dila'] THEN ['identity']
                 ELSE [] END |
                 MERGE (schedule:SourceSchedule {id: target})

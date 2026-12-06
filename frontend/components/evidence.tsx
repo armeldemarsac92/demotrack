@@ -13,6 +13,7 @@ const natureLabels = {
   "official-act": "Acte officiel",
   "legal-register": "Registre d’entreprises",
   "parliamentary-record": "Document parlementaire",
+  "institutional-identifier": "Identifiant parlementaire attesté",
   "institutional-biography": "Notice institutionnelle",
   "procurement-record": "Donnée de la commande publique",
   "ethics-opinion": "Référence d’un avis déontologique",
@@ -51,7 +52,9 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <p>Textes cités par la source</p>
         <ul>{evidence.references.map((reference) => <li key={reference}><SourceLink value={reference} /></li>)}</ul>
       </div>}
-      {permalink && <Link className="text-link" href={sourcePath(evidence.id)}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>}
+      {permalink && evidence.publicReference !== false && (
+        <Link className="text-link" href={sourcePath(evidence.id)}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>
+      )}
     </>
   );
 }

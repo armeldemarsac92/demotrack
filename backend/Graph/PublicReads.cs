@@ -31,6 +31,11 @@ internal sealed partial class GraphStore
                 }
             )
         )))
+        AND NOT EXISTS {
+            MATCH ({{position}})-[legacyMandateProof:SUPPORTED_BY]->(document)
+            WHERE document.connector = 'hatvp' AND {{position}}.kind = 'public_mandate'
+                AND legacyMandateProof.locator ENDS WITH '/general'
+        }
         """;
 
     private static readonly string VisiblePosition =
@@ -214,7 +219,7 @@ internal sealed partial class GraphStore
             $$"""
             MATCH (person:Person {id: $id})
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
-            WITH person, coalesce(nameProof.name, person.name) AS name, COLLECT {
+            WITH person, document, coalesce(nameProof.name, person.name) AS name, COLLECT {
                 MATCH (person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
                 MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
                 WHERE {{VisiblePosition}}
@@ -225,7 +230,11 @@ internal sealed partial class GraphStore
                     organization: {{OrganizationEntity}}, sources: [{{PositionEvidence}}]} AS entry
                 ORDER BY entry.observedAt DESC, entry.id LIMIT 100
             } AS positions
-            WHERE size(positions) > 0
+            WHERE NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
+                AND (size(positions) > 0 OR (document.connector = 'hatvp' AND EXISTS {
+                    MATCH (person)-[:DECLARED]->(declaration:Declaration)-[:SUPPORTED_BY]->(document)
+                    WHERE NOT EXISTS { MATCH (:Withdrawal {id: declaration.id}) }
+                }))
             RETURN person { .id, name: name, kind: 'person', .resolutionStatus, positions: positions } AS data
             """, new { id }, cancellationToken);
 

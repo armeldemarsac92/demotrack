@@ -10,6 +10,7 @@ export type Entity = {
 
 export type Evidence = {
   id: string;
+  publicReference?: boolean;
   producer: string;
   dataset: string;
   externalId: string;
