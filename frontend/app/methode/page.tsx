@@ -1,8 +1,8 @@
 import { ArrowUpRight, BookOpen } from "lucide-react";
 import Link from "next/link";
-import { ImportRuns, Indicators } from "@/components/coverage";
+import { ImportRuns, Indicators, SourceChecks } from "@/components/coverage";
 import { Empty } from "@/components/directory";
-import { type ImportRun, type Statistics, readApi } from "@/lib/api";
+import { type ImportRun, type SourceCheck, type Statistics, readApi } from "@/lib/api";
 
 export const metadata = { title: "Sources et méthode" };
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export default async function MethodPage() {
   const [statistics, freshness] = await Promise.allSettled([
     readApi<Statistics>("/api/statistics"),
-    readApi<{ items: ImportRun[] }>("/api/data-freshness"),
+    readApi<{ items: ImportRun[]; checks?: SourceCheck[] }>("/api/data-freshness"),
   ]);
   const contact = process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
   return (
@@ -35,6 +35,8 @@ export default async function MethodPage() {
             {statistics.status === "fulfilled" ? <Indicators statistics={statistics.value} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
             <h3>Derniers imports par source</h3>
             {freshness.status === "fulfilled" ? <ImportRuns runs={freshness.value.items} /> : <Empty>Le suivi des imports est temporairement indisponible.</Empty>}
+            <h3>Derniers contrôles des producteurs</h3>
+            {freshness.status === "fulfilled" ? <SourceChecks checks={freshness.value.checks ?? []} /> : <Empty>Le suivi des contrôles est temporairement indisponible.</Empty>}
           </section>
           <section id="identites">
             <h2>Identités et preuves</h2>
