@@ -1,39 +1,95 @@
+using System.Diagnostics;
 using System.Globalization;
+using Demotrack.Events;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
+    private static string DocumentedSiren => ActiveSnapshot + $$"""
+        MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {siren: siren})-[recordProof:SUPPORTED_BY]->(document)
+        WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
+        """;
+
     public async Task<bool> HasDocumentedSirenAsync(string siren, CancellationToken token)
     {
         var rows = await ExecuteAsync(
-            ActiveSnapshot +
-            $$"""
-            MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {siren: $siren})-[recordProof:SUPPORTED_BY]->(document)
-            WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
-            RETURN organization.id LIMIT 1
-            """, new { siren }, write: false, token);
+            "WITH $siren AS siren\n" + DocumentedSiren + "\nRETURN organization.id LIMIT 1",
+            new { siren }, write: false, token);
         return rows.Count > 0;
     }
 
-    public async Task WriteEntrepriseAsync(string runId, EntrepriseRecord entry, CancellationToken token)
+    public async Task<bool> AcceptEntrepriseSnapshotAsync(
+        string runId, EntrepriseRecord entry, string now, CancellationToken token)
     {
-        await WriteDocumentAsync(EntrepriseConnector.Source, runId, entry.Document, token);
-        await WriteOwnedAsync(runId, entry.Document.Id,
-            ActiveSnapshot +
+        using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
+        var eventId = Guid.ParseExact(runId, "N").ToString("D");
+        var document = entry.Document;
+        var rows = await ExecuteAsync(
             $$"""
-            MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {siren: $siren})-[recordProof:SUPPORTED_BY]->(document)
-            WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
-            WITH DISTINCT organization
-            MATCH (registry:SourceDocument {id: $documentId})
-            MERGE (organization)-[identity:REGISTERED_AS]->(registry)
-            SET identity += $metadata
+            MATCH (importState:SourceState {id: $source})
+            SET importState.lockVersion = coalesce(importState.lockVersion, 0) + 1
+            WITH importState WHERE importState.owner = $runId AND importState.leaseUntil >= datetime()
+            MATCH (run:ImportRun {id: $runId, source: $source})
+            CALL () {
+                WITH $siren AS siren
+                {{DocumentedSiren}}
+                WITH DISTINCT organization.id AS id ORDER BY id
+                RETURN collect(id) AS attestedOrganizations
+            }
+            WITH importState, run, $siren AS siren, attestedOrganizations
+            WHERE size(attestedOrganizations) > 0
+            MERGE (legal:LegalIdentityState {siren: siren})
+            SET legal.lockVersion = coalesce(legal.lockVersion, 0) + 1
+            WITH importState, run, legal, attestedOrganizations
+            OPTIONAL MATCH (unattested:ProcessedMessage {id: legal.acceptedEventId, outcome: 'unattested'})
+            WITH importState, run, legal, attestedOrganizations,
+                coalesce(legal.acceptedDocumentId = $documentId AND legal.acceptedOrganizations = attestedOrganizations
+                    AND (unattested IS NULL OR legal.acceptedSequence = legal.projectedSequence), false) AS unchanged
+            MERGE (document:SourceDocument {id: $documentId})
+            ON CREATE SET document += $properties, document.connector = $source
+            MERGE (document)<-[:SUPPORTED_BY]-(snapshot:LegalIdentitySnapshot)
+            ON CREATE SET snapshot += $metadata
+            WITH importState, run, legal, document, snapshot, attestedOrganizations, unchanged,
+                coalesce(legal.acceptedSequence, 0) + 1 AS sequence,
+                CASE WHEN legal.acceptedSequence IS NULL THEN 'bootstrap' ELSE 'live' END AS mode
+            FOREACH (_ IN CASE WHEN unchanged THEN [] ELSE [1] END |
+                CREATE (event:DomainEvent {
+                    id: $eventId, eventType: 'SourceSnapshotValidated', schemaVersion: 1,
+                    aggregateType: 'LegalIdentity', aggregateId: legal.siren, aggregateSequence: sequence,
+                    source: $source, sourceDocumentId: document.id, importRunId: run.id,
+                    observedAt: $observedAt, recordedAt: $now,
+                    idempotencyKey: $source + ':' + legal.siren + ':' + toString(sequence),
+                    partitionKey: $source + ':' + legal.siren, correlationId: run.id,
+                    producerVersion: '1', derivationRuleVersion: '1', reconciliationMode: mode, records: 1
+                })
+                SET event.traceParent = $traceParent, event.traceState = $traceState
+                CREATE (event)-[:BASED_ON]->(document)
+                CREATE (event)-[:VALIDATES]->(snapshot)
+                CREATE (:OutboxMessage {id: event.id, status: 'pending', attempts: 0,
+                    availableAt: datetime(), createdAt: datetime()})
+                SET legal.acceptedSequence = sequence, legal.acceptedEventId = event.id,
+                    legal.acceptedDocumentId = document.id, legal.acceptedOrganizations = attestedOrganizations,
+                    importState.lastAcceptedAt = $now
+            )
+            FOREACH (_ IN CASE WHEN unchanged AND legal.acceptedSequence = legal.projectedSequence THEN [1] ELSE [] END |
+                SET importState.lastSuccessfulAt = $now
+            )
+            SET legal.lastObservedAt = $observedAt,
+                importState.owner = null, importState.leaseUntil = null,
+                run.finishedAt = $now, run.status = CASE WHEN unchanged THEN 'unchanged' ELSE 'accepted' END,
+                run.received = 1, run.valid = 1,
+                run.rejected = 0, run.unresolved = 0, run.duplicates = 0
+            MERGE (run)-[:USED]->(document)
+            RETURN unchanged
             """,
-            new Dictionary<string, object?>
+            new
             {
-                ["siren"] = entry.Siren,
-                ["metadata"] = new Dictionary<string, object?>
+                source = EntrepriseConnector.Source, runId, eventId, now, siren = entry.Siren,
+                documentId = document.Id, properties = SourceDocumentProperties(document), observedAt = document.CollectedAt,
+                traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString,
+                metadata = new Dictionary<string, object?>
                 {
                     ["siren"] = entry.Siren, ["name"] = entry.Denomination,
                     ["acronym"] = entry.Sigle, ["activityCode"] = entry.ActivitePrincipale,
@@ -42,32 +98,85 @@ internal sealed partial class GraphStore
                     ["closedAt"] = entry.DateFermeture?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     ["headquartersSiret"] = entry.SiretSiege, ["locator"] = EntrepriseRecord.Locator
                 }
-            }, token, EntrepriseConnector.Source);
+            }, write: true, token);
+        if (rows.Count == 0)
+        {
+            throw new InvalidOperationException("La validation de l’identité juridique requiert le verrou d’import et une preuve SIREN publiée.");
+        }
+
+        activity?.SetTag("source", EntrepriseConnector.Source);
+        activity?.SetTag("event.id", eventId);
+        activity?.SetTag("source.document.id", document.Id);
+        return (bool)rows.Single()["unchanged"];
     }
 
-    public async Task CompleteEntrepriseAsync(
-        string runId, string documentId, bool unchanged, string now, CancellationToken token)
+    public async Task<string> ProjectEntrepriseSnapshotAsync(
+        SourceSnapshotValidated message, string now, CancellationToken token, bool rebuild = false)
+    {
+        var rows = await ExecuteAsync(
+            $$"""
+            MATCH (event:DomainEvent {id: $eventId, source: $source, eventType: 'SourceSnapshotValidated',
+                schemaVersion: 1, aggregateType: 'LegalIdentity', aggregateSequence: $sequence})
+                -[:BASED_ON]->(registry:SourceDocument {id: $documentId, connector: $source})
+            MATCH (event)-[:VALIDATES]->(snapshot:LegalIdentitySnapshot {siren: event.aggregateId})-[:SUPPORTED_BY]->(registry)
+            WHERE event.sourceDocumentId = registry.id
+            MATCH (importState:SourceState {id: $source}), (run:ImportRun {id: event.importRunId, source: $source})
+            MATCH (legal:LegalIdentityState {siren: snapshot.siren})
+            SET importState.lockVersion = coalesce(importState.lockVersion, 0) + 1
+            SET legal.lockVersion = coalesce(legal.lockVersion, 0) + 1
+            WITH importState, event, registry, snapshot, legal, run
+            OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
+            WITH importState, event, registry, snapshot, legal, run,
+                CASE WHEN NOT $rebuild AND processed IS NOT NULL THEN 'duplicate'
+                    WHEN legal.acceptedEventId <> event.id THEN 'superseded'
+                    WHEN $rebuild THEN 'rebuilt'
+                    WHEN coalesce(legal.projectedSequence, 0) >= event.aggregateSequence THEN 'superseded'
+                    ELSE 'projected' END AS outcome
+            CALL (event, registry, snapshot, outcome) {
+                WITH event, registry, snapshot, outcome, snapshot.siren AS siren
+                WHERE outcome IN ['projected', 'rebuilt']
+                {{DocumentedSiren}}
+                WITH DISTINCT organization, event, registry, snapshot
+                MERGE (organization)-[identity:REGISTERED_AS]->(registry)
+                SET identity = properties(snapshot), identity.lastObservedAt = event.observedAt
+                RETURN count(*) AS attached
+            }
+            WITH importState, event, registry, legal, run,
+                CASE WHEN outcome IN ['projected', 'rebuilt'] AND attached = 0 THEN 'unattested' ELSE outcome END AS outcome
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
+                SET legal.currentDocumentId = registry.id, legal.projectedSequence = event.aggregateSequence,
+                    registry.imported = true, importState.lastSuccessfulAt = $now, run.projectedAt = $now,
+                    run.status = 'succeeded'
+            )
+            FOREACH (_ IN CASE WHEN NOT $rebuild AND outcome IN ['superseded', 'unattested'] THEN [1] ELSE [] END |
+                SET run.status = 'superseded'
+            )
+            FOREACH (_ IN CASE WHEN outcome = 'duplicate' OR ($rebuild AND outcome <> 'rebuilt') THEN [] ELSE [1] END |
+                MERGE (processed:ProcessedMessage {id: event.id})
+                ON CREATE SET processed.projection = $source, processed.processedAt = $now, processed.outcome = outcome
+            )
+            RETURN outcome
+            """,
+            new
+            {
+                eventId = message.EventId.ToString("D"), source = message.Source, documentId = message.SourceDocumentId,
+                sequence = message.AggregateSequence, now, rebuild
+            }, write: true, token);
+        return rows.SingleOrDefault()?["outcome"] as string
+            ?? throw new InvalidDataException("Le message d’identité juridique ne correspond à aucun événement validé.");
+    }
+
+    public async Task<bool> RebuildEntrepriseProjectionAsync(string siren, string now, CancellationToken token)
     {
         var rows = await ExecuteAsync(
             """
-            MATCH (state:SourceState {id: 'entreprises'})
-            SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
-            WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
-            MATCH (run:ImportRun {id: $runId}), (document:SourceDocument {id: $documentId})
-            SET state.lastSuccessfulAt = $now, state.owner = null, state.leaseUntil = null,
-                run.finishedAt = $now, run.status = $status, run.received = 1, run.valid = 1,
-                run.rejected = 0, run.unresolved = 0, run.duplicates = 0, document.imported = true
-            WITH run, document
-            CALL (document) {
-                MATCH ()-[identity:REGISTERED_AS]->(document)
-                SET identity.lastObservedAt = $now
-            }
-            MERGE (run)-[:USED]->(document)
-            RETURN run.id AS id
-            """, new { runId, documentId, now, status = unchanged ? "unchanged" : "succeeded" }, write: true, token);
-        if (rows.Count == 0)
-        {
-            throw new InvalidOperationException("La publication de l’identité juridique a perdu son verrou.");
-        }
+            MATCH (legal:LegalIdentityState {siren: $siren})
+            MATCH (event:DomainEvent {id: legal.acceptedEventId})
+            RETURN event.id AS id, event.sourceDocumentId AS documentId, event.aggregateSequence AS sequence
+            """, new { siren }, write: false, token);
+        var row = rows.SingleOrDefault();
+        return row is not null && await ProjectEntrepriseSnapshotAsync(
+            new SourceSnapshotValidated(Guid.ParseExact((string)row["id"], "D"), EntrepriseConnector.Source,
+                (string)row["documentId"], (long)row["sequence"]), now, token, rebuild: true) == "rebuilt";
     }
 }
