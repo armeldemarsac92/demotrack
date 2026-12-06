@@ -39,6 +39,7 @@ services:
     environment:
       Neo4j__Uri: bolt://neo4j:7687
       Neo4j__Password: ${NEO4J_PASSWORD:?Définir NEO4J_PASSWORD dans .env}
+      Sync__HourUtc: ${DEMOTRACK_SYNC_HOUR_UTC:-5}
       Telemetry__Console: ${DEMOTRACK_OTEL_CONSOLE:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       Inpi__Username: ${INPI_USERNAME:-}
