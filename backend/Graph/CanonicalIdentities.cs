@@ -14,6 +14,18 @@ internal sealed partial class GraphStore
     private static string IdentityLinkId(string rule, string anchorId, string sourceId) =>
         "identity:link:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{rule}\n{anchorId}\n{sourceId}")));
 
+    // Keep the manual decision across link replacements and recover older revocations on first use.
+    private const string LockCanonicalIdentityReview = """
+        MERGE (review:CanonicalIdentityReview {id: $canonicalId})
+        SET review.lockVersion = coalesce(review.lockVersion, 0) + 1
+        SET review.reconciliationDisabled = coalesce(review.reconciliationDisabled, EXISTS {
+            MATCH (revoked:IdentityLink {reconciliationDisabled: true})
+            WHERE revoked.id = $canonicalId OR revoked.canonicalId = $canonicalId
+            MATCH (:DomainEvent {idempotencyKey: revoked.id + ':' + toString(revoked.reviewSequence),
+                derivationRuleVersion: 'manual-revocation-1'})
+        })
+        """;
+
     private static string SenateBiographyProof => $$"""
         MATCH (person:Person)-[:HELD]->(position:Position)-[role:SUPPORTED_BY]->(document)
         MATCH (position)-[relation:AT]->(organization:Organization)
@@ -120,18 +132,22 @@ internal sealed partial class GraphStore
                 AND $evidence.senateDocumentId = senate.currentDocumentId
             {{SenateIdentityCandidates}}
             WITH canonicalId, evidence WHERE canonicalId = $canonicalId AND evidence = $evidence
+            {{LockCanonicalIdentityReview}}
+            WITH canonicalId, evidence, review
             OPTIONAL MATCH (prior:IdentityLink {id: canonicalId})
-            WITH canonicalId, evidence, prior WHERE NOT $restore OR prior IS NOT NULL
+            WITH canonicalId, evidence, prior, review
+            WHERE ($restore AND prior IS NOT NULL) OR (NOT $restore AND NOT review.reconciliationDisabled)
             MERGE (link:IdentityLink {id: canonicalId})
             SET link.lockVersion = coalesce(link.lockVersion, 0) + 1
-            WITH link, evidence WHERE ($restore AND link.reconciliationDisabled = true) OR
+            WITH link, evidence, review WHERE ($restore AND link.reconciliationDisabled = true) OR
                 (NOT $restore AND NOT coalesce(link.reconciliationDisabled, false) AND
                     (link.reviewKey IS NULL OR link.reviewKey <> $reviewKey))
             MATCH (biography:Person {id: evidence.biographyId}), (senator:Person {id: evidence.senatorId}),
                 (notice:SourceDocument {id: evidence.biographyDocumentId}), (export:SourceDocument {id: evidence.senateDocumentId}),
                 (summary:Position {id: evidence.biographyPositionId}), (first:Position {id: evidence.firstMandateId}),
                 (last:Position {id: evidence.lastMandateId})
-            SET link.reviewSequence = coalesce(link.reviewSequence, 0) + 1, link.reviewKey = $reviewKey,
+            SET review.reconciliationDisabled = false,
+                link.reviewSequence = coalesce(link.reviewSequence, 0) + 1, link.reviewKey = $reviewKey,
                 link.reconciliationDisabled = false
             CREATE (event:DomainEvent {
                 id: $eventId, eventType: 'PersonIdentityLinked', schemaVersion: 1,
@@ -173,13 +189,16 @@ internal sealed partial class GraphStore
     {
         using var activity = Telemetry.Activities.StartActivity("identity.revoke");
         var rows = await ExecuteAsync(
-            """
+            $$"""
+            {{LockCanonicalIdentityReview}}
+            WITH review
             MATCH (link:IdentityLink)
             WHERE link.id = $canonicalId OR link.canonicalId = $canonicalId
-            WITH link ORDER BY link.id
+            WITH review, link ORDER BY link.id
             SET link.lockVersion = coalesce(link.lockVersion, 0) + 1
-            WITH link WHERE link.reviewSequence IS NOT NULL AND NOT coalesce(link.reconciliationDisabled, false)
-            SET link.reconciliationDisabled = true, link.reviewSequence = link.reviewSequence + 1
+            WITH review, link WHERE link.reviewSequence IS NOT NULL AND NOT coalesce(link.reconciliationDisabled, false)
+            SET review.reconciliationDisabled = true,
+                link.reconciliationDisabled = true, link.reviewSequence = link.reviewSequence + 1
             WITH link, randomUUID() AS eventId
             CREATE (event:DomainEvent {
                 id: eventId, eventType: 'PersonIdentityLinkRevoked', schemaVersion: 1,

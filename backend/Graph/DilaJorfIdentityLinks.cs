@@ -140,16 +140,16 @@ internal sealed partial class GraphStore
                     WHERE other.id <> $linkId AND other.reviewSequence = prior.aggregateSequence
                         AND NOT coalesce(other.reconciliationDisabled, false)
                 }
-            OPTIONAL MATCH (prior:IdentityLink {id: $linkId})
-            WITH document, person, position, jorf, decision, archive, prior
-            WHERE NOT $restore OR prior.reconciliationDisabled = true
+            {{LockCanonicalIdentityReview}}
+            WITH document, person, position, jorf, decision, archive, review
+            WHERE $restore = review.reconciliationDisabled
             MERGE (link:IdentityLink {id: $linkId})
             SET link.lockVersion = coalesce(link.lockVersion, 0) + 1
-            WITH document, person, position, jorf, decision, archive, link
-            WHERE ($restore AND link.reconciliationDisabled = true) OR
-                (NOT $restore AND NOT coalesce(link.reconciliationDisabled, false) AND
-                    (link.reviewKey IS NULL OR link.reviewKey <> $reviewKey))
-            SET link.reviewSequence = coalesce(link.reviewSequence, 0) + 1,
+            WITH document, person, position, jorf, decision, archive, review, link
+            WHERE $restore OR (NOT coalesce(link.reconciliationDisabled, false) AND
+                (link.reviewKey IS NULL OR link.reviewKey <> $reviewKey))
+            SET review.reconciliationDisabled = false,
+                link.reviewSequence = coalesce(link.reviewSequence, 0) + 1,
                 link.reviewKey = $reviewKey, link.reconciliationDisabled = false, link.canonicalId = $canonicalId
             CREATE (event:DomainEvent {
                 id: $eventId, eventType: 'PersonIdentityLinked', schemaVersion: 1,

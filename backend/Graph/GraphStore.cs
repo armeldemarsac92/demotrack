@@ -45,6 +45,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE INDEX outbox_ready IF NOT EXISTS FOR (n:OutboxMessage) ON (n.status, n.availableAt)",
             "CREATE CONSTRAINT source_schedule_id IF NOT EXISTS FOR (n:SourceSchedule) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT identity_link_id IF NOT EXISTS FOR (n:IdentityLink) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT canonical_identity_review_id IF NOT EXISTS FOR (n:CanonicalIdentityReview) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT canonical_person_id IF NOT EXISTS FOR (n:CanonicalPerson) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT employer_candidate_search_id IF NOT EXISTS FOR (n:EmployerCandidateSearch) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT graph_quality_id IF NOT EXISTS FOR (n:GraphQuality) REQUIRE n.id IS UNIQUE",

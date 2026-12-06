@@ -121,7 +121,7 @@ internal sealed partial class GraphStore
             .Select(row => (string)row["dilaPersonId"]).ToHashSet(StringComparer.Ordinal);
         var proofs = rows.Where(row => row["decisionId"] is not null).ToArray();
         // A corrected archive can replace a role with one the directory cannot corroborate.
-        // Compare each article's source facts before filtering by the directory role.
+        // Compare each article's source facts before filtering by name and role.
         var revisedArticles = proofs.GroupBy(row => (Text: (string)row["textId"], Article: (string)row["articleId"]))
             .Where(article =>
             {
@@ -134,6 +134,7 @@ internal sealed partial class GraphStore
                 return revisions.Skip(1).Any(revision => !revisions[0].SetEquals(revision));
             }).Select(article => article.Key).ToHashSet();
         var corroborations = proofs
+            .Where(row => JorfAppointmentEvidence.SameName((string)row["dilaName"], (string)row["jorfName"]))
             .Select(row => (Row: row, Appointment: JorfAppointmentEvidence.Read(
                 (string)row["excerpt"], (string)row["jorfName"], (string)row["kind"],
                 (string)row["role"], (string)row["organization"])))
@@ -162,13 +163,11 @@ internal sealed partial class GraphStore
                     || !Equals(other.Row["articleId"], row["articleId"]) || !Equals(other.Row["textId"], row["textId"])
                     || !Equals(other.Row["excerpt"], row["excerpt"]) || !Equals(other.Row["effectiveDate"], row["effectiveDate"])
                     || !Equals(other.Row["publicationDate"], row["publicationDate"]))
-                || !JorfAppointmentEvidence.SameName((string)row["dilaName"], (string)row["jorfName"])
                 || !TryReadEvidenceDate(row["evidenceDate"], out var observed)
                 || !TryReadEvidenceDate(row["effectiveDate"], out var effective) || appointment!.EffectiveDate != effective
                 || effective > observed
                 || !TryReadEvidenceDate(row["publicationDate"], out var published) || published > observed
                 || assignment.Any(other => Equals(other.Row["kind"], "fin_fonctions")
-                    && JorfAppointmentEvidence.SameName((string)row["dilaName"], (string)other.Row["jorfName"])
                     && (other.Appointment!.EffectiveDate is { } ended
                         ? ended >= effective && ended <= observed
                         : other.Row["reference"] is string)))
