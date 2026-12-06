@@ -128,7 +128,7 @@ internal sealed partial class JorfConnector
     [GeneratedRegex(@"[.!?] ", RegexOptions.CultureInvariant)]
     private static partial Regex AdditionalSentence();
 
-    [GeneratedRegex(@"(?:\A|, )à compter du " + CalendarDatePattern + @"(?=\z|, (?:afin de|pour)\b)",
+    [GeneratedRegex(@"(?:\A|, )à compter du " + CalendarDatePattern + @"(?=\z|, (?:afin de|pour|en qualité de)\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MeasureEffectiveClause();
 }
