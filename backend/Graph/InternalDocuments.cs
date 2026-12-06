@@ -8,6 +8,8 @@ internal sealed partial class GraphStore
     private static string PrepareCadaProjection(string? payload, Dictionary<string, object?> parameters)
     {
         var submission = payload is null ? null : JsonSerializer.Deserialize<CadaSubmission>(payload);
+        parameters["documentProperties"] = submission is null ? new Dictionary<string, object?>()
+            : SourceDocumentProperties(submission.Document);
         parameters["origin"] = submission?.Origin;
         parameters["kind"] = submission?.Kind;
         parameters["locator"] = submission?.Locator;
@@ -23,7 +25,8 @@ internal sealed partial class GraphStore
         }).ToArray() ?? [];
 
         return """
-            SET document.reviewStatus = 'needs_verification', document.origin = $origin, document.kind = $kind,
+            SET document += $documentProperties, document.collectedAt = event.observedAt,
+                document.reviewStatus = 'needs_verification', document.origin = $origin, document.kind = $kind,
                 document.locator = $locator, document.communicatedAt = $communicatedAt, document.updatedAt = $updatedAt
             WITH document, collection, [row IN $rows WHERE NOT EXISTS {
                 MATCH (:Withdrawal {id: row.id})

@@ -68,7 +68,7 @@ internal sealed partial class GraphStore
                     id: capture.eventId, eventType: 'SourceSnapshotValidated', schemaVersion: 1,
                     aggregateType: 'InternalEvidenceCollection', aggregateId: collection.id, aggregateSequence: sequence,
                     source: $source, sourceDocumentId: document.id, importRunId: run.id,
-                    observedAt: capture.observedAt, recordedAt: $now, sourcePublishedAt: document.publishedAt,
+                    observedAt: capture.observedAt, recordedAt: $now, sourcePublishedAt: capture.publishedAt,
                     idempotencyKey: collection.id + ':' + toString(sequence), partitionKey: collection.id, correlationId: run.id,
                     producerVersion: '1', derivationRuleVersion: '1', reconciliationMode: mode,
                     records: capture.count, traceParent: $traceParent, traceState: $traceState
@@ -93,6 +93,7 @@ internal sealed partial class GraphStore
                 {
                     ["eventId"] = Guid.NewGuid().ToString("D"), ["collectionId"] = capture.CollectionId,
                     ["documentId"] = capture.Document.Id, ["observedAt"] = capture.Document.CollectedAt,
+                    ["publishedAt"] = capture.Document.PublishedAt,
                     ["fingerprint"] = capture.Fingerprint, ["payload"] = capture.Payload, ["count"] = capture.Count,
                     ["personId"] = capture.PersonId, ["biographyUrl"] = capture.BiographyUrl, ["revision"] = capture.Revision
                 }).ToArray()
@@ -141,8 +142,8 @@ internal sealed partial class GraphStore
                     WHEN collection.eventId <> event.id THEN 'superseded'
                     WHEN $rebuild THEN 'rebuilt'
                     ELSE 'projected' END AS outcome
-            CALL (document, collection, outcome) {
-                WITH document, collection, outcome
+            CALL (document, collection, event, outcome) {
+                WITH document, collection, event, outcome
                 WHERE outcome IN ['projected', 'rebuilt']
             """ + "\n" + project + "\n" +
             """
