@@ -81,8 +81,56 @@ La recherche combine les critères de source, de secteur, d’organisme, de type
 
 ## Notices du ministère de la Transition écologique
 
-L’ordonnanceur lit l’index des ministres et découvre les notices qu’il référence. Une nouvelle fonction ministérielle attestée dans l’annuaire DILA pour le site de ce ministère demande une vérification anticipée. Le job est indépendant de l’import de l’annuaire, s’exécute au plus tôt selon le bail et le délai de reprise existants, et cède la priorité lorsque les projections prennent du retard. [Index officiel](https://www.ecologie.gouv.fr/ministres)
+L’ordonnanceur lit l’index des ministres et découvre les notices qu’il référence. Une nouvelle fonction ministérielle attestée dans l’annuaire DILA pour le site de ce ministère demande une vérification anticipée. Le job est indépendant de l’import de l’annuaire, s’exécute au plus tôt selon le bail et le délai de reprise existants, et cède la priorité lorsque les projections prennent du retard. Sur une copie isolée, un import DILA officiel a déclenché la collecte avant son échéance et les sept notices ont été projetées via RabbitMQ. [Index officiel](https://www.ecologie.gouv.fr/ministres)
 
 La collecte a publié sept notices et 23 fonctions étayées. Le parseur lit les périodes effectivement écrites et rattache chaque fonction à un organisme explicitement cité. La notice de Catherine Chabaud documente une activité de diffusion sur Europe 1 entre 2002 et 2005, puis de réalisation pour France Télévisions entre 2006 et 2007. Ces preuves laissent le statut contractuel et le secteur d’exercice indéterminés. La collecte se limite aux passages professionnels et à leurs localisateurs. [Notice ministérielle](https://www.ecologie.gouv.fr/catherine-chabaud) · [Conditions de réutilisation](https://www.ecologie.gouv.fr/mentions-legales)
 
 Le site info.gouv.fr renvoie un challenge Cloudflare aux requêtes depuis ce runtime. Les notices nominatives de la Cour des comptes ont été écartées à cause de la clause d’accord préalable. L’échantillon Sénat et le champ professionnel d’AMO20 renseignent une profession sans documenter à eux seuls un employeur pendant une période. Ces limites s’appliquent à l’extension de la découverte, qui reste ciblée sur un fournisseur vérifié. [Mentions légales de la Cour des comptes](https://www.ccomptes.fr/fr/mentions-legales)
+
+## Marchés publics et mesures de prévention
+
+Les trois éditions DECP de janvier à mars 2024 ont été importées et projetées avec la CLI existante. Elles couvrent 8 719 identifiants de marché distincts et 9 294 versions dotées d’un localisateur. Le mois de l’édition désigne le fichier du catalogue. Certaines notifications remontent à des années antérieures et le fichier contient aussi des dates incohérentes. Les ressources annuelles historiques, dont les schémas diffèrent, restent à qualifier. [Catalogue officiel DECP](https://www.data.gouv.fr/datasets/donnees-essentielles-de-la-commande-publique-fichiers-consolides)
+
+Le registre de prévention a projeté 108 références. Six décrets disposent aussi de l’article original du JORF. Les preuves indiquent le périmètre, l’autorité désignée et les dates attestées par le XML. Trois articles supplémentaires ont été vérifiés à partir des octets de l’archive DILA, dont le décret 2025-1104 qui désigne la ministre chargée de la transition écologique. L’API présente une seule mesure par référence et permet de consulter à la fois le registre et l’article. [Décret 2025-475](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000051672405) · [Décret 2025-543](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000051745501) · [Décret 2025-1104](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000052820350)
+
+Le catalogue HATVP a livré 834 références d’avis. Les textes détaillés restent hors extraction, avec des conditions de réutilisation à qualifier. Les avis de mobilité renseignent des projets et les déports décrivent un transfert d’attributions. [Catalogue des avis](https://www.hatvp.fr/consulter-les-deliberations-et-avis/) · [Conditions HATVP](https://www.hatvp.fr/mentions-legales/)
+
+## Comparatif de qualification du 6 décembre 2026
+
+La colonne initiale reprend le relevé décrit en tête de ce document. La colonne de qualification provient de la copie enrichie utilisée pour les imports réels, dont les éditions, sources présentes et fenêtres historiques diffèrent du relevé initial. Les deux colonnes décrivent la connaissance disponible dans leur périmètre. La comparaison à archive identique est renseignée séparément pour le JORF.
+
+| Indicateur | Relevé initial | Copie de qualification |
+|---|---:|---:|
+| Identités sources | 20 745 | 26 379 |
+| Personnes canoniques | 0 | 208 |
+| Personnes canoniques liées à plusieurs sources | 0 | 208 |
+| Parcours sources documentés | 19 834 | 19 527 |
+| Parcours sources avec plusieurs fonctions | 8 275 | 7 519 |
+| Parcours canoniques avec des fonctions de plusieurs sources | 0 | 73 |
+| Parcours sources publics et privés | 2 | 3 |
+| Parcours canoniques publics et privés | 0 | 1 |
+| Transitions strictes au sein d’une fiche source | 0 | 1 du public vers le privé |
+| Employeurs privés juridiquement résolus | 0 sur 2 | 0 sur 3 |
+| Organisations juridiquement résolues, tous secteurs | 1 | 22 |
+| Groupes de mentions au même nom | 2 946 | 4 291 |
+| Identités sous une notice biographique | 2 | 9 |
+| Positions de vote de l’Assemblée sans acteur | 90 001 sur 1 519 969 | 0 sur 1 519 969 |
+| Positions de vote du Sénat sans acteur, parmi celles rattachées à un scrutin | 0 | 0 sur 1 730 088 |
+| Positions sans localisateur dans le périmètre mesuré | 0 | 0 |
+| Contradictions de dates | 4 | 4 |
+| Mesures JORF sur le même stock historique 1990–2026 | 6 848 | 10 100 |
+
+Les 208 fiches canoniques de la copie se répartissent entre 130 rapprochements DILA–JORF, 77 HATVP–Parlement et un rapprochement Sénat–biographie. Les preuves DILA–JORF documentent des nominations. Le compteur de plusieurs expériences provenant de différentes sources exige des fonctions sur ces sources et reste à zéro dans le sous-ensemble DILA. Aucune association directe DILA–HATVP ou HATVP–JORF n’a été confirmée par les preuves examinées.
+
+Les 9 732 positions du Sénat sans identifiant de scrutin exploitable restent comptées à part. Sur la copie, le contrôle qualité compte quatre contradictions de dates et aucun événement confirmé sans projection à l’instant du relevé. Un test de reprise a remis en file un message confirmé dont le reçu de projection manquait. Les traces d’import contiennent des opérations de découverte et d’extraction avec des compteurs agrégés. Les URL nominatives ont été retirées des attributs de requête échantillonnés.
+
+Les recherches et rapprochements utilisent des données officielles sans appel à un modèle. Les contrôles portent sur les échantillons décrits. Les sauvegardes et copies existantes restent soumises à leurs durées de conservation et au cadre juridique applicable avant toute diffusion publique.
+
+### Pull requests
+
+- [Relevé initial et métriques](https://github.com/armeldemarsac92/demotrack/pull/18)
+- [Rapprochements DILA et Journal officiel](https://github.com/armeldemarsac92/demotrack/pull/19)
+- [Rapprochements HATVP et Parlement](https://github.com/armeldemarsac92/demotrack/pull/20)
+- [Référentiel des scrutins historiques](https://github.com/armeldemarsac92/demotrack/pull/21)
+- [Nominations collectives du Journal officiel](https://github.com/armeldemarsac92/demotrack/pull/22)
+- [Fonctions, recherches et exports](https://github.com/armeldemarsac92/demotrack/pull/23)

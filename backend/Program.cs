@@ -137,7 +137,9 @@ if (args is ["worker"])
 if (args.Length != 0)
 {
     if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
-        or "biographies" or EcologieBiographyConnector.Source or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
+        or "biographies" or EcologieBiographyConnector.Source or "lobbying" or "ethics" or "recusals"
+        or PreventionImport.ArchiveSource or "wikidata"
+        or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
         or ["import", "cada", _, _] or ["verify", "recusals-archives"] or ["withdraw", _, _]
         or ["purge-withdrawn", _] or ["identity", "audit" or "reconcile"]
@@ -147,7 +149,7 @@ if (args.Length != 0)
         or ["projection", "rebuild", "entreprises", _]
         or ["projection", "rebuild", "wikidata" or "cada" or "identity"]
         or ["projection", "rebuild", "dila" or "hatvp" or "lobbying" or "ethics" or "recusals" or "biographies" or "jorf" or "decp"
-            or EcologieBiographyConnector.Source or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
+            or EcologieBiographyConnector.Source or PreventionImport.ArchiveSource or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
             or "assemblee-amendments" or "senat-amendments"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
@@ -317,7 +319,8 @@ if (args.Length != 0)
                 await app.Services.GetRequiredService<BiographyImport>().RunEcologieAsync(command.Token),
             "decp" => await app.Services.GetRequiredService<DecpImport>().RunAsync(args[2], command.Token),
             "lobbying" => await app.Services.GetRequiredService<LobbyingImport>().RunAsync(command.Token),
-            "ethics" or "recusals" => await app.Services.GetRequiredService<PreventionImport>().RunAsync(args[1], command.Token),
+            "ethics" or "recusals" or PreventionImport.ArchiveSource =>
+                await app.Services.GetRequiredService<PreventionImport>().RunAsync(args[1], command.Token),
             "wikidata" => await app.Services.GetRequiredService<WikidataImport>().RunAsync(command.Token),
             "cada" => await app.Services.GetRequiredService<InternalDocumentImport>().ReadCadaAsync(args[2], args[3], command.Token),
             "inpi" => await app.Services.GetRequiredService<InternalDocumentImport>().ReadInpiAsync(args[2], command.Token),

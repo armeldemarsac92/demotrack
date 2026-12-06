@@ -135,6 +135,8 @@ internal sealed class DailyImportWorker(
                 cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct,
                 force: await graph.NeedsPreventionSnapshotBootstrapAsync("ethics", ct))),
             new("recusals", (_, ct) => ImportResultAsync(services.GetRequiredService<PreventionImport>().RunAsync("recusals", ct))),
+            new(PreventionImport.ArchiveSource, (_, ct) => ImportResultAsync(RefreshRecusalArchiveAsync(ct)),
+                CadenceDays: 7, CanWait: true),
             new("biographies", (_, ct) => ImportResultAsync(services.GetRequiredService<BiographyImport>().RunAsync(
                 Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
             new(EcologieBiographyConnector.Source, (_, ct) => ImportResultAsync(
@@ -171,6 +173,7 @@ internal sealed class DailyImportWorker(
             "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
                 (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
             "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
+            PreventionImport.ArchiveSource => configuration.GetValue("Sync:Sources:recusals", true),
             _ => true
         })).ToArray();
     }
@@ -417,6 +420,13 @@ internal sealed class DailyImportWorker(
         }
 
         return completed;
+    }
+
+    private async Task<bool> RefreshRecusalArchiveAsync(CancellationToken token)
+    {
+        var catalogue = await services.GetRequiredService<JorfCatalogueReader>().ReadAsync(token);
+        return await graph.HasAcceptedRecusalArchiveAsync(catalogue.LatestStock, token)
+            || await services.GetRequiredService<PreventionImport>().RunAsync(PreventionImport.ArchiveSource, token);
     }
 
     private async Task<bool> RefreshJorfHistoryAsync(CancellationToken token)

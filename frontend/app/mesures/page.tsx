@@ -26,7 +26,7 @@ export default async function PreventionPage({ searchParams }: { searchParams: P
     <div className="frame standard-page narrow">
       <header className="page-heading">
         <h1>Déports et avis déontologiques</h1>
-        <p>Les déports présentés proviennent des éditions du registre gouvernemental. La date affichée est celle de la signature du décret. Les avis de mobilité examinent des projets.</p>
+        <p>Le registre gouvernemental recense les déports. Les décrets archivés au Journal officiel précisent leur périmètre et leur date d’effet quand ces éléments sont disponibles. Les avis de mobilité examinent des projets.</p>
       </header>
       <nav className="filters" aria-label="Type de mesure">
         <Link className="filter" href="/mesures" aria-current={type === "deports" ? "page" : undefined}>Déports</Link>
@@ -39,7 +39,7 @@ export default async function PreventionPage({ searchParams }: { searchParams: P
               <h2>{measure.title}</h2>
               <p>{measure.number} · {formatDate(measure.date)}</p>
               {measure.scope && <p>{measure.scope}</p>}
-              {measure.transferTo && <p>Attributions transférées à {measure.transferTo}</p>}
+              {measure.transferTo && <p>Autorité qui exerce les attributions · {measure.transferTo}</p>}
               {measure.effectiveAt && <p>Prise d’effet le {formatDate(measure.effectiveAt)}</p>}
               {measure.outcome && <p>Sens publié de l’avis · {measure.outcome}</p>}
               <EvidenceList sources={measure.sources} />

@@ -238,7 +238,8 @@ internal sealed partial class GraphStore
             {
                 JorfConnector.Source => await ProjectJorfArchiveAsync(snapshot, now, token, rebuild: true),
                 DecpConnector.Source => await ProjectDecpSnapshotAsync(snapshot, now, token, rebuild: true),
-                EthicsConnector.Source or RecusalConnector.Source => await ProjectPreventionAsync(snapshot, now, token, rebuild: true),
+                EthicsConnector.Source or RecusalConnector.Source or PreventionImport.ArchiveSource =>
+                    await ProjectPreventionAsync(snapshot, now, token, rebuild: true),
                 _ => await ProjectSnapshotAsync(snapshot, now, token, rebuild: true)
             };
             rebuilt |= outcome == "rebuilt";

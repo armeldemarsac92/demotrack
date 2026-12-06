@@ -17,7 +17,7 @@ internal sealed record RegisteredRecusal(string Id, string ActNumber, string Rol
 internal sealed record RecusalRegister(RegisteredRecusal[] Decrees, int Rejected, int Duplicates);
 
 internal sealed record HistoricalRecusal(string Id, string ActNumber, string Role, string Scope, string TransferTo,
-    string SignedAt, SourceDocument Document, string Locator, string ReferenceUrl, string? EffectiveAt);
+    string SignedAt, SourceDocument Document, string Locator, string ReferenceUrl, string? EffectiveAt, string Passage);
 
 internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -27,21 +27,36 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
     private const int MaxRegisterBytes = 2 * 1024 * 1024;
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly string[] DecreeTags = ["Decret_conflit_2", "Decret_conflit_2_1", "Decret_conflit_2_2"];
-    private const string TransferTo = "Premier ministre";
-    private const string TransferIntroduction =
-        "Conformément à l'article 2-1 du décret du 22 janvier 1959 susvisé, les attributions correspondantes";
     private static readonly RecusalSelection[] Selections =
     [
         new("JORFTEXT000052473212", "JORFARTI000052473216", "2025-1039",
             "Le ministre de l'Europe et des affaires étrangères",
-            "ne connaît pas des actes de toute nature relatifs spécifiquement au groupe Uber ou à la société eXplain."),
+            "ne connaît pas des actes de toute nature relatifs spécifiquement au groupe Uber ou à la société eXplain.",
+            LegacyArticleId: true),
         new("JORFTEXT000052473424", "JORFARTI000052473428", "2025-1042",
             "Le ministre de l'enseignement supérieur, de la recherche et de l'espace",
-            "ne connaît pas des actes de toute nature relatifs à la société CNES Participations."),
+            "ne connaît pas des actes de toute nature relatifs à la société CNES Participations.",
+            LegacyArticleId: true),
         new("JORFTEXT000053626013", "JORFARTI000053626017", "2026-165",
             "Le ministre des transports",
             "ne connaît pas de toute décision concernant directement l'association « Avenir Transports ».",
-            " du ministre des transports à l'égard de cette association")
+            TransferQualifier: " du ministre des transports à l'égard de cette association", LegacyArticleId: true),
+        new("JORFTEXT000051672401", "JORFARTI000051672405", "2025-475",
+            "Le ministre auprès de la ministre d'État, ministre de l'éducation nationale, de l'enseignement supérieur et de la recherche, chargé de l'enseignement supérieur et de la recherche",
+            "ne connaît pas des actes de toute nature relatifs à la société CNES Participations.",
+            TransferTo: "ministre d'État, ministre de l'éducation nationale, de l'enseignement supérieur et de la recherche",
+            RecipientArticle: "la", LegalBasis: "2-2"),
+        new("JORFTEXT000051745498", "JORFARTI000051745501", "2025-543",
+            "La ministre auprès de la ministre du travail, de la santé, des solidarités et des familles, chargée du travail et de l'emploi",
+            "ne connaît pas des actes de toute nature relatifs à la société Unibail-Rodamco-Westfield.",
+            TransferTo: "ministre du travail, de la santé, des solidarités et des familles",
+            RecipientArticle: "la", LegalBasis: "2-2", ScopeSeparator: ", "),
+        new("JORFTEXT000052820347", "JORFARTI000052820350", "2025-1104",
+            "La ministre déléguée auprès de la ministre de la transition écologique, de la biodiversité et des négociations internationales sur le climat et la nature, chargée de la mer et de la pêche",
+            "ne connaît pas des actes de toute nature relatifs : - au Yacht Club de France ; - à l'Institut français de la mer ; - à l'Académie de marine.",
+            TransferTo: "ministre de la transition écologique, de la biodiversité et des négociations internationales sur le climat et la nature",
+            RecipientArticle: "la", LegalBasis: "2-2", ScopeSeparator: ", ",
+            TransferQualifier: " de la ministre déléguée à l'égard de ces entités")
     ];
 
     public async Task<RecusalRegister> ReadAsync(CancellationToken cancellationToken)
@@ -141,9 +156,8 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
                 }
 
                 var number = header.Groups["number"].Value;
-                // Les trois articles du stock conservent leurs identifiants, y compris les retraits associés.
                 var historical = Selections.SingleOrDefault(selection => selection.ActNumber == number);
-                var id = historical is null ? $"{Source}:decret:{number}" : $"{Source}:{historical.ArticleId}";
+                var id = historical?.Id ?? RegisterId(number);
                 records.Add(new RegisteredRecusal(id, number, role, date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     document, $"Export XML du registre, décret n° {number}", reference.AbsoluteUri));
             }
@@ -195,15 +209,17 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
         var context = article.Element("CONTEXTE")?.Element("TEXTE");
         var title = context?.Elements("TITRE_TXT").FirstOrDefault(element => (string?)element.Attribute("id_txt") == selection.ActId)?.Value;
         var content = article.Element("BLOC_TEXTUEL")?.Element("CONTENU");
-        var articleText = Normalize(string.Join(' ', content?.DescendantNodes().OfType<XText>().Select(node => node.Value) ?? []));
-        var expectedText = Normalize($"{selection.Role} {selection.Scope} {TransferIntroduction}{selection.TransferQualifier} sont exercées par le {TransferTo}.");
+        var passage = CollapseWhitespace(string.Join(' ', content?.DescendantNodes().OfType<XText>().Select(node => node.Value) ?? []));
+        var expectedText = $"{selection.Role}{selection.ScopeSeparator}{selection.Scope} " +
+            $"Conformément à l'article {selection.LegalBasis} du décret du 22 janvier 1959 susvisé, les attributions correspondantes" +
+            $"{selection.TransferQualifier} sont exercées par {selection.RecipientArticle} {selection.TransferTo}.";
         if (article.Name != "ARTICLE" || (string?)common?.Element("ORIGINE") != "JORF" ||
             (string?)common?.Element("ID") != selection.ArticleId ||
             (string?)metadata?.Element("META_SPEC")?.Element("META_ARTICLE")?.Element("NUM") != "1" ||
             (string?)context?.Attribute("cid") != selection.ActId || (string?)context?.Attribute("nature") != "DECRET" ||
             (string?)context?.Attribute("num") != selection.ActNumber ||
             title is null || !title.StartsWith($"Décret n° {selection.ActNumber} du ", StringComparison.Ordinal) ||
-            articleText != expectedText)
+            Normalize(passage) != Normalize(expectedText))
         {
             throw new InvalidDataException($"L’article {selection.ArticleId} ne confirme pas la sélection du registre ({selection.ActNumber}).");
         }
@@ -220,9 +236,9 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
             selection.ArticleId, articleUrl, title, clock.GetUtcNow().ToString("O"), publishedAt,
             archiveName, "Licence ouverte Etalab 2.0", hash);
         var locator = $"Article 1 · {selection.ArticleId} ({archiveName})";
-        return new HistoricalRecusal($"{Source}:{selection.ArticleId}", selection.ActNumber, selection.Role, selection.Scope,
-            TransferTo, signedAt, document, locator, $"https://www.legifrance.gouv.fr/jorf/id/{selection.ActId}",
-            effectiveDates.Length == 1 ? effectiveDates[0] : null);
+        return new HistoricalRecusal(selection.Id, selection.ActNumber, selection.Role, selection.Scope,
+            selection.TransferTo, signedAt, document, locator, $"https://www.legifrance.gouv.fr/jorf/id/{selection.ActId}",
+            effectiveDates.Length == 1 ? effectiveDates[0] : null, passage);
     }
 
     private static string ReadDate(XElement context, string attribute)
@@ -238,11 +254,20 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
         date.Year is >= 1990 and < 2999;
 
     private static string Normalize(string value) =>
-        string.Join(' ', value.Replace('’', '\'').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            .Normalize(NormalizationForm.FormC);
+        CollapseWhitespace(value.Replace('’', '\'')).Normalize(NormalizationForm.FormC);
+
+    private static string CollapseWhitespace(string value) =>
+        string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static string RegisterId(string actNumber) => $"{Source}:decret:{actNumber}";
 
     private sealed record RecusalSelection(string ActId, string ArticleId, string ActNumber, string Role, string Scope,
-        string? TransferQualifier = null);
+        string TransferTo = "Premier ministre", string RecipientArticle = "le", string LegalBasis = "2-1",
+        string ScopeSeparator = " ", string? TransferQualifier = null, bool LegacyArticleId = false)
+    {
+        // Les trois déports vérifiés initialement conservent les identifiants utilisés par leurs retraits.
+        public string Id => LegacyArticleId ? $"{Source}:{ArticleId}" : RegisterId(ActNumber);
+    }
 }
 
 internal sealed partial class JorfConnector

@@ -26,7 +26,9 @@ internal sealed partial class GraphStore
             OPTIONAL MATCH (position:Position {id: $id})
             OPTIONAL MATCH (declaration:Declaration {id: $id})
             OPTIONAL MATCH (decision:Decision {id: $id})
-            WITH withdrawal, [node IN [person, position, declaration, decision]
+            OPTIONAL MATCH (recusal:Recusal {id: $id})
+            OPTIONAL MATCH (ethics:EthicsOpinion {id: $id})
+            WITH withdrawal, [node IN [person, position, declaration, decision, recusal, ethics]
                 WHERE node IS NOT NULL AND NOT (node:Organization OR node:SourceDocument)] AS targets
             WITH withdrawal, targets, CASE WHEN size(targets) = 1 THEN head(targets) END AS target
             WITH withdrawal, target, COLLECT {
