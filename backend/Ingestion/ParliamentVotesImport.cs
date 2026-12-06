@@ -9,7 +9,7 @@ internal sealed class ParliamentVotesImport(
         CancellationToken cancellationToken) =>
         runner.RunAsync(source, async (runId, lease, token) =>
         {
-            var actorDocumentId = await graph.CurrentVoteActorsAsync(actorSource, token)
+            var actorDocumentId = await graph.CurrentParliamentActorsAsync(actorSource, token)
                 ?? throw new InvalidOperationException("Importer les acteurs et mandats avant les votes.");
 
             SourceDocument? document = null;

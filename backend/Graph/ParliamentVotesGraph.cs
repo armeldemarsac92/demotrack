@@ -4,7 +4,7 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    public async Task<string?> CurrentVoteActorsAsync(string actorSource, CancellationToken token)
+    public async Task<string?> CurrentParliamentActorsAsync(string actorSource, CancellationToken token)
     {
         var rows = await ExecuteAsync(
             """

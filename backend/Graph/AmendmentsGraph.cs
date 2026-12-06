@@ -7,7 +7,8 @@ namespace Demotrack.Graph;
 internal sealed partial class GraphStore
 {
     public async Task WriteAmendmentsAsync(string source, string actorSource, string runId,
-        SourceDocument document, IReadOnlyList<ParliamentaryAmendment> amendments, CancellationToken token)
+        SourceDocument document, string actorDocumentId, IReadOnlyList<ParliamentaryAmendment> amendments,
+        CancellationToken token)
     {
         await WriteOwnedAsync(runId, document.Id,
             """
@@ -23,6 +24,7 @@ internal sealed partial class GraphStore
             CALL (amendment, row) {
                 UNWIND row.signatories AS signatory
                 MATCH (person:Person {id: $actorSource + ':person:' + signatory.actorId})
+                    -[:SUPPORTED_BY]->(:SourceDocument {id: $actorDocumentId})
                 MERGE (person)-[authorship:AUTHORED {role: signatory.role}]->(amendment)
                 SET authorship.locator = signatory.locator
             }
@@ -30,6 +32,7 @@ internal sealed partial class GraphStore
             new Dictionary<string, object?>
             {
                 ["actorSource"] = actorSource,
+                ["actorDocumentId"] = actorDocumentId,
                 ["rows"] = amendments.Select(amendment =>
                 {
                     var identity = actorSource == SenatConnector.Source
@@ -51,14 +54,14 @@ internal sealed partial class GraphStore
             }, token, source);
     }
 
-    public Task CompleteAmendmentsAsync(string source, string runId, SourceDocument document, bool unchanged, string now,
-        int amendments, int signatories, CancellationToken token) =>
+    public Task CompleteAmendmentsAsync(string source, string runId, SourceDocument document, string actorDocumentId,
+        bool unchanged, string now, int amendments, int signatories, CancellationToken token) =>
         CompleteSnapshotAsync(source, runId, document, unchanged, now,
             new Dictionary<string, object?>
             {
                 ["received"] = amendments, ["valid"] = amendments, ["rejected"] = 0, ["duplicates"] = 0,
                 ["signatories"] = signatories
-            }, token);
+            }, token, collectionVersion: actorDocumentId);
 
     public Task<Dictionary<string, object?>[]> AmendmentsAsync(string id, int skip, int limit, CancellationToken token) =>
         MapsAsync(

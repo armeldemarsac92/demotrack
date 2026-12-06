@@ -16,6 +16,7 @@ internal sealed record DecpRecord(SourceDocument Document, string Locator, strin
     string VersionHash, string? Provider, string? Nature, string? Objet, string? CodeCpv, string? Procedure,
     DateOnly? DateNotification, DateOnly? DatePublication, decimal? Montant, int? DureeMois,
     IReadOnlyList<DecpTitulaire> Titulaires, IReadOnlyList<DecpModification> Modifications);
+internal sealed record DecpEdition(string Month, string Url, string? PublishedAt);
 
 internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -120,7 +121,8 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
         try
         {
-            var resource = await ResolveAsync(client, filename, timeout.Token);
+            var resources = await ReadCatalogueAsync(client, timeout.Token);
+            var resource = Resolve(resources, filename);
             return await DownloadAsync(client, resource, spool, timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -129,7 +131,29 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         }
     }
 
-    private static async Task<Resource> ResolveAsync(HttpClient client, string filename, CancellationToken token)
+    public async Task<DecpEdition[]> ReadEditionsAsync(DateOnly today, IReadOnlyCollection<string> followed,
+        CancellationToken token)
+    {
+        using var client = clients.CreateClient(Source);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var resources = await ReadCatalogueAsync(client, timeout.Token);
+        var latest = resources.EnumerateArray().Where(IsMonthlyJson)
+            .Select(resource => ReadText(resource, "title"))
+            .Where(name => name is { Length: 17 } && name.StartsWith("decp-", StringComparison.Ordinal) &&
+                name.EndsWith(".json", StringComparison.Ordinal) &&
+                DateOnly.TryParseExact(name[5..12] + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var month) && month <= today)
+            .Max(StringComparer.Ordinal)
+            ?? throw new InvalidDataException("Aucune édition mensuelle DECP dans le catalogue attendu.");
+        return followed.Append(latest).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(filename =>
+        {
+            var resource = Resolve(resources, filename);
+            return new DecpEdition(filename[5..12], resource.DownloadUrl.AbsoluteUri, resource.PublishedAt);
+        }).ToArray();
+    }
+
+    private static async Task<JsonElement> ReadCatalogueAsync(HttpClient client, CancellationToken token)
     {
         using var response = await client.GetAsync($"https://www.data.gouv.fr/api/1/datasets/{DatasetId}/",
             HttpCompletionOption.ResponseHeadersRead, token);
@@ -144,8 +168,16 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
             throw new InvalidDataException("Le catalogue officiel DECP ne correspond pas au jeu attendu.");
         }
 
-        var matches = resources.EnumerateArray().Where(resource => ReadText(resource, "title") == filename &&
-            ReadText(resource, "format") == "json" && ReadText(resource, "type") == "main").ToArray();
+        return resources.Clone();
+    }
+
+    private static bool IsMonthlyJson(JsonElement resource) =>
+        ReadText(resource, "format") == "json" && ReadText(resource, "type") == "main";
+
+    private static Resource Resolve(JsonElement resources, string filename)
+    {
+        var matches = resources.EnumerateArray().Where(resource => IsMonthlyJson(resource) &&
+            ReadText(resource, "title") == filename).ToArray();
         if (matches.Length != 1)
         {
             throw new InvalidDataException("La ressource JSON mensuelle officielle DECP est absente ou ambiguë.");
