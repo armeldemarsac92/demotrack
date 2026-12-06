@@ -190,6 +190,11 @@ internal sealed partial class GraphStore
 
     public async Task<bool> RebuildSnapshotProjectionAsync(string source, string now, CancellationToken token)
     {
+        if (source is JorfConnector.Source or DecpConnector.Source)
+        {
+            await MigrateLegacyPublicationEventsAsync(source, now, token);
+        }
+
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: $source})

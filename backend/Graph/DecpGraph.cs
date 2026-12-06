@@ -194,17 +194,28 @@ internal sealed partial class GraphStore
                 RETURN prior.id
             } AS otherMonths
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
-                SET state.currentDocumentIds = otherMonths + [document.id], state.lastSuccessfulAt = $now,
+                SET state.currentDocumentIds = CASE
+                        WHEN document.id IN coalesce(state.currentDocumentIds, []) THEN state.currentDocumentIds
+                        ELSE otherMonths + [document.id] END,
+                    state.lastSuccessfulAt = CASE
+                        WHEN event.migrationVersion IS NULL THEN $now
+                        WHEN state.lastSuccessfulAt IS NULL OR state.lastSuccessfulAt < run.finishedAt THEN run.finishedAt
+                        ELSE state.lastSuccessfulAt END,
                     month.projectedSequence = event.aggregateSequence, document.imported = true,
                     document.decpIdentifiersValidated = true, run.status = 'succeeded', run.projectedAt = $now
             )
             // Keep the source-wide summary in acceptance order.
-            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND event.migrationVersion IS NULL AND
                 coalesce(state.projectedSequence, 0) <= event.aggregateSequence THEN [1] ELSE [] END |
                 SET state.projectedSequence = event.aggregateSequence, state.currentDocumentId = document.id,
                     state.publishedAt = event.sourcePublishedAt, state.records = event.records
             )
-            FOREACH (_ IN CASE WHEN outcome = 'superseded' THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND event.legacySourceHead
+                AND state.currentDocumentId IS NULL THEN [1] ELSE [] END |
+                SET state.currentDocumentId = document.id,
+                    state.publishedAt = event.sourcePublishedAt, state.records = event.records
+            )
+            FOREACH (_ IN CASE WHEN outcome = 'superseded' AND event.migrationVersion IS NULL THEN [1] ELSE [] END |
                 SET run.status = 'superseded'
             )
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |

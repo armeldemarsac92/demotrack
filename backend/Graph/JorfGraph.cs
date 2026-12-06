@@ -141,7 +141,8 @@ internal sealed partial class GraphStore
             SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
             WITH event, document, run, state
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
-            WITH event, document, run, state, processed IS NULL AS firstDelivery
+            WITH event, document, run, state, processed IS NULL AS firstDelivery,
+                CASE WHEN event.migrationVersion IS NULL THEN $now ELSE run.finishedAt END AS successfulAt
             FOREACH (_ IN CASE WHEN firstDelivery OR $rebuild THEN [1] ELSE [] END |
                 SET document.imported = true,
                     run.status = 'succeeded', run.projectedAt = $now,
@@ -152,8 +153,8 @@ internal sealed partial class GraphStore
                         WHEN state.publishedAt IS NULL OR state.publishedAt < document.publishedAt
                         THEN document.publishedAt ELSE state.publishedAt END,
                     state.lastSuccessfulAt = CASE
-                        WHEN state.lastSuccessfulAt IS NULL OR state.lastSuccessfulAt < $now
-                        THEN $now ELSE state.lastSuccessfulAt END
+                        WHEN state.lastSuccessfulAt IS NULL OR state.lastSuccessfulAt < successfulAt
+                        THEN successfulAt ELSE state.lastSuccessfulAt END
             )
             FOREACH (_ IN CASE WHEN firstDelivery THEN [1] ELSE [] END |
                 SET state.pendingProjections = CASE WHEN state.pendingProjections > 0
