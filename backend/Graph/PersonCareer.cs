@@ -2,30 +2,35 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    public async Task<Dictionary<string, object?>[]> CareerAsync(string id, int skip, int limit, CancellationToken token)
-    {
-        if (!id.StartsWith("canonical:person:", StringComparison.Ordinal))
-            return await CareerForIdentitiesAsync([id], null, skip, limit, token);
+    private const string PersonCareerMatch = """
+        MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
+        MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
 
-        var identity = await ReadCanonicalIdentityAsync(id, token);
-        return identity is null ? [] : await CareerForIdentitiesAsync(ObservedIdentityIds(identity),
-            (string)identity["biographyPositionId"]!, skip, limit, token);
-    }
+        """;
 
-    private Task<Dictionary<string, object?>[]> CareerForIdentitiesAsync(string[] ids, string? summaryId,
-        int skip, int limit, CancellationToken token) =>
-        MapsAsync(
-            ActiveSnapshot +
-            $$"""
-            MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-            MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
-            WHERE person.id IN $ids AND ($summaryId IS NULL OR position.id <> $summaryId) AND {{VisiblePosition}}
-            RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
-                startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
-                endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
-                observedAt: document.publishedAt, organization: {{OrganizationEntity}},
-                sources: [{{PositionEvidence}}] } AS data
-            ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC, data.id
-            SKIP $skip LIMIT $limit
-            """, new { ids, summaryId, skip, limit }, token);
+    private const string PersonCareerEntry = $$"""
+        RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
+            startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
+            endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
+            observedAt: document.publishedAt, organization: {{OrganizationEntity}},
+            sources: [{{PositionEvidence}}] } AS data
+        ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC, data.id
+        SKIP $skip LIMIT $limit
+        """;
+
+    private static string CanonicalCareer => $$"""
+        UNWIND [{person: biography, document: notice}, {person: senator, document: export}] AS observed
+        WITH observed.person AS person, observed.document AS document, summary
+        {{PersonCareerMatch}}
+        WHERE position <> summary AND {{VisiblePosition}}
+        {{PersonCareerEntry}}
+        """;
+
+    public Task<Dictionary<string, object?>[]> CareerAsync(string id, int skip, int limit, CancellationToken token) =>
+        id.StartsWith("canonical:person:", StringComparison.Ordinal)
+            ? MapsAsync(CanonicalIdentityMatch + CanonicalCareer, new { id, skip, limit }, token)
+            : MapsAsync(ActiveSnapshot + PersonCareerMatch + $$"""
+                WHERE person.id = $id AND {{VisiblePosition}}
+                {{PersonCareerEntry}}
+                """, new { id, skip, limit }, token);
 }
