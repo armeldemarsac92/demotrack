@@ -53,6 +53,7 @@ docker compose exec backend dotnet Demotrack.dll import senat-votes
 docker compose exec backend dotnet Demotrack.dll import senat-amendments
 docker compose exec backend dotnet Demotrack.dll import lobbying
 docker compose exec backend dotnet Demotrack.dll import decp 2026-12
+docker compose exec backend dotnet Demotrack.dll import decp 2022
 docker compose exec backend dotnet Demotrack.dll import ethics
 docker compose exec backend dotnet Demotrack.dll import recusals
 docker compose exec backend dotnet Demotrack.dll import recusals-stock
