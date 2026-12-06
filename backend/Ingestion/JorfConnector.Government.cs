@@ -39,6 +39,10 @@ internal sealed partial class JorfConnector
         var acceptedRole = delegation.Length > 0 ? GovernmentDelegatedRemit() : GovernmentMinisterialRole();
         var headingLocator = ArticleLocator(path, id, 0);
         var headingDate = ReadEffectiveDate(heading);
+        if (CabinetDateMention().IsMatch(heading) && headingDate is null)
+        {
+            return facts;
+        }
         for (var index = 1; index < excerpts.Length; index++)
         {
             var excerpt = Whitespace().Replace(excerpts[index], " ").Trim();
@@ -62,6 +66,10 @@ internal sealed partial class JorfConnector
             }
 
             var effectiveAt = member.Groups["effective"].Success ? ReadEffectiveDate(excerpt) : headingDate;
+            if (member.Groups["effective"].Success && effectiveAt is null)
+            {
+                break;
+            }
             facts.Add(CreateFact(id, path, index, "nomination", member.Groups["name"].Value, excerpt,
                 effectiveAt, headingLocator, heading, role));
             if (excerpt.EndsWith('.'))

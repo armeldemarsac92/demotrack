@@ -99,6 +99,18 @@ Les fonctions répétées au même organisme sont distinguées par la précision
 
 Le site info.gouv.fr renvoie un challenge Cloudflare aux requêtes depuis ce runtime. Les notices nominatives de la Cour des comptes ont été écartées à cause de la clause d’accord préalable. L’échantillon Sénat et le champ professionnel d’AMO20 renseignent une profession sans documenter à eux seuls un employeur pendant une période. Ces limites s’appliquent à l’extension de la découverte, qui reste ciblée sur un fournisseur vérifié. [Mentions légales de la Cour des comptes](https://www.ccomptes.fr/fr/mentions-legales)
 
+## Nominations gouvernementales et déclarations HATVP
+
+Sur la même archive officielle du 8 novembre 2026 et la fenêtre 1990–2026, la version 5 extrait 10 347 mesures, contre 10 100 en version 4. Les 247 nominations gouvernementales ajoutées conservent le segment nominatif et l’en-tête de l’article avec leurs localisateurs. La projection de l’archive contient 10 346 décisions distinctes. Les listes qui nécessitent un sous-en-tête d’autorité restent hors de ce périmètre. [Décret du 12 octobre 2025](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052382035) · [Décret du 23 décembre 2024](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050822328)
+
+Le lien exige que l’annuaire DILA cite le décret et que le nom et le portefeuille concordent dans les trois sources. La déclaration HATVP doit aussi identifier le ministère et donner le début du mandat au jour près. Le jour d’effet explicite du décret est utilisé en priorité. Quand l’acte est silencieux sur l’effet, le jour de signature peut corroborer le mandat. Un écart entre éditions actives d’un même article, plusieurs affectations possibles ou une autre identité canonique établie empêchent de publier le rapprochement.
+
+Après projection de l’archive, l’échéance d’identité a accepté neuf liens sur sept fiches canoniques reliant DILA, HATVP et JORF. La fiche de Laurent Panifous relie quatre identités sources, dont deux déclarations HATVP. Elle affiche une seule nomination, signée le 12 octobre 2025 et publiée le 13 octobre, avec une date d’effet inconnue. Une déclaration de Roland Lescure indiquant le 5 octobre a été écartée pour ce décret. Celle indiquant le 12 octobre est reliée. [Affectation DILA de Laurent Panifous](https://lannuaire.service-public.gouv.fr/gouvernement/f43cbfee-3a8b-409f-9e31-ff0222b2a994) · [Article 2 de nomination](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000052382038)
+
+La chronologie regroupe l’affectation DILA et les déclarations concordantes sur une ligne. Elle conserve les dates HATVP dans les pièces déclaratives. Le relevé suivant la projection compte 214 canoniques multisources, 80 parcours avec des fonctions de plusieurs sources et 7 affectations DILA dans ces parcours. Il inclut l’archive version 5 et une archive quotidienne.
+
+Le parcours a été consulté depuis la fiche canonique et chacune de ses fiches sources. La révocation, le rejeu des deux anciens événements et la reconstruction ont laissé la fiche masquée. La restauration a rétabli ses deux liens. Dans la copie locale, une édition contradictoire du même article a masqué l’association pendant le contrôle. Le retrait simulé d’un ancien identifiant de mandat HATVP a écarté la déclaration concernée en conservant l’autre preuve.
+
 ## Marchés publics et mesures de prévention
 
 Les trois éditions DECP de janvier à mars 2024 ont été importées et projetées avec la CLI existante. Elles couvrent 8 719 identifiants de marché distincts et 9 294 versions dotées d’un localisateur. Le mois de l’édition désigne le fichier du catalogue. Certaines notifications remontent à des années antérieures et le fichier contient aussi des dates incohérentes. Les ressources annuelles historiques, dont les schémas diffèrent, restent à qualifier. [Catalogue officiel DECP](https://www.data.gouv.fr/datasets/donnees-essentielles-de-la-commande-publique-fichiers-consolides)
@@ -132,7 +144,7 @@ La colonne initiale reprend le relevé décrit en tête de ce document. La colon
 | Contradictions de dates | 4 | 4 |
 | Mesures JORF sur le même stock historique 1990–2026 | 6 848 | 10 100 |
 
-Les 208 fiches canoniques de la copie se répartissent entre 130 rapprochements DILA–JORF, 77 HATVP–Parlement et un rapprochement Sénat–biographie. Les preuves DILA–JORF documentent des nominations. Le compteur de plusieurs expériences provenant de différentes sources exige des fonctions sur ces sources et reste à zéro dans le sous-ensemble DILA. Aucune association directe DILA–HATVP ou HATVP–JORF n’a été confirmée par les preuves examinées.
+Ce relevé précède l’ajout des rapprochements ministériels. Ses 208 fiches canoniques se répartissent entre 130 rapprochements DILA–JORF, 77 HATVP–Parlement et un rapprochement Sénat–biographie. Les preuves DILA–JORF documentent des nominations. Le compteur de plusieurs expériences provenant de différentes sources exige des fonctions sur ces sources et reste à zéro dans ce sous-ensemble DILA.
 
 Le relevé des groupes au même nom conserve la règle initiale pour la comparaison. L’audit interne regroupe aussi les variantes de casse, d’accents, de séparateurs et d’ordre des mots. Les règles qui publient un rapprochement continuent d’exiger leurs preuves documentaires propres. Six couples de fonctions HATVP aux mêmes libellés, organismes et mois ont aussi été examinés. La déclaration distingue une activité professionnelle et une activité de conseil, et chaque qualification conserve sa preuve.
 

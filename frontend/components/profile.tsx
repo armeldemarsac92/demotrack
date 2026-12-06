@@ -98,6 +98,7 @@ export function Decisions({ decisions }: { decisions: Decision[] }) {
             <span className="tag">{decision.kind === "nomination" ? "Nomination" : "Fin de fonctions"}</span>
           </div>
           <h3>{decision.title}</h3>
+          {decision.governmentRole && <p>{decision.governmentRole}</p>}
           {decision.contextExcerpt && <blockquote>{decision.contextExcerpt}</blockquote>}
           {decision.excerpt && <blockquote>{decision.excerpt}</blockquote>}
           <dl className="position-dates">
