@@ -7,9 +7,14 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
+    private static string DocumentedSirenProof => $$"""
+        {{VisibleOrganization}} AND {{VisibleRecordProof}}
+        AND (coalesce(document.connector, '') <> 'decp' OR document.decpIdentifiersValidated = true)
+        """;
+
     private static string DocumentedSiren => ActiveSnapshot + $$"""
         MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {siren: siren})-[recordProof:SUPPORTED_BY]->(document)
-        WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
+        WHERE {{DocumentedSirenProof}}
         """;
 
     public async Task<bool> HasDocumentedSirenAsync(string siren, CancellationToken token)
@@ -21,11 +26,12 @@ internal sealed partial class GraphStore
     }
 
     public async Task<bool> AcceptEntrepriseSnapshotAsync(
-        string runId, EntrepriseRecord entry, string now, CancellationToken token)
+        string runId, EntrepriseObservation entry, string now, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
         var eventId = Guid.ParseExact(runId, "N").ToString("D");
         var document = entry.Document;
+        var company = entry.Company;
         var rows = await ExecuteAsync(
             $$"""
             MATCH (importState:SourceState {id: $source})
@@ -39,7 +45,7 @@ internal sealed partial class GraphStore
                 RETURN collect(id) AS attestedOrganizations
             }
             WITH importState, run, $siren AS siren, attestedOrganizations
-            WHERE size(attestedOrganizations) > 0
+            WHERE size(attestedOrganizations) > 0 OR $restricted
             MERGE (legal:LegalIdentityState {siren: siren})
             SET legal.lockVersion = coalesce(legal.lockVersion, 0) + 1
             WITH importState, run, legal, attestedOrganizations
@@ -59,7 +65,7 @@ internal sealed partial class GraphStore
                     id: $eventId, eventType: 'SourceSnapshotValidated', schemaVersion: 1,
                     aggregateType: 'LegalIdentity', aggregateId: legal.siren, aggregateSequence: sequence,
                     source: $source, sourceDocumentId: document.id, importRunId: run.id,
-                    observedAt: $observedAt, recordedAt: $now,
+                    observedAt: $observedAt, recordedAt: $now, diffusionRestricted: $restricted,
                     idempotencyKey: $source + ':' + legal.siren + ':' + toString(sequence),
                     partitionKey: $source + ':' + legal.siren, correlationId: run.id,
                     producerVersion: '1', derivationRuleVersion: '1', reconciliationMode: mode, records: 1
@@ -72,6 +78,10 @@ internal sealed partial class GraphStore
                 SET legal.acceptedSequence = sequence, legal.acceptedEventId = event.id,
                     legal.acceptedDocumentId = document.id, legal.acceptedOrganizations = attestedOrganizations,
                     importState.lastAcceptedAt = $now
+            )
+            // Withdraw at acceptance, even while the projector is offline.
+            FOREACH (_ IN CASE WHEN $restricted AND NOT unchanged THEN [1] ELSE [] END |
+                SET legal.diffusionRestricted = true, legal.restrictedSequence = sequence
             )
             FOREACH (_ IN CASE WHEN unchanged AND legal.acceptedSequence = legal.projectedSequence THEN [1] ELSE [] END |
                 SET importState.lastSuccessfulAt = $now
@@ -86,17 +96,17 @@ internal sealed partial class GraphStore
             """,
             new
             {
-                source = EntrepriseConnector.Source, runId, eventId, now, siren = entry.Siren,
+                source = EntrepriseConnector.Source, runId, eventId, now, siren = entry.Siren, restricted = company is null,
                 documentId = document.Id, properties = SourceDocumentProperties(document), observedAt = document.CollectedAt,
                 traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString,
                 metadata = new Dictionary<string, object?>
                 {
-                    ["siren"] = entry.Siren, ["name"] = entry.Denomination,
-                    ["acronym"] = entry.Sigle, ["activityCode"] = entry.ActivitePrincipale,
-                    ["legalForm"] = entry.NatureJuridique, ["administrativeStatus"] = entry.EtatAdministratif,
-                    ["createdAt"] = entry.DateCreation?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    ["closedAt"] = entry.DateFermeture?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    ["headquartersSiret"] = entry.SiretSiege, ["locator"] = EntrepriseRecord.Locator
+                    ["siren"] = entry.Siren, ["name"] = company?.Denomination,
+                    ["acronym"] = company?.Sigle, ["activityCode"] = company?.ActivitePrincipale,
+                    ["legalForm"] = company?.NatureJuridique, ["administrativeStatus"] = company?.EtatAdministratif,
+                    ["createdAt"] = company?.DateCreation?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    ["closedAt"] = company?.DateFermeture?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    ["headquartersSiret"] = company?.SiretSiege, ["locator"] = EntrepriseRecord.Locator
                 }
             }, write: true, token);
         if (rows.Count == 0)
@@ -134,7 +144,7 @@ internal sealed partial class GraphStore
                     ELSE 'projected' END AS outcome
             CALL (event, registry, snapshot, outcome) {
                 WITH event, registry, snapshot, outcome, snapshot.siren AS siren
-                WHERE outcome IN ['projected', 'rebuilt']
+                WHERE outcome IN ['projected', 'rebuilt'] AND NOT coalesce(event.diffusionRestricted, false)
                 {{DocumentedSiren}}
                 WITH DISTINCT organization, event, registry, snapshot
                 MERGE (organization)-[identity:REGISTERED_AS]->(registry)
@@ -142,11 +152,19 @@ internal sealed partial class GraphStore
                 RETURN count(*) AS attached
             }
             WITH importState, event, registry, legal, run,
-                CASE WHEN outcome IN ['projected', 'rebuilt'] AND attached = 0 THEN 'unattested' ELSE outcome END AS outcome
+                CASE WHEN outcome IN ['projected', 'rebuilt'] AND NOT coalesce(event.diffusionRestricted, false)
+                    AND attached = 0 THEN 'unattested' ELSE outcome END AS outcome
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
-                SET legal.currentDocumentId = registry.id, legal.projectedSequence = event.aggregateSequence,
-                    registry.imported = true, importState.lastSuccessfulAt = $now, run.projectedAt = $now,
-                    run.status = 'succeeded'
+                SET legal.projectedSequence = event.aggregateSequence, importState.lastSuccessfulAt = $now,
+                    run.projectedAt = $now, run.status = 'succeeded'
+            )
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND event.diffusionRestricted THEN [1] ELSE [] END |
+                REMOVE legal.currentDocumentId
+            )
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND NOT coalesce(event.diffusionRestricted, false) THEN [1] ELSE [] END |
+                SET legal.currentDocumentId = registry.id, legal.diffusionRestricted = false, registry.imported = true
+                MERGE (legal)-[authorization:AUTHORIZES_LEGAL_DOCUMENT]->(registry)
+                SET authorization.sequence = event.aggregateSequence
             )
             FOREACH (_ IN CASE WHEN NOT $rebuild AND outcome IN ['superseded', 'unattested'] THEN [1] ELSE [] END |
                 SET run.status = 'superseded'

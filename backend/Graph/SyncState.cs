@@ -63,13 +63,20 @@ internal sealed partial class GraphStore
             ActiveSnapshot +
             $$"""
             MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
-            WHERE record.siren =~ '^[0-9]{9}$' AND {{VisibleOrganization}} AND {{VisibleRecordProof}}
-            WITH DISTINCT record.siren AS siren
+            WHERE record.siren =~ '^[0-9]{9}$' AND {{DocumentedSirenProof}}
+            WITH DISTINCT record.siren AS siren, organization.id AS organizationId ORDER BY organizationId
+            WITH siren, collect(organizationId) AS attestedOrganizations
             OPTIONAL MATCH (check:SyncCheck {source: 'entreprises:' + siren})
-            WITH siren, check
-            WHERE coalesce(check.status, 'pending') <> 'checked' OR check.checkedAt IS NULL
-                OR date(datetime(check.checkedAt)) < date.realtime('+00:00')
-            RETURN siren ORDER BY CASE WHEN check.status = 'failed' THEN 0 ELSE 1 END, coalesce(check.checkedAt, ''), siren LIMIT $limit
+            OPTIONAL MATCH (legal:LegalIdentityState {siren: siren})
+            WITH siren, check, legal, attestedOrganizations,
+                date(datetime(coalesce(legal.lastObservedAt, check.checkedAt))) AS observedDate
+            WHERE check.status = 'failed' OR observedDate IS NULL OR observedDate < date.realtime('+00:00')
+                OR coalesce(legal.acceptedOrganizations, []) <> attestedOrganizations
+                OR (coalesce(legal.projectedSequence, 0) < legal.acceptedSequence AND EXISTS {
+                    MATCH (:ProcessedMessage {id: legal.acceptedEventId, outcome: 'unattested'})
+                })
+            RETURN siren ORDER BY CASE WHEN check.status = 'failed' THEN 0 ELSE 1 END,
+                coalesce(legal.lastObservedAt, check.checkedAt, ''), siren LIMIT $limit
             """, new { limit }, write: false, token);
         return rows.Select(row => (string)row["siren"]).ToArray();
     }

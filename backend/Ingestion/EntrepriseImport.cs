@@ -14,7 +14,7 @@ internal sealed class EntrepriseImport(
                 throw new InvalidOperationException("Le SIREN doit être rattaché à un organisme dans une source publiée.");
             }
 
-            var entry = await connector.ReadAsync(siren, token)
+            var entry = await connector.ObserveAsync(siren, token)
                 ?? throw new InvalidDataException("Aucune unité légale éligible ne correspond exactement à ce SIREN.");
             var unchanged = await graph.AcceptEntrepriseSnapshotAsync(runId, entry, clock.GetUtcNow().ToString("O"), token);
             ImportRunner.Count(EntrepriseConnector.Source, "valid", 1);
