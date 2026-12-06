@@ -24,13 +24,12 @@ internal sealed class JorfImport(
                 }
             }
 
-            var unchanged = await graph.IsImportedDocumentAsync(snapshot.Document.Id, token);
-            if (!unchanged)
+            if (!await graph.IsAcceptedJorfArchiveAsync(snapshot.Document.Id, token))
             {
                 await graph.WriteJorfAsync(runId, snapshot, token);
             }
 
-            await graph.CompleteJorfAsync(runId, snapshot, unchanged, clock.GetUtcNow().ToString("O"), token);
+            var unchanged = await graph.AcceptJorfArchiveAsync(runId, snapshot, clock.GetUtcNow().ToString("O"), token);
             var facts = snapshot.Acts.Sum(act => act.Facts.Count);
             ImportRunner.Count(Source, "received", snapshot.Texts + snapshot.Articles);
             ImportRunner.Count(Source, "identity_unresolved", facts);
@@ -41,5 +40,5 @@ internal sealed class JorfImport(
                 "Import {Source} {ImportId}. Archive {Filename}{StockCoverage}, {Texts} textes, {Articles} articles, {Acts} actes, {Facts} mesures retenues, archive inchangée {Unchanged}",
                 Source, runId, snapshot.Document.Filename, coverage, snapshot.Texts, snapshot.Articles, snapshot.Acts.Count, facts, unchanged);
             return unchanged;
-        }, cancellationToken);
+        }, cancellationToken, changedOutcome: "accepted");
 }
