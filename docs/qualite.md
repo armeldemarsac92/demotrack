@@ -49,7 +49,7 @@ Le rattrapage des incréments a traité 53 archives du 8 novembre au 6 décembre
 | Lobbying HATVP | 4 129 déclarants, 24 630 exercices, 113 608 activités et 22 848 mentions de clients. Les catégories de responsables visés restent celles déclarées. |
 | Commande publique | Décembre 2026, 30 214 marchés et 31 505 versions. L’extraction a distingué 17 448 modifications et 890 incohérences de dates. Qualification indépendante d’octobre 2026 sur 104 140 marchés et 106 622 versions. |
 | Avis HATVP | 834 références du catalogue officiel. Chaque référence conserve le numéro, la date, le type et le sens publié lorsqu’il existe. |
-| Déports | Trois mesures vérifiées dans les articles des décrets du JORF, avec les dates d’effet attestées. |
+| Déports | 108 décrets recensés dans l’export XML officiel du 23 septembre 2026, après quatre doublons et un lien malformé écarté. Trois articles ont aussi été revérifiés dans le stock du JORF pour le détail de leur portée et leurs dates d’effet. |
 | Notices biographiques | Deux notices institutionnelles et quatre fonctions vérifiées. Sur dix notices sénatoriales sélectionnées par matricule, huit rubriques « Profession » ont produit une piste interne et deux sont restées inconclusives. |
 | Wikidata | 17 assertions de deux QID et leurs révisions et références. Ces pistes restent internes. |
 | CADA | Une pièce de qualification tirée de l’organigramme officiel et une assertion. Les assertions sont conservées pour examen. Le scénario vérifie une publication officielle. |

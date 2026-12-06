@@ -39,7 +39,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<bool> AcceptPreventionAsync(
-        string source, string runId, string[] documentIds, string version, int count, string now,
+        string source, string runId, string[] documentIds, string version, int count, int rejected, int duplicates, string now,
         CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
@@ -78,13 +78,13 @@ internal sealed partial class GraphStore
             FOREACH (document IN documents | MERGE (run)-[:USED]->(document))
             SET state.owner = null, state.leaseUntil = null,
                 run.finishedAt = $now, run.status = CASE WHEN unchanged THEN 'unchanged' ELSE 'accepted' END,
-                run.received = $count, run.valid = $count,
-                run.rejected = 0, run.unresolved = 0, run.duplicates = 0
+                run.received = $count + $rejected + $duplicates, run.valid = $count,
+                run.rejected = $rejected, run.unresolved = 0, run.duplicates = $duplicates
             RETURN unchanged
             """,
             new
             {
-                source, runId, eventId, documentIds, anchor = documentIds[0], version, count, now,
+                source, runId, eventId, documentIds, anchor = documentIds[0], version, count, rejected, duplicates, now,
                 traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString
             }, write: true, token);
         var unchanged = rows.SingleOrDefault()?["unchanged"] as bool?

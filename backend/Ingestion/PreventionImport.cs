@@ -15,6 +15,8 @@ internal sealed class PreventionImport(
         runner.RunAsync(source, async (runId, lease, token) =>
         {
             PreventionFact[] facts;
+            var rejected = 0;
+            var duplicates = 0;
             if (source == EthicsConnector.Source)
             {
                 var opinions = await ethics.ReadAsync(token);
@@ -24,14 +26,14 @@ internal sealed class PreventionImport(
             }
             else
             {
-                var measures = await recusals.ReadAsync(token);
-                facts = measures.Select(measure => new PreventionFact(measure.Id,
-                    measure.Document with { Url = JorfConnector.ExportBaseUrl + measure.Document.Filename },
-                    measure.ActNumber, measure.Role, measure.SignedAt, measure.Locator, measure.ReferenceUrl,
-                    Scope: measure.Scope, TransferTo: measure.TransferTo, EffectiveAt: measure.EffectiveAt)).ToArray();
+                var registry = await recusals.ReadAsync(token);
+                rejected = registry.Rejected;
+                duplicates = registry.Duplicates;
+                facts = registry.Decrees.Select(measure => new PreventionFact(measure.Id, measure.Document,
+                    measure.ActNumber, measure.Role, measure.SignedAt, measure.Locator, measure.ReferenceUrl)).ToArray();
             }
 
-            if (facts.Length < Math.Max(1, lease.Records * 0.8))
+            if (facts.Length < Math.Max(1, lease.Records * 0.8) || rejected > (facts.Length + rejected + duplicates) * 0.2)
             {
                 throw new InvalidDataException("La couverture de la source est anormalement réduite.");
             }
@@ -43,11 +45,13 @@ internal sealed class PreventionImport(
                 await graph.WritePreventionAsync(source, runId, facts, token);
             }
 
-            var unchanged = await graph.AcceptPreventionAsync(source, runId, documentIds, version, facts.Length,
-                clock.GetUtcNow().ToString("O"), token);
+            var unchanged = await graph.AcceptPreventionAsync(source, runId, documentIds, version,
+                facts.Length, rejected, duplicates, clock.GetUtcNow().ToString("O"), token);
             ImportRunner.Count(source, "valid", facts.Length);
-            logger.LogInformation("Import {Source} {ImportId}. {Facts} mesures ou références attestées par la source",
-                source, runId, facts.Length);
+            ImportRunner.Count(source, "rejected", rejected);
+            ImportRunner.Count(source, "duplicate", duplicates);
+            logger.LogInformation("Import {Source} {ImportId}. {Facts} références attestées, {Rejected} écartées, {Duplicates} doublons",
+                source, runId, facts.Length, rejected, duplicates);
             return unchanged;
         }, cancellationToken, changedOutcome: "accepted");
 }
