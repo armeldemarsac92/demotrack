@@ -406,8 +406,6 @@ internal sealed class DailyImportWorker(
             observations.Add(new SourceCheckObservation("entreprises:" + siren, imported, null));
         }
 
-        if (!success) return false;
-
         var connector = services.GetRequiredService<EntrepriseConnector>();
         foreach (var (key, name) in await graph.EmployerNamesToCheckAsync(token))
         {
@@ -415,7 +413,7 @@ internal sealed class DailyImportWorker(
             await graph.RecordEmployerCandidatesAsync(key, url, candidates, clock.GetUtcNow().ToString("O"), token);
         }
 
-        return true;
+        return success;
     }
 
     private async Task<CheckResult> ProbeAsync(
