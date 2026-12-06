@@ -65,6 +65,14 @@ Les deux premiers lots de qualification ont lu 48 XML officiels parmi 1 574 r�
 
 Le relevé des XML a aussi montré que « Département d’élection » désigne un champ du formulaire. La nouvelle dérivation a remplacé la photographie issue des mêmes octets. Elle publie 52 460 activités professionnelles et 258 mandats dont la valeur désigne un organisme. Le titre du mandat et sa référence restent attachés à la déclaration. Le second import de la même version a conservé la photographie. [Export global officiel](https://www.hatvp.fr/livraison/merge/declarations.xml)
 
+## Nominations collectives dans les cabinets
+
+L’extraction JORF reconnaît une introduction de nomination collective à un cabinet et les mentions nominatives qui la suivent. Chaque nomination conserve le passage individuel, le passage commun et leurs deux localisateurs. Une date d’effet explicite dans la mention individuelle prévaut. À défaut, l’extracteur reprend une date d’effet non ambiguë dans l’introduction commune.
+
+La redérivation de la même archive officielle couvrant 1990–2026 a produit 10 100 mesures contre 6 848, dont 3 252 nominations collectives. Neo4j conserve une seule dérivation active du stock, avec les anciens permaliens documentaires consultables. La projection restitue les deux nominations de l’article 2 du cas ci-dessus, avec des prises d’effet distinctes le 28 novembre et le 1ᵉʳ décembre 2025. La cessation de fonctions de l’article 1 reste visible. [Archive historique officielle](https://echanges.dila.gouv.fr/OPENDATA/JORF/Freemium_jorf_global_20261108-140000.tar.gz) · [Arrêté de référence](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052987678)
+
+Le contrôle des dates a retrouvé les quinze nominations au 6 octobre 2025 dans un arrêté et, dans un autre, douze prises d’effet au 12 janvier 2024 ainsi qu’une exception explicite au 18 janvier 2024. Les deux localisateurs ainsi que les identifiants des 28 mesures sont conservés. [Arrêté d’octobre 2025](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052372956) · [Arrêté de janvier 2024](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000048991170)
+
 ## Scrutins historiques de l’Assemblée nationale
 
 Le référentiel AMO20 inclut les députés sortis de la législature courante et les mandats parlementaires qui leur sont rattachés. Le fichier contient les identifiants correspondant aux 90 001 positions initialement sans acteur. Sur la copie de qualification, la projection finale relie les 1 519 969 positions des 10 362 scrutins à un acteur exact, avec zéro position sans acteur ou sans scrutin. Le référentiel projeté comprend 657 acteurs et 19 396 mandats. [Export officiel de l’Assemblée nationale](https://data.assemblee-nationale.fr/acteurs/deputes-en-exercice)

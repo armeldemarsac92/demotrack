@@ -436,7 +436,8 @@ internal sealed class DailyImportWorker(
         var catalogue = await services.GetRequiredService<JorfCatalogueReader>().ReadAsync(token);
         var coverage = await graph.JorfStockCoverageAsync(token, includeAccepted: true);
         if (coverage.Any(window => window.CoverageStart == new DateOnly(1990, 1, 1) &&
-            window.CoverageEnd == window.ArchiveDate && window.Filename == catalogue.LatestStock))
+            window.CoverageEnd == window.ArchiveDate && window.Filename == catalogue.LatestStock &&
+            window.ExtractionVersion == JorfConnector.ExtractionVersion))
         {
             return true;
         }
