@@ -12,6 +12,7 @@ internal sealed class AmendmentsImport(
             var actorSource = isAssembly ? AssembleeConnector.Source : SenatConnector.Source;
             var actorDocumentId = await graph.CurrentParliamentActorsAsync(actorSource, token)
                 ?? throw new InvalidOperationException("Importer les acteurs et mandats avant les amendements.");
+            var collectionVersion = GraphStore.AmendmentCollectionVersion(actorDocumentId);
 
             var stream = isAssembly ? connector.ReadAssembleeAsync(token) : connector.ReadSenatAsync(token);
             SourceDocument? document = null;
@@ -24,7 +25,7 @@ internal sealed class AmendmentsImport(
                 if (document is null)
                 {
                     document = amendment.Document;
-                    unchanged = document.Id == lease.CurrentDocumentId && actorDocumentId == lease.CollectionVersion;
+                    unchanged = document.Id == lease.CurrentDocumentId && collectionVersion == lease.CollectionVersion;
                     if (!unchanged)
                     {
                         await graph.WriteDocumentAsync(source, runId, document, token);

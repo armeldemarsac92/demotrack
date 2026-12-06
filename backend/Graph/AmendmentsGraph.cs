@@ -6,6 +6,12 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
+    // Include the projection version so unchanged archives with unversioned authorship are imported again.
+    private const string AmendmentAuthorshipVersion = "authorship-v2:";
+
+    internal static string AmendmentCollectionVersion(string actorDocumentId) =>
+        AmendmentAuthorshipVersion + actorDocumentId;
+
     public async Task WriteAmendmentsAsync(string source, string actorSource, string runId,
         SourceDocument document, string actorDocumentId, IReadOnlyList<ParliamentaryAmendment> amendments,
         CancellationToken token)
@@ -25,7 +31,7 @@ internal sealed partial class GraphStore
                 UNWIND row.signatories AS signatory
                 MATCH (person:Person {id: $actorSource + ':person:' + signatory.actorId})
                     -[:SUPPORTED_BY]->(:SourceDocument {id: $actorDocumentId})
-                MERGE (person)-[authorship:AUTHORED {role: signatory.role}]->(amendment)
+                MERGE (person)-[authorship:AUTHORED {role: signatory.role, actorDocumentId: $actorDocumentId}]->(amendment)
                 SET authorship.locator = signatory.locator
             }
             """,
@@ -61,7 +67,7 @@ internal sealed partial class GraphStore
             {
                 ["received"] = amendments, ["valid"] = amendments, ["rejected"] = 0, ["duplicates"] = 0,
                 ["signatories"] = signatories
-            }, token, collectionVersion: actorDocumentId);
+            }, token, collectionVersion: AmendmentCollectionVersion(actorDocumentId));
 
     public Task<Dictionary<string, object?>[]> AmendmentsAsync(string id, int skip, int limit, CancellationToken token) =>
         MapsAsync(
@@ -71,9 +77,19 @@ internal sealed partial class GraphStore
             WHERE NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
                 AND NOT EXISTS { MATCH (:Withdrawal {id: amendment.id}) }
                 AND NOT EXISTS { MATCH (:Withdrawal {id: amendment.stableId}) }
+                AND (
+                    state.collectionVersion = $authorshipVersion + authorship.actorDocumentId
+                    OR (authorship.actorDocumentId IS NULL AND (
+                        state.collectionVersion IS NULL OR (
+                            NOT state.collectionVersion STARTS WITH $authorshipVersion AND EXISTS {
+                                MATCH (person)-[:SUPPORTED_BY]->(:SourceDocument {id: state.collectionVersion})
+                            }
+                        )
+                    ))
+                )
             RETURN amendment { .id, .stableId, .externalId, .number, .textId, .status, .date, role: authorship.role, sources: [
                 document {.*, externalId: amendment.externalId, recordUrl: amendment.url, locator: authorship.locator,
                     nature: 'parliamentary-record'}
             ] } AS data ORDER BY data.date DESC, data.id SKIP $skip LIMIT $limit
-            """, new { id, skip, limit }, token);
+            """, new { id, skip, limit, authorshipVersion = AmendmentAuthorshipVersion }, token);
 }
