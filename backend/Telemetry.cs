@@ -14,4 +14,5 @@ internal static class Telemetry
     public static readonly Counter<long> DownloadBytes = Meter.CreateCounter<long>("demotrack.download.bytes", "By");
     public static readonly Counter<long> ProviderErrors = Meter.CreateCounter<long>("demotrack.provider.errors");
     public static readonly Histogram<double> GraphDuration = Meter.CreateHistogram<double>("demotrack.graph.duration", "ms");
+    public static readonly Counter<long> GraphChanges = Meter.CreateCounter<long>("demotrack.graph.changes");
 }

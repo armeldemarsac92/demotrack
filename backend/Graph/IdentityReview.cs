@@ -1,0 +1,35 @@
+namespace Demotrack.Graph;
+
+internal sealed partial class GraphStore
+{
+    public async Task<(long Groups, long Candidates)> RecordIdentityCandidatesAsync(
+        string now, CancellationToken token)
+    {
+        using var activity = Telemetry.Activities.StartActivity("identity.resolve");
+        var rows = await ExecuteAsync(
+            $$"""
+            CALL () {
+                {{ActiveSnapshot}}
+                MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
+                MATCH (position)-[:AT]->(organization:Organization)
+                WHERE {{VisiblePosition}}
+                RETURN DISTINCT person
+                UNION
+                MATCH (person:Person)-[:SUBJECT_OF]->(decision:Decision)-[:SUPPORTED_BY]->(:SourceDocument {imported: true})
+                WHERE NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
+                    AND NOT EXISTS { MATCH (:Withdrawal {id: decision.id}) }
+                RETURN DISTINCT person
+            }
+            WITH toLower(trim(person.name)) AS searchName, collect(DISTINCT person) AS people
+            WHERE size(people) > 1
+            MERGE (review:IdentityCandidateGroup {searchName: searchName})
+            SET review.lastObservedAt = $now, review.status = 'unresolved'
+            FOREACH (person IN people |
+                MERGE (review)-[candidate:HAS_CANDIDATE]->(person)
+                SET candidate.lastObservedAt = $now)
+            RETURN count(review) AS groups, coalesce(sum(size(people)), 0) AS candidates
+            """, new { now }, write: true, token);
+        var row = rows.Single();
+        return ((long)row["groups"], (long)row["candidates"]);
+    }
+}

@@ -20,8 +20,24 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT legal_text_id IF NOT EXISTS FOR (n:LegalText) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT decision_id IF NOT EXISTS FOR (n:Decision) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT declaration_id IF NOT EXISTS FOR (n:Declaration) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT parliamentary_vote_id IF NOT EXISTS FOR (n:ParliamentaryVote) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT public_contract_id IF NOT EXISTS FOR (n:PublicContract) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT public_contract_version_id IF NOT EXISTS FOR (n:PublicContractVersion) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT public_contract_modification_id IF NOT EXISTS FOR (n:PublicContractModification) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT lobbying_exercise_id IF NOT EXISTS FOR (n:LobbyingExercise) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT lobbying_activity_id IF NOT EXISTS FOR (n:LobbyingActivity) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT lobbying_action_id IF NOT EXISTS FOR (n:LobbyingAction) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT wikidata_candidate_id IF NOT EXISTS FOR (n:WikidataCandidate) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT ethics_opinion_id IF NOT EXISTS FOR (n:EthicsOpinion) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT recusal_id IF NOT EXISTS FOR (n:Recusal) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT identity_candidate_group IF NOT EXISTS FOR (n:IdentityCandidateGroup) REQUIRE n.searchName IS UNIQUE",
+            "CREATE CONSTRAINT cada_assertion_id IF NOT EXISTS FOR (n:CadaAssertion) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT amendment_id IF NOT EXISTS FOR (n:Amendment) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT inpi_record_id IF NOT EXISTS FOR (n:InpiReviewedRecord) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX organization_snapshot IF NOT EXISTS FOR (n:OrganizationRecord) ON (n.documentId)",
             "CREATE INDEX organization_siren IF NOT EXISTS FOR (n:OrganizationRecord) ON (n.siren)",
+            "CREATE INDEX decp_siren IF NOT EXISTS FOR (n:Organization) ON (n.decpSiren)",
+            "CREATE INDEX position_sector IF NOT EXISTS FOR (n:Position) ON (n.sector)",
             "CREATE INDEX import_source IF NOT EXISTS FOR (n:ImportRun) ON (n.source)"
         ];
         foreach (var constraint in constraints)
@@ -41,20 +57,27 @@ internal sealed partial class GraphStore(IDriver driver)
         await using var session = driver.AsyncSession(options => options.WithDatabase("neo4j"));
         try
         {
-            async Task<List<IRecord>> RunAsync(IAsyncQueryRunner transaction)
+            async Task<(List<IRecord> Rows, ICounters Counters)> RunAsync(IAsyncQueryRunner transaction)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var cursor = await transaction.RunAsync(cypher, parameters ?? new { });
                 var rows = await cursor.ToListAsync(cancellationToken);
-                await cursor.ConsumeAsync();
-                return rows;
+                var summary = await cursor.ConsumeAsync();
+                return (rows, summary.Counters);
             }
 
             var result = write
                 ? await session.ExecuteWriteAsync(RunAsync)
                 : await session.ExecuteReadAsync(RunAsync);
-            activity?.SetTag("graph.result.count", result.Count);
-            return result;
+            activity?.SetTag("graph.result.count", result.Rows.Count);
+            if (write)
+            {
+                RecordChange("nodes_created", result.Counters.NodesCreated);
+                RecordChange("relationships_created", result.Counters.RelationshipsCreated);
+                RecordChange("properties_set", result.Counters.PropertiesSet);
+                RecordChange("nodes_deleted", result.Counters.NodesDeleted);
+            }
+            return result.Rows;
         }
         catch (Exception exception)
         {
@@ -66,6 +89,11 @@ internal sealed partial class GraphStore(IDriver driver)
             Telemetry.GraphDuration.Record(
                 Stopwatch.GetElapsedTime(started).TotalMilliseconds, new KeyValuePair<string, object?>("operation", operation));
         }
+    }
+
+    private static void RecordChange(string kind, int count)
+    {
+        if (count > 0) Telemetry.GraphChanges.Add(count, new KeyValuePair<string, object?>("operation", kind));
     }
 
     public async Task CheckAsync(CancellationToken cancellationToken) =>

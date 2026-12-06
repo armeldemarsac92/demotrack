@@ -36,8 +36,38 @@ builder.Services.AddSingleton<HatvpConnector>();
 builder.Services.AddSingleton<HatvpImport>();
 builder.Services.AddSingleton<EntrepriseConnector>();
 builder.Services.AddSingleton<EntrepriseImport>();
+builder.Services.AddSingleton<AssembleeConnector>();
+builder.Services.AddSingleton<AssembleeImport>();
+builder.Services.AddSingleton<AssembleeVotes>();
+builder.Services.AddSingleton<SenatConnector>();
+builder.Services.AddSingleton<SenatImport>();
+builder.Services.AddSingleton<SenatVotes>();
+builder.Services.AddSingleton<ParliamentVotesImport>();
+builder.Services.AddSingleton<AmendmentsConnector>();
+builder.Services.AddSingleton<AmendmentsImport>();
+builder.Services.AddSingleton<DecpConnector>();
+builder.Services.AddSingleton<DecpImport>();
+builder.Services.AddSingleton<LobbyingConnector>();
+builder.Services.AddSingleton<LobbyingImport>();
+builder.Services.AddSingleton<EthicsConnector>();
+builder.Services.AddSingleton<RecusalConnector>();
+builder.Services.AddSingleton<PreventionImport>();
+builder.Services.AddSingleton<WikidataConnector>();
+builder.Services.AddSingleton<WikidataImport>();
+builder.Services.AddSingleton<CadaConnector>();
+builder.Services.AddSingleton<InpiConnector>();
+builder.Services.AddSingleton<InternalDocumentImport>();
+InpiConnector.AddClient(builder.Services);
+builder.Services.AddSingleton<BiographyConnector>();
+builder.Services.AddSingleton<BiographyImport>();
 builder.Services.AddHostedService<DailyImports>();
-foreach (var source in new[] { DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, EntrepriseConnector.Source })
+foreach (var source in new[]
+{
+    DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, EntrepriseConnector.Source,
+    AssembleeConnector.Source, SenatConnector.Source, BiographyConnector.Source, DecpConnector.Source, LobbyingConnector.Source,
+    EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source,
+    AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource
+})
 {
     builder.Services.AddHttpClient(source, client =>
     {
@@ -81,9 +111,12 @@ var graph = app.Services.GetRequiredService<GraphStore>();
 
 if (args.Length != 0)
 {
-    if (args is not (["import", "dila" or "hatvp"] or ["import", "jorf" or "entreprises", _] or ["withdraw", _, _]))
+    if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
+        or "biographies" or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
+        or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
+        or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit"]))
     {
-        Console.Error.WriteLine("Usage : Demotrack import dila | import hatvp | import jorf <stock|archive> | import entreprises <SIREN> | withdraw <id> <motif>");
+        Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
         return 2;
     }
 
@@ -95,7 +128,30 @@ if (args.Length != 0)
         eventArgs.Cancel = true;
         command.Cancel();
     };
+    if (args is ["import", "inpi", _] && (string.IsNullOrWhiteSpace(builder.Configuration["Inpi:Username"]) ||
+        string.IsNullOrWhiteSpace(builder.Configuration["Inpi:Password"])))
+    {
+        Console.Error.WriteLine(InpiConnector.AccessPrerequisite);
+        return 2;
+    }
+
     await graph.InitializeAsync(command.Token);
+    if (args is ["identity", "audit"])
+    {
+        var (groups, candidates) = await graph.RecordIdentityCandidatesAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        Console.WriteLine($"{groups} groupes d’homonymes, {candidates} fiches à vérifier.");
+        traces.ForceFlush();
+        return 0;
+    }
+
+    if (args is ["purge-withdrawn", var id])
+    {
+        var result = await graph.PurgeWithdrawnAsync(id, DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        Console.WriteLine($"{result.Status}. Nœuds supprimés {result.DeletedNodes}, liens de preuve supprimés {result.DeletedProofs}.");
+        traces.ForceFlush();
+        return result.Status is "purged" or "already_purged" ? 0 : 1;
+    }
+
     if (args[0] == "import")
     {
         var success = args[1] switch
@@ -103,6 +159,25 @@ if (args.Length != 0)
             "dila" => await app.Services.GetRequiredService<DilaImport>().RunAsync(command.Token),
             "hatvp" => await app.Services.GetRequiredService<HatvpImport>().RunAsync(command.Token),
             "entreprises" => await app.Services.GetRequiredService<EntrepriseImport>().RunAsync(args[2], command.Token),
+            "assemblee" => await app.Services.GetRequiredService<AssembleeImport>().RunAsync(command.Token),
+            "senat" => await app.Services.GetRequiredService<SenatImport>().RunAsync(command.Token),
+            "assemblee-votes" => await app.Services.GetRequiredService<ParliamentVotesImport>().RunAsync(
+                AssembleeVotes.Source, AssembleeConnector.Source,
+                app.Services.GetRequiredService<AssembleeVotes>().ReadAsync(command.Token), command.Token),
+            "senat-votes" => await app.Services.GetRequiredService<ParliamentVotesImport>().RunAsync(
+                SenatVotes.Source, SenatConnector.Source,
+                app.Services.GetRequiredService<SenatVotes>().ReadAsync(command.Token), command.Token),
+            "assemblee-amendments" or "senat-amendments" =>
+                await app.Services.GetRequiredService<AmendmentsImport>().RunAsync(args[1], command.Token),
+            "biographies" => await app.Services.GetRequiredService<BiographyImport>().RunAsync(
+                args.Length == 3 ? args[2] : Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath),
+                command.Token),
+            "decp" => await app.Services.GetRequiredService<DecpImport>().RunAsync(args[2], command.Token),
+            "lobbying" => await app.Services.GetRequiredService<LobbyingImport>().RunAsync(command.Token),
+            "ethics" or "recusals" => await app.Services.GetRequiredService<PreventionImport>().RunAsync(args[1], command.Token),
+            "wikidata" => await app.Services.GetRequiredService<WikidataImport>().RunAsync(command.Token),
+            "cada" => await app.Services.GetRequiredService<InternalDocumentImport>().ReadCadaAsync(args[2], args[3], command.Token),
+            "inpi" => await app.Services.GetRequiredService<InternalDocumentImport>().ReadInpiAsync(args[2], command.Token),
             _ => await app.Services.GetRequiredService<JorfImport>().RunAsync(args[2], command.Token)
         };
         traces.ForceFlush();
