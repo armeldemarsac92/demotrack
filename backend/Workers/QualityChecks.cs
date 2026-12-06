@@ -11,7 +11,9 @@ internal sealed class QualityChecks(GraphStore graph, TimeProvider clock, ILogge
     public async Task<Dictionary<string, object?>> RunAsync(CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("quality.graph.check");
-        var result = await graph.RecordGraphQualityAsync(clock.GetUtcNow().ToString("O"), token);
+        var now = clock.GetUtcNow().ToString("O");
+        await graph.RecordIdentityCandidatesAsync(now, token);
+        var result = await graph.RecordGraphQualityAsync(now, token);
         foreach (var (check, count) in result)
         {
             if (count is not long value) continue;
