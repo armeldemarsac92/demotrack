@@ -45,6 +45,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT identity_link_id IF NOT EXISTS FOR (n:IdentityLink) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT canonical_person_id IF NOT EXISTS FOR (n:CanonicalPerson) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT employer_candidate_search_id IF NOT EXISTS FOR (n:EmployerCandidateSearch) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT graph_quality_id IF NOT EXISTS FOR (n:GraphQuality) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX organization_snapshot IF NOT EXISTS FOR (n:OrganizationRecord) ON (n.documentId)",
             "CREATE INDEX organization_siren IF NOT EXISTS FOR (n:OrganizationRecord) ON (n.siren)",
             "CREATE INDEX decp_siren IF NOT EXISTS FOR (n:Organization) ON (n.decpSiren)",
