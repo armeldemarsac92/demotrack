@@ -3,8 +3,8 @@ using Demotrack.Ingestion;
 namespace Demotrack.Graph;
 
 internal sealed record SourceLease(
-    string? CurrentDocumentId, string? PublishedAt, long Organizations, long Positions, long Links, long Records,
-    string? ExportLastModified, string? CollectionVersion, string? AcceptedDocumentId, string? AcceptedPublishedAt);
+    string? CurrentDocumentId, long Organizations, long Positions, long Links, long Records, string? CollectionVersion,
+    string? AcceptedDocumentId, string? LatestObservedPublishedAt, string? LatestObservedExportLastModified);
 
 internal sealed partial class GraphStore
 {
@@ -21,14 +21,19 @@ internal sealed partial class GraphStore
                 SET previous.status = 'abandoned', previous.finishedAt = $now)
             SET state.owner = $runId, state.leaseUntil = datetime() + duration({minutes: $leaseMinutes})
             CREATE (:ImportRun {id: $runId, source: $source, startedAt: $now, status: 'running'})
-            RETURN state.currentDocumentId AS documentId, state.publishedAt AS publishedAt,
+            RETURN state.currentDocumentId AS documentId,
                 coalesce(state.acceptedOrganizations, state.organizations, 0) AS organizations,
                 coalesce(state.acceptedPositions, state.positions, 0) AS positions,
                 coalesce(state.acceptedHierarchyLinks, state.hierarchyLinks, 0) AS links,
                 coalesce(state.acceptedRecords, state.records, 0) AS records,
-                coalesce(state.acceptedExportLastModified, state.exportLastModified) AS lastModified,
                 state.collectionVersion AS collectionVersion,
-                state.acceptedDocumentId AS acceptedDocumentId, state.acceptedPublishedAt AS acceptedPublishedAt
+                CASE WHEN $source = 'hatvp' AND NOT EXISTS {
+                    MATCH (:DomainEvent {idempotencyKey: state.id + ':' + toString(state.acceptedSequence),
+                        eventType: 'SourceSnapshotValidated', schemaVersion: 1})
+                } THEN null ELSE state.acceptedDocumentId END AS acceptedDocumentId,
+                coalesce(state.latestObservedPublishedAt, state.acceptedPublishedAt, state.publishedAt) AS latestObservedPublishedAt,
+                coalesce(state.latestObservedExportLastModified, state.acceptedExportLastModified,
+                    state.exportLastModified) AS latestObservedExportLastModified
             """,
             new { source, runId, now, leaseMinutes = source is "jorf" or "recusals" ? 30 : 15 }, write: true, cancellationToken);
         if (result.Count == 0)
@@ -37,10 +42,10 @@ internal sealed partial class GraphStore
         }
 
         var row = result[0];
-        return new SourceLease(row["documentId"] as string, row["publishedAt"] as string,
+        return new SourceLease(row["documentId"] as string,
             (long)row["organizations"], (long)row["positions"], (long)row["links"], (long)row["records"],
-            row["lastModified"] as string, row["collectionVersion"] as string,
-            row["acceptedDocumentId"] as string, row["acceptedPublishedAt"] as string);
+            row["collectionVersion"] as string, row["acceptedDocumentId"] as string,
+            row["latestObservedPublishedAt"] as string, row["latestObservedExportLastModified"] as string);
     }
 
     public async Task WriteDilaAsync(string runId, DilaSnapshot snapshot, CancellationToken cancellationToken)
