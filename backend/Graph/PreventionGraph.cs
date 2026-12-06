@@ -129,7 +129,7 @@ internal sealed partial class GraphStore
             FOREACH (_ IN CASE WHEN outcome = 'superseded' THEN [1] ELSE [] END |
                 SET run.status = 'superseded'
             )
-            FOREACH (_ IN CASE WHEN processed IS NOT NULL OR outcome = 'duplicate' THEN [] ELSE [1] END |
+            FOREACH (_ IN CASE WHEN outcome = 'duplicate' THEN [] ELSE [1] END |
                 MERGE (receipt:ProcessedMessage {id: event.id})
                 ON CREATE SET receipt.projection = $source, receipt.processedAt = $now, receipt.outcome = outcome
             )
