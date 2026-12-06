@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Demotrack.Events;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Graph;
@@ -13,15 +15,19 @@ internal sealed partial class GraphStore
     public Task WriteDecpDocumentAsync(string runId, SourceDocument document, CancellationToken token) =>
         WriteDocumentAsync(DecpConnector.Source, runId, document, token);
 
-    public async Task<DecpPublication?> GetCurrentDecpPublicationAsync(string filename, CancellationToken token)
+    public async Task<DecpPublication?> GetLatestDecpPublicationAsync(string filename, CancellationToken token)
     {
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: 'decp'})
-            UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS priorId
-            MATCH (document:SourceDocument {id: priorId, filename: $filename, imported: true})
+            OPTIONAL MATCH (month:DecpMonth {filename: $filename})
+            WITH state, month
+            UNWIND CASE WHEN month IS NOT NULL THEN [month.acceptedDocumentId]
+                ELSE coalesce(state.currentDocumentIds, [state.currentDocumentId]) END AS priorId
+            MATCH (document:SourceDocument {id: priorId, filename: $filename, connector: 'decp'})
+            WHERE month IS NOT NULL OR document.imported = true
             RETURN DISTINCT document.id AS id, document.publishedAt AS publishedAt, document.url AS url,
-                coalesce(document.decpIdentifiersValidated, false) AS identifiersValidated
+                month IS NOT NULL OR coalesce(document.decpIdentifiersValidated, false) AS identifiersValidated
             """, new { filename }, write: false, token);
         var row = rows.SingleOrDefault();
         return row is null ? null : new DecpPublication((string)row["id"], (string?)row["publishedAt"],
@@ -104,39 +110,111 @@ internal sealed partial class GraphStore
         return (long)rows.Single()["missing"];
     }
 
-    public async Task CompleteDecpAsync(string runId, string documentId, string? publishedAt, bool unchanged, string now,
-        DecpCounts counts, CancellationToken token)
+    public async Task AcceptDecpSnapshotAsync(string runId, SourceDocument sourceDocument, DecpPublication? prior,
+        bool unchanged, string now, DecpCounts counts, CancellationToken token)
     {
+        using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
+        var eventId = Guid.ParseExact(runId, "N").ToString("D");
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: 'decp'})
             SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
             WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
-            MATCH (run:ImportRun {id: $runId}), (document:SourceDocument {id: $documentId})
-            WITH state, run, document, COLLECT {
+            MATCH (run:ImportRun {id: $runId, source: state.id}),
+                (document:SourceDocument {id: $documentId, connector: state.id})
+            WITH state, run, document, coalesce(state.acceptedSequence, 0) + 1 AS sequence
+            FOREACH (_ IN CASE WHEN $unchanged THEN [] ELSE [1] END |
+                MERGE (month:DecpMonth {filename: document.filename})
+                ON CREATE SET month.projectedSequence = 0
+                SET month.acceptedDocumentId = document.id, month.acceptedSequence = sequence,
+                    state.acceptedSequence = sequence,
+                    document.publishedAt = $publishedAt
+                CREATE (event:DomainEvent {
+                    id: $eventId, eventType: 'SourceSnapshotValidated', schemaVersion: 1,
+                    aggregateType: 'Source', aggregateId: state.id, aggregateSequence: sequence,
+                    source: state.id, sourceDocumentId: document.id, importRunId: run.id,
+                    observedAt: $observedAt, recordedAt: $now, sourcePublishedAt: $publishedAt,
+                    idempotencyKey: state.id + ':' + toString(sequence), partitionKey: state.id, correlationId: run.id,
+                    producerVersion: '1', derivationRuleVersion: '1', reconciliationMode: $mode,
+                    records: $versions, contracts: $contracts
+                })
+                SET event.traceParent = $traceParent, event.traceState = $traceState
+                CREATE (event)-[:BASED_ON]->(document)
+                CREATE (:OutboxMessage {id: event.id, status: 'pending', attempts: 0,
+                    availableAt: datetime(), createdAt: datetime()})
+            )
+            SET state.owner = null, state.leaseUntil = null,
+                run.finishedAt = $now, run.status = CASE WHEN $unchanged THEN 'unchanged' ELSE 'accepted' END,
+                run.publishedAt = $publishedAt, run.received = $occurrences, run.valid = $versions,
+                run.duplicates = $occurrences - $versions, run.contracts = $contracts
+            MERGE (run)-[:USED]->(document)
+            RETURN run.id AS id
+            """, new
+            {
+                runId, eventId, documentId = sourceDocument.Id, now, unchanged,
+                publishedAt = prior?.Id == sourceDocument.Id ? prior.PublishedAt : sourceDocument.PublishedAt,
+                mode = prior is null ? "bootstrap" : "live",
+                observedAt = sourceDocument.CollectedAt,
+                traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString,
+                contracts = counts.Contracts, versions = counts.Versions, occurrences = counts.Occurrences
+            }, write: true, token);
+        if (rows.Count == 0)
+        {
+            throw new InvalidOperationException("La validation DECP a perdu son verrou.");
+        }
+        activity?.SetTag("source", DecpConnector.Source);
+        activity?.SetTag("event.id", unchanged ? null : eventId);
+        activity?.SetTag("source.document.id", sourceDocument.Id);
+    }
+
+    public async Task<string> ProjectDecpSnapshotAsync(SourceSnapshotValidated snapshot, string now, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (event:DomainEvent {id: $eventId, source: 'decp', eventType: 'SourceSnapshotValidated', schemaVersion: 1})
+                -[:BASED_ON]->(document:SourceDocument {id: $documentId, connector: 'decp'})
+            WHERE event.sourceDocumentId = document.id AND event.aggregateSequence = $sequence AND $source = event.source
+            MATCH (state:SourceState {id: 'decp'}), (run:ImportRun {id: event.importRunId, source: 'decp'})
+            SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
+            WITH event, document, run, state
+            MATCH (month:DecpMonth {filename: document.filename})
+            OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
+            WITH event, document, run, state, month,
+                CASE WHEN processed IS NOT NULL THEN 'duplicate'
+                    WHEN month.acceptedSequence <> event.aggregateSequence OR month.acceptedDocumentId <> document.id
+                        OR month.projectedSequence >= event.aggregateSequence THEN 'superseded'
+                    ELSE 'projected' END AS outcome
+            WITH event, document, run, state, month, outcome, COLLECT {
                 UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS priorId
                 MATCH (prior:SourceDocument {id: priorId})
                 WHERE prior.filename <> document.filename
                 RETURN prior.id
             } AS otherMonths
-            SET state.currentDocumentIds = otherMonths + [document.id],
-                state.currentDocumentId = document.id, state.publishedAt = $publishedAt,
-                state.lastSuccessfulAt = $now, state.owner = null, state.leaseUntil = null, state.records = $versions,
-                run.finishedAt = $now, run.status = $status, run.publishedAt = $publishedAt,
-                run.received = $occurrences, run.valid = $versions, run.duplicates = $occurrences - $versions,
-                run.contracts = $contracts, document.imported = true, document.publishedAt = $publishedAt,
-                document.decpIdentifiersValidated = true
-            MERGE (run)-[:USED]->(document)
-            RETURN run.id AS id
+            FOREACH (_ IN CASE WHEN outcome = 'projected' THEN [1] ELSE [] END |
+                SET state.currentDocumentIds = otherMonths + [document.id], state.lastSuccessfulAt = $now,
+                    month.projectedSequence = event.aggregateSequence, document.imported = true,
+                    document.decpIdentifiersValidated = true, run.status = 'succeeded', run.projectedAt = $now
+            )
+            // Keep the source-wide summary in acceptance order.
+            FOREACH (_ IN CASE WHEN outcome = 'projected' AND
+                coalesce(state.projectedSequence, 0) < event.aggregateSequence THEN [1] ELSE [] END |
+                SET state.projectedSequence = event.aggregateSequence, state.currentDocumentId = document.id,
+                    state.publishedAt = event.sourcePublishedAt, state.records = event.records
+            )
+            FOREACH (_ IN CASE WHEN outcome = 'superseded' THEN [1] ELSE [] END |
+                SET run.status = 'superseded'
+            )
+            FOREACH (_ IN CASE WHEN outcome = 'duplicate' THEN [] ELSE [1] END |
+                CREATE (:ProcessedMessage {id: event.id, projection: 'decp', processedAt: $now, outcome: outcome})
+            )
+            RETURN outcome
             """, new
             {
-                runId, documentId, publishedAt, now, status = unchanged ? "unchanged" : "succeeded",
-                contracts = counts.Contracts, versions = counts.Versions, occurrences = counts.Occurrences
+                eventId = snapshot.EventId.ToString("D"), source = snapshot.Source, documentId = snapshot.SourceDocumentId,
+                sequence = snapshot.AggregateSequence, now
             }, write: true, token);
-        if (rows.Count == 0)
-        {
-            throw new InvalidOperationException("La publication DECP a perdu son verrou.");
-        }
+        return rows.SingleOrDefault()?["outcome"] as string
+            ?? throw new InvalidDataException("Le message DECP ne correspond à aucun événement validé.");
     }
 
     public Task<Dictionary<string, object?>[]> ContractsAsync(string organizationId, int skip, int limit, CancellationToken token) =>

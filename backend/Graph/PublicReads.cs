@@ -268,8 +268,12 @@ internal sealed partial class GraphStore
                 .duplicates, .excluded, .contradictions, publishedAt: state.publishedAt, lastSuccessfulAt: state.lastSuccessfulAt,
                 acceptedPublishedAt: CASE WHEN state.id = 'jorf' THEN state.acceptedPublishedAt ELSE accepted.sourcePublishedAt END,
                 lastAcceptedAt: CASE WHEN state.id = 'jorf' THEN state.lastAcceptedAt ELSE accepted.recordedAt END,
-                projectionPending: CASE WHEN state.id = 'jorf' THEN coalesce(state.pendingProjections, 0) > 0
-                    ELSE coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) END } AS data
+                projectionPending: CASE state.id
+                    WHEN 'jorf' THEN coalesce(state.pendingProjections, 0) > 0
+                    WHEN 'decp' THEN EXISTS {
+                    MATCH (month:DecpMonth)
+                    WHERE month.acceptedSequence > month.projectedSequence
+                } ELSE coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) END } AS data
             ORDER BY run.source
             """, null, cancellationToken);
 
