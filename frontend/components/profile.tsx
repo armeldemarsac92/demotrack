@@ -12,6 +12,8 @@ const statusLabels = {
   historical: "Fonction passée",
   appointed: "Nomination",
   declared: "Fonction déclarée",
+  "parliamentary-mandate": "Mandat parlementaire",
+  documented: "Fonction documentée",
   planned: "Fonction envisagée",
   unknown: "Statut inconnu",
 };

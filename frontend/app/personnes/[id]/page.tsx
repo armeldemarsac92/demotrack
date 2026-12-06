@@ -37,6 +37,15 @@ export default async function PersonPage({ params }: Props) {
           <h2>Chronologie des fonctions</h2>
           <p>Les dates indiquent le début, la fin ou l’observation d’une fonction selon le document disponible.</p>
           <Timeline positions={person.positions} entity={person} />
+          {person.positions.length >= 100 && (
+            <Link className="text-link" href={`/personnes/${encodeURIComponent(person.id)}/carriere`}>Voir toutes les fonctions</Link>
+          )}
+          {(/^(assemblee|senat):person:/.test(person.id)) && (
+            <nav className="filters" aria-label="Travaux parlementaires">
+              <Link className="filter" href={`/personnes/${encodeURIComponent(person.id)}/votes`}>Votes nominatifs</Link>
+              <Link className="filter" href={`/personnes/${encodeURIComponent(person.id)}/amendements`}>Amendements signés</Link>
+            </nav>
+          )}
           {!!person.decisions?.length && <>
             <h2>Actes concernant cette personne</h2>
             <Decisions decisions={person.decisions} />

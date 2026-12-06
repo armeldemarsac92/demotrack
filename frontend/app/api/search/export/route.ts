@@ -1,12 +1,15 @@
-import { MAX_SEARCH_LENGTH, fetchApi, readKind, withQuery } from "@/lib/api";
+import { MAX_SEARCH_LENGTH, fetchApi, readCareer, readKind, withQuery } from "@/lib/api";
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const q = params.get("q")?.trim() ?? "";
   const kind = readKind(params.get("kind") ?? "");
-  if (!q || q.length > MAX_SEARCH_LENGTH) return Response.json({ error: `Indiquez une recherche de 1 à ${MAX_SEARCH_LENGTH} caractères.` }, { status: 400 });
+  const career = readCareer(params.get("career") ?? "");
+  if ((!q && !career) || q.length > MAX_SEARCH_LENGTH) {
+    return Response.json({ error: "Indiquez un terme de recherche ou un filtre de parcours." }, { status: 400 });
+  }
   try {
-    const upstream = await fetchApi(withQuery("/api/search/export", { q, kind }));
+    const upstream = await fetchApi(withQuery("/api/search/export", { q, kind, career }));
     if (!upstream.ok) {
       await upstream.body?.cancel();
       const status = upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502;
