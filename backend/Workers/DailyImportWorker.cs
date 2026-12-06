@@ -143,6 +143,11 @@ internal sealed class DailyImportWorker(
             {
                 await services.GetRequiredService<IdentityReconciler>().RunAsync(ct);
                 return new CheckResult();
+            }, CanWait: true),
+            new("quality", async (_, ct) =>
+            {
+                await services.GetRequiredService<QualityChecks>().RunAsync(ct);
+                return new CheckResult();
             }, CanWait: true)
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
