@@ -57,18 +57,19 @@ internal sealed partial class GraphStore
         return rows.Select(row => (string)row["filename"]).ToArray();
     }
 
-    public async Task<string[]> EnrichedSirensAsync(CancellationToken token)
+    public async Task<string[]> SirensToRefreshAsync(int limit, CancellationToken token)
     {
         var rows = await ExecuteAsync(
             ActiveSnapshot +
             $$"""
             MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
-            MATCH (organization)-[identity:REGISTERED_AS]->(evidence:SourceDocument {imported: true})
-            WHERE record.siren = identity.siren AND {{VisibleOrganization}} AND {{VisibleRecordProof}}
-            WITH record.siren AS siren, max(evidence.collectedAt) AS checkedAt
+            WHERE record.siren =~ '^[0-9]{9}$' AND {{VisibleOrganization}} AND {{VisibleRecordProof}}
+            WITH DISTINCT record.siren AS siren
             OPTIONAL MATCH (check:SyncCheck {source: 'entreprises:' + siren})
-            RETURN siren ORDER BY coalesce(check.checkedAt, checkedAt), siren LIMIT 100
-            """, null, write: false, token);
+            WITH siren, check
+            WHERE check.checkedAt IS NULL OR date(datetime(check.checkedAt)) < date.realtime('+00:00')
+            RETURN siren ORDER BY coalesce(check.checkedAt, ''), siren LIMIT $limit
+            """, new { limit }, write: false, token);
         return rows.Select(row => (string)row["siren"]).ToArray();
     }
 
