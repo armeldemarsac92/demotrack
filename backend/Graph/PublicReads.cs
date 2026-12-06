@@ -101,7 +101,7 @@ internal sealed partial class GraphStore
                     MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                     WHERE identity.siren = record.siren
                     RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}]} AS entry
-                    ORDER BY registry.collectedAt DESC, registry.id LIMIT 1
+                    ORDER BY coalesce(identity.lastObservedAt, registry.collectedAt) DESC, registry.id LIMIT 1
                 }),
                 parents: COLLECT {
                     MATCH (organization)-[relation:PART_OF {documentId: document.id}]->(parent:Organization)
