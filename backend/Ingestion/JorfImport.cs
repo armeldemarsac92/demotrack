@@ -10,7 +10,7 @@ internal sealed class JorfImport(
     public Task<bool> RunAsync(string archiveName, CancellationToken cancellationToken) =>
         runner.RunAsync(Source, async (runId, _, token) =>
         {
-            if (archiveName != "stock" && !await graph.HasJorfStockAsync(token))
+            if (archiveName.StartsWith("JORF_", StringComparison.Ordinal) && !await graph.HasJorfStockAsync(token))
             {
                 throw new InvalidOperationException("Intégrer d’abord le dernier stock officiel avec import jorf stock.");
             }

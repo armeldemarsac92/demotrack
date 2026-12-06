@@ -75,7 +75,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         await CopyBoundedAsync(gzip, tar, MaxTarBytes, timeout.Token);
         tar.Position = 0;
         var parsed = await ParseAsync(tar, $"{archiveName[5..20]}/jorf/global/",
-            PublicationWindow.Recent(archiveDate), stock: false, timeout.Token);
+            new PublicationWindow(new DateOnly(1990, 1, 1), archiveDate, AllowUndatedStructure: true),
+            stock: false, timeout.Token);
         return CreateSnapshot(parsed, archiveName, url, archiveDate, hash);
     }
 

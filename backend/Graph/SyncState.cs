@@ -17,17 +17,6 @@ internal sealed partial class GraphStore
         return rows.Count == 0 ? null : new SourceValidator(rows[0]["etag"] as string, rows[0]["lastModified"] as string);
     }
 
-    public async Task<string[]> ImportedJorfFilenamesAsync(CancellationToken token)
-    {
-        var rows = await ExecuteAsync(
-            """
-            MATCH (document:SourceDocument {connector: 'jorf', imported: true})
-            WHERE NOT document.id CONTAINS ':year:'
-            RETURN DISTINCT document.filename AS filename
-            """, null, write: false, token);
-        return rows.Select(row => (string)row["filename"]).ToArray();
-    }
-
     public async Task<string[]> FollowedDecpFilenamesAsync(CancellationToken token)
     {
         var rows = await ExecuteAsync(

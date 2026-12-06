@@ -120,6 +120,7 @@ internal sealed class DailyImportWorker(
             new("dila", (_, ct) => ProbeAsync("dila", DilaConnector.ExportUrl, services.GetRequiredService<DilaImport>().RunAsync, ct)),
             new("hatvp", (_, ct) => ProbeAsync("hatvp", HatvpConnector.ExportUrl, services.GetRequiredService<HatvpImport>().RunAsync, ct)),
             new("jorf", (_, ct) => ImportResultAsync(RefreshJorfAsync(ct))),
+            new("jorf-history", (_, ct) => ImportResultAsync(RefreshJorfHistoryAsync(ct)), CadenceDays: 7, CanWait: true),
             new("lobbying", (_, ct) => ProbeAsync("lobbying", LobbyingConnector.ExportUrl, services.GetRequiredService<LobbyingImport>().RunAsync, ct)),
             new("assemblee", RefreshAssemblyAsync),
             new("senat", RefreshSenateAsync),
@@ -134,8 +135,12 @@ internal sealed class DailyImportWorker(
             new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true)
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
-        return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}",
-            job.Name != "wikidata" || biographiesEnabled)).ToArray();
+        return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
+        {
+            "wikidata" => biographiesEnabled,
+            "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
+            _ => true
+        })).ToArray();
     }
 
     private Task PrepareSchedulesAsync(IEnumerable<Job> jobs, CancellationToken token) =>
@@ -346,7 +351,7 @@ internal sealed class DailyImportWorker(
         var connector = services.GetRequiredService<JorfCatalogueReader>();
         var import = services.GetRequiredService<JorfImport>();
         var catalogue = await connector.ReadAsync(token);
-        var filenames = await graph.ImportedJorfFilenamesAsync(token);
+        var filenames = await graph.AcceptedJorfFilenamesAsync(token);
         var stock = filenames.Where(name => name.StartsWith("Freemium_", StringComparison.Ordinal)).Max();
         if (stock is null)
         {
@@ -364,6 +369,22 @@ internal sealed class DailyImportWorker(
         }
 
         return completed;
+    }
+
+    private async Task<bool> RefreshJorfHistoryAsync(CancellationToken token)
+    {
+        if (!await graph.HasJorfStockAsync(token)) return false;
+
+        var catalogue = await services.GetRequiredService<JorfCatalogueReader>().ReadAsync(token);
+        var coverage = await graph.JorfStockCoverageAsync(token, includeAccepted: true);
+        if (coverage.Any(window => window.CoverageStart == new DateOnly(1990, 1, 1) &&
+            window.CoverageEnd == window.ArchiveDate && window.Filename == catalogue.LatestStock))
+        {
+            return true;
+        }
+
+        var year = catalogue.LatestStock.AsSpan("Freemium_jorf_global_".Length, 4);
+        return await services.GetRequiredService<JorfImport>().RunAsync($"stock:1990-{year}", token);
     }
 
     private async Task<bool> RefreshRecusalsAsync(List<SourceCheckObservation> observations, CancellationToken token)
