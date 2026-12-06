@@ -32,7 +32,7 @@ internal sealed class BiographyImport(
             var document = new SourceDocument($"biographies:collection:{version}", "Demotrack",
                 "Notices biographiques institutionnelles", version, "", "Collection de notices biographiques", now,
                 null, "", "", version);
-            var unchanged = document.Id == lease.AcceptedDocumentId;
+            var unchanged = document.Id == lease.AcceptedDocumentId && version == lease.AcceptedCollectionVersion;
             if (!unchanged)
             {
                 foreach (var profile in versions)

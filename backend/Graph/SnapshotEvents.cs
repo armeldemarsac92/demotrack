@@ -144,7 +144,9 @@ internal sealed partial class GraphStore
                     state.positions = coalesce(event.positions, state.positions),
                     state.hierarchyLinks = coalesce(event.hierarchyLinks, state.hierarchyLinks),
                     state.records = coalesce(event.records, state.records),
-                    state.collectionVersion = coalesce(event.collectionVersion, state.collectionVersion),
+                    state.collectionVersion = CASE $source
+                        WHEN 'biographies' THEN coalesce(event.collectionVersion, document.sha256)
+                        ELSE coalesce(event.collectionVersion, state.collectionVersion) END,
                     state.exportLastModified = coalesce(event.exportLastModified, state.exportLastModified),
                     document.imported = true,
                     document.versionUpdatedAt = CASE WHEN $source IN $voteSources
