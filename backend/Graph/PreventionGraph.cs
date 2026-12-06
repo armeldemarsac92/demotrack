@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Demotrack.Events;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Graph;
@@ -20,7 +22,7 @@ internal sealed partial class GraphStore
                     UNWIND $rows AS row
                     MERGE (fact:{{label}} {id: row.id})
                     MERGE (fact)-[proof:SUPPORTED_BY]->(document)
-                    SET proof += row
+                    ON CREATE SET proof += row
                     """,
                     new Dictionary<string, object?>
                     {
@@ -36,37 +38,118 @@ internal sealed partial class GraphStore
         }
     }
 
-    public async Task CompletePreventionAsync(
-        string source, string runId, IReadOnlyList<PreventionFact> facts, string version, bool unchanged, string now,
+    public async Task<bool> AcceptPreventionAsync(
+        string source, string runId, string[] documentIds, string version, int count, string now,
         CancellationToken token)
     {
+        using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
+        var eventId = Guid.ParseExact(runId, "N").ToString("D");
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: $source})
             SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
             WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
-            MATCH (run:ImportRun {id: $runId})
+            MATCH (run:ImportRun {id: $runId, source: $source})
             UNWIND $documentIds AS documentId
-            MATCH (document:SourceDocument {id: documentId})
-            MERGE (run)-[:USED]->(document)
-            SET document.imported = true
-            WITH state, run, collect(document.id) AS documents
+            MATCH (document:SourceDocument {id: documentId, connector: $source})
+            WITH state, run, collect(document) AS documents
             WHERE size(documents) = size($documentIds)
-            SET state.publicReferenceIds = documents, state.collectionVersion = $version, state.records = $count,
-                state.lastSuccessfulAt = $now, state.owner = null, state.leaseUntil = null,
-                run.finishedAt = $now, run.status = $status, run.received = $count, run.valid = $count,
+            WITH state, run, documents,
+                coalesce(state.acceptedCollectionVersion = $version, false) AS unchanged,
+                coalesce(state.acceptedSequence, 0) + 1 AS sequence,
+                CASE WHEN state.acceptedSequence IS NULL THEN 'bootstrap' ELSE 'live' END AS mode
+            FOREACH (_ IN CASE WHEN unchanged THEN [] ELSE [1] END |
+                SET state.acceptedDocumentId = $anchor, state.acceptedCollectionVersion = $version,
+                    state.acceptedSequence = sequence, state.acceptedRecords = $count, state.lastAcceptedAt = $now
+                CREATE (event:DomainEvent {
+                    id: $eventId, eventType: 'SourceSnapshotValidated', schemaVersion: 1,
+                    aggregateType: 'Source', aggregateId: $source, aggregateSequence: sequence,
+                    source: $source, sourceDocumentId: $anchor, importRunId: run.id,
+                    observedAt: $now, recordedAt: $now, records: $count,
+                    collectionVersion: $version, documentCount: size(documents),
+                    idempotencyKey: $source + ':' + toString(sequence), partitionKey: $source, correlationId: run.id,
+                    producerVersion: '1', derivationRuleVersion: '1', reconciliationMode: mode
+                })
+                SET event.traceParent = $traceParent, event.traceState = $traceState
+                FOREACH (document IN documents | CREATE (event)-[:BASED_ON]->(document))
+                CREATE (:OutboxMessage {id: event.id, status: 'pending', attempts: 0,
+                    availableAt: datetime(), createdAt: datetime()})
+            )
+            FOREACH (document IN documents | MERGE (run)-[:USED]->(document))
+            SET state.owner = null, state.leaseUntil = null,
+                run.finishedAt = $now, run.status = CASE WHEN unchanged THEN 'unchanged' ELSE 'accepted' END,
+                run.received = $count, run.valid = $count,
                 run.rejected = 0, run.unresolved = 0, run.duplicates = 0
-            RETURN run.id AS id
+            RETURN unchanged
             """,
             new
             {
-                source, runId, documentIds = facts.Select(fact => fact.Document.Id).Distinct().ToArray(),
-                version, now, status = unchanged ? "unchanged" : "succeeded", count = facts.Count
+                source, runId, eventId, documentIds, anchor = documentIds[0], version, count, now,
+                traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString
             }, write: true, token);
-        if (rows.Count == 0)
-        {
-            throw new InvalidOperationException($"La publication de la source {source} a perdu son verrou.");
-        }
+        var unchanged = rows.SingleOrDefault()?["unchanged"] as bool?
+            ?? throw new InvalidOperationException($"La validation de la source {source} a perdu son verrou ou ses pièces.");
+        activity?.SetTag("source", source);
+        activity?.SetTag("event.id", unchanged ? null : eventId);
+        activity?.SetTag("source.document.id", documentIds[0]);
+        return unchanged;
+    }
+
+    public async Task<string> ProjectPreventionAsync(SourceSnapshotValidated snapshot, string now, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (event:DomainEvent {id: $eventId, source: $source, eventType: 'SourceSnapshotValidated', schemaVersion: 1})
+                -[:BASED_ON]->(anchor:SourceDocument {id: $documentId, connector: $source})
+            WHERE event.sourceDocumentId = anchor.id AND event.aggregateSequence = $sequence
+            CALL (event) {
+                MATCH (event)-[:BASED_ON]->(document:SourceDocument {connector: $source})
+                WITH document ORDER BY document.id
+                RETURN collect(document) AS documents
+            }
+            WITH event, documents WHERE size(documents) = event.documentCount
+            MATCH (state:SourceState {id: $source}), (run:ImportRun {id: event.importRunId, source: $source})
+            SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
+            WITH event, documents, state, run
+            OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
+            WITH event, documents, state, run,
+                CASE WHEN processed IS NOT NULL THEN 'duplicate'
+                    WHEN coalesce(state.projectedSequence, 0) >= event.aggregateSequence
+                        OR state.acceptedSequence > event.aggregateSequence THEN 'superseded'
+                    ELSE 'projected' END AS outcome
+            FOREACH (_ IN CASE WHEN outcome = 'projected' THEN [1] ELSE [] END |
+                SET state.publicReferenceIds = [document IN documents | document.id],
+                    state.collectionVersion = event.collectionVersion, state.records = event.records,
+                    state.projectedSequence = event.aggregateSequence, state.lastSuccessfulAt = $now,
+                    run.status = 'succeeded', run.projectedAt = $now
+                FOREACH (document IN documents | SET document.imported = true)
+            )
+            FOREACH (_ IN CASE WHEN outcome = 'superseded' THEN [1] ELSE [] END |
+                SET run.status = 'superseded'
+            )
+            FOREACH (_ IN CASE WHEN outcome = 'duplicate' THEN [] ELSE [1] END |
+                CREATE (:ProcessedMessage {id: event.id, projection: $source, processedAt: $now, outcome: outcome})
+            )
+            RETURN outcome
+            """,
+            new
+            {
+                eventId = snapshot.EventId.ToString("D"), source = snapshot.Source, documentId = snapshot.SourceDocumentId,
+                sequence = snapshot.AggregateSequence, now
+            }, write: true, token);
+        return rows.SingleOrDefault()?["outcome"] as string
+            ?? throw new InvalidDataException($"Le message de la source {snapshot.Source} ne correspond à aucune collection validée.");
+    }
+
+    public async Task<bool> NeedsPreventionSnapshotBootstrapAsync(string source, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (state:SourceState {id: $source})
+            WHERE size(state.publicReferenceIds) > 0 AND state.acceptedCollectionVersion IS NULL
+            RETURN state.id
+            """, new { source }, write: false, token);
+        return rows.Count != 0;
     }
 
     public Task<Dictionary<string, object?>[]> PreventionAsync(string source, int skip, int limit, CancellationToken token) =>
