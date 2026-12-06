@@ -57,6 +57,7 @@ internal sealed partial class GraphStore
             SET state.lastSuccessfulAt = $now, state.owner = null, state.leaseUntil = null,
                 run.finishedAt = $now, run.status = $status, run.received = 1, run.valid = 1,
                 run.rejected = 0, run.unresolved = 0, run.duplicates = 0, document.imported = true
+            WITH run, document
             CALL (document) {
                 MATCH ()-[identity:REGISTERED_AS]->(document)
                 SET identity.lastObservedAt = $now
