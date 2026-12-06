@@ -20,7 +20,7 @@ internal sealed class LobbyingImport(
             LobbyingCoverage coverage;
             using (var validation = Telemetry.Activities.StartActivity("quality.validate"))
             {
-                coverage = Validate(snapshot, previous, lease.ExportLastModified ?? previous?.LastModified, token);
+                coverage = Validate(snapshot, previous, lease.LatestObservedExportLastModified ?? previous?.LastModified, token);
             }
 
             var document = snapshot.Document with
