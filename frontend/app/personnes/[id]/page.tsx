@@ -18,6 +18,15 @@ const resolutionLabels = {
   unknown: "État inconnu",
 };
 
+function identitySourceLabel(id: string) {
+  if (id.startsWith("dila:")) return "Affectation dans l’annuaire de l’État";
+  if (id.startsWith("jorf:")) return "Acte du Journal officiel";
+  if (id.startsWith("hatvp:")) return "Déclaration HATVP";
+  if (id.startsWith("assemblee:")) return "Fiche de l’Assemblée nationale";
+  if (id.startsWith("senat:")) return "Fiche du Sénat";
+  return "Fiche de la notice institutionnelle";
+}
+
 export async function generateMetadata({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) return { title: "Personne" };
@@ -33,6 +42,8 @@ export default async function PersonPage({ params }: Props) {
     getApi<VerifiedIdentity>(`/api/persons/${encodeURIComponent(id)}/verified-identity`).catch(() => null),
   ]);
   if (!person) notFound();
+  const parliamentaryId = identity?.identities.find(observed => /^(assemblee|senat):person:/.test(observed.id))?.id ||
+    (/^(assemblee|senat):person:/.test(person.id) ? person.id : undefined);
 
   return (
     <div className="frame standard-page">
@@ -45,10 +56,10 @@ export default async function PersonPage({ params }: Props) {
           {person.positions.length >= 100 && (
             <Link className="text-link" href={`/personnes/${encodeURIComponent(person.id)}/carriere`}>Voir toutes les fonctions</Link>
           )}
-          {(/^(assemblee|senat):person:/.test(person.id)) && (
+          {parliamentaryId && (
             <nav className="filters" aria-label="Travaux parlementaires">
-              <Link className="filter" href={`/personnes/${encodeURIComponent(person.id)}/votes`}>Votes nominatifs</Link>
-              <Link className="filter" href={`/personnes/${encodeURIComponent(person.id)}/amendements`}>Amendements signés</Link>
+              <Link className="filter" href={`/personnes/${encodeURIComponent(parliamentaryId)}/votes`}>Votes nominatifs</Link>
+              <Link className="filter" href={`/personnes/${encodeURIComponent(parliamentaryId)}/amendements`}>Amendements signés</Link>
             </nav>
           )}
           {!!person.decisions?.length && <>
@@ -66,12 +77,20 @@ export default async function PersonPage({ params }: Props) {
           )}
           {identity && identity.id === person.id && (
             <>
-              <p>La notice et l’export parlementaire concordent sur le nom, l’institution et les années du premier et du dernier mandat.</p>
+              {identity.identities.some(observed => observed.id.startsWith("dila:")) && (
+                <p>L’affectation dans l’annuaire renvoie à l’acte de nomination. Les pièces concordent sur la personne, la fonction et l’organisme.</p>
+              )}
+              {identity.identities.some(observed => observed.id.startsWith("hatvp:")) && (
+                <p>Le registre HATVP associe les déclarations aux identifiants parlementaires fournis par les institutions.</p>
+              )}
+              {identity.identities.some(observed => observed.id.startsWith("biographies:")) && (
+                <p>La notice et l’export parlementaire concordent sur le nom, l’institution et les années du premier et du dernier mandat.</p>
+              )}
               <ul>
                 {identity.identities.map(observed => (
                   <li key={observed.id}>
                     <Link className="text-link" href={entityPath(observed)}>
-                      {observed.id.startsWith("senat:") ? "Fiche du Sénat" : "Fiche de la notice institutionnelle"}
+                      {identitySourceLabel(observed.id)}
                     </Link>
                   </li>
                 ))}

@@ -5,31 +5,57 @@ using Demotrack.Graph;
 namespace Demotrack.Ingestion;
 
 internal sealed class BiographyImport(
-    BiographyConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<BiographyImport> logger)
+    BiographyConnector connector, EcologieBiographyConnector ecologie, GraphStore graph, ImportRunner runner,
+    TimeProvider clock, ILogger<BiographyImport> logger)
 {
     private const string Source = BiographyConnector.Source;
 
     public Task<bool> RunAsync(string path, CancellationToken cancellationToken) =>
-        runner.RunAsync(Source, async (runId, lease, token) =>
+        ImportAsync(Source, token => connector.ReadAsync(path, token), cancellationToken);
+
+    public Task<bool> RunEcologieAsync(CancellationToken cancellationToken) =>
+        ImportAsync(EcologieBiographyConnector.Source, ecologie.ReadAsync, cancellationToken);
+
+    private Task<bool> ImportAsync(string source, Func<CancellationToken, Task<BiographyCollection>> read,
+        CancellationToken cancellationToken) =>
+        runner.RunAsync(source, async (runId, lease, token) =>
         {
-            using var activity = Telemetry.Activities.StartActivity("enrichment.biography");
-            var collection = await connector.ReadAsync(path, token);
+            using var activity = Telemetry.Activities.StartActivity("biography.extract");
+            activity?.SetTag("source", source);
+            var collection = await read(token);
+            if (source == EcologieBiographyConnector.Source && await graph.WouldLoseBiographyPositionsAsync(source,
+                collection.Profiles.Where(profile => profile.Positions.Count == 0).Select(profile => profile.Id).ToArray(), token))
+            {
+                throw new InvalidDataException("Une notice toujours en ligne n’a plus de fonction lisible.");
+            }
             var versions = collection.Profiles.Select(profile =>
             {
                 var fingerprint = JsonSerializer.SerializeToUtf8Bytes(
                     new
                     {
                         projection = 3, profile.Id, profile.GivenName, profile.FamilyName, profile.UpdatedAt,
-                        profile.Positions, Document = profile.Document with { Id = "", CollectedAt = "" }
+                        Positions = profile.Positions.Select(position => position.OrganizationAttestation is { } attestation
+                            ? position with
+                            {
+                                OrganizationAttestation = attestation with
+                                {
+                                    Sources = attestation.Sources.Select(evidence => evidence with
+                                    {
+                                        Document = evidence.Document with { CollectedAt = "" }
+                                    }).ToArray()
+                                }
+                            }
+                            : position),
+                        Document = profile.Document with { Id = "", CollectedAt = "" }
                     });
                 var version = Convert.ToHexStringLower(SHA256.HashData(fingerprint));
-                return profile with { Document = profile.Document with { Id = $"biographies:{version}" } };
+                return profile with { Document = profile.Document with { Id = $"{source}:{version}" } };
             }).ToArray();
             var versionBytes = JsonSerializer.SerializeToUtf8Bytes(versions.Select(profile => profile.Document.Id)
                 .Order(StringComparer.Ordinal));
             var version = Convert.ToHexStringLower(SHA256.HashData(versionBytes));
             var now = clock.GetUtcNow().ToString("O");
-            var document = new SourceDocument($"biographies:collection:{version}", "Demotrack",
+            var document = new SourceDocument($"{source}:collection:{version}", "Demotrack",
                 "Notices biographiques institutionnelles", version, "", "Collection de notices biographiques", now,
                 null, "", "", version);
             var unchanged = document.Id == lease.AcceptedDocumentId && version == lease.AcceptedCollectionVersion;
@@ -37,16 +63,17 @@ internal sealed class BiographyImport(
             {
                 foreach (var profile in versions)
                 {
-                    await graph.WriteBiographyAsync(runId, profile, token);
+                    await graph.WriteBiographyAsync(source, runId, profile, token);
                 }
-                await graph.WriteBiographyCollectionAsync(runId, document, versions, token);
+                await graph.WriteBiographyCollectionAsync(source, runId, document, versions, token);
             }
 
-            await RefreshSenateTargetsAsync(runId, token);
-            await graph.AcceptBiographySnapshotAsync(runId, document, collection, unchanged, clock.GetUtcNow().ToString("O"), token);
-            ImportRunner.Count(Source, "valid", versions.Length);
+            if (source == Source)
+                await RefreshSenateTargetsAsync(runId, token);
+            await graph.AcceptBiographySnapshotAsync(source, runId, document, collection, unchanged, clock.GetUtcNow().ToString("O"), token);
+            ImportRunner.Count(source, "valid", versions.Length);
             logger.LogInformation("Import {Source} {ImportId}. {Profiles} notices et {Positions} fonctions vérifiées",
-                Source, runId, versions.Length, versions.Sum(profile => profile.Positions.Count));
+                source, runId, versions.Length, versions.Sum(profile => profile.Positions.Count));
             return unchanged;
         }, cancellationToken, changedOutcome: "accepted");
 

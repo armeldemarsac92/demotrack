@@ -49,13 +49,16 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
       {chronology.map((position) => {
         const counterpart = entity.kind === "person" ? position.organization : position.person;
         return (
-          <li key={position.id}>
+          <li key={`${position.id}:${position.organization?.id}:${position.startDate}:${position.endDate}:${position.title}`}>
             <div className="position-tags">
               <span className="tag">{displayStatus(position.status, statusLabels)}</span>
               {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}
             </div>
             <h3>{position.title}</h3>
             {counterpart && <Link className="text-link" href={entityPath(counterpart)}>{counterpart.name} <ArrowRight size={16} aria-hidden="true" /></Link>}
+            {position.legalIdentity && position.organization && (
+              <p>Organisation citée dans la pièce : <Link className="text-link" href={entityPath(position.organization)}>{position.organization.name}</Link></p>
+            )}
             <dl className="position-dates">
               <div><dt>Début</dt><dd>{formatDate(position.startDate)}</dd></div>
               <div><dt>Fin</dt><dd>{formatDate(position.endDate)}</dd></div>
@@ -63,6 +66,7 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
             </dl>
             {position.dateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
             <EvidenceList sources={position.sources} />
+            {position.legalIdentity && <EvidenceList sources={position.legalIdentity.sources} label={`Unité légale SIREN ${position.legalIdentity.siren}`} />}
           </li>
         );
       })}
@@ -85,15 +89,24 @@ export function Hierarchy({ related, empty }: { related: Related[]; empty: strin
   );
 }
 
+const decisionLabels: Partial<Record<string, string>> = {
+  nomination: "Nomination",
+  fin_fonctions: "Fin de fonctions",
+  delegation_signature: "Délégation de signature",
+  maintien_detachement: "Maintien en détachement",
+};
+
 export function Decisions({ decisions }: { decisions: Decision[] }) {
   return (
     <ol className="timeline">
       {decisions.map((decision) => (
         <li key={decision.id}>
           <div className="position-tags">
-            <span className="tag">{decision.kind === "nomination" ? "Nomination" : "Fin de fonctions"}</span>
+            <span className="tag">{decisionLabels[decision.kind] ?? "Mesure officielle"}</span>
           </div>
           <h3>{decision.title}</h3>
+          {decision.governmentRole && <p>{decision.governmentRole}</p>}
+          {decision.contextExcerpt && <blockquote>{decision.contextExcerpt}</blockquote>}
           {decision.excerpt && <blockquote>{decision.excerpt}</blockquote>}
           <dl className="position-dates">
             <div><dt>Signature</dt><dd>{formatDate(decision.signedAt)}</dd></div>

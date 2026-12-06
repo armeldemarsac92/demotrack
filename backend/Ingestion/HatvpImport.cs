@@ -8,21 +8,25 @@ namespace Demotrack.Ingestion;
 
 internal sealed record DeclaredPosition(
     string Id, string Kind, string Title, string OrganizationId, string OrganizationName, string? Sector,
-    string? StartDate, string? StartPrecision, string? EndDate, string? EndPrecision, bool DateConflict, string Locator);
+    string? StartDate, string? StartPrecision, string? EndDate, string? EndPrecision, bool DateConflict, string Locator,
+    string? LegacyId);
 
 internal sealed record MappedDeclaration(
     string Id, string PersonId, string ExternalId, string Version, string Name, string? FiledAt,
-    string Locator, IReadOnlyList<DeclaredPosition> Positions);
+    string Locator, string? PublicTitle, string? PublicTitleLocator, IReadOnlyList<DeclaredPosition> Positions);
 
 internal sealed partial class HatvpImport(
     HatvpConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<HatvpImport> logger)
 {
     private const string Source = HatvpConnector.Source;
+    internal const string MappingVersion = "2";
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
         runner.RunAsync(Source, async (runId, lease, token) =>
         {
             var snapshot = await connector.ReadAsync(token);
+            // Stage a corrected mapping independently of any publication of the same XML bytes.
+            snapshot = snapshot with { Document = snapshot.Document with { Id = $"{snapshot.Document.Id}:v{MappingVersion}" } };
             MappedDeclaration[] declarations;
             using (var validation = Telemetry.Activities.StartActivity("quality.validate"))
             {
@@ -69,12 +73,16 @@ internal sealed partial class HatvpImport(
         var name = $"{declaration.GivenName.Value} {declaration.FamilyName.Value}";
         var declarationKey = Key(uuid, version, name);
         var positions = new List<DeclaredPosition>();
-        var publicTitle = ProfessionalLabel(declaration.PublishedPublicTitle) ?? ProfessionalLabel(declaration.PublicTitle);
-        var institution = ProfessionalLabel(declaration.MandateBody) ?? ProfessionalLabel(declaration.PublicBody);
-        if (publicTitle is not null && institution is not null)
+        var titleField = ProfessionalLabel(declaration.PublishedPublicTitle) is not null
+            ? declaration.PublishedPublicTitle : declaration.PublicTitle;
+        var publicTitle = ProfessionalLabel(titleField);
+        var institutionField = MandateInstitution(declaration);
+        if (publicTitle is not null && institutionField is not null)
         {
-            positions.Add(Position(declarationKey, "public_mandate", publicTitle, institution, "public",
-                declaration.MandateStart, declaration.MandateEnd, declaration.Locator + "/general"));
+            // Carry forward withdrawals of the same mandate under its previous derived ID.
+            var legacyOrganization = ProfessionalLabel(declaration.MandateOrganizationFieldLabel);
+            positions.Add(Position(declarationKey, "public_mandate", publicTitle, institutionField.Value, "public",
+                declaration.MandateStart, declaration.MandateEnd, institutionField.Locator, legacyOrganization));
         }
 
         foreach (var activity in declaration.Activities)
@@ -96,20 +104,39 @@ internal sealed partial class HatvpImport(
         }
 
         return new MappedDeclaration($"hatvp:declaration:{declarationKey}", $"hatvp:person:{declarationKey}", uuid, version,
-            name, declaration.FiledAt?.Value, declaration.Locator, positions.DistinctBy(position => position.Id).ToArray());
+            name, declaration.FiledAt?.Value, declaration.Locator, publicTitle, publicTitle is null ? null : titleField?.Locator,
+            positions.DistinctBy(position => position.Id).ToArray());
+    }
+
+    private static HatvpField? MandateInstitution(HatvpDeclaration declaration)
+    {
+        // The metadata caption identifies what the provider asked, and organe/labelOrgane supplies the answer.
+        // Département, Région, Commune, Collectivité and electoral departments designate a territory.
+        var value = declaration.MandateOrganizationValue;
+        return declaration.MandateOrganizationFieldLabel?.Value is "AAI" or "EPCI" or "Intitulé du ministère" or "Nom de la société"
+            && ProfessionalLabel(value) is not null
+            && !string.Equals(value!.Value, declaration.MandateOrganizationFieldLabel.Value, StringComparison.OrdinalIgnoreCase)
+            ? value : null;
     }
 
     private static DeclaredPosition Position(
         string declarationKey, string kind, string title, string organization, string? sector,
-        HatvpDate? start, HatvpDate? end, string locator)
+        HatvpDate? start, HatvpDate? end, string locator, string? legacyOrganization = null)
     {
         var organizationKey = Key(declarationKey, organization);
-        var positionKey = Key(declarationKey, kind, title, organizationKey, start?.Value, end?.Value);
+        var id = PositionId(declarationKey, kind, title, organizationKey, start?.Value, end?.Value);
+        var legacyId = legacyOrganization is not null && legacyOrganization != organization
+            ? PositionId(declarationKey, kind, title, Key(declarationKey, legacyOrganization), start?.Value, end?.Value)
+            : null;
         var dateConflict = start?.Value is not null && end?.Value is not null && start.Precision == end.Precision &&
             string.CompareOrdinal(start.Value, end.Value) > 0;
-        return new DeclaredPosition($"hatvp:position:{positionKey}", kind, title, $"hatvp:org:{organizationKey}", organization,
-            sector, start?.Value, start?.Precision, end?.Value, end?.Precision, dateConflict, locator);
+        return new DeclaredPosition(id, kind, title, $"hatvp:org:{organizationKey}", organization,
+            sector, start?.Value, start?.Precision, end?.Value, end?.Precision, dateConflict, locator, legacyId);
     }
+
+    private static string PositionId(string declarationKey, string kind, string title, string organizationKey,
+        string? start, string? end) =>
+        $"hatvp:position:{Key(declarationKey, kind, title, organizationKey, start, end)}";
 
     private static string? ProfessionalLabel(HatvpField? field)
     {

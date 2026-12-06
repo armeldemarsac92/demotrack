@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace Demotrack.Graph;
@@ -10,6 +11,23 @@ internal sealed record SenateIdentityEvidence(string CanonicalId, string Biograp
 
 internal sealed partial class GraphStore
 {
+    private static string IdentityLinkId(string rule, string anchorId, string sourceId) =>
+        "identity:link:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{rule}\n{anchorId}\n{sourceId}")));
+
+    // Keep the manual decision across link replacements and recover older revocations on first use.
+    private static string LockCanonicalIdentityReview => LockCanonicalIdentityReviewFor("$canonicalId");
+
+    private static string LockCanonicalIdentityReviewFor(string canonicalId) => $$"""
+        MERGE (review:CanonicalIdentityReview {id: {{canonicalId}}})
+        SET review.lockVersion = coalesce(review.lockVersion, 0) + 1
+        SET review.reconciliationDisabled = coalesce(review.reconciliationDisabled, EXISTS {
+            MATCH (revoked:IdentityLink {reconciliationDisabled: true})
+            WHERE revoked.id = {{canonicalId}} OR revoked.canonicalId = {{canonicalId}}
+            MATCH (:DomainEvent {idempotencyKey: revoked.id + ':' + toString(revoked.reviewSequence),
+                derivationRuleVersion: 'manual-revocation-1'})
+        })
+        """;
+
     private static string SenateBiographyProof => $$"""
         MATCH (person:Person)-[:HELD]->(position:Position)-[role:SUPPORTED_BY]->(document)
         MATCH (position)-[relation:AT]->(organization:Organization)
@@ -116,18 +134,22 @@ internal sealed partial class GraphStore
                 AND $evidence.senateDocumentId = senate.currentDocumentId
             {{SenateIdentityCandidates}}
             WITH canonicalId, evidence WHERE canonicalId = $canonicalId AND evidence = $evidence
+            {{LockCanonicalIdentityReview}}
+            WITH canonicalId, evidence, review
             OPTIONAL MATCH (prior:IdentityLink {id: canonicalId})
-            WITH canonicalId, evidence, prior WHERE NOT $restore OR prior IS NOT NULL
+            WITH canonicalId, evidence, prior, review
+            WHERE ($restore AND prior IS NOT NULL) OR (NOT $restore AND NOT review.reconciliationDisabled)
             MERGE (link:IdentityLink {id: canonicalId})
             SET link.lockVersion = coalesce(link.lockVersion, 0) + 1
-            WITH link, evidence WHERE ($restore AND link.reconciliationDisabled = true) OR
+            WITH link, evidence, review WHERE ($restore AND link.reconciliationDisabled = true) OR
                 (NOT $restore AND NOT coalesce(link.reconciliationDisabled, false) AND
                     (link.reviewKey IS NULL OR link.reviewKey <> $reviewKey))
             MATCH (biography:Person {id: evidence.biographyId}), (senator:Person {id: evidence.senatorId}),
                 (notice:SourceDocument {id: evidence.biographyDocumentId}), (export:SourceDocument {id: evidence.senateDocumentId}),
                 (summary:Position {id: evidence.biographyPositionId}), (first:Position {id: evidence.firstMandateId}),
                 (last:Position {id: evidence.lastMandateId})
-            SET link.reviewSequence = coalesce(link.reviewSequence, 0) + 1, link.reviewKey = $reviewKey,
+            SET review.reconciliationDisabled = false,
+                link.reviewSequence = coalesce(link.reviewSequence, 0) + 1, link.reviewKey = $reviewKey,
                 link.reconciliationDisabled = false
             CREATE (event:DomainEvent {
                 id: $eventId, eventType: 'PersonIdentityLinked', schemaVersion: 1,
@@ -167,23 +189,31 @@ internal sealed partial class GraphStore
 
     public async Task<bool> RevokeCanonicalIdentityAsync(string canonicalId, string now, CancellationToken token)
     {
+        using var activity = Telemetry.Activities.StartActivity("identity.revoke");
         var rows = await ExecuteAsync(
-            """
-            MATCH (link:IdentityLink {id: $canonicalId})
+            $$"""
+            {{LockCanonicalIdentityReview}}
+            WITH review
+            MATCH (link:IdentityLink)
+            WHERE link.id = $canonicalId OR link.canonicalId = $canonicalId
+            WITH review, link ORDER BY link.id
             SET link.lockVersion = coalesce(link.lockVersion, 0) + 1
-            WITH link WHERE link.reviewSequence IS NOT NULL AND NOT coalesce(link.reconciliationDisabled, false)
-            SET link.reconciliationDisabled = true, link.reviewSequence = link.reviewSequence + 1
+            WITH review, link WHERE link.reviewSequence IS NOT NULL AND NOT coalesce(link.reconciliationDisabled, false)
+            SET review.reconciliationDisabled = true,
+                link.reconciliationDisabled = true, link.reviewSequence = link.reviewSequence + 1
+            WITH link, randomUUID() AS eventId
             CREATE (event:DomainEvent {
-                id: $eventId, eventType: 'PersonIdentityLinkRevoked', schemaVersion: 1,
+                id: eventId, eventType: 'PersonIdentityLinkRevoked', schemaVersion: 1,
                 aggregateType: 'IdentityLink', aggregateId: link.id, aggregateSequence: link.reviewSequence,
+                canonicalId: link.canonicalId,
                 source: 'identity', idempotencyKey: link.id + ':' + toString(link.reviewSequence),
                 partitionKey: link.id, producerVersion: '1', derivationRuleVersion: 'manual-revocation-1',
-                reconciliationMode: 'correction', observedAt: $now, recordedAt: $now, correlationId: $eventId
+                reconciliationMode: 'correction', observedAt: $now, recordedAt: $now, correlationId: eventId
             })
             CREATE (:OutboxMessage {id: event.id, status: 'pending', attempts: 0, availableAt: datetime(), createdAt: datetime()})
             RETURN event.id AS id
-            """, new { canonicalId, now, eventId = Guid.NewGuid().ToString("D") }, write: true, token);
-        return rows.Count == 1;
+            """, new { canonicalId, now }, write: true, token);
+        return rows.Count > 0;
     }
 
     public async Task<string> ProjectCanonicalIdentityAsync(Guid eventId, string canonicalId, long sequence, string now,
@@ -192,7 +222,7 @@ internal sealed partial class GraphStore
         var rows = await ExecuteAsync(
             """
             MATCH (event:DomainEvent {id: $eventId, source: 'identity', schemaVersion: 1})
-            WHERE event.aggregateId = $canonicalId AND event.aggregateSequence = $sequence
+            WHERE coalesce(event.canonicalId, event.aggregateId) = $canonicalId AND event.aggregateSequence = $sequence
                 AND event.eventType IN ['PersonIdentityLinked', 'PersonIdentityLinkRevoked']
             MATCH (link:IdentityLink {id: event.aggregateId})
             SET link.lockVersion = coalesce(link.lockVersion, 0) + 1
@@ -207,8 +237,12 @@ internal sealed partial class GraphStore
                 ELSE 'projected' END AS outcome
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET link.projectedSequence = event.aggregateSequence,
-                    link.active = event.eventType = 'PersonIdentityLinked' AND event.biographyCollectionVersion IS NOT NULL
+                    link.active = event.eventType = 'PersonIdentityLinked'
+                        AND (event.biographyCollectionVersion IS NOT NULL OR event.derivationRuleVersion IN $referenceRules)
                         AND NOT coalesce(link.reconciliationDisabled, false),
+                    link.derivationRuleVersion = event.derivationRuleVersion,
+                    link.dilaLocator = event.dilaLocator, link.jorfLocator = event.jorfLocator, link.officialReference = event.officialReference,
+                    link.hatvpReferenceId = event.hatvpReferenceId,
                     link.projectedAt = $now, link.biographyId = event.biographyId, link.senatorId = event.senatorId,
                     link.biographyCollectionVersion = event.biographyCollectionVersion,
                     link.biographyDocumentId = event.biographyDocumentId, link.senateDocumentId = event.senateDocumentId,
@@ -220,30 +254,38 @@ internal sealed partial class GraphStore
             WITH event, link, outcome
             CALL (link, outcome) {
                 WITH link, outcome WHERE outcome IN ['projected', 'rebuilt']
-                MATCH (link)-[previous:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->()
+                MATCH (link)-[previous:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION|USES_DECLARATION]->()
                 DELETE previous
             }
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND link.active THEN [1] ELSE [] END |
-                MERGE (canonical:CanonicalPerson {id: link.id})
+                MERGE (canonical:CanonicalPerson {id: coalesce(link.canonicalId, link.id)})
                 MERGE (canonical)-[:RESOLVED_FROM]->(link)
             )
             WITH event, link, outcome
             CALL (event, link, outcome) {
                 WITH event, link, outcome WHERE outcome IN ['projected', 'rebuilt'] AND link.active
-                MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION]->(target)
+                MATCH (event)-[proof:OBSERVED_IDENTITY|BASED_ON|USES_POSITION|USES_DECISION|USES_DECLARATION]->(target)
                 FOREACH (_ IN CASE WHEN type(proof) = 'OBSERVED_IDENTITY' THEN [1] ELSE [] END |
                     MERGE (link)-[:OBSERVED_IDENTITY {role: proof.role}]->(target))
                 FOREACH (_ IN CASE WHEN type(proof) = 'BASED_ON' THEN [1] ELSE [] END |
                     MERGE (link)-[:BASED_ON {role: proof.role}]->(target))
                 FOREACH (_ IN CASE WHEN type(proof) = 'USES_POSITION' THEN [1] ELSE [] END |
                     MERGE (link)-[:USES_POSITION {role: proof.role}]->(target))
+                FOREACH (_ IN CASE WHEN type(proof) = 'USES_DECISION' THEN [1] ELSE [] END |
+                    MERGE (link)-[:USES_DECISION {role: proof.role}]->(target))
+                FOREACH (_ IN CASE WHEN type(proof) = 'USES_DECLARATION' THEN [1] ELSE [] END |
+                    MERGE (link)-[:USES_DECLARATION {role: proof.role}]->(target))
             }
             FOREACH (_ IN CASE WHEN outcome = 'duplicate' OR ($rebuild AND outcome = 'superseded') THEN [] ELSE [1] END |
                 MERGE (receipt:ProcessedMessage {id: event.id})
                 ON CREATE SET receipt.projection = 'identity', receipt.processedAt = $now, receipt.outcome = outcome
             )
             RETURN outcome
-            """, new { eventId = eventId.ToString("D"), canonicalId, sequence, now, rebuild }, write: true, token);
+            """, new
+            {
+                eventId = eventId.ToString("D"), canonicalId, sequence, now, rebuild,
+                referenceRules = new[] { DilaJorfRule, HatvpParliamentRule, HatvpGovernmentRule }
+            }, write: true, token);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le rapprochement n’a pas d’événement accepté.");
     }
@@ -255,7 +297,7 @@ internal sealed partial class GraphStore
             MATCH (link:IdentityLink)
             MATCH (event:DomainEvent {source: 'identity', aggregateId: link.id, aggregateSequence: link.reviewSequence})
             WHERE event.privacyRedactedAt IS NULL
-            RETURN event.id AS id, link.id AS canonicalId, event.aggregateSequence AS sequence
+            RETURN event.id AS id, coalesce(event.canonicalId, link.id) AS canonicalId, event.aggregateSequence AS sequence
             """, null, write: false, token);
         var rebuilt = false;
         foreach (var row in rows)
@@ -267,24 +309,27 @@ internal sealed partial class GraphStore
         return rebuilt;
     }
 
-    private static string CanonicalIdentityMatch => $$"""
+    private static string SenateIdentityMatch => $$"""
         MATCH (canonical:CanonicalPerson)-[:RESOLVED_FROM]->(link:IdentityLink {active: true})
         WHERE NOT coalesce(link.reconciliationDisabled, false) AND link.reviewSequence = link.projectedSequence
-            AND ($id = canonical.id OR $id IN [link.biographyId, link.senatorId])
             AND NOT EXISTS { MATCH (:Withdrawal {id: canonical.id}) }
         MATCH (biographies:SourceState {id: 'biographies'}), (senate:SourceState {id: 'senat'})
         WHERE link.biographyCollectionVersion = biographies.collectionVersion
             AND link.biographyDocumentId IN biographies.currentDocumentIds AND link.senateDocumentId = senate.currentDocumentId
+        WITH DISTINCT canonical, link
         MATCH (link)-[:OBSERVED_IDENTITY {role: 'biography'}]->(biography:Person {id: link.biographyId})
             -[biographyName:SUPPORTED_BY]->(notice:SourceDocument {id: link.biographyDocumentId, connector: 'biographies', imported: true})
+        MATCH (link)-[:BASED_ON {role: 'biography'}]->(notice)
+        WITH DISTINCT canonical, link, biography, notice, biographyName
         MATCH (link)-[:OBSERVED_IDENTITY {role: 'senate'}]->(senator:Person {id: link.senatorId})
             -[senatorName:SUPPORTED_BY]->(export:SourceDocument {id: link.senateDocumentId, connector: 'senat', imported: true})
-        MATCH (link)-[:BASED_ON {role: 'biography'}]->(notice), (link)-[:BASED_ON {role: 'senate'}]->(export)
+        MATCH (link)-[:BASED_ON {role: 'senate'}]->(export)
+        WHERE senatorName.locator = link.senatorLocator
+            AND toLower(trim(senatorName.name)) = toLower(trim(biographyName.name))
+        WITH DISTINCT canonical, link, biography, senator, notice, export, biographyName, senatorName
         MATCH (link)-[:USES_POSITION {role: 'biography-summary'}]->(summary:Position {id: link.biographyPositionId}),
             (link)-[:USES_POSITION {role: 'first-mandate'}]->(first:Position {id: link.firstMandateId}),
             (link)-[:USES_POSITION {role: 'last-mandate'}]->(last:Position {id: link.lastMandateId})
-        WHERE senatorName.locator = link.senatorLocator
-            AND toLower(trim(senatorName.name)) = toLower(trim(biographyName.name))
         CALL (biography, notice, summary, link) {
             WITH biography AS person, notice AS document, summary AS position, link
             {{SenateBiographyProof}}
@@ -300,18 +345,108 @@ internal sealed partial class GraphStore
 
         """;
 
+    private static string CanonicalIdentityMatch => CanonicalTargets + "\n" + CanonicalIdentityForTargets;
+
+    private const string CanonicalTargets = """
+        CALL () {
+            MATCH (target:CanonicalPerson {id: $id})
+            WHERE $id IS NOT NULL
+            RETURN target
+            UNION
+            MATCH (:Person {id: $id})<-[:OBSERVED_IDENTITY]-(:IdentityLink {active: true})
+                <-[:RESOLVED_FROM]-(target:CanonicalPerson)
+            WHERE $id IS NOT NULL
+            RETURN DISTINCT target
+            UNION
+            MATCH (target:CanonicalPerson)
+            WHERE $id IS NULL
+            RETURN target
+        }
+        """;
+
+    private static string CanonicalIdentityForTargets => $$"""
+        CALL (target) {
+            WITH target AS canonical
+            {{SenateIdentityMatch}}
+            RETURN canonical, senatorName.name AS name,
+                [{person: biography, document: notice, name: biographyName.name},
+                    {person: senator, document: export, name: senatorName.name}] AS observed,
+                [summary.id] AS excluded,
+                [
+                    notice {.*, locator: biographyProof.locator, nature: 'institutional-biography'},
+                    export {.*, locator: senatorName.locator, nature: 'parliamentary-record'},
+                    export {.*, locator: firstTerm.locator, nature: 'parliamentary-record'},
+                    export {.*, locator: lastTerm.locator, nature: 'parliamentary-record'}
+                ] AS evidence, [] AS acts, [] AS governmentMandates
+            UNION ALL
+            WITH target AS canonical
+            {{DilaJorfIdentityMatch}}
+            RETURN canonical, person.name AS name,
+                [{person: person, document: document, name: person.name},
+                    {person: jorf, document: archive, name: jorf.name}] AS observed,
+                [] AS excluded, [document {.*, locator: link.dilaLocator, nature: 'observed'}, act.evidence] AS evidence,
+                [act] AS acts, [] AS governmentMandates
+            UNION ALL
+            WITH target AS canonical
+            {{HatvpParliamentIdentityMatch}}
+            RETURN canonical, actorName.name AS name,
+                [{person: actor, document: actorDocument, name: actorName.name},
+                    {person: declarant, document: hatvpDocument, name: declarant.name}] AS observed,
+                [] AS excluded,
+                [
+                    actorDocument {.*, locator: actorName.locator, nature: 'parliamentary-record'},
+                    index {.*, locator: row.locator, nature: 'institutional-identifier', publicReference: false},
+                    xml {.id, .sha256, .producer, .dataset, .license, .collectedAt,
+                        title: 'Déclaration individuelle HATVP', url: reference.dossierUrl, externalId: declaration.externalId,
+                        locator: '/declaration/uuid et /declaration/declarationVersion', nature: 'declaration',
+                        publicReference: false},
+                    hatvpDocument {.id, .sha256, .producer, .dataset, .title, .license, .collectedAt, .publishedAt,
+                        url: reference.dossierUrl, recordUrl: reference.dossierUrl,
+                        externalId: declaration.externalId, version: declaration.version,
+                        locator: declarationProof.locator, nature: 'declaration'}
+                ] AS evidence, [] AS acts, [] AS governmentMandates
+            UNION ALL
+            WITH target AS canonical
+            {{HatvpGovernmentIdentityMatch}}
+            WITH *, hatvp {.*, externalId: declaration.externalId, version: declaration.version, filedAt: declarationProof.filedAt,
+                locator: declarationProof.locator, declaredStartDate: mandate.startDate, declaredEndDate: mandate.endDate,
+                locators: [declarationProof.publicTitleLocator, mandateProof.locator, declarationProof.locator + '/general/dateDebutMandat']
+                    + CASE WHEN mandate.endDate IS NOT NULL THEN [declarationProof.locator + '/general/dateFinMandat'] ELSE [] END,
+                nature: 'declaration'} AS hatvpEvidence
+            RETURN canonical, person.name AS name,
+                [{person: person, document: directory, name: person.name},
+                    {person: jorf, document: archive, name: jorf.name},
+                    {person: declarant, document: hatvp, name: declarant.name}] AS observed,
+                [] AS excluded,
+                [directory {.*, locator: link.dilaLocator, nature: 'observed'}, act.evidence, hatvpEvidence] AS evidence,
+                [act] AS acts,
+                [{observedId: assignment.id, declaredId: mandate.id,
+                    declaration: hatvpEvidence, appointment: act.evidence}] AS governmentMandates
+        }
+        WITH canonical, min(name) AS name,
+            reduce(members = [], entry IN collect(observed) | members + entry) AS observations,
+            reduce(ids = [], entry IN collect(excluded) | ids + entry) AS excludedPositions,
+            reduce(sources = [], entry IN collect(evidence) | sources + entry) AS proofs,
+            reduce(entries = [], entry IN collect(acts) | entries + entry) AS officialActs,
+            reduce(mandates = [], entry IN collect(governmentMandates) | mandates + entry) AS corroboratedMandates
+        WHERE $id IS NULL OR canonical.id = $id OR any(entry IN observations WHERE entry.person.id = $id)
+        WITH canonical, name, excludedPositions, officialActs, corroboratedMandates,
+            reduce(sources = [], proof IN proofs | CASE
+                WHEN any(existing IN sources WHERE existing.id = proof.id AND existing.locator = proof.locator)
+                THEN sources ELSE sources + [proof] END) AS evidence,
+            reduce(members = [], entry IN observations | CASE
+                WHEN any(existing IN members WHERE existing.person = entry.person AND existing.document = entry.document)
+                THEN members ELSE members + [entry] END) AS members
+        WITH canonical, name, excludedPositions, officialActs, corroboratedMandates, evidence, members,
+            reduce(identities = [], entry IN members | CASE
+                WHEN any(existing IN identities WHERE existing.id = entry.person.id)
+                THEN identities ELSE identities + [{id: entry.person.id, name: entry.name, kind: 'person'}] END) AS identities
+
+        """;
+
     private const string CanonicalIdentityFields = """
-        .id, name: senatorName.name, kind: 'person',
-        biographyPositionId: summary.id,
-        identities: [biography {.id, name: biographyName.name, kind: 'person'},
-            senator {.id, name: senatorName.name, kind: 'person'}],
-        sources: reduce(sources = [], proof IN [
-            notice {.*, locator: biographyProof.locator, nature: 'institutional-biography'},
-            export {.*, locator: senatorName.locator, nature: 'parliamentary-record'},
-            export {.*, locator: firstTerm.locator, nature: 'parliamentary-record'},
-            export {.*, locator: lastTerm.locator, nature: 'parliamentary-record'}
-        ] | CASE WHEN any(existing IN sources WHERE existing.id = proof.id AND existing.locator = proof.locator)
-            THEN sources ELSE sources + [proof] END)
+        .id, name: name, kind: 'person', biographyPositionId: head(excludedPositions),
+        identities: identities, sources: evidence
         """;
 
     public Task<Dictionary<string, object?>?> ReadCanonicalIdentityAsync(string id, CancellationToken token) =>
@@ -321,7 +456,26 @@ internal sealed partial class GraphStore
 
     private Task<Dictionary<string, object?>?> ReadCanonicalPersonAsync(string id, CancellationToken token) =>
         SingleMapAsync(CanonicalIdentityMatch + $$"""
+            CALL (officialActs) {
+                UNWIND officialActs AS act
+                WITH DISTINCT act.decision AS decision, act.proof AS proof, act.evidence AS actEvidence
+                WITH decision, head(collect(proof)) AS proof, collect(DISTINCT actEvidence) AS sources
+                WITH decision { .id, .kind, title: proof.title, nor: proof.nor, publishedAt: proof.publishedAt,
+                    signedAt: proof.signedAt, effectiveAt: proof.effectiveAt, authority: proof.authority,
+                    ministry: proof.ministry, excerpt: proof.excerpt, contextExcerpt: proof.contextExcerpt,
+                    governmentRole: proof.governmentRole, sources: sources } AS item
+                ORDER BY item.publishedAt DESC, item.id
+                RETURN collect(item) AS decisions
+            }
+            CALL (members, excludedPositions, corroboratedMandates) {
+                CALL (members, excludedPositions, corroboratedMandates) {
+                    {{CanonicalCareer}}
+                }
+                WITH data {{PersonCareerOrder}}
+                RETURN collect(data) AS positions
+            }
             RETURN canonical { {{CanonicalIdentityFields}}, resolutionStatus: 'documented-identity',
-                positions: COLLECT { {{CanonicalCareer}} } } AS data
+                positions: positions, decisions: decisions
+            } AS data
             """, new { id, skip = 0, limit = 100 }, token);
 }

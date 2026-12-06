@@ -13,6 +13,7 @@ const natureLabels = {
   "official-act": "Acte officiel",
   "legal-register": "Registre d’entreprises",
   "parliamentary-record": "Document parlementaire",
+  "institutional-identifier": "Identifiant parlementaire attesté",
   "institutional-biography": "Notice institutionnelle",
   "procurement-record": "Donnée de la commande publique",
   "ethics-opinion": "Référence d’un avis déontologique",
@@ -34,7 +35,10 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <div><dt>Identifiant source</dt><dd>{evidence.externalId}</dd></div>
         <div><dt>Nature</dt><dd>{evidence.nature ? displayStatus(evidence.nature, natureLabels) : "Non précisée"}</dd></div>
         <div><dt>Publication</dt><dd>{formatDate(evidence.publishedAt)}</dd></div>
+        {evidence.updatedAt && <div><dt>Mise à jour de la source</dt><dd>{formatDate(evidence.updatedAt)}</dd></div>}
         {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatDate(evidence.filedAt)}</dd></div>}
+        {evidence.declaredStartDate && <div><dt>Début déclaré</dt><dd>{formatDate(evidence.declaredStartDate)}</dd></div>}
+        {evidence.declaredEndDate && <div><dt>Fin déclarée</dt><dd>{formatDate(evidence.declaredEndDate)}</dd></div>}
         {evidence.version && <div><dt>Version</dt><dd>{evidence.version}</dd></div>}
         <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
         <div><dt>Licence</dt><dd>{evidence.license}</dd></div>
@@ -47,11 +51,14 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
           <dt>URL de la notice</dt><dd><SourceLink value={evidence.recordUrl} /></dd>
         </div>}
       </dl>
+      {evidence.excerpt && <blockquote>{evidence.excerpt}</blockquote>}
       {!!evidence.references?.length && <div className="metadata-full">
         <p>Textes cités par la source</p>
         <ul>{evidence.references.map((reference) => <li key={reference}><SourceLink value={reference} /></li>)}</ul>
       </div>}
-      {permalink && <Link className="text-link" href={sourcePath(evidence.id)}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>}
+      {permalink && evidence.publicReference !== false && (
+        <Link className="text-link" href={sourcePath(evidence.id)}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>
+      )}
     </>
   );
 }

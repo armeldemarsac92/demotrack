@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Demotrack.Graph;
 
 namespace Demotrack.Ingestion;
@@ -5,12 +7,14 @@ namespace Demotrack.Ingestion;
 internal sealed record PreventionFact(
     string Id, SourceDocument Document, string Number, string Title, string? Date, string Locator,
     string ReferenceUrl, string? Outcome = null, string? Scope = null, string? TransferTo = null,
-    string? EffectiveAt = null);
+    string? EffectiveAt = null, string? Excerpt = null);
 
 internal sealed class PreventionImport(
     EthicsConnector ethics, RecusalConnector recusals, GraphStore graph, ImportRunner runner, TimeProvider clock,
     ILogger<PreventionImport> logger)
 {
+    public const string ArchiveSource = "recusals-stock";
+
     public Task<bool> RunAsync(string source, CancellationToken cancellationToken) =>
         runner.RunAsync(source, async (runId, lease, token) =>
         {
@@ -23,6 +27,16 @@ internal sealed class PreventionImport(
                 facts = opinions.Select(opinion => new PreventionFact(opinion.Id, opinion.Document,
                     opinion.Number, opinion.Category, opinion.OpinionDate, opinion.Locator, opinion.ReferenceUrl,
                     Outcome: opinion.Outcome)).ToArray();
+            }
+            else if (source == ArchiveSource)
+            {
+                var measures = await recusals.ReadHistoricalAsync(token);
+                facts = measures.Select(measure => new PreventionFact(measure.Id,
+                    measure.Document with { Id = ArchiveDocumentId(measure.Document),
+                        Url = JorfConnector.ExportBaseUrl + measure.Document.Filename },
+                    measure.ActNumber, measure.Role, measure.SignedAt, measure.Locator, measure.Document.Url,
+                    Scope: measure.Scope, TransferTo: measure.TransferTo, EffectiveAt: measure.EffectiveAt,
+                    Excerpt: measure.Passage)).ToArray();
             }
             else
             {
@@ -54,4 +68,10 @@ internal sealed class PreventionImport(
                 source, runId, facts.Length, rejected, duplicates);
             return unchanged;
         }, cancellationToken, changedOutcome: "accepted");
+
+    private static string ArchiveDocumentId(SourceDocument document)
+    {
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"1\n{document.Filename}\n{document.Id}"));
+        return $"{ArchiveSource}:{Convert.ToHexStringLower(digest)}";
+    }
 }

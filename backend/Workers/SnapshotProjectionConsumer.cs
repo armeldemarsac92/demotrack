@@ -22,8 +22,9 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider 
             DecpConnector.Source => await graph.ProjectDecpSnapshotAsync(message, now, context.CancellationToken),
             EntrepriseConnector.Source => await graph.ProjectEntrepriseSnapshotAsync(message, now, context.CancellationToken),
             WikidataConnector.Source or CadaConnector.Source => await graph.ProjectInternalEvidenceAsync(message, now, context.CancellationToken),
-            EthicsConnector.Source or RecusalConnector.Source => await graph.ProjectPreventionAsync(message, now, context.CancellationToken),
-            DilaConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or BiographyConnector.Source
+            EthicsConnector.Source or RecusalConnector.Source or PreventionImport.ArchiveSource =>
+                await graph.ProjectPreventionAsync(message, now, context.CancellationToken),
+            DilaConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or BiographyConnector.Source or EcologieBiographyConnector.Source
                 or AssembleeConnector.Source or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source
                 or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource =>
                 await graph.ProjectSnapshotAsync(message, now, context.CancellationToken),

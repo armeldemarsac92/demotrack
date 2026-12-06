@@ -7,14 +7,63 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
+    private const string AttestedOrganizationSiren = "coalesce(record.siren, recordProof.attestedSiren)";
+
+    private const string VisibleBiographyOrganizationProof = """
+        NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
+        AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+        AND NOT EXISTS { MATCH (:Withdrawal {id: recordProof.attestedSiren}) }
+        AND COUNT {
+            MATCH (record)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: recordProof.positionId}]->(evidence:SourceDocument)
+            WHERE identifier.nature IN ['official-act', 'administrative'] AND trim(identifier.locator) <> ''
+                AND NOT EXISTS { MATCH (:Withdrawal {id: evidence.id}) }
+            RETURN DISTINCT identifier.nature
+        } = 2
+        """;
+
     private static string DocumentedSirenProof => $$"""
         {{VisibleOrganization}} AND {{VisibleRecordProof}}
         AND (coalesce(document.connector, '') <> 'decp' OR document.decpIdentifiersValidated = true)
+        AND (recordProof.attestedSiren IS NULL OR ({{VisibleBiographyOrganizationProof}}))
         """;
 
-    private static string DocumentedSiren => ActiveSnapshot + $$"""
-        MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {siren: siren})-[recordProof:SUPPORTED_BY]->(document)
-        WHERE {{DocumentedSirenProof}}
+    private const string BiographyIdentifierEvidence = """
+        COLLECT {
+            MATCH (record)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: recordProof.positionId}]->(evidence:SourceDocument)
+            RETURN evidence {.*, locator: identifier.locator, nature: identifier.nature,
+                recordUrl: identifier.recordUrl, publicReference: false} AS source
+            ORDER BY source.nature, source.id
+        }
+        """;
+
+    private static string BiographyLegalIdentity => $$"""
+        MATCH (organization)-[identity:REGISTERED_AS {siren: recordProof.attestedSiren}]->
+            (registry:SourceDocument {connector: 'entreprises', imported: true})
+        MATCH (legal:LegalIdentityState {siren: identity.siren, currentDocumentId: registry.id})
+            -[:AUTHORIZES_LEGAL_DOCUMENT]->(registry)
+        WHERE registry.externalId = identity.siren AND trim(identity.locator) <> ''
+            AND NOT coalesce(legal.diffusionRestricted, false) AND {{VisibleLegalDocument("registry")}}
+            AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
+            AND {{DocumentedSirenProof}}
+        RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'},
+            {{OrganizationEvidence}}] + {{BiographyIdentifierEvidence}}} AS entry
+        """;
+
+    private static string DocumentedSiren => $$"""
+        CALL (siren) {
+            {{ActiveSnapshot}}
+            MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {siren: siren})-[recordProof:SUPPORTED_BY]->(document)
+            WHERE {{DocumentedSirenProof}}
+            RETURN organization
+            UNION
+            MATCH (state:SourceState)
+            WHERE state.id IN ['{{BiographyConnector.Source}}', '{{EcologieBiographyConnector.Source}}']
+            UNWIND state.currentDocumentIds AS noticeId
+            MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)
+                -[recordProof:SUPPORTED_BY {attestedSiren: siren}]->(document:SourceDocument {id: noticeId})
+            WHERE document.connector = state.id AND {{DocumentedSirenProof}}
+            RETURN organization
+        }
         """;
 
     public async Task<bool> HasDocumentedSirenAsync(string siren, CancellationToken token)

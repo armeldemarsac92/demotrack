@@ -10,12 +10,16 @@ internal sealed partial class GraphStore
     private const string PositionEvidence =
         "document {.*, externalId: coalesce(proof.externalId, document.externalId), version: proof.version, " +
         "filedAt: proof.filedAt, locator: proof.locator, nature: proof.nature, recordUrl: record.recordUrl, " +
-        "publishedAt: coalesce(proof.publishedAt, document.publishedAt), references: proof.references}";
+        "publishedAt: coalesce(proof.publishedAt, document.publishedAt), references: proof.references, excerpt: proof.excerpt}";
 
-    private const string OrganizationEvidence =
-        "document {.*, externalId: coalesce(recordProof.externalId, document.externalId), version: recordProof.version, " +
-        "filedAt: recordProof.filedAt, locator: coalesce(recordProof.locator, record.locator), " +
-        "locators: record.locators, nature: coalesce(recordProof.nature, 'observed'), recordUrl: record.recordUrl}";
+    private const string OrganizationEvidence = $$"""
+        document {.*, externalId: coalesce(recordProof.externalId, document.externalId), version: recordProof.version,
+            filedAt: recordProof.filedAt,
+            locator: CASE WHEN document.connector = 'decp' THEN {{ProcurementOrganizationLocator}}
+                ELSE coalesce(recordProof.locator, record.locator) END,
+            locators: CASE WHEN coalesce(document.connector, '') <> 'decp' THEN record.locators END,
+            nature: coalesce(recordProof.nature, 'observed'), recordUrl: record.recordUrl}
+        """;
 
     private const string VisibleOrganization =
         "NOT EXISTS { MATCH (:Withdrawal {id: organization.id}) }";
@@ -31,11 +35,17 @@ internal sealed partial class GraphStore
                 }
             )
         )))
+        AND NOT EXISTS {
+            MATCH ({{position}})-[legacyMandateProof:SUPPORTED_BY]->(document)
+            WHERE document.connector = 'hatvp' AND {{position}}.kind = 'public_mandate'
+                AND legacyMandateProof.locator ENDS WITH '/general'
+        }
         """;
 
     private static readonly string VisiblePosition =
         "NOT EXISTS { MATCH (:Withdrawal {id: position.id}) } AND " +
         "NOT EXISTS { MATCH (:Withdrawal {id: position.legacyId}) } AND " +
+        "NOT EXISTS { MATCH (:Withdrawal {id: position.previousId}) } AND " +
         "NOT EXISTS { MATCH (:Withdrawal {id: person.id}) } AND " +
         "NOT EXISTS { MATCH (position)-[:DECLARED_IN]->(declaration:Declaration) " +
         "MATCH (:Withdrawal {id: declaration.id}) } AND " + VisibleOrganization +
@@ -47,6 +57,7 @@ internal sealed partial class GraphStore
             MATCH (position)-[:SUPPORTED_BY]->(document)
             WHERE {{VisiblePosition}}
         })
+        AND (coalesce(document.connector, '') <> 'decp' OR {{VisibleProcurementOrganizationProof}})
         """;
 
     private const string OrganizationEntity =
@@ -67,8 +78,8 @@ internal sealed partial class GraphStore
         """;
 
     private static readonly string VisibleSourceDocument = $$"""
-        (document.connector IS NULL OR document.connector <> 'biographies' OR EXISTS {
-            MATCH (state:SourceState {id: 'biographies'})
+        (document.connector IS NULL OR NOT document.connector IN ['biographies', '{{Ingestion.EcologieBiographyConnector.Source}}'] OR EXISTS {
+            MATCH (state:SourceState {id: document.connector})
             MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
             MATCH (position)-[relation:AT]->(organization:Organization)
             WHERE document.id IN state.currentDocumentIds
@@ -79,7 +90,7 @@ internal sealed partial class GraphStore
 
     public async Task<Dictionary<string, object?>[]> SearchAsync(
         string query, string? kind, bool roots, int skip, int limit, CancellationToken cancellationToken,
-        string? source = null, string? career = null, string? organizationId = null) =>
+        string? source = null, string? career = null, string? organizationId = null, CareerSearchFilters? careerFilters = null) =>
         career is null ? await MapsAsync(
             $$"""
             CALL () {
@@ -136,7 +147,7 @@ internal sealed partial class GraphStore
             RETURN {id: id, name: name, kind: kind, subtitle: subtitle, sources: sources} AS data
             """,
             new { query, kind, roots, skip, limit, source }, cancellationToken)
-        : kind == "organization" ? [] : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId);
+        : kind == "organization" ? [] : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId, careerFilters);
 
     public Task<Dictionary<string, object?>?> OrganizationAsync(string id, CancellationToken cancellationToken) =>
         SingleMapAsync(
@@ -145,13 +156,20 @@ internal sealed partial class GraphStore
             MATCH (organization:Organization {id: $id})-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
             WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
             WITH organization, record, document, recordProof ORDER BY recordProof.positionId
-            WITH organization, record, document, collect(recordProof)[0] AS recordProof
+            WITH organization, record, document, collect(recordProof)[0] AS mentionProof
             ORDER BY coalesce(document.publishedAt, document.collectedAt) DESC, document.id DESC LIMIT 1
+            WITH organization, record, document, mentionProof,
+                head(COLLECT {
+                    MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
+                    WHERE recordProof.attestedSiren IS NOT NULL
+                    {{BiographyLegalIdentity}}
+                }) AS biographyIdentity
+            WITH organization, record, document, mentionProof AS recordProof, biographyIdentity
             RETURN organization {
                 .id, name: coalesce(record.name, record.externalId), kind: 'organization',
                 subtitle: CASE WHEN record.isDirectory THEN 'Rubrique de l’annuaire' ELSE record.type END,
                 isDirectory: coalesce(record.isDirectory, false), acronym: record.acronym,
-                mission: record.mission, website: record.website, siren: record.siren, siret: record.siret,
+                mission: record.mission, website: record.website, siren: coalesce(record.siren, biographyIdentity.siren), siret: record.siret,
                 formerNames: record.formerNames, sectors: record.sectors, lobbyingCategories: record.lobbyingCategories,
                 lobbyingOrganization: head(COLLECT {
                     MATCH (registry:SourceState {id: 'lobbying'})
@@ -162,7 +180,7 @@ internal sealed partial class GraphStore
                     ORDER BY declarant.id LIMIT 1
                 }),
                 sources: [{{OrganizationEvidence}}],
-                legalIdentity: head(COLLECT {
+                legalIdentity: coalesce(biographyIdentity, head(COLLECT {
                     MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                     WHERE identity.siren = record.siren
                         AND {{VisibleLegalDocument("registry")}}
@@ -172,7 +190,7 @@ internal sealed partial class GraphStore
                         }
                     RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}]} AS entry
                     ORDER BY coalesce(identity.lastObservedAt, registry.collectedAt) DESC, registry.id LIMIT 1
-                }),
+                })),
                 parents: COLLECT {
                     MATCH (organization)-[relation:PART_OF {documentId: document.id}]->(parent:Organization)
                     MATCH (parent)-[:DESCRIBED_BY]->(related:OrganizationRecord {documentId: document.id})
@@ -214,7 +232,7 @@ internal sealed partial class GraphStore
             $$"""
             MATCH (person:Person {id: $id})
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
-            WITH person, coalesce(nameProof.name, person.name) AS name, COLLECT {
+            WITH person, document, coalesce(nameProof.name, person.name) AS name, COLLECT {
                 MATCH (person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
                 MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
                 WHERE {{VisiblePosition}}
@@ -225,7 +243,11 @@ internal sealed partial class GraphStore
                     organization: {{OrganizationEntity}}, sources: [{{PositionEvidence}}]} AS entry
                 ORDER BY entry.observedAt DESC, entry.id LIMIT 100
             } AS positions
-            WHERE size(positions) > 0
+            WHERE NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
+                AND (size(positions) > 0 OR (document.connector = 'hatvp' AND EXISTS {
+                    MATCH (person)-[:DECLARED]->(declaration:Declaration)-[:SUPPORTED_BY]->(document)
+                    WHERE NOT EXISTS { MATCH (:Withdrawal {id: declaration.id}) }
+                }))
             RETURN person { .id, name: name, kind: 'person', .resolutionStatus, positions: positions } AS data
             """, new { id }, cancellationToken);
 
@@ -314,9 +336,15 @@ internal sealed partial class GraphStore
 
     public Task<Dictionary<string, object?>?> SourceAsync(string id, CancellationToken cancellationToken) =>
         SingleMapAsync($$"""
-            MATCH (document:SourceDocument {id: $id, imported: true})
+            MATCH (document:SourceDocument {id: $id})
             WHERE {{VisibleSourceDocument}} AND (document.connector IS NULL OR document.connector <> 'hatvp' OR
                 EXISTS { MATCH (:SourceState {id: 'hatvp', currentDocumentId: document.id}) })
+                AND (document.imported = true OR (document.connector = 'jorf' AND {{JorfArchiveAccepted}}
+                    AND EXISTS {
+                        MATCH (current:SourceDocument {connector: 'jorf', sha256: document.sha256, imported: true})
+                        WHERE {{JorfCovers("current", "document")}}
+                            AND coalesce(current.extractionVersion, 1) >= coalesce(document.extractionVersion, 1)
+                    }))
             RETURN document {.*} AS data
             """, new { id }, cancellationToken);
 
@@ -342,9 +370,14 @@ internal sealed partial class GraphStore
                     target:Decision OR target:CanonicalPerson OR target:PublicContract OR target:PublicContractVersion OR
                     target:PublicContractModification OR target:LobbyingExercise OR target:LobbyingActivity
                     OR target:EthicsOpinion OR target:Recusal OR target:Amendment
+                    OR (target:SourceDocument AND EXISTS {
+                        MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target)
+                    })
                 RETURN coalesce(target.stableId, target.id) AS targetId
                 UNION
                 MATCH (amendment:Amendment {stableId: $id}) RETURN amendment.stableId AS targetId
+                UNION
+                MATCH (:UnresolvedVote {personId: $id}) RETURN DISTINCT $id AS targetId
             }
             MERGE (withdrawal:Withdrawal {id: targetId})
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason

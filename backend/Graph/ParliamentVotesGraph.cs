@@ -33,18 +33,29 @@ internal sealed partial class GraphStore
             WITH ballot, row
             CALL (ballot, row) {
                 UNWIND row.votes AS vote
-                MATCH (person:Person {id: $actorSource + ':person:' + vote.actorId})
+                WITH ballot, vote, $actorSource + ':person:' + vote.actorId AS personId
+                OPTIONAL MATCH (person:Person {id: personId})
                     -[:SUPPORTED_BY]->(:SourceDocument {id: $actorDocumentId})
-                MERGE (person)-[relation:VOTED_ON]->(ballot)
-                SET relation.position = vote.position, relation.mandateId = vote.mandateId,
-                    relation.byDelegation = vote.byDelegation, relation.delegatorId = vote.delegatorId,
-                    relation.sourceStatus = vote.sourceStatus, relation.positionReasonCode = vote.positionReasonCode,
-                    relation.locator = vote.locator
+                FOREACH (_ IN CASE WHEN person IS NOT NULL THEN [1] ELSE [] END |
+                    MERGE (person)-[relation:VOTED_ON]->(ballot)
+                    SET relation.position = vote.position, relation.mandateId = vote.mandateId,
+                        relation.byDelegation = vote.byDelegation, relation.delegatorId = vote.delegatorId,
+                        relation.sourceStatus = vote.sourceStatus, relation.positionReasonCode = vote.positionReasonCode,
+                        relation.locator = vote.locator
+                )
+                FOREACH (_ IN CASE WHEN $retainUnresolved AND person IS NULL AND NOT EXISTS {
+                    MATCH (tombstone:Withdrawal {id: personId}) WHERE tombstone.purgedAt IS NOT NULL
+                } THEN [1] ELSE [] END |
+                    MERGE (unresolved:UnresolvedVote {id: ballot.id + ':' + vote.locator})
+                    SET unresolved += vote, unresolved.personId = personId
+                    MERGE (unresolved)-[:FOR_BALLOT]->(ballot)
+                )
             }
             """,
             new Dictionary<string, object?>
             {
                 ["actorSource"] = actorSource,
+                ["retainUnresolved"] = source == AssembleeVotes.Source,
                 ["actorDocumentId"] = actorDocumentId,
                 ["rows"] = ballots.Select(ballot => new Dictionary<string, object?>
                 {

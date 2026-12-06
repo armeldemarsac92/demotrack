@@ -34,7 +34,7 @@ internal sealed partial class GraphStore
             WITH message, exhausted
             OPTIONAL MATCH (event:DomainEvent {id: message.id, schemaVersion: 1})
             RETURN message.id AS eventId, message.claimId AS claimId, message.attempts AS attempt, exhausted,
-                   event.eventType AS eventType, event.aggregateId AS aggregateId,
+                   event.eventType AS eventType, coalesce(event.canonicalId, event.aggregateId) AS canonicalId,
                    event.source AS source, event.sourceDocumentId AS sourceDocumentId,
                    event.aggregateSequence AS sequence, event.traceParent AS traceParent, event.traceState AS traceState
             """,
@@ -49,7 +49,7 @@ internal sealed partial class GraphStore
             ? new SourceSnapshotValidated(eventId, source, documentId, sequence)
             : null;
         var identityChange = row["eventType"] as string is "PersonIdentityLinked" or "PersonIdentityLinkRevoked"
-            && row["aggregateId"] is string canonicalId && row["sequence"] is long identitySequence
+            && row["canonicalId"] is string canonicalId && row["sequence"] is long identitySequence
             ? new PersonIdentityChange(eventId, canonicalId, identitySequence)
             : null;
         return new OutboxReservation(eventId, row["claimId"] as string, (long)row["attempt"], (bool)row["exhausted"], message,

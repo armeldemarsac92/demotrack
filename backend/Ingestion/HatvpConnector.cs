@@ -179,7 +179,8 @@ internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider cl
         declaration.Type.Value, declaration.TypeLabel?.Value, declaration.FiledAt?.SourceText,
         declaration.GivenName.Value, declaration.FamilyName.Value, declaration.Mandate?.Value,
         declaration.PublicTitle?.Value, declaration.PublishedPublicTitle?.Value, declaration.MandateType?.Value,
-        declaration.PublicBody?.Value, declaration.PublicBodyCode?.Value, declaration.MandateBody?.Value,
+        declaration.MandateOrganizationValue?.Value, declaration.MandateOrganizationCode?.Value,
+        declaration.MandateOrganizationFieldLabel?.Value,
         declaration.MandateStart?.SourceText, declaration.MandateEnd?.SourceText
     ];
 
@@ -444,8 +445,9 @@ internal sealed record HatvpSnapshot(
 internal sealed record HatvpDeclaration(
     HatvpField Uuid, HatvpField Version, HatvpField Type, HatvpField? TypeLabel, HatvpDate? FiledAt,
     HatvpField GivenName, HatvpField FamilyName, HatvpField? Mandate, HatvpField? PublicTitle,
-    HatvpField? PublishedPublicTitle, HatvpField? MandateType, HatvpField? PublicBody, HatvpField? PublicBodyCode,
-    HatvpField? MandateBody, HatvpDate? MandateStart, HatvpDate? MandateEnd, string Locator,
+    HatvpField? PublishedPublicTitle, HatvpField? MandateType, HatvpField? MandateOrganizationValue,
+    HatvpField? MandateOrganizationCode, HatvpField? MandateOrganizationFieldLabel,
+    HatvpDate? MandateStart, HatvpDate? MandateEnd, string Locator,
     IReadOnlyList<HatvpActivity> Activities);
 
 internal sealed record HatvpActivity(

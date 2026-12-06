@@ -5,7 +5,7 @@ import { Empty, EntityRows, Pagination } from "@/components/directory";
 import { Timeline } from "@/components/profile";
 import { SearchForm } from "@/components/search-form";
 import {
-  entityPath, getApi, isEntityId, readApi, readPage, readParam, readSearch,
+  entityPath, getApi, isEntityId, readApi, readCareerFilters, readPage, readParam, readSearch,
   type Career, type Entity, type Kind, type Paged, type Position, type Query, withQuery,
 } from "@/lib/api";
 
@@ -31,10 +31,16 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const organizationId = readParam(query, "organizationId") || undefined;
   if (query.organizationId !== undefined && (!career || !organizationId || !isEntityId(organizationId))) notFound();
 
-  const search = { q, kind, career, organizationId };
+  const careerFilters = career ? readCareerFilters(query) : undefined;
+  const { fromYear, toYear } = careerFilters ?? {};
+  const invalidYear = [fromYear, toYear].some((year) => year !== undefined && !/^[1-9][0-9]{3}$/.test(year));
+  const reversedPeriod = fromYear !== undefined && toYear !== undefined && Number(fromYear) > Number(toYear);
+  const periodError = invalidYear ? "Indiquez des années entre 1000 et 9999."
+    : reversedPeriod ? "L’année de fin doit être égale ou postérieure à l’année de début." : null;
+  const search = { q, kind, career, organizationId, ...careerFilters };
   const [organization, result] = await Promise.all([
     organizationId ? getApi<Entity>(`/api/organizations/${encodeURIComponent(organizationId)}`) : null,
-    q || career ? readApi<Paged<SearchMatch>>(withQuery("/api/search", {
+    !periodError && (q || career) ? readApi<Paged<SearchMatch>>(withQuery("/api/search", {
       ...search, kind: career ? "person" : kind, page: readPage(query), pageSize: 24,
     })) : null,
   ]);
@@ -48,26 +54,32 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           ? <p>Organisation étudiée · <Link className="text-link" href={entityPath(organization)}>{organization.name}</Link></p>
           : !career && <p>Recherchez une personne ou une organisation par nom ou par sigle.</p>}
       </header>
-      <SearchForm key={`${q}:${kind}:${career}:${organizationId}`} {...search} />
+      <SearchForm key={JSON.stringify(search)} {...search} careerFilters={careerFilters} />
+      {periodError && <p className="note" role="alert">{periodError}</p>}
       <nav className="filters" aria-label="Parcours professionnels">
         <Link className="filter" href={withQuery("/recherche", { q, kind })} aria-current={!career ? "page" : undefined}>Tous les parcours</Link>
         {careers.map(({ label, value }) => (
-          <Link className="filter" key={value} href={withQuery("/recherche", { q, career: value, organizationId })}
+          <Link className="filter" key={value} href={withQuery("/recherche", { q, career: value, organizationId, ...careerFilters })}
             aria-current={career === value ? "page" : undefined}>{label}</Link>
         ))}
       </nav>
       {career && <p className="note">
         {career === "mixed"
-          ? "Chaque résultat réunit deux fonctions, l’une publique et l’autre privée, attribuées à la même personne dans un même document."
+          ? "Chaque résultat réunit une fonction publique et une fonction privée, attribuées à une même fiche source ou à une identité consolidée."
           : "Chaque résultat comporte une fonction dont la fin connue précède le début connu de la suivante, dans un autre secteur."}
       </p>}
       {result ? (
         <section className="search-results">
           <div className="section-lead">
             <h2>{q ? <>Résultats pour «&nbsp;{q}&nbsp;»</> : "Parcours documentés"}</h2>
-            {result.items.length > 0 && <a className="button button-outline" href={withQuery("/api/search/export", search)}>
-              <Download size={17} aria-hidden="true" /> Exporter en JSON
-            </a>}
+            <div className="actions">
+              <a className="button button-outline" href={withQuery("/api/search/export", { ...search, format: "csv" })}>
+                <Download size={17} aria-hidden="true" /> Exporter en CSV
+              </a>
+              <a className="button button-outline" href={withQuery("/api/search/export", { ...search, format: "json" })}>
+                <Download size={17} aria-hidden="true" /> Exporter en JSON
+              </a>
+            </div>
           </div>
           {!career && <nav className="filters" aria-label="Filtrer par type de fiche">
             {filters.map((filter) => (

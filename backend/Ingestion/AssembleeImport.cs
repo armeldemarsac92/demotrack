@@ -5,13 +5,14 @@ namespace Demotrack.Ingestion;
 internal sealed class AssembleeImport(
     AssembleeConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<AssembleeImport> logger)
 {
+    internal const string MandateDocumentSuffix = ":mandates-v3";
     private const string Source = AssembleeConnector.Source;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
         runner.RunAsync(Source, async (runId, lease, token) =>
         {
             var raw = await connector.ReadAsync(token);
-            var snapshot = new ParliamentaryMandates(raw.Document with { Id = raw.Document.Id + ":mandates-v2" },
+            var snapshot = new ParliamentaryMandates(raw.Document with { Id = raw.Document.Id + MandateDocumentSuffix },
                 raw.Actors.Select(actor => new ParliamentaryActor(actor.ExternalId, $"{actor.GivenName} {actor.FamilyName}", actor.Locator)).ToArray(),
                 raw.Bodies.Select(body => new ParliamentaryBody(body.ExternalId, body.Name, body.Type, body.Locator)).ToArray(),
                 raw.Mandates.Select(mandate => new ParliamentaryMandate(mandate.ExternalId, mandate.ActorId, mandate.BodyId,
@@ -19,7 +20,12 @@ internal sealed class AssembleeImport(
                 raw.Received, raw.Excluded, raw.Rejected, raw.VersionUpdatedAt);
             using (var validation = Telemetry.Activities.StartActivity("quality.validate"))
             {
-                ParliamentarySnapshot.ValidateDates(snapshot.Document, lease, snapshot.ExportLastModified);
+                // AMO40 and AMO20 publish independently. Compare dates within the AMO20 series.
+                if ((lease.AcceptedDocumentId ?? lease.CurrentDocumentId)?.EndsWith(MandateDocumentSuffix, StringComparison.Ordinal) == true)
+                {
+                    ParliamentarySnapshot.ValidateDates(snapshot.Document, lease, snapshot.ExportLastModified);
+                }
+
                 if (snapshot.Mandates.Count < Math.Max(1_000, lease.Records * 0.8))
                 {
                     throw new InvalidDataException("La couverture des mandats de l’Assemblée est anormalement réduite.");

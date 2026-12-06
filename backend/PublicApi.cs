@@ -7,24 +7,47 @@ internal static class PublicApi
     public static void MapPublicApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
-        api.MapGet("/search", (GraphStore graph, string? q, string? kind, int? page, int? pageSize, string? career, string? organizationId, CancellationToken token) =>
-            SearchAsync(graph, q, kind, false, page, pageSize, token, career: career, organizationId: organizationId));
+        api.MapGet("/search", (GraphStore graph, string? q, string? kind, int? page, int? pageSize, string? career,
+            string? organizationId, [AsParameters] CareerSearchFilters filters, CancellationToken token) =>
+            SearchAsync(graph, q, kind, false, page, pageSize, token, career: career, organizationId: organizationId, careerFilters: filters));
         api.MapGet("/persons", (GraphStore graph, int? page, int? pageSize, CancellationToken token) =>
             SearchAsync(graph, null, "person", false, page, pageSize, token));
         api.MapGet("/organizations", (GraphStore graph, bool? roots, int? page, int? pageSize, string? source, CancellationToken token) =>
             SearchAsync(graph, null, "organization", roots.GetValueOrDefault(), page, pageSize, token, source));
-        api.MapGet("/search/export", async (GraphStore graph, string? q, string? kind, string? career, string? organizationId, CancellationToken token) =>
+        api.MapGet("/search/export", async (GraphStore graph, string? q, string? kind, string? career, string? organizationId,
+            string? format, [AsParameters] CareerSearchFilters filters, CancellationToken token) =>
         {
-            if (!ValidSearch(q, kind, career, organizationId))
+            if (!ValidSearch(q, kind, career, organizationId) || !filters.IsValid || (career is null && !filters.IsEmpty))
             {
                 return Results.BadRequest(new { message = "Recherche ou type invalide." });
             }
 
-            var matches = await graph.SearchAsync(SearchTerm(q), kind, false, 0, 101, token, career: career, organizationId: organizationId);
-            return Results.Ok(new { items = matches.Take(100), truncated = matches.Length > 100 });
+            if (format is not (null or "json" or "csv"))
+            {
+                return Results.BadRequest(new { message = "Format d’export invalide." });
+            }
+
+            const int resultLimit = 100;
+            var criteria = new
+            {
+                q = SearchTerm(q), kind = kind ?? (career is null ? null : "person"), career, organizationId,
+                source = filters.Source, sector = filters.Sector, roleKind = filters.RoleKind, proofNature = filters.ProofNature,
+                fromYear = filters.FromYear, toYear = filters.ToYear
+            };
+            var matches = await graph.SearchAsync(criteria.q, criteria.kind, false, 0, resultLimit + 1, token,
+                career: career, organizationId: organizationId, careerFilters: filters);
+            var items = matches.Take(resultLimit).ToArray();
+            var truncated = matches.Length > resultLimit;
+            var generatedAt = DateTimeOffset.UtcNow;
+            var scope = career is null ? "public-entity-search" : "public-career-search";
+            return format == "csv"
+                ? SearchExport.Csv(items, criteria, generatedAt, scope, resultLimit, truncated)
+                : Results.Ok(new { items, truncated, criteria, generatedAt, scope, resultLimit });
         });
         api.MapGet("/organizations/{id}", async (GraphStore graph, string id, CancellationToken token) =>
             ValidId(id) ? Found(await graph.OrganizationAsync(id, token)) : InvalidId());
+        api.MapGet("/organizations/{id}/career", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            OrganizationPageAsync(graph, id, page, pageSize, graph.OrganizationCareersAsync, token));
         api.MapGet("/organizations/{id}/contracts", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             OrganizationPageAsync(graph, id, page, pageSize, graph.ContractsAsync, token));
         api.MapGet("/organizations/{id}/lobbying", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
@@ -95,9 +118,10 @@ internal static class PublicApi
 
     private static async Task<IResult> SearchAsync(
         GraphStore graph, string? query, string? kind, bool roots, int? page, int? pageSize, CancellationToken token,
-        string? source = null, string? career = null, string? organizationId = null)
+        string? source = null, string? career = null, string? organizationId = null, CareerSearchFilters? careerFilters = null)
     {
-        if (!ValidSearch(query, kind, career, organizationId) || source is not (null or "dila" or "hatvp"))
+        if (!ValidSearch(query, kind, career, organizationId) || source is not (null or "dila" or "hatvp")
+            || careerFilters is { IsValid: false } || (career is null && careerFilters is { IsEmpty: false }))
         {
             return Results.BadRequest(new { message = "Recherche ou type invalide." });
         }
@@ -107,7 +131,8 @@ internal static class PublicApi
             return InvalidPage();
         }
 
-        var matches = await graph.SearchAsync(SearchTerm(query), kind, roots, (number - 1) * size, size + 1, token, source, career, organizationId);
+        var matches = await graph.SearchAsync(SearchTerm(query), kind, roots, (number - 1) * size, size + 1, token,
+            source, career, organizationId, careerFilters);
         return Page(matches, number, size);
     }
 

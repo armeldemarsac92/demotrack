@@ -28,17 +28,18 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
     private const int MaxRecordBytes = 4 * 1024 * 1024;
     private const int BufferBytes = 64 * 1024;
 
-    private sealed record Resource(Guid Id, string Filename, Uri DownloadUrl, int Size, string? PublishedAt,
+    internal sealed record Resource(Guid Id, string Filename, Uri DownloadUrl, int Size, string? PublishedAt,
         string? CatalogSha1);
 
     // The named client must have automatic redirects disabled.
-    public async IAsyncEnumerable<DecpRecord> ReadAsync(string month,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+    public async IAsyncEnumerable<DecpRecord> ReadAsync(string period,
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        Func<Resource, CancellationToken, Task<bool>>? skipUnchangedArchive = null)
     {
-        if (month is not { Length: 7 } ||
-            !DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        var annual = period is { Length: 4 } && TryEditionDate(period + "-01", out _);
+        if (!annual && (period is not { Length: 7 } || !TryEditionDate(period, out _)))
         {
-            throw new ArgumentException("Le mois DECP doit être au format AAAA-MM.", nameof(month));
+            throw new ArgumentException("La période DECP doit être au format AAAA ou AAAA-MM.", nameof(period));
         }
 
         var spoolOptions = new FileStreamOptions
@@ -53,13 +54,19 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         }
 
         await using var spool = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), spoolOptions);
-        var document = await ReadFileAsync($"decp-{month}.json", spool, cancellationToken);
+        var document = await ReadFileAsync($"decp-{period}.json", spool, annual ? skipUnchangedArchive : null,
+            cancellationToken);
+        if (document is null)
+        {
+            yield break;
+        }
+
         spool.Position = 0;
 
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
         activity?.SetTag("source", Source);
         // The spool supplies exact file provenance before any record is emitted.
-        var reader = new MarketReader();
+        var reader = new MarketReader(annual);
         var received = 0;
         var rejected = 0;
         var invalidFields = 0;
@@ -82,13 +89,13 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
                     continue;
                 }
 
-                var locator = $"$.marches.marche[{index}]";
+                var locator = $"{reader.MarketPath}[{index}]";
                 var buyerIdentifierValid = IsValidLegalIdentifier("SIRET", buyer!);
                 invalidLegalIdentifiers += buyerIdentifierValid ? 0 : 1;
-                var holders = ReadHolders(market, locator, ref invalidFields, ref invalidLegalIdentifiers,
+                var holders = ReadHolders(market, locator, annual, ref invalidFields, ref invalidLegalIdentifiers,
                     ref excludedIdentifiers);
-                var modifications = ReadModifications(market, locator, ref invalidFields, ref invalidLegalIdentifiers,
-                    ref excludedIdentifiers);
+                var modifications = ReadModifications(market, locator, annual, ref invalidFields,
+                    ref invalidLegalIdentifiers, ref excludedIdentifiers);
                 var notification = ReadDate(market, "dateNotification", ref invalidFields);
                 var publication = ReadDate(market, "datePublicationDonnees", ref invalidFields);
                 dateConflicts += modifications.Count(modification => modification.DateNotification > modification.DatePublication);
@@ -99,7 +106,8 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
                 yield return new DecpRecord(document, locator, marketId, buyer!, buyerIdentifierValid, reader.RecordHash!,
                     ReadText(market, "source"), ReadText(market, "nature"), marketObject,
                     ReadText(market, "codeCPV"), ReadText(market, "procedure"), notification, publication,
-                    ReadAmount(market, ref invalidFields), ReadDuration(market, ref invalidFields), holders, modifications);
+                    ReadAmount(market, annual, ref invalidFields), ReadDuration(market, annual, ref invalidFields),
+                    holders, modifications);
             }
         }
         finally
@@ -114,7 +122,8 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         }
     }
 
-    private async Task<SourceDocument> ReadFileAsync(string filename, Stream spool, CancellationToken cancellationToken)
+    private async Task<SourceDocument?> ReadFileAsync(string filename, Stream spool,
+        Func<Resource, CancellationToken, Task<bool>>? skipUnchangedArchive, CancellationToken cancellationToken)
     {
         using var client = clients.CreateClient(Source);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -123,6 +132,11 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         {
             var resources = await ReadCatalogueAsync(client, timeout.Token);
             var resource = Resolve(resources, filename);
+            if (skipUnchangedArchive is not null && await skipUnchangedArchive(resource, timeout.Token))
+            {
+                return null;
+            }
+
             return await DownloadAsync(client, resource, spool, timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -138,15 +152,13 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var resources = await ReadCatalogueAsync(client, timeout.Token);
-        var latest = resources.EnumerateArray().Where(IsMonthlyJson)
+        var latest = resources.EnumerateArray().Where(IsMainJson)
             .Select(resource => ReadText(resource, "title"))
-            .Where(name => name is { Length: 17 } && name.StartsWith("decp-", StringComparison.Ordinal) &&
-                name.EndsWith(".json", StringComparison.Ordinal) &&
-                DateOnly.TryParseExact(name[5..12] + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var month) && month <= today)
+            .Where(name => TryMonthlyFilename(name, out var month) && month <= today)
             .Max(StringComparer.Ordinal)
             ?? throw new InvalidDataException("Aucune édition mensuelle DECP dans le catalogue attendu.");
-        return followed.Append(latest).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(filename =>
+        return followed.Where(filename => TryMonthlyFilename(filename, out _)).Append(latest)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(filename =>
         {
             var resource = Resolve(resources, filename);
             return new DecpEdition(filename[5..12], resource.DownloadUrl.AbsoluteUri, resource.PublishedAt);
@@ -171,16 +183,26 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         return resources.Clone();
     }
 
-    private static bool IsMonthlyJson(JsonElement resource) =>
+    private static bool TryEditionDate(string month, out DateOnly date) =>
+        DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+
+    private static bool TryMonthlyFilename(string? filename, out DateOnly month)
+    {
+        month = default;
+        return filename is { Length: 17 } && filename.StartsWith("decp-", StringComparison.Ordinal) &&
+            filename.EndsWith(".json", StringComparison.Ordinal) && TryEditionDate(filename[5..12], out month);
+    }
+
+    private static bool IsMainJson(JsonElement resource) =>
         ReadText(resource, "format") == "json" && ReadText(resource, "type") == "main";
 
     private static Resource Resolve(JsonElement resources, string filename)
     {
-        var matches = resources.EnumerateArray().Where(resource => IsMonthlyJson(resource) &&
+        var matches = resources.EnumerateArray().Where(resource => IsMainJson(resource) &&
             ReadText(resource, "title") == filename).ToArray();
         if (matches.Length != 1)
         {
-            throw new InvalidDataException("La ressource JSON mensuelle officielle DECP est absente ou ambiguë.");
+            throw new InvalidDataException($"La ressource JSON officielle DECP {filename} est absente ou ambiguë.");
         }
 
         var match = matches[0];
@@ -260,13 +282,12 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         url.AbsolutePath.StartsWith($"/resources/{DatasetSlug}/", StringComparison.Ordinal) &&
         url.AbsolutePath.EndsWith('/' + filename, StringComparison.Ordinal);
 
-    private static List<DecpTitulaire> ReadHolders(JsonElement parent, string locator, ref int invalid,
+    private static List<DecpTitulaire> ReadHolders(JsonElement parent, string locator, bool annual, ref int invalid,
         ref int invalidLegalIdentifiers, ref int excluded)
     {
         var result = new List<DecpTitulaire>();
-        foreach (var (wrapper, index) in ReadArray(parent, "titulaires", ref invalid).Select((item, index) => (item, index)))
+        foreach (var (item, itemLocator) in ReadItems(parent, "titulaires", "titulaire", locator, annual, ref invalid))
         {
-            var item = Property(wrapper, "titulaire");
             if (item.ValueKind != JsonValueKind.Object)
             {
                 invalid++;
@@ -277,7 +298,22 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
             var id = ReadText(item, "id");
             if (type is not ("SIREN" or "SIRET"))
             {
-                excluded++;
+                if (annual && type is "TVA" or "HORS-UE" or "RIDET")
+                {
+                    if (id is null)
+                    {
+                        invalid++;
+                    }
+                    else
+                    {
+                        result.Add(new DecpTitulaire(type, id, false, itemLocator));
+                    }
+                }
+                else
+                {
+                    excluded++;
+                }
+
                 continue;
             }
 
@@ -289,30 +325,28 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
 
             var identifierValid = IsValidLegalIdentifier(type, id!);
             invalidLegalIdentifiers += identifierValid ? 0 : 1;
-            result.Add(new DecpTitulaire(type, id!, identifierValid, $"{locator}.titulaires[{index}].titulaire"));
+            result.Add(new DecpTitulaire(type, id!, identifierValid, itemLocator));
         }
 
         return result;
     }
 
-    private static List<DecpModification> ReadModifications(JsonElement parent, string locator, ref int invalid,
-        ref int invalidLegalIdentifiers, ref int excluded)
+    private static List<DecpModification> ReadModifications(JsonElement parent, string locator, bool annual,
+        ref int invalid, ref int invalidLegalIdentifiers, ref int excluded)
     {
         var result = new List<DecpModification>();
-        foreach (var (wrapper, index) in ReadArray(parent, "modifications", ref invalid).Select((item, index) => (item, index)))
+        foreach (var (item, modificationLocator) in ReadItems(parent, "modifications", "modification", locator, annual,
+            ref invalid))
         {
-            var item = Property(wrapper, "modification");
-            var id = Property(item, "id");
-            if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var number))
+            if (!TryReadInteger(Property(item, "id"), annual, out var number))
             {
                 invalid++;
                 continue;
             }
 
-            var modificationLocator = $"{locator}.modifications[{index}].modification";
             result.Add(new DecpModification(number, ReadDate(item, "dateNotificationModification", ref invalid),
-                ReadDate(item, "datePublicationDonneesModification", ref invalid), ReadAmount(item, ref invalid),
-                ReadDuration(item, ref invalid), ReadHolders(item, modificationLocator, ref invalid,
+                ReadDate(item, "datePublicationDonneesModification", ref invalid), ReadAmount(item, annual, ref invalid),
+                ReadDuration(item, annual, ref invalid), ReadHolders(item, modificationLocator, annual, ref invalid,
                     ref invalidLegalIdentifiers, ref excluded),
                 modificationLocator));
         }
@@ -320,16 +354,37 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         return result;
     }
 
-    private static IEnumerable<JsonElement> ReadArray(JsonElement parent, string name, ref int invalid)
+    private static IEnumerable<(JsonElement Item, string Locator)> ReadItems(JsonElement parent, string name,
+        string itemName, string locator, bool annual, ref int invalid)
     {
         var value = Property(parent, name);
+        var path = $"{locator}.{name}";
         if (value.ValueKind == JsonValueKind.Array)
         {
-            return value.EnumerateArray();
+            return value.EnumerateArray().Select((wrapper, index) => Unwrap(wrapper, $"{path}[{index}]"));
+        }
+
+        if (annual && value.ValueKind == JsonValueKind.Object)
+        {
+            var items = Property(value, itemName);
+            if (items.ValueKind == JsonValueKind.Array)
+            {
+                return items.EnumerateArray().Select((item, index) => (item, $"{path}.{itemName}[{index}]"));
+            }
+
+            return [Unwrap(value, path)];
         }
 
         invalid += IsMissing(value) ? 0 : 1;
         return [];
+
+        (JsonElement, string) Unwrap(JsonElement wrapper, string wrapperPath)
+        {
+            var item = Property(wrapper, itemName);
+            return annual && item.ValueKind == JsonValueKind.Undefined
+                ? (wrapper, wrapperPath)
+                : (item, $"{wrapperPath}.{itemName}");
+        }
     }
 
     private static DateOnly? ReadDate(JsonElement parent, string name, ref int invalid)
@@ -345,10 +400,13 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         return null;
     }
 
-    private static decimal? ReadAmount(JsonElement parent, ref int invalid)
+    private static decimal? ReadAmount(JsonElement parent, bool annual, ref int invalid)
     {
         var value = Property(parent, "montant");
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var amount))
+        if ((value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var amount)) ||
+            (annual && value.ValueKind == JsonValueKind.String &&
+                decimal.TryParse(value.GetString(), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out amount)))
         {
             return amount;
         }
@@ -357,16 +415,36 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         return null;
     }
 
-    private static int? ReadDuration(JsonElement parent, ref int invalid)
+    private static int? ReadDuration(JsonElement parent, bool annual, ref int invalid)
     {
         var value = Property(parent, "dureeMois");
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var duration))
+        if (TryReadInteger(value, annual, out var duration))
         {
             return duration;
         }
 
+        if (annual && value.ValueKind == JsonValueKind.Number)
+        {
+            // Legacy editions serialize whole months as fixed-point JSON numbers, for example 12.0.
+            var number = value.GetRawText().AsSpan();
+            var separator = number.IndexOf('.');
+            if (separator > 0 && !number[(separator + 1)..].ContainsAnyExcept('0') &&
+                int.TryParse(number[..separator], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out duration))
+            {
+                return duration;
+            }
+        }
+
         invalid += IsMissing(value) ? 0 : 1;
         return null;
+    }
+
+    private static bool TryReadInteger(JsonElement value, bool annual, out int number)
+    {
+        number = default;
+        return (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out number)) ||
+            (annual && value.ValueKind == JsonValueKind.String &&
+                int.TryParse(value.GetString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out number));
     }
 
     private static bool IsIdentifier(string? value, int length) => value?.Length == length &&
@@ -427,7 +505,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ContactDetails();
 
-    private sealed class MarketReader
+    private sealed class MarketReader(bool annual)
     {
         private byte[] buffer = new byte[BufferBytes];
         private int start;
@@ -439,6 +517,8 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         private bool inMarketArray;
         private JsonReaderState state;
 
+        private int ArrayDepth => annual ? 1 : 2;
+        public string MarketPath => annual ? "$.marches" : "$.marches.marche";
         public string? RecordHash { get; private set; }
 
         public async ValueTask<JsonDocument?> ReadAsync(Stream stream, CancellationToken token)
@@ -453,7 +533,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
 
                 if (eof)
                 {
-                    return hasMarketArray ? null : throw new InvalidDataException("Le fichier DECP ne contient pas $.marches.marche.");
+                    return hasMarketArray ? null : throw new InvalidDataException($"Le fichier DECP ne contient pas {MarketPath}.");
                 }
 
                 if (start > 0)
@@ -492,7 +572,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
                     return null;
                 }
 
-                if (inMarketArray && reader.CurrentDepth == 3 && reader.TokenType != JsonTokenType.EndArray)
+                if (inMarketArray && reader.CurrentDepth == ArrayDepth + 1 && reader.TokenType != JsonTokenType.EndArray)
                 {
                     var itemStart = (int)reader.TokenStartIndex;
                     if (!JsonDocument.TryParseValue(ref reader, out var item))
@@ -521,7 +601,15 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
                         throw new InvalidDataException("Le conteneur DECP $.marches est dupliqué.");
                     }
 
-                    hasMarches = inMarches = true;
+                    hasMarches = true;
+                    if (annual)
+                    {
+                        hasMarketArray = inMarketArray = true;
+                    }
+                    else
+                    {
+                        inMarches = true;
+                    }
                 }
                 else if (inMarches && reader.CurrentDepth == 2 && reader.ValueTextEquals("marche"u8))
                 {
@@ -541,11 +629,11 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
                 inMarches = reader.TokenType == JsonTokenType.StartObject;
             }
 
-            if (inMarketArray && reader.CurrentDepth == 2)
+            if (inMarketArray && reader.CurrentDepth == ArrayDepth)
             {
                 if (reader.TokenType is not (JsonTokenType.StartArray or JsonTokenType.EndArray))
                 {
-                    throw new InvalidDataException("La valeur DECP $.marches.marche doit être un tableau.");
+                    throw new InvalidDataException($"La valeur DECP {MarketPath} doit être un tableau.");
                 }
 
                 inMarketArray = reader.TokenType == JsonTokenType.StartArray;
