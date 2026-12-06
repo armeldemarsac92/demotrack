@@ -96,9 +96,30 @@ internal sealed partial class GraphStore
                     WHEN $rebuild THEN 'rebuilt'
                     WHEN processed IS NOT NULL THEN 'duplicate'
                     WHEN coalesce(state.projectedSequence, 0) >= event.aggregateSequence THEN 'superseded'
-                    // A more recent HATVP export can already have removed a declaration.
-                    WHEN $source = 'hatvp' AND state.acceptedSequence > event.aggregateSequence THEN 'superseded'
+                    // A more recent collection can already have removed a declaration or biography.
+                    WHEN $source IN ['hatvp', 'biographies'] AND state.acceptedSequence > event.aggregateSequence THEN 'superseded'
                     ELSE 'projected' END AS outcome
+            CALL (document, outcome) {
+                WITH document, outcome
+                WHERE $source = 'biographies' AND outcome IN ['projected', 'rebuilt']
+                MATCH (document)-[:HAS_BIOGRAPHY_NOTICE]->(notice:SourceDocument {connector: 'biographies'})
+                RETURN collect(notice) AS biographyNotices
+            }
+            WITH event, document, run, state, outcome, biographyNotices
+            WHERE $source <> 'biographies' OR NOT outcome IN ['projected', 'rebuilt']
+                OR size(biographyNotices) = event.records
+            CALL (biographyNotices) {
+                UNWIND biographyNotices AS notice
+                MATCH (position:Position)-[proof:SUPPORTED_BY]->(notice)
+                SET position.sector = proof.sector
+                RETURN count(*) AS biographyPositions
+            }
+            FOREACH (_ IN CASE WHEN $source = 'biographies' AND outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
+                SET state.currentDocumentIds = [notice IN biographyNotices | notice.id]
+                FOREACH (notice IN biographyNotices |
+                    SET notice.imported = true
+                    MERGE (run)-[:USED]->(notice))
+            )
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET state.currentDocumentId = document.id,
                     state.publishedAt = coalesce(event.sourcePublishedAt, document.publishedAt),
