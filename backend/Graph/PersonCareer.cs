@@ -8,13 +8,15 @@ internal sealed partial class GraphStore
 
         """;
 
+    private const string PersonCareerOrder = "ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC, data.id";
+
     private static string PersonCareerEntry(string sources) => $$"""
         RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
             startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
             endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
             observedAt: document.publishedAt, organization: {{OrganizationEntity}},
             sources: {{sources}} } AS data
-        ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC, data.id
+        {{PersonCareerOrder}}
         SKIP $skip LIMIT $limit
         """;
 
@@ -28,12 +30,68 @@ internal sealed partial class GraphStore
         WITH * WHERE careerDocument = document AND NOT position.id IN excludedPositions AND {{VisiblePosition}}
         """;
 
+    private static string ConsolidatedDeclaredActivities => $$"""
+        WITH *, CASE WHEN document.connector = 'hatvp' AND position.kind IN ['professional', 'consulting', 'management']
+            THEN [position.title, record.name, position.kind, position.status, coalesce(position.sector, ''),
+                position.startDate, position.startPrecision, position.endDate, position.endPrecision]
+            END AS activity
+        WITH *, CASE WHEN activity IS NOT NULL THEN COLLECT {
+            MATCH (position)-[:DECLARED_IN]->(declaration:Declaration)
+            RETURN DISTINCT declaration
+        } ELSE [] END AS declarations
+        WITH *, CASE WHEN size(declarations) = 1 THEN head(declarations) END AS declaration
+        WITH activity, person, position, document, proof, organization, record, careerSources, declaration,
+            coalesce(activity IS NOT NULL AND position.status = 'declared' AND proof.nature = 'declaration'
+                AND trim(position.title) <> '' AND trim(record.name) <> ''
+                AND NOT position.title IN ['Activité professionnelle déclarée', 'Activité de conseil déclarée',
+                    'Fonction dirigeante déclarée']
+                AND position.startDate IS NOT NULL AND position.startPrecision IS NOT NULL
+                AND position.endDate IS NOT NULL AND position.endPrecision IS NOT NULL
+                AND NOT coalesce(position.dateConflict, false) AND NOT coalesce(proof.dateConflict, false)
+                AND (proof.startDate IS NULL OR proof.startDate = position.startDate)
+                AND (proof.endDate IS NULL OR proof.endDate = position.endDate)
+                AND (proof.title IS NULL OR proof.title = position.title)
+                AND (proof.sector IS NULL OR proof.sector = position.sector)
+                AND declaration.externalId = proof.externalId AND declaration.version = proof.version
+                AND trim(declaration.externalId) <> '' AND trim(declaration.version) <> ''
+                AND EXISTS {
+                    MATCH (person)-[:DECLARED]->(declaration)-[filing:SUPPORTED_BY]->(document)
+                    WHERE trim(filing.locator) <> '' AND proof.locator STARTS WITH filing.locator + '/'
+                }, false) AS complete
+        ORDER BY position.id, document.id, proof.locator, organization.id, record.id
+        WITH activity, collect({position: position, document: document, proof: proof,
+            organization: organization, record: record, sources: careerSources, complete: complete}) AS entries,
+            count(DISTINCT person) AS people, count(DISTINCT declaration) AS filings,
+            count(DISTINCT [declaration.externalId, declaration.version]) AS filingReferences,
+            count(DISTINCT position) AS roles, count(DISTINCT [document.id, proof.locator]) AS localizers
+        WITH entries, activity IS NOT NULL AND size(entries) > 1 AND all(entry IN entries WHERE entry.complete)
+            AND size(entries) = people AND size(entries) = filings AND size(entries) = filingReferences
+            AND size(entries) = roles AND size(entries) = localizers AS repeated
+        CALL (entries, repeated) {
+            UNWIND CASE WHEN repeated THEN entries ELSE [] END AS entry
+            WITH DISTINCT entry.organization AS organization
+            CALL (organization) {
+                {{CurrentOrganizationSirens}}
+            }
+            UNWIND CASE WHEN size(sirens) = 0 THEN [null] ELSE sirens END AS siren
+            UNWIND CASE WHEN size(sirets) = 0 THEN [null] ELSE sirets END AS siret
+            RETURN count(DISTINCT siren) <= 1 AND count(DISTINCT siret) <= 1 AS consistentEmployer
+        }
+        WITH entries, head(entries) AS representative, repeated AND consistentEmployer AS consolidate
+        UNWIND CASE WHEN consolidate
+            THEN [representative {.*, sources: reduce(sources = [], entry IN entries | sources + entry.sources)}]
+            ELSE entries END AS entry
+        WITH entry.position AS position, entry.document AS document, entry.proof AS proof,
+            entry.organization AS organization, entry.record AS record, entry.sources AS careerSources
+        """;
+
     private static string CanonicalCareer => $$"""
         {{CanonicalCareerMatch}}
         WITH * WHERE none(mandate IN corroboratedMandates WHERE mandate.declaredId = position.id)
         WITH *, reduce(proofs = [{{PositionEvidence}}], mandate IN [item IN corroboratedMandates WHERE item.observedId = position.id] |
             proofs + [source IN [mandate.declaration, mandate.appointment]
                 WHERE none(existing IN proofs WHERE existing.id = source.id AND existing.locator = source.locator)]) AS careerSources
+        {{ConsolidatedDeclaredActivities}}
         {{PersonCareerEntry("careerSources")}}
         """;
 

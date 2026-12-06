@@ -111,6 +111,10 @@ La chronologie regroupe l’affectation DILA et les déclarations concordantes s
 
 Le parcours a été consulté depuis la fiche canonique et chacune de ses fiches sources. La révocation, le rejeu des deux anciens événements et la reconstruction ont laissé la fiche masquée. La restauration a rétabli ses deux liens. Dans la copie locale, une édition contradictoire du même article a masqué l’association pendant le contrôle. Le retrait simulé d’un ancien identifiant de mandat HATVP a écarté la déclaration concernée en conservant l’autre preuve.
 
+### Activités répétées dans des déclarations concordantes
+
+Sur la fiche canonique et dans son parcours, une activité professionnelle, de conseil ou de direction peut occuper une seule ligne lorsque des preuves actives rattachent déjà ses déclarants à la même personne. Le libellé de la fonction, l’organisme déclaré, le type, le statut, le secteur et les deux dates avec leurs précisions doivent coïncider. Chaque déclaration doit avoir une seule preuve correspondante dans le graphe. Une période incomplète, une contradiction ou des identifiants juridiques divergents laissent les lignes séparées. La ligne commune conserve les références et les localisateurs de chaque déclaration. Chaque fiche source conserve ses propres activités.
+
 ## Marchés publics et mesures de prévention
 
 Les trois éditions DECP de janvier à mars 2024 ont été importées et projetées avec la CLI existante. Elles couvrent 8 719 identifiants de marché distincts et 9 294 versions dotées d’un localisateur. Le mois de l’édition désigne le fichier du catalogue. Certaines notifications remontent à des années antérieures et le fichier contient aussi des dates incohérentes. Les ressources annuelles historiques, dont les schémas diffèrent, restent à qualifier. [Catalogue officiel DECP](https://www.data.gouv.fr/datasets/donnees-essentielles-de-la-commande-publique-fichiers-consolides)

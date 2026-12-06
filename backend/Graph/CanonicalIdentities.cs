@@ -467,8 +467,15 @@ internal sealed partial class GraphStore
                 ORDER BY item.publishedAt DESC, item.id
                 RETURN collect(item) AS decisions
             }
+            CALL (members, excludedPositions, corroboratedMandates) {
+                CALL (members, excludedPositions, corroboratedMandates) {
+                    {{CanonicalCareer}}
+                }
+                WITH data {{PersonCareerOrder}}
+                RETURN collect(data) AS positions
+            }
             RETURN canonical { {{CanonicalIdentityFields}}, resolutionStatus: 'documented-identity',
-                positions: COLLECT { {{CanonicalCareer}} }, decisions: decisions
+                positions: positions, decisions: decisions
             } AS data
             """, new { id, skip = 0, limit = 100 }, token);
 }

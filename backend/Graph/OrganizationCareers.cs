@@ -14,7 +14,7 @@ internal sealed partial class GraphStore
             AND NOT coalesce(record.isDirectory, false)
             AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
             AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
-        RETURN collect(DISTINCT record.siren) AS sirens, count(record.siret) > 0 AS establishment,
+        RETURN collect(DISTINCT record.siren) AS sirens, collect(DISTINCT record.siret) AS sirets,
             collect(DISTINCT CASE WHEN record.siren IS NOT NULL AND coalesce(recordProof.locator, record.locator) IS NOT NULL
                 THEN {{OrganizationEvidence}} END) AS sirenEvidence
         """;
@@ -42,8 +42,8 @@ internal sealed partial class GraphStore
                 CALL (organization) {
                     {{CurrentOrganizationSirens}}
                 }
-                WITH organization, sirens, establishment, sirenEvidence
-                WHERE sirens = [siren] AND NOT establishment AND size(sirenEvidence) > 0
+                WITH organization, sirens, sirets, sirenEvidence
+                WHERE sirens = [siren] AND size(sirets) = 0 AND size(sirenEvidence) > 0
                 WITH sirenEvidence ORDER BY organization <> target
                 RETURN collect(sirenEvidence) AS attestation
             }
