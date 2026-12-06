@@ -11,7 +11,7 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider 
     public async Task Consume(ConsumeContext<SourceSnapshotValidated> context)
     {
         var message = context.Message;
-        if (message.Source is not (DilaConnector.Source or HatvpConnector.Source))
+        if (message.Source is not (DilaConnector.Source or HatvpConnector.Source or EthicsConnector.Source or RecusalConnector.Source))
         {
             throw new InvalidDataException("La projection de photographies ne reconnaît pas cette source.");
         }
@@ -19,7 +19,10 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider 
         activity?.SetTag("source", message.Source);
         activity?.SetTag("event.id", message.EventId);
         activity?.SetTag("source.document.id", message.SourceDocumentId);
-        var outcome = await graph.ProjectSnapshotAsync(message, clock.GetUtcNow().ToString("O"), context.CancellationToken);
+        var now = clock.GetUtcNow().ToString("O");
+        var outcome = message.Source is EthicsConnector.Source or RecusalConnector.Source
+            ? await graph.ProjectPreventionAsync(message, now, context.CancellationToken)
+            : await graph.ProjectSnapshotAsync(message, now, context.CancellationToken);
         activity?.SetTag("outcome", outcome);
         logger.LogInformation("Projection {Source} de l’événement {EventId}, séquence {Sequence}, résultat {Outcome}",
             message.Source.ToUpperInvariant(), message.EventId, message.AggregateSequence, outcome);

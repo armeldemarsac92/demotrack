@@ -36,18 +36,18 @@ internal sealed class PreventionImport(
                 throw new InvalidDataException("La couverture de la source est anormalement réduite.");
             }
 
-            var version = string.Join('|', facts.Select(fact => fact.Document.Id).Distinct().Order());
-            var unchanged = version == lease.CollectionVersion;
-            if (!unchanged)
+            var documentIds = facts.Select(fact => fact.Document.Id).Distinct().Order(StringComparer.Ordinal).ToArray();
+            var version = string.Join('|', documentIds);
+            if (version != lease.CollectionVersion)
             {
                 await graph.WritePreventionAsync(source, runId, facts, token);
             }
 
-            await graph.CompletePreventionAsync(source, runId, facts, version, unchanged,
+            var unchanged = await graph.AcceptPreventionAsync(source, runId, documentIds, version, facts.Length,
                 clock.GetUtcNow().ToString("O"), token);
             ImportRunner.Count(source, "valid", facts.Length);
             logger.LogInformation("Import {Source} {ImportId}. {Facts} mesures ou références attestées par la source",
                 source, runId, facts.Length);
             return unchanged;
-        }, cancellationToken);
+        }, cancellationToken, changedOutcome: "accepted");
 }
