@@ -12,10 +12,14 @@ internal sealed partial class GraphStore
         "filedAt: proof.filedAt, locator: proof.locator, nature: proof.nature, recordUrl: record.recordUrl, " +
         "publishedAt: coalesce(proof.publishedAt, document.publishedAt), references: proof.references}";
 
-    private const string OrganizationEvidence =
-        "document {.*, externalId: coalesce(recordProof.externalId, document.externalId), version: recordProof.version, " +
-        "filedAt: recordProof.filedAt, locator: coalesce(recordProof.locator, record.locator), " +
-        "locators: record.locators, nature: coalesce(recordProof.nature, 'observed'), recordUrl: record.recordUrl}";
+    private const string OrganizationEvidence = $$"""
+        document {.*, externalId: coalesce(recordProof.externalId, document.externalId), version: recordProof.version,
+            filedAt: recordProof.filedAt,
+            locator: CASE WHEN document.connector = 'decp' THEN {{ProcurementOrganizationLocator}}
+                ELSE coalesce(recordProof.locator, record.locator) END,
+            locators: CASE WHEN coalesce(document.connector, '') <> 'decp' THEN record.locators END,
+            nature: coalesce(recordProof.nature, 'observed'), recordUrl: record.recordUrl}
+        """;
 
     private const string VisibleOrganization =
         "NOT EXISTS { MATCH (:Withdrawal {id: organization.id}) }";

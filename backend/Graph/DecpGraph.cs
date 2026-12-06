@@ -12,31 +12,36 @@ internal sealed record DecpPublication(string Id, string? PublishedAt, bool Iden
 
 internal sealed partial class GraphStore
 {
-    private const string VisibleProcurementOrganizationProof = """
-        EXISTS {
-            CALL (organization, document, recordProof) {
-                WITH organization, document, recordProof
-                WHERE recordProof.locator ENDS WITH '.acheteur.id'
-                MATCH (organization)-[:AWARDED]->(contract:PublicContract)-[:HAS_VERSION]->(version:PublicContractVersion)
-                    -[occurrence:SUPPORTED_BY]->(document)
-                WHERE recordProof.locator = occurrence.locator + '.acheteur.id'
-                RETURN contract, version, null AS modificationId
-                UNION ALL
-                MATCH (organization)<-[party:AWARDED_TO]-(version:PublicContractVersion)
-                    -[occurrence:SUPPORTED_BY]->(document)
-                MATCH (contract:PublicContract)-[:HAS_VERSION]->(version)
-                WHERE recordProof.locator = occurrence.locator + party.locator
-                RETURN contract, version, null AS modificationId
-                UNION ALL
-                MATCH (organization)<-[party:AWARDED_TO]-(modification:PublicContractModification)
-                    <-[:HAS_MODIFICATION]-(version:PublicContractVersion)-[occurrence:SUPPORTED_BY]->(document)
-                MATCH (contract:PublicContract)-[:HAS_VERSION]->(version)
-                WHERE recordProof.locator = occurrence.locator + party.locator
-                RETURN contract, version, modification.id AS modificationId
-            }
-            WITH contract, version, modificationId
-            WHERE none(id IN [contract.id, version.id, modificationId] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+    private const string ProcurementOrganizationOccurrences = """
+        CALL (organization, document) {
+            MATCH (organization)-[:AWARDED]->(contract:PublicContract)-[:HAS_VERSION]->(version:PublicContractVersion)
+                -[occurrence:SUPPORTED_BY]->(document)
+            RETURN contract, version, null AS modificationId, occurrence.locator + '.acheteur.id' AS occurrenceLocator
+            UNION ALL
+            MATCH (organization)<-[party:AWARDED_TO]-(version:PublicContractVersion)
+                -[occurrence:SUPPORTED_BY]->(document)
+            MATCH (contract:PublicContract)-[:HAS_VERSION]->(version)
+            RETURN contract, version, null AS modificationId, occurrence.locator + party.locator AS occurrenceLocator
+            UNION ALL
+            MATCH (organization)<-[party:AWARDED_TO]-(modification:PublicContractModification)
+                <-[:HAS_MODIFICATION]-(version:PublicContractVersion)-[occurrence:SUPPORTED_BY]->(document)
+            MATCH (contract:PublicContract)-[:HAS_VERSION]->(version)
+            RETURN contract, version, modification.id AS modificationId, occurrence.locator + party.locator AS occurrenceLocator
         }
+        WITH contract, version, modificationId, occurrenceLocator, document
+        WHERE occurrenceLocator IS NOT NULL AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+            AND none(id IN [contract.id, version.id, modificationId] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+        """;
+
+    private const string VisibleProcurementOrganizationProof = $$"""
+        EXISTS { {{ProcurementOrganizationOccurrences}} }
+        """;
+
+    private const string ProcurementOrganizationLocator = $$"""
+        head(COLLECT {
+            {{ProcurementOrganizationOccurrences}}
+            RETURN occurrenceLocator ORDER BY occurrenceLocator LIMIT 1
+        })
         """;
 
     public Task WriteDecpDocumentAsync(string runId, SourceDocument document, CancellationToken token) =>
