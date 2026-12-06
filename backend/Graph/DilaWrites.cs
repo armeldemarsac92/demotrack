@@ -4,7 +4,7 @@ namespace Demotrack.Graph;
 
 internal sealed record SourceLease(
     string? CurrentDocumentId, string? PublishedAt, long Organizations, long Positions, long Links, long Records,
-    string? ExportLastModified);
+    string? ExportLastModified, string? CollectionVersion);
 
 internal sealed partial class GraphStore
 {
@@ -24,7 +24,8 @@ internal sealed partial class GraphStore
             RETURN state.currentDocumentId AS documentId, state.publishedAt AS publishedAt,
                 coalesce(state.organizations, 0) AS organizations,
                 coalesce(state.positions, 0) AS positions, coalesce(state.hierarchyLinks, 0) AS links,
-                coalesce(state.records, 0) AS records, state.exportLastModified AS lastModified
+                coalesce(state.records, 0) AS records, state.exportLastModified AS lastModified,
+                state.collectionVersion AS collectionVersion
             """,
             new { source, runId, now, leaseMinutes = source is "jorf" or "recusals" ? 30 : 15 }, write: true, cancellationToken);
         if (result.Count == 0)
@@ -35,7 +36,7 @@ internal sealed partial class GraphStore
         var row = result[0];
         return new SourceLease(row["documentId"] as string, row["publishedAt"] as string,
             (long)row["organizations"], (long)row["positions"], (long)row["links"], (long)row["records"],
-            row["lastModified"] as string);
+            row["lastModified"] as string, row["collectionVersion"] as string);
     }
 
     public async Task WriteDilaAsync(string runId, DilaSnapshot snapshot, CancellationToken cancellationToken)
@@ -76,6 +77,9 @@ internal sealed partial class GraphStore
                 MATCH (document:SourceDocument {id: $documentId})
                 UNWIND $rows AS row
                 MATCH (organization:Organization {id: row.organizationId})
+                WHERE none(id IN [row.personId, row.id] WHERE EXISTS {
+                    MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
+                })
                 MERGE (person:Person {id: row.personId})
                 ON CREATE SET person.name = row.givenName + ' ' + row.familyName,
                     person.givenName = row.givenName, person.familyName = row.familyName,
@@ -98,7 +102,7 @@ internal sealed partial class GraphStore
                         ["organizationId"] = row.OrganizationId, ["locator"] = row.Locator,
                         ["references"] = row.OfficialReferences
                     }).ToArray()
-                }, cancellationToken);
+                }, cancellationToken, allowEmpty: true);
         }
 
         foreach (var batch in snapshot.Hierarchy.Chunk(500))
@@ -123,7 +127,7 @@ internal sealed partial class GraphStore
 
     private async Task WriteOwnedAsync(
         string runId, string documentId, string write, Dictionary<string, object?> parameters,
-        CancellationToken cancellationToken, string source = DilaConnector.Source)
+        CancellationToken cancellationToken, string source = DilaConnector.Source, bool allowEmpty = false)
     {
         parameters["runId"] = runId;
         parameters["documentId"] = documentId;
@@ -134,9 +138,11 @@ internal sealed partial class GraphStore
             SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
             WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
             SET state.leaseUntil = datetime() + duration('PT15M')
-            WITH $runId AS leaseOwner
-            """ + "\n" + write + "\nRETURN count(*) AS written", parameters, write: true, cancellationToken);
-        if ((long)rows.Single()["written"] == 0)
+            WITH state
+            CALL () {
+            """ + "\n" + write + "\nRETURN count(*) AS written\n}\nRETURN written",
+            parameters, write: true, cancellationToken);
+        if (rows.Count == 0 || (!allowEmpty && (long)rows.Single()["written"] == 0))
         {
             throw new InvalidOperationException($"Le lot de la source {source} n’a pas été écrit.");
         }

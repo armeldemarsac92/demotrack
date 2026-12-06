@@ -16,6 +16,9 @@ internal sealed partial class GraphStore
                 """
                 MATCH (document:SourceDocument {id: $documentId})
                 UNWIND $rows AS row
+                WITH document, row WHERE none(id IN [row.personId, row.id] WHERE EXISTS {
+                    MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
+                })
                 MERGE (person:Person {id: row.personId})
                 ON CREATE SET person.name = row.name, person.searchName = row.name,
                     person.resolutionStatus = 'source-scoped', person.createdAt = document.collectedAt
@@ -33,7 +36,7 @@ internal sealed partial class GraphStore
                         ["externalId"] = declaration.ExternalId, ["version"] = declaration.Version,
                         ["filedAt"] = declaration.FiledAt, ["locator"] = declaration.Locator
                     }).ToArray()
-                }, token, source);
+                }, token, source, allowEmpty: true);
         }
 
         var records = declarations.SelectMany(declaration => declaration.Positions.Select(position =>
@@ -54,6 +57,7 @@ internal sealed partial class GraphStore
                 MATCH (document:SourceDocument {id: $documentId})
                 UNWIND $rows AS row
                 MATCH (person:Person {id: row.personId}), (declaration:Declaration {id: row.declarationId})
+                WHERE NOT EXISTS { MATCH (tombstone:Withdrawal {id: row.id}) WHERE tombstone.purgedAt IS NOT NULL }
                 MERGE (organization:Organization {id: row.organizationId})
                 MERGE (record:OrganizationRecord {id: row.organizationId + ':' + $documentId})
                 ON CREATE SET record.documentId = $documentId, record.organizationId = row.organizationId,
@@ -73,7 +77,7 @@ internal sealed partial class GraphStore
                 MERGE (position)-[proof:SUPPORTED_BY]->(document)
                 SET proof.locator = row.locator, proof.externalId = row.externalId, proof.version = row.version,
                     proof.filedAt = row.filedAt, proof.nature = 'declaration'
-                """, new Dictionary<string, object?> { ["rows"] = batch }, token, source);
+                """, new Dictionary<string, object?> { ["rows"] = batch }, token, source, allowEmpty: true);
         }
     }
 

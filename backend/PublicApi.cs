@@ -7,36 +7,36 @@ internal static class PublicApi
     public static void MapPublicApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
-        api.MapGet("/search", (GraphStore graph, string? q, string? kind, int? page, int? pageSize, CancellationToken token) =>
-            SearchAsync(graph, q, kind, false, page, pageSize, token));
+        api.MapGet("/search", (GraphStore graph, string? q, string? kind, int? page, int? pageSize, string? career, CancellationToken token) =>
+            SearchAsync(graph, q, kind, false, page, pageSize, token, career: career));
         api.MapGet("/persons", (GraphStore graph, int? page, int? pageSize, CancellationToken token) =>
             SearchAsync(graph, null, "person", false, page, pageSize, token));
         api.MapGet("/organizations", (GraphStore graph, bool? roots, int? page, int? pageSize, string? source, CancellationToken token) =>
             SearchAsync(graph, null, "organization", roots.GetValueOrDefault(), page, pageSize, token, source));
-        api.MapGet("/search/export", async (GraphStore graph, string? q, string? kind, CancellationToken token) =>
+        api.MapGet("/search/export", async (GraphStore graph, string? q, string? kind, string? career, CancellationToken token) =>
         {
-            if (!ValidSearch(q, kind))
+            if (!ValidSearch(q, kind, career))
             {
                 return Results.BadRequest(new { message = "Recherche ou type invalide." });
             }
 
-            var matches = await graph.SearchAsync(SearchTerm(q), kind, false, 0, 101, token);
+            var matches = await graph.SearchAsync(SearchTerm(q), kind, false, 0, 101, token, career: career);
             return Results.Ok(new { items = matches.Take(100), truncated = matches.Length > 100 });
         });
         api.MapGet("/organizations/{id}", async (GraphStore graph, string id, CancellationToken token) =>
             ValidId(id) ? Found(await graph.OrganizationAsync(id, token)) : InvalidId());
+        api.MapGet("/organizations/{id}/contracts", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            OrganizationPageAsync(graph, id, page, pageSize, graph.ContractsAsync, token));
+        api.MapGet("/organizations/{id}/lobbying", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            OrganizationPageAsync(graph, id, page, pageSize, graph.LobbyingActivitiesAsync, token));
+        api.MapGet("/organizations/{id}/lobbying/exercises", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            OrganizationPageAsync(graph, id, page, pageSize, graph.LobbyingExercisesAsync, token));
+        api.MapGet("/organizations/{id}/lobbying/clients", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            OrganizationPageAsync(graph, id, page, pageSize, graph.LobbyingClientsAsync, token));
         api.MapGet("/persons/{id}", async (GraphStore graph, string id, CancellationToken token) =>
             ValidId(id) ? Found(await graph.PersonAsync(id, token)) : InvalidId());
-        api.MapGet("/persons/{id}/career", async (GraphStore graph, string id, CancellationToken token) =>
-        {
-            if (!ValidId(id))
-            {
-                return InvalidId();
-            }
-
-            var person = await graph.PersonAsync(id, token);
-            return Found(person?["positions"]);
-        });
+        api.MapGet("/persons/{id}/career", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            ParliamentPageAsync(graph, id, page, pageSize, graph.CareerAsync, token));
         api.MapGet("/persons/{id}/decisions", async (GraphStore graph, string id, CancellationToken token) =>
         {
             if (!ValidId(id))
@@ -49,10 +49,29 @@ internal static class PublicApi
                 ? Results.NotFound()
                 : Results.Ok(person.TryGetValue("decisions", out var decisions) ? decisions : Array.Empty<object>());
         });
+        api.MapGet("/persons/{id}/votes", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            ParliamentPageAsync(graph, id, page, pageSize, graph.VotesAsync, token));
+        api.MapGet("/persons/{id}/amendments", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            ParliamentPageAsync(graph, id, page, pageSize, graph.AmendmentsAsync, token));
         api.MapGet("/statistics", async (GraphStore graph, CancellationToken token) =>
             Results.Ok(await graph.StatisticsAsync(token)));
         api.MapGet("/data-freshness", async (GraphStore graph, CancellationToken token) =>
             Results.Ok(new { items = await graph.FreshnessAsync(token) }));
+        api.MapGet("/prevention", async (GraphStore graph, string? type, int? page, int? pageSize, CancellationToken token) =>
+        {
+            if (type is not (null or "avis" or "deports"))
+            {
+                return Results.BadRequest(new { message = "Type de mesure invalide." });
+            }
+
+            if (!TryPage(page, pageSize, out var number, out var size))
+            {
+                return InvalidPage();
+            }
+
+            var source = type == "avis" ? "ethics" : "recusals";
+            return Page(await graph.PreventionAsync(source, (number - 1) * size, size + 1, token), number, size);
+        });
         api.MapGet("/sources/{id}", async (GraphStore graph, string id, CancellationToken token) =>
             ValidId(id) ? Found(await graph.SourceAsync(id, token)) : InvalidId());
         api.MapGet("/sources", async (GraphStore graph, int? page, int? pageSize, CancellationToken token) =>
@@ -70,9 +89,9 @@ internal static class PublicApi
 
     private static async Task<IResult> SearchAsync(
         GraphStore graph, string? query, string? kind, bool roots, int? page, int? pageSize, CancellationToken token,
-        string? source = null)
+        string? source = null, string? career = null)
     {
-        if (!ValidSearch(query, kind) || source is not (null or "dila" or "hatvp"))
+        if (!ValidSearch(query, kind, career) || source is not (null or "dila" or "hatvp"))
         {
             return Results.BadRequest(new { message = "Recherche ou type invalide." });
         }
@@ -82,7 +101,7 @@ internal static class PublicApi
             return InvalidPage();
         }
 
-        var matches = await graph.SearchAsync(SearchTerm(query), kind, roots, (number - 1) * size, size + 1, token, source);
+        var matches = await graph.SearchAsync(SearchTerm(query), kind, roots, (number - 1) * size, size + 1, token, source, career);
         return Page(matches, number, size);
     }
 
@@ -164,14 +183,61 @@ internal static class PublicApi
     private static string HierarchyLabel(IDictionary<string, object?> related) =>
         related["directoryGrouping"] is true ? "Classé dans l’annuaire sous" : "Relève de";
 
+    private static async Task<IResult> OrganizationPageAsync(
+        GraphStore graph, string id, int? page, int? pageSize,
+        Func<string, int, int, CancellationToken, Task<Dictionary<string, object?>[]>> read,
+        CancellationToken token)
+    {
+        if (!ValidId(id))
+        {
+            return InvalidId();
+        }
+
+        if (!TryPage(page, pageSize, out var number, out var size))
+        {
+            return InvalidPage();
+        }
+
+        if (await graph.OrganizationAsync(id, token) is null)
+        {
+            return Results.NotFound();
+        }
+
+        return Page(await read(id, (number - 1) * size, size + 1, token), number, size);
+    }
+
+    private static async Task<IResult> ParliamentPageAsync(
+        GraphStore graph, string id, int? page, int? pageSize,
+        Func<string, int, int, CancellationToken, Task<Dictionary<string, object?>[]>> read,
+        CancellationToken token)
+    {
+        if (!ValidId(id))
+        {
+            return InvalidId();
+        }
+
+        if (!TryPage(page, pageSize, out var number, out var size))
+        {
+            return InvalidPage();
+        }
+
+        if (await graph.PersonAsync(id, token) is null)
+        {
+            return Results.NotFound();
+        }
+
+        return Page(await read(id, (number - 1) * size, size + 1, token), number, size);
+    }
+
     private static IEnumerable<IDictionary<string, object?>> Entries(Dictionary<string, object?> root, string key) =>
         ((IEnumerable<object>)root[key]!).Cast<IDictionary<string, object?>>();
 
     private static bool ValidId(string id) =>
-        id.Length is > 0 and <= 128 && id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-');
+        id.Length is > 0 and <= 128 && id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-' or '_' or ' ');
 
-    private static bool ValidSearch(string? query, string? kind) =>
-        (query?.Length ?? 0) <= 120 && kind is null or "person" or "organization";
+    private static bool ValidSearch(string? query, string? kind, string? career) =>
+        (query?.Length ?? 0) <= 120 && kind is null or "person" or "organization"
+        && career is null or "mixed" or "private-to-public" or "public-to-private";
 
     private static string SearchTerm(string? query) => query?.Trim().ToLowerInvariant() ?? "";
 

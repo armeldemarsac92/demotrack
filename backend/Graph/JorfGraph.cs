@@ -29,6 +29,9 @@ internal sealed partial class GraphStore
                 """
                 MATCH (document:SourceDocument {id: $documentId})
                 UNWIND $rows AS row
+                WITH document, row WHERE none(id IN [row.personId, row.decisionId] WHERE EXISTS {
+                    MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
+                })
                 MERGE (text:LegalText {id: row.textId})
                 MERGE (person:Person {id: row.personId})
                 ON CREATE SET person.name = row.personName, person.searchName = row.personName,
@@ -43,7 +46,7 @@ internal sealed partial class GraphStore
                     proof.publishedAt = row.publishedAt, proof.signedAt = row.signedAt, proof.authority = row.authority,
                     proof.ministry = row.ministry, proof.effectiveAt = row.effectiveAt, proof.articleId = row.articleId,
                     proof.locator = row.locator, proof.excerpt = row.excerpt
-                """, new Dictionary<string, object?> { ["rows"] = batch }, cancellationToken, source);
+                """, new Dictionary<string, object?> { ["rows"] = batch }, cancellationToken, source, allowEmpty: true);
         }
     }
 
