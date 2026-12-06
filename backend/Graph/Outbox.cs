@@ -6,6 +6,8 @@ internal sealed record OutboxReservation(
     Guid EventId, string? ClaimId, long Attempt, bool DeadLettered, SourceSnapshotValidated? Message,
     string? TraceParent, string? TraceState);
 
+internal sealed record OutboxBacklog(long Count, long AgeSeconds);
+
 internal sealed partial class GraphStore
 {
     public async Task<OutboxReservation?> ClaimOutboxAsync(int maxAttempts, TimeSpan lease, CancellationToken token)
@@ -109,15 +111,17 @@ internal sealed partial class GraphStore
         return (long)rows.Single()["count"];
     }
 
-    public async Task<(long Count, long AgeSeconds)> GetOutboxBacklogAsync(CancellationToken token)
+    public async Task<OutboxBacklog> GetOutboxBacklogAsync(CancellationToken token)
     {
         var rows = await ExecuteAsync(
             """
             MATCH (message:OutboxMessage)
             WHERE message.status IN ['pending', 'publishing']
+                OR (message.status = 'published' AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) })
             WITH count(message) AS count, min(message.createdAt) AS oldest
             RETURN count, coalesce(duration.inSeconds(oldest, datetime.realtime()).seconds, 0) AS ageSeconds
             """, null, write: false, token);
-        return ((long)rows[0]["count"], (long)rows[0]["ageSeconds"]);
+        var row = rows.Single();
+        return new OutboxBacklog((long)row["count"], (long)row["ageSeconds"]);
     }
 }

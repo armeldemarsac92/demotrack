@@ -43,7 +43,7 @@ internal sealed class DilaImport(
             throw new InvalidDataException("La couverture DILA est anormalement réduite.");
         }
 
-        if (string.CompareOrdinal(snapshot.Document.PublishedAt, lease.AcceptedPublishedAt ?? lease.PublishedAt) < 0)
+        if (string.CompareOrdinal(snapshot.Document.PublishedAt, lease.LatestObservedPublishedAt) < 0)
         {
             throw new InvalidDataException("L’export DILA est antérieur à la dernière photographie validée.");
         }
