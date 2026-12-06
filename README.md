@@ -53,9 +53,12 @@ docker compose exec backend dotnet Demotrack.dll import lobbying
 docker compose exec backend dotnet Demotrack.dll import decp 2026-12
 docker compose exec backend dotnet Demotrack.dll import ethics
 docker compose exec backend dotnet Demotrack.dll import recusals
+docker compose exec backend dotnet Demotrack.dll verify recusals-archives
 ```
 
 Importer les acteurs avant leurs votes et amendements. Les contrôles par SIREN portent sur des identifiants déjà attestés dans les sources. Les documents de revue CADA, Wikidata et RNE sont traités par les commandes décrites dans les [procédures d’exploitation](docs/exploitation.md).
+
+L’import des déports lit l’export XML du Premier ministre. La commande `verify recusals-archives` contrôle séparément trois articles dans le stock du JORF et affiche leurs références.
 
 ```sh
 docker compose logs backend
