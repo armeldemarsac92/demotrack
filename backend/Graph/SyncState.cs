@@ -75,8 +75,7 @@ internal sealed partial class GraphStore
                 OR (coalesce(legal.projectedSequence, 0) < legal.acceptedSequence AND EXISTS {
                     MATCH (:ProcessedMessage {id: legal.acceptedEventId, outcome: 'unattested'})
                 })
-            RETURN siren ORDER BY CASE WHEN check.status = 'failed' THEN 0 ELSE 1 END,
-                coalesce(legal.lastObservedAt, check.checkedAt, ''), siren LIMIT $limit
+            RETURN siren ORDER BY coalesce(check.checkedAt, legal.lastObservedAt, ''), siren LIMIT $limit
             """, new { limit }, write: false, token);
         return rows.Select(row => (string)row["siren"]).ToArray();
     }
