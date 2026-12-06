@@ -49,6 +49,8 @@ internal sealed partial class GraphStore
             WITH schedule, priority, datetime.realtime('+00:00') AS now
             WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
                 AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
+                     (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
+                        (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
                      ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
             RETURN schedule.id AS source
             ORDER BY coalesce(schedule.leaseUntil, schedule.nextDueAt), priority
@@ -70,6 +72,8 @@ internal sealed partial class GraphStore
             WITH schedule, datetime.realtime('+00:00') AS now
             WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
                 AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
+                     (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
+                        (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
                      ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
             WITH schedule, now, schedule.claimId IS NOT NULL AS expired
             SET schedule.lastAttemptAt = now, schedule.claimId = randomUUID(),
