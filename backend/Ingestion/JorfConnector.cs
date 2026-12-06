@@ -26,7 +26,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 3;
+    internal const int ExtractionVersion = 4;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -543,7 +543,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         NamePattern + @"(?:,\s+|\s+)(?<role>\S.+))", RegexOptions.CultureInvariant)]
     private static partial Regex EndOfOffice();
 
-    [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet (?:du Premier ministre|(?:du ministre|de la ministre)(?: [^:;.!?]+)?) *:\z",
+    [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet (?:du Premier ministre(?:,? à compter du " + CalendarDatePattern +
+        @")?|(?:du ministre|de la ministre)(?: [^:;.!?]+)?) *:\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CollectiveCabinetHeading();
 

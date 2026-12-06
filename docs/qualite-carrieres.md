@@ -67,7 +67,7 @@ Le relevé des XML a aussi montré que « Département d’élection » désigne
 
 ## Nominations collectives dans les cabinets
 
-L’extraction JORF reconnaît une introduction de nomination collective à un cabinet et les mentions nominatives qui la suivent. Chaque nomination conserve le passage individuel, le passage commun et leurs deux localisateurs. Une date d’effet explicite dans la mention individuelle prévaut. À défaut, la version 3 reprend une date d’effet non ambiguë dans l’introduction commune.
+L’extraction JORF reconnaît une introduction de nomination collective à un cabinet et les mentions nominatives qui la suivent. Chaque nomination conserve le passage individuel, le passage commun et leurs deux localisateurs. Une date d’effet explicite dans la mention individuelle prévaut. À défaut, l’extracteur reprend une date d’effet non ambiguë dans l’introduction commune.
 
 La redérivation de la même archive officielle couvrant 1990–2026 a produit 10 100 mesures contre 6 848, dont 3 252 nominations collectives. Neo4j conserve une seule dérivation active du stock, avec les anciens permaliens documentaires consultables. La projection restitue les deux nominations de l’article 2 du cas ci-dessus, avec des prises d’effet distinctes le 28 novembre et le 1ᵉʳ décembre 2025. La cessation de fonctions de l’article 1 reste visible. [Archive historique officielle](https://echanges.dila.gouv.fr/OPENDATA/JORF/Freemium_jorf_global_20261108-140000.tar.gz) · [Arrêté de référence](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052987678)
 
