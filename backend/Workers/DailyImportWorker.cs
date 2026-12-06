@@ -125,11 +125,20 @@ internal sealed class DailyImportWorker(
             new("biographies", (_, ct) => ImportResultAsync(services.GetRequiredService<BiographyImport>().RunAsync(
                 Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30),
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)), CadenceDays: 7),
-            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)))
+            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct))),
+            new("identity", async (_, ct) =>
+            {
+                await services.GetRequiredService<IdentityReconciler>().RunAsync(ct);
+                return new CheckResult();
+            })
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
-        return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}",
-            job.Name != "wikidata" || biographiesEnabled)).ToArray();
+        return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
+        {
+            "wikidata" => biographiesEnabled,
+            "identity" => biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true),
+            _ => true
+        })).ToArray();
     }
 
     private Task PrepareSchedulesAsync(IEnumerable<Job> jobs, CancellationToken token) =>

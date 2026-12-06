@@ -165,6 +165,11 @@ export type Person = Entity & {
   decisions?: Decision[];
 };
 
+export type VerifiedIdentity = Entity & {
+  identities: Entity[];
+  sources: Evidence[];
+};
+
 export type Paged<T> = {
   items: T[];
   page: number;
