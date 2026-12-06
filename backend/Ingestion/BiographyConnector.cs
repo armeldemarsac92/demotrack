@@ -18,7 +18,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         RespectNullableAnnotations = true
     };
 
-    public async Task<IReadOnlyList<BiographyProfile>> ReadAsync(string manifestPath, CancellationToken cancellationToken)
+    public async Task<BiographyCollection> ReadAsync(string manifestPath, CancellationToken cancellationToken)
     {
         await using var manifest = File.OpenRead(manifestPath);
         if (manifest.Length > 128 * 1024)
@@ -46,7 +46,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             }
         }
 
-        return profiles;
+        return new BiographyCollection(profiles, notices.Length);
     }
 
     private async Task<BiographyProfile?> ReadNoticeAsync(HttpClient client, BiographyNotice notice,
@@ -60,15 +60,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             return null;
         }
         response.EnsureSuccessStatusCode();
-        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != notice.Url ||
-            response.Content.Headers.ContentType?.MediaType != "text/html")
-        {
-            throw new InvalidDataException($"La notice {notice.Id} n’a pas renvoyé directement une page HTML complète.");
-        }
-
-        await response.Content.LoadIntoBufferAsync(MaxPageBytes, timeout.Token);
-        var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
-        var html = await response.Content.ReadAsStringAsync(timeout.Token);
+        var (payload, html) = await ReadOfficialHtmlAsync(response, notice.Url, timeout.Token);
         var page = NonContent().Replace(html, "");
         var identity = Normalize($"{notice.GivenName} {notice.FamilyName}");
         if (!Headings().Matches(page).Any(heading => Normalize(heading.Groups[1].Value).Contains(identity, StringComparison.OrdinalIgnoreCase)))
@@ -98,6 +90,19 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         var positions = notice.Positions.Select(p => new BiographyPosition(p.Id, p.OrganizationId, p.OrganizationName,
             p.OrganizationType, p.Title, p.Sector, p.StartsAt, p.EndsAt, p.Locator)).ToArray();
         return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions);
+    }
+
+    private static async Task<(byte[] Payload, string Html)> ReadOfficialHtmlAsync(HttpResponseMessage response, Uri url,
+        CancellationToken token)
+    {
+        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != url ||
+            response.Content.Headers.ContentType?.MediaType != "text/html")
+        {
+            throw new InvalidDataException("La requête officielle n’a pas renvoyé directement une page HTML complète.");
+        }
+
+        await response.Content.LoadIntoBufferAsync(MaxPageBytes, token);
+        return (await response.Content.ReadAsByteArrayAsync(token), await response.Content.ReadAsStringAsync(token));
     }
 
     private static void Validate(BiographyNotice notice)
@@ -197,6 +202,8 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     [GeneratedRegex(@"\A[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.None, 1000)]
     private static partial Regex Slug();
 }
+
+internal sealed record BiographyCollection(IReadOnlyList<BiographyProfile> Profiles, int Received);
 
 internal sealed record BiographyProfile(string Id, string GivenName, string FamilyName, SourceDocument Document,
     string? UpdatedAt, IReadOnlyList<BiographyPosition> Positions);

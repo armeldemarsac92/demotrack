@@ -56,42 +56,38 @@ internal sealed partial class GraphStore
             }, token, source, allowEmpty: true);
     }
 
-    public async Task CompleteBiographiesAsync(string runId, IReadOnlyList<BiographyProfile> profiles,
-        string version, bool unchanged, string now, CancellationToken token)
+    public async Task WriteBiographyCollectionAsync(string runId, SourceDocument collection,
+        IReadOnlyList<BiographyProfile> profiles, CancellationToken token)
     {
-        var rows = await ExecuteAsync(
-            """
-            MATCH (state:SourceState {id: 'biographies'})
-            SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
-            WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
-            MATCH (run:ImportRun {id: $runId})
-            CALL (run) {
-                UNWIND $documentIds AS documentId
-                MATCH (document:SourceDocument {id: documentId})
-                CALL (document) {
-                    MATCH (position:Position)-[proof:SUPPORTED_BY]->(document)
-                    SET position.sector = proof.sector
-                }
-                MERGE (run)-[:USED]->(document)
-                SET document.imported = true
-                RETURN collect(document.id) AS documents
-            }
-            WITH state, run, documents
-            WHERE size(documents) = size($documentIds)
-            SET state.currentDocumentIds = documents, state.collectionVersion = $version,
-                state.lastSuccessfulAt = $now, state.owner = null, state.leaseUntil = null,
-                run.finishedAt = $now, run.status = $status, run.received = size(documents), run.valid = size(documents),
-                run.rejected = 0, run.unresolved = 0, run.duplicates = 0
-            RETURN run.id AS id
-            """,
-            new
-            {
-                runId, documentIds = profiles.Select(profile => profile.Document.Id).ToArray(),
-                version, now, status = unchanged ? "unchanged" : "succeeded"
-            }, write: true, token);
-        if (rows.Count == 0)
+        const string source = BiographyConnector.Source;
+        await WriteDocumentAsync(source, runId, collection, token);
+        if (profiles.Count == 0)
         {
-            throw new InvalidOperationException("La publication des notices a perdu son verrou.");
+            return;
         }
+
+        await WriteOwnedAsync(runId, collection.Id,
+            """
+            MATCH (collection:SourceDocument {id: $documentId, connector: $source})
+            MATCH (notice:SourceDocument {connector: $source})
+            WHERE notice.id IN $noticeIds
+            WITH collection, collect(notice) AS notices
+            WHERE size(notices) = size($noticeIds)
+            UNWIND notices AS notice
+            MERGE (collection)-[:HAS_BIOGRAPHY_NOTICE]->(notice)
+            """,
+            new Dictionary<string, object?>
+            {
+                ["noticeIds"] = profiles.Select(profile => profile.Document.Id).ToArray()
+            }, token, source);
     }
+
+    public Task AcceptBiographySnapshotAsync(string runId, SourceDocument document, BiographyCollection collection,
+        bool unchanged, string now, CancellationToken token) =>
+        AcceptSnapshotAsync(BiographyConnector.Source, runId, document, unchanged, now,
+            null, collection.Profiles.Sum(profile => profile.Positions.Count), new Dictionary<string, object?>
+            {
+                ["received"] = collection.Received, ["valid"] = collection.Profiles.Count, ["rejected"] = 0,
+                ["excluded"] = collection.Received - collection.Profiles.Count, ["unresolved"] = 0, ["duplicates"] = 0
+            }, token, records: collection.Profiles.Count);
 }
