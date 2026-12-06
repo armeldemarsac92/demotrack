@@ -13,22 +13,21 @@ internal sealed partial class JorfConnector
     private const long MaxStockBytes = 4L * 1024 * 1024 * 1024;
     private const long MaxStockTarBytes = 32L * 1024 * 1024 * 1024;
     private const int MaxStockEntries = 15_000_000;
+    private const long MaxStockRetainedBytes = 256L * 1024 * 1024;
 
-    private async Task<JorfSnapshot> ReadLatestStockAsync(int? publicationYear, CancellationToken cancellationToken)
+    private async Task<JorfSnapshot> ReadLatestStockAsync(
+        (int FirstYear, int LastYear)? years, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(20));
         using var client = clients.CreateClient(Source);
         var (archiveName, date) = await FindLatestStockAsync(client, timeout.Token);
-        if (publicationYear > date.Year)
+        if (years?.LastYear > date.Year)
         {
-            throw new ArgumentException($"Le dernier stock JORF est daté de {IsoDate(date)}. Indiquez une année comprise entre 1990 et {date.Year.ToString(CultureInfo.InvariantCulture)}.", "archiveName");
+            throw new ArgumentException($"Le dernier stock JORF est daté du {IsoDate(date)}. Les années doivent être comprises entre 1990 et {date.Year.ToString(CultureInfo.InvariantCulture)}.", "archiveName");
         }
 
-        var window = publicationYear is { } year
-            ? new PublicationWindow(new DateOnly(year, 1, 1), year == date.Year ? date : new DateOnly(year, 12, 31),
-                AllowUndatedStructure: false)
-            : PublicationWindow.Recent(date);
+        var (selector, window) = StockWindow(years, date);
         var url = ExportBaseUrl + archiveName;
         using var response = await OpenStockResponseAsync(client, url, timeout.Token);
         var contentLength = response.Content.Headers.ContentLength;
@@ -53,7 +52,24 @@ internal sealed partial class JorfConnector
         }
 
         Telemetry.DownloadBytes.Add(archive.BytesRead, new KeyValuePair<string, object?>("source", Source));
-        return CreateSnapshot(parsed, archiveName, url, date, Convert.ToHexStringLower(sha256.GetHashAndReset()), publicationYear);
+        return CreateSnapshot(parsed, archiveName, url, date, Convert.ToHexStringLower(sha256.GetHashAndReset()),
+            new JorfStockWindow(selector, window.Start, window.End));
+    }
+
+    private static (string Selector, PublicationWindow Window) StockWindow(
+        (int FirstYear, int LastYear)? years, DateOnly archiveDate)
+    {
+        if (years is not { } range)
+        {
+            return ("stock", PublicationWindow.Recent(archiveDate));
+        }
+
+        var start = new DateOnly(range.FirstYear, 1, 1);
+        var end = range.LastYear == archiveDate.Year ? archiveDate : new DateOnly(range.LastYear, 12, 31);
+        var selector = range.FirstYear == range.LastYear
+            ? FormattableString.Invariant($"stock:{range.FirstYear}")
+            : FormattableString.Invariant($"stock:{range.FirstYear}-{range.LastYear}");
+        return (selector, new PublicationWindow(start, end, AllowUndatedStructure: false));
     }
 
     private static async Task<(string Filename, DateOnly Date)> FindLatestStockAsync(
@@ -111,6 +127,20 @@ internal sealed partial class JorfConnector
 
     [GeneratedRegex(@"\AFreemium_jorf_global_(?<timestamp>[0-9]{8}-[0-9]{6})\.tar\.gz\z", RegexOptions.CultureInvariant)]
     private static partial Regex StockFilename();
+
+    private sealed class StockRetention
+    {
+        private long estimatedBytes;
+
+        // Charge retained strings, arrays and overhead for the join indexes, not the streamed XML.
+        public void Add(long bytes)
+        {
+            if ((estimatedBytes += bytes) > MaxStockRetainedBytes)
+            {
+                throw new InvalidDataException("Le stock JORF dépasse le budget de mémoire des données à rapprocher.");
+            }
+        }
+    }
 
     private sealed class StockReadStream(
         Stream inner, long maximumBytes, CancellationToken cancellationToken, IncrementalHash? hash = null) : Stream
