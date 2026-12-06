@@ -21,8 +21,11 @@ internal sealed partial class GraphStore
     private static string CanonicalCareerMatch => $$"""
         UNWIND members AS observed
         WITH observed.person AS person, observed.document AS document, excludedPositions
-        {{PersonCareerMatch}}
-        WHERE NOT position.id IN excludedPositions AND {{VisiblePosition}}
+        CALL (person) {
+            {{PersonCareerMatch}}
+            RETURN position, proof, document AS careerDocument, relation, organization, record
+        }
+        WITH * WHERE careerDocument = document AND NOT position.id IN excludedPositions AND {{VisiblePosition}}
         """;
 
     private static string CanonicalCareer => CanonicalCareerMatch + "\n" + PersonCareerEntry;

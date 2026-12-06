@@ -8,8 +8,12 @@ internal sealed partial class GraphStore
 
     private static string DilaJorfLinkEvidence => $$"""
         MATCH (person:Person)-[:HELD]->(position:Position)-[assignment:SUPPORTED_BY]->(document)
-        MATCH (position)-[relation:AT]->(organization:Organization)
-            -[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})-[:SUPPORTED_BY]->(document)
+        CALL (position) {
+            MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)
+            RETURN relation, organization, record
+        }
+        MATCH (record)-[:SUPPORTED_BY]->(document)
+        WHERE record.documentId = document.id
         MATCH (jorf:Person)-[:SUBJECT_OF]->(decision:Decision {kind: 'nomination'})-[:ESTABLISHED_BY]->(text:LegalText)
         MATCH (decision)-[proof:SUPPORTED_BY]->(archive:SourceDocument {connector: 'jorf', imported: true})
         WHERE {{VisiblePosition}} AND none(id IN [document.id, record.id, jorf.id, decision.id, text.id, proof.articleId, archive.id]
@@ -190,15 +194,16 @@ internal sealed partial class GraphStore
 
     private static string DilaJorfIdentityMatch => $$"""
         MATCH (canonical:CanonicalPerson)-[:RESOLVED_FROM]->(link:IdentityLink {active: true, derivationRuleVersion: '{{DilaJorfRule}}'})
-        MATCH (link)-[:OBSERVED_IDENTITY {role: 'dila'}]->(person:Person),
-            (link)-[:OBSERVED_IDENTITY {role: 'jorf'}]->(jorf:Person),
-            (link)-[:BASED_ON {role: 'dila'}]->(document:SourceDocument {connector: 'dila', imported: true}),
-            (link)-[:BASED_ON {role: 'jorf'}]->(archive:SourceDocument {connector: 'jorf', imported: true}),
-            (link)-[:USES_POSITION {role: 'dila-assignment'}]->(position:Position),
-            (link)-[:USES_DECISION {role: 'jorf-appointment'}]->(decision:Decision)
         WHERE NOT coalesce(link.reconciliationDisabled, false) AND link.reviewSequence = link.projectedSequence
             AND NOT EXISTS { MATCH (:Withdrawal {id: canonical.id}) }
+        MATCH (link)-[:OBSERVED_IDENTITY {role: 'dila'}]->(person:Person),
+            (link)-[:BASED_ON {role: 'dila'}]->(document:SourceDocument {connector: 'dila', imported: true}),
+            (link)-[:USES_POSITION {role: 'dila-assignment'}]->(position:Position)
         MATCH (:SourceState {id: 'dila', currentDocumentId: document.id})
+        WITH DISTINCT canonical, link, person, document, position
+        MATCH (link)-[:OBSERVED_IDENTITY {role: 'jorf'}]->(jorf:Person),
+            (link)-[:BASED_ON {role: 'jorf'}]->(archive:SourceDocument {connector: 'jorf', imported: true}),
+            (link)-[:USES_DECISION {role: 'jorf-appointment'}]->(decision:Decision)
         CALL (person, position, document, jorf, decision, archive, link) {
             {{DilaJorfLinkEvidence}}
             WITH assignment, decision, proof, text, archive, link

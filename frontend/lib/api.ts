@@ -30,6 +30,7 @@ export type Evidence = {
 };
 
 export type Position = {
+  legalIdentity?: { siren: string; sources: Evidence[] };
   id: string;
   title: string;
   status: string;
@@ -260,6 +261,13 @@ export function readKind(value: string): Kind | undefined {
 
 export function readCareer(value: string): Career | undefined {
   if (value === "mixed" || value === "private-to-public" || value === "public-to-private") return value;
+}
+
+export const careerFilterKeys = ["source", "sector", "roleKind", "proofNature", "fromYear", "toYear"] as const;
+export type CareerFilters = Partial<Record<typeof careerFilterKeys[number], string>>;
+
+export function readCareerFilters(query: Query): CareerFilters {
+  return Object.fromEntries(careerFilterKeys.map((key) => [key, readParam(query, key) || undefined]));
 }
 
 export function readSearch(query: Query) {

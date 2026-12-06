@@ -62,6 +62,7 @@ export default async function OrganizationPage({ params }: Props) {
           </section>}
           <section className="profile-section">
             <h2>Fonctions documentées</h2>
+            <p><Link className="text-link" href={`${entityPath(organization)}/fonctions`}>Voir toutes les fonctions documentées</Link></p>
             <Link className="text-link" href={withQuery("/recherche", { career: "mixed", organizationId: organization.id })}>
               Voir les parcours public et privé liés à cette organisation
             </Link>

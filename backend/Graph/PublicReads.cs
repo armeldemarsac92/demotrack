@@ -52,6 +52,7 @@ internal sealed partial class GraphStore
             MATCH (position)-[:SUPPORTED_BY]->(document)
             WHERE {{VisiblePosition}}
         })
+        AND (coalesce(document.connector, '') <> 'decp' OR {{VisibleProcurementOrganizationProof}})
         """;
 
     private const string OrganizationEntity =
@@ -84,7 +85,7 @@ internal sealed partial class GraphStore
 
     public async Task<Dictionary<string, object?>[]> SearchAsync(
         string query, string? kind, bool roots, int skip, int limit, CancellationToken cancellationToken,
-        string? source = null, string? career = null, string? organizationId = null) =>
+        string? source = null, string? career = null, string? organizationId = null, CareerSearchFilters? careerFilters = null) =>
         career is null ? await MapsAsync(
             $$"""
             CALL () {
@@ -141,7 +142,7 @@ internal sealed partial class GraphStore
             RETURN {id: id, name: name, kind: kind, subtitle: subtitle, sources: sources} AS data
             """,
             new { query, kind, roots, skip, limit, source }, cancellationToken)
-        : kind == "organization" ? [] : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId);
+        : kind == "organization" ? [] : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId, careerFilters);
 
     public Task<Dictionary<string, object?>?> OrganizationAsync(string id, CancellationToken cancellationToken) =>
         SingleMapAsync(

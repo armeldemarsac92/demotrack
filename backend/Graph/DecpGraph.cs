@@ -12,6 +12,33 @@ internal sealed record DecpPublication(string Id, string? PublishedAt, bool Iden
 
 internal sealed partial class GraphStore
 {
+    private const string VisibleProcurementOrganizationProof = """
+        EXISTS {
+            CALL (organization, document, recordProof) {
+                WITH organization, document, recordProof
+                WHERE recordProof.locator ENDS WITH '.acheteur.id'
+                MATCH (organization)-[:AWARDED]->(contract:PublicContract)-[:HAS_VERSION]->(version:PublicContractVersion)
+                    -[occurrence:SUPPORTED_BY]->(document)
+                WHERE recordProof.locator = occurrence.locator + '.acheteur.id'
+                RETURN contract, version, null AS modificationId
+                UNION ALL
+                MATCH (organization)<-[party:AWARDED_TO]-(version:PublicContractVersion)
+                    -[occurrence:SUPPORTED_BY]->(document)
+                MATCH (contract:PublicContract)-[:HAS_VERSION]->(version)
+                WHERE recordProof.locator = occurrence.locator + party.locator
+                RETURN contract, version, null AS modificationId
+                UNION ALL
+                MATCH (organization)<-[party:AWARDED_TO]-(modification:PublicContractModification)
+                    <-[:HAS_MODIFICATION]-(version:PublicContractVersion)-[occurrence:SUPPORTED_BY]->(document)
+                MATCH (contract:PublicContract)-[:HAS_VERSION]->(version)
+                WHERE recordProof.locator = occurrence.locator + party.locator
+                RETURN contract, version, modification.id AS modificationId
+            }
+            WITH contract, version, modificationId
+            WHERE none(id IN [contract.id, version.id, modificationId] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+        }
+        """;
+
     public Task WriteDecpDocumentAsync(string runId, SourceDocument document, CancellationToken token) =>
         WriteDocumentAsync(DecpConnector.Source, runId, document, token);
 

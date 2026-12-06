@@ -446,10 +446,15 @@ internal sealed class DailyImportWorker(
         }
 
         var connector = services.GetRequiredService<EntrepriseConnector>();
-        foreach (var (key, name) in await graph.EmployerNamesToCheckAsync(token))
+        var employerBatch = Math.Clamp(configuration.GetValue("Sync:EmployerCandidateBatchSize", 96), 1, 96);
+        var stageId = Guid.NewGuid().ToString("N");
+        using var candidateSearch = Telemetry.Activities.StartActivity("organization.resolve");
+        var dueNames = await graph.EmployerNamesToCheckAsync(employerBatch, stageId, token);
+        candidateSearch?.SetTag("organization.candidate.searches", dueNames.Length);
+        foreach (var (key, name) in dueNames)
         {
             var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
-            await graph.RecordEmployerCandidatesAsync(key, url, candidates, clock.GetUtcNow().ToString("O"), token);
+            await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token);
         }
 
         return success;

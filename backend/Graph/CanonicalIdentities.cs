@@ -314,16 +314,20 @@ internal sealed partial class GraphStore
         MATCH (biographies:SourceState {id: 'biographies'}), (senate:SourceState {id: 'senat'})
         WHERE link.biographyCollectionVersion = biographies.collectionVersion
             AND link.biographyDocumentId IN biographies.currentDocumentIds AND link.senateDocumentId = senate.currentDocumentId
+        WITH DISTINCT canonical, link
         MATCH (link)-[:OBSERVED_IDENTITY {role: 'biography'}]->(biography:Person {id: link.biographyId})
             -[biographyName:SUPPORTED_BY]->(notice:SourceDocument {id: link.biographyDocumentId, connector: 'biographies', imported: true})
+        MATCH (link)-[:BASED_ON {role: 'biography'}]->(notice)
+        WITH DISTINCT canonical, link, biography, notice, biographyName
         MATCH (link)-[:OBSERVED_IDENTITY {role: 'senate'}]->(senator:Person {id: link.senatorId})
             -[senatorName:SUPPORTED_BY]->(export:SourceDocument {id: link.senateDocumentId, connector: 'senat', imported: true})
-        MATCH (link)-[:BASED_ON {role: 'biography'}]->(notice), (link)-[:BASED_ON {role: 'senate'}]->(export)
+        MATCH (link)-[:BASED_ON {role: 'senate'}]->(export)
+        WHERE senatorName.locator = link.senatorLocator
+            AND toLower(trim(senatorName.name)) = toLower(trim(biographyName.name))
+        WITH DISTINCT canonical, link, biography, senator, notice, export, biographyName, senatorName
         MATCH (link)-[:USES_POSITION {role: 'biography-summary'}]->(summary:Position {id: link.biographyPositionId}),
             (link)-[:USES_POSITION {role: 'first-mandate'}]->(first:Position {id: link.firstMandateId}),
             (link)-[:USES_POSITION {role: 'last-mandate'}]->(last:Position {id: link.lastMandateId})
-        WHERE senatorName.locator = link.senatorLocator
-            AND toLower(trim(senatorName.name)) = toLower(trim(biographyName.name))
         CALL (biography, notice, summary, link) {
             WITH biography AS person, notice AS document, summary AS position, link
             {{SenateBiographyProof}}
