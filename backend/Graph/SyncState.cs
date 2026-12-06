@@ -58,10 +58,10 @@ internal sealed partial class GraphStore
     {
         var rows = await ExecuteAsync(
             ActiveSnapshot +
-            """
-            MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+            $$"""
+            MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
             MATCH (organization)-[identity:REGISTERED_AS]->(evidence:SourceDocument {imported: true})
-            WHERE record.siren = identity.siren AND NOT EXISTS { MATCH (:Withdrawal {id: organization.id}) }
+            WHERE record.siren = identity.siren AND {{VisibleOrganization}} AND {{VisibleRecordProof}}
             WITH record.siren AS siren, max(evidence.collectedAt) AS checkedAt
             OPTIONAL MATCH (check:SyncCheck {source: 'entreprises:' + siren})
             RETURN siren ORDER BY coalesce(check.checkedAt, checkedAt), siren LIMIT 100
