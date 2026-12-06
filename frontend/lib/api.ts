@@ -196,6 +196,12 @@ export type ImportRun = {
   contradictions?: number | null;
 };
 
+export type SourceCheck = {
+  source: string;
+  checkedAt: string;
+  status: "checked" | "failed";
+};
+
 export type Graph = {
   nodes: Entity[];
   edges: { from: string; to: string; label: string; sources: Evidence[] }[];

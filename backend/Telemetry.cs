@@ -15,4 +15,6 @@ internal static class Telemetry
     public static readonly Counter<long> ProviderErrors = Meter.CreateCounter<long>("demotrack.provider.errors");
     public static readonly Histogram<double> GraphDuration = Meter.CreateHistogram<double>("demotrack.graph.duration", "ms");
     public static readonly Counter<long> GraphChanges = Meter.CreateCounter<long>("demotrack.graph.changes");
+    public static readonly Counter<long> SourceChecks = Meter.CreateCounter<long>("demotrack.source.checks");
+    public static readonly Histogram<double> SourceAge = Meter.CreateHistogram<double>("demotrack.source.age", "s");
 }

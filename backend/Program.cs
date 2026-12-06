@@ -2,6 +2,7 @@ using System.Threading.RateLimiting;
 using Demotrack;
 using Demotrack.Graph;
 using Demotrack.Ingestion;
+using Demotrack.Workers;
 using Neo4j.Driver;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -60,13 +61,18 @@ builder.Services.AddSingleton<InternalDocumentImport>();
 InpiConnector.AddClient(builder.Services);
 builder.Services.AddSingleton<BiographyConnector>();
 builder.Services.AddSingleton<BiographyImport>();
-builder.Services.AddHostedService<DailyImports>();
+builder.Services.AddSingleton<JorfCatalogueReader>();
+builder.Services.AddSingleton<DailyImportWorker>();
+if (args is ["worker"])
+{
+    builder.Services.AddHostedService(provider => provider.GetRequiredService<DailyImportWorker>());
+}
 foreach (var source in new[]
 {
     DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, EntrepriseConnector.Source,
     AssembleeConnector.Source, SenatConnector.Source, BiographyConnector.Source, DecpConnector.Source, LobbyingConnector.Source,
     EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source,
-    AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource
+    AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource, "source-check"
 })
 {
     builder.Services.AddHttpClient(source, client =>
@@ -109,12 +115,19 @@ builder.Logging.AddOpenTelemetry(options =>
 await using var app = builder.Build();
 var graph = app.Services.GetRequiredService<GraphStore>();
 
+if (args is ["worker"])
+{
+    await graph.InitializeAsync(app.Lifetime.ApplicationStopping);
+    await app.RunAsync();
+    return 0;
+}
+
 if (args.Length != 0)
 {
     if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
         or "biographies" or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
-        or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit"]))
+        or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit"] or ["sync"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
         return 2;
@@ -136,6 +149,14 @@ if (args.Length != 0)
     }
 
     await graph.InitializeAsync(command.Token);
+    if (args is ["sync"])
+    {
+        var success = await app.Services.GetRequiredService<DailyImportWorker>().RunOnceAsync(command.Token);
+        traces.ForceFlush();
+        metrics.ForceFlush();
+        return success ? 0 : 1;
+    }
+
     if (args is ["identity", "audit"])
     {
         var (groups, candidates) = await graph.RecordIdentityCandidatesAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);

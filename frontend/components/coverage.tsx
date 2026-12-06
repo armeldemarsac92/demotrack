@@ -1,5 +1,5 @@
 import { Building2, FileText, GitFork, IdCard, UsersRound } from "lucide-react";
-import { type ImportRun, type Statistics } from "@/lib/api";
+import { type ImportRun, type SourceCheck, type Statistics } from "@/lib/api";
 import { displayStatus, formatDate, formatNumber } from "@/lib/format";
 import { Empty } from "./directory";
 
@@ -68,5 +68,19 @@ export function ImportRuns({ runs }: { runs: ImportRun[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
+  if (checks.length === 0) return <Empty>Aucun contrôle de source enregistré.</Empty>;
+  return (
+    <dl className="definitions">
+      {checks.map((check) => (
+        <div key={check.source}>
+          <dt>{check.source === "dila" ? "DILA" : check.source}</dt>
+          <dd><time dateTime={check.checkedAt}>{formatDate(check.checkedAt)}</time> · {check.status === "checked" ? "Vérifiée" : "Contrôle en échec"}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
