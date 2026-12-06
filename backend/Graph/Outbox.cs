@@ -91,6 +91,24 @@ internal sealed partial class GraphStore
         return rows.Count != 0;
     }
 
+    public async Task<long> RecoverUnprojectedOutboxAsync(CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (message:OutboxMessage {status: 'published'})
+            WHERE NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+            WITH message ORDER BY message.publishedAt, message.id LIMIT 100
+            SET message._writeLock = true
+            REMOVE message._writeLock
+            WITH message
+            WHERE message.status = 'published' AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+            SET message.status = 'pending', message.attempts = 0, message.availableAt = datetime.realtime()
+            REMOVE message.publishedAt, message.lastFailure
+            RETURN count(message) AS count
+            """, null, write: true, token);
+        return (long)rows.Single()["count"];
+    }
+
     public async Task<(long Count, long AgeSeconds)> GetOutboxBacklogAsync(CancellationToken token)
     {
         var rows = await ExecuteAsync(
