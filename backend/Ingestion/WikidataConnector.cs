@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -23,18 +24,14 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
     public async Task<IReadOnlyList<WikidataSnapshot>> ReadAsync(CancellationToken cancellationToken)
     {
         using var client = clients.CreateClient(Source);
-        var snapshots = new List<WikidataSnapshot>(Selections.Length * Properties.Length);
-        foreach (var selection in Selections)
-        {
-            foreach (var property in Properties)
-            {
-                var url = $"{Api}?action=wbgetclaims&entity={selection.Qid}&property={property}&format=json";
-                var payload = await DownloadAsync(client, url, cancellationToken);
-                snapshots.Add(ReadSnapshot(selection, property, url, payload));
-            }
-        }
-
-        return snapshots;
+        var ids = string.Join("%7C", Selections.Select(selection => selection.Qid));
+        var url = $"{Api}?action=wbgetentities&ids={ids}&props=claims%7Cinfo&format=json";
+        var payload = await DownloadAsync(client, url, cancellationToken);
+        using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
+        activity?.SetTag("source", Source);
+        using var json = JsonDocument.Parse(payload);
+        var entities = Field(json.RootElement, "entities");
+        return Selections.Select(selection => ReadSnapshot(selection, Field(entities, selection.Qid))).ToArray();
     }
 
     private async Task<byte[]> DownloadAsync(HttpClient client, string url, CancellationToken cancellationToken)
@@ -88,25 +85,24 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
         }
     }
 
-    private WikidataSnapshot ReadSnapshot(Selection selection, string property, string url, byte[] payload)
+    private WikidataSnapshot ReadSnapshot(Selection selection, JsonElement entity)
     {
-        using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
-        activity?.SetTag("source", Source);
-        using var json = JsonDocument.Parse(payload);
-        var claims = Field(json.RootElement, "claims");
-        if (Field(json.RootElement, "error").ValueKind != JsonValueKind.Undefined ||
-            claims.ValueKind != JsonValueKind.Object || claims.EnumerateObject().Any(entry => entry.Name != property))
+        var claims = Field(entity, "claims");
+        var version = Field(entity, "lastrevid");
+        if (StringField(entity, "id") != selection.Qid ||
+            claims.ValueKind != JsonValueKind.Object || version.ValueKind != JsonValueKind.Number ||
+            !version.TryGetInt64(out var revision) || revision <= 0)
         {
-            throw new InvalidDataException($"Réponse Wikidata inattendue pour {selection.Qid}/{property}.");
+            throw new InvalidDataException($"Réponse Wikidata inattendue pour {selection.Qid}.");
         }
 
-        var statements = ReadStatements(claims, selection.Qid, property);
-        var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
-        var id = $"{selection.Qid}:{property}";
-        var document = new SourceDocument($"{Source}:{id}:{hash}", "Wikidata", "Déclarations structurées Wikibase",
-            id, url, $"{selection.Qid} · {property}", clock.GetUtcNow().ToString("O"), null,
-            $"{selection.Qid}-{property}.json", "CC0 1.0", hash);
-        return new WikidataSnapshot(selection.BiographyId, selection.Qid, selection.BiographyUrl, document, statements);
+        var statements = Properties.SelectMany(property => ReadStatements(claims, selection.Qid, property)).ToArray();
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(entity.GetRawText())));
+        var document = new SourceDocument($"{Source}:{selection.Qid}:{revision}:{hash}",
+            "Wikidata", "Déclarations structurées Wikibase", $"{selection.Qid}:{revision}",
+            $"https://www.wikidata.org/w/index.php?oldid={revision}", $"{selection.Qid} · {revision}",
+            clock.GetUtcNow().ToString("O"), null, $"{selection.Qid}-{revision}.json", "CC0 1.0", hash);
+        return new WikidataSnapshot(selection.BiographyId, selection.Qid, selection.BiographyUrl, revision, document, statements);
     }
 
     private static IReadOnlyList<WikidataStatement> ReadStatements(JsonElement claims, string qid, string property)
@@ -248,7 +244,7 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
     private sealed record Selection(string BiographyId, string Qid, string BiographyUrl);
 }
 
-internal sealed record WikidataSnapshot(string BiographyId, string Qid, string BiographyUrl, SourceDocument Document,
+internal sealed record WikidataSnapshot(string BiographyId, string Qid, string BiographyUrl, long Revision, SourceDocument Document,
     IReadOnlyList<WikidataStatement> Statements);
 
 internal sealed record WikidataStatement(string Id, string Property, string ValueQid, string Rank, string Locator,

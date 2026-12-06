@@ -16,49 +16,49 @@ internal sealed partial class GraphStore
         return rows.Count != 0;
     }
 
-    public async Task WriteWikidataCandidatesAsync(string runId, WikidataSnapshot snapshot, CancellationToken token)
+    private static string PrepareWikidataProjection(string? payload, Dictionary<string, object?> parameters)
     {
-        const string source = WikidataConnector.Source;
-        await WriteDocumentAsync(source, runId, snapshot.Document, token);
-        if (snapshot.Statements.Count == 0)
+        var snapshot = payload is null ? null : JsonSerializer.Deserialize<WikidataSnapshot>(payload);
+        parameters["biographyUrl"] = snapshot?.BiographyUrl;
+        parameters["revision"] = snapshot?.Revision;
+        parameters["rows"] = snapshot?.Statements.Select(statement => new Dictionary<string, object?>
         {
-            return;
-        }
+            ["id"] = $"wikidata:{statement.Id}", ["property"] = statement.Property, ["valueQid"] = statement.ValueQid,
+            ["rank"] = statement.Rank, ["locator"] = statement.Locator,
+            ["starts"] = JsonSerializer.Serialize(statement.StartsAt), ["ends"] = JsonSerializer.Serialize(statement.EndsAt),
+            ["degrees"] = statement.Degrees.ToArray(), ["references"] = JsonSerializer.Serialize(statement.References)
+        }).ToArray() ?? [];
 
-        await WriteOwnedAsync(runId, snapshot.Document.Id,
-            """
-            MATCH (person:Person {id: $personId})
+        return """
+            OPTIONAL MATCH (person:Person {id: collection.personId})
             WHERE NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
                 AND EXISTS {
                     MATCH (state:SourceState {id: 'biographies'})
                     MATCH (person)-[:HELD]->(:Position)-[:SUPPORTED_BY]->(biography:SourceDocument {url: $biographyUrl})
                     WHERE biography.id IN state.currentDocumentIds
                 }
-            MATCH (document:SourceDocument {id: $documentId})
-            UNWIND $rows AS row
-            WITH person, document, row WHERE NOT EXISTS {
-                MATCH (tombstone:Withdrawal {id: row.id}) WHERE tombstone.purgedAt IS NOT NULL
+            WITH person, document, split(collection.id, ':')[1] AS qid,
+                CASE WHEN person IS NULL THEN [] ELSE [row IN $rows WHERE NOT EXISTS {
+                    MATCH (:Withdrawal {id: row.id})
+                }] END AS eligible
+            CALL (qid, eligible) {
+                MATCH (removed:WikidataCandidate {qid: qid})
+                WHERE NOT removed.id IN [row IN eligible | row.id]
+                DETACH DELETE removed
             }
+            UNWIND eligible AS row
             MERGE (candidate:WikidataCandidate {id: row.id})
-            SET candidate.qid = $qid, candidate.property = row.property, candidate.valueQid = row.valueQid,
+            SET candidate.qid = qid, candidate.property = row.property, candidate.valueQid = row.valueQid,
                 candidate.rank = row.rank, candidate.status = 'needs-review'
             MERGE (person)-[:HAS_CANDIDATE]->(candidate)
             MERGE (candidate)-[proof:SUPPORTED_BY]->(document)
-            SET proof.locator = row.locator, proof.starts = row.starts, proof.ends = row.ends,
+            SET proof.locator = row.locator, proof.revision = $revision, proof.starts = row.starts, proof.ends = row.ends,
                 proof.degrees = row.degrees, proof.references = row.references
-            """,
-            new Dictionary<string, object?>
-            {
-                ["personId"] = $"biographies:person:{snapshot.BiographyId}", ["qid"] = snapshot.Qid,
-                ["biographyUrl"] = snapshot.BiographyUrl,
-                ["rows"] = snapshot.Statements.Select(statement => new Dictionary<string, object?>
-                {
-                    ["id"] = $"wikidata:{statement.Id}", ["property"] = statement.Property,
-                    ["valueQid"] = statement.ValueQid, ["rank"] = statement.Rank, ["locator"] = statement.Locator,
-                    ["starts"] = JsonSerializer.Serialize(statement.StartsAt), ["ends"] = JsonSerializer.Serialize(statement.EndsAt),
-                    ["degrees"] = statement.Degrees.ToArray(), ["references"] = JsonSerializer.Serialize(statement.References)
-                }).ToArray()
-            }, token, source, allowEmpty: true);
+            WITH candidate, document
+            MATCH (candidate)-[old:SUPPORTED_BY]->(prior:SourceDocument {connector: 'wikidata'})
+            WHERE prior <> document
+            DELETE old
+            """;
     }
 
     public async Task CompleteInternalImportAsync(

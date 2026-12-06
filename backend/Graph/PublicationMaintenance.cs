@@ -124,6 +124,11 @@ internal sealed partial class GraphStore
                 SET tombstone.purgedAt = coalesce(tombstone.purgedAt, $now)
                 DETACH DELETE fact)
             FOREACH (review IN emptyReviews | DETACH DELETE review)
+            WITH status, facts, emptyReviews, deletedProofs
+            CALL () {
+                MATCH (capture:InternalEvidenceCollection {source: 'wikidata', personId: $id})
+                REMOVE capture.payload
+            }
             RETURN status, size(facts) + size(emptyReviews) AS deletedNodes, deletedProofs
             """,
             new { id, now }, write: true, cancellationToken);
