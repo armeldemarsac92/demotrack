@@ -1,6 +1,11 @@
+using System.Globalization;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Graph;
+
+internal sealed record JorfStockCoverage(
+    string Selector, DateOnly CoverageStart, DateOnly CoverageEnd, string DocumentId, string Filename,
+    string Sha256, DateOnly ArchiveDate);
 
 internal sealed partial class GraphStore
 {
@@ -68,12 +73,18 @@ internal sealed partial class GraphStore
                 run.duplicates = 0
             MERGE (run)-[:USED]->(document)
             SET document.imported = true
+            FOREACH (_ IN CASE WHEN $stockSelector IS NOT NULL AND $status = 'succeeded' THEN [1] ELSE [] END |
+                SET document.stockSelector = $stockSelector,
+                    document.coverageStart = $coverageStart, document.coverageEnd = $coverageEnd)
             RETURN run.id AS id
             """,
             new
             {
                 runId, documentId = snapshot.Document.Id, now, status = unchanged ? "unchanged" : "succeeded",
-                received = snapshot.Articles + snapshot.Texts, valid = factCount
+                received = snapshot.Articles + snapshot.Texts, valid = factCount,
+                stockSelector = snapshot.Stock?.Selector,
+                coverageStart = snapshot.Stock?.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                coverageEnd = snapshot.Stock?.End.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             }, write: true, cancellationToken);
         if (rows.Count == 0)
         {
@@ -97,9 +108,56 @@ internal sealed partial class GraphStore
             """
             MATCH (document:SourceDocument {connector: 'jorf', imported: true})
             WHERE document.filename STARTS WITH 'Freemium_jorf_global_'
+                AND coalesce(document.stockSelector = 'stock', document.id = 'jorf:' + document.sha256)
             RETURN document.id LIMIT 1
             """, null, write: false, cancellationToken);
         return rows.Count > 0;
+    }
+
+    public async Task<JorfStockCoverage[]> JorfStockCoverageAsync(CancellationToken cancellationToken)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (document:SourceDocument {connector: 'jorf', imported: true})
+            WHERE document.filename STARTS WITH 'Freemium_jorf_global_'
+                AND document.sha256 IS NOT NULL AND document.publishedAt IS NOT NULL
+            WITH document, coalesce(document.stockSelector, CASE
+                WHEN document.id = 'jorf:' + document.sha256 THEN 'stock'
+                WHEN document.id STARTS WITH 'jorf:' + document.sha256 + ':year:'
+                    THEN 'stock:' + split(document.id, ':')[3]
+                END) AS selector
+            WHERE selector IS NOT NULL
+            ORDER BY document.publishedAt DESC, document.filename DESC, document.collectedAt DESC, document.id DESC
+            WITH selector, head(collect(document)) AS document
+            RETURN selector, document.id AS documentId, document.filename AS filename, document.sha256 AS sha256,
+                document.publishedAt AS archiveDate, document.coverageStart AS coverageStart,
+                document.coverageEnd AS coverageEnd
+            ORDER BY selector
+            """, null, write: false, cancellationToken);
+
+        return rows.Select(row =>
+        {
+            var selector = (string)row["selector"];
+            var archiveDate = ReadJorfDate((string)row["archiveDate"]);
+            var (start, end) = row["coverageStart"] is string startDate && row["coverageEnd"] is string endDate
+                ? (ReadJorfDate(startDate), ReadJorfDate(endDate))
+                : LegacyJorfCoverage(selector, archiveDate);
+            return new JorfStockCoverage(selector, start, end, (string)row["documentId"],
+                (string)row["filename"], (string)row["sha256"], archiveDate);
+        }).ToArray();
+    }
+
+    private static DateOnly ReadJorfDate(string date) => DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static (DateOnly Start, DateOnly End) LegacyJorfCoverage(string selector, DateOnly archiveDate)
+    {
+        if (selector == "stock")
+        {
+            return (archiveDate.AddDays(-JorfConnector.RecentPublicationDays), archiveDate);
+        }
+
+        var year = int.Parse(selector.AsSpan(6), CultureInfo.InvariantCulture);
+        return (new DateOnly(year, 1, 1), year == archiveDate.Year ? archiveDate : new DateOnly(year, 12, 31));
     }
 
     public Task<Dictionary<string, object?>?> JorfPersonAsync(string id, CancellationToken cancellationToken) =>
