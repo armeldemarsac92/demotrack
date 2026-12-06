@@ -119,6 +119,8 @@ Deux avis BODACC du 2 août 2017 documentent le même mandat de président du co
 
 Le connecteur a vérifié la notice et les deux avis sur les sources officielles. Un rôle modifié ou un SIREN discordant dans le BODACC écarte le rattachement juridique. Un paragraphe nominatif déplacé en dehors de la section biographique est rejeté.
 
+Sur la copie de qualification, les deux fonctions ont été projetées après import des sources officielles et livraison par RabbitMQ. L’import du registre courant a rendu le SIREN 304602956 visible depuis l’organisation, dans la recherche des parcours mixtes et dans les exports CSV et JSON. Les deux avis et la référence ministérielle restent consultables. La référence à l’article ministériel est un lien attribué, sans reprise textuelle. Le retrait temporaire de chaque avis sur la copie a masqué le SIREN dans la navigation inverse et l’export tout en conservant la fonction. La date de départ reste inconnue, ce qui exclut cette fonction de la recherche des transitions strictement datées.
+
 ## Marchés publics et mesures de prévention
 
 Les trois éditions DECP de janvier à mars 2024 ont été importées et projetées avec la CLI existante. Elles couvrent 8 719 identifiants de marché distincts et 9 294 versions dotées d’un localisateur. Le mois de l’édition désigne le fichier du catalogue. Certaines notifications remontent à des années antérieures et le fichier contient aussi des dates incohérentes. Les ressources annuelles historiques, dont les schémas diffèrent, restent à qualifier. [Catalogue officiel DECP](https://www.data.gouv.fr/datasets/donnees-essentielles-de-la-commande-publique-fichiers-consolides)
