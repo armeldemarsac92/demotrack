@@ -20,14 +20,14 @@ L’import HATVP publie des fonctions déclarées et leurs références. Pour v�
 
 ## Synchronisation quotidienne
 
-Compose lance le service `worker` avec la même image que l’API. Il contrôle les sources à 05 h UTC par défaut et peut exécuter deux traitements indépendants en parallèle. Il compare les validateurs HTTP disponibles, traite les archives JORF manquantes depuis le stock et vérifie les éditions DECP déjà importées ainsi que le mois le plus récent publié. Le référentiel juridique est actualisé pour les SIREN déjà enrichis. Les pièces CADA restent importées manuellement. Le RNE est isolé derrière l’accès INPI configuré.
+Compose lance le service `worker` avec la même image que l’API. Les échéances Neo4j permettent de rattraper les contrôles manqués au redémarrage. Deux groupes de sources peuvent être traités en parallèle. Les contrôles sont quotidiens à 05 h UTC par défaut, hebdomadaires pour Wikidata et espacés de 30 jours pour les notices biographiques. Ils utilisent les validateurs HTTP disponibles, traitent les archives JORF manquantes et vérifient les éditions DECP déjà importées ainsi que le mois le plus récent publié. Le référentiel juridique est actualisé pour les SIREN déjà enrichis. Les pièces CADA restent importées manuellement. Le RNE requiert des identifiants INPI.
 
 ```sh
 docker compose logs worker
 docker compose run --rm --no-deps backend sync
 ```
 
-`DEMOTRACK_SYNC_HOUR_UTC` règle l’heure. `DEMOTRACK_SYNC_ON_START=true` déclenche aussi un contrôle au démarrage du worker. `DEMOTRACK_SYNC_ENABLED=false` désactive le cycle automatique. Les résultats des derniers contrôles sont consultables sur la page Sources et méthode et sur `/api/data-freshness`.
+`DEMOTRACK_SYNC_HOUR_UTC` règle l’heure. Une surcharge `Sync__CadenceDays__<source>` règle la fréquence d’une source. `DEMOTRACK_SYNC_ON_START=true` déclenche aussi un contrôle au démarrage du worker. `DEMOTRACK_SYNC_ENABLED=false` désactive les collectes automatiques. Le relais d’outbox et la projection continuent à traiter les observations déjà validées. Les résultats des derniers contrôles et les prochaines échéances sont consultables sur `/api/data-freshness`.
 
 Pour le JORF, charger d’abord le dernier stock officiel, puis indiquer un fichier quotidien du répertoire DILA.
 

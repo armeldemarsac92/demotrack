@@ -17,7 +17,8 @@ internal sealed class DailyImportWorker(
     private static readonly TimeSpan LeaseRenewal = TimeSpan.FromSeconds(30);
 
     private sealed record Job(string Name,
-        Func<List<SourceCheckObservation>, CancellationToken, Task<CheckResult>> Run, int CadenceDays = 1);
+        Func<List<SourceCheckObservation>, CancellationToken, Task<CheckResult>> Run, int CadenceDays = 1,
+        bool CanWait = false);
 
     private sealed record CheckResult(string? Failure = null, SourceValidator? Validator = null)
     {
@@ -63,7 +64,11 @@ internal sealed class DailyImportWorker(
                         prepared = true;
                     }
 
-                    var ready = await graph.ReadySourceSchedulesAsync(jobs.Keys.Except(running.Keys).ToArray(),
+                    var backlog = await graph.GetOutboxBacklogAsync(stoppingToken);
+                    var underPressure = backlog.Count >= 50 || backlog.AgeSeconds >= 300;
+                    var available = jobs.Values.Where(job => !running.ContainsKey(job.Name) && (!underPressure || !job.CanWait))
+                        .Select(job => job.Name).ToArray();
+                    var ready = await graph.ReadySourceSchedulesAsync(available,
                         forceSince, Concurrency - running.Count, stoppingToken);
                     foreach (var source in ready)
                     {
@@ -123,9 +128,10 @@ internal sealed class DailyImportWorker(
                 cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct)),
             new("recusals", (checks, ct) => ImportResultAsync(RefreshRecusalsAsync(checks, ct))),
             new("biographies", (_, ct) => ImportResultAsync(services.GetRequiredService<BiographyImport>().RunAsync(
-                Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30),
-            new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)), CadenceDays: 7),
-            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)))
+                Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
+            new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
+                CadenceDays: 7, CanWait: true),
+            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true)
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
         return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}",
