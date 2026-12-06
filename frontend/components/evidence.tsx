@@ -12,6 +12,11 @@ const natureLabels = {
   administrative: "Document administratif",
   "official-act": "Acte officiel",
   "legal-register": "Registre d’entreprises",
+  "parliamentary-record": "Document parlementaire",
+  "institutional-biography": "Notice institutionnelle",
+  "procurement-record": "Donnée de la commande publique",
+  "ethics-opinion": "Référence d’un avis déontologique",
+  recusal: "Mesure officielle de prévention",
 };
 
 function SourceLink({ value }: { value: string }) {
@@ -34,7 +39,9 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
         <div><dt>Licence</dt><dd>{evidence.license}</dd></div>
         <div><dt>Fichier</dt><dd>{evidence.filename || "Non précisé"}</dd></div>
-        <div className="metadata-full"><dt>Localisation dans le document</dt><dd>{evidence.locator || "Non précisée"}</dd></div>
+        <div className="metadata-full"><dt>Localisation dans le document</dt><dd>
+          {evidence.locators && evidence.locators.length > 1 ? evidence.locators.join(" · ") : evidence.locator || "Non précisée"}
+        </dd></div>
         <div className="metadata-full"><dt>URL originale</dt><dd><SourceLink value={evidence.url} /></dd></div>
         {evidence.recordUrl && evidence.recordUrl !== evidence.url && <div className="metadata-full">
           <dt>URL de la notice</dt><dd><SourceLink value={evidence.recordUrl} /></dd>

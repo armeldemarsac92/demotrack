@@ -1,4 +1,5 @@
 import { ArrowUpRight, BookOpen } from "lucide-react";
+import Link from "next/link";
 import { ImportRuns, Indicators } from "@/components/coverage";
 import { Empty } from "@/components/directory";
 import { type ImportRun, type Statistics, readApi } from "@/lib/api";
@@ -30,7 +31,7 @@ export default async function MethodPage() {
             <h2>Couverture et mises à jour</h2>
             <p>La première source est le Référentiel de l’organisation administrative de l’État. La Direction de l’information légale et administrative (DILA) y publie des services, leurs rattachements et les responsables indiqués dans l’annuaire.</p>
             <p><a className="text-link" href="https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat">Consulter le référentiel de la DILA <ArrowUpRight size={16} aria-hidden="true" /></a></p>
-            <p>La couverture dépend de la dernière photographie publiée et des faits qu’elle documente. Les indicateurs comptent les éléments disponibles dans Demotrack. Pour chaque source, le dernier import et la dernière mise en ligne sont indiqués lorsqu’ils sont disponibles.</p>
+            <p>La couverture dépend des sources disponibles et des faits qu’elles documentent. Les indicateurs comptent les fiches de Demotrack. Plusieurs fiches peuvent correspondre à la même personne ou organisation lorsque les identifiants diffèrent entre sources. Le suivi indique la version à la source et le dernier import réussi.</p>
             {statistics.status === "fulfilled" ? <Indicators statistics={statistics.value} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
             <h3>Derniers imports par source</h3>
             {freshness.status === "fulfilled" ? <ImportRuns runs={freshness.value.items} /> : <Empty>Le suivi des imports est temporairement indisponible.</Empty>}
@@ -44,6 +45,7 @@ export default async function MethodPage() {
               <div><dt>Rapprochement</dt><dd>Lien établi entre des mentions après examen des éléments qui corroborent l’identité.</dd></div>
             </dl>
             <p>Une fonction observée provient d’une photographie du référentiel. Cette observation renseigne la présence dans le document à une date donnée. Le début et la fin restent inconnus quand les sources ne les précisent pas.</p>
+            <Link className="text-link" href="/mesures">Consulter les déports et les avis déontologiques</Link>
           </section>
           <section id="rectification">
             <h2>Rectification et retrait</h2>

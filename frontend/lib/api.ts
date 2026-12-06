@@ -1,4 +1,5 @@
 export type Kind = "organization" | "person";
+export type Career = "mixed" | "private-to-public" | "public-to-private";
 
 export type Entity = {
   id: string;
@@ -23,6 +24,7 @@ export type Evidence = {
   recordUrl?: string | null;
   references?: string[] | null;
   version?: string | null;
+  locators?: string[] | null;
   filedAt?: string | null;
 };
 
@@ -47,6 +49,10 @@ export type Organization = Entity & {
   mission?: string | null;
   website?: string | null;
   siren?: string | null;
+  siret?: string | null;
+  sectors?: string[] | null;
+  lobbyingCategories?: string[] | null;
+  lobbyingOrganization?: Entity | null;
   formerNames?: string[] | null;
   isDirectory?: boolean;
   legalIdentity?: {
@@ -74,6 +80,82 @@ export type Decision = {
   signedAt?: string | null;
   effectiveAt?: string | null;
   excerpt?: string | null;
+  sources: Evidence[];
+};
+
+export type Vote = {
+  id: string;
+  number: string;
+  title: string;
+  date?: string | null;
+  position: string;
+  byDelegation?: boolean | null;
+  delegatorId?: string | null;
+  sourceStatus?: string | null;
+  positionReasonCode?: string | null;
+  sources: Evidence[];
+};
+
+export type ProcurementParty = {
+  id: string;
+  identifier: string;
+  identifierType: string;
+  sources: Evidence[];
+};
+
+export type ContractChange = {
+  id: string;
+  number: number;
+  notificationDate?: string | null;
+  publicationDate?: string | null;
+  amount?: string | null;
+  durationMonths?: number | null;
+  dateConflict?: boolean | null;
+  suppliers: ProcurementParty[];
+  sources: Evidence[];
+};
+
+export type Contract = ContractChange & {
+  contractId: string;
+  marketId: string;
+  object: string;
+  cpv?: string | null;
+  procedure?: string | null;
+  buyer: ProcurementParty;
+  modifications: ContractChange[];
+};
+
+export type LobbyingExercise = {
+  id: string;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  expenseBandEuro?: string | null;
+  sources: Evidence[];
+};
+
+export type LobbyingAction = {
+  types: string[];
+  publicOfficialCategories: string[];
+  decisionTypes: string[];
+  beneficiaries: string[];
+  sources: Evidence[];
+};
+
+export type LobbyingActivity = {
+  id: string;
+  subject: string;
+  publishedAt?: string | null;
+  domains: string[];
+  exercise: LobbyingExercise;
+  actions: LobbyingAction[];
+  sources: Evidence[];
+};
+
+export type LobbyingClient = {
+  id: string;
+  name: string;
+  externalId: string;
+  isFormer?: boolean | null;
   sources: Evidence[];
 };
 
@@ -136,7 +218,7 @@ export function readPage(query: Query) {
 }
 
 export function isEntityId(value: string) {
-  return /^[a-z0-9:-]{1,128}$/i.test(value);
+  return /^[a-z0-9:_ -]{1,128}$/i.test(value);
 }
 
 export function readEntitySegment(segment: string): string | null {
@@ -152,10 +234,15 @@ export function readKind(value: string): Kind | undefined {
   if (value === "person" || value === "organization") return value;
 }
 
+export function readCareer(value: string): Career | undefined {
+  if (value === "mixed" || value === "private-to-public" || value === "public-to-private") return value;
+}
+
 export function readSearch(query: Query) {
   return {
     q: readParam(query, "q").trim().slice(0, MAX_SEARCH_LENGTH),
     kind: readKind(readParam(query, "kind")),
+    career: readCareer(readParam(query, "career")),
   };
 }
 

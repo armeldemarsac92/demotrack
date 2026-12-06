@@ -1,8 +1,9 @@
 import { ArrowUpRight } from "lucide-react";
 import { notFound } from "next/navigation";
+import Link from "next/link";
 import { EvidenceList } from "@/components/evidence";
 import { Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
-import { externalLink, getApi, readEntitySegment, type Organization } from "@/lib/api";
+import { entityPath, externalLink, getApi, readEntitySegment, type Organization } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
 type Props = { params: Promise<{ id: string }> };
@@ -30,15 +31,21 @@ export default async function OrganizationPage({ params }: Props) {
           <section className="profile-section">
             <h2>Présentation</h2>
             <p>{organization.mission || "Missions non renseignées dans les données disponibles."}</p>
-            {(organization.acronym || organization.siren || website || Boolean(organization.formerNames?.length)) && (
+            {(organization.acronym || organization.siren || organization.siret || website || Boolean(organization.formerNames?.length)) && (
               <dl className="metadata">
                 {organization.acronym && <div><dt>Sigle</dt><dd>{organization.acronym}</dd></div>}
                 {organization.siren && <div><dt>SIREN</dt><dd>{organization.siren}</dd></div>}
+                {organization.siret && <div><dt>SIRET</dt><dd>{organization.siret}</dd></div>}
                 {website && <div className="metadata-full"><dt>Site officiel</dt><dd><a className="text-link" href={website}>{website} <ArrowUpRight size={16} aria-hidden="true" /></a></dd></div>}
                 {Boolean(organization.formerNames?.length) && <div className="metadata-full"><dt>Anciennes dénominations</dt><dd>{organization.formerNames?.join(" · ")}</dd></div>}
               </dl>
             )}
             <EvidenceList sources={organization.sources} label="Références de l’organisation" />
+            <nav className="filters" aria-label="Activités documentées">
+              {(organization.siren || organization.siret) && <Link className="filter" href={`${entityPath(organization)}/marches`}>Marchés publics</Link>}
+              {organization.id.startsWith("lobbying:") && <Link className="filter" href={`${entityPath(organization)}/lobbying`}>Représentation d’intérêts</Link>}
+              {organization.lobbyingOrganization && <Link className="filter" href={`${entityPath(organization.lobbyingOrganization)}/lobbying`}>Représentation d’intérêts de l’unité légale</Link>}
+            </nav>
           </section>
           {identity && <section className="profile-section">
             <h2>Identité juridique</h2>
