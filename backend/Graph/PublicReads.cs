@@ -152,6 +152,10 @@ internal sealed partial class GraphStore
                 legalIdentity: head(COLLECT {
                     MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                     WHERE identity.siren = record.siren
+                        AND NOT EXISTS {
+                            MATCH (legal:LegalIdentityState {siren: record.siren})
+                            WHERE legal.currentDocumentId <> registry.id
+                        }
                     RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}]} AS entry
                     ORDER BY coalesce(identity.lastObservedAt, registry.collectedAt) DESC, registry.id LIMIT 1
                 }),
@@ -265,8 +269,12 @@ internal sealed partial class GraphStore
                 eventType: 'SourceSnapshotValidated', schemaVersion: 1})
             RETURN run { .source, .startedAt, .finishedAt, .status, .received, .valid, .rejected, .unresolved,
                 .duplicates, .excluded, .contradictions, publishedAt: state.publishedAt, lastSuccessfulAt: state.lastSuccessfulAt,
-                acceptedPublishedAt: accepted.sourcePublishedAt, lastAcceptedAt: accepted.recordedAt,
-                projectionPending: coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0) } AS data
+                acceptedPublishedAt: accepted.sourcePublishedAt, lastAcceptedAt: coalesce(accepted.recordedAt, state.lastAcceptedAt),
+                projectionPending: coalesce(state.acceptedSequence, 0) > coalesce(state.projectedSequence, 0)
+                    OR (state.id = 'entreprises' AND EXISTS {
+                        MATCH (legal:LegalIdentityState)
+                        WHERE NOT EXISTS { MATCH (:ProcessedMessage {id: legal.acceptedEventId}) }
+                    }) } AS data
             ORDER BY run.source
             """, null, cancellationToken);
 

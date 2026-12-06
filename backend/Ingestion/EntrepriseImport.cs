@@ -16,10 +16,8 @@ internal sealed class EntrepriseImport(
 
             var entry = await connector.ReadAsync(siren, token)
                 ?? throw new InvalidDataException("Aucune unité légale éligible ne correspond exactement à ce SIREN.");
-            var unchanged = await graph.IsImportedDocumentAsync(entry.Document.Id, token);
-            await graph.WriteEntrepriseAsync(runId, entry, token);
-            await graph.CompleteEntrepriseAsync(runId, entry.Document.Id, unchanged, clock.GetUtcNow().ToString("O"), token);
+            var unchanged = await graph.AcceptEntrepriseSnapshotAsync(runId, entry, clock.GetUtcNow().ToString("O"), token);
             ImportRunner.Count(EntrepriseConnector.Source, "valid", 1);
             return unchanged;
-        }, cancellationToken);
+        }, cancellationToken, changedOutcome: "accepted");
 }
