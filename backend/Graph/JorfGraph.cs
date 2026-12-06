@@ -129,7 +129,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectJorfArchiveAsync(
-        SourceSnapshotValidated snapshot, string now, CancellationToken cancellationToken)
+        SourceSnapshotValidated snapshot, string now, CancellationToken cancellationToken, bool rebuild = false)
     {
         // Every archive contributes its own proofs, regardless of the order of delivery.
         var rows = await ExecuteAsync(
@@ -142,10 +142,9 @@ internal sealed partial class GraphStore
             WITH event, document, run, state
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
             WITH event, document, run, state, processed IS NULL AS firstDelivery
-            FOREACH (_ IN CASE WHEN firstDelivery THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN firstDelivery OR $rebuild THEN [1] ELSE [] END |
                 SET document.imported = true,
                     run.status = 'succeeded', run.projectedAt = $now,
-                    state.pendingProjections = state.pendingProjections - 1,
                     state.projectedSequence = CASE
                         WHEN coalesce(state.projectedSequence, 0) < event.aggregateSequence
                         THEN event.aggregateSequence ELSE state.projectedSequence END,
@@ -155,14 +154,18 @@ internal sealed partial class GraphStore
                     state.lastSuccessfulAt = CASE
                         WHEN state.lastSuccessfulAt IS NULL OR state.lastSuccessfulAt < $now
                         THEN $now ELSE state.lastSuccessfulAt END
+            )
+            FOREACH (_ IN CASE WHEN firstDelivery THEN [1] ELSE [] END |
+                SET state.pendingProjections = CASE WHEN state.pendingProjections > 0
+                    THEN state.pendingProjections - 1 ELSE 0 END
                 CREATE (:ProcessedMessage {id: event.id, projection: 'jorf', processedAt: $now, outcome: 'projected'})
             )
-            RETURN CASE WHEN firstDelivery THEN 'projected' ELSE 'duplicate' END AS outcome
+            RETURN CASE WHEN $rebuild THEN 'rebuilt' WHEN firstDelivery THEN 'projected' ELSE 'duplicate' END AS outcome
             """,
             new
             {
                 eventId = snapshot.EventId.ToString("D"), documentId = snapshot.SourceDocumentId,
-                sequence = snapshot.AggregateSequence, now
+                sequence = snapshot.AggregateSequence, now, rebuild
             }, write: true, cancellationToken);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le message JORF ne correspond à aucune archive validée.");

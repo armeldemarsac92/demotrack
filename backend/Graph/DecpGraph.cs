@@ -167,7 +167,8 @@ internal sealed partial class GraphStore
         activity?.SetTag("source.document.id", sourceDocument.Id);
     }
 
-    public async Task<string> ProjectDecpSnapshotAsync(SourceSnapshotValidated snapshot, string now, CancellationToken token)
+    public async Task<string> ProjectDecpSnapshotAsync(SourceSnapshotValidated snapshot, string now, CancellationToken token,
+        bool rebuild = false)
     {
         var rows = await ExecuteAsync(
             """
@@ -180,7 +181,9 @@ internal sealed partial class GraphStore
             MATCH (month:DecpMonth {filename: document.filename})
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
             WITH event, document, run, state, month,
-                CASE WHEN processed IS NOT NULL THEN 'duplicate'
+                CASE WHEN $rebuild AND month.acceptedSequence = event.aggregateSequence
+                    AND month.acceptedDocumentId = document.id THEN 'rebuilt'
+                    WHEN processed IS NOT NULL THEN 'duplicate'
                     WHEN month.acceptedSequence <> event.aggregateSequence OR month.acceptedDocumentId <> document.id
                         OR month.projectedSequence >= event.aggregateSequence THEN 'superseded'
                     ELSE 'projected' END AS outcome
@@ -190,28 +193,29 @@ internal sealed partial class GraphStore
                 WHERE prior.filename <> document.filename
                 RETURN prior.id
             } AS otherMonths
-            FOREACH (_ IN CASE WHEN outcome = 'projected' THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET state.currentDocumentIds = otherMonths + [document.id], state.lastSuccessfulAt = $now,
                     month.projectedSequence = event.aggregateSequence, document.imported = true,
                     document.decpIdentifiersValidated = true, run.status = 'succeeded', run.projectedAt = $now
             )
             // Keep the source-wide summary in acceptance order.
-            FOREACH (_ IN CASE WHEN outcome = 'projected' AND
-                coalesce(state.projectedSequence, 0) < event.aggregateSequence THEN [1] ELSE [] END |
+            FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND
+                coalesce(state.projectedSequence, 0) <= event.aggregateSequence THEN [1] ELSE [] END |
                 SET state.projectedSequence = event.aggregateSequence, state.currentDocumentId = document.id,
                     state.publishedAt = event.sourcePublishedAt, state.records = event.records
             )
             FOREACH (_ IN CASE WHEN outcome = 'superseded' THEN [1] ELSE [] END |
                 SET run.status = 'superseded'
             )
-            FOREACH (_ IN CASE WHEN outcome = 'duplicate' THEN [] ELSE [1] END |
-                CREATE (:ProcessedMessage {id: event.id, projection: 'decp', processedAt: $now, outcome: outcome})
+            FOREACH (_ IN CASE WHEN outcome = 'duplicate' OR ($rebuild AND outcome = 'superseded') THEN [] ELSE [1] END |
+                MERGE (receipt:ProcessedMessage {id: event.id})
+                ON CREATE SET receipt.projection = 'decp', receipt.processedAt = $now, receipt.outcome = outcome
             )
             RETURN outcome
             """, new
             {
                 eventId = snapshot.EventId.ToString("D"), source = snapshot.Source, documentId = snapshot.SourceDocumentId,
-                sequence = snapshot.AggregateSequence, now
+                sequence = snapshot.AggregateSequence, now, rebuild
             }, write: true, token);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le message DECP ne correspond à aucun événement validé.");
