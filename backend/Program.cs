@@ -131,7 +131,8 @@ if (args.Length != 0)
         or "biographies" or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
         or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit"] or ["sync"]
-        or ["outbox", "retry" or "replay", _] or ["outbox", "recover"] or ["projection", "rebuild", "dila" or "hatvp"]))
+        or ["outbox", "retry" or "replay", _] or ["outbox", "recover"]
+        or ["projection", "rebuild", "dila" or "hatvp" or "ethics" or "recusals"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
         return 2;

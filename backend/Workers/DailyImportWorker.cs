@@ -127,8 +127,9 @@ internal sealed class DailyImportWorker(
             new("assemblee", RefreshAssemblyAsync),
             new("senat", RefreshSenateAsync),
             new("decp", (_, ct) => ImportResultAsync(RefreshDecpAsync(ct))),
-            new("ethics", (_, ct) => ProbeAsync("ethics", EthicsConnector.CatalogueUrl,
-                cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct)),
+            new("ethics", async (_, ct) => await ProbeAsync("ethics", EthicsConnector.CatalogueUrl,
+                cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct,
+                force: await graph.NeedsPreventionSnapshotBootstrapAsync("ethics", ct))),
             new("recusals", (checks, ct) => ImportResultAsync(RefreshRecusalsAsync(checks, ct))),
             new("biographies", (_, ct) => ImportResultAsync(services.GetRequiredService<BiographyImport>().RunAsync(
                 Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
@@ -381,7 +382,7 @@ internal sealed class DailyImportWorker(
     {
         var catalogue = await services.GetRequiredService<JorfCatalogueReader>().ReadAsync(token);
         var previous = await graph.GetSourceValidatorAsync("recusals-stock", token);
-        if (previous?.Etag == catalogue.LatestStock)
+        if (previous?.Etag == catalogue.LatestStock && !await graph.NeedsPreventionSnapshotBootstrapAsync("recusals", token))
         {
             return true;
         }
