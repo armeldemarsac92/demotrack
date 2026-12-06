@@ -1,8 +1,10 @@
 using MassTransit;
+using Demotrack.Workers;
 
 namespace Demotrack.Events;
 
 public sealed record SourceSnapshotValidated(Guid EventId, string Source, string SourceDocumentId, long AggregateSequence);
+public sealed record PersonIdentityChange(Guid EventId, string CanonicalId, long AggregateSequence);
 
 public static class EventDelivery
 {
@@ -14,6 +16,7 @@ public static class EventDelivery
         services.AddMassTransit(registration =>
         {
             registration.AddConsumer<TConsumer>();
+            registration.AddConsumer<IdentityProjectionConsumer>();
             registration.UsingRabbitMq((context, bus) =>
             {
                 bus.Host(rabbitMq["Host"] ?? "localhost", rabbitMq.GetValue<ushort>("Port", 5672),
@@ -24,6 +27,7 @@ public static class EventDelivery
                         host.PublisherConfirmation = true;
                     });
                 bus.Message<SourceSnapshotValidated>(message => message.SetEntityName("demotrack.source-snapshot-validated.v1"));
+                bus.Message<PersonIdentityChange>(message => message.SetEntityName("demotrack.person-identity-change.v1"));
                 bus.Publish<SourceSnapshotValidated>(exchange =>
                 {
                     exchange.Durable = true;
@@ -37,6 +41,13 @@ public static class EventDelivery
                     endpoint.ConcurrentMessageLimit = 1;
                     endpoint.UseMessageRetry(retry => retry.Interval(2, TimeSpan.FromSeconds(1)));
                     endpoint.ConfigureConsumer<TConsumer>(context);
+                });
+                bus.ReceiveEndpoint("demotrack.identity-projection.v1", endpoint =>
+                {
+                    endpoint.PrefetchCount = 4;
+                    endpoint.ConcurrentMessageLimit = 1;
+                    endpoint.UseMessageRetry(retry => retry.Interval(2, TimeSpan.FromSeconds(1)));
+                    endpoint.ConfigureConsumer<IdentityProjectionConsumer>(context);
                 });
             });
         });

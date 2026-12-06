@@ -59,7 +59,7 @@ export function ImportRuns({ runs }: { runs: ImportRun[] }) {
             <div><dt>Début de l’import</dt><dd>{formatDate(run.startedAt)}</dd></div>
             <div><dt>Fin de l’import</dt><dd>{formatDate(run.finishedAt)}</dd></div>
             <div><dt>Version à la source</dt><dd>{formatDate(run.publishedAt)}</dd></div>
-            <div><dt>{run.source === "dila" ? "Dernière projection publiée" : "Dernier import réussi"}</dt><dd>{formatDate(run.lastSuccessfulAt)}</dd></div>
+            <div><dt>{run.lastAcceptedAt ? "Dernière projection publiée" : "Dernier import réussi"}</dt><dd>{formatDate(run.lastSuccessfulAt)}</dd></div>
             {run.lastAcceptedAt && <div><dt>Dernière version validée</dt><dd>{formatDate(run.acceptedPublishedAt)}{run.projectionPending && " · En attente de projection"}</dd></div>}
             <div><dt>Lignes reçues</dt><dd>{formatNumber(run.received)}</dd></div>
             <div><dt>Lignes valides</dt><dd>{formatNumber(run.valid)}</dd></div>
@@ -76,12 +76,24 @@ export function ImportRuns({ runs }: { runs: ImportRun[] }) {
 
 export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
   if (checks.length === 0) return <Empty>Aucun contrôle de source enregistré.</Empty>;
+  const dateTime = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
   return (
     <dl className="definitions">
       {checks.map((check) => (
         <div key={check.source}>
           <dt>{check.source === "dila" ? "DILA" : check.source}</dt>
-          <dd><time dateTime={check.checkedAt}>{formatDate(check.checkedAt)}</time> · {check.status === "checked" ? "Vérifiée" : "Contrôle en échec"}</dd>
+          <dd>
+            {check.checkedAt && <><time dateTime={check.checkedAt}>{formatDate(check.checkedAt)}</time> · </>}
+            {check.scheduleStatus === "running" ? "Contrôle en cours"
+              : check.scheduleStatus === "interrupted" ? "Contrôle interrompu"
+              : check.scheduleStatus === "late" ? "Contrôle en retard"
+              : check.status === "checked" ? "Vérifiée"
+              : check.status === "failed" ? "Contrôle en échec"
+              : "Premier contrôle attendu"}
+            {check.nextDueAt && Number.isFinite(Date.parse(check.nextDueAt)) && (
+              <> · Prochaine échéance <time dateTime={check.nextDueAt}>{dateTime.format(new Date(check.nextDueAt))} UTC</time></>
+            )}
+          </dd>
         </div>
       ))}
     </dl>

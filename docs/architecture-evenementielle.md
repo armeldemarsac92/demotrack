@@ -15,16 +15,40 @@ MassTransit.RabbitMQ est fixé à `8.5.12`, publié sous Apache 2.0 avec une cib
 
 ## Reprise
 
-L’état de disponibilité de l’API dépend de Neo4j. Une interruption de RabbitMQ retarde la projection DILA et laisse les événements et les preuves validées dans Neo4j. La dernière photographie projetée reste consultable. Consulter les logs du worker et les résultats de fraîcheur pour distinguer collecte, validation et projection.
+L’état de disponibilité de l’API dépend de Neo4j. Une interruption de RabbitMQ retarde les projections DILA et HATVP. Les événements et les preuves validées restent dans Neo4j. La dernière photographie projetée reste consultable. Consulter les logs du worker et les résultats de fraîcheur pour distinguer collecte, validation et projection.
 
 ```sh
 docker compose logs worker
 docker compose exec backend dotnet Demotrack.dll outbox retry <uuid>
 docker compose exec backend dotnet Demotrack.dll outbox replay <uuid>
 docker compose exec backend dotnet Demotrack.dll projection rebuild dila
+docker compose exec backend dotnet Demotrack.dll projection rebuild hatvp
 ```
 
-`retry` remet en file un événement dont la livraison a épuisé ses tentatives. `replay` peut aussi republier une livraison déjà confirmée. Le consommateur utilise son registre Neo4j pour rendre ce rejeu idempotent. `projection rebuild dila` restaure la projection de la dernière photographie validée à partir des preuves présentes. Les trois commandes sont réservées à la CLI, sans route HTTP.
+`retry` remet en file un événement dont la livraison a épuisé ses tentatives. `replay` peut aussi republier une livraison déjà confirmée. Le consommateur utilise son registre Neo4j pour rendre ce rejeu idempotent. `projection rebuild` restaure la projection de la dernière photographie validée à partir des preuves présentes. Ces opérations passent par la CLI.
+
+Pour sauvegarder Neo4j Community, arrêter le worker, l’API et Neo4j. Écrire le dump dans un dossier protégé par des permissions privées. Restaurer sur un projet Compose dédié avec un volume neuf, puis démarrer Neo4j et l’API. Vérifier les retraits applicables avant de relancer le worker. [Sauvegarde Neo4j à froid](https://neo4j.com/docs/operations-manual/current/backup-restore/offline-backup/) · [Restauration](https://neo4j.com/docs/operations-manual/current/backup-restore/restore-dump/)
+
+```sh
+docker compose stop worker backend neo4j
+docker compose run --rm --no-deps -T neo4j neo4j-admin database dump neo4j --to-stdout > demotrack.dump
+docker compose -p demotrack-restauration run --rm --no-deps -T neo4j neo4j-admin database load neo4j --from-stdin < demotrack.dump
+docker compose -p demotrack-restauration up -d neo4j backend
+```
+
+Avec un RabbitMQ neuf, lancer la récupération ci-dessous et la répéter jusqu’à obtenir zéro événement remis en file.
+
+```sh
+docker compose -p demotrack-restauration exec backend dotnet Demotrack.dll outbox recover
+```
+
+La commande réactive les envois confirmés dont la projection n’est pas enregistrée dans Neo4j, par lots de 100. Les entrées en attente reprennent directement. Après vérification des retraits applicables, démarrer le worker sur le même projet.
+
+```sh
+docker compose -p demotrack-restauration up -d worker
+```
+
+Une restauration locale sur un volume Neo4j et un broker neufs a rejoué une entrée sauvegardée en attente et conservé la purge.
 
 Les traces distinguent la réconciliation, l’envoi à RabbitMQ et la projection. Une référence de trace relie l’envoi différé à l’import initial. Sur les mises à jour de requêtes Cypher, vérifier les transitions entre clauses en exécutant la transaction sur Neo4j 5.26. La compilation C# ne valide pas les requêtes incorporées.
 

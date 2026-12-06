@@ -4,7 +4,9 @@ namespace Demotrack.Graph;
 
 internal sealed record OutboxReservation(
     Guid EventId, string? ClaimId, long Attempt, bool DeadLettered, SourceSnapshotValidated? Message,
-    string? TraceParent, string? TraceState);
+    PersonIdentityChange? IdentityChange, string? TraceParent, string? TraceState);
+
+internal sealed record OutboxBacklog(long Count, long AgeSeconds);
 
 internal sealed partial class GraphStore
 {
@@ -30,8 +32,9 @@ internal sealed partial class GraphStore
                 message.availableAt = CASE WHEN NOT exhausted THEN now + duration({milliseconds: $leaseMilliseconds}) END,
                 message.deadLetteredAt = CASE WHEN exhausted THEN now END
             WITH message, exhausted
-            OPTIONAL MATCH (event:DomainEvent {id: message.id, eventType: 'SourceSnapshotValidated', schemaVersion: 1})
+            OPTIONAL MATCH (event:DomainEvent {id: message.id, schemaVersion: 1})
             RETURN message.id AS eventId, message.claimId AS claimId, message.attempts AS attempt, exhausted,
+                   event.eventType AS eventType, event.aggregateId AS aggregateId,
                    event.source AS source, event.sourceDocumentId AS sourceDocumentId,
                    event.aggregateSequence AS sequence, event.traceParent AS traceParent, event.traceState AS traceState
             """,
@@ -40,11 +43,17 @@ internal sealed partial class GraphStore
 
         var row = rows[0];
         var eventId = Guid.ParseExact((string)row["eventId"], "D");
-        var message = row["source"] is string source && row["sourceDocumentId"] is string documentId
+        var message = row["eventType"] as string == "SourceSnapshotValidated"
+            && row["source"] is string source && row["sourceDocumentId"] is string documentId
             && row["sequence"] is long sequence
             ? new SourceSnapshotValidated(eventId, source, documentId, sequence)
             : null;
+        var identityChange = row["eventType"] as string is "PersonIdentityLinked" or "PersonIdentityLinkRevoked"
+            && row["aggregateId"] is string canonicalId && row["sequence"] is long identitySequence
+            ? new PersonIdentityChange(eventId, canonicalId, identitySequence)
+            : null;
         return new OutboxReservation(eventId, row["claimId"] as string, (long)row["attempt"], (bool)row["exhausted"], message,
+            identityChange,
             row["traceParent"] as string, row["traceState"] as string);
     }
 
@@ -91,15 +100,35 @@ internal sealed partial class GraphStore
         return rows.Count != 0;
     }
 
-    public async Task<(long Count, long AgeSeconds)> GetOutboxBacklogAsync(CancellationToken token)
+    public async Task<long> RecoverUnprojectedOutboxAsync(CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (message:OutboxMessage {status: 'published'})
+            WHERE NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+            WITH message ORDER BY message.publishedAt, message.id LIMIT 100
+            SET message._writeLock = true
+            REMOVE message._writeLock
+            WITH message
+            WHERE message.status = 'published' AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+            SET message.status = 'pending', message.attempts = 0, message.availableAt = datetime.realtime()
+            REMOVE message.publishedAt, message.lastFailure
+            RETURN count(message) AS count
+            """, null, write: true, token);
+        return (long)rows.Single()["count"];
+    }
+
+    public async Task<OutboxBacklog> GetOutboxBacklogAsync(CancellationToken token)
     {
         var rows = await ExecuteAsync(
             """
             MATCH (message:OutboxMessage)
             WHERE message.status IN ['pending', 'publishing']
+                OR (message.status = 'published' AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) })
             WITH count(message) AS count, min(message.createdAt) AS oldest
             RETURN count, coalesce(duration.inSeconds(oldest, datetime.realtime()).seconds, 0) AS ageSeconds
             """, null, write: false, token);
-        return ((long)rows[0]["count"], (long)rows[0]["ageSeconds"]);
+        var row = rows.Single();
+        return new OutboxBacklog((long)row["count"], (long)row["ageSeconds"]);
     }
 }

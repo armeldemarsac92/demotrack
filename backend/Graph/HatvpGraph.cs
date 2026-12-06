@@ -81,37 +81,16 @@ internal sealed partial class GraphStore
         }
     }
 
-    public async Task CompleteHatvpAsync(string runId, HatvpSnapshot snapshot, bool unchanged, int positions,
-        int contradictions, string now, CancellationToken token)
-    {
-        var rows = await ExecuteAsync(
-            """
-            MATCH (state:SourceState {id: 'hatvp'})
-            SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
-            WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
-            MATCH (run:ImportRun {id: $runId}), (document:SourceDocument {id: $documentId})
-            SET state.currentDocumentId = document.id, state.publishedAt = $exportDate,
-                state.exportLastModified = coalesce($lastModified, state.exportLastModified),
-                state.records = $valid, state.positions = $positions, state.lastSuccessfulAt = $now,
-                state.owner = null, state.leaseUntil = null
-            SET run.finishedAt = $now, run.status = $status, run.publishedAt = $exportDate,
-                run.received = $received, run.valid = $valid, run.rejected = $rejected, run.excluded = $excluded,
-                run.unresolved = $valid, run.duplicates = $duplicates, run.contradictions = $contradictions
-            MERGE (run)-[:USED]->(document)
-            SET document.imported = true, document.exportLastModified = coalesce($lastModified, document.exportLastModified)
-            RETURN run.id AS id
-            """,
-            new
+    public Task AcceptHatvpSnapshotAsync(string runId, HatvpSnapshot snapshot, bool unchanged, int positions,
+        int contradictions, string now, CancellationToken token) =>
+        AcceptSnapshotAsync(HatvpConnector.Source, runId, snapshot.Document, unchanged, now,
+            snapshot.ExportLastModified?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), positions,
+            new Dictionary<string, object?>
             {
-                runId, documentId = snapshot.Document.Id, now, status = unchanged ? "unchanged" : "succeeded",
-                exportDate = snapshot.ExportLastModified?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                lastModified = snapshot.ExportLastModified?.ToString("O", CultureInfo.InvariantCulture),
-                received = snapshot.Received, rejected = snapshot.Rejected, excluded = snapshot.Excluded,
-                duplicates = snapshot.Duplicates, valid = snapshot.Declarations.Count, positions, contradictions
-            }, write: true, token);
-        if (rows.Count == 0)
-        {
-            throw new InvalidOperationException("La publication HATVP a perdu son verrou.");
-        }
-    }
+                ["received"] = snapshot.Received, ["valid"] = snapshot.Declarations.Count,
+                ["rejected"] = snapshot.Rejected, ["excluded"] = snapshot.Excluded,
+                ["unresolved"] = snapshot.Declarations.Count, ["duplicates"] = snapshot.Duplicates,
+                ["contradictions"] = contradictions
+            }, token, records: snapshot.Declarations.Count,
+            exportLastModified: snapshot.ExportLastModified?.ToString("O", CultureInfo.InvariantCulture));
 }
