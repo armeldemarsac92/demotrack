@@ -71,19 +71,26 @@ internal sealed partial class GraphStore
 
     public Task<Dictionary<string, object?>[]> SyncChecksAsync(CancellationToken token) =>
         MapsAsync("""
-            MATCH (check:SyncCheck)
-            WHERE NOT check.source STARTS WITH 'entreprises:'
-                AND NOT check.source IN ['recusals-stock', 'wikidata', 'cada', 'inpi']
-            OPTIONAL MATCH (schedule:SourceSchedule {id: check.source})
-            RETURN check {.source, .checkedAt, .status,
+            CALL () {
+                MATCH (check:SyncCheck) RETURN check.source AS source
+                UNION
+                MATCH (schedule:SourceSchedule) RETURN schedule.id AS source
+            }
+            WITH source WHERE NOT source STARTS WITH 'entreprises:'
+                AND NOT source IN ['recusals-stock', 'wikidata', 'cada', 'inpi']
+            OPTIONAL MATCH (check:SyncCheck {source: source})
+            OPTIONAL MATCH (schedule:SourceSchedule {id: source})
+            WITH source, check, schedule, datetime.realtime('+00:00') AS now
+            RETURN {source: source, checkedAt: check.checkedAt, status: coalesce(check.status, 'pending'),
                 nextDueAt: toString(schedule.nextDueAt), lastAttemptAt: toString(schedule.lastAttemptAt),
                 lastSuccessAt: toString(schedule.lastSuccessAt), lastFailureAt: toString(schedule.lastFailureAt),
                 lastFailure: schedule.lastFailure, consecutiveFailures: schedule.consecutiveFailures,
                 cadenceDays: schedule.cadenceDays,
                 scheduleStatus: CASE
-                    WHEN schedule.claimId IS NOT NULL AND schedule.leaseUntil > datetime.realtime('UTC') THEN 'running'
+                    WHEN schedule.claimId IS NOT NULL AND schedule.leaseUntil > now THEN 'running'
                     WHEN schedule.claimId IS NOT NULL THEN 'interrupted'
+                    WHEN schedule.nextDueAt <= now AND schedule.lastOutcome IS NULL THEN 'late'
                     ELSE schedule.lastOutcome END
-            } AS data ORDER BY check.source
+            } AS data ORDER BY source
             """, null, token);
 }
