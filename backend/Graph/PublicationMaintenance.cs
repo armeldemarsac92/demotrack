@@ -206,7 +206,7 @@ internal sealed partial class GraphStore
             CALL (facts) {
                 UNWIND facts AS position
                 MATCH (position:Position)-[:AT]->(:Organization)-[:DESCRIBED_BY]->(:OrganizationRecord)
-                    -[proof:SUPPORTED_BY {positionId: position.id}]->(:SourceDocument)
+                    -[proof:SUPPORTED_BY|IDENTIFIER_SUPPORTED_BY {positionId: position.id}]->(:SourceDocument)
                 WITH DISTINCT proof
                 DELETE proof
                 RETURN count(*) AS deletedProofs

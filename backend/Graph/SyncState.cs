@@ -64,8 +64,8 @@ internal sealed partial class GraphStore
             ActiveSnapshot +
             $$"""
             MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
-            WHERE record.siren =~ '^[0-9]{9}$' AND {{DocumentedSirenProof}}
-            WITH DISTINCT record.siren AS siren, organization.id AS organizationId ORDER BY organizationId
+            WHERE {{AttestedOrganizationSiren}} =~ '^[0-9]{9}$' AND {{DocumentedSirenProof}}
+            WITH DISTINCT {{AttestedOrganizationSiren}} AS siren, organization.id AS organizationId ORDER BY organizationId
             WITH siren, collect(organizationId) AS attestedOrganizations
             OPTIONAL MATCH (check:SyncCheck {source: 'entreprises:' + siren})
             OPTIONAL MATCH (legal:LegalIdentityState {siren: siren})

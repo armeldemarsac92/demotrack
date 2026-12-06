@@ -7,13 +7,18 @@ internal sealed partial class GraphStore
     private const int EmployerCandidateRetryDays = 30;
     private const int EmployerCandidateMaxEmptyAttempts = 3;
 
-    private const string EmployerRecords = """
+    private static string EmployerRecords => $$"""
         MATCH (state:SourceState)
         WHERE state.id IN $sources
         UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS activeDocumentId
-        MATCH (document:SourceDocument {id: activeDocumentId})
-            <-[recordProof:SUPPORTED_BY]-(record:OrganizationRecord)<-[:DESCRIBED_BY]-(organization:Organization)
-        WHERE document.connector = state.id AND record.documentId = document.id AND record.siren IS NULL
+        MATCH (document:SourceDocument {id: activeDocumentId}),
+            (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+        WHERE document.connector = state.id AND record.siren IS NULL
+            AND NOT EXISTS {
+                MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
+                WHERE recordProof.attestedSiren IS NOT NULL AND {{DocumentedSirenProof}}
+            }
+        MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
         WITH document, organization, record, recordProof, trim(record.name) AS name
         WHERE size(name) >= 3 AND size(name) <= 180
         WITH document, organization, record, recordProof, toLower(name) AS key, name

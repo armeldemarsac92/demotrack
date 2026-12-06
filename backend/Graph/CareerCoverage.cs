@@ -64,12 +64,13 @@ internal sealed partial class GraphStore
                 {{ActiveSnapshot}}
                 MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
                 WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}} AND NOT coalesce(record.isDirectory, false)
-                WITH DISTINCT organization, record
-                WITH organization, collect(DISTINCT record.siren) AS attestedSirens
+                WITH organization, collect(DISTINCT CASE WHEN {{AttestedOrganizationSiren}} IS NOT NULL AND {{DocumentedSirenProof}}
+                    THEN {{AttestedOrganizationSiren}} END) AS attestedSirens
                 RETURN count(organization) AS organizations,
                     count(CASE WHEN EXISTS {
                         MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                         WHERE identity.siren IN attestedSirens AND {{VisibleLegalDocument("registry")}}
+                            AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
                             AND NOT EXISTS {
                                 MATCH (legal:LegalIdentityState {siren: identity.siren})
                                 WHERE legal.currentDocumentId <> registry.id
@@ -80,11 +81,16 @@ internal sealed partial class GraphStore
                 {{ActiveSnapshot}}
                 {{PersonCareerMatch}}
                 WHERE {{VisiblePosition}} AND trim(proof.locator) <> ''
-                WITH DISTINCT organization, record, state.id AS source, coalesce(proof.sector, position.sector) AS sector
+                WITH DISTINCT organization, record, document, position.id AS positionId,
+                    state.id AS source, coalesce(proof.sector, position.sector) AS sector
                 RETURN count(DISTINCT CASE WHEN sector = 'private' THEN organization END) AS knownPrivateEmployers,
                     count(DISTINCT CASE WHEN sector = 'private' AND EXISTS {
+                        MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
                         MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
-                        WHERE identity.siren = record.siren AND {{VisibleLegalDocument("registry")}}
+                        WHERE identity.siren = {{AttestedOrganizationSiren}} AND {{VisibleLegalDocument("registry")}}
+                            AND {{DocumentedSirenProof}}
+                            AND (recordProof.attestedSiren IS NULL OR recordProof.positionId = positionId)
+                            AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
                             AND NOT EXISTS {
                                 MATCH (legal:LegalIdentityState {siren: identity.siren})
                                 WHERE legal.currentDocumentId <> registry.id

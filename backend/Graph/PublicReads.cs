@@ -156,13 +156,20 @@ internal sealed partial class GraphStore
             MATCH (organization:Organization {id: $id})-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
             WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
             WITH organization, record, document, recordProof ORDER BY recordProof.positionId
-            WITH organization, record, document, collect(recordProof)[0] AS recordProof
+            WITH organization, record, document, collect(recordProof)[0] AS mentionProof
             ORDER BY coalesce(document.publishedAt, document.collectedAt) DESC, document.id DESC LIMIT 1
+            WITH organization, record, document, mentionProof,
+                head(COLLECT {
+                    MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
+                    WHERE recordProof.attestedSiren IS NOT NULL
+                    {{BiographyLegalIdentity}}
+                }) AS biographyIdentity
+            WITH organization, record, document, mentionProof AS recordProof, biographyIdentity
             RETURN organization {
                 .id, name: coalesce(record.name, record.externalId), kind: 'organization',
                 subtitle: CASE WHEN record.isDirectory THEN 'Rubrique de l’annuaire' ELSE record.type END,
                 isDirectory: coalesce(record.isDirectory, false), acronym: record.acronym,
-                mission: record.mission, website: record.website, siren: record.siren, siret: record.siret,
+                mission: record.mission, website: record.website, siren: coalesce(record.siren, biographyIdentity.siren), siret: record.siret,
                 formerNames: record.formerNames, sectors: record.sectors, lobbyingCategories: record.lobbyingCategories,
                 lobbyingOrganization: head(COLLECT {
                     MATCH (registry:SourceState {id: 'lobbying'})
@@ -173,7 +180,7 @@ internal sealed partial class GraphStore
                     ORDER BY declarant.id LIMIT 1
                 }),
                 sources: [{{OrganizationEvidence}}],
-                legalIdentity: head(COLLECT {
+                legalIdentity: coalesce(biographyIdentity, head(COLLECT {
                     MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                     WHERE identity.siren = record.siren
                         AND {{VisibleLegalDocument("registry")}}
@@ -183,7 +190,7 @@ internal sealed partial class GraphStore
                         }
                     RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}]} AS entry
                     ORDER BY coalesce(identity.lastObservedAt, registry.collectedAt) DESC, registry.id LIMIT 1
-                }),
+                })),
                 parents: COLLECT {
                     MATCH (organization)-[relation:PART_OF {documentId: document.id}]->(parent:Organization)
                     MATCH (parent)-[:DESCRIBED_BY]->(related:OrganizationRecord {documentId: document.id})
@@ -357,6 +364,9 @@ internal sealed partial class GraphStore
                     target:Decision OR target:CanonicalPerson OR target:PublicContract OR target:PublicContractVersion OR
                     target:PublicContractModification OR target:LobbyingExercise OR target:LobbyingActivity
                     OR target:EthicsOpinion OR target:Recusal OR target:Amendment
+                    OR (target:SourceDocument AND EXISTS {
+                        MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target)
+                    })
                 RETURN coalesce(target.stableId, target.id) AS targetId
                 UNION
                 MATCH (amendment:Amendment {stableId: $id}) RETURN amendment.stableId AS targetId

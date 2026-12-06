@@ -34,7 +34,19 @@ internal sealed class BiographyImport(
                     new
                     {
                         projection = 3, profile.Id, profile.GivenName, profile.FamilyName, profile.UpdatedAt,
-                        profile.Positions, Document = profile.Document with { Id = "", CollectedAt = "" }
+                        Positions = profile.Positions.Select(position => position.OrganizationAttestation is { } attestation
+                            ? position with
+                            {
+                                OrganizationAttestation = attestation with
+                                {
+                                    Sources = attestation.Sources.Select(evidence => evidence with
+                                    {
+                                        Document = evidence.Document with { CollectedAt = "" }
+                                    }).ToArray()
+                                }
+                            }
+                            : position),
+                        Document = profile.Document with { Id = "", CollectedAt = "" }
                     });
                 var version = Convert.ToHexStringLower(SHA256.HashData(fingerprint));
                 return profile with { Document = profile.Document with { Id = $"{source}:{version}" } };

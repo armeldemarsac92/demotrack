@@ -14,9 +14,10 @@ internal sealed partial class GraphStore
             AND NOT coalesce(record.isDirectory, false)
             AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
             AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
-        RETURN collect(DISTINCT record.siren) AS sirens, count(record.siret) > 0 AS establishment,
-            collect(DISTINCT CASE WHEN record.siren IS NOT NULL AND coalesce(recordProof.locator, record.locator) IS NOT NULL
-                THEN {{OrganizationEvidence}} END) AS sirenEvidence
+        RETURN collect(DISTINCT {{AttestedOrganizationSiren}}) AS sirens, count(record.siret) > 0 AS establishment,
+            reduce(sources = [], evidence IN collect(DISTINCT CASE WHEN {{AttestedOrganizationSiren}} IS NOT NULL
+                AND coalesce(recordProof.locator, record.locator) IS NOT NULL
+                THEN [{{OrganizationEvidence}}] + {{BiographyIdentifierEvidence}} END) | sources + evidence) AS sirenEvidence
         """;
 
     private static string CareerOrganizationEquivalents => $$"""
@@ -55,6 +56,23 @@ internal sealed partial class GraphStore
         }
         """;
 
+    private static string CareerRoleSiren(string siren) => $$"""
+        EXISTS {
+            MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+                -[recordProof:SUPPORTED_BY]->(document)
+            WHERE {{AttestedOrganizationSiren}} = {{siren}} AND {{DocumentedSirenProof}}
+                AND (recordProof.attestedSiren IS NULL OR recordProof.positionId = position.id)
+        }
+        """;
+
+    private static string CareerRoleLegalIdentity => $$"""
+        head(COLLECT {
+            MATCH (record)-[recordProof:SUPPORTED_BY {positionId: position.id}]->(document)
+            WHERE recordProof.attestedSiren IS NOT NULL
+            {{BiographyLegalIdentity}}
+        })
+        """;
+
     public Task<Dictionary<string, object?>[]> OrganizationCareersAsync(
         string id, int skip, int limit, CancellationToken token) =>
         MapsAsync(
@@ -69,8 +87,11 @@ internal sealed partial class GraphStore
                 AND NOT coalesce(state.internalOnly, false)
                 AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
                 AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+                AND (legalIdentity IS NULL OR {{CareerRoleSiren("legalIdentity.siren")}})
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
-            WITH person, position, organization, legalIdentity, {{PersonEntity}} AS personEntity,
+            WITH person, position, organization,
+                coalesce({{CareerRoleLegalIdentity}}, legalIdentity) AS legalIdentity,
+                {{PersonEntity}} AS personEntity,
                 {{OrganizationEntity}} AS organizationEntity, document.publishedAt AS observedAt,
                 coalesce(proof.title, position.title) AS title, coalesce(proof.sector, position.sector) AS sector,
                 coalesce(proof.startDate, position.startDate) AS startDate, coalesce(proof.endDate, position.endDate) AS endDate,

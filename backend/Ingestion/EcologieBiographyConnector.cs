@@ -2,11 +2,13 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
 
-internal sealed partial class EcologieBiographyConnector(IHttpClientFactory clients, TimeProvider clock)
+internal sealed partial class EcologieBiographyConnector(
+    IHttpClientFactory clients, TimeProvider clock, ILogger<EcologieBiographyConnector> logger)
 {
     public const string Source = "ecologie-biographies";
     internal static readonly Uri Index = new("https://www.ecologie.gouv.fr/ministres");
@@ -38,7 +40,7 @@ internal sealed partial class EcologieBiographyConnector(IHttpClientFactory clie
         new("cabinet-action-comptes-publics", "Cabinet du ministre de l’Action et des Comptes publics", "Cabinet ministériel", "public"),
         new("cabinet-interieur", "Cabinet du ministre de l’Intérieur", "Cabinet ministériel", "public"),
         new("pnue", "Programme des Nations unies pour l’environnement", "Organisation intergouvernementale", "public"),
-        new("wwf-france", "WWF France", "Fondation", "private", "WWF France ou Fonds mondial pour la nature France"),
+        new("wwf-france", "WWF France", "Fondation", "private", BiographyAssociationEvidence.WwfDualDesignation),
         new("commune-chateaugiron", "Châteaugiron", "Commune", "public", "Châteaugiron (Ille-et-Vilaine)"),
         new("commune-hay-les-roses", "L’Haÿ-les-Roses", "Commune", "public", "L’Haÿ-les-Roses (Val-de-Marne)"),
         new("departement-val-de-marne", "Département du Val-de-Marne", "Collectivité territoriale", "public",
@@ -71,11 +73,38 @@ internal sealed partial class EcologieBiographyConnector(IHttpClientFactory clie
             var page = await ReadPageAsync(client, link.Url, cancellationToken);
             if (page is not null)
             {
-                profiles.Add(ReadNotice(link, page));
+                var profile = ReadNotice(link, page);
+                var presidency = profile.Positions.Where(position =>
+                    BiographyAssociationEvidence.IsWwfPresidency(profile, position)).ToArray();
+                if (presidency.Length == 1 && await ReadWwfEvidenceAsync(client, cancellationToken) is { } attestation)
+                {
+                    profile = profile with
+                    {
+                        Positions = profile.Positions.Select(position => ReferenceEquals(position, presidency[0])
+                            ? position with { OrganizationAttestation = attestation }
+                            : position).ToArray()
+                    };
+                }
+                profiles.Add(profile);
             }
         }
 
         return new BiographyCollection(profiles, links.Length);
+    }
+
+    private async Task<BiographyOrganizationAttestation?> ReadWwfEvidenceAsync(HttpClient client, CancellationToken token)
+    {
+        try
+        {
+            return await BiographyAssociationEvidence.ObserveWwfAsync(client, clock, token);
+        }
+        catch (Exception exception) when (BiographyConnector.IsDiscoveryFailure(exception, token) ||
+            exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            logger.LogWarning("Attestation du dépôt DILA indisponible pour le rattachement de la fondation ({ErrorType}).",
+                exception.GetType().Name);
+            return null;
+        }
     }
 
     private static MinisterLink[] ReadIndex(string main)
@@ -328,7 +357,10 @@ internal sealed partial class EcologieBiographyConnector(IHttpClientFactory clie
         var id = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}")[..32];
         var legacyId = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}|{start}")[..32];
         return new BiographyPosition(id, organization.Id, organization.Name, organization.Type, title,
-            relationship.Sector, start, end, locator) { Excerpt = excerpt.Trim(), Kind = kind, LegacyId = legacyId };
+            relationship.Sector, start, end, locator)
+        {
+            Excerpt = excerpt.Trim(), Kind = kind, LegacyId = legacyId, OrganizationDesignation = relationship.Designation
+        };
     }
 
     private static Relationship? FindRelationship(string claim, string comparable)
@@ -358,7 +390,7 @@ internal sealed partial class EcologieBiographyConnector(IHttpClientFactory clie
             }
             var separatorText = separator.Value.Trim().ToLowerInvariant();
             var sector = separatorText is "sur" or "pour" ? "unknown" : organization.Sector;
-            return new Relationship(organization, title, sector);
+            return new Relationship(organization, title, sector, alias);
         }
 
         var company = NamedCompany().Match(comparable);
@@ -385,7 +417,7 @@ internal sealed partial class EcologieBiographyConnector(IHttpClientFactory clie
     {
         public string[] Aliases { get; } = [.. OtherNames.Select(CompareText), CompareText(Name)];
     }
-    private sealed record Relationship(Organization Organization, string Title, string Sector);
+    private sealed record Relationship(Organization Organization, string Title, string Sector, string? Designation = null);
 
     [GeneratedRegex(@" (?:chez |sur |pour |à l'|au |aux |à |de l'|du |de la |des |de |d')$", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex OrganizationSeparator();
