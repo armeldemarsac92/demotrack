@@ -12,12 +12,15 @@ internal sealed class DailyImportWorker(
     TimeProvider clock, ILogger<DailyImportWorker> logger) : BackgroundService
 {
     private const int Concurrency = 2;
+    private const int BacklogCountThreshold = 50;
+    private const int BacklogAgeThresholdSeconds = 300;
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan LeaseRenewal = TimeSpan.FromSeconds(30);
 
     private sealed record Job(string Name,
-        Func<List<SourceCheckObservation>, CancellationToken, Task<CheckResult>> Run, int CadenceDays = 1);
+        Func<List<SourceCheckObservation>, CancellationToken, Task<CheckResult>> Run, int CadenceDays = 1,
+        bool CanWait = false);
 
     private sealed record CheckResult(string? Failure = null, SourceValidator? Validator = null)
     {
@@ -59,11 +62,16 @@ internal sealed class DailyImportWorker(
                 {
                     if (!prepared)
                     {
-                        await PrepareSchedulesAsync(jobs.Values, stoppingToken);
+                        await PrepareSchedulesAsync(jobs.Values, updateExisting: true, stoppingToken);
                         prepared = true;
                     }
 
-                    var ready = await graph.ReadySourceSchedulesAsync(jobs.Keys.Except(running.Keys).ToArray(),
+                    var backlog = await graph.GetOutboxBacklogAsync(stoppingToken);
+                    var underPressure = backlog.Count >= BacklogCountThreshold ||
+                        backlog.AgeSeconds >= BacklogAgeThresholdSeconds;
+                    var available = jobs.Values.Where(job => !running.ContainsKey(job.Name) && (!underPressure || !job.CanWait))
+                        .Select(job => job.Name).ToArray();
+                    var ready = await graph.ReadySourceSchedulesAsync(available,
                         forceSince, Concurrency - running.Count, stoppingToken);
                     foreach (var source in ready)
                     {
@@ -95,7 +103,7 @@ internal sealed class DailyImportWorker(
     {
         var forceSince = clock.GetUtcNow().ToString("O");
         var jobs = EnabledJobs();
-        await PrepareSchedulesAsync(jobs, token);
+        await PrepareSchedulesAsync(jobs, updateExisting: false, token);
         var failures = 0;
         await Parallel.ForEachAsync(jobs, new ParallelOptions { MaxDegreeOfParallelism = Concurrency, CancellationToken = token },
             async (job, cancellationToken) =>
@@ -113,7 +121,7 @@ internal sealed class DailyImportWorker(
         Job[] jobs =
         [
             new("dila", (_, ct) => ProbeAsync("dila", DilaConnector.ExportUrl, services.GetRequiredService<DilaImport>().RunAsync, ct)),
-            new("hatvp", (_, ct) => ProbeAsync("hatvp", HatvpConnector.ExportUrl, services.GetRequiredService<HatvpImport>().RunAsync, ct)),
+            new("hatvp", (_, ct) => RefreshHatvpAsync(ct)),
             new("jorf", (_, ct) => ImportResultAsync(RefreshJorfAsync(ct))),
             new("lobbying", (_, ct) => ProbeAsync("lobbying", LobbyingConnector.ExportUrl, services.GetRequiredService<LobbyingImport>().RunAsync, ct)),
             new("assemblee", RefreshAssemblyAsync),
@@ -123,14 +131,15 @@ internal sealed class DailyImportWorker(
                 cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct)),
             new("recusals", (checks, ct) => ImportResultAsync(RefreshRecusalsAsync(checks, ct))),
             new("biographies", (_, ct) => ImportResultAsync(services.GetRequiredService<BiographyImport>().RunAsync(
-                Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30),
-            new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)), CadenceDays: 7),
-            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct))),
+                Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
+            new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
+                CadenceDays: 7, CanWait: true),
+            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true),
             new("identity", async (_, ct) =>
             {
                 await services.GetRequiredService<IdentityReconciler>().RunAsync(ct);
                 return new CheckResult();
-            })
+            }, CanWait: true)
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
         return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
@@ -141,10 +150,10 @@ internal sealed class DailyImportWorker(
         })).ToArray();
     }
 
-    private Task PrepareSchedulesAsync(IEnumerable<Job> jobs, CancellationToken token) =>
+    private Task PrepareSchedulesAsync(IEnumerable<Job> jobs, bool updateExisting, CancellationToken token) =>
         graph.PrepareSourceSchedulesAsync(jobs.ToDictionary(job => job.Name,
                 job => Math.Max(1, configuration.GetValue($"Sync:CadenceDays:{job.Name}", job.CadenceDays))),
-            Math.Clamp(configuration.GetValue("Sync:HourUtc", 5), 0, 23), token);
+            Math.Clamp(configuration.GetValue("Sync:HourUtc", 5), 0, 23), updateExisting, token);
 
     private async Task<bool> RunJobAsync(Job job, string? forceSince, CancellationToken token)
     {
@@ -280,6 +289,14 @@ internal sealed class DailyImportWorker(
 
     private static async Task<CheckResult> ImportResultAsync(Task<bool> import) =>
         new(await import ? null : "import_failed");
+
+    private async Task<CheckResult> RefreshHatvpAsync(CancellationToken token)
+    {
+        var import = services.GetRequiredService<HatvpImport>();
+        return await graph.NeedsHatvpSnapshotBootstrapAsync(token)
+            ? await ImportResultAsync(import.RunAsync(token))
+            : await ProbeAsync(HatvpConnector.Source, HatvpConnector.ExportUrl, import.RunAsync, token);
+    }
 
     private async Task<CheckResult> RefreshAssemblyAsync(List<SourceCheckObservation> observations, CancellationToken token)
     {

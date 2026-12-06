@@ -76,12 +76,24 @@ export function ImportRuns({ runs }: { runs: ImportRun[] }) {
 
 export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
   if (checks.length === 0) return <Empty>Aucun contrôle de source enregistré.</Empty>;
+  const dateTime = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
   return (
     <dl className="definitions">
       {checks.map((check) => (
         <div key={check.source}>
           <dt>{check.source === "dila" ? "DILA" : check.source}</dt>
-          <dd><time dateTime={check.checkedAt}>{formatDate(check.checkedAt)}</time> · {check.status === "checked" ? "Vérifiée" : "Contrôle en échec"}</dd>
+          <dd>
+            {check.checkedAt && <><time dateTime={check.checkedAt}>{formatDate(check.checkedAt)}</time> · </>}
+            {check.scheduleStatus === "running" ? "Contrôle en cours"
+              : check.scheduleStatus === "interrupted" ? "Contrôle interrompu"
+              : check.scheduleStatus === "late" ? "Contrôle en retard"
+              : check.status === "checked" ? "Vérifiée"
+              : check.status === "failed" ? "Contrôle en échec"
+              : "Premier contrôle attendu"}
+            {check.nextDueAt && Number.isFinite(Date.parse(check.nextDueAt)) && (
+              <> · Prochaine échéance <time dateTime={check.nextDueAt}>{dateTime.format(new Date(check.nextDueAt))} UTC</time></>
+            )}
+          </dd>
         </div>
       ))}
     </dl>

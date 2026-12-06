@@ -30,9 +30,12 @@ internal sealed partial class GraphStore
             WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
             MATCH (run:ImportRun {id: $runId, source: $source}), (document:SourceDocument {id: $documentId, connector: $source})
             WITH state, run, document, coalesce(state.acceptedSequence, 0) + 1 AS sequence,
-                CASE WHEN state.acceptedDocumentId IS NULL THEN 'bootstrap' ELSE 'live' END AS mode
+                CASE WHEN state.acceptedSequence IS NULL THEN 'bootstrap' ELSE 'live' END AS mode,
+                coalesce($sourcePublishedAt, state.latestObservedPublishedAt, state.acceptedPublishedAt,
+                    state.publishedAt) AS latestObservedPublishedAt
             FOREACH (_ IN CASE WHEN $unchanged THEN [] ELSE [1] END |
                 SET state.acceptedDocumentId = document.id, state.acceptedSequence = sequence,
+                    state.acceptedPublishedAt = $sourcePublishedAt, state.lastAcceptedAt = $now,
                     state.acceptedOrganizations = $organizations, state.acceptedPositions = $positions,
                     state.acceptedHierarchyLinks = $hierarchyLinks, state.acceptedRecords = $records
                 CREATE (event:DomainEvent {
@@ -51,9 +54,9 @@ internal sealed partial class GraphStore
                     availableAt: datetime(), createdAt: datetime()})
             )
             SET state.owner = null, state.leaseUntil = null,
-                state.acceptedPublishedAt = coalesce($sourcePublishedAt, state.acceptedPublishedAt, state.publishedAt),
-                state.acceptedExportLastModified = coalesce($exportLastModified, state.acceptedExportLastModified),
-                state.lastAcceptedAt = $now
+                state.latestObservedPublishedAt = latestObservedPublishedAt,
+                state.latestObservedExportLastModified = coalesce($exportLastModified,
+                    state.latestObservedExportLastModified, state.acceptedExportLastModified, state.exportLastModified)
             SET run.finishedAt = $now, run.status = CASE WHEN $unchanged THEN 'unchanged' ELSE 'accepted' END,
                 run.publishedAt = $sourcePublishedAt
             SET run += $counts
@@ -93,6 +96,8 @@ internal sealed partial class GraphStore
                     WHEN $rebuild THEN 'rebuilt'
                     WHEN processed IS NOT NULL THEN 'duplicate'
                     WHEN coalesce(state.projectedSequence, 0) >= event.aggregateSequence THEN 'superseded'
+                    // A more recent HATVP export can already have removed a declaration.
+                    WHEN $source = 'hatvp' AND state.acceptedSequence > event.aggregateSequence THEN 'superseded'
                     ELSE 'projected' END AS outcome
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET state.currentDocumentId = document.id,

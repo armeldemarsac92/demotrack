@@ -33,9 +33,22 @@ Pour sauvegarder Neo4j Community, arrêter le worker, l’API et Neo4j. Écrire 
 docker compose stop worker backend neo4j
 docker compose run --rm --no-deps -T neo4j neo4j-admin database dump neo4j --to-stdout > demotrack.dump
 docker compose -p demotrack-restauration run --rm --no-deps -T neo4j neo4j-admin database load neo4j --from-stdin < demotrack.dump
+docker compose -p demotrack-restauration up -d neo4j backend
 ```
 
-Avec un RabbitMQ neuf, lancer `docker compose exec backend dotnet Demotrack.dll outbox recover` avant le worker. Répéter jusqu’à obtenir zéro événement remis en file. La commande réactive les envois confirmés dont la projection n’est pas enregistrée dans Neo4j, par lots de 100. Les entrées en attente reprennent directement. Une restauration locale sur un volume Neo4j et un broker neufs a rejoué une entrée sauvegardée en attente et conservé la purge.
+Avec un RabbitMQ neuf, lancer la récupération ci-dessous et la répéter jusqu’à obtenir zéro événement remis en file.
+
+```sh
+docker compose -p demotrack-restauration exec backend dotnet Demotrack.dll outbox recover
+```
+
+La commande réactive les envois confirmés dont la projection n’est pas enregistrée dans Neo4j, par lots de 100. Les entrées en attente reprennent directement. Après vérification des retraits applicables, démarrer le worker sur le même projet.
+
+```sh
+docker compose -p demotrack-restauration up -d worker
+```
+
+Une restauration locale sur un volume Neo4j et un broker neufs a rejoué une entrée sauvegardée en attente et conservé la purge.
 
 Les traces distinguent la réconciliation, l’envoi à RabbitMQ et la projection. Une référence de trace relie l’envoi différé à l’import initial. Sur les mises à jour de requêtes Cypher, vérifier les transitions entre clauses en exécutant la transaction sur Neo4j 5.26. La compilation C# ne valide pas les requêtes incorporées.
 
