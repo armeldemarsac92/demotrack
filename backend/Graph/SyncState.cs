@@ -1,3 +1,5 @@
+using Demotrack.Ingestion;
+
 namespace Demotrack.Graph;
 
 internal sealed record SourceValidator(string? Etag, string? LastModified);
@@ -69,12 +71,15 @@ internal sealed partial class GraphStore
 
     public async Task<bool> IsBoundToCurrentActorsAsync(string source, string actorSource, CancellationToken token)
     {
+        var projectionPrefix = source is AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource
+            ? AmendmentAuthorshipVersion : "";
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: $source}), (actors:SourceState {id: $actorSource})
-            WHERE state.currentDocumentId IS NOT NULL AND state.collectionVersion = actors.currentDocumentId
+            WHERE state.currentDocumentId IS NOT NULL
+                AND state.collectionVersion = $projectionPrefix + actors.currentDocumentId
             RETURN state.id
-            """, new { source, actorSource }, write: false, token);
+            """, new { source, actorSource, projectionPrefix }, write: false, token);
         return rows.Count > 0;
     }
 
