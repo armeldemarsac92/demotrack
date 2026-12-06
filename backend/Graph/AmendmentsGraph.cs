@@ -60,14 +60,15 @@ internal sealed partial class GraphStore
             }, token, source);
     }
 
-    public Task CompleteAmendmentsAsync(string source, string runId, SourceDocument document, string actorDocumentId,
+    public Task AcceptAmendmentsAsync(string source, string actorSource, string runId, SourceDocument document, string actorDocumentId,
         bool unchanged, string now, int amendments, int signatories, CancellationToken token) =>
-        CompleteSnapshotAsync(source, runId, document, unchanged, now,
+        AcceptSnapshotAsync(source, runId, document, unchanged, now, document.PublishedAt, null,
             new Dictionary<string, object?>
             {
                 ["received"] = amendments, ["valid"] = amendments, ["rejected"] = 0, ["duplicates"] = 0,
                 ["signatories"] = signatories
-            }, token, collectionVersion: AmendmentCollectionVersion(actorDocumentId));
+            }, token, records: amendments, collectionVersion: AmendmentCollectionVersion(actorDocumentId),
+            parliamentaryActors: (actorSource, actorDocumentId));
 
     public Task<Dictionary<string, object?>[]> AmendmentsAsync(string id, int skip, int limit, CancellationToken token) =>
         MapsAsync(

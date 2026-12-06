@@ -20,7 +20,9 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider 
         {
             JorfConnector.Source => await graph.ProjectJorfArchiveAsync(message, now, context.CancellationToken),
             DecpConnector.Source => await graph.ProjectDecpSnapshotAsync(message, now, context.CancellationToken),
-            DilaConnector.Source or HatvpConnector.Source or LobbyingConnector.Source =>
+            DilaConnector.Source or HatvpConnector.Source or LobbyingConnector.Source
+                or AssembleeConnector.Source or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source
+                or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource =>
                 await graph.ProjectSnapshotAsync(message, now, context.CancellationToken),
             _ => throw new InvalidDataException("La projection de photographies ne reconnaît pas cette source.")
         };
