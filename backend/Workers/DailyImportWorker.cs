@@ -291,14 +291,18 @@ internal sealed class DailyImportWorker(
 
     private async Task<CheckResult> RefreshAssemblyAsync(List<SourceCheckObservation> observations, CancellationToken token)
     {
-        var actors = await ProbeAsync("assemblee", AssembleeConnector.ExportUrl,
-            services.GetRequiredService<AssembleeImport>().RunAsync, token);
+        var actors = await ProbeAsync(AssembleeConnector.Source, AssembleeConnector.ExportUrl,
+            services.GetRequiredService<AssembleeImport>().RunAsync, token,
+            force: !await graph.HasAcceptedParliamentSnapshotAsync(AssembleeConnector.Source, token));
         if (!actors.Succeeded) return actors;
 
-        var votes = await RefreshDependentAsync(AssembleeVotes.Source, AssembleeConnector.Source, AssembleeConnector.VotesUrl,
+        var actorDocumentId = await graph.CurrentParliamentActorsAsync(AssembleeConnector.Source, token);
+        if (actorDocumentId is null) return actors with { Failure = "actor_projection_pending" };
+
+        var votes = await RefreshDependentAsync(AssembleeVotes.Source, actorDocumentId, AssembleeConnector.VotesUrl,
             ct => services.GetRequiredService<ParliamentVotesImport>().RunAsync(AssembleeVotes.Source,
                 AssembleeConnector.Source, services.GetRequiredService<AssembleeVotes>().ReadAsync(ct), ct), observations, token);
-        var amendments = await RefreshDependentAsync(AmendmentsConnector.AssembleeSource, AssembleeConnector.Source,
+        var amendments = await RefreshDependentAsync(AmendmentsConnector.AssembleeSource, actorDocumentId,
             AmendmentsConnector.AssembleeUrl, ct => services.GetRequiredService<AmendmentsImport>()
                 .RunAsync(AmendmentsConnector.AssembleeSource, ct), observations, token);
         return votes && amendments ? actors : actors with { Failure = "dependent_failed" };
@@ -306,25 +310,29 @@ internal sealed class DailyImportWorker(
 
     private async Task<CheckResult> RefreshSenateAsync(List<SourceCheckObservation> observations, CancellationToken token)
     {
-        var actors = await ProbeAsync("senat", SenatConnector.ExportUrl,
-            services.GetRequiredService<SenatImport>().RunAsync, token);
+        var actors = await ProbeAsync(SenatConnector.Source, SenatConnector.ExportUrl,
+            services.GetRequiredService<SenatImport>().RunAsync, token,
+            force: !await graph.HasAcceptedParliamentSnapshotAsync(SenatConnector.Source, token));
         if (!actors.Succeeded) return actors;
 
-        var votes = await RefreshDependentAsync(SenatVotes.Source, SenatConnector.Source, SenatConnector.VotesUrl,
+        var actorDocumentId = await graph.CurrentParliamentActorsAsync(SenatConnector.Source, token);
+        if (actorDocumentId is null) return actors with { Failure = "actor_projection_pending" };
+
+        var votes = await RefreshDependentAsync(SenatVotes.Source, actorDocumentId, SenatConnector.VotesUrl,
             ct => services.GetRequiredService<ParliamentVotesImport>().RunAsync(SenatVotes.Source,
                 SenatConnector.Source, services.GetRequiredService<SenatVotes>().ReadAsync(ct), ct), observations, token);
-        var amendments = await RefreshDependentAsync(AmendmentsConnector.SenatSource, SenatConnector.Source,
+        var amendments = await RefreshDependentAsync(AmendmentsConnector.SenatSource, actorDocumentId,
             AmendmentsConnector.SenatUrl, ct => services.GetRequiredService<AmendmentsImport>()
                 .RunAsync(AmendmentsConnector.SenatSource, ct), observations, token);
         return votes && amendments ? actors : actors with { Failure = "dependent_failed" };
     }
 
-    private async Task<bool> RefreshDependentAsync(string source, string actorSource, string url,
+    private async Task<bool> RefreshDependentAsync(string source, string actorDocumentId, string url,
         Func<CancellationToken, Task<bool>> import, List<SourceCheckObservation> observations, CancellationToken token)
     {
         var result = await CheckAsync(source, async ct =>
         {
-            var bound = await graph.IsBoundToCurrentActorsAsync(source, actorSource, ct);
+            var bound = await graph.IsAcceptedSnapshotBoundToActorsAsync(source, actorDocumentId, ct);
             return await ProbeAsync(source, url, import, ct, force: !bound);
         }, token);
         observations.Add(new SourceCheckObservation(source, result.Succeeded, result.Validator));

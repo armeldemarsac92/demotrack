@@ -11,7 +11,9 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider 
     public async Task Consume(ConsumeContext<SourceSnapshotValidated> context)
     {
         var message = context.Message;
-        if (message.Source is not (DilaConnector.Source or HatvpConnector.Source))
+        if (message.Source is not (DilaConnector.Source or HatvpConnector.Source or
+            AssembleeConnector.Source or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source or
+            AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource))
         {
             throw new InvalidDataException("La projection de photographies ne reconnaît pas cette source.");
         }

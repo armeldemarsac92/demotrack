@@ -95,14 +95,14 @@ internal sealed partial class GraphStore
         }
     }
 
-    public Task CompleteParliamentaryMandatesAsync(
+    public Task AcceptParliamentaryMandatesAsync(
         string source, string runId, ParliamentaryMandates snapshot, bool unchanged, string now, CancellationToken token) =>
-        CompleteSnapshotAsync(source, runId, snapshot.Document, unchanged, now,
+        AcceptSnapshotAsync(source, runId, snapshot.Document, unchanged, now, snapshot.Document.PublishedAt, null,
             new Dictionary<string, object?>
             {
                 ["received"] = snapshot.Received, ["valid"] = snapshot.Mandates.Count, ["rejected"] = snapshot.Rejected,
                 ["excluded"] = snapshot.Excluded, ["unresolved"] = 0, ["duplicates"] = 0
-            }, token);
+            }, token, records: snapshot.Mandates.Count, exportLastModified: snapshot.ExportLastModified);
 
     private static string? DateText(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }

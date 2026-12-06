@@ -19,23 +19,24 @@ internal sealed class SenatImport(
                 raw.Received, raw.Excluded, raw.Rejected);
             using (var validation = Telemetry.Activities.StartActivity("quality.validate"))
             {
+                ParliamentarySnapshot.ValidateDates(snapshot.Document, lease, snapshot.ExportLastModified);
                 if (snapshot.Mandates.Count < Math.Max(1_000, lease.Records * 0.8))
                 {
                     throw new InvalidDataException("La couverture des mandats du Sénat est anormalement réduite.");
                 }
             }
 
-            var unchanged = snapshot.Document.Id == lease.CurrentDocumentId;
+            var unchanged = snapshot.Document.Id == lease.AcceptedDocumentId;
             if (!unchanged)
             {
                 await graph.WriteParliamentaryMandatesAsync(Source, runId, snapshot, token);
             }
 
-            await graph.CompleteParliamentaryMandatesAsync(Source, runId, snapshot, unchanged, clock.GetUtcNow().ToString("O"), token);
+            await graph.AcceptParliamentaryMandatesAsync(Source, runId, snapshot, unchanged, clock.GetUtcNow().ToString("O"), token);
             ImportRunner.Count(Source, "received", snapshot.Received);
             ImportRunner.Count(Source, "rejected", snapshot.Rejected);
             logger.LogInformation("Import {Source} {ImportId}. {Actors} acteurs, {Bodies} organes et {Mandates} mandats",
                 Source, runId, snapshot.Actors.Count, snapshot.Bodies.Count, snapshot.Mandates.Count);
             return unchanged;
-        }, cancellationToken);
+        }, cancellationToken, changedOutcome: "accepted");
 }
