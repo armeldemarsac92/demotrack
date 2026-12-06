@@ -68,5 +68,113 @@
         "evidence": ["sénateur de Moselle", "de 1974 à 2001"]
       }
     ]
+  },
+  {
+    "id": "lescure-roland",
+    "givenName": "Roland",
+    "familyName": "Lescure",
+    "url": "https://presse.economie.gouv.fr/roland-lescure-114396/",
+    "producer": "Ministère de l’Économie et des Finances (presse.economie.gouv.fr)",
+    "title": "Roland Lescure",
+    "license": "Licence ouverte Etalab 2.0",
+    "publishedAt": "2023-08-31",
+    "updatedAt": "2026-09-22",
+    "positions": [
+      {
+        "id": "direction-groupama-asset-management",
+        "organizationId": "groupama-asset-management",
+        "organizationName": "Groupama Asset Management",
+        "organizationType": "Entreprise privée",
+        "title": "Directeur général adjoint et directeur des gestions",
+        "sector": "private",
+        "startsAt": "2006",
+        "endsAt": "2009",
+        "locator": "Cursus professionnel, ligne Groupama Asset Management",
+        "evidence": ["Directeur général adjoint et directeur des gestions", "Groupama Asset Management", "2006 – 2009"]
+      },
+      {
+        "id": "direction-natixis-asset-management",
+        "organizationId": "natixis-asset-management",
+        "organizationName": "Natixis Asset Management",
+        "organizationType": "Entreprise privée",
+        "title": "Directeur général délégué",
+        "sector": "private",
+        "startsAt": "2005",
+        "endsAt": "2006",
+        "locator": "Cursus professionnel, ligne Natixis Asset Management",
+        "evidence": ["Directeur général délégué", "Natixis Asset Management", "2005 – 2006"]
+      },
+      {
+        "id": "presidence-commission-affaires-economiques",
+        "organizationId": "assemblee-nationale",
+        "organizationName": "Assemblée nationale",
+        "organizationType": "Institution parlementaire",
+        "title": "Président de la commission des affaires économiques",
+        "sector": "public",
+        "startsAt": "2017-06",
+        "endsAt": "2022-06",
+        "locator": "Mandats électoraux et fonctions ministérielles, ligne de la présidence de la commission des affaires économiques",
+        "evidence": ["Président de la commission des affaires économiques", "Assemblée nationale", "Juin 2017 - juin 2022"]
+      },
+      {
+        "id": "cinquieme-vice-president-assemblee-nationale",
+        "organizationId": "assemblee-nationale",
+        "organizationName": "Assemblée nationale",
+        "organizationType": "Institution parlementaire",
+        "title": "Cinquième vice-président",
+        "sector": "public",
+        "startsAt": "2024-07-19",
+        "endsAt": "2025-10-01",
+        "locator": "Mandats électoraux et fonctions ministérielles, ligne de la cinquième vice-présidence",
+        "evidence": ["Cinquième vice-président", "Assemblée nationale", "19 juillet 2024 au 1er octobre 2025"]
+      }
+    ]
+  },
+  {
+    "id": "chappaz-clara",
+    "givenName": "Clara",
+    "familyName": "Chappaz",
+    "url": "https://presse.economie.gouv.fr/clara-chappaz-140607/",
+    "producer": "Ministère de l’Économie et des Finances (presse.economie.gouv.fr)",
+    "title": "Clara Chappaz",
+    "license": "Licence ouverte Etalab 2.0",
+    "publishedAt": "2024-12-24",
+    "updatedAt": "2025-02-18",
+    "positions": [
+      {
+        "id": "direction-commerciale-vestiaire-collective",
+        "organizationId": "vestiaire-collective",
+        "organizationName": "Vestiaire Collective",
+        "organizationType": "Entreprise privée",
+        "title": "Directrice commerciale",
+        "sector": "private",
+        "locator": "Parcours professionnel, ligne Vestiaire Collective",
+        "evidence": ["Directrice commerciale", "Vestiaire Collective"]
+      },
+      {
+        "id": "direction-mission-french-tech",
+        "organizationId": "mission-french-tech",
+        "organizationName": "La mission French Tech",
+        "organizationType": "Administration publique",
+        "title": "Dirigeante",
+        "sector": "public",
+        "startsAt": "2021",
+        "endsAt": "2024-09",
+        "locator": "Parcours professionnel, ligne La mission French Tech",
+        "evidence": ["Dirigeante", "La mission French Tech", "2021-septembre 2024"]
+      },
+      {
+        "id": "secretaire-etat-ia-numerique",
+        "organizationId": "ministere-enseignement-superieur-recherche",
+        "organizationName": "Ministère de l’Enseignement supérieur et de la Recherche",
+        "organizationType": "Ministère",
+        "title": "Secrétaire d’État chargée de l’Intelligence artificielle et du Numérique",
+        "sector": "public",
+        "startsAt": "2024-09",
+        "endsAt": "2024-12",
+        "locator": "Parcours professionnel, ligne du secrétariat d’État chargé de l’Intelligence artificielle et du Numérique",
+        "evidence": ["Secrétaire d’État auprès du ministre", "Enseignement supérieur et de la Recherche", "Intelligence artificielle et du Numérique", "septembre 2024 à décembre 2024"]
+      }
+    ]
   }
 ]

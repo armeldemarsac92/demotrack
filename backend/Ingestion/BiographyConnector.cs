@@ -12,6 +12,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
 {
     public const string Source = "biographies";
     public const string DefaultManifestPath = "Data/biographies.json";
+    private const string BercyHost = "presse.economie.gouv.fr";
     private const int MaxProfiles = 20;
     private const int MaxPageBytes = 2 * 1024 * 1024;
     private static readonly JsonSerializerOptions ManifestOptions = new(JsonSerializerDefaults.Web)
@@ -80,9 +81,18 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             }
         }
 
-        var pageParagraphs = ReadParagraphs(page).ToArray();
-        CheckPublicationDate(notice.Id, pageParagraphs, "Publié le ", notice.PublishedAt);
-        CheckPublicationDate(notice.Id, pageParagraphs, "Mis à jour le ", notice.UpdatedAt);
+        if (notice.Url.Host == BercyHost)
+        {
+            var dates = BercyArticleDates().Matches(page);
+            CheckBercyDate(notice.Id, dates, "published", notice.PublishedAt);
+            CheckBercyDate(notice.Id, dates, "modified", notice.UpdatedAt);
+        }
+        else
+        {
+            var pageParagraphs = ReadParagraphs(page).ToArray();
+            CheckPublicationDate(notice.Id, pageParagraphs, "Publié le ", notice.PublishedAt);
+            CheckPublicationDate(notice.Id, pageParagraphs, "Mis à jour le ", notice.UpdatedAt);
+        }
 
         var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
         var document = new SourceDocument($"{Source}:{notice.Id}:{hash}", notice.Producer, "Notices biographiques institutionnelles",
@@ -109,7 +119,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     private static void Validate(BiographyNotice notice)
     {
         if (notice.Url is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0,
-            Query.Length: 0, Fragment.Length: 0, Host: "www.ecologie.gouv.fr" or "www.elysee.fr" } ||
+            Query.Length: 0, Fragment.Length: 0, Host: "www.ecologie.gouv.fr" or "www.elysee.fr" or BercyHost } ||
             notice.Id is null || !Slug().IsMatch(notice.Id) ||
             Missing(notice.GivenName, notice.FamilyName, notice.Producer, notice.License, notice.Title) ||
             !ValidPublicationDate(notice.PublishedAt) || !ValidPublicationDate(notice.UpdatedAt) ||
@@ -176,6 +186,22 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         }
     }
 
+    private static void CheckBercyDate(string id, MatchCollection dates, string property, string? expected)
+    {
+        if (expected is null)
+        {
+            return;
+        }
+
+        var value = dates.FirstOrDefault(date => date.Groups[1].Value == property)?.Groups[2].Value;
+        if (!DateTimeOffset.TryParseExact(value, "yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var date) ||
+            date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) != expected)
+        {
+            throw new InvalidDataException($"La métadonnée article:{property}_time de la notice {id} ne correspond pas au manifeste.");
+        }
+    }
+
     private static IEnumerable<string> ReadParagraphs(string html) =>
         Paragraphs().Matches(html).Select(paragraph => Normalize(paragraph.Groups[2].Value));
 
@@ -190,6 +216,9 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
 
     [GeneratedRegex(@"<main\b[^>]*>([\s\S]*?)</main\s*>", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex MainContent();
+
+    [GeneratedRegex(@"<meta\s+property=""article:(published|modified)_time""\s+content=""([^""]+)""\s*/?>", RegexOptions.None, 1000)]
+    private static partial Regex BercyArticleDates();
 
     [GeneratedRegex(@"<(p|li)\b[^>]*>((?:(?!</?(?:p|li)\b)[\s\S])*)</\1\s*>", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex Paragraphs();
