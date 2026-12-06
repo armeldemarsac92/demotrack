@@ -11,7 +11,7 @@ internal sealed class AmendmentsImport(
             var isAssembly = source == AmendmentsConnector.AssembleeSource;
             var actorSource = isAssembly ? AssembleeConnector.Source : SenatConnector.Source;
             var actorDocumentId = await graph.CurrentParliamentActorsAsync(actorSource, token)
-                ?? throw new InvalidOperationException("Importer les acteurs et mandats avant les amendements.");
+                ?? throw new InvalidOperationException("Attendre la projection des acteurs et mandats avant les amendements.");
             var collectionVersion = GraphStore.AmendmentCollectionVersion(actorDocumentId);
 
             var stream = isAssembly ? connector.ReadAssembleeAsync(token) : connector.ReadSenatAsync(token);
@@ -25,7 +25,8 @@ internal sealed class AmendmentsImport(
                 if (document is null)
                 {
                     document = amendment.Document;
-                    unchanged = document.Id == lease.CurrentDocumentId && collectionVersion == lease.CollectionVersion;
+                    ParliamentarySnapshot.ValidateDates(document, lease);
+                    unchanged = document.Id == lease.AcceptedDocumentId && collectionVersion == lease.AcceptedCollectionVersion;
                     if (!unchanged)
                     {
                         await graph.WriteDocumentAsync(source, runId, document, token);
@@ -61,10 +62,10 @@ internal sealed class AmendmentsImport(
                 await graph.WriteAmendmentsAsync(source, actorSource, runId, document, actorDocumentId, batch, token);
             }
 
-            await graph.CompleteAmendmentsAsync(source, runId, document, actorDocumentId, unchanged,
+            await graph.AcceptAmendmentsAsync(source, actorSource, runId, document, actorDocumentId, unchanged,
                 clock.GetUtcNow().ToString("O"), count, signatories, token);
             logger.LogInformation("Import {Source} {ImportId}. {Amendments} amendements et {Signatories} mentions nominatives reçues",
                 source, runId, count, signatories);
             return unchanged;
-        }, cancellationToken);
+        }, cancellationToken, changedOutcome: "accepted");
 }

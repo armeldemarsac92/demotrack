@@ -10,7 +10,7 @@ internal sealed class ParliamentVotesImport(
         runner.RunAsync(source, async (runId, lease, token) =>
         {
             var actorDocumentId = await graph.CurrentParliamentActorsAsync(actorSource, token)
-                ?? throw new InvalidOperationException("Importer les acteurs et mandats avant les votes.");
+                ?? throw new InvalidOperationException("Attendre la projection des acteurs et mandats avant les votes.");
 
             SourceDocument? document = null;
             string? versionUpdatedAt = null;
@@ -26,11 +26,18 @@ internal sealed class ParliamentVotesImport(
                     document = ballot.Document;
                     versionUpdatedAt = ballot.VersionUpdatedAt;
                     positionsWithoutBallot = ballot.PositionsWithoutBallot;
-                    unchanged = document.Id == lease.CurrentDocumentId && actorDocumentId == lease.CollectionVersion;
+                    ParliamentarySnapshot.ValidateDates(document, lease, versionUpdatedAt);
+                    unchanged = document.Id == lease.AcceptedDocumentId && actorDocumentId == lease.AcceptedCollectionVersion;
                     if (!unchanged)
                     {
                         await graph.WriteDocumentAsync(source, runId, document, token);
                     }
+                }
+
+                if (document.Id != ballot.Document.Id || versionUpdatedAt != ballot.VersionUpdatedAt ||
+                    positionsWithoutBallot != ballot.PositionsWithoutBallot)
+                {
+                    throw new InvalidDataException("Le flux de scrutins mélange plusieurs archives.");
                 }
 
                 received += ballot.Votes.Count;
@@ -64,11 +71,11 @@ internal sealed class ParliamentVotesImport(
                 throw new InvalidDataException("La couverture des votes nominatifs est anormalement réduite. Importer d’abord les acteurs.");
             }
 
-            await graph.CompleteVotesAsync(source, runId, document, actorDocumentId, versionUpdatedAt, unchanged,
+            await graph.AcceptVotesAsync(source, actorSource, runId, document, actorDocumentId, versionUpdatedAt, unchanged,
                 clock.GetUtcNow().ToString("O"), count, received, linked, positionsWithoutBallot, token);
             logger.LogInformation(
                 "Import {Source} {ImportId}. {Ballots} scrutins, {Votes} positions dont {Linked} reliées à un acteur, {WithoutBallot} positions sans scrutin",
                 source, runId, count, received, linked, positionsWithoutBallot);
             return unchanged;
-        }, cancellationToken);
+        }, cancellationToken, changedOutcome: "accepted");
 }

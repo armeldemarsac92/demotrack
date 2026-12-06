@@ -9,7 +9,10 @@ internal sealed partial class GraphStore
         var rows = await ExecuteAsync(
             """
             MATCH (state:SourceState {id: $actorSource})
-            RETURN state.currentDocumentId AS id
+            WHERE coalesce(state.acceptedSequence, 0) = coalesce(state.projectedSequence, 0)
+                AND (state.acceptedDocumentId IS NULL OR state.acceptedDocumentId = state.currentDocumentId)
+            MATCH (document:SourceDocument {id: state.currentDocumentId, connector: $actorSource, imported: true})
+            RETURN document.id AS id
             """, new { actorSource }, write: false, token);
         return rows.SingleOrDefault()?["id"] as string;
     }
@@ -69,40 +72,17 @@ internal sealed partial class GraphStore
         return (long)rows.Single()["count"];
     }
 
-    public async Task CompleteVotesAsync(string source, string runId, SourceDocument document, string actorDocumentId,
+    public Task AcceptVotesAsync(string source, string actorSource, string runId, SourceDocument document, string actorDocumentId,
         string? versionUpdatedAt, bool unchanged, string now, long ballots, long received, long valid,
-        int positionsWithoutBallot, CancellationToken token)
-    {
-        var rows = await ExecuteAsync(
-            """
-            MATCH (state:SourceState {id: $source})
-            SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
-            WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
-            MATCH (run:ImportRun {id: $runId}), (document:SourceDocument {id: $documentId}),
-                (actors:SourceDocument {id: $actorDocumentId, imported: true})
-            SET state.currentDocumentId = document.id, state.collectionVersion = actors.id,
-                state.publishedAt = document.publishedAt, state.exportLastModified = $versionUpdatedAt,
-                state.lastSuccessfulAt = $now, state.owner = null, state.leaseUntil = null, state.records = $valid,
-                document.imported = true, document.versionUpdatedAt = coalesce($versionUpdatedAt, document.versionUpdatedAt),
-                run.finishedAt = $now, run.status = $status, run.publishedAt = document.publishedAt,
-                run.received = $received + $positionsWithoutBallot, run.valid = $valid,
-                run.rejected = $positionsWithoutBallot, run.positionsWithoutBallot = $positionsWithoutBallot,
-                run.duplicates = 0, run.unresolved = $received - $valid, run.ballots = $ballots
-            MERGE (run)-[:USED]->(document)
-            MERGE (run)-[:USED]->(actors)
-            RETURN run.id AS id
-            """,
-            new
+        int positionsWithoutBallot, CancellationToken token) =>
+        AcceptSnapshotAsync(source, runId, document, unchanged, now, document.PublishedAt, null,
+            new Dictionary<string, object?>
             {
-                source, runId, documentId = document.Id, actorDocumentId, versionUpdatedAt, now, ballots, received, valid,
-                positionsWithoutBallot,
-                status = unchanged ? "unchanged" : "succeeded"
-            }, write: true, token);
-        if (rows.Count == 0)
-        {
-            throw new InvalidOperationException($"La publication de la source {source} a perdu son verrou.");
-        }
-    }
+                ["received"] = received + positionsWithoutBallot, ["valid"] = valid, ["rejected"] = positionsWithoutBallot,
+                ["positionsWithoutBallot"] = positionsWithoutBallot, ["duplicates"] = 0, ["unresolved"] = received - valid,
+                ["ballots"] = ballots
+            }, token, records: valid, exportLastModified: versionUpdatedAt, collectionVersion: actorDocumentId,
+            parliamentaryActors: (actorSource, actorDocumentId));
 
     public async Task<string?> ResolveVoteWithdrawalIdAsync(string id, CancellationToken token)
     {

@@ -3,7 +3,7 @@ namespace Demotrack.Ingestion;
 internal sealed record ParliamentaryMandates(
     SourceDocument Document, IReadOnlyList<ParliamentaryActor> Actors,
     IReadOnlyList<ParliamentaryBody> Bodies, IReadOnlyList<ParliamentaryMandate> Mandates,
-    int Received, int Excluded, int Rejected);
+    int Received, int Excluded, int Rejected, string? ExportLastModified = null);
 
 internal sealed record ParliamentaryActor(string ExternalId, string Name, string Locator);
 
