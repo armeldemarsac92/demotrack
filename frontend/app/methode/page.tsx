@@ -3,14 +3,16 @@ import Link from "next/link";
 import { ImportRuns, Indicators, SourceChecks } from "@/components/coverage";
 import { Empty } from "@/components/directory";
 import { type ImportRun, type SourceCheck, type Statistics, readApi } from "@/lib/api";
+import { formatDate } from "@/lib/format";
 
 export const metadata = { title: "Sources et méthode" };
 export const dynamic = "force-dynamic";
 
 export default async function MethodPage() {
-  const [statistics, freshness] = await Promise.allSettled([
+  const [statistics, freshness, jorfCoverage] = await Promise.allSettled([
     readApi<Statistics>("/api/statistics"),
     readApi<{ items: ImportRun[]; checks?: SourceCheck[] }>("/api/data-freshness"),
+    readApi<{ items: { documentId: string; coverageStart: string; coverageEnd: string; filename: string }[] }>("/api/jorf/coverage"),
   ]);
   const contact = process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
   return (
@@ -37,6 +39,18 @@ export default async function MethodPage() {
             {freshness.status === "fulfilled" ? <ImportRuns runs={freshness.value.items} /> : <Empty>Le suivi des imports est temporairement indisponible.</Empty>}
             <h3>Derniers contrôles des producteurs</h3>
             {freshness.status === "fulfilled" ? <SourceChecks checks={freshness.value.checks ?? []} /> : <Empty>Le suivi des contrôles est temporairement indisponible.</Empty>}
+            <h3>Périodes traitées dans les stocks JORF</h3>
+            <p>Les dates indiquent la période de publication parcourue. Les actes retenus dépendent des formats et des mesures que l’importateur sait reconnaître.</p>
+            {jorfCoverage.status === "fulfilled" && jorfCoverage.value.items.length > 0 ? (
+              <dl className="definitions">
+                {jorfCoverage.value.items.map(window => (
+                  <div key={window.documentId}>
+                    <dt>Du {formatDate(window.coverageStart)} au {formatDate(window.coverageEnd)}</dt>
+                    <dd>{window.filename}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : <Empty>Aucune période de stock publiée ou couverture indisponible.</Empty>}
           </section>
           <section id="identites">
             <h2>Identités et preuves</h2>

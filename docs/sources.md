@@ -14,7 +14,7 @@ Une photographie valide remplace la photographie publique précédente. Un expor
 
 ## Journal officiel
 
-La première intégration commence par le dernier stock publié, conformément à la notice DILA. Le connecteur lit le stock en flux et conserve uniquement des nominations et fins de fonctions institutionnelles reconnues dans les trente jours précédant sa date. Les fichiers quotidiens sont importés explicitement après le stock. Les actes sont publiés avec les dates de signature, de publication et de prise d’effet lorsqu’elles sont établies. La période depuis 1990 reste à qualifier au-delà de cette fenêtre. [Notice JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
+La première intégration commence par un stock officiel couvrant au moins les trente jours précédant sa date. Le connecteur lit un stock en flux et peut sélectionner un intervalle complet depuis 1990 en une lecture. Le worker rattrape ensuite les incréments manquants et traite les corrections anciennes lorsque l’incrément contient les pièces permettant de rattacher le contenu à l’acte. Les dates de signature, de publication et d’effet sont conservées lorsqu’elles sont établies. La couverture décrit la période parcourue pour les formats et mesures reconnus par l’importateur. [Notice JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
 
 ## Sources étudiées
 

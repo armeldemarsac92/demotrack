@@ -35,9 +35,10 @@ Pour le JORF, charger d’abord le dernier stock officiel, puis indiquer un fich
 docker compose exec backend dotnet Demotrack.dll import jorf stock
 docker compose exec backend dotnet Demotrack.dll import jorf JORF_20261205-212714.tar.gz
 docker compose exec backend dotnet Demotrack.dll import jorf stock:2025
+docker compose exec backend dotnet Demotrack.dll import jorf stock:1990-2026
 ```
 
-Le stock représente environ 1,6 Go au 8 novembre 2026. Par défaut, le connecteur retient les mesures nominatives reconnues dans les trente jours précédant l’archive. `stock:AAAA` cible une année complète depuis 1990 et nécessite une lecture intégrale du stock.
+Le stock du 8 novembre 2026 représente 1,75 Go. `stock` sélectionne les trente jours précédant l’archive. `stock:AAAA` et `stock:AAAA-AAAA` sélectionnent une année ou une plage en un téléchargement et un parcours du stock. Une plage qui couvre les trente derniers jours peut servir de stock de départ aux incréments. Le job historique vérifie chaque semaine si un nouveau stock couvre une période supplémentaire.
 
 ## Imports complémentaires
 
