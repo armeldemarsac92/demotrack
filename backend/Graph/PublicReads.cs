@@ -54,6 +54,18 @@ internal sealed partial class GraphStore
 
     private const string PersonEntity = "person { .id, name: coalesce(nameProof.name, person.name), kind: 'person' }";
 
+    private static string VisibleLegalDocument(string document) => $$"""
+        NOT EXISTS {
+            MATCH (legal:LegalIdentityState {siren: {{document}}.externalId})
+            WHERE legal.restrictedSequence IS NOT NULL AND (
+                legal.diffusionRestricted OR NOT EXISTS {
+                    MATCH (legal)-[authorization:AUTHORIZES_LEGAL_DOCUMENT]->({{document}})
+                    WHERE authorization.sequence > legal.restrictedSequence
+                }
+            )
+        }
+        """;
+
     private static readonly string VisibleSourceDocument = $$"""
         (document.connector IS NULL OR document.connector <> 'biographies' OR EXISTS {
             MATCH (state:SourceState {id: 'biographies'})
@@ -62,6 +74,7 @@ internal sealed partial class GraphStore
             WHERE document.id IN state.currentDocumentIds
                 AND {{VisiblePosition}}
         })
+        AND (coalesce(document.connector, '') <> 'entreprises' OR {{VisibleLegalDocument("document")}})
         """;
 
     public async Task<Dictionary<string, object?>[]> SearchAsync(
@@ -152,6 +165,7 @@ internal sealed partial class GraphStore
                 legalIdentity: head(COLLECT {
                     MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                     WHERE identity.siren = record.siren
+                        AND {{VisibleLegalDocument("registry")}}
                         AND NOT EXISTS {
                             MATCH (legal:LegalIdentityState {siren: record.siren})
                             WHERE legal.currentDocumentId <> registry.id

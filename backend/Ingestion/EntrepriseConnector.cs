@@ -13,6 +13,8 @@ internal sealed record EntrepriseRecord(
     public const string Locator = "$.results[0]";
 }
 
+internal sealed record EntrepriseObservation(SourceDocument Document, string Siren, EntrepriseRecord? Company);
+
 internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "entreprises";
@@ -27,7 +29,10 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
     private long cooldownStarted;
     private TimeSpan cooldown;
 
-    public async Task<EntrepriseRecord?> ReadAsync(string siren, CancellationToken cancellationToken)
+    public async Task<EntrepriseRecord?> ReadAsync(string siren, CancellationToken cancellationToken) =>
+        (await ObserveAsync(siren, cancellationToken))?.Company;
+
+    public async Task<EntrepriseObservation?> ObserveAsync(string siren, CancellationToken cancellationToken)
     {
         if (!IsSiren(siren))
         {
@@ -54,10 +59,26 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         }
 
         var result = results[0];
-        if (result.ValueKind != JsonValueKind.Object || ReadString(result, "siren") != siren ||
-            ReadString(result, "statut_diffusion") != "O")
+        if (result.ValueKind != JsonValueKind.Object || ReadString(result, "siren") != siren)
         {
             return null;
+        }
+
+        var diffusion = ReadString(result, "statut_diffusion");
+        if (diffusion is "P" or "N")
+        {
+            return RestrictedObservation(siren, url);
+        }
+        if (diffusion != "O")
+        {
+            return null;
+        }
+
+        var denomination = (ReadString(result, "nom_raison_sociale") ?? ReadString(result, "nom_complet"))?.Trim();
+        var sigle = ReadString(result, "sigle")?.Trim();
+        if ((denomination is not null && IsProtected(denomination)) || (sigle is not null && IsProtected(sigle)))
+        {
+            return RestrictedObservation(siren, url);
         }
 
         var nature = CorporateLegalForm(result);
@@ -66,19 +87,12 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
             return null;
         }
 
-        var denomination = (ReadString(result, "nom_raison_sociale") ?? ReadString(result, "nom_complet"))?.Trim();
-        var sigle = ReadString(result, "sigle")?.Trim();
         var state = ReadString(result, "etat_administratif");
         var activityCode = ReadString(result, "activite_principale");
         if (denomination is null || state is not ("A" or "C") ||
             (activityCode is not null && !IsActivityCode(activityCode)))
         {
             throw new InvalidDataException("Métadonnées de l’unité légale invalides dans la réponse Recherche d’entreprises.");
-        }
-
-        if (IsProtected(denomination) || (sigle is not null && IsProtected(sigle)))
-        {
-            return null;
         }
 
         var created = ReadDate(result, "date_creation");
@@ -95,8 +109,19 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
             $"entreprises:{siren}:{hash}", "Annuaire des Entreprises / DINUM", "API Recherche d’entreprises",
             siren, url, denomination, clock.GetUtcNow().ToString("O"), null, "search.json",
             "Données agrégées, licence selon la source primaire", hash);
-        return new EntrepriseRecord(document, siren, denomination, sigle, activityCode, nature, state,
-            created, closed, headquarters);
+        return new EntrepriseObservation(document, siren, new EntrepriseRecord(document, siren, denomination,
+            sigle, activityCode, nature, state, created, closed, headquarters));
+    }
+
+    private EntrepriseObservation RestrictedObservation(string siren, string url)
+    {
+        var evidence = JsonSerializer.SerializeToUtf8Bytes(new { siren, diffusion = "restricted" });
+        var hash = Convert.ToHexStringLower(SHA256.HashData(evidence));
+        var document = new SourceDocument(
+            $"entreprises:{siren}:{hash}", "Annuaire des Entreprises / DINUM", "API Recherche d’entreprises",
+            siren, url, "Contrôle de diffusion", clock.GetUtcNow().ToString("O"), null,
+            "search.json", "Données agrégées, licence selon la source primaire", hash);
+        return new EntrepriseObservation(document, siren, null);
     }
 
     public async Task<(string Url, string[] Sirens)> FindCorporateCandidatesAsync(string name, CancellationToken token)
