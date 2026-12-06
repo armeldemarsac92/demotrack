@@ -1,0 +1,355 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Net;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Demotrack.Ingestion;
+
+internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvider clock)
+{
+    public const string Source = "assemblee";
+    public const string ExportUrl = "https://data.assemblee-nationale.fr/static/openData/repository/17/amo/deputes_actifs_mandats_actifs_organes_divises/AMO40_deputes_actifs_mandats_actifs_organes_divises.json.zip";
+    public const string VotesUrl = "https://data.assemblee-nationale.fr/static/openData/repository/17/loi/scrutins/Scrutins.json.zip";
+    private const string Legislature = "17";
+    private const int MaxAttempts = 3;
+    private const int MaxEntries = 50_000;
+    private const int MaxEntryBytes = 512 * 1024;
+    private const int MiB = 1024 * 1024;
+    private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
+    private static readonly (string Field, string Position)[] Positions =
+        [("pours", "pour"), ("contres", "contre"), ("abstentions", "abstention"), ("nonVotants", "non-votant")];
+
+    public async Task<AssembleeSnapshot> ReadAsync(CancellationToken cancellationToken)
+    {
+        var (payload, document, _) = await DownloadAsync(ExportUrl, "Députés en exercice, mandats et organes", 16 * MiB,
+            cancellationToken);
+        using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
+        activity?.SetTag("source", Source);
+        using var archive = OpenArchive(payload, 64L * MiB);
+        var actors = new List<AssembleeActor>();
+        var mandates = new List<AssembleeMandate>();
+        var bodies = new Dictionary<string, AssembleeBody>(StringComparer.Ordinal);
+        var mandateIds = new HashSet<string>(StringComparer.Ordinal);
+        var received = 0;
+        var excluded = 0;
+        var rejected = 0;
+
+        foreach (var entry in archive.Entries.Where(entry => entry.FullName.StartsWith("acteur/", StringComparison.Ordinal)))
+        {
+            using var json = await ReadEntryAsync(entry, cancellationToken);
+            var actor = json.RootElement.GetProperty("acteur");
+            var actorId = ReadId(actor.GetProperty("uid"), "#text", "PA");
+            CheckEntry(entry, "acteur", actorId);
+            var identity = actor.GetProperty("etatCivil").GetProperty("ident");
+            var actorLocator = $"{entry.FullName}#$.acteur";
+            actors.Add(new AssembleeActor(actorId, RequiredText(identity, "prenom"), RequiredText(identity, "nom"),
+                $"{actorLocator}.etatCivil.ident"));
+
+            var mandateField = actor.GetProperty("mandats").GetProperty("mandat");
+            foreach (var (mandate, locator) in Items(mandateField, $"{actorLocator}.mandats.mandat"))
+            {
+                received++;
+                var type = RequiredText(mandate, "typeOrgane");
+                if (Text(mandate, "legislature") != Legislature || !IsParliamentaryMandate(type))
+                {
+                    excluded++;
+                    continue;
+                }
+
+                var mandateId = ReadId(mandate, "uid", "PM");
+                if (!mandateIds.Add(mandateId) || ReadId(mandate, "acteurRef", "PA") != actorId)
+                {
+                    throw new InvalidDataException("L’export de l’Assemblée contient un mandat dupliqué ou un acteur incohérent.");
+                }
+
+                var startsAt = ReadDate(mandate, "dateDebut");
+                var endsAt = ReadDate(mandate, "dateFin");
+                if (endsAt < startsAt)
+                {
+                    rejected++;
+                    continue;
+                }
+
+                var bodyId = ReadId(mandate.GetProperty("organes"), "organeRef", "PO");
+                if (!bodies.TryGetValue(bodyId, out var body))
+                {
+                    var bodyEntry = archive.GetEntry($"organe/{bodyId}.json")
+                        ?? throw new InvalidDataException("L’organe référencé dans un mandat est absent de l’export de l’Assemblée.");
+                    using var bodyJson = await ReadEntryAsync(bodyEntry, cancellationToken);
+                    var organ = bodyJson.RootElement.GetProperty("organe");
+                    CheckEntry(bodyEntry, "organe", ReadId(organ, "uid", "PO"));
+                    body = new AssembleeBody(bodyId, RequiredText(organ, "libelle"), RequiredText(organ, "codeType"),
+                        $"{bodyEntry.FullName}#$.organe");
+                    bodies.Add(bodyId, body);
+                }
+
+                if (type != body.Type)
+                {
+                    throw new InvalidDataException("Le type de l’organe référencé diffère du type porté par le mandat.");
+                }
+
+                var quality = mandate.GetProperty("infosQualite");
+                var title = Text(quality, "libQualiteSex") ?? RequiredText(quality, "libQualite");
+                mandates.Add(new AssembleeMandate(mandateId, actorId, bodyId, type, title,
+                    startsAt, endsAt, ReadDate(mandate, "datePublication"), locator));
+            }
+        }
+
+        if (actors.Count == 0 || !mandates.Any(mandate => mandate.Type == "ASSEMBLEE"))
+        {
+            throw new InvalidDataException("L’export de l’Assemblée ne contient aucun mandat de député exploitable.");
+        }
+
+        return new AssembleeSnapshot(document, actors, bodies.Values.ToArray(), mandates, received, excluded, rejected);
+    }
+
+    public async IAsyncEnumerable<AssembleeScrutin> ReadVotesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var (payload, document, versionUpdatedAt) = await DownloadAsync(VotesUrl, "Scrutins publics et votes nominatifs", 96 * MiB,
+            cancellationToken);
+        using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
+        activity?.SetTag("source", Source);
+        using var archive = OpenArchive(payload, 768L * MiB);
+        foreach (var entry in archive.Entries)
+        {
+            using var json = await ReadEntryAsync(entry, cancellationToken);
+            var scrutin = json.RootElement.GetProperty("scrutin");
+            var number = RequiredText(scrutin, "numero");
+            var scrutinId = RequiredText(scrutin, "uid");
+            if (number.Any(character => !char.IsAsciiDigit(character)) || scrutinId != $"VTANR5L{Legislature}V{number}" ||
+                RequiredText(scrutin, "legislature") != Legislature)
+            {
+                throw new InvalidDataException("L’identifiant du scrutin de l’Assemblée est incohérent.");
+            }
+
+            CheckEntry(entry, "json", scrutinId);
+            var locator = $"{entry.FullName}#$.scrutin";
+            var votes = RequiredText(scrutin, "modePublicationDesVotes") == "DecompteNominatif"
+                ? ReadIndividualVotes(scrutin, locator)
+                : [];
+            yield return new AssembleeScrutin(document, scrutinId, number, RequiredText(scrutin, "titre"),
+                ReadDate(scrutin, "dateScrutin"), RequiredText(scrutin.GetProperty("sort"), "code"), locator, votes,
+                versionUpdatedAt);
+        }
+    }
+
+    private static List<AssembleeVote> ReadIndividualVotes(JsonElement scrutin, string locator)
+    {
+        var votes = new List<AssembleeVote>();
+        var actors = new HashSet<string>(StringComparer.Ordinal);
+        var groups = scrutin.GetProperty("ventilationVotes").GetProperty("organe").GetProperty("groupes").GetProperty("groupe");
+        foreach (var (group, groupLocator) in Items(groups, $"{locator}.ventilationVotes.organe.groupes.groupe"))
+        {
+            var count = group.GetProperty("vote").GetProperty("decompteNominatif");
+            if (count.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+
+            foreach (var (field, position) in Positions)
+            {
+                var category = count.GetProperty(field);
+                if (category.ValueKind == JsonValueKind.Null)
+                {
+                    continue;
+                }
+
+                foreach (var (voter, voteLocator) in Items(category.GetProperty("votant"),
+                    $"{groupLocator}.vote.decompteNominatif.{field}.votant"))
+                {
+                    var actorId = ReadId(voter, "acteurRef", "PA");
+                    if (!actors.Add(actorId))
+                    {
+                        throw new InvalidDataException("Un acteur apparaît plusieurs fois dans le décompte nominatif d’un scrutin.");
+                    }
+
+                    var delegated = RequiredText(voter, "parDelegation") switch
+                    {
+                        "true" => true,
+                        "false" => false,
+                        _ => throw new InvalidDataException("La délégation du vote est invalide.")
+                    };
+                    votes.Add(new AssembleeVote(actorId, ReadId(voter, "mandatRef", "PM"), position, delegated, voteLocator,
+                        Text(voter, "causePositionVote")));
+                }
+            }
+        }
+
+        return votes;
+    }
+
+    private async Task<(byte[] Payload, SourceDocument Document, string? VersionUpdatedAt)> DownloadAsync(
+        string url, string dataset, int byteLimit, CancellationToken cancellationToken)
+    {
+        using var client = clients.CreateClient(Source);
+        for (var attempt = 1; ; attempt++)
+        {
+            var delay = TimeSpan.FromSeconds(attempt * 2);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            try
+            {
+                using var activity = Telemetry.Activities.StartActivity("ingestion.download");
+                activity?.SetTag("source", Source);
+                using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (response.StatusCode == HttpStatusCode.OK)
+                {
+                    await response.Content.LoadIntoBufferAsync(byteLimit, timeout.Token);
+                    var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+                    var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
+                    var filename = url[(url.LastIndexOf('/') + 1)..];
+                    Telemetry.DownloadBytes.Add(payload.Length, SourceTag);
+                    var document = new SourceDocument($"{Source}:{hash}", "Assemblée nationale", dataset, filename,
+                        url, dataset, clock.GetUtcNow().ToString("O"), null, filename, "Licence ouverte Etalab", hash);
+                    return (payload, document, response.Content.Headers.LastModified?.ToString("O"));
+                }
+
+                var retryAfter = response.Headers.RetryAfter;
+                delay = retryAfter?.Delta ?? (retryAfter?.Date - clock.GetUtcNow()) ?? delay;
+                if (attempt == MaxAttempts || delay > TimeSpan.FromSeconds(30) || !IsTransient(response.StatusCode))
+                {
+                    response.EnsureSuccessStatusCode();
+                    throw new InvalidDataException("L’Assemblée nationale n’a pas renvoyé un export complet.");
+                }
+            }
+            catch (HttpRequestException exception) when (attempt < MaxAttempts && exception.StatusCode is null &&
+                exception.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or
+                    HttpRequestError.ResponseEnded)
+            {
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                if (attempt == MaxAttempts)
+                {
+                    throw new TimeoutException("Le téléchargement de l’export de l’Assemblée nationale a expiré.");
+                }
+            }
+
+            await Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, clock, cancellationToken);
+        }
+    }
+
+    private static bool IsTransient(HttpStatusCode code) => code is HttpStatusCode.RequestTimeout or
+        HttpStatusCode.TooManyRequests or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or
+        HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+
+    private static bool IsParliamentaryMandate(string type) => type is "ASSEMBLEE" or "BUREAU" or "COMPER" or
+        "COMNL" or "CMP" or "CNPE" or "CNPS" or "CONFPT" or "DELEG" or "DELEGBUREAU" or "GP" or
+        "MISINFO" or "MISINFOCOM" or "MISINFOPRE" or "OFFPAR" or "ORGEXTPARL";
+
+    private static ZipArchive OpenArchive(byte[] payload, long totalByteLimit)
+    {
+        var archive = new ZipArchive(new MemoryStream(payload), ZipArchiveMode.Read);
+        try
+        {
+            if (archive.Entries.Count is 0 or > MaxEntries || archive.Entries.Sum(entry => entry.Length) > totalByteLimit ||
+                archive.Entries.Any(entry => entry.Length is <= 0 or > MaxEntryBytes) ||
+                archive.Entries.Select(entry => entry.FullName).Distinct(StringComparer.Ordinal).Count() != archive.Entries.Count)
+            {
+                throw new InvalidDataException("L’archive de l’Assemblée est vide, dupliquée ou hors limites.");
+            }
+
+            return archive;
+        }
+        catch
+        {
+            archive.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<JsonDocument> ReadEntryAsync(ZipArchiveEntry entry, CancellationToken cancellationToken)
+    {
+        await using var stream = entry.Open();
+        var content = new byte[checked((int)entry.Length)];
+        await stream.ReadExactlyAsync(content, cancellationToken);
+        if (stream.ReadByte() != -1)
+        {
+            throw new InvalidDataException("La taille du JSON diffère de la taille annoncée dans l’archive de l’Assemblée.");
+        }
+
+        try
+        {
+            return JsonDocument.Parse(content);
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException("L’archive de l’Assemblée contient un JSON invalide.");
+        }
+    }
+
+    private static void CheckEntry(ZipArchiveEntry entry, string directory, string id)
+    {
+        if (entry.FullName != $"{directory}/{id}.json")
+        {
+            throw new InvalidDataException("Un identifiant de l’Assemblée ne correspond pas à son fichier dans l’archive.");
+        }
+    }
+
+    private static IEnumerable<(JsonElement Element, string Locator)> Items(JsonElement source, string locator)
+    {
+        if (source.ValueKind == JsonValueKind.Object)
+        {
+            yield return (source, locator);
+            yield break;
+        }
+
+        var index = 0;
+        foreach (var item in source.EnumerateArray())
+        {
+            yield return (item, $"{locator}[{index++}]");
+        }
+    }
+
+    private static string ReadId(JsonElement source, string field, string prefix)
+    {
+        var id = RequiredText(source, field);
+        if (id.Length <= prefix.Length || !id.StartsWith(prefix, StringComparison.Ordinal) ||
+            id[prefix.Length..].Any(character => !char.IsAsciiDigit(character)))
+        {
+            throw new InvalidDataException($"Le champ {field} de l’Assemblée contient un identifiant invalide.");
+        }
+
+        return id;
+    }
+
+    private static string RequiredText(JsonElement source, string field) => Text(source, field)
+        ?? throw new InvalidDataException($"Le champ {field} est absent dans l’export de l’Assemblée.");
+
+    private static string? Text(JsonElement source, string field)
+    {
+        if (!source.TryGetProperty(field, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        var text = value.GetString();
+        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+    }
+
+    private static DateOnly? ReadDate(JsonElement source, string field)
+    {
+        var text = Text(source, field);
+        if (text is null)
+        {
+            return null;
+        }
+
+        return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? date
+            : throw new InvalidDataException($"Le champ {field} de l’Assemblée contient une date invalide.");
+    }
+}
+
+internal sealed record AssembleeSnapshot(SourceDocument Document, IReadOnlyList<AssembleeActor> Actors,
+    IReadOnlyList<AssembleeBody> Bodies, IReadOnlyList<AssembleeMandate> Mandates, int Received, int Excluded, int Rejected);
+internal sealed record AssembleeActor(string ExternalId, string GivenName, string FamilyName, string Locator);
+internal sealed record AssembleeBody(string ExternalId, string Name, string Type, string Locator);
+internal sealed record AssembleeMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
+    DateOnly? StartsAt, DateOnly? EndsAt, DateOnly? PublishedAt, string Locator);
+internal sealed record AssembleeScrutin(SourceDocument Document, string ExternalId, string Number, string Title,
+    DateOnly? Date, string Result, string Locator, IReadOnlyList<AssembleeVote> Votes, string? VersionUpdatedAt);
+internal sealed record AssembleeVote(
+    string ActorId, string MandateId, string Position, bool ByDelegation, string Locator, string? PositionReasonCode);

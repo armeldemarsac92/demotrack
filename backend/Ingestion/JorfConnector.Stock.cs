@@ -14,12 +14,21 @@ internal sealed partial class JorfConnector
     private const long MaxStockTarBytes = 32L * 1024 * 1024 * 1024;
     private const int MaxStockEntries = 15_000_000;
 
-    private async Task<JorfSnapshot> ReadLatestStockAsync(CancellationToken cancellationToken)
+    private async Task<JorfSnapshot> ReadLatestStockAsync(int? publicationYear, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(20));
         using var client = clients.CreateClient(Source);
         var (archiveName, date) = await FindLatestStockAsync(client, timeout.Token);
+        if (publicationYear > date.Year)
+        {
+            throw new ArgumentException($"Le dernier stock JORF est daté de {IsoDate(date)}. Indiquez une année comprise entre 1990 et {date.Year.ToString(CultureInfo.InvariantCulture)}.", "archiveName");
+        }
+
+        var window = publicationYear is { } year
+            ? new PublicationWindow(new DateOnly(year, 1, 1), year == date.Year ? date : new DateOnly(year, 12, 31),
+                AllowUndatedStructure: false)
+            : PublicationWindow.Recent(date);
         var url = ExportBaseUrl + archiveName;
         using var response = await OpenStockResponseAsync(client, url, timeout.Token);
         var contentLength = response.Content.Headers.ContentLength;
@@ -34,7 +43,7 @@ internal sealed partial class JorfConnector
         using var gzip = new GZipStream(archive, CompressionMode.Decompress, leaveOpen: true);
         using var tar = new StockReadStream(gzip, MaxStockTarBytes, timeout.Token);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
-        var parsed = await ParseAsync(tar, "jorf/global/", date, stock: true, timeout.Token);
+        var parsed = await ParseAsync(tar, "jorf/global/", window, stock: true, timeout.Token);
         // The tar reader stops at its end marker. Drain gzip and hash the full HTTP body.
         await tar.CopyToAsync(Stream.Null, timeout.Token);
         await archive.CopyToAsync(Stream.Null, timeout.Token);
@@ -44,7 +53,7 @@ internal sealed partial class JorfConnector
         }
 
         Telemetry.DownloadBytes.Add(archive.BytesRead, new KeyValuePair<string, object?>("source", Source));
-        return CreateSnapshot(parsed, archiveName, url, date, Convert.ToHexStringLower(sha256.GetHashAndReset()));
+        return CreateSnapshot(parsed, archiveName, url, date, Convert.ToHexStringLower(sha256.GetHashAndReset()), publicationYear);
     }
 
     private static async Task<(string Filename, DateOnly Date)> FindLatestStockAsync(
