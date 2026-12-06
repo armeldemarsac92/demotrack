@@ -20,7 +20,7 @@ L’import HATVP publie des fonctions déclarées et leurs références. Pour v�
 
 ## Synchronisation quotidienne
 
-Compose lance le service `worker` avec la même image que l’API. Les échéances Neo4j permettent de rattraper les contrôles manqués au redémarrage. Deux groupes de sources peuvent être traités en parallèle. Les contrôles sont quotidiens à 05 h UTC par défaut, hebdomadaires pour Wikidata et espacés de 30 jours pour les notices biographiques. Ils utilisent les validateurs HTTP disponibles, traitent les archives JORF manquantes et vérifient les éditions DECP déjà importées ainsi que le mois le plus récent publié. Le référentiel juridique est actualisé pour les SIREN déjà enrichis. Les pièces CADA restent importées manuellement. Le RNE requiert des identifiants INPI.
+Compose lance le service `worker` avec la même image que l’API. Les échéances Neo4j permettent de rattraper les contrôles manqués au redémarrage. Deux groupes de sources peuvent être traités en parallèle. Les contrôles quotidiens démarrent à 05 h UTC par défaut. Le rattrapage des stocks JORF et les contrôles Wikidata ont une échéance hebdomadaire. La projection d’organisations déclenche des vérifications de SIREN attestés. Les notices biographiques font l’objet d’un contrôle périodique et sont aussi recherchées après la publication d’un nouveau référentiel sénatorial. Les pièces CADA sont importées à réception. Le RNE requiert un accès INPI.
 
 ```sh
 docker compose logs worker

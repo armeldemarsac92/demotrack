@@ -11,18 +11,29 @@ PizzaBrain a été examiné sur main au commit `9608bdfe0b44`. Demotrack reprend
 5. Le consommateur charge les données validées dans Neo4j. Une transaction applique la projection, conserve le marqueur d’événement traité et avance la séquence publique par source. Une livraison identique ne réapplique rien. Une livraison plus ancienne ne fait pas revenir la photographie. La version publique précédente reste active jusqu’à ce commit.
 6. La reconstruction relit l’événement accepté et ses preuves conservées, sans appel au fournisseur. Les retraits et purges continuent à s’appliquer aux lectures et à la reconstruction. Une collecte identique ne rétablit pas une preuve purgée.
 
-MassTransit.RabbitMQ est fixé à `8.5.12`, publié sous Apache 2.0 avec une cible .NET 10. Les confirmations du transport sont activées. Compose utilise une file durable sur un broker privé. Le worker réunit pour ce premier flux l’ordonnanceur, l’outbox et le consommateur. L’API démarre indépendamment du broker. [Paquet publié](https://www.nuget.org/packages/MassTransit.RabbitMQ/8.5.12) · [Confirmations RabbitMQ](https://www.rabbitmq.com/docs/confirms)
+MassTransit.RabbitMQ est fixé à `8.5.12`, publié sous Apache 2.0 avec une cible .NET 10. Les confirmations du transport sont activées. Compose utilise des files durables sur un broker privé. Le worker réunit l’ordonnanceur, l’outbox et les consommateurs. L’API démarre indépendamment du broker. [Paquet publié](https://www.nuget.org/packages/MassTransit.RabbitMQ/8.5.12) · [Confirmations RabbitMQ](https://www.rabbitmq.com/docs/confirms)
+
+## Unités de publication
+
+- DILA, déclarations HATVP, lobbying et chambres parlementaires publient des photographies validées. Les scrutins et amendements conservent la version précise des acteurs à laquelle ils ont été rattachés.
+- Chaque archive JORF validée apporte ses propres preuves. Le dernier stock et les incréments courants avancent indépendamment du rattrapage historique. Un décompte des archives validées en attente permet de détecter un retard même si les messages arrivent dans le désordre.
+- DECP conserve la dernière édition validée par mois. La recherche d’entreprises vérifie les SIREN attestés et publie la dernière observation significative de chaque identité juridique.
+- Les avis, déports et notices biographiques conservent la collection exacte de pièces. Une nouvelle édition active remplace la collection en une transaction.
+- Le rapprochement de personnes conserve les identités sources, les pièces, les mandats qui corroborent le lien et sa révocation. Le bus transporte l’identifiant du lien et la version. Les profils Wikidata et les pièces CADA alimentent l’examen interne avec leur provenance.
+
+Les échéances, tentatives et reprises sont persistées dans `SourceSchedule`. Une nouvelle publication peut solliciter une vérification d’identités ou de SIREN. Les traitements secondaires attendent lorsque la file d’événements prend du retard. Les vues de fraîcheur exposent les tentatives, les versions validées et la projection publique.
 
 ## Reprise
 
-L’état de disponibilité de l’API dépend de Neo4j. Une interruption de RabbitMQ retarde les projections DILA et HATVP. Les événements et les preuves validées restent dans Neo4j. La dernière photographie projetée reste consultable. Consulter les logs du worker et les résultats de fraîcheur pour distinguer collecte, validation et projection.
+L’état de disponibilité de l’API dépend de Neo4j. Une interruption de RabbitMQ retarde les nouvelles projections. Les événements et les preuves validées restent dans Neo4j. La dernière photographie projetée reste consultable. Consulter les logs du worker et les résultats de fraîcheur pour distinguer collecte, validation et projection.
 
 ```sh
 docker compose logs worker
 docker compose exec backend dotnet Demotrack.dll outbox retry <uuid>
 docker compose exec backend dotnet Demotrack.dll outbox replay <uuid>
 docker compose exec backend dotnet Demotrack.dll projection rebuild dila
-docker compose exec backend dotnet Demotrack.dll projection rebuild hatvp
+docker compose exec backend dotnet Demotrack.dll projection rebuild jorf
+docker compose exec backend dotnet Demotrack.dll projection rebuild entreprises <SIREN>
 ```
 
 `retry` remet en file un événement dont la livraison a épuisé ses tentatives. `replay` peut aussi republier une livraison déjà confirmée. Le consommateur utilise son registre Neo4j pour rendre ce rejeu idempotent. `projection rebuild` restaure la projection de la dernière photographie validée à partir des preuves présentes. Ces opérations passent par la CLI.
@@ -58,10 +69,4 @@ L’archive DILA du 6 décembre 2026 a fourni 7 803 organisations, 108 rubriqu
 
 Dans cette base de qualification, la purge d’une affectation et de sa fiche a été suivie du rejeu RabbitMQ et de la reconstruction du pointeur public après simulation de sa perte. La seconde livraison a été reconnue comme doublon. Le graphe reconstruit proposait 11 085 affectations et l’ancienne fiche répondait HTTP 404. [Archive DILA vérifiée](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_20261206.zip)
 
-## Lots suivants
-
-- Planification persistante et recueil de la fraîcheur. Enregistrer prochain contrôle, résultat, version acceptée et projetée, échecs et curseurs. Conserver un bail et une capacité bornée par source.
-- HATVP puis JORF. Traiter les dépublications comme telles. Parcourir le stock historique JORF en une lecture autant que possible et séparer le rattrapage des incréments courants.
-- Identités et enrichissement. Conserver les identifiants observés, ajouter un rapprochement réversible avec preuves, puis déclencher les recherches externes dédupliquées. Les cas ambigus restent à examiner.
-- Sources complémentaires. Migrer une source à la fois sur le même pipeline et mesurer les preuves jusqu’à la consultation.
-- Reprise et qualité. Qualifier avec des données officielles, un arrêt du broker, des doublons de livraison, un replay et le maintien des retraits. Vérifier la lisibilité de l’état des sources et des réservations.
+Les volumes, périodes et limites des sources vérifiées figurent dans le [rapport de qualification](qualite.md).

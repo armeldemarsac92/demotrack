@@ -36,3 +36,30 @@ Le stock JORF du 8 novembre 2026 a fourni 2 556 650 fichiers de texte et 2�
 La fiche DILA de la Direction interministérielle du numérique renvoie au SIREN 130025265. La recherche d’entreprises a confirmé cette clé et fourni la dénomination juridique et le SIRET du siège. Le parcours de consultation et l’ouverture de la preuve ont été vérifiés à 1 366 px et à 390 px. [API Recherche d’entreprises](https://recherche-entreprises.api.gouv.fr/docs/)
 
 En sélection historique `stock:1990-2026`, le même stock a fourni 6 848 mesures dans 6 116 actes, en un parcours de 307 secondes. Les dates de publication effectivement attestées vont du 14 janvier 1990 au 6 novembre 2026. L’import conserve 3 771 dates d’effet inconnues. Le sous-ensemble de 2025 compte 837 mesures dans 762 actes. Le second import a gardé les mêmes compteurs, identifiants et preuves. [Stock officiel JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/Freemium_jorf_global_20261108-140000.tar.gz)
+
+Le rattrapage des incréments a traité 53 archives du 8 novembre au 6 décembre et retenu 63 mesures dans 59 actes avant déduplication entre archives. La qualification RabbitMQ a projeté le stock historique et un incrément officiel du 5 décembre. L’API affiche les fenêtres parcourues et les preuves disponibles. La couverture porte sur les types d’actes et les formats reconnus par l’extracteur. [Répertoire des archives JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
+
+## Sources complémentaires vérifiées
+
+| Source | Volume constaté et portée |
+|---|---|
+| Assemblée nationale | 574 acteurs, 392 organes et 17 843 mandats. 10 362 scrutins et 1 519 969 positions publiées par le producteur, dont 1 429 968 rattachées. 90 001 positions restent sans acteur résolu. |
+| Sénat | 2 015 acteurs, 766 organes, 26 310 mandats. 5 001 scrutins et 1 730 088 positions rattachées à un acteur. 9 732 lignes sans scrutin valide ont été écartées. |
+| Amendements | 33 391 amendements AN et 9 642 du Sénat sur la fenêtre d’import de 90 jours. Les archives contiennent respectivement 824 713 et 43 751 mentions nominatives. Les signatures visibles portent un identifiant parlementaire attesté. |
+| Lobbying HATVP | 4 129 déclarants, 24 630 exercices, 113 608 activités et 22 848 mentions de clients. Les catégories de responsables visés restent celles déclarées. |
+| Commande publique | Décembre 2026, 30 214 marchés et 31 505 versions. L’extraction a distingué 17 448 modifications et 890 incohérences de dates. Qualification indépendante d’octobre 2026 sur 104 140 marchés et 106 622 versions. |
+| Avis HATVP | 834 références du catalogue officiel. Chaque référence conserve le numéro, la date, le type et le sens publié lorsqu’il existe. |
+| Déports | Trois mesures vérifiées dans les articles des décrets du JORF, avec les dates d’effet attestées. |
+| Notices biographiques | Deux notices institutionnelles et quatre fonctions vérifiées. Sur dix notices sénatoriales sélectionnées par matricule, huit rubriques « Profession » ont produit une piste interne et deux sont restées inconclusives. |
+| Wikidata | 17 assertions de deux QID et leurs révisions et références. Ces pistes restent internes. |
+| CADA | Une pièce de qualification tirée de l’organigramme officiel et une assertion. Les assertions sont conservées pour examen. Le scénario vérifie une publication officielle. |
+
+## Identités et contrôles
+
+La qualification consolidée a publié une personne canonique et un parcours multisource. Le parcours de Jean-Marie Rausch réunit trois mandats précis du Sénat et le poste privé attesté par l’Élysée, en conservant la précision des dates. Le rejeu d’une ancienne validation après révocation a maintenu la fiche consolidée en HTTP 404. La restauration explicite a revalidé les pièces actives. [Notice du Sénat](https://www.senat.fr/senateur/rausch_jean_marie74042q.html) · [Notice de l’Élysée](https://www.elysee.fr/emmanuel-macron/2024/01/08/deces-de-jean-marie-rausch)
+
+L’audit de la base de qualification réunissant DILA, HATVP, biographies et les deux chambres a relevé 2 631 groupes de mentions aux noms identiques et 6 841 fiches à vérifier. Les groupes restent en revue. Les recherches d’employeurs explicitement documentés ont produit deux groupes de candidats internes. La qualification de la résolution juridique a confirmé au moins une unité légale par identifiant attesté, la DINUM.
+
+Le contrôle de cohérence périodique rapporte les faits sans preuve, les rattachements manquants, les contradictions de dates, les identités ambiguës, les réservations expirées et les événements sans traitement. L’arrêt de RabbitMQ, la récupération après confirmation sans acquittement de projection, le rejeu, la reconstruction après perte de pointeur et la restauration Neo4j sur volume neuf ont été vérifiés localement.
+
+L’accès INPI reste indisponible faute de compte qualifié. Les dates inconnues, les mentions ambiguës et les preuves de mobilité envisagée ne sont pas transformées en postes confirmés. Le cadre juridique, les durées des sauvegardes et la qualification des documents réellement reçus restent à établir avant une exploitation publique.
