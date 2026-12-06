@@ -434,17 +434,24 @@ internal sealed class DailyImportWorker(
     {
         var importer = services.GetRequiredService<EntrepriseImport>();
         var success = true;
-        foreach (var siren in await graph.EnrichedSirensAsync(token))
+        var limit = Math.Clamp(configuration.GetValue("Sync:CompanyBatchSize", 100), 1, 100);
+        foreach (var siren in await graph.SirensToRefreshAsync(limit, token))
         {
             var imported = await importer.RunAsync(siren, token);
             success &= imported;
-            if (imported)
-            {
-                observations.Add(new SourceCheckObservation("entreprises:" + siren, true, null));
-            }
+            observations.Add(new SourceCheckObservation("entreprises:" + siren, imported, null));
         }
 
-        return success;
+        if (!success) return false;
+
+        var connector = services.GetRequiredService<EntrepriseConnector>();
+        foreach (var (key, name) in await graph.EmployerNamesToCheckAsync(token))
+        {
+            var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
+            await graph.RecordEmployerCandidatesAsync(key, url, candidates, clock.GetUtcNow().ToString("O"), token);
+        }
+
+        return true;
     }
 
     private async Task<CheckResult> ProbeAsync(

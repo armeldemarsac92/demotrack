@@ -135,6 +135,12 @@ internal sealed partial class GraphStore
             FOREACH (_ IN CASE WHEN outcome = 'superseded' AND NOT $rebuild THEN [1] ELSE [] END |
                 SET run.status = 'superseded'
             )
+            FOREACH (_ IN CASE WHEN outcome = 'projected' AND $source IN ['dila', 'hatvp', 'lobbying'] THEN [1] ELSE [] END |
+                MERGE (schedule:SourceSchedule {id: 'entreprises'})
+                ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = 1, schedule.consecutiveFailures = 0,
+                    schedule.nextDueAt = datetime.realtime('+00:00')
+                SET schedule.requestedAt = datetime.realtime('+00:00')
+            )
             FOREACH (_ IN CASE WHEN outcome = 'duplicate' OR ($rebuild AND outcome = 'superseded') THEN [] ELSE [1] END |
                 MERGE (processed:ProcessedMessage {id: event.id})
                 ON CREATE SET processed.projection = $source, processed.processedAt = $now, processed.outcome = outcome
