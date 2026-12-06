@@ -17,9 +17,10 @@ internal sealed partial class GraphStore
             }, token, organizations: snapshot.Organizations.Count, hierarchyLinks: snapshot.Hierarchy.Count);
 
     private async Task AcceptSnapshotAsync(string source, string runId, SourceDocument sourceDocument, bool unchanged,
-        string now, string? sourcePublishedAt, int positions, Dictionary<string, object?> counts,
-        CancellationToken token, int? organizations = null, int? hierarchyLinks = null, int? records = null,
-        string? exportLastModified = null)
+        string now, string? sourcePublishedAt, int? positions, Dictionary<string, object?> counts,
+        CancellationToken token, int? organizations = null, int? hierarchyLinks = null, long? records = null,
+        string? exportLastModified = null, string? collectionVersion = null,
+        (string Source, string DocumentId)? parliamentaryActors = null)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
         var eventId = Guid.ParseExact(runId, "N").ToString("D");
@@ -29,7 +30,16 @@ internal sealed partial class GraphStore
             SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
             WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
             MATCH (run:ImportRun {id: $runId, source: $source}), (document:SourceDocument {id: $documentId, connector: $source})
-            WITH state, run, document, coalesce(state.acceptedSequence, 0) + 1 AS sequence,
+            OPTIONAL MATCH (actorState:SourceState {id: $actorSource})
+            FOREACH (_ IN CASE WHEN actorState IS NULL THEN [] ELSE [1] END |
+                SET actorState.lockVersion = coalesce(actorState.lockVersion, 0) + 1)
+            WITH state, run, document, actorState
+            OPTIONAL MATCH (actors:SourceDocument {id: $actorDocumentId, connector: $actorSource, imported: true})
+            WITH state, run, document, actorState, actors
+            WHERE $actorSource IS NULL OR (actors IS NOT NULL AND actorState.currentDocumentId = actors.id
+                AND coalesce(actorState.acceptedSequence, 0) = coalesce(actorState.projectedSequence, 0)
+                AND (actorState.acceptedDocumentId IS NULL OR actorState.acceptedDocumentId = actors.id))
+            WITH state, run, document, actors, coalesce(state.acceptedSequence, 0) + 1 AS sequence,
                 CASE WHEN state.acceptedSequence IS NULL THEN 'bootstrap' ELSE 'live' END AS mode,
                 coalesce($sourcePublishedAt, state.latestObservedPublishedAt, state.acceptedPublishedAt,
                     state.publishedAt) AS latestObservedPublishedAt
@@ -37,7 +47,8 @@ internal sealed partial class GraphStore
                 SET state.acceptedDocumentId = document.id, state.acceptedSequence = sequence,
                     state.acceptedPublishedAt = $sourcePublishedAt, state.lastAcceptedAt = $now,
                     state.acceptedOrganizations = $organizations, state.acceptedPositions = $positions,
-                    state.acceptedHierarchyLinks = $hierarchyLinks, state.acceptedRecords = $records
+                    state.acceptedHierarchyLinks = $hierarchyLinks, state.acceptedRecords = $records,
+                    state.acceptedCollectionVersion = $collectionVersion
                 CREATE (event:DomainEvent {
                     id: $eventId, eventType: 'SourceSnapshotValidated', schemaVersion: 1,
                     aggregateType: 'Source', aggregateId: $source, aggregateSequence: sequence,
@@ -46,7 +57,7 @@ internal sealed partial class GraphStore
                     idempotencyKey: $source + ':' + toString(sequence), partitionKey: $source, correlationId: run.id,
                     producerVersion: '1', derivationRuleVersion: '1', reconciliationMode: mode,
                     organizations: $organizations, positions: $positions, hierarchyLinks: $hierarchyLinks,
-                    records: $records, exportLastModified: $exportLastModified
+                    records: $records, exportLastModified: $exportLastModified, collectionVersion: $collectionVersion
                 })
                 SET event.traceParent = $traceParent, event.traceState = $traceState
                 CREATE (event)-[:BASED_ON]->(document)
@@ -61,6 +72,8 @@ internal sealed partial class GraphStore
                 run.publishedAt = $sourcePublishedAt
             SET run += $counts
             MERGE (run)-[:USED]->(document)
+            FOREACH (_ IN CASE WHEN actors IS NULL THEN [] ELSE [1] END |
+                MERGE (run)-[:USED]->(actors))
             RETURN run.id AS id
             """,
             new
@@ -68,11 +81,14 @@ internal sealed partial class GraphStore
                 source, runId, eventId, documentId = sourceDocument.Id, now, unchanged, sourcePublishedAt,
                 observedAt = sourceDocument.CollectedAt,
                 traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString,
-                counts, organizations, positions, hierarchyLinks, records, exportLastModified
+                counts, organizations, positions, hierarchyLinks, records, exportLastModified, collectionVersion,
+                actorSource = parliamentaryActors?.Source, actorDocumentId = parliamentaryActors?.DocumentId
             }, write: true, token);
         if (rows.Count == 0)
         {
-            throw new InvalidOperationException($"La validation de la source {source} a perdu son verrou.");
+            throw new InvalidOperationException(parliamentaryActors is null
+                ? $"La validation de la source {source} a perdu son verrou."
+                : $"Le bail ou le référentiel parlementaire projeté a changé pendant la validation de {source}.");
         }
         activity?.SetTag("source", source);
         activity?.SetTag("event.id", unchanged ? null : eventId);
@@ -103,12 +119,17 @@ internal sealed partial class GraphStore
                 SET state.currentDocumentId = document.id,
                     state.publishedAt = coalesce(event.sourcePublishedAt, document.publishedAt),
                     state.projectedSequence = event.aggregateSequence, state.lastSuccessfulAt = $now,
-                    state.organizations = coalesce(event.organizations, state.organizations), state.positions = event.positions,
+                    state.organizations = coalesce(event.organizations, state.organizations),
+                    state.positions = coalesce(event.positions, state.positions),
                     state.hierarchyLinks = coalesce(event.hierarchyLinks, state.hierarchyLinks),
                     state.records = coalesce(event.records, state.records),
+                    state.collectionVersion = coalesce(event.collectionVersion, state.collectionVersion),
                     state.exportLastModified = coalesce(event.exportLastModified, state.exportLastModified),
                     document.imported = true,
-                    document.exportLastModified = coalesce(event.exportLastModified, document.exportLastModified),
+                    document.versionUpdatedAt = CASE WHEN $source IN $voteSources
+                        THEN coalesce(event.exportLastModified, document.versionUpdatedAt) ELSE document.versionUpdatedAt END,
+                    document.exportLastModified = CASE WHEN $source IN $voteSources THEN document.exportLastModified
+                        ELSE coalesce(event.exportLastModified, document.exportLastModified) END,
                     run.status = 'succeeded', run.projectedAt = $now
             )
             FOREACH (_ IN CASE WHEN outcome = 'superseded' AND NOT $rebuild THEN [1] ELSE [] END |
@@ -123,7 +144,7 @@ internal sealed partial class GraphStore
             new
             {
                 eventId = snapshot.EventId.ToString("D"), source = snapshot.Source, documentId = snapshot.SourceDocumentId,
-                sequence = snapshot.AggregateSequence, now, rebuild
+                sequence = snapshot.AggregateSequence, now, rebuild, voteSources = new[] { AssembleeVotes.Source, SenatVotes.Source }
             }, write: true, token);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException($"Le message de la source {snapshot.Source} ne correspond à aucun événement validé.");

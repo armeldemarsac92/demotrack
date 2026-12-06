@@ -23,7 +23,7 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 
     public async Task<AssembleeSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
-        var (payload, document, _) = await DownloadAsync(ExportUrl, "Députés en exercice, mandats et organes", 16 * MiB,
+        var (payload, document, versionUpdatedAt) = await DownloadAsync(ExportUrl, "Députés en exercice, mandats et organes", 16 * MiB,
             cancellationToken);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
         activity?.SetTag("source", Source);
@@ -102,7 +102,7 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             throw new InvalidDataException("L’export de l’Assemblée ne contient aucun mandat de député exploitable.");
         }
 
-        return new AssembleeSnapshot(document, actors, bodies.Values.ToArray(), mandates, received, excluded, rejected);
+        return new AssembleeSnapshot(document, actors, bodies.Values.ToArray(), mandates, received, excluded, rejected, versionUpdatedAt);
     }
 
     public async IAsyncEnumerable<AssembleeScrutin> ReadVotesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
@@ -344,7 +344,8 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 }
 
 internal sealed record AssembleeSnapshot(SourceDocument Document, IReadOnlyList<AssembleeActor> Actors,
-    IReadOnlyList<AssembleeBody> Bodies, IReadOnlyList<AssembleeMandate> Mandates, int Received, int Excluded, int Rejected);
+    IReadOnlyList<AssembleeBody> Bodies, IReadOnlyList<AssembleeMandate> Mandates, int Received, int Excluded, int Rejected,
+    string? VersionUpdatedAt);
 internal sealed record AssembleeActor(string ExternalId, string GivenName, string FamilyName, string Locator);
 internal sealed record AssembleeBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record AssembleeMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,

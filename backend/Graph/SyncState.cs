@@ -31,6 +31,17 @@ internal sealed partial class GraphStore
         return rows.Count != 0;
     }
 
+    public async Task<bool> HasAcceptedParliamentSnapshotAsync(string source, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            """
+            MATCH (state:SourceState {id: $source})
+            WHERE state.acceptedDocumentId IS NOT NULL
+            RETURN state.id
+            """, new { source }, write: false, token);
+        return rows.Count > 0;
+    }
+
     public async Task<string[]> FollowedDecpFilenamesAsync(CancellationToken token)
     {
         var rows = await ExecuteAsync(
@@ -61,17 +72,17 @@ internal sealed partial class GraphStore
         return rows.Select(row => (string)row["siren"]).ToArray();
     }
 
-    public async Task<bool> IsBoundToCurrentActorsAsync(string source, string actorSource, CancellationToken token)
+    public async Task<bool> IsAcceptedSnapshotBoundToActorsAsync(string source, string actorDocumentId, CancellationToken token)
     {
         var projectionPrefix = source is AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource
             ? AmendmentAuthorshipVersion : "";
         var rows = await ExecuteAsync(
             """
-            MATCH (state:SourceState {id: $source}), (actors:SourceState {id: $actorSource})
-            WHERE state.currentDocumentId IS NOT NULL
-                AND state.collectionVersion = $projectionPrefix + actors.currentDocumentId
+            MATCH (state:SourceState {id: $source})
+            WHERE state.acceptedDocumentId IS NOT NULL
+                AND state.acceptedCollectionVersion = $projectionPrefix + $actorDocumentId
             RETURN state.id
-            """, new { source, actorSource, projectionPrefix }, write: false, token);
+            """, new { source, actorDocumentId, projectionPrefix }, write: false, token);
         return rows.Count > 0;
     }
 
