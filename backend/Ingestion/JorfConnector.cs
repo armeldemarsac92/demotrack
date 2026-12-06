@@ -9,7 +9,10 @@ using System.Xml.Linq;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record JorfSnapshot(SourceDocument Document, IReadOnlyList<JorfAct> Acts, int Texts, int Articles);
+internal sealed record JorfSnapshot(
+    SourceDocument Document, IReadOnlyList<JorfAct> Acts, int Texts, int Articles, JorfStockWindow? Stock);
+
+internal sealed record JorfStockWindow(string Selector, DateOnly Start, DateOnly End);
 
 internal sealed record JorfAct(
     string Id, string JorfText, string? Nor, string Title, string Nature, string Url,
@@ -27,7 +30,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     private const int MaxTarBytes = 128 * 1024 * 1024;
     private const int MaxXmlBytes = 8 * 1024 * 1024;
     private const int MaxEntries = 24_000;
-    private const int RecentPublicationDays = 30;
+    internal const int RecentPublicationDays = 30;
     private const string NamePattern = @"(?:M\.|Mme)\s+(?<name>\p{Lu}[\p{L}\p{M}'’\-]*(?:\s+(?:(?:de|du|des|d'|d’|la|van|von)\s+)*\p{Lu}[\p{L}\p{M}'’\-]*)+)";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
 
@@ -42,13 +45,20 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         if (archiveName.StartsWith("stock:", StringComparison.Ordinal))
         {
             var selection = StockSelection().Match(archiveName);
-            int? year = selection.Success ? int.Parse(selection.Groups["year"].ValueSpan, CultureInfo.InvariantCulture) : null;
-            if (year is null or < 1990)
+            if (!selection.Success)
             {
-                throw new ArgumentException("Indiquez une année JORF au format stock:AAAA, à partir de 1990.", nameof(archiveName));
+                throw new ArgumentException("Indiquez une année ou une plage JORF au format stock:AAAA ou stock:AAAA-AAAA.", nameof(archiveName));
             }
 
-            return await ReadLatestStockAsync(year, cancellationToken);
+            var firstYear = int.Parse(selection.Groups["first"].ValueSpan, CultureInfo.InvariantCulture);
+            var last = selection.Groups["last"];
+            var lastYear = last.Success ? int.Parse(last.ValueSpan, CultureInfo.InvariantCulture) : firstYear;
+            if (firstYear < 1990 || lastYear < firstYear)
+            {
+                throw new ArgumentException("Les années JORF doivent être croissantes et commencer en 1990 ou après.", nameof(archiveName));
+            }
+
+            return await ReadLatestStockAsync((firstYear, lastYear), cancellationToken);
         }
 
         var archiveDate = GetArchiveDate(archiveName);
@@ -70,16 +80,16 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     }
 
     private JorfSnapshot CreateSnapshot(
-        ParsedArchive parsed, string archiveName, string url, DateOnly archiveDate, string hash, int? publicationYear = null)
+        ParsedArchive parsed, string archiveName, string url, DateOnly archiveDate, string hash, JorfStockWindow? stock = null)
     {
-        var documentId = publicationYear is { } year
-            ? $"jorf:{hash}:year:{year.ToString(CultureInfo.InvariantCulture)}"
+        var documentId = stock is { Selector: not "stock" }
+            ? $"jorf:{hash}:year:{stock.Selector[6..]}"
             : $"jorf:{hash}";
         var document = new SourceDocument(
             documentId, "Direction de l’information légale et administrative (DILA)", Dataset,
             archiveName, url, Dataset, clock.GetUtcNow().ToString("O"), IsoDate(archiveDate),
             archiveName, "Licence ouverte Etalab 2.0", hash);
-        return new JorfSnapshot(document, parsed.Acts, parsed.Texts, parsed.Articles);
+        return new JorfSnapshot(document, parsed.Acts, parsed.Texts, parsed.Articles, stock);
     }
 
     private static DateOnly GetArchiveDate(string archiveName)
@@ -88,7 +98,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             !DateTime.TryParseExact(archiveName.AsSpan(5, 15), "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var archiveTime) || archiveTime.Year < 1990)
         {
-            throw new ArgumentException("Indiquez « stock », « stock:AAAA » ou un fichier quotidien DILA au format JORF_aaaaMMdd-HHmmss.tar.gz.", nameof(archiveName));
+            throw new ArgumentException("Indiquez « stock », « stock:AAAA », « stock:AAAA-AAAA » ou un fichier quotidien DILA au format JORF_aaaaMMdd-HHmmss.tar.gz.", nameof(archiveName));
         }
 
         return DateOnly.FromDateTime(archiveTime);
@@ -147,9 +157,10 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             XmlResolver = null,
             MaxCharactersInDocument = MaxXmlBytes
         };
-        var structures = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var structures = new Dictionary<long, long[]>();
         var versions = new Dictionary<string, TextVersion>(StringComparer.Ordinal);
-        var statements = new Dictionary<string, ArticleStatements>(StringComparer.Ordinal);
+        var statements = new Dictionary<long, ArticleStatements>();
+        var retention = stock ? new StockRetention() : null;
         var stockXmlBuffer = stock ? new byte[MaxXmlBytes] : null;
         var entries = 0;
         var textCount = 0;
@@ -196,9 +207,13 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             {
                 articleCount++;
                 var article = ReadArticle(xml, id, path, window);
-                if (article is not null && !statements.TryAdd(id, article))
+                if (article is not null)
                 {
-                    throw new InvalidDataException("L’archive JORF contient des extraits d’article en double.");
+                    retention?.Add(article.RetainedBytes);
+                    if (!statements.TryAdd(NumericId(id), article))
+                    {
+                        throw new InvalidDataException("L’archive JORF contient des extraits d’article en double.");
+                    }
                 }
             }
             else if (isStructure && xml.Name == "TEXTELR" && TextId().IsMatch(id))
@@ -210,8 +225,10 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                 }
 
                 var links = xml.Element("STRUCT")?.Elements("LIEN_ART")
-                    .Select(link => (string?)link.Attribute("id")).OfType<string>().Distinct().ToArray() ?? [];
-                if (!structures.TryAdd(id, links))
+                    .Select(link => (string?)link.Attribute("id")).OfType<string>()
+                    .Where(link => ArticleId().IsMatch(link)).Select(NumericId).Distinct().ToArray() ?? [];
+                retention?.Add(128 + (long)sizeof(long) * links.Length);
+                if (!structures.TryAdd(NumericId(id), links))
                 {
                     throw new InvalidDataException("L’archive JORF contient des structures de texte en double.");
                 }
@@ -220,19 +237,18 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             {
                 textCount++;
                 var version = ReadVersion(xml, common, window);
-                if (version is not null && !versions.TryAdd(id, version))
+                if (version is not null)
                 {
-                    throw new InvalidDataException("L’archive JORF contient des versions d’acte en double.");
+                    retention?.Add(version.RetainedBytes);
+                    if (!versions.TryAdd(id, version))
+                    {
+                        throw new InvalidDataException("L’archive JORF contient des versions d’acte en double.");
+                    }
                 }
             }
             else
             {
                 throw new InvalidDataException("Le type d’une entrée XML JORF ne correspond pas à son fichier.");
-            }
-
-            if (stock && (structures.Count > MaxEntries || versions.Count > MaxEntries || statements.Count > MaxEntries))
-            {
-                throw new InvalidDataException("Le stock JORF dépasse la limite de documents à rapprocher.");
             }
         }
 
@@ -245,7 +261,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         foreach (var (id, version) in versions)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!structures.TryGetValue(id, out var articleIds))
+            if (!structures.TryGetValue(NumericId(id), out var articleIds))
             {
                 continue;
             }
@@ -264,6 +280,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
             if (facts.Count > 0)
             {
+                retention?.Add(512 + (long)IntPtr.Size * facts.Capacity);
                 acts.Add(new JorfAct($"jorf:act:{id}", id, version.Nor, version.Title, version.Nature,
                     $"https://www.legifrance.gouv.fr/jorf/id/{id}", IsoDate(version.PublishedAt),
                     version.SignedAt is { } signedAt ? IsoDate(signedAt) : null,
@@ -411,6 +428,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     private static string IsoDate(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    private static long NumericId(string id) => long.Parse(id.AsSpan(8), CultureInfo.InvariantCulture);
+
     private static string? Field(XElement? element, string name) =>
         element?.Element(name)?.Value.Trim() is { Length: > 0 } value ? value : null;
 
@@ -418,10 +437,19 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         ((string?)element?.Attribute(name))?.Trim() is { Length: > 0 } value ? value : null;
 
     private sealed record TextVersion(
-        string Title, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, string? Authority, string? Ministry);
+        string Title, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, string? Authority, string? Ministry)
+    {
+        public long RetainedBytes => 384 + 2L *
+            (Title.Length + Nature.Length + (Nor?.Length ?? 0) + (Authority?.Length ?? 0) + (Ministry?.Length ?? 0));
+    }
 
     private sealed record ArticleStatements(
-        string TextId, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, IReadOnlyList<JorfFact> Facts);
+        string TextId, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, IReadOnlyList<JorfFact> Facts)
+    {
+        public long RetainedBytes => 256 + 2L * (TextId.Length + Nature.Length + (Nor?.Length ?? 0)) +
+            Facts.Sum(fact => 320 + 2L * (fact.Id.Length + fact.Kind.Length + fact.PersonName.Length +
+                (fact.EffectiveAt?.Length ?? 0) + fact.ArticleId.Length + fact.Locator.Length + fact.Excerpt.Length));
+    }
 
     private sealed record ParsedArchive(IReadOnlyList<JorfAct> Acts, int Texts, int Articles);
 
@@ -433,7 +461,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         public bool Includes(DateOnly date) => date >= Start && date <= End;
     }
 
-    [GeneratedRegex(@"\Astock:(?<year>[0-9]{4})\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\Astock:(?<first>[0-9]{4})(?:-(?<last>[0-9]{4}))?\z", RegexOptions.CultureInvariant)]
     private static partial Regex StockSelection();
 
     [GeneratedRegex(@"\AJORF_[0-9]{8}-[0-9]{6}\.tar\.gz\z", RegexOptions.CultureInvariant)]
