@@ -29,7 +29,7 @@ internal sealed partial class GraphStore
                     RETURN DISTINCT position
                 },
                 unresolvedIdentityGroups: COUNT {
-                    MATCH (:IdentityCandidateGroup {status: 'unresolved'})
+                    MATCH (:IdentityCandidateGroup {status: 'unresolved', lastObservedAt: $now})
                 },
                 eventsWithoutOutbox: COUNT {
                     MATCH (event:DomainEvent)
