@@ -58,7 +58,8 @@ internal sealed partial class GraphStore
             ["decisionId"] = $"jorf:decision:{fact.Id}", ["personId"] = $"jorf:person:{fact.Id}",
             ["kind"] = fact.Kind, ["personName"] = fact.PersonName, ["effectiveAt"] = fact.EffectiveAt,
             ["articleId"] = fact.ArticleId, ["locator"] = fact.Locator, ["excerpt"] = fact.Excerpt,
-            ["contextLocator"] = fact.ContextLocator, ["contextExcerpt"] = fact.ContextExcerpt
+            ["contextLocator"] = fact.ContextLocator, ["contextExcerpt"] = fact.ContextExcerpt,
+            ["governmentRole"] = fact.GovernmentRole
         }));
         foreach (var batch in records.Chunk(250))
         {
@@ -83,7 +84,8 @@ internal sealed partial class GraphStore
                     proof.publishedAt = row.publishedAt, proof.signedAt = row.signedAt, proof.authority = row.authority,
                     proof.ministry = row.ministry, proof.effectiveAt = row.effectiveAt, proof.articleId = row.articleId,
                     proof.locator = row.locator, proof.excerpt = row.excerpt,
-                    proof.contextLocator = row.contextLocator, proof.contextExcerpt = row.contextExcerpt
+                    proof.contextLocator = row.contextLocator, proof.contextExcerpt = row.contextExcerpt,
+                    proof.governmentRole = row.governmentRole
                 """, new Dictionary<string, object?> { ["rows"] = batch }, cancellationToken, source, allowEmpty: true);
         }
     }
