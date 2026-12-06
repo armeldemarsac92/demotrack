@@ -36,7 +36,7 @@ internal sealed partial class GraphStore
             MERGE (position:Position {id: row.id})
             ON CREATE SET position.status = 'documented', position.sector = row.sector
             MERGE (person)-[:HELD]->(position)
-            MERGE (position)-[:AT]->(organization)
+            MERGE (position)-[:AT {documentId: document.id}]->(organization)
             MERGE (position)-[proof:SUPPORTED_BY]->(document)
             SET proof.locator = row.locator, proof.nature = 'institutional-biography', proof.title = row.title,
                 proof.startDate = row.startDate, proof.endDate = row.endDate, proof.sector = row.sector
