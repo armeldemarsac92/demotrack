@@ -22,7 +22,7 @@ internal sealed class DecpImport(
                 if (document is null)
                 {
                     document = record.Document;
-                    prior = await graph.GetCurrentDecpPublicationAsync(document.Filename, token);
+                    prior = await graph.GetLatestDecpPublicationAsync(document.Filename, token);
                     unchanged = prior?.Id == document.Id && prior.IdentifiersValidated;
                     if (!unchanged)
                     {
@@ -72,18 +72,17 @@ internal sealed class DecpImport(
                     if (missing > 0)
                     {
                         throw new InvalidDataException(
-                            $"La ressource DECP de {month} omet {missing} marchés de la version déjà publiée.");
+                            $"La ressource DECP de {month} omet {missing} marchés de la version déjà validée.");
                     }
                 }
             }
 
-            var publishedAt = prior?.Id == document.Id ? prior.PublishedAt : document.PublishedAt;
-            await graph.CompleteDecpAsync(runId, document.Id, publishedAt, unchanged,
+            await graph.AcceptDecpSnapshotAsync(runId, document, prior, unchanged,
                 clock.GetUtcNow().ToString("O"), counts, token);
             logger.LogInformation("Import {Source} {ImportId}. {Month}, {Contracts} marchés, {Versions} versions, {Duplicates} doublons exacts",
                 Source, runId, month, counts.Contracts, counts.Versions, counts.Occurrences - counts.Versions);
             return unchanged;
-        }, cancellationToken);
+        }, cancellationToken, changedOutcome: "accepted");
 
     private static void EnsurePublicationDate(string? priorDate, string? candidateDate)
     {
