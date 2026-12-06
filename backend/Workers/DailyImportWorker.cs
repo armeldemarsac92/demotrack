@@ -323,7 +323,7 @@ internal sealed class DailyImportWorker(
     {
         var actors = await ProbeAsync(AssembleeConnector.Source, AssembleeConnector.ExportUrl,
             services.GetRequiredService<AssembleeImport>().RunAsync, token,
-            force: !await graph.HasAcceptedSnapshotAsync(AssembleeConnector.Source, token));
+            force: !await graph.HasAcceptedSnapshotAsync(AssembleeConnector.Source, token, AssembleeImport.MandateDocumentSuffix));
         if (!actors.Succeeded) return actors;
 
         var actorDocumentId = await graph.CurrentParliamentActorsAsync(AssembleeConnector.Source, token);

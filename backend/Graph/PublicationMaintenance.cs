@@ -93,19 +93,26 @@ internal sealed partial class GraphStore
                     MATCH (review)-[:HAS_CANDIDATE]->(other:Person) WHERE other <> target
                 }
                 RETURN DISTINCT review
-            } AS emptyReviews
+            } AS emptyReviews, COLLECT {
+                MATCH (vote:UnresolvedVote {personId: $id}) RETURN vote
+            } AS unresolvedVotes
             WITH withdrawal, CASE
-                    WHEN target IS NOT NULL OR size(correctedPositions) > 0 THEN 'purged'
+                    WHEN target IS NOT NULL OR size(correctedPositions) > 0 OR size(unresolvedVotes) > 0 THEN 'purged'
                     WHEN withdrawal.purgedAt IS NOT NULL THEN 'already_purged'
                     ELSE 'unsupported_or_missing_target'
                 END AS status,
                 correctedPositions + CASE WHEN target IS NULL THEN [] ELSE [target] + personalFacts
                     + [entry IN declarationPositions WHERE entry.exclusive | entry.position] END AS facts,
                 [entry IN declarationPositions WHERE NOT entry.exclusive | entry.position.id] AS preservedPositionIds,
-                emptyReviews
+                emptyReviews, unresolvedVotes
             FOREACH (_ IN CASE WHEN status = 'purged' THEN [1] ELSE [] END |
                 SET withdrawal.purgedAt = coalesce(withdrawal.purgedAt, $now))
-            WITH status, facts, preservedPositionIds, emptyReviews
+            WITH status, facts, preservedPositionIds, emptyReviews, unresolvedVotes
+            CALL (unresolvedVotes) {
+                UNWIND unresolvedVotes AS vote
+                DETACH DELETE vote
+                RETURN count(*) AS deletedUnresolvedVotes
+            }
             CALL (facts) {
                 UNWIND facts AS fact
                 WITH fact, facts
@@ -196,12 +203,12 @@ internal sealed partial class GraphStore
                 SET tombstone.purgedAt = coalesce(tombstone.purgedAt, $now)
                 DETACH DELETE fact)
             FOREACH (review IN emptyReviews | DETACH DELETE review)
-            WITH status, facts, emptyReviews, deletedProofs + deletedHatvpProofs AS deletedProofs
+            WITH status, facts, emptyReviews, deletedUnresolvedVotes, deletedProofs + deletedHatvpProofs AS deletedProofs
             CALL () {
                 MATCH (capture:InternalEvidenceCollection {source: 'wikidata', personId: $id})
                 REMOVE capture.payload
             }
-            RETURN status, size(facts) + size(emptyReviews) AS deletedNodes, deletedProofs
+            RETURN status, size(facts) + size(emptyReviews) + deletedUnresolvedVotes AS deletedNodes, deletedProofs
             """,
             new { id, now }, write: true, cancellationToken);
 

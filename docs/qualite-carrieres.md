@@ -64,3 +64,9 @@ L’index HATVP fournit l’identifiant du parlementaire transmis par son instit
 Les deux premiers lots de qualification ont lu 48 XML officiels parmi 1 574 références éligibles. Ils ont projeté 37 liens concernant 26 acteurs de l’Assemblée et 11 du Sénat. Une fiche de chaque chambre a été ouverte avec les fonctions issues des deux sources et les localisateurs des preuves. Les activités HATVP conservent leur caractère déclaratif.
 
 Le relevé des XML a aussi montré que « Département d’élection » désigne un champ du formulaire. La nouvelle dérivation a remplacé la photographie issue des mêmes octets. Elle publie 52 460 activités professionnelles et 258 mandats dont la valeur désigne un organisme. Le titre du mandat et sa référence restent attachés à la déclaration. Le second import de la même version a conservé la photographie. [Export global officiel](https://www.hatvp.fr/livraison/merge/declarations.xml)
+
+## Scrutins historiques de l’Assemblée nationale
+
+Le référentiel AMO20 inclut les députés sortis de la législature courante et les mandats parlementaires qui leur sont rattachés. Le fichier contient les identifiants correspondant aux 90 001 positions initialement sans acteur. Sur la copie de qualification, la projection finale relie les 1 519 969 positions des 10 362 scrutins à un acteur exact, avec zéro position sans acteur ou sans scrutin. Le référentiel projeté comprend 657 acteurs et 19 396 mandats. [Export officiel de l’Assemblée nationale](https://data.assemblee-nationale.fr/acteurs/deputes-en-exercice)
+
+Pour le scrutin VTANR5L17V2657, la route de consultation restitue un vote « pour » avec le mandat PM842426 et le localisateur d’origine. Les positions pour lesquelles un futur export ne donne pas d’acteur correspondant sont conservées à l’intérieur de la projection pour ce jeu de données. Le flux de consultation présente les positions dont l’attribution est attestée.

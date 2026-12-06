@@ -10,9 +10,11 @@ namespace Demotrack.Ingestion;
 internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "assemblee";
-    public const string ExportUrl = "https://data.assemblee-nationale.fr/static/openData/repository/17/amo/deputes_actifs_mandats_actifs_organes_divises/AMO40_deputes_actifs_mandats_actifs_organes_divises.json.zip";
+    public const string ExportUrl = "https://data.assemblee-nationale.fr/static/openData/repository/17/amo/deputes_senateurs_ministres_legislature/AMO20_dep_sen_min_tous_mandats_et_organes.json.zip";
     public const string VotesUrl = "https://data.assemblee-nationale.fr/static/openData/repository/17/loi/scrutins/Scrutins.json.zip";
     private const string Legislature = "17";
+    private const string ActorDirectory = "json/acteur";
+    private const string BodyDirectory = "json/organe";
     private const int MaxAttempts = 3;
     private const int MaxEntries = 50_000;
     private const int MaxEntryBytes = 512 * 1024;
@@ -23,8 +25,8 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 
     public async Task<AssembleeSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
-        var (payload, document, versionUpdatedAt) = await DownloadAsync(ExportUrl, "Députés en exercice, mandats et organes", 16 * MiB,
-            cancellationToken);
+        var (payload, document, versionUpdatedAt) = await DownloadAsync(ExportUrl,
+            "Acteurs, mandats et organes de la XVIIe législature", 16 * MiB, cancellationToken);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
         activity?.SetTag("source", Source);
         using var archive = OpenArchive(payload, 64L * MiB);
@@ -36,21 +38,29 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
         var excluded = 0;
         var rejected = 0;
 
-        foreach (var entry in archive.Entries.Where(entry => entry.FullName.StartsWith("acteur/", StringComparison.Ordinal)))
+        foreach (var entry in archive.Entries.Where(entry => entry.FullName.StartsWith(ActorDirectory + "/", StringComparison.Ordinal)))
         {
             using var json = await ReadEntryAsync(entry, cancellationToken);
             var actor = json.RootElement.GetProperty("acteur");
             var actorId = ReadId(actor.GetProperty("uid"), "#text", "PA");
-            CheckEntry(entry, "acteur", actorId);
-            var identity = actor.GetProperty("etatCivil").GetProperty("ident");
+            CheckEntry(entry, ActorDirectory, actorId);
             var actorLocator = $"{entry.FullName}#$.acteur";
+            var mandateField = actor.GetProperty("mandats").GetProperty("mandat");
+            var actorMandates = Items(mandateField, $"{actorLocator}.mandats.mandat").ToArray();
+            received += actorMandates.Length;
+            if (!actorMandates.Any(item => Text(item.Element, "legislature") == Legislature &&
+                Text(item.Element, "typeOrgane") == "ASSEMBLEE"))
+            {
+                excluded += actorMandates.Length;
+                continue;
+            }
+
+            var identity = actor.GetProperty("etatCivil").GetProperty("ident");
             actors.Add(new AssembleeActor(actorId, RequiredText(identity, "prenom"), RequiredText(identity, "nom"),
                 $"{actorLocator}.etatCivil.ident"));
 
-            var mandateField = actor.GetProperty("mandats").GetProperty("mandat");
-            foreach (var (mandate, locator) in Items(mandateField, $"{actorLocator}.mandats.mandat"))
+            foreach (var (mandate, locator) in actorMandates)
             {
-                received++;
                 var type = RequiredText(mandate, "typeOrgane");
                 if (Text(mandate, "legislature") != Legislature || !IsParliamentaryMandate(type))
                 {
@@ -75,11 +85,11 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                 var bodyId = ReadId(mandate.GetProperty("organes"), "organeRef", "PO");
                 if (!bodies.TryGetValue(bodyId, out var body))
                 {
-                    var bodyEntry = archive.GetEntry($"organe/{bodyId}.json")
+                    var bodyEntry = archive.GetEntry($"{BodyDirectory}/{bodyId}.json")
                         ?? throw new InvalidDataException("L’organe référencé dans un mandat est absent de l’export de l’Assemblée.");
                     using var bodyJson = await ReadEntryAsync(bodyEntry, cancellationToken);
                     var organ = bodyJson.RootElement.GetProperty("organe");
-                    CheckEntry(bodyEntry, "organe", ReadId(organ, "uid", "PO"));
+                    CheckEntry(bodyEntry, BodyDirectory, ReadId(organ, "uid", "PO"));
                     body = new AssembleeBody(bodyId, RequiredText(organ, "libelle"), RequiredText(organ, "codeType"),
                         $"{bodyEntry.FullName}#$.organe");
                     bodies.Add(bodyId, body);

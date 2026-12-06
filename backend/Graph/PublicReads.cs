@@ -354,6 +354,8 @@ internal sealed partial class GraphStore
                 RETURN coalesce(target.stableId, target.id) AS targetId
                 UNION
                 MATCH (amendment:Amendment {stableId: $id}) RETURN amendment.stableId AS targetId
+                UNION
+                MATCH (:UnresolvedVote {personId: $id}) RETURN DISTINCT $id AS targetId
             }
             MERGE (withdrawal:Withdrawal {id: targetId})
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
