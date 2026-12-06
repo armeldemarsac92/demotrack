@@ -20,31 +20,47 @@ internal sealed partial class GraphStore
     private const string VisibleOrganization =
         "NOT EXISTS { MATCH (:Withdrawal {id: organization.id}) }";
 
-    private const string VisiblePosition =
+    // Older biographies identify the organization through the record proof for that position and document.
+    private static string PositionOrganization(string position, string relation, string organization) => $$"""
+        ({{relation}}.documentId = document.id OR ({{relation}}.documentId IS NULL AND (
+            NOT {{position}}.id STARTS WITH 'biographies:position:' OR (
+                NOT EXISTS { MATCH ({{position}})-[:AT {documentId: document.id}]->(:Organization) }
+                AND EXISTS {
+                    MATCH ({{organization}})-[:DESCRIBED_BY]->(:OrganizationRecord)
+                        -[:SUPPORTED_BY {positionId: {{position}}.id}]->(document)
+                }
+            )
+        )))
+        """;
+
+    private static readonly string VisiblePosition =
         "NOT EXISTS { MATCH (:Withdrawal {id: position.id}) } AND " +
         "NOT EXISTS { MATCH (:Withdrawal {id: position.legacyId}) } AND " +
         "NOT EXISTS { MATCH (:Withdrawal {id: person.id}) } AND " +
         "NOT EXISTS { MATCH (position)-[:DECLARED_IN]->(declaration:Declaration) " +
-        "MATCH (:Withdrawal {id: declaration.id}) } AND " + VisibleOrganization;
+        "MATCH (:Withdrawal {id: declaration.id}) } AND " + VisibleOrganization +
+        " AND " + PositionOrganization("position", "relation", "organization");
 
-    private const string VisibleRecordProof =
-        "(recordProof.positionId IS NULL OR EXISTS { " +
-        "MATCH (person:Person)-[:HELD]->(position:Position {id: recordProof.positionId}) WHERE " + VisiblePosition + " })";
+    private static readonly string VisibleRecordProof = $$"""
+        (recordProof.positionId IS NULL OR EXISTS {
+            MATCH (person:Person)-[:HELD]->(position:Position {id: recordProof.positionId})-[relation:AT]->(organization)
+            MATCH (position)-[:SUPPORTED_BY]->(document)
+            WHERE {{VisiblePosition}}
+        })
+        """;
 
     private const string OrganizationEntity =
         "organization { .id, name: record.name, kind: 'organization', subtitle: record.type }";
 
     private const string PersonEntity = "person { .id, name: coalesce(nameProof.name, person.name), kind: 'person' }";
 
-    private const string VisibleSourceDocument = """
+    private static readonly string VisibleSourceDocument = $$"""
         (document.connector IS NULL OR document.connector <> 'biographies' OR EXISTS {
             MATCH (state:SourceState {id: 'biographies'})
             MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
-            MATCH (position)-[:AT]->(organization:Organization)
+            MATCH (position)-[relation:AT]->(organization:Organization)
             WHERE document.id IN state.currentDocumentIds
-                AND NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
-                AND NOT EXISTS { MATCH (:Withdrawal {id: position.id}) }
-                AND NOT EXISTS { MATCH (:Withdrawal {id: organization.id}) }
+                AND {{VisiblePosition}}
         })
         """;
 
@@ -75,7 +91,7 @@ internal sealed partial class GraphStore
                 UNION
                 {{ActiveSnapshot}}
                 MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-                MATCH (position)-[:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+                MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
                 WHERE ($kind IS NULL OR $kind = 'person') AND ($source IS NULL OR state.id = $source)
                     AND {{VisiblePosition}}
                 OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
@@ -158,7 +174,7 @@ internal sealed partial class GraphStore
                     ORDER BY entity.name, entity.id LIMIT 250
                 },
                 positions: COLLECT {
-                    MATCH (person:Person)-[:HELD]->(position:Position)-[:AT]->(organization)
+                    MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization)
                     MATCH (position)-[proof:SUPPORTED_BY]->(document)
                     WHERE {{VisiblePosition}}
                     OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
@@ -181,7 +197,7 @@ internal sealed partial class GraphStore
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
             WITH person, coalesce(nameProof.name, person.name) AS name, COLLECT {
                 MATCH (person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-                MATCH (position)-[:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+                MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
                 WHERE {{VisiblePosition}}
                 RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
                     startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
@@ -211,7 +227,7 @@ internal sealed partial class GraphStore
                 },
                 persons: COUNT {
                     {{ActiveSnapshot}}
-                    MATCH (person:Person)-[:HELD]->(position:Position)-[:AT]->(organization:Organization)
+                    MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization:Organization)
                     MATCH (position)-[:SUPPORTED_BY]->(document) WHERE {{VisiblePosition}}
                     RETURN DISTINCT person
                     UNION
@@ -222,7 +238,7 @@ internal sealed partial class GraphStore
                 },
                 positions: COUNT {
                     {{ActiveSnapshot}}
-                    MATCH (person:Person)-[:HELD]->(position:Position)-[:AT]->(organization:Organization)
+                    MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization:Organization)
                     MATCH (position)-[:SUPPORTED_BY]->(document) WHERE {{VisiblePosition}}
                 },
                 hierarchyLinks: COUNT {
