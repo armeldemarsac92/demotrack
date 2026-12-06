@@ -270,7 +270,7 @@ internal sealed partial class GraphStore
     private static string CanonicalIdentityMatch => $$"""
         MATCH (canonical:CanonicalPerson)-[:RESOLVED_FROM]->(link:IdentityLink {active: true})
         WHERE NOT coalesce(link.reconciliationDisabled, false) AND link.reviewSequence = link.projectedSequence
-            AND ($id = canonical.id OR $id IN [link.biographyId, link.senatorId])
+            AND ($id IS NULL OR $id = canonical.id OR $id IN [link.biographyId, link.senatorId])
             AND NOT EXISTS { MATCH (:Withdrawal {id: canonical.id}) }
         MATCH (biographies:SourceState {id: 'biographies'}), (senate:SourceState {id: 'senat'})
         WHERE link.biographyCollectionVersion = biographies.collectionVersion

@@ -136,6 +136,7 @@ if (args.Length != 0)
         or ["import", "cada", _, _] or ["verify", "recusals-archives"] or ["withdraw", _, _]
         or ["purge-withdrawn", _] or ["identity", "audit" or "reconcile"]
         or ["identity", "revoke" or "restore", _] or ["sync"] or ["quality"]
+        or ["quality", "coverage"]
         or ["outbox", "retry" or "replay", _] or ["outbox", "recover"]
         or ["projection", "rebuild", "entreprises", _]
         or ["projection", "rebuild", "wikidata" or "cada" or "identity"]
@@ -170,6 +171,14 @@ if (args.Length != 0)
         }
         traces.ForceFlush();
         metrics.ForceFlush();
+        return 0;
+    }
+
+    if (args is ["quality", "coverage"])
+    {
+        var report = await graph.ReadCareerCoverageAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(report));
+        traces.ForceFlush();
         return 0;
     }
 

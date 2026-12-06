@@ -18,13 +18,14 @@ internal sealed partial class GraphStore
         SKIP $skip LIMIT $limit
         """;
 
-    private static string CanonicalCareer => $$"""
+    private static string CanonicalCareerMatch => $$"""
         UNWIND [{person: biography, document: notice}, {person: senator, document: export}] AS observed
         WITH observed.person AS person, observed.document AS document, summary
         {{PersonCareerMatch}}
         WHERE position <> summary AND {{VisiblePosition}}
-        {{PersonCareerEntry}}
         """;
+
+    private static string CanonicalCareer => CanonicalCareerMatch + "\n" + PersonCareerEntry;
 
     public Task<Dictionary<string, object?>[]> CareerAsync(string id, int skip, int limit, CancellationToken token) =>
         id.StartsWith("canonical:person:", StringComparison.Ordinal)

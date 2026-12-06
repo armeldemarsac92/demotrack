@@ -2,6 +2,22 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
+    private static string EarliestPossibleDay(string value) => $"""
+        CASE size({value})
+            WHEN 4 THEN date({value} + '-01-01')
+            WHEN 7 THEN date({value} + '-01')
+            ELSE date({value})
+        END
+        """;
+
+    private static string LatestPossibleDay(string value) => $"""
+        CASE size({value})
+            WHEN 4 THEN date({value} + '-12-31')
+            WHEN 7 THEN date({value} + '-01') + duration('P1M') - duration('P1D')
+            ELSE date({value})
+        END
+        """;
+
     private Task<Dictionary<string, object?>[]> SearchCareersAsync(
         string query, string career, int skip, int limit, CancellationToken token, string? organizationId) =>
         MapsAsync(
@@ -34,16 +50,7 @@ internal sealed partial class GraphStore
                     ELSE coalesce(privateProof.startDate, privateRole.startDate) END AS laterStart
             WHERE $career = 'mixed' OR (
                 earlierEnd IS NOT NULL AND laterStart IS NOT NULL AND
-                CASE size(earlierEnd)
-                    WHEN 4 THEN date(earlierEnd + '-12-31')
-                    WHEN 7 THEN date(earlierEnd + '-01') + duration('P1M') - duration('P1D')
-                    ELSE date(earlierEnd)
-                END <
-                CASE size(laterStart)
-                    WHEN 4 THEN date(laterStart + '-01-01')
-                    WHEN 7 THEN date(laterStart + '-01')
-                    ELSE date(laterStart)
-                END
+                {{LatestPossibleDay("earlierEnd")}} < {{EarliestPossibleDay("laterStart")}}
             )
             WITH person, name, document, publicProof, privateProof, publicRole, privateRole, publicOrg, privateOrg
             ORDER BY publicRole.id, privateRole.id, document.id

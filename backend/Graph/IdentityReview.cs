@@ -2,24 +2,28 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
+    private static string IdentityCandidatePeople => $$"""
+        CALL () {
+            {{ActiveSnapshot}}
+            MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
+            MATCH (position)-[relation:AT]->(organization:Organization)
+            WHERE {{VisiblePosition}}
+            RETURN DISTINCT person
+            UNION
+            MATCH (person:Person)-[:SUBJECT_OF]->(decision:Decision)-[:SUPPORTED_BY]->(:SourceDocument {imported: true})
+            WHERE NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
+                AND NOT EXISTS { MATCH (:Withdrawal {id: decision.id}) }
+            RETURN DISTINCT person
+        }
+        """;
+
     public async Task<(long Groups, long Candidates)> RecordIdentityCandidatesAsync(
         string now, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("identity.resolve");
         var rows = await ExecuteAsync(
             $$"""
-            CALL () {
-                {{ActiveSnapshot}}
-                MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
-                MATCH (position)-[relation:AT]->(organization:Organization)
-                WHERE {{VisiblePosition}}
-                RETURN DISTINCT person
-                UNION
-                MATCH (person:Person)-[:SUBJECT_OF]->(decision:Decision)-[:SUPPORTED_BY]->(:SourceDocument {imported: true})
-                WHERE NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
-                    AND NOT EXISTS { MATCH (:Withdrawal {id: decision.id}) }
-                RETURN DISTINCT person
-            }
+            {{IdentityCandidatePeople}}
             WITH toLower(trim(person.name)) AS searchName, collect(DISTINCT person) AS people
             WHERE size(people) > 1
             MERGE (review:IdentityCandidateGroup {searchName: searchName})
