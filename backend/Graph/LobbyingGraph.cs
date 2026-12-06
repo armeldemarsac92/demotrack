@@ -126,23 +126,23 @@ internal sealed partial class GraphStore
     {
         var rows = await ExecuteAsync(
             """
-            MATCH (document:SourceDocument {id: $documentId, imported: true})
+            MATCH (document:SourceDocument {id: $documentId, connector: $source})
             RETURN document.declarants AS declarants, document.exercises AS exercises, document.activities AS activities,
                 document.clients AS clients, document.lobbyingLastModified AS lastModified
-            """, new { documentId }, write: false, token);
+            """, new { documentId, source = LobbyingSource }, write: false, token);
         var row = rows.Single();
         return new LobbyingCoverage(checked((int)(long)row["declarants"]), checked((int)(long)row["exercises"]),
             checked((int)(long)row["activities"]), checked((int)(long)row["clients"]), row["lastModified"] as string);
     }
 
-    public Task CompleteLobbyingAsync(string runId, SourceDocument document, bool unchanged, string now, int received,
+    public Task AcceptLobbyingSnapshotAsync(string runId, SourceDocument document, bool unchanged, string now, int received,
         int duplicates, LobbyingCoverage coverage, CancellationToken token) =>
-        CompleteSnapshotAsync(LobbyingSource, runId, document, unchanged, now,
+        AcceptSnapshotAsync(LobbyingSource, runId, document, unchanged, now, document.PublishedAt, positions: 0,
             new Dictionary<string, object?>
             {
                 ["received"] = received, ["valid"] = coverage.Declarants, ["rejected"] = 0, ["duplicates"] = duplicates,
                 ["exercises"] = coverage.Exercises, ["activities"] = coverage.Activities, ["clients"] = coverage.Clients
-            }, token);
+            }, token, records: coverage.Declarants, exportLastModified: coverage.LastModified);
 
     public Task<Dictionary<string, object?>[]> LobbyingActivitiesAsync(string organizationId, int skip, int limit, CancellationToken token) =>
         MapsAsync(
