@@ -89,6 +89,8 @@ Sur ce stock, la requête de rapprochement DILA–JORF a d’abord dépassé le 
 
 La revue indépendante a identifié une date d’effet suivie d’une mention « en qualité de » que la version 6 laissait vide. La version 7 restitue le 6 janvier 2025 comme prise d’effet du maintien de Joachim Bendavid. L’arrêté a été signé le 4 avril et publié le 6 avril 2025. Le nouvel import complet du même fichier a conservé les 38 879 identifiants projetés. La comparaison entre les deux éditions retrouve une date d’effet complétée et aucune date précédemment renseignée modifiée. [Arrêté de maintien du 4 avril 2025](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000051430637)
 
+La revue du PR a relevé le cas d’une date placée immédiatement après « en détachement ». Le test ciblé restitue cette date et celle précédant « en qualité de ». Il laisse les dates invalides et les clauses comportant deux dates sans valeur d’effet. Le stock qualifié ne comporte pas de maintien ou de délégation individuelle avec cette date placée immédiatement après l’opération.
+
 ## Scrutins historiques de l’Assemblée nationale
 
 Le référentiel AMO20 inclut les députés sortis de la législature courante et les mandats parlementaires qui leur sont rattachés. Le fichier contient les identifiants correspondant aux 90 001 positions initialement sans acteur. Sur la copie de qualification, la projection finale relie les 1 519 969 positions des 10 362 scrutins à un acteur exact, avec zéro position sans acteur ou sans scrutin. Le référentiel projeté comprend 657 acteurs et 19 396 mandats. [Export officiel de l’Assemblée nationale](https://data.assemblee-nationale.fr/acteurs/deputes-en-exercice)

@@ -93,7 +93,7 @@ internal sealed partial class JorfConnector
             return inheritedDate;
         }
 
-        var dateClause = MeasureEffectiveClause().Match(operation);
+        var dateClause = MeasureEffectiveClause().Match(operation.TrimStart());
         return dateMentions == 1 && dateClause.Success ? ReadEffectiveDate(dateClause.Value) : null;
     }
 
