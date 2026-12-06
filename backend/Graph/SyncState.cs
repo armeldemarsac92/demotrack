@@ -91,7 +91,7 @@ internal sealed partial class GraphStore
                 MATCH (schedule:SourceSchedule) RETURN schedule.id AS source
             }
             WITH source WHERE NOT source STARTS WITH 'entreprises:'
-                AND NOT source IN ['recusals-stock', 'wikidata', 'cada', 'inpi']
+                AND NOT source IN ['recusals-stock', 'wikidata', 'quality', 'cada', 'inpi']
             OPTIONAL MATCH (check:SyncCheck {source: source})
             OPTIONAL MATCH (schedule:SourceSchedule {id: source})
             WITH source, check, schedule, datetime.realtime('+00:00') AS now

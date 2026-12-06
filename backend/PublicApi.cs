@@ -57,6 +57,8 @@ internal static class PublicApi
             Results.Ok(await graph.StatisticsAsync(token)));
         api.MapGet("/data-freshness", async (GraphStore graph, CancellationToken token) =>
             Results.Ok(new { items = await graph.FreshnessAsync(token), checks = await graph.SyncChecksAsync(token) }));
+        api.MapGet("/quality", async (GraphStore graph, CancellationToken token) =>
+            Found(await graph.ReadGraphQualityAsync(token)));
         api.MapGet("/prevention", async (GraphStore graph, string? type, int? page, int? pageSize, CancellationToken token) =>
         {
             if (type is not (null or "avis" or "deports"))

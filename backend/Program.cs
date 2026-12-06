@@ -65,6 +65,7 @@ builder.Services.AddSingleton<BiographyConnector>();
 builder.Services.AddSingleton<BiographyImport>();
 builder.Services.AddSingleton<JorfCatalogueReader>();
 builder.Services.AddSingleton<DailyImportWorker>();
+builder.Services.AddSingleton<QualityChecks>();
 if (args is ["worker"])
 {
     builder.Services.AddEventDelivery<SnapshotProjectionConsumer>(builder.Configuration);
@@ -131,7 +132,8 @@ if (args.Length != 0)
         or "biographies" or "lobbying" or "ethics" or "recusals" or "wikidata" or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
         or ["import", "cada", _, _] or ["withdraw", _, _] or ["purge-withdrawn", _] or ["identity", "audit"] or ["sync"]
-        or ["outbox", "retry" or "replay", _] or ["outbox", "recover"] or ["projection", "rebuild", "dila" or "hatvp"]))
+        or ["outbox", "retry" or "replay", _] or ["outbox", "recover"] or ["projection", "rebuild", "dila" or "hatvp"]
+        or ["quality"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
         return 2;
@@ -153,6 +155,15 @@ if (args.Length != 0)
     }
 
     await graph.InitializeAsync(command.Token);
+    if (args is ["quality"])
+    {
+        var report = await app.Services.GetRequiredService<QualityChecks>().RunAsync(command.Token);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(report));
+        traces.ForceFlush();
+        metrics.ForceFlush();
+        return 0;
+    }
+
     if (args is ["outbox", "recover"])
     {
         var count = await graph.RecoverUnprojectedOutboxAsync(command.Token);

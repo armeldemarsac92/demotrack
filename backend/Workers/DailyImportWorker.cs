@@ -134,7 +134,12 @@ internal sealed class DailyImportWorker(
                 Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
                 CadenceDays: 7, CanWait: true),
-            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true)
+            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true),
+            new("quality", async (_, ct) =>
+            {
+                await services.GetRequiredService<QualityChecks>().RunAsync(ct);
+                return new CheckResult();
+            }, CanWait: true)
         ];
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
         return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}",
