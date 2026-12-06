@@ -25,7 +25,8 @@ internal sealed partial class GraphStore
                 coalesce(state.acceptedOrganizations, state.organizations, 0) AS organizations,
                 coalesce(state.acceptedPositions, state.positions, 0) AS positions,
                 coalesce(state.acceptedHierarchyLinks, state.hierarchyLinks, 0) AS links,
-                coalesce(state.records, 0) AS records, state.exportLastModified AS lastModified,
+                coalesce(state.acceptedRecords, state.records, 0) AS records,
+                coalesce(state.acceptedExportLastModified, state.exportLastModified) AS lastModified,
                 state.collectionVersion AS collectionVersion,
                 state.acceptedDocumentId AS acceptedDocumentId, state.acceptedPublishedAt AS acceptedPublishedAt
             """,
