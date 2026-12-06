@@ -89,5 +89,5 @@ internal sealed partial class GraphStore
             {
                 ["received"] = collection.Received, ["valid"] = collection.Profiles.Count, ["rejected"] = 0,
                 ["excluded"] = collection.Received - collection.Profiles.Count, ["unresolved"] = 0, ["duplicates"] = 0
-            }, token, records: collection.Profiles.Count);
+            }, token, records: collection.Profiles.Count, collectionVersion: document.Sha256);
 }
