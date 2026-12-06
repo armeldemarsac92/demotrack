@@ -10,25 +10,11 @@ internal sealed partial class GraphStore
     {
         var rows = await ExecuteAsync(
             """
-            MATCH (check:SyncCheck {source: $source, status: 'checked'})
+            MATCH (check:SyncCheck {source: $source})
             RETURN check.etag AS etag, check.lastModified AS lastModified
             """,
             new { source }, write: false, token);
         return rows.Count == 0 ? null : new SourceValidator(rows[0]["etag"] as string, rows[0]["lastModified"] as string);
-    }
-
-    public async Task RecordSourceCheckAsync(
-        string source, string checkedAt, string status, SourceValidator? validator, CancellationToken token)
-    {
-        await ExecuteAsync(
-            """
-            MERGE (check:SyncCheck {source: $source})
-            SET check.checkedAt = $checkedAt, check.status = $status
-            FOREACH (_ IN CASE WHEN $acceptValidator THEN [1] ELSE [] END |
-                SET check.etag = $etag, check.lastModified = $lastModified)
-            """,
-            new { source, checkedAt, status, acceptValidator = validator is not null,
-                etag = validator?.Etag, lastModified = validator?.LastModified }, write: true, token);
     }
 
     public async Task<string[]> ImportedJorfFilenamesAsync(CancellationToken token)
@@ -86,7 +72,18 @@ internal sealed partial class GraphStore
     public Task<Dictionary<string, object?>[]> SyncChecksAsync(CancellationToken token) =>
         MapsAsync("""
             MATCH (check:SyncCheck)
-            WHERE NOT check.source STARTS WITH 'entreprises:' AND check.source <> 'recusals-stock'
-            RETURN check {.source, .checkedAt, .status} AS data ORDER BY check.source
+            WHERE NOT check.source STARTS WITH 'entreprises:'
+                AND NOT check.source IN ['recusals-stock', 'wikidata', 'cada', 'inpi']
+            OPTIONAL MATCH (schedule:SourceSchedule {id: check.source})
+            RETURN check {.source, .checkedAt, .status,
+                nextDueAt: toString(schedule.nextDueAt), lastAttemptAt: toString(schedule.lastAttemptAt),
+                lastSuccessAt: toString(schedule.lastSuccessAt), lastFailureAt: toString(schedule.lastFailureAt),
+                lastFailure: schedule.lastFailure, consecutiveFailures: schedule.consecutiveFailures,
+                cadenceDays: schedule.cadenceDays,
+                scheduleStatus: CASE
+                    WHEN schedule.claimId IS NOT NULL AND schedule.leaseUntil > datetime.realtime('UTC') THEN 'running'
+                    WHEN schedule.claimId IS NOT NULL THEN 'interrupted'
+                    ELSE schedule.lastOutcome END
+            } AS data ORDER BY check.source
             """, null, token);
 }

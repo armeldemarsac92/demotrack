@@ -40,6 +40,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT outbox_message_id IF NOT EXISTS FOR (n:OutboxMessage) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT processed_message_id IF NOT EXISTS FOR (n:ProcessedMessage) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX outbox_ready IF NOT EXISTS FOR (n:OutboxMessage) ON (n.status, n.availableAt)",
+            "CREATE CONSTRAINT source_schedule_id IF NOT EXISTS FOR (n:SourceSchedule) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX organization_snapshot IF NOT EXISTS FOR (n:OrganizationRecord) ON (n.documentId)",
             "CREATE INDEX organization_siren IF NOT EXISTS FOR (n:OrganizationRecord) ON (n.siren)",
             "CREATE INDEX decp_siren IF NOT EXISTS FOR (n:Organization) ON (n.decpSiren)",
