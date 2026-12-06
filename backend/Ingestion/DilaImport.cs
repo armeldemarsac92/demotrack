@@ -1,83 +1,38 @@
-using System.Diagnostics;
 using Demotrack.Graph;
 
 namespace Demotrack.Ingestion;
 
 internal sealed class DilaImport(
-    DilaConnector connector, GraphStore graph, TimeProvider clock, ILogger<DilaImport> logger)
+    DilaConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<DilaImport> logger)
 {
-    public async Task<bool> RunAsync(CancellationToken cancellationToken)
-    {
-        var runId = Guid.NewGuid().ToString("N");
-        const string source = DilaConnector.Source;
-        var start = clock.GetUtcNow();
-        using var activity = Telemetry.Activities.StartActivity("ingestion.run");
-        activity?.SetTag("ingestion.source", source);
-        activity?.SetTag("ingestion.run.id", runId);
-        activity?.SetTag("ingestion.connector.version", "1");
+    private const string Source = DilaConnector.Source;
 
-        var lease = await graph.AcquireAsync(source, runId, start.ToString("O"), cancellationToken);
-        if (lease is null)
+    public Task<bool> RunAsync(CancellationToken cancellationToken) =>
+        runner.RunAsync(Source, async (runId, lease, token) =>
         {
-            logger.LogWarning("Import {Source} déjà en cours", source);
-            return false;
-        }
-
-        logger.LogInformation("Début de l’import {Source} {ImportId}", source, runId);
-        var status = "failed";
-        try
-        {
-            var snapshot = await connector.ReadAsync(cancellationToken);
+            var snapshot = await connector.ReadAsync(token);
             using (var validation = Telemetry.Activities.StartActivity("quality.validate"))
             {
                 Validate(snapshot, lease);
             }
 
-            var unchanged = lease.CurrentDocumentId == snapshot.Document.Id;
+            var unchanged = lease.AcceptedDocumentId == snapshot.Document.Id;
             if (!unchanged)
             {
-                await graph.WriteDilaAsync(runId, snapshot, cancellationToken);
+                await graph.WriteDilaAsync(runId, snapshot, token);
             }
 
-            await graph.CompleteDilaAsync(runId, snapshot, unchanged, clock.GetUtcNow().ToString("O"), cancellationToken);
-            status = unchanged ? "unchanged" : "succeeded";
-            CountRecords(source, "received", snapshot.Received);
-            CountRecords(source, "rejected", snapshot.Rejected);
-            CountRecords(source, "identity_unresolved", snapshot.Positions.Count);
-            CountRecords(source, "duplicate", snapshot.Duplicates);
+            await graph.AcceptDilaSnapshotAsync(runId, snapshot, unchanged, clock.GetUtcNow().ToString("O"), token);
+            ImportRunner.Count(Source, "received", snapshot.Received);
+            ImportRunner.Count(Source, "rejected", snapshot.Rejected);
+            ImportRunner.Count(Source, "identity_unresolved", snapshot.Positions.Count);
+            ImportRunner.Count(Source, "duplicate", snapshot.Duplicates);
             logger.LogInformation(
-                "Import {Source} {ImportId} {Status}. Export {Filename}, {Received} reçus, {Organizations} services, {Positions} affectations, {Links} liens, {Rejected} rejetés, {Duplicates} doublons",
-                source, runId, status, snapshot.Document.Filename, snapshot.Received, snapshot.Organizations.Count,
-                snapshot.Positions.Count, snapshot.Hierarchy.Count, snapshot.Rejected, snapshot.Duplicates);
-            return true;
-        }
-        catch (Exception exception)
-        {
-            status = cancellationToken.IsCancellationRequested ? "cancelled" : "failed";
-            var reason = exception.GetType().Name;
-            activity?.SetStatus(ActivityStatusCode.Error, reason);
-            if (exception is HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
-            {
-                Telemetry.ProviderErrors.Add(1, new KeyValuePair<string, object?>("source", source));
-            }
-
-            logger.LogError(exception, "Import {Source} {ImportId} {Status} ({ErrorCategory})", source, runId, status, reason);
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await graph.FailAsync(source, runId, status, reason, clock.GetUtcNow().ToString("O"), cleanup.Token);
-            cancellationToken.ThrowIfCancellationRequested();
-            return false;
-        }
-        finally
-        {
-            activity?.SetTag("ingestion.status", status);
-            var tags = new TagList { { "source", source }, { "status", status } };
-            Telemetry.Imports.Add(1, tags);
-            Telemetry.ImportDuration.Record((clock.GetUtcNow() - start).TotalSeconds, tags);
-        }
-    }
-
-    private static void CountRecords(string source, string outcome, int count) =>
-        Telemetry.Records.Add(count, new TagList { { "source", source }, { "outcome", outcome } });
+                "Observation {Source} {ImportId}. Export {Filename}, {Organizations} services, {Positions} affectations, {Links} liens, {Rejected} rejetés, {Duplicates} doublons, inchangée {Unchanged}",
+                Source, runId, snapshot.Document.Filename, snapshot.Organizations.Count,
+                snapshot.Positions.Count, snapshot.Hierarchy.Count, snapshot.Rejected, snapshot.Duplicates, unchanged);
+            return unchanged;
+        }, cancellationToken, changedOutcome: "accepted");
 
     private static void Validate(DilaSnapshot snapshot, SourceLease lease)
     {
@@ -88,9 +43,9 @@ internal sealed class DilaImport(
             throw new InvalidDataException("La couverture DILA est anormalement réduite.");
         }
 
-        if (string.CompareOrdinal(snapshot.Document.PublishedAt, lease.PublishedAt) < 0)
+        if (string.CompareOrdinal(snapshot.Document.PublishedAt, lease.AcceptedPublishedAt ?? lease.PublishedAt) < 0)
         {
-            throw new InvalidDataException("L’export DILA est antérieur à la photographie publiée.");
+            throw new InvalidDataException("L’export DILA est antérieur à la dernière photographie validée.");
         }
     }
 }

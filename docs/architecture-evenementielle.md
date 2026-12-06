@@ -13,6 +13,27 @@ PizzaBrain a été examiné sur main au commit `9608bdfe0b44`. Demotrack reprend
 
 MassTransit.RabbitMQ est fixé à `8.5.12`, publié sous Apache 2.0 avec une cible .NET 10. Les confirmations du transport sont activées. Compose utilise une file durable sur un broker privé. Le worker réunit pour ce premier flux l’ordonnanceur, l’outbox et le consommateur. L’API démarre indépendamment du broker. [Paquet publié](https://www.nuget.org/packages/MassTransit.RabbitMQ/8.5.12) · [Confirmations RabbitMQ](https://www.rabbitmq.com/docs/confirms)
 
+## Reprise
+
+L’état de disponibilité de l’API dépend de Neo4j. Une interruption de RabbitMQ retarde la projection DILA et laisse les événements et les preuves validées dans Neo4j. La dernière photographie projetée reste consultable. Consulter les logs du worker et les résultats de fraîcheur pour distinguer collecte, validation et projection.
+
+```sh
+docker compose logs worker
+docker compose exec backend dotnet Demotrack.dll outbox retry <uuid>
+docker compose exec backend dotnet Demotrack.dll outbox replay <uuid>
+docker compose exec backend dotnet Demotrack.dll projection rebuild dila
+```
+
+`retry` remet en file un événement dont la livraison a épuisé ses tentatives. `replay` peut aussi republier une livraison déjà confirmée. Le consommateur utilise son registre Neo4j pour rendre ce rejeu idempotent. `projection rebuild dila` restaure la projection de la dernière photographie validée à partir des preuves présentes. Les trois commandes sont réservées à la CLI, sans route HTTP.
+
+Les traces distinguent la réconciliation, l’envoi à RabbitMQ et la projection. Une référence de trace relie l’envoi différé à l’import initial. Sur les mises à jour de requêtes Cypher, vérifier les transitions entre clauses en exécutant la transaction sur Neo4j 5.26. La compilation C# ne valide pas les requêtes incorporées.
+
+## Vérification en environnement local
+
+L’archive DILA du 6 décembre 2026 a fourni 7 803 organisations, 108 rubriques, 11 086 affectations et 7 906 liens. Deux imports du même JSON ont produit une séquence acceptée et une seule entrée d’outbox. Sur une base vierge, l’API indiquait une projection en attente et aucun fait public. Pendant l’arrêt de RabbitMQ, les tentatives de livraison ont échoué avec un délai de reprise et l’API est restée en état prêt. Après le redémarrage du broker, le worker a reçu la confirmation puis projeté la photographie.
+
+Dans cette base de qualification, la purge d’une affectation et de sa fiche a été suivie du rejeu RabbitMQ et de la reconstruction du pointeur public après simulation de sa perte. La seconde livraison a été reconnue comme doublon. Le graphe reconstruit proposait 11 085 affectations et l’ancienne fiche répondait HTTP 404. [Archive DILA vérifiée](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_20261206.zip)
+
 ## Lots suivants
 
 - Planification persistante et recueil de la fraîcheur. Enregistrer prochain contrôle, résultat, version acceptée et projetée, échecs et curseurs. Conserver un bail et une capacité bornée par source.

@@ -4,7 +4,7 @@ Demotrack permet de parcourir l’organisation de l’État français et de retr
 
 ## Démarrer en local
 
-Docker avec le plugin Compose est nécessaire. Copier `.env.example` dans `.env` et y définir un mot de passe Neo4j propre à ce projet.
+Docker avec le plugin Compose est nécessaire. Copier `.env.example` dans `.env` et définir les deux mots de passe locaux `NEO4J_PASSWORD` et `RABBITMQ_PASSWORD`.
 
 ```sh
 docker compose up --build -d --wait
@@ -14,7 +14,7 @@ docker compose exec backend dotnet Demotrack.dll import hatvp
 
 Le site est accessible sur [localhost:3000](http://localhost:3000), l’API sur [localhost:5080](http://localhost:5080) et sa description OpenAPI sur [localhost:5080/openapi/v1.json](http://localhost:5080/openapi/v1.json). Les ports exposés restent attachés à la boucle locale.
 
-Le premier import télécharge l’archive officielle DILA et attend la validation du lot complet avant de publier les services, fonctions et relations hiérarchiques.
+Le premier import DILA télécharge et valide l’archive officielle. Le worker publie ensuite la photographie validée en passant par l’outbox Neo4j et RabbitMQ. La page Sources et méthode distingue la version validée de celle que les visiteurs peuvent consulter.
 
 L’import HATVP publie des fonctions déclarées et leurs références. Pour vérifier l’identité juridique d’un organisme dont une source active fournit le SIREN, lancer `docker compose exec backend dotnet Demotrack.dll import entreprises <SIREN>`. Le SIREN doit être attesté par une source active.
 
@@ -67,6 +67,7 @@ Le volume Compose `neo4j-data` conserve le graphe lors de l’arrêt.
 ## Exploitation et couverture
 
 - [Architecture et modèle du graphe](docs/architecture.md)
+- [Synchronisation événementielle et reprise de l’outbox](docs/architecture-evenementielle.md)
 - [Sources et limites](docs/sources.md)
 - [Qualité des imports réels](docs/qualite.md)
 - [Observabilité, rectification et retrait](docs/exploitation.md)

@@ -15,6 +15,21 @@ services:
       timeout: 8s
       retries: 8
       start_period: 15s
+  rabbitmq:
+    image: rabbitmq:4.4.1-alpine
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: demotrack
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Définir RABBITMQ_PASSWORD dans .env}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
   backend:
     image: demotrack-backend:latest
     build: ./backend
@@ -39,9 +54,14 @@ services:
         condition: service_healthy
       backend:
         condition: service_started
+      rabbitmq:
+        condition: service_started
     environment:
       Neo4j__Uri: bolt://neo4j:7687
       Neo4j__Password: ${NEO4J_PASSWORD:?Définir NEO4J_PASSWORD dans .env}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: demotrack
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Définir RABBITMQ_PASSWORD dans .env}
       ASPNETCORE_URLS: http://127.0.0.1:8080
       Sync__Enabled: ${DEMOTRACK_SYNC_ENABLED:-true}
       Sync__HourUtc: ${DEMOTRACK_SYNC_HOUR_UTC:-5}
@@ -59,3 +79,4 @@ services:
       - "127.0.0.1:${DEMOTRACK_WEB_PORT:-3000}:3000"
 volumes:
   neo4j-data:
+  rabbitmq-data:

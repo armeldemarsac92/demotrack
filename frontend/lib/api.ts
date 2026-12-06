@@ -187,6 +187,9 @@ export type ImportRun = {
   finishedAt?: string | null;
   publishedAt?: string | null;
   lastSuccessfulAt?: string | null;
+  acceptedPublishedAt?: string | null;
+  lastAcceptedAt?: string | null;
+  projectionPending?: boolean;
   status: string;
   received?: number | null;
   valid?: number | null;
