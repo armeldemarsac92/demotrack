@@ -1,0 +1,747 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Dapper;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical.Ingestion;
+
+internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outcome, int Observations);
+
+internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
+{
+    public Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken,
+        CollectionLease? collectionLease = null) =>
+        AcceptAsync(snapshot, (connection, transaction, id, previous, token) =>
+            WriteObservationsAsync(snapshot, connection, transaction, id, previous, token), cancellationToken,
+            collectionLease: collectionLease);
+
+    public Task<SnapshotResult> AcceptLegalUnitAsync(ObservationSnapshot snapshot, LegalUnitDetails details,
+        CancellationToken cancellationToken, EnrichmentClaim? claim = null) =>
+        AcceptAsync(snapshot, async (connection, transaction, id, previous, token) =>
+        {
+            var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, token);
+            await CanonicalLegalUnits.PersistAsync(connection, transaction, id, details, token);
+            return count;
+        }, cancellationToken, claim);
+
+    public Task<SnapshotResult> AcceptBodaccMandateAsync(EnrichmentClaim claim, BodaccMandateCollection result,
+        CancellationToken cancellationToken)
+    {
+        var notices = result.Attestation?.Sources.Select(evidence => evidence.Document)
+            .OrderBy(document => document.ExternalId, StringComparer.Ordinal)
+            .Select(document => new { document.ExternalId, document.Sha256 }).ToArray();
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { result.PositionObservationId, result.Outcome, Siren = result.Attestation?.Siren, Notices = notices })));
+        var document = new ObservationDocument($"bodacc:mandate-check:{claim.RequestKey}",
+            result.CollectedAt.ToString("O", CultureInfo.InvariantCulture), "DILA / BODACC",
+            "Vérification d’un mandat social déclaré",
+            "https://www.bodacc.fr/explore/dataset/annonces-commerciales/",
+            "Licence ouverte 2.0", result.CollectedAt, PublishedOn: null, sha256);
+        var snapshot = new ObservationSnapshot(CanonicalBodaccMandates.Source, document, [], 1, 0,
+            new Dictionary<string, int>(), PublicationScope: claim.RequestKey);
+        return AcceptAsync(snapshot, (connection, transaction, id, previous, token) =>
+            BodaccMandateStaging.PersistAsync(connection, transaction, id, claim.RequestKey, result, token),
+            cancellationToken, claim, result.PositionObservationId);
+    }
+
+    public Task<SnapshotResult> AcceptAgasAsync(CollectedSenatAgas collected, CancellationToken cancellationToken,
+        CollectionLease? collectionLease = null) =>
+        AcceptAsync(collected.Snapshot, (connection, transaction, id, previous, token) =>
+            CanonicalSenatAgas.PersistAsync(connection, transaction, id, collected.Details, token), cancellationToken,
+            collectionLease: collectionLease);
+
+    public async Task RecordBodaccCorrectionsAsync(IReadOnlyList<string> noticeIds, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.withdrawal (source, scope, external_id)
+            SELECT 'bodacc', 'document', notice_id FROM unnest(@ids) AS notice(notice_id)
+            ON CONFLICT DO NOTHING
+            """, new { ids = noticeIds.ToArray() }, cancellationToken: token));
+    }
+
+    public async Task<SnapshotResult> AcceptProcurementAsync(string period, IAsyncEnumerable<CollectedPublicContract> records,
+        CancellationToken cancellationToken, Func<(int Received, int Rejected)>? readCounts = null,
+        CollectionLease? collectionLease = null)
+    {
+        await using var cursor = records.GetAsyncEnumerator(cancellationToken);
+        if (!await cursor.MoveNextAsync())
+            throw new InvalidDataException("Aucun marché DECP muni d’un identifiant acheteur exploitable.");
+
+        var snapshot = new ObservationSnapshot(DecpConnector.Source, cursor.Current.Document, [], 0, 0,
+            new Dictionary<string, int> { ["public_contract"] = 1 }, PublicationScope: period);
+        return await AcceptAsync(snapshot, async (connection, transaction, id, previous, token) =>
+        {
+            var coverage = await PublicContractStaging.CopyAsync(connection, transaction, cursor, token);
+            ValidateCoverage(snapshot, [], new Dictionary<string, int> { ["public_contract"] = coverage.Contracts });
+            if (previous.FirstOrDefault() is { } current)
+                await PublicContractStaging.ValidateReplacementAsync(connection, transaction, current.BatchId, token);
+
+            var (received, rejected) = readCounts?.Invoke() ?? (coverage.Occurrences, 0);
+            if (received < 0 || rejected < 0 || received - rejected != coverage.Occurrences)
+                throw new InvalidDataException("Le nombre d’occurrences DECP ne correspond pas au bilan du fichier.");
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
+                VALUES (@id, 'public_contract', @Contracts), (@id, 'contract_occurrence', @Occurrences);
+                UPDATE ingestion.batch SET received = @received, rejected = @rejected WHERE id = @id
+                """, new { id, coverage.Contracts, coverage.Occurrences, received, rejected }, transaction, cancellationToken: token));
+            return await PublicContractStaging.PersistAsync(connection, transaction, id, coverage.Occurrences, token);
+        }, cancellationToken, collectionLease: collectionLease);
+    }
+
+    public async Task<SnapshotResult> AcceptParliamentAsync(string source, IAsyncEnumerable<CollectedBallot> ballots,
+        CancellationToken cancellationToken, CollectionLease? collectionLease = null)
+    {
+        await using var cursor = ballots.GetAsyncEnumerator(cancellationToken);
+        if (!await cursor.MoveNextAsync())
+            throw new InvalidDataException("Aucun scrutin n’a été lu.");
+
+        var first = cursor.Current;
+        var snapshot = new ObservationSnapshot(source, first.Document, [],
+            first.PositionsWithoutBallot, first.PositionsWithoutBallot,
+            new Dictionary<string, int> { ["ballot"] = 1_000, ["vote"] = 100_000 });
+        return await AcceptAsync(snapshot, async (connection, transaction, id, previous, token) =>
+        {
+            var coverage = await ParliamentBallotStaging.CopyAsync(connection, transaction, cursor, token);
+            ValidateCoverage(snapshot, previous, new Dictionary<string, int> { ["ballot"] = coverage.Ballots, ["vote"] = coverage.Votes });
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
+                VALUES (@id, 'ballot', @Ballots), (@id, 'vote', @Votes);
+                UPDATE ingestion.batch SET received = received + @Ballots + @Votes WHERE id = @id
+                """, new { id, coverage.Ballots, coverage.Votes }, transaction, cancellationToken: token));
+            return await ParliamentBallotStaging.PersistAsync(connection, transaction, id, snapshot.Source, coverage.Ballots, token);
+        }, cancellationToken, collectionLease: collectionLease);
+    }
+
+    public async Task<SnapshotResult> AcceptAmendmentsAsync(string source, int year,
+        IAsyncEnumerable<CollectedAmendment> amendments, CancellationToken cancellationToken,
+        CollectionLease? collectionLease = null)
+    {
+        await using var cursor = amendments.GetAsyncEnumerator(cancellationToken);
+        if (!await cursor.MoveNextAsync())
+            throw new InvalidDataException("Aucun amendement parlementaire exploitable dans cette édition.");
+        var document = cursor.Current.Document;
+        if (document.ProviderUpdatedAt is null)
+            throw new InvalidDataException("L’archive des amendements n’indique pas de date officielle de mise à jour.");
+
+        var snapshot = new ObservationSnapshot(source, document, [], 0, 0,
+            new Dictionary<string, int> { ["amendment"] = 1, ["amendment_author"] = 0 },
+            PublicationScope: year.ToString(CultureInfo.InvariantCulture));
+        return await AcceptAsync(snapshot, async (connection, transaction, id, previous, token) =>
+        {
+            var coverage = await ParliamentAmendmentStaging.CopyAsync(connection, transaction, cursor, token);
+            ValidateCoverage(snapshot, previous, new Dictionary<string, int>
+            {
+                ["amendment"] = coverage.Amendments,
+                ["amendment_author"] = coverage.Authors
+            });
+            var count = await ParliamentAmendmentStaging.PersistAsync(connection, transaction, id, token);
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
+                VALUES (@id, 'amendment', @Amendments), (@id, 'amendment_author', @Authors);
+                UPDATE ingestion.batch SET received = @Amendments + @Authors WHERE id = @id;
+
+                INSERT INTO ingestion.parliament_amendment_latest AS current (
+                    source, amendment_key, edition_updated_at, revision, batch_id, observation_id)
+                SELECT batch.source, proof.external_id, document.provider_updated_at, batch.revision,
+                       batch.id, amendment.observation_id
+                FROM ingestion.parliament_amendment_observation AS amendment
+                JOIN ingestion.observation AS proof ON proof.id = amendment.observation_id
+                JOIN ingestion.batch AS batch ON batch.id = amendment.batch_id
+                JOIN ingestion.document AS document ON document.id = batch.document_id
+                WHERE amendment.batch_id = @id
+                ON CONFLICT (source, amendment_key) DO UPDATE
+                SET edition_updated_at = EXCLUDED.edition_updated_at, revision = EXCLUDED.revision,
+                    batch_id = EXCLUDED.batch_id, observation_id = EXCLUDED.observation_id, removed = false
+                WHERE (EXCLUDED.edition_updated_at, EXCLUDED.revision) > (current.edition_updated_at, current.revision);
+
+                UPDATE ingestion.parliament_amendment_latest AS current
+                SET edition_updated_at = document.provider_updated_at, revision = incoming.revision, removed = true
+                FROM ingestion.batch AS former, ingestion.batch AS incoming
+                JOIN ingestion.document AS document ON document.id = incoming.document_id
+                WHERE incoming.id = @id AND former.id <> incoming.id
+                  AND (former.source, former.publication_scope) = (incoming.source, incoming.publication_scope)
+                  AND (current.source, current.batch_id) = (former.source, former.id)
+                  AND (document.provider_updated_at, incoming.revision) > (current.edition_updated_at, current.revision);
+                """, new { id, coverage.Amendments, coverage.Authors }, transaction, cancellationToken: token));
+            return count;
+        }, cancellationToken, collectionLease: collectionLease);
+    }
+
+    private delegate Task<int> WriteSnapshot(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
+        IReadOnlyList<Coverage> previous, CancellationToken token);
+
+    private async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, WriteSnapshot write,
+        CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
+        CollectionLease? collectionLease = null)
+    {
+        if (collectionLease is not null && collectionLease.Source != snapshot.Source)
+            throw new ArgumentException("La source du bail diffère de celle de l’observation.", nameof(collectionLease));
+
+        var scope = snapshot.PublicationScope ?? "";
+        var documentaryReview = DocumentaryReviewStaging.IsSource(snapshot.Source);
+        var rne = snapshot.Source == InpiConnector.Source;
+        if (documentaryReview && (scope.Length == 0 || snapshot.Observations.Any(observation =>
+            observation.Evidence.IsPublic || observation is not DocumentaryReviewObservation)))
+            throw new InvalidDataException("Le lot documentaire doit être restreint et rattaché à un périmètre de source.");
+        if (snapshot.Source == WikidataConnector.Source && snapshot.ProviderRevision is not > 0 &&
+            !(snapshot.ProviderRevision is null && snapshot.Document.Version == "missing" &&
+              snapshot.Observations.Count == 0 && snapshot.Received == 0 && snapshot.Rejected == 0))
+            throw new InvalidDataException("La révision Wikidata est absente et le retrait n’est pas attesté.");
+
+        using var activity = Telemetry.Activities.StartActivity("canonical.import");
+        activity?.SetTag("source", snapshot.Source);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        Task<int> ExecuteAsync(string sql, object? args = null) =>
+            connection.ExecuteAsync(new CommandDefinition(sql, args, transaction, cancellationToken: cancellationToken));
+
+        async Task CommitAsync()
+        {
+            if (collectionLease is not null)
+                await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        var supportingSource = snapshot.Source switch
+        {
+            SenatAgasConnector.Source => SenatConnector.Source,
+            WikidataConnector.Source => BiographyConnector.Source,
+            _ => null
+        };
+        if (supportingSource is not null)
+            await ExecuteAsync("SELECT revision FROM ingestion.source WHERE key = @supportingSource FOR SHARE", new { supportingSource });
+        await ExecuteAsync("INSERT INTO ingestion.source (key) VALUES (@Source) ON CONFLICT DO NOTHING", snapshot);
+        var revision = await connection.QuerySingleAsync<long>(new CommandDefinition(
+            "SELECT revision FROM ingestion.source WHERE key = @Source FOR NO KEY UPDATE",
+            new { snapshot.Source }, transaction, cancellationToken: cancellationToken));
+        if (bodaccPositionId is { } positionId &&
+            !await BodaccMandateStaging.IsCurrentAsync(connection, transaction, positionId, cancellationToken))
+            return new SnapshotResult(null, revision, "superseded", 0);
+        if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
+            return new SnapshotResult(null, revision, "superseded", 0);
+
+        if (snapshot.Source == WikidataConnector.Source && !await CanonicalWikidataObservations
+            .HasPublicBiographyAsync(connection, transaction, scope, cancellationToken))
+            return new SnapshotResult(null, revision, "superseded", 0);
+        if (rne)
+        {
+            var prepared = await CanonicalRneObservations.PrepareAcceptanceAsync(
+                connection, transaction, snapshot, revision, cancellationToken);
+            if (prepared.Result is { } result)
+            {
+                if (prepared.Commit)
+                    await CommitAsync();
+                return result;
+            }
+            snapshot = prepared.Snapshot;
+        }
+
+        var document = snapshot.Document;
+        var registry = snapshot.Source == EntrepriseConnector.Source;
+        var capturedCatalogue = IsCapturedCatalogue(snapshot.Source);
+
+        var additionalWithdrawalKeys = snapshot.Source switch
+        {
+            WikidataConnector.Source => new[] { document.Url, scope, $"wikidata:{scope}" },
+            CadaConnector.Source => new[] { document.Url, scope },
+            _ => []
+        };
+        Task<bool> DocumentWithdrawnAsync() => rne
+            ? CanonicalRneObservations.DocumentWithdrawnAsync(connection, transaction, snapshot, cancellationToken)
+            : connection.QuerySingleAsync<bool>(new CommandDefinition(
+            """
+            SELECT EXISTS (
+              SELECT FROM ingestion.withdrawal
+              WHERE source = @Source AND scope = 'document'
+                AND external_id = ANY (
+                    ingestion.document_withdrawal_keys(@Source, @ExternalId, @Version, @Sha256) || @additionalWithdrawalKeys
+                )
+            )
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, additionalWithdrawalKeys },
+            transaction, cancellationToken: cancellationToken));
+
+        if (!rne && await DocumentWithdrawnAsync())
+            return new SnapshotResult(null, revision, "withdrawn", 0);
+
+        var existing = capturedCatalogue || rne ? null : await connection.QuerySingleOrDefaultAsync<ExistingBatch>(new CommandDefinition(
+            """
+            SELECT batch.id, batch.revision
+            FROM ingestion.batch AS batch
+            JOIN ingestion.document AS document ON document.id = batch.document_id
+            WHERE document.source = @Source AND document.external_id = @ExternalId AND document.version = @Version
+              AND document.sha256 = @Sha256 AND batch.contract_version = @ContractVersion
+            """,
+            new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, ObservationSnapshot.ContractVersion },
+            transaction, cancellationToken: cancellationToken));
+        if (existing is not null)
+        {
+            return new SnapshotResult(existing.Id, existing.Revision, "unchanged", 0);
+        }
+
+        var incremental = snapshot.ReplacedArticles is not null;
+        if (registry)
+        {
+            var latest = await connection.QuerySingleOrDefaultAsync<RegistryWatermark>(new CommandDefinition(
+                """
+                SELECT observed_at > @CollectedAt AS Superseded,
+                       observed_at = @CollectedAt AND sha256 <> @Sha256 AS Conflicting
+                FROM ingestion.legal_unit_watermark WHERE siren = @scope
+                """, new { scope, document.CollectedAt, document.Sha256 }, transaction, cancellationToken: cancellationToken));
+            if (latest is not null)
+            {
+                if (latest.Superseded)
+                    return new SnapshotResult(null, revision, "superseded", 0);
+                if (latest.Conflicting)
+                    throw new InvalidDataException("Deux observations de registre du même instant diffèrent.");
+            }
+        }
+
+        Task RecordRegistryObservationAsync() => ExecuteAsync(
+            """
+            INSERT INTO ingestion.legal_unit_watermark (siren, observed_at, sha256) VALUES (@scope, @CollectedAt, @Sha256)
+            ON CONFLICT (siren) DO UPDATE SET observed_at = EXCLUDED.observed_at, sha256 = EXCLUDED.sha256
+            """, new { scope, document.CollectedAt, document.Sha256 });
+
+        IReadOnlyList<Coverage> previous = [];
+        if (incremental)
+        {
+            await ValidateIncrementalAsync(snapshot, connection, transaction, cancellationToken);
+        }
+        else if (!rne)
+        {
+            previous = await ValidateSnapshotAsync(snapshot, scope, connection, transaction, cancellationToken);
+            if (registry && previous.FirstOrDefault() is { } current &&
+                current.Sha256 == document.Sha256)
+            {
+                await RecordRegistryObservationAsync();
+                await CommitAsync();
+                return new SnapshotResult(current.BatchId, current.Revision, "unchanged", 0);
+            }
+            if (snapshot.Source == CanonicalBodaccMandates.Source && previous.FirstOrDefault() is { } former &&
+                former.Sha256 == document.Sha256)
+                return new SnapshotResult(former.BatchId, former.Revision, "unchanged", 0);
+            if (capturedCatalogue)
+            {
+                var previousCatalogue = previous.FirstOrDefault();
+                var versionPrefix = document.Version + ":capture:";
+                if (previousCatalogue is { } catalogue)
+                {
+                    if (catalogue.ExternalId == document.ExternalId && catalogue.Sha256 == document.Sha256 &&
+                        (catalogue.Version == document.Version || catalogue.Version.StartsWith(versionPrefix, StringComparison.Ordinal)))
+                    {
+                        if (document.CollectedAt.UtcDateTime > catalogue.CollectedAt)
+                        {
+                            await ExecuteAsync("UPDATE ingestion.batch SET last_confirmed_at = @CollectedAt WHERE id = @BatchId",
+                                new { document.CollectedAt, catalogue.BatchId });
+                            await CommitAsync();
+                        }
+                        return new SnapshotResult(catalogue.BatchId, catalogue.Revision, "unchanged", 0);
+                    }
+                    var usesCaptureOrder = snapshot.Source != WikidataConnector.Source ||
+                        snapshot.ProviderRevision is null || catalogue.ProviderRevision is null;
+                    if (usesCaptureOrder && document.CollectedAt.UtcDateTime <= catalogue.CollectedAt)
+                        return new SnapshotResult(catalogue.BatchId, catalogue.Revision, "superseded", 0);
+                }
+
+                if (CanonicalBiographyObservations.IsSource(snapshot.Source))
+                    await CanonicalBiographyObservations.ValidateAsync(snapshot, previousCatalogue?.BatchId, connection,
+                        transaction, cancellationToken);
+
+                // A catalogue can return to content already seen after an intervening edition.
+                document = document with { Version = versionPrefix + (revision + 1).ToString(CultureInfo.InvariantCulture) };
+            }
+        }
+        var documentId = await connection.QuerySingleAsync<long>(new CommandDefinition(
+            """
+            INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
+                                              published_on, sha256, provider_updated_at)
+            VALUES (@Source, @ExternalId, @Version, @Producer, @Title, @Url, @License, @CollectedAt, @PublishedOn,
+                    @Sha256, @ProviderUpdatedAt)
+            ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET sha256 = EXCLUDED.sha256
+            RETURNING id
+            """,
+            new { snapshot.Source, document.ExternalId, document.Version, document.Producer, document.Title, document.Url,
+                document.License, document.CollectedAt, document.PublishedOn, document.Sha256, document.ProviderUpdatedAt },
+            transaction, cancellationToken: cancellationToken));
+        var id = Guid.NewGuid();
+        revision++;
+        await ExecuteAsync(
+            """
+            INSERT INTO ingestion.batch (
+                id, source, revision, document_id, contract_version, received, rejected, coverage_start, coverage_end,
+                publication_mode, edition_order, publication_scope, provider_revision)
+            VALUES (@id, @Source, @revision, @documentId, @ContractVersion, @Received, @Rejected, @CoverageStart, @CoverageEnd,
+                    @mode, @EditionOrder, @scope, @ProviderRevision)
+            """, new { id, snapshot.Source, revision, documentId, ObservationSnapshot.ContractVersion,
+                snapshot.Received, snapshot.Rejected, snapshot.CoverageStart, snapshot.CoverageEnd,
+                mode = incremental ? "incremental" : "snapshot", snapshot.EditionOrder, scope, snapshot.ProviderRevision });
+
+        if (snapshot.ReplacedArticles is { Length: > 0 } articles)
+        {
+            var scopes = articles.Distinct().ToArray();
+            await ExecuteAsync(
+                """
+                INSERT INTO ingestion.nominal_article_scope (batch_id, text_id, article_id, published_on)
+                SELECT @id, scope.text_id, scope.article_id, scope.published_on
+                FROM unnest(@texts, @articles, @dates::date[]) AS scope(text_id, article_id, published_on)
+                """, new { id, texts = scopes.Select(item => item.TextId).ToArray(),
+                    articles = scopes.Select(item => item.ArticleId).ToArray(),
+                    dates = scopes.Select(item => item.PublishedOn.ToDateTime(TimeOnly.MinValue)).ToArray() });
+        }
+
+        var count = await write(connection, transaction, id, previous, cancellationToken);
+        if (await DocumentWithdrawnAsync())
+            return new SnapshotResult(null, revision - 1, "withdrawn", 0);
+        if (snapshot.Source == WikidataConnector.Source && previous.FirstOrDefault() is { } lastWiki &&
+            lastWiki.CollectedAt > document.CollectedAt.UtcDateTime)
+        {
+            await ExecuteAsync("UPDATE ingestion.batch SET last_confirmed_at = @confirmedAt WHERE id = @id",
+                new { id, confirmedAt = new DateTimeOffset(lastWiki.CollectedAt, TimeSpan.Zero) });
+        }
+        if (registry)
+            await RecordRegistryObservationAsync();
+        if (rne)
+            await CanonicalRneObservations.RecordAcceptanceAsync(connection, transaction, snapshot, cancellationToken);
+        if (scope.Length != 0)
+        {
+            await ExecuteAsync(
+                """
+                INSERT INTO ingestion.source_scope (source, scope, revision) VALUES (@Source, @scope, @revision)
+                ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision
+                """, new { snapshot.Source, scope, revision });
+        }
+        await ExecuteAsync("UPDATE ingestion.source SET revision = @revision WHERE key = @Source",
+            new { snapshot.Source, revision });
+
+        await PostgreSqlOutbox.RecordAsync(connection, transaction,
+            ObservationBatchAccepted.Create(id, snapshot.Source, revision), cancellationToken);
+        await CommitAsync();
+        Telemetry.Records.Add(count, new KeyValuePair<string, object?>("source", snapshot.Source),
+            new KeyValuePair<string, object?>("outcome", "accepted"));
+        Telemetry.Records.Add(snapshot.Rejected, new KeyValuePair<string, object?>("source", snapshot.Source),
+            new KeyValuePair<string, object?>("outcome", "rejected"));
+        return new SnapshotResult(id, revision, "accepted", count);
+    }
+
+    private static async Task<int> WriteObservationsAsync(ObservationSnapshot snapshot, NpgsqlConnection connection,
+        NpgsqlTransaction transaction, Guid id, IReadOnlyList<Coverage> previous, CancellationToken token)
+    {
+        if (snapshot.Source == EcologieBiographyConnector.Source)
+            snapshot = await CanonicalBiographyObservations.ReconcileEcologieAsync(snapshot,
+                previous.FirstOrDefault()?.BatchId, connection, transaction, token);
+
+        var incoming = snapshot.Observations.GroupBy(ObservationStaging.Kind)
+            .ToDictionary(group => group.Key, group => group.Count());
+        var assembly = snapshot.Source == AssembleeConnector.Source;
+        if (assembly)
+        {
+            incoming["parliamentary_actor"] = snapshot.Observations.OfType<PersonObservation>().Count(person =>
+                person.SourceEntityId.StartsWith("assemblee:person:", StringComparison.Ordinal));
+            incoming["parliamentary_mandate"] = snapshot.Observations.OfType<PositionObservation>()
+                .Count(position => position.PositionKind == "parliamentary_mandate");
+            incoming["parliamentary_collaboration"] = snapshot.Observations.OfType<PositionObservation>()
+                .Count(position => position.PositionKind == "parliamentary_collaboration");
+        }
+        ValidateCoverage(snapshot, previous, incoming);
+
+        var sourceDocuments = snapshot.Observations.Where(observation => observation.Evidence.Document is not null).ToArray();
+        if (snapshot.Source == BercyBiographyConnector.Source)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO ingestion.withdrawal (source, scope, external_id)
+                SELECT @Source, 'document', 'publication:' || registered.publication_key
+                FROM ingestion.bercy_publication_permalink AS registered
+                JOIN ingestion.withdrawal AS withdrawn ON withdrawn.source = @Source AND withdrawn.scope = 'document'
+                   AND withdrawn.external_id = 'permalink:' || registered.permalink_key
+                ON CONFLICT DO NOTHING
+                """, new { snapshot.Source }, transaction, cancellationToken: token));
+        }
+
+        var observations = sourceDocuments.Length == 0 ? snapshot.Observations :
+            snapshot.Observations.Select(observation => IncludeSourceWithdrawalKeys(observation, snapshot.Source)).ToArray();
+        await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.Create, transaction: transaction, cancellationToken: token));
+        await ObservationStaging.CopyAsync(connection, observations, token);
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
+            SELECT @id, kind, observed FROM unnest(@kinds, @counts) AS coverage(kind, observed)
+            """, new { id, kinds = incoming.Keys.ToArray(), counts = incoming.Values.ToArray() },
+            transaction, cancellationToken: token));
+        if (assembly)
+            await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.RecordStagedCollaborationWithdrawals,
+                new { snapshot.Source }, transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.SuppressWithdrawn, new { snapshot.Source },
+            transaction, cancellationToken: token));
+        var count = await connection.QuerySingleAsync<int>(new CommandDefinition(ObservationStaging.Persist,
+            new { id }, transaction, commandTimeout: 120, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.PersistWithdrawalKeys,
+            transaction: transaction, commandTimeout: 120, cancellationToken: token));
+        if (sourceDocuments.Length > 0)
+            await WriteSourceDocumentsAsync(connection, transaction, id, snapshot.Source, sourceDocuments, token);
+        if (DocumentaryReviewStaging.IsSource(snapshot.Source))
+            await DocumentaryReviewStaging.PersistAsync(snapshot, connection, transaction, id, token);
+        return count;
+    }
+
+    private static Observation IncludeSourceWithdrawalKeys(Observation observation, string source)
+    {
+        var evidence = observation.Evidence;
+        if (evidence.Document is not { } document)
+            return observation;
+
+        IEnumerable<ObservationWithdrawalKey> keys =
+            [.. evidence.WithdrawalKeys ?? [], new("document", document.ExternalId), new("document", document.Url)];
+        if (source == BercyBiographyConnector.Source)
+            keys = keys.Append(new("document", "publication:" + BercyBiographyConnector.PublicationKey(document.ExternalId)));
+
+        return observation with
+        {
+            Evidence = evidence with { WithdrawalKeys = keys.Distinct().ToArray() }
+        };
+    }
+
+    private static async Task WriteSourceDocumentsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
+        string source, Observation[] observations, CancellationToken token)
+    {
+        var links = observations.Select(observation => new { Key = observation.Evidence.ExternalId, Document = observation.Evidence.Document! }).ToArray();
+        var documents = links.Select(link => link.Document).GroupBy(document => (document.ExternalId, document.Version, document.Sha256))
+            .Select(group =>
+            {
+                if (group.Select(document => (document.Url, document.Producer, document.Title, document.License, document.PublishedOn)).Distinct().Skip(1).Any())
+                    throw new InvalidDataException("Des métadonnées divergent pour une même version de document source.");
+                return group.First();
+            }).ToArray();
+
+        await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
+                                              published_on, sha256, provider_updated_at)
+            SELECT @source, document.* FROM unnest(@keys, @versions, @producers, @titles, @urls, @licenses,
+                @collectedDates::timestamptz[], @publicationDates::date[], @hashes, @updateDates::timestamptz[]) AS document
+            ON CONFLICT (source, external_id, version, sha256) DO NOTHING;
+
+            INSERT INTO ingestion.observation_document (observation_id, document_id)
+            SELECT observation.id, document.id
+            FROM unnest(@observationKeys, @linkKeys, @linkVersions, @linkHashes) AS link(observation_key, document_key, version, sha256)
+            JOIN ingestion.observation AS observation ON observation.batch_id = @batchId AND observation.external_id = link.observation_key
+            JOIN ingestion.document AS document ON (document.source, document.external_id, document.version, document.sha256)
+                = (@source, link.document_key, link.version, link.sha256);
+            """, new
+        {
+            source, batchId,
+            keys = documents.Select(document => document.ExternalId).ToArray(),
+            versions = documents.Select(document => document.Version).ToArray(),
+            producers = documents.Select(document => document.Producer).ToArray(),
+            titles = documents.Select(document => document.Title).ToArray(),
+            urls = documents.Select(document => document.Url).ToArray(),
+            licenses = documents.Select(document => document.License).ToArray(),
+            collectedDates = documents.Select(document => document.CollectedAt.UtcDateTime).ToArray(),
+            publicationDates = documents.Select(document => document.PublishedOn?.ToDateTime(TimeOnly.MinValue)).ToArray(),
+            hashes = documents.Select(document => document.Sha256).ToArray(),
+            updateDates = documents.Select(document => document.ProviderUpdatedAt?.UtcDateTime).ToArray(),
+            observationKeys = links.Select(link => link.Key).ToArray(),
+            linkKeys = links.Select(link => link.Document.ExternalId).ToArray(),
+            linkVersions = links.Select(link => link.Document.Version).ToArray(),
+            linkHashes = links.Select(link => link.Document.Sha256).ToArray()
+        }, transaction, cancellationToken: token));
+    }
+
+    private static async Task ValidateIncrementalAsync(ObservationSnapshot snapshot, NpgsqlConnection connection,
+        NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        using var activity = Telemetry.Activities.StartActivity("canonical.validate.incremental");
+        var scopes = snapshot.ReplacedArticles!.ToHashSet();
+        if (snapshot.EditionOrder is not { Kind: DateTimeKind.Unspecified } editionOrder
+            || snapshot.CoverageStart is not null || snapshot.CoverageEnd is not null
+            || snapshot.Observations.Any(observation => observation is not (PersonObservation or NominalDecisionObservation))
+            || snapshot.Observations.OfType<NominalDecisionObservation>()
+                .Any(decision => !scopes.Contains(new NominalArticleScope(
+                    decision.TextId, decision.ArticleId, decision.PublishedOn))))
+        {
+            throw new InvalidDataException("Le périmètre de l’archive incrémentale ne correspond pas à ses observations.");
+        }
+
+        var status = await connection.QuerySingleAsync<IncrementalStatus>(new CommandDefinition(
+            """
+            SELECT (SELECT edition_order FROM ingestion.batch
+                    WHERE source = @Source AND publication_mode = 'snapshot' ORDER BY revision DESC LIMIT 1) AS StockOrder,
+                   EXISTS (SELECT FROM ingestion.batch
+                           WHERE source = @Source AND publication_mode = 'incremental'
+                             AND edition_order = @editionOrder) AS EditionAlreadyAccepted
+            """, new { snapshot.Source, editionOrder }, transaction, cancellationToken: cancellationToken));
+        if (status.StockOrder is null || editionOrder <= status.StockOrder)
+        {
+            throw new InvalidDataException("L’archive incrémentale doit suivre un stock officiel accepté.");
+        }
+
+        if (status.EditionAlreadyAccepted)
+        {
+            throw new InvalidDataException("Le contenu de l’archive ne correspond plus à l’édition déjà acceptée.");
+        }
+    }
+
+    private static async Task<IReadOnlyList<Coverage>> ValidateSnapshotAsync(ObservationSnapshot snapshot, string scope, NpgsqlConnection connection,
+        NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        using var activity = Telemetry.Activities.StartActivity("canonical.validate");
+        var previous = (await connection.QueryAsync<Coverage>(new CommandDefinition(
+            """
+            WITH previous AS (
+                SELECT id, revision, document_id, coverage_start, coverage_end, edition_order, last_confirmed_at, provider_revision
+                FROM ingestion.batch
+                WHERE source = @Source AND publication_mode = 'snapshot' AND publication_scope = @scope
+                ORDER BY revision DESC LIMIT 1
+            )
+            SELECT batch.id AS BatchId, batch.revision,
+                   coalesce(batch.last_confirmed_at, document.collected_at) AT TIME ZONE 'UTC' AS CollectedAt,
+                   document.published_on AS PublishedOn,
+                   document.provider_updated_at AT TIME ZONE 'UTC' AS ProviderUpdatedAt,
+                   document.sha256, document.external_id AS ExternalId, document.version,
+                   batch.coverage_start AS CoverageStart, batch.coverage_end AS CoverageEnd,
+                   batch.edition_order AS EditionOrder, batch.provider_revision AS ProviderRevision,
+                   coverage.kind, coalesce(coverage.observed, 0) AS observed
+            FROM previous AS batch
+            JOIN ingestion.document AS document ON document.id = batch.document_id
+            LEFT JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id
+            """, new { snapshot.Source, scope }, transaction, cancellationToken: cancellationToken))).AsList();
+
+        if (previous.FirstOrDefault() is { } current)
+        {
+            var incoming = snapshot.Document;
+            if (snapshot.Source == WikidataConnector.Source)
+            {
+                if (snapshot.ProviderRevision is { } providerRevision)
+                {
+                    var lastPresent = current.ProviderRevision is { } currentNumber
+                        ? new WikidataRevision(currentNumber, current.Sha256)
+                        : await connection.QuerySingleOrDefaultAsync<WikidataRevision>(new CommandDefinition("""
+                            SELECT batch.provider_revision AS Number, document.sha256
+                            FROM ingestion.batch AS batch
+                            JOIN ingestion.document AS document ON document.id = batch.document_id
+                            WHERE batch.source = @Source AND batch.publication_scope = @scope
+                              AND batch.provider_revision IS NOT NULL
+                            ORDER BY batch.revision DESC LIMIT 1
+                            """, new { snapshot.Source, scope }, transaction, cancellationToken: cancellationToken));
+                    if (lastPresent is not null && (providerRevision < lastPresent.Number ||
+                        (providerRevision == lastPresent.Number && incoming.Sha256 != lastPresent.Sha256)))
+                        throw new InvalidDataException("La révision Wikidata est antérieure ou contredit le document déjà validé.");
+                }
+                return previous;
+            }
+            if (snapshot.Source == CadaConnector.Source)
+            {
+                await ValidateAdministrativeDocumentAsync(snapshot, scope, connection, transaction, cancellationToken);
+                return previous;
+            }
+
+            if (current.CoverageStart is { } start &&
+                (!(snapshot.CoverageStart <= start) || !(snapshot.CoverageEnd >= current.CoverageEnd)))
+            {
+                throw new InvalidDataException("La photographie ne couvre pas toute la fenêtre déjà validée.");
+            }
+
+            if (current.PublishedOn is { } publishedOn &&
+                (incoming.PublishedOn is null || incoming.PublishedOn < publishedOn))
+            {
+                throw new InvalidDataException("La photographie est antérieure à la dernière version validée.");
+            }
+
+            var jorfStock = snapshot.Source == JorfConnector.Source;
+            if (jorfStock && snapshot.EditionOrder < current.EditionOrder)
+                throw new InvalidDataException("Le stock JORF est antérieur à la dernière version validée.");
+
+            var incomingProviderTime = incoming.ProviderUpdatedAt?.UtcDateTime;
+            var stockAdvanced = jorfStock && snapshot.EditionOrder > current.EditionOrder;
+            var broadensSameStock = jorfStock && current.Sha256 == incoming.Sha256 &&
+                (snapshot.CoverageStart < current.CoverageStart || snapshot.CoverageEnd > current.CoverageEnd) &&
+                (current.ProviderUpdatedAt is null || incomingProviderTime >= current.ProviderUpdatedAt);
+            var remapsSameEdition = current.Sha256 == incoming.Sha256 && current.ExternalId == incoming.ExternalId
+                && current.Version != incoming.Version && snapshot.CoverageStart == current.CoverageStart
+                && snapshot.CoverageEnd == current.CoverageEnd
+                && (current.ProviderUpdatedAt is null || incomingProviderTime >= current.ProviderUpdatedAt);
+            var providerAdvanced = incomingProviderTime is { } updated &&
+                (current.ProviderUpdatedAt is null || updated > current.ProviderUpdatedAt);
+            var laterEvidenceCheck = snapshot.Source is EntrepriseConnector.Source or CanonicalBodaccMandates.Source
+                or SenatAgasConnector.Source &&
+                incoming.CollectedAt.UtcDateTime > current.CollectedAt;
+            if (current.PublishedOn == incoming.PublishedOn && !broadensSameStock && !remapsSameEdition
+                && !stockAdvanced && !providerAdvanced && !laterEvidenceCheck && !IsCapturedCatalogue(snapshot.Source))
+            {
+                throw new InvalidDataException("Deux photographies de la même édition ne peuvent pas être ordonnées.");
+            }
+        }
+
+        return previous;
+    }
+
+    private static async Task ValidateAdministrativeDocumentAsync(ObservationSnapshot snapshot, string scope,
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        var incoming = snapshot.Observations.OfType<AdministrativeDocumentObservation>().Single();
+        if ((incoming.UpdatedAt ?? incoming.PublishedAt) is not { } incomingDate)
+            return;
+
+        var previousDate = await connection.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
+            """
+            SELECT max(coalesce(document.updated_at, document.published_at) COLLATE "C")
+            FROM ingestion.administrative_document_observation AS document
+            JOIN ingestion.observation AS proof ON proof.id = document.observation_id
+            JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
+            WHERE batch.source = @Source AND batch.publication_scope = @scope
+            """, new { snapshot.Source, scope }, transaction, cancellationToken: token));
+        if (previousDate is not null && LatestPossibleDate(incomingDate) < EarliestPossibleDate(previousDate))
+            throw new InvalidDataException("La pièce CADA atteste une date antérieure à la version déjà validée.");
+    }
+
+    private static DateOnly EarliestPossibleDate(string value) => DateOnly.ParseExact(value.Length switch
+    {
+        4 => value + "-01-01",
+        7 => value + "-01",
+        _ => value
+    }, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static DateOnly LatestPossibleDate(string value)
+    {
+        var date = EarliestPossibleDate(value);
+        return value.Length switch
+        {
+            4 => new DateOnly(date.Year, 12, 31),
+            7 => new DateOnly(date.Year, date.Month, DateTime.DaysInMonth(date.Year, date.Month)),
+            _ => date
+        };
+    }
+
+    private static bool IsCapturedCatalogue(string source) =>
+        source is EthicsConnector.Source or CadaConnector.Source or WikidataConnector.Source ||
+        CanonicalBiographyObservations.IsSource(source);
+
+    private static void ValidateCoverage(ObservationSnapshot snapshot, IReadOnlyList<Coverage> previous,
+        IReadOnlyDictionary<string, int> incomingCounts)
+    {
+        var previousCounts = previous.Where(row => row.Kind is not null).ToDictionary(row => row.Kind!, row => row.Observed);
+        foreach (var (kind, minimum) in snapshot.MinimumCoverage)
+        {
+            if (incomingCounts.GetValueOrDefault(kind) < Math.Max(minimum, previousCounts.GetValueOrDefault(kind) * 0.8))
+            {
+                throw new InvalidDataException($"La couverture de la photographie est anormalement réduite ({kind}).");
+            }
+        }
+    }
+
+    private sealed record ExistingBatch(Guid Id, long Revision);
+    private sealed record RegistryWatermark(bool Superseded, bool Conflicting);
+    private sealed record IncrementalStatus(DateTime? StockOrder, bool EditionAlreadyAccepted);
+    private sealed record WikidataRevision(long Number, string Sha256);
+    private sealed record Coverage(Guid BatchId, long Revision, DateTime CollectedAt, DateOnly? PublishedOn,
+        DateTime? ProviderUpdatedAt, string Sha256, string ExternalId,
+        string Version, DateOnly? CoverageStart, DateOnly? CoverageEnd, DateTime? EditionOrder, long? ProviderRevision,
+        string? Kind, int Observed);
+}

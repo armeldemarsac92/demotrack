@@ -12,7 +12,8 @@ namespace Demotrack.Ingestion;
 internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "bercy-biographies";
-    private static readonly Uri Index = new("https://presse.economie.gouv.fr/search/nomination/feed/rss2/");
+    internal static readonly Uri Index = new("https://presse.economie.gouv.fr/search/nomination/feed/rss2/");
+    internal const string Producer = "Ministères économiques et financiers (presse.economie.gouv.fr)";
     private static readonly TimeZoneInfo Paris = TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris");
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly XNamespace Atom = "http://www.w3.org/2005/Atom";
@@ -119,13 +120,18 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
         var id = $"bercy-nomination-{externalId}";
         var publishedAt = publication.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var hash = Digest($"{title}\n{link}\n{publishedAt}\n{role}\n{organization.Name}\n{startsAt}");
-        var document = new SourceDocument($"{Source}:{id}:{hash}", "Ministères économiques et financiers (presse.economie.gouv.fr)",
+        var document = new SourceDocument($"{Source}:{id}:{hash}", Producer,
             "Communiqués de nomination", externalId, link, title, now.ToString("O"), publishedAt, externalId, "", hash);
         var position = new BiographyPosition("nomination", organization.Id, organization.Name, "Administration publique", role,
             "public", startsAt, null, "Paragraphe de nomination du communiqué") { Kind = "management" };
         // Keep the publication in the snapshot when an explicit correction defers entry into office.
         var effective = date <= DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, Paris).DateTime);
-        return new BiographyProfile(id, givenName, familyName, document, null, effective ? [position] : []);
+        return new BiographyProfile(id, givenName, familyName, document, null, effective ? [position] : [])
+        {
+            PlannedPosition = effective ? null : position,
+            // The collected source is an RSS item. Its digest is for this XML representation.
+            EvidenceSha256 = Digest(item.ToString(SaveOptions.DisableFormatting))
+        };
     }
 
     private static Organization? ReadOrganization(string value) => Organizations.FirstOrDefault(organization =>

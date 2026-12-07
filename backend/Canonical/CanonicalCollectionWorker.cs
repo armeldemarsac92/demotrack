@@ -1,0 +1,154 @@
+using System.Net;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class CanonicalCollectionWorker(
+    CanonicalCollectionOptions options, CollectionScheduleStore store, CanonicalImports imports, TimeProvider clock,
+    ILogger<CanonicalCollectionWorker> logger) : BackgroundService
+{
+    private static readonly TimeSpan LeaseGrace = TimeSpan.FromMinutes(1);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            while (!await SeedAsync(stoppingToken))
+                await Task.Delay(options.PollInterval, clock, stoppingToken);
+
+            await Task.WhenAll(Enumerable.Range(0, options.Parallelism)
+                .Select(_ => CollectAsync(stoppingToken)));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task<bool> SeedAsync(CancellationToken token)
+    {
+        try
+        {
+            await store.SeedAsync(options.Schedules, token);
+            return true;
+        }
+        catch (NpgsqlException error) when (error.IsTransient)
+        {
+            logger.LogWarning("La base des échéances de collecte est temporairement indisponible.");
+            return false;
+        }
+    }
+
+    private async Task CollectAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                var lease = await store.ClaimAsync(options.Schedules, options.RunTimeout + LeaseGrace,
+                    options.MaxPendingProjections, stoppingToken);
+                if (lease is not null)
+                {
+                    await CollectOneAsync(lease, stoppingToken);
+                    continue;
+                }
+            }
+            catch (NpgsqlException error) when (error.IsTransient)
+            {
+                logger.LogWarning("La réservation des collectes est temporairement indisponible.");
+            }
+
+            await Task.Delay(options.PollInterval, clock, stoppingToken);
+        }
+    }
+
+    private async Task CollectOneAsync(CollectionLease lease, CancellationToken stoppingToken)
+    {
+        using var activity = Telemetry.Activities.StartActivity("canonical.collection");
+        activity?.SetTag("source", lease.Source);
+        activity?.SetTag("attempt", lease.Attempts);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        timeout.CancelAfter(options.RunTimeout);
+
+        var completion = await RunImportAsync(lease, timeout.Token, stoppingToken);
+        if (completion is null)
+        {
+            logger.LogWarning("Collecte {Source} abandonnée après la perte de son bail.", lease.Source);
+            return;
+        }
+
+        // The import has finished or acknowledged cancellation. Keep its outcome even during host shutdown.
+        using var saveTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            if (!await store.CompleteAsync(lease, completion, saveTimeout.Token))
+            {
+                logger.LogWarning("L’issue de la collecte {Source} a été ignorée après expiration de son bail.", lease.Source);
+                return;
+            }
+        }
+        catch (Exception error) when (error is OperationCanceledException or NpgsqlException { IsTransient: true })
+        {
+            logger.LogWarning("L’issue de la collecte {Source} est indisponible. Le bail expiré pourra être repris.", lease.Source);
+            return;
+        }
+
+        activity?.SetTag("outcome", completion.Outcome);
+        Telemetry.SourceChecks.Add(1, new KeyValuePair<string, object?>("source", lease.Source),
+            new KeyValuePair<string, object?>("outcome", completion.Outcome));
+        logger.LogInformation("Collecte {Source} terminée. Tentative {Attempt}, état {Outcome}, révision {Revision}.",
+            lease.Source, lease.Attempts, completion.Outcome, completion.Revision);
+    }
+
+    private async Task<CollectionCompletion?> RunImportAsync(CollectionLease lease, CancellationToken token, CancellationToken stoppingToken)
+    {
+        try
+        {
+            stoppingToken.ThrowIfCancellationRequested();
+            if (lease.Attempts > options.MaxAttempts)
+                return new CollectionCompletion("attempts-exhausted", null, null, null);
+            var result = await imports.ImportAsync(lease.Source, lease.Selector, token, lease);
+            return new CollectionCompletion(result.Outcome, result.Revision > 0 ? result.Revision : null, null, null);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return new CollectionCompletion("interrupted", null, TimeSpan.Zero, null);
+        }
+        catch (CollectionLeaseLostException)
+        {
+            return null;
+        }
+        catch (Exception error)
+        {
+            return ClassifyFailure(error, lease.Attempts);
+        }
+    }
+
+    private CollectionCompletion ClassifyFailure(Exception error, int attempts)
+    {
+        var retry = attempts < options.MaxAttempts
+            ? TimeSpan.FromSeconds(Math.Min(3600, options.RetryInterval.TotalSeconds * Math.Pow(2, Math.Max(0, attempts - 1))))
+            : (TimeSpan?)null;
+
+        if (error is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests })
+        {
+            var cooldown = error switch
+            {
+                CollectionRateLimitedException limit => limit.Delay,
+                HatvpRateLimitedException limit => limit.RetryAfter,
+                _ => CollectionRateLimitHandler.DefaultDelay
+            };
+            return new CollectionCompletion("rate-limited", null, retry, cooldown);
+        }
+
+        return error switch
+        {
+            InvalidDataException => new CollectionCompletion("invalid-edition", null, null, null),
+            OperationCanceledException or TimeoutException => new CollectionCompletion("timeout", null, retry, null),
+            HttpRequestException { StatusCode: null or HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError }
+                or NpgsqlException { IsTransient: true } or IOException => new CollectionCompletion("provider-retry", null, retry, null),
+            HttpRequestException => new CollectionCompletion("provider-error", null, null, null),
+            _ => new CollectionCompletion("error", null, null, null)
+        };
+    }
+}

@@ -1,0 +1,219 @@
+using System.Data;
+using System.Globalization;
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed record CanonicalGraphNode(Guid Id, string Kind, string Name);
+
+internal sealed record CanonicalGraphFilter(
+    string Direction, string? RelationshipType, string? NeighborKind, DateOnly? From, DateOnly? To);
+
+internal sealed record CanonicalGraphEdge(
+    long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphProof Proof);
+
+internal sealed record CanonicalGraphProof(
+    long EvidenceId, string FactKind, string Source, long Revision, string? Title, string? ObservedOn,
+    string? EffectiveFrom, string? EffectiveTo, string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict,
+    string AssertionKind, string Locator, string ObservationKey, string Document, string DocumentKey,
+    string DocumentVersion, string DocumentUrl, string DocumentSha256, string Producer, string License,
+    string[] OtherReferences);
+
+internal sealed class CanonicalGraphStore(NpgsqlDataSource dataSource)
+{
+    public async Task<CanonicalGraphSession> OpenAsync(CancellationToken token)
+    {
+        var connection = await dataSource.OpenConnectionAsync(token);
+        try
+        {
+            var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SET TRANSACTION READ ONLY", transaction: transaction, cancellationToken: token));
+            return new CanonicalGraphSession(connection, transaction);
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+}
+
+internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
+{
+    public Task<CanonicalGraphNode?> ResolveAsync(Guid id, CancellationToken token) =>
+        connection.QuerySingleOrDefaultAsync<CanonicalGraphNode>(new CommandDefinition(
+            ResolveNode, new { id }, transaction, commandTimeout: 2, cancellationToken: token));
+
+    public async Task<IReadOnlyList<CanonicalGraphEdge>> NeighborsAsync(
+        Guid id, CanonicalGraphFilter filter, long after, int limit, CancellationToken token)
+    {
+        var sql = filter.Direction switch
+        {
+            "outgoing" => OutgoingNeighbors,
+            "incoming" => IncomingNeighbors,
+            _ => AllNeighbors,
+        };
+        var parameters = new
+        {
+            id, after, limit, filter.RelationshipType, filter.NeighborKind,
+            FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        };
+        var rows = await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(
+            sql, parameters, transaction, commandTimeout: 2, cancellationToken: token));
+        return rows.Select(row => new CanonicalGraphEdge(row.EdgeId,
+            new CanonicalGraphNode(row.FromId, row.FromKind, row.FromName),
+            new CanonicalGraphNode(row.ToId, row.ToKind, row.ToName), row.RelationshipType,
+            new CanonicalGraphProof(row.EvidenceId, row.FactKind, row.Source, row.Revision, row.Title, row.ObservedOn,
+                row.EffectiveFrom, row.EffectiveTo, row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict,
+                row.AssertionKind, row.Locator, row.ObservationKey, row.Document, row.DocumentKey, row.DocumentVersion,
+                row.DocumentUrl, row.DocumentSha256, row.Producer, row.License, row.OtherReferences))).ToArray();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await transaction.DisposeAsync();
+        }
+        finally
+        {
+            await connection.DisposeAsync();
+        }
+    }
+
+    private const string ResolveNode = """
+        SELECT root.entity_id AS Id, root.kind, root.display_name AS Name
+        FROM read_model.resolve_graph_node(@id) AS root
+        """;
+
+    internal const string OrdinaryEdgePublication = """
+        AND read_model.graph_edge_is_public(edge)
+        AND (edge.source <> 'hatvp' OR edge.relationship_type <> 'HOLDS_POSITION_AT' OR NOT EXISTS (
+            SELECT FROM read_model.declared_parliamentary_employment AS employment
+            WHERE employment.observation_id = edge.observation_id
+        ))
+        """;
+
+    private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, bool declared) => $$"""
+        SELECT matched.*
+        FROM members
+        CROSS JOIN LATERAL (
+            SELECT edge.*, {{(outgoing ? "@id" : "neighbor.entity_id")}} AS canonical_from,
+                   {{(outgoing ? "neighbor.entity_id" : "@id")}} AS canonical_to,
+                   neighbor.kind AS neighbor_kind, neighbor.display_name AS neighbor_name,
+                   {{(outgoing ? "true" : "false")}} AS outgoing
+            FROM {{(declared ? "read_model.declared_employment_graph_edge" : "read_model.graph_edge")}} AS edge
+            JOIN ingestion.source AS accepted ON (accepted.key, accepted.revision) = (edge.source, edge.revision)
+            CROSS JOIN LATERAL read_model.resolve_graph_node(edge.{{otherEnd}}) AS neighbor
+            WHERE edge.{{localEnd}} = members.entity_id AND edge.edge_id > @after
+              AND neighbor.entity_id <> @id
+              AND (@RelationshipType::text IS NULL OR edge.relationship_type = @RelationshipType)
+              AND (@NeighborKind::text IS NULL OR neighbor.kind = @NeighborKind)
+              AND ((@FromDate::date IS NULL AND @ToDate::date IS NULL)
+                   OR (coalesce(edge.effective_from, edge.effective_to, edge.observed_on) IS NOT NULL
+                       AND NOT EXISTS (
+                           SELECT FROM ingestion.position_observation AS dates
+                           WHERE edge.fact_kind = 'position' AND dates.observation_id = edge.observation_id
+                             AND dates.temporal_conflict
+                       )))
+              AND (@ToDate::date IS NULL OR coalesce(edge.effective_from,
+                   CASE WHEN edge.effective_to IS NULL THEN edge.observed_on END, '-infinity'::date) <= @ToDate::date)
+              AND (@FromDate::date IS NULL OR coalesce(
+                   CASE edge.effective_to_precision
+                       WHEN 'year' THEN (date_trunc('year', edge.effective_to) + interval '1 year - 1 day')::date
+                       WHEN 'month' THEN (date_trunc('month', edge.effective_to) + interval '1 month - 1 day')::date
+                       ELSE edge.effective_to
+                   END, CASE WHEN edge.effective_from IS NULL THEN edge.observed_on END, 'infinity'::date) >= @FromDate::date)
+              {{(declared ? "" : OrdinaryEdgePublication)}}
+            ORDER BY edge.edge_id LIMIT @limit
+        ) AS matched
+        """;
+
+    private static string NeighborQuery(string incidentEdges) => $$"""
+        WITH root AS MATERIALIZED (
+            SELECT * FROM read_model.resolve_graph_node(@id)
+        ), members AS MATERIALIZED (
+            SELECT member.entity_id FROM root
+            CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
+        ), page AS MATERIALIZED (
+            SELECT * FROM ({{incidentEdges}}) AS incident ORDER BY edge_id LIMIT @limit
+        )
+        SELECT page.edge_id AS EdgeId, page.canonical_from AS FromId, page.canonical_to AS ToId,
+               CASE WHEN page.outgoing THEN root.kind ELSE page.neighbor_kind END AS FromKind,
+               CASE WHEN page.outgoing THEN root.display_name ELSE page.neighbor_name END AS FromName,
+               CASE WHEN page.outgoing THEN page.neighbor_kind ELSE root.kind END AS ToKind,
+               CASE WHEN page.outgoing THEN page.neighbor_name ELSE root.display_name END AS ToName,
+               page.relationship_type AS RelationshipType, page.observation_id AS EvidenceId, page.fact_kind AS FactKind,
+               page.source, page.revision, page.title, page.observed_on::text AS ObservedOn,
+               CASE page.effective_from_precision
+                   WHEN 'year' THEN to_char(page.effective_from, 'YYYY')
+                   WHEN 'month' THEN to_char(page.effective_from, 'YYYY-MM')
+                   WHEN 'second' THEN page.effective_from::text || 'T' || right(detail.effective_from_raw, 8)
+                   ELSE page.effective_from::text END AS EffectiveFrom,
+               CASE page.effective_to_precision
+                   WHEN 'year' THEN to_char(page.effective_to, 'YYYY')
+                   WHEN 'month' THEN to_char(page.effective_to, 'YYYY-MM')
+                   WHEN 'second' THEN page.effective_to::text || 'T' || right(detail.effective_to_raw, 8)
+                   ELSE page.effective_to::text END AS EffectiveTo,
+               page.effective_from_precision AS EffectiveFromPrecision, page.effective_to_precision AS EffectiveToPrecision,
+               coalesce(detail.temporal_conflict, false) AS TemporalConflict,
+               page.assertion_kind AS AssertionKind, page.locator, observation.external_id AS ObservationKey,
+               document.title AS Document, document.external_id AS DocumentKey, document.version AS DocumentVersion,
+               document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer, document.license,
+               observation.document_references AS OtherReferences
+        FROM page
+        CROSS JOIN root
+        JOIN ingestion.observation AS observation ON observation.id = page.observation_id
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
+        JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, page.document_id)
+        LEFT JOIN ingestion.position_observation AS detail ON page.fact_kind = 'position' AND detail.observation_id = page.observation_id
+        ORDER BY page.edge_id
+        """;
+
+    private static string IncidentEdgesForDirection(string localEnd, string otherEnd, bool outgoing) =>
+        IncidentEdges(localEnd, otherEnd, outgoing, declared: false) + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, declared: true);
+
+    private static readonly string OutgoingEdges = IncidentEdgesForDirection("from_id", "to_id", outgoing: true);
+    private static readonly string IncomingEdges = IncidentEdgesForDirection("to_id", "from_id", outgoing: false);
+    private static readonly string OutgoingNeighbors = NeighborQuery(OutgoingEdges);
+    private static readonly string IncomingNeighbors = NeighborQuery(IncomingEdges);
+    private static readonly string AllNeighbors = NeighborQuery(OutgoingEdges + "\nUNION ALL\n" + IncomingEdges);
+
+    private sealed class GraphEdgeRow
+    {
+        public long EdgeId { get; set; }
+        public Guid FromId { get; set; }
+        public string FromKind { get; set; } = "";
+        public string FromName { get; set; } = "";
+        public Guid ToId { get; set; }
+        public string ToKind { get; set; } = "";
+        public string ToName { get; set; } = "";
+        public string RelationshipType { get; set; } = "";
+        public long EvidenceId { get; set; }
+        public string FactKind { get; set; } = "";
+        public string Source { get; set; } = "";
+        public long Revision { get; set; }
+        public string? Title { get; set; }
+        public string? ObservedOn { get; set; }
+        public string? EffectiveFrom { get; set; }
+        public string? EffectiveTo { get; set; }
+        public string? EffectiveFromPrecision { get; set; }
+        public string? EffectiveToPrecision { get; set; }
+        public bool TemporalConflict { get; set; }
+        public string AssertionKind { get; set; } = "";
+        public string Locator { get; set; } = "";
+        public string ObservationKey { get; set; } = "";
+        public string Document { get; set; } = "";
+        public string DocumentKey { get; set; } = "";
+        public string DocumentVersion { get; set; } = "";
+        public string DocumentUrl { get; set; } = "";
+        public string DocumentSha256 { get; set; } = "";
+        public string Producer { get; set; } = "";
+        public string License { get; set; } = "";
+        public string[] OtherReferences { get; set; } = [];
+    }
+}

@@ -13,7 +13,7 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
     private const string Api = "https://www.wikidata.org/w/api.php";
     private const int MaxResponseBytes = 256 * 1024;
     private static readonly string[] Properties = ["P39", "P108", "P106", "P69", "P512"];
-    private static readonly Selection[] Selections =
+    public static IReadOnlyList<WikidataSelection> Selections { get; } =
     [
         // Q33230494 documents the same government career as the ministry's notice.
         new("pannier-runacher-agnes", "Q33230494", "https://www.ecologie.gouv.fr/agnes-pannier-runacher"),
@@ -21,20 +21,62 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
         new("rausch-jean-marie", "Q3167797", "https://www.elysee.fr/emmanuel-macron/2024/01/08/deces-de-jean-marie-rausch")
     ];
 
-    public async Task<IReadOnlyList<WikidataSnapshot>> ReadAsync(CancellationToken cancellationToken)
+    public async Task<(IReadOnlyList<WikidataSnapshot> Snapshots, IReadOnlyList<InvalidDataException> Errors)> ReadAsync(
+        IReadOnlyList<WikidataSelection> selections, CancellationToken cancellationToken)
     {
+        if (selections.Count == 0)
+            return ([], []);
+
         using var client = clients.CreateClient(Source);
-        var ids = string.Join("%7C", Selections.Select(selection => selection.Qid));
-        var url = $"{Api}?action=wbgetentities&ids={ids}&props=claims%7Cinfo&format=json";
-        var payload = await DownloadAsync(client, url, cancellationToken);
+        var ids = string.Join("%7C", selections.Select(selection => selection.Qid));
+        var (payload, collectedAt) = await DownloadAsync(client, EntityUrl(ids), cancellationToken);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
         activity?.SetTag("source", Source);
-        using var json = JsonDocument.Parse(payload);
+        using var json = ParsePayload(payload);
         var entities = Field(json.RootElement, "entities");
-        return Selections.Select(selection => ReadSnapshot(selection, Field(entities, selection.Qid))).ToArray();
+        var success = Field(json.RootElement, "success");
+        if (entities.ValueKind != JsonValueKind.Object || success.ValueKind != JsonValueKind.Number ||
+            !success.TryGetInt32(out var status) || status != 1 ||
+            Field(json.RootElement, "error").ValueKind != JsonValueKind.Undefined ||
+            Field(json.RootElement, "errors").ValueKind != JsonValueKind.Undefined)
+        {
+            throw new InvalidDataException("Wikidata n’a pas confirmé le résultat de la collecte.");
+        }
+
+        var snapshots = new List<WikidataSnapshot>(selections.Count);
+        var errors = new List<InvalidDataException>();
+        foreach (var selection in selections)
+        {
+            try
+            {
+                snapshots.Add(ReadSnapshot(selection, Field(entities, selection.Qid), collectedAt));
+            }
+            catch (InvalidDataException error)
+            {
+                errors.Add(error);
+            }
+        }
+        return (snapshots, errors);
     }
 
-    private async Task<byte[]> DownloadAsync(HttpClient client, string url, CancellationToken cancellationToken)
+    // A redirect no longer supplies statements for the original selected QID.
+    private static string EntityUrl(string ids) =>
+        $"{Api}?action=wbgetentities&ids={ids}&props=claims%7Cinfo&redirects=no&format=json";
+
+    private static JsonDocument ParsePayload(byte[] payload)
+    {
+        try
+        {
+            return JsonDocument.Parse(payload);
+        }
+        catch (JsonException error)
+        {
+            throw new InvalidDataException("La réponse Wikidata ne contient pas de JSON valide.", error);
+        }
+    }
+
+    private async Task<(byte[] Payload, DateTimeOffset CollectedAt)> DownloadAsync(HttpClient client, string url,
+        CancellationToken cancellationToken)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.download");
         activity?.SetTag("source", Source);
@@ -45,6 +87,7 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
             var delay = TimeSpan.FromSeconds(attempt * 2);
             try
             {
+                var collectedAt = clock.GetUtcNow();
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 var transient = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
                     or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
@@ -69,7 +112,7 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
                     await response.Content.LoadIntoBufferAsync(MaxResponseBytes, timeout.Token);
                     var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
                     Telemetry.DownloadBytes.Add(payload.Length, new KeyValuePair<string, object?>("source", Source));
-                    return payload;
+                    return (payload, collectedAt);
                 }
             }
             catch (HttpRequestException exception) when (attempt < 3 && exception.StatusCode is null)
@@ -85,23 +128,39 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
         }
     }
 
-    private WikidataSnapshot ReadSnapshot(Selection selection, JsonElement entity)
+    private static WikidataSnapshot ReadSnapshot(WikidataSelection selection, JsonElement entity, DateTimeOffset collectedAt)
     {
+        if (StringField(entity, "id") != selection.Qid)
+            throw new InvalidDataException($"Réponse Wikidata inattendue pour {selection.Qid}.");
+
+        var missing = Field(entity, "missing");
+        if (missing.ValueKind == JsonValueKind.String && missing.GetString() == "" && entity.EnumerateObject().Count() == 2)
+            return BuildSnapshot(selection, entity, collectedAt, revision: null, []);
+
         var claims = Field(entity, "claims");
         var version = Field(entity, "lastrevid");
-        if (StringField(entity, "id") != selection.Qid ||
-            claims.ValueKind != JsonValueKind.Object || version.ValueKind != JsonValueKind.Number ||
+        if (missing.ValueKind != JsonValueKind.Undefined ||
+            claims.ValueKind != JsonValueKind.Object ||
+            version.ValueKind != JsonValueKind.Number ||
             !version.TryGetInt64(out var revision) || revision <= 0)
         {
             throw new InvalidDataException($"Réponse Wikidata inattendue pour {selection.Qid}.");
         }
 
         var statements = Properties.SelectMany(property => ReadStatements(claims, selection.Qid, property)).ToArray();
+        return BuildSnapshot(selection, entity, collectedAt, revision, statements);
+    }
+
+    private static WikidataSnapshot BuildSnapshot(WikidataSelection selection, JsonElement entity, DateTimeOffset collectedAt,
+        long? revision, IReadOnlyList<WikidataStatement> statements)
+    {
+        var version = revision?.ToString(CultureInfo.InvariantCulture);
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(entity.GetRawText())));
-        var document = new SourceDocument($"{Source}:{selection.Qid}:{revision}:{hash}",
-            "Wikidata", "Déclarations structurées Wikibase", $"{selection.Qid}:{revision}",
-            $"https://www.wikidata.org/w/index.php?oldid={revision}", $"{selection.Qid} · {revision}",
-            clock.GetUtcNow().ToString("O"), null, $"{selection.Qid}-{revision}.json", "CC0 1.0", hash);
+        var document = new SourceDocument($"{Source}:{selection.Qid}:{version ?? "missing"}:{hash}",
+            "Wikidata", "Déclarations structurées Wikibase", version is null ? "missing" : $"{selection.Qid}:{version}",
+            version is null ? EntityUrl(selection.Qid) : $"https://www.wikidata.org/w/index.php?oldid={version}",
+            $"{selection.Qid} · {version ?? "entité indisponible"}", collectedAt.ToString("O", CultureInfo.InvariantCulture),
+            null, $"{selection.Qid}-{version ?? "missing"}.json", "CC0 1.0", hash);
         return new WikidataSnapshot(selection.BiographyId, selection.Qid, selection.BiographyUrl, revision, document, statements);
     }
 
@@ -132,12 +191,13 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
                 throw new InvalidDataException($"Déclaration Wikidata invalide pour {qid}/{property}.");
             }
 
-            // Claims without an item value cannot propose a specific role, employer, occupation or education.
-            if (ReadQid(snak) is not { } valueQid)
+            if (StringField(snak, "snaktype") is "somevalue" or "novalue")
             {
                 continue;
             }
 
+            var valueQid = ReadQid(snak)
+                ?? throw new InvalidDataException($"Valeur de déclaration Wikidata invalide pour {qid}/{property}.");
             var qualifiers = Field(statement, "qualifiers");
             var locator = $"https://www.wikidata.org/wiki/{qid}#{id}";
             result.Add(new WikidataStatement(id, property, valueQid, rank, locator,
@@ -240,11 +300,11 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
 
     [GeneratedRegex(@"\A[+-][0-9]{4,16}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z")]
     private static partial Regex WikibaseTime();
-
-    private sealed record Selection(string BiographyId, string Qid, string BiographyUrl);
 }
 
-internal sealed record WikidataSnapshot(string BiographyId, string Qid, string BiographyUrl, long Revision, SourceDocument Document,
+internal sealed record WikidataSelection(string BiographyId, string Qid, string BiographyUrl);
+
+internal sealed record WikidataSnapshot(string BiographyId, string Qid, string BiographyUrl, long? Revision, SourceDocument Document,
     IReadOnlyList<WikidataStatement> Statements);
 
 internal sealed record WikidataStatement(string Id, string Property, string ValueQid, string Rank, string Locator,

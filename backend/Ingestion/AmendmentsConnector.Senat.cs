@@ -9,7 +9,13 @@ internal sealed partial class AmendmentsConnector
 {
     private const string AmeliEntry = "var/opt/opendata/ameli.sql";
 
-    public async IAsyncEnumerable<ParliamentaryAmendment> ReadSenatAsync(
+    public IAsyncEnumerable<ParliamentaryAmendment> ReadSenatAsync(CancellationToken token) => ReadSenatAsync(null, token);
+
+    public IAsyncEnumerable<ParliamentaryAmendment> ReadSenatAsync(DateOnly start, DateOnly end,
+        CancellationToken token) => ReadSenatAsync(DateWindow(start, end), token);
+
+    private async IAsyncEnumerable<ParliamentaryAmendment> ReadSenatAsync(
+        (DateOnly Start, DateOnly End)? window,
         [EnumeratorCancellation] CancellationToken token)
     {
         await using var spool = CreateSpool();
@@ -25,8 +31,10 @@ internal sealed partial class AmendmentsConnector
             throw new InvalidDataException("L’archive AMELI est vide, inattendue ou hors limites.");
         }
 
-        var today = Today();
-        var cutoff = today.AddDays(1 - CoverageDays);
+        var (start, end) = window ?? RecentDates();
+        var entry = archive.Entries[0];
+        // A rectification can belong to a different year. Follow the history of the keys that touch this scope.
+        var scopeHistory = window is null ? null : await SenatScopeHistoryAsync(entry, start, end, token);
         var amendments = new Dictionary<(string Text, string Number), SenatAmendmentRow>();
         var texts = new Dictionary<string, (string Session, string Number, bool InCommittee)>(StringComparer.Ordinal);
         var sessions = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -37,26 +45,49 @@ internal sealed partial class AmendmentsConnector
         var latestIds = new HashSet<string>(StringComparer.Ordinal);
         var scanned = 0;
 
-        await foreach (var row in ReadAmeliRowsAsync(archive.Entries[0], token))
+        await foreach (var row in ReadAmeliRowsAsync(entry, token))
         {
             switch (row.Table)
             {
                 case "amd":
                     scanned++;
-                    var timestamp = row.Value("datdep");
-                    var date = timestamp is { Length: >= 10 } ? Date(timestamp[..10]) : null;
-                    if (date is null || date < cutoff || date > today || row.Value("typ") is not ("A" or "S"))
+                    if (scopeHistory is not null)
+                    {
+                        // The first pass validates the keys of dated filings in scope. Other rows can have incomplete keys.
+                        var textId = row.Value("txtid");
+                        var number = row.Value("num");
+                        if (textId is null || number is null || !scopeHistory.TryGetValue((textId, number), out var providerIds))
+                        {
+                            break;
+                        }
+                        // Even a revision without public filing facts supplies a raw withdrawal key.
+                        providerIds.Add(row.Required("id"));
+                    }
+                    var date = SenatFilingDate(row);
+                    if (date is null || (scopeHistory is null && (date < start || date > end)) ||
+                        row.Value("typ") is not ("A" or "S"))
                     {
                         break;
                     }
-                    var id = row.Required("id");
                     var key = (row.Required("txtid"), row.Required("num"));
+                    var id = row.Required("id");
                     var revision = row.Number("rev");
+                    var locator = row.Locator(id);
+                    var filing = new SenatFiling(date.Value, revision, locator);
                     // AMELI changes amd.id on rectification; only the last revision is public.
                     if (amendments.TryGetValue(key, out var previous))
                     {
+                        if (scopeHistory is not null && (previous.Filing.Date < filing.Date ||
+                            (previous.Filing.Date == filing.Date && previous.Filing.Revision < filing.Revision)))
+                        {
+                            filing = previous.Filing;
+                        }
                         if (revision < previous.Revision)
                         {
+                            if (scopeHistory is not null && filing != previous.Filing)
+                            {
+                                amendments[key] = previous with { Filing = filing };
+                            }
                             break;
                         }
                         if (revision == previous.Revision)
@@ -66,8 +97,11 @@ internal sealed partial class AmendmentsConnector
                         latestIds.Remove(previous.Id);
                     }
                     amendments[key] = new SenatAmendmentRow(id, date.Value, revision, row.Required("nomentid"),
-                        row.Value("sorid"), row.Locator(id));
-                    latestIds.Add(id);
+                        row.Value("sorid"), locator, filing);
+                    if (!latestIds.Add(id) && scopeHistory is not null)
+                    {
+                        throw new InvalidDataException("AMELI contient plusieurs amendements portant le même identifiant.");
+                    }
                     break;
                 case "amdsen":
                     var amendmentId = row.Required("amdid");
@@ -107,11 +141,14 @@ internal sealed partial class AmendmentsConnector
         }
 
         activity?.SetTag("records.scanned", scanned);
-        activity?.SetTag("records.in_scope", amendments.Count);
-        RecordScope(SenatSource, amendments.Count);
+        var received = 0;
         foreach (var ((textId, number), row) in amendments)
         {
             token.ThrowIfCancellationRequested();
+            if (row.Filing.Date < start || row.Filing.Date > end)
+            {
+                continue;
+            }
             var url = document.Url;
             if (texts.TryGetValue(textId, out var text) && sessions.TryGetValue(text.Session, out var year) &&
                 SafeSegment(number) && SafeSegment(text.Number))
@@ -122,25 +159,49 @@ internal sealed partial class AmendmentsConnector
             }
             // amdsen records named signatories. grppol_ameli only identifies collective depositors.
             var signatories = new Dictionary<string, AmendmentSignatory>(StringComparer.Ordinal);
-            if (!groups.Contains(row.DepositorEntity) && named.TryGetValue(row.Id, out var names))
+            if ((scopeHistory is not null || !groups.Contains(row.DepositorEntity)) && named.TryGetValue(row.Id, out var names))
             {
                 foreach (var (senatorId, rank, locator) in names.OrderBy(name => name.Rank))
                 {
                     if (senators.TryGetValue(senatorId, out var actorId))
                     {
                         signatories.TryAdd(actorId, new AmendmentSignatory(actorId,
-                            rank == 0 ? "auteur" : "cosignataire", $"{locator}; sen_ameli:entid={senatorId},mat={actorId}"));
+                            rank == 0 ? "auteur" : "cosignataire", $"{locator}; sen_ameli:entid={senatorId},mat={actorId}", rank));
                     }
                 }
             }
             var status = row.StatusId is null ? null : statuses.GetValueOrDefault(row.StatusId);
-            yield return new ParliamentaryAmendment(document, row.Id, textId, number, row.Date, status, url,
-                row.Locator, signatories.Values.ToArray());
+            var proofLocator = row.Date == row.Filing.Date ? row.Locator : $"{row.Locator}; {row.Filing.Locator}";
+            received++;
+            yield return new ParliamentaryAmendment(document, row.Id, textId, number, row.Filing.Date, status, url,
+                proofLocator, signatories.Values.ToArray(), scopeHistory?[(textId, number)]);
         }
+        activity?.SetTag("records.in_scope", received);
+        RecordScope(SenatSource, received);
+    }
+
+    private static async Task<Dictionary<(string Text, string Number), List<string>>> SenatScopeHistoryAsync(ZipArchiveEntry entry,
+        DateOnly start, DateOnly end, CancellationToken token)
+    {
+        var history = new Dictionary<(string Text, string Number), List<string>>();
+        await foreach (var row in ReadAmeliRowsAsync(entry, token, amendmentsOnly: true))
+        {
+            if (SenatFilingDate(row) is { } date && date >= start && date <= end && row.Value("typ") is ("A" or "S"))
+            {
+                history.TryAdd((row.Required("txtid"), row.Required("num")), []);
+            }
+        }
+        return history;
+    }
+
+    private static DateOnly? SenatFilingDate(AmeliRow row)
+    {
+        var timestamp = row.Value("datdep");
+        return timestamp is { Length: >= 10 } ? Date(timestamp[..10]) : null;
     }
 
     private static async IAsyncEnumerable<AmeliRow> ReadAmeliRowsAsync(ZipArchiveEntry entry,
-        [EnumeratorCancellation] CancellationToken token)
+        [EnumeratorCancellation] CancellationToken token, bool amendmentsOnly = false)
     {
         var required = new HashSet<string>(["amd", "amdsen", "sen_ameli", "grppol_ameli", "txt_ameli", "ses", "sor"],
             StringComparer.Ordinal);
@@ -205,12 +266,19 @@ internal sealed partial class AmendmentsConnector
                         {
                             throw new InvalidDataException($"Ordre ou répétition inattendu du bloc COPY {table} dans AMELI.");
                         }
-                        columns = line[(opening + 2)..^ending.Length].Split(", ").Select((name, index) => (name, index))
-                            .ToDictionary(column => column.name, column => column.index, StringComparer.Ordinal);
+                        if (!amendmentsOnly || table == "amd")
+                        {
+                            columns = line[(opening + 2)..^ending.Length].Split(", ").Select((name, index) => (name, index))
+                                .ToDictionary(column => column.name, column => column.index, StringComparer.Ordinal);
+                        }
                     }
                 }
                 else if (line == @"\.")
                 {
+                    if (amendmentsOnly && table == "amd")
+                    {
+                        yield break;
+                    }
                     table = null;
                     columns = null;
                 }
@@ -232,7 +300,9 @@ internal sealed partial class AmendmentsConnector
     }
 
     private readonly record struct SenatAmendmentRow(string Id, DateOnly Date, int Revision, string DepositorEntity,
-        string? StatusId, string Locator);
+        string? StatusId, string Locator, SenatFiling Filing);
+
+    private readonly record struct SenatFiling(DateOnly Date, int Revision, string Locator);
 
     private readonly record struct AmeliRow(string Table, int Line, Dictionary<string, int> Columns, string[] Fields)
     {

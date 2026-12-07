@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { ArrowRight, BookOpen, Building2, Database, FileText, GitFork, UsersRound } from "lucide-react";
-import { Indicators, latestSuccessfulImport } from "@/components/coverage";
+import { Indicators, latestPublication } from "@/components/coverage";
 import { Empty, EntityRows } from "@/components/directory";
 import { SearchForm } from "@/components/search-form";
-import { type Entity, type ImportRun, type Paged, type Statistics, readApi } from "@/lib/api";
+import { readCanonicalDirectory } from "@/lib/canonical-directory";
+import { readCanonicalPublicationStatus, readCanonicalStatistics } from "@/lib/canonical-publication";
 import { formatDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -21,11 +22,14 @@ function HeroDiagram() {
 
 export default async function HomePage() {
   const [statistics, freshness, directory] = await Promise.allSettled([
-    readApi<Statistics>("/api/statistics"),
-    readApi<{ items: ImportRun[] }>("/api/data-freshness"),
-    readApi<Paged<Entity>>("/api/organizations?roots=true&page=1&pageSize=4"),
+    readCanonicalStatistics(),
+    readCanonicalPublicationStatus(),
+    readCanonicalDirectory("organization", "roots", undefined, 4),
   ]);
-  const lastImport = freshness.status === "fulfilled" ? latestSuccessfulImport(freshness.value.items) : null;
+  const statisticsData = statistics.status === "fulfilled" ? statistics.value : null;
+  const publicationData = freshness.status === "fulfilled" ? freshness.value : null;
+  const administrations = directory.status === "fulfilled" ? directory.value?.items : null;
+  const lastPublishedAt = publicationData && latestPublication(publicationData.items);
 
   return (
     <>
@@ -48,11 +52,12 @@ export default async function HomePage() {
               <h2 id="couverture">Sur Demotrack</h2>
             </div>
             <div className="freshness">
-              {freshness.status === "rejected" && "Dates des imports indisponibles"}
-              {freshness.status === "fulfilled" && (lastImport ? <>Dernier import réussi le {formatDate(lastImport)}</> : "Aucun import réussi enregistré")}
+              {!publicationData ? "Suivi des publications indisponible"
+                : lastPublishedAt ? <>Dernière publication le {formatDate(lastPublishedAt)}</>
+                  : publicationData.items.some((item) => item.hasPublication) ? "Données publiées" : "Aucune publication enregistrée"}
             </div>
           </div>
-          {statistics.status === "fulfilled" ? <Indicators statistics={statistics.value} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
+          {statisticsData ? <Indicators statistics={statisticsData} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
         </section>
         <section className="home-section" aria-labelledby="administrations">
           <div className="section-lead">
@@ -62,9 +67,8 @@ export default async function HomePage() {
             </div>
             <Link className="button button-outline" href="/annuaire">Parcourir l’annuaire <ArrowRight size={17} aria-hidden="true" /></Link>
           </div>
-          {directory.status === "rejected" && <Empty>L’annuaire est temporairement indisponible.</Empty>}
-          {directory.status === "fulfilled" && (directory.value.items.length > 0
-            ? <EntityRows entities={directory.value.items} />
+          {!administrations ? <Empty>L’annuaire est temporairement indisponible.</Empty> : (administrations.length > 0
+            ? <EntityRows entities={administrations} />
             : <Empty>Aucune administration disponible à ce niveau de l’annuaire.</Empty>)}
         </section>
         <section className="methods-callout">

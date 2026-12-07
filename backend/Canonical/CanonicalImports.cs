@@ -1,0 +1,269 @@
+using System.Globalization;
+using System.Net;
+using System.Xml;
+using Dapper;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class CanonicalImports(
+    SnapshotStore store, IEnumerable<ISourceConnector> connectors, CanonicalSenatAgas agas,
+    DecpConnector decp, DecpObservations contracts, CanonicalLegalUnits legalUnits,
+    ParliamentVoteObservations ballots, ParliamentAmendmentObservations amendments,
+    JorfObservations jorf, JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
+    CanonicalHatvpParliamentIdentity hatvpParliament, CanonicalHatvpMunicipalRegistry municipalRegistry,
+    CanonicalWikidataObservations wikidata,
+    CanonicalRneObservations rne, ILogger<CanonicalImports> logger)
+{
+    private const int DefaultHatvpProofCount = 24;
+    private const int JorfCatchUpLimit = 3;
+
+    public static bool IsSupported(string source, string selector) => source switch
+    {
+        EntrepriseConnector.Source or InpiConnector.Source => EntrepriseConnector.IsSiren(selector),
+        DecpConnector.Source => selector == "" ||
+            (selector.Length == 4 && DateOnly.TryParseExact(selector + "-01-01", "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) ||
+            (selector.Length == 7 && DateOnly.TryParseExact(selector + "-01", "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out _)),
+        JorfConnector.Source => selector is "" or "auto" || JorfConnector.IsArchiveSelector(selector),
+        CanonicalHatvpParliamentIdentity.Source => selector == "" || (int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture,
+            out var count) && count is >= 1 and <= CanonicalHatvpParliamentIdentity.BatchLimit),
+        AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => selector == "" ||
+            TryAmendmentYear(source, selector, out _),
+        SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source or
+        DilaConnector.Source or SenatConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or
+        AssembleeConnector.Source or AssembleeConnector.ArchiveSource or BiographyConnector.Source or
+        EcologieBiographyConnector.Source or BercyBiographyConnector.Source or EthicsConnector.Source or
+        RecusalConnector.Source or RecusalArchiveObservations.Source or WikidataConnector.Source
+        or CanonicalHatvpMunicipalRegistry.Source => selector == "",
+        _ => false
+    };
+
+    public async Task<SnapshotResult> ImportAsync(string source, string selector, CancellationToken token,
+        CollectionLease? lease = null)
+    {
+        if (!IsSupported(source, selector))
+            throw new ArgumentException("Source ou paramètre de collecte invalide.", nameof(selector));
+
+        switch (source)
+        {
+            case SenatAgasConnector.Source:
+                return await store.AcceptAgasAsync(await agas.CollectAsync(token), token, lease);
+            case DecpConnector.Source:
+                return await ImportContractsAsync(selector, token, lease);
+            case EntrepriseConnector.Source:
+                if (lease is not null)
+                    throw new InvalidOperationException("La collecte automatique des entreprises utilise la file d’enrichissement.");
+                var collected = await legalUnits.CollectAsync(selector, token);
+                return collected.Snapshot is { } snapshot && collected.Details is { } details
+                    ? await store.AcceptLegalUnitAsync(snapshot, details, token)
+                    : new SnapshotResult(null, 0, collected.Outcome, 0);
+            case AssembleeVotes.Source or SenatVotes.Source:
+                return await store.AcceptParliamentAsync(source, ballots.ReadAsync(source, token), token, lease);
+            case AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource:
+                var currentYear = clock.GetUtcNow().Year;
+                var year = selector == "" ? currentYear : int.Parse(selector, CultureInfo.InvariantCulture);
+                if (year > currentYear)
+                    throw new ArgumentOutOfRangeException(nameof(selector), "L’année de collecte est dans le futur.");
+                return await store.AcceptAmendmentsAsync(source, year, amendments.ReadAsync(source, year, token), token, lease);
+            case JorfConnector.Source:
+                return selector == "auto"
+                    ? await CatchUpJorfAsync(token, lease)
+                    : await ImportJorfAsync(selector == "" ? "stock" : selector, token, lease);
+            case CanonicalHatvpParliamentIdentity.Source:
+                var limit = selector == "" ? DefaultHatvpProofCount : int.Parse(selector, CultureInfo.InvariantCulture);
+                var checkedProofs = await hatvpParliament.CollectAsync(limit, token, lease);
+                return new SnapshotResult(null, 0, "checked", checkedProofs);
+            case CanonicalHatvpMunicipalRegistry.Source:
+                return new SnapshotResult(null, 0, "checked", await municipalRegistry.CollectAsync(token, lease));
+            case WikidataConnector.Source:
+                return await ImportWikidataAsync(token, lease);
+            case InpiConnector.Source:
+                return await store.AcceptAsync(await rne.ReadAsync(selector, token), token, lease);
+            default:
+                var connector = connectors.Single(item => item.SourceKey == source);
+                return await store.AcceptAsync(await connector.ReadAsync(token), token, lease);
+        }
+    }
+
+    public async Task<SnapshotResult> ImportCadaAsync(string manifestPath, string documentPath, CancellationToken token) =>
+        await store.AcceptAsync(await CanonicalCadaObservations.ReadAsync(manifestPath, documentPath, token), token);
+
+    private async Task<SnapshotResult> ImportWikidataAsync(CancellationToken token, CollectionLease? lease)
+    {
+        var (snapshots, errors) = await wikidata.ReadAsync(token);
+        var failure = errors.FirstOrDefault();
+        foreach (var error in errors)
+            logger.LogWarning("Réponse Wikidata écartée. {Reason}", error.Message);
+
+        var result = new SnapshotResult(null, 0, "no-result", 0);
+        foreach (var snapshot in snapshots)
+        {
+            try
+            {
+                var imported = await store.AcceptAsync(snapshot, token, lease);
+                var preferred = imported.Outcome == "accepted" || (result.Outcome != "accepted" && imported.Revision >= result.Revision)
+                    ? imported : result;
+                result = preferred with { Observations = result.Observations + imported.Observations };
+            }
+            catch (InvalidDataException error)
+            {
+                failure ??= error;
+                logger.LogWarning("Collecte Wikidata écartée pour {Qid}. {Reason}", snapshot.PublicationScope, error.Message);
+            }
+        }
+
+        if (failure is not null && result.Outcome == "no-result")
+            throw new InvalidDataException("Aucune réponse Wikidata sélectionnée n’est admissible.", failure);
+
+        return failure is null ? result : result with { Outcome = "partial" };
+    }
+
+    private static bool TryAmendmentYear(string source, string selector, out int year) =>
+        int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture, out year) &&
+        year >= (source == AmendmentsConnector.AssembleeSource ? 2024 : 2001);
+
+    private async Task<SnapshotResult> ImportContractsAsync(string period, CancellationToken token, CollectionLease? lease)
+    {
+        if (period == "")
+        {
+            var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+            var editions = await decp.ReadEditionsAsync(today, [], token);
+            period = editions.Single().Month;
+        }
+
+        (int Received, int Rejected) counts = default;
+        var records = contracts.ReadAsync(period, token, (received, rejected) => counts = (received, rejected));
+        return await store.AcceptProcurementAsync(period, records, token, () => counts, lease);
+    }
+
+    private async Task<SnapshotResult> ImportJorfAsync(string selector, CancellationToken token, CollectionLease? lease,
+        JorfStockEdition? stockEdition = null)
+    {
+        var result = await store.AcceptAsync(await jorf.ReadAsync(selector, token, stockEdition), token, lease);
+        logger.LogInformation("Archive JORF {Archive} {Outcome}, révision {Revision}.",
+            stockEdition?.Filename ?? selector, result.Outcome, result.Revision);
+        return result;
+    }
+
+    private async Task<SnapshotResult> CatchUpJorfAsync(CancellationToken token, CollectionLease? lease)
+    {
+        var catalogue = await jorfCatalogue.ReadAsync(token);
+        var edition = catalogue.StockEdition;
+        JorfStock? acceptedStock;
+        await using (var connection = await dataSource.OpenConnectionAsync(token))
+        {
+            acceptedStock = await connection.QuerySingleOrDefaultAsync<JorfStock>(new CommandDefinition("""
+                SELECT batch.id, batch.revision, batch.edition_order AS EditionOrder, document.url
+                FROM ingestion.batch AS batch
+                JOIN ingestion.document AS document ON document.id = batch.document_id
+                WHERE batch.source = @source AND batch.publication_mode = 'snapshot'
+                  AND batch.coverage_start = DATE '1990-01-01' AND batch.coverage_end = batch.edition_order::date
+                ORDER BY batch.edition_order DESC, batch.revision DESC
+                LIMIT 1
+                """, new { source = JorfConnector.Source }, cancellationToken: token));
+        }
+
+        if (acceptedStock is not null && acceptedStock.EditionOrder > edition.EditionOrder)
+            throw new InvalidDataException("Le stock du catalogue JORF est antérieur au stock complet déjà accepté.");
+
+        var result = acceptedStock is not null && acceptedStock.EditionOrder == edition.EditionOrder &&
+            acceptedStock.Url == edition.Url
+            ? new SnapshotResult(acceptedStock.Id, acceptedStock.Revision, "unchanged", 0)
+            : await ImportJorfAsync("stock", token, lease, edition);
+        if (result.BatchId is null)
+            return result;
+
+        JorfDaily[] accepted;
+        Dictionary<string, JorfDailyIssue> issues;
+        await using (var connection = await dataSource.OpenConnectionAsync(token))
+        {
+            using var state = await connection.QueryMultipleAsync(new CommandDefinition("""
+                SELECT id, revision, edition_order AS EditionOrder FROM ingestion.batch
+                WHERE source = @source AND publication_mode = 'incremental' AND edition_order > @EditionOrder;
+                SELECT archive, outcome, last_checked_at AS LastCheckedAt
+                FROM ingestion.collection_jorf_daily_issue WHERE edition_order > @EditionOrder;
+                """, new { source = JorfConnector.Source, edition.EditionOrder }, cancellationToken: token));
+            accepted = (await state.ReadAsync<JorfDaily>()).ToArray();
+            issues = (await state.ReadAsync<JorfDailyIssue>()).ToDictionary(issue => issue.Archive, StringComparer.Ordinal);
+        }
+
+        if (accepted.MaxBy(daily => daily.Revision) is { } lastDaily && lastDaily.Revision > result.Revision)
+            result = new SnapshotResult(lastDaily.Id, lastDaily.Revision, result.Outcome, result.Observations);
+
+        var seen = accepted.Select(daily => daily.EditionOrder).ToHashSet();
+        var pending = new List<(string Archive, DateTime EditionOrder)>();
+        foreach (var archive in catalogue.DailyArchives)
+        {
+            if (JorfConnector.TryDailyEditionOrder(archive, out var order) &&
+                order > edition.EditionOrder && seen.Add(order))
+            {
+                pending.Add((archive, order));
+            }
+        }
+
+        var unresolved = pending.Where(item => issues.TryGetValue(item.Archive, out var issue) && issue.Outcome != "withdrawn")
+            .Select(item => item.Archive).ToHashSet(StringComparer.Ordinal);
+        var untried = pending.Count(item => !issues.ContainsKey(item.Archive));
+        var acceptedInRun = result.Outcome == "accepted";
+        // Existing article ordering allows a later issue to be accepted while an earlier file is invalid.
+        foreach (var (archive, order) in pending.OrderBy(item => issues.GetValueOrDefault(item.Archive)?.LastCheckedAt)
+            .ThenBy(item => item.EditionOrder).Take(JorfCatchUpLimit))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!issues.ContainsKey(archive))
+                untried--;
+
+            SnapshotResult daily;
+            try
+            {
+                daily = await ImportJorfAsync(archive, token, lease);
+            }
+            catch (Exception error) when (error is InvalidDataException or XmlException or EndOfStreamException
+                or HttpRequestException { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.Gone })
+            {
+                var outcome = error is HttpRequestException ? "archive-unavailable" : "invalid-edition";
+                await RecordJorfDailyIssueAsync(archive, order, outcome, lease, token);
+                logger.LogWarning("Archive JORF {Archive} {Outcome} ({ErrorType}).",
+                    archive, outcome, error.GetType().Name);
+                unresolved.Add(archive);
+                continue;
+            }
+
+            if (daily.Outcome == "withdrawn")
+                await RecordJorfDailyIssueAsync(archive, order, daily.Outcome, lease, token);
+            unresolved.Remove(archive);
+            acceptedInRun |= daily.Outcome == "accepted";
+            if (daily.Revision > result.Revision)
+                result = daily;
+        }
+
+        if (unresolved.Count > 0)
+            return result with { Outcome = acceptedInRun ? "partial" : "invalid-edition" };
+        if (untried > 0)
+            return result with { Outcome = "catch-up" };
+        return result with { Outcome = acceptedInRun ? "accepted" : "unchanged" };
+    }
+
+    private async Task RecordJorfDailyIssueAsync(string archive, DateTime editionOrder, string outcome,
+        CollectionLease? lease, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        if (lease is not null)
+            await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.collection_jorf_daily_issue (archive, edition_order, outcome)
+            VALUES (@archive, @editionOrder, @outcome)
+            ON CONFLICT (archive) DO UPDATE SET outcome = EXCLUDED.outcome, last_checked_at = clock_timestamp()
+            """, new { archive, editionOrder, outcome }, transaction, cancellationToken: token));
+        await transaction.CommitAsync(token);
+    }
+
+    private sealed record JorfStock(Guid Id, long Revision, DateTime EditionOrder, string Url);
+    private sealed record JorfDaily(Guid Id, long Revision, DateTime EditionOrder);
+    private sealed record JorfDailyIssue(string Archive, string Outcome, DateTime LastCheckedAt);
+}

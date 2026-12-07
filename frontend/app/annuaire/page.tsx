@@ -1,22 +1,23 @@
 import Link from "next/link";
 import { Building2 } from "lucide-react";
-import { Empty, EntityRows, Pagination } from "@/components/directory";
-import { readApi, readPage, readParam, type Entity, type Paged, type Query, withQuery } from "@/lib/api";
+import { CursorPagination, Empty, EntityRows } from "@/components/directory";
+import { readParam, type Query } from "@/lib/api";
+import { directoryCursor, readCanonicalDirectory } from "@/lib/canonical-directory";
 
 export const metadata = { title: "Annuaire" };
 
 export default async function DirectoryPage({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
   const all = readParam(query, "vue") === "toutes";
-  const result = await readApi<Paged<Entity>>(withQuery("/api/organizations", {
-    page: readPage(query), pageSize: 24, roots: all ? undefined : "true", source: "dila",
-  }));
+  const view = all ? "all" : "roots";
+  const after = directoryCursor(readParam(query, "after"), view);
+  const result = await readCanonicalDirectory("organization", view, after);
   return (
     <div className="frame standard-page">
       <header className="page-heading">
         <div className="overline"><Building2 size={18} aria-hidden="true" /> Organisations</div>
         <h1>Annuaire de l’État</h1>
-        <p>Ouvrez une fiche pour consulter ses fonctions documentées et remonter ou descendre dans la hiérarchie.</p>
+        <p>Ouvrez une fiche pour consulter ses fonctions documentées et explorer ses rattachements.</p>
       </header>
       <nav className="filters" aria-label="Vue de l’annuaire">
         <Link className="filter" href="/annuaire" aria-current={!all ? "page" : undefined}>Premier niveau</Link>
@@ -24,7 +25,7 @@ export default async function DirectoryPage({ searchParams }: { searchParams: Pr
         <Link className="filter" href="/personnes">Les personnes</Link>
       </nav>
       {result.items.length ? <EntityRows entities={result.items} /> : <Empty>Aucune organisation sur cette page.</Empty>}
-      <Pagination result={result} path="/annuaire" query={{ vue: all ? "toutes" : undefined }} />
+      <CursorPagination path="/annuaire" query={{ vue: all ? "toutes" : undefined }} after={after} next={result.next} />
     </div>
   );
 }

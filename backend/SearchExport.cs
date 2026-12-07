@@ -168,10 +168,10 @@ internal static class SearchExport
         return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "demotrack-employeurs-communs.csv");
     }
 
-    private static StringBuilder CreateCsv(string[] columns) =>
+    internal static StringBuilder CreateCsv(string[] columns) =>
         new StringBuilder("row_type,criteria,generated_at,scope,result_limit,truncated,").AppendJoin(',', columns).Append("\r\n");
 
-    private static string[] ExportMetadata(object criteria, DateTimeOffset generatedAt, string scope, int limit, bool truncated) =>
+    internal static string[] ExportMetadata(object criteria, DateTimeOffset generatedAt, string scope, int limit, bool truncated) =>
         [JsonSerializer.Serialize(criteria), generatedAt.ToString("O", CultureInfo.InvariantCulture),
             scope, limit.ToString(CultureInfo.InvariantCulture), truncated ? "true" : "false"];
 
@@ -191,7 +191,7 @@ internal static class SearchExport
         _ => null
     };
 
-    private static void WriteRow(StringBuilder csv, string rowType, string[] metadata, string?[] values)
+    internal static void WriteRow(StringBuilder csv, string rowType, string[] metadata, string?[] values)
     {
         csv.Append(rowType);
         foreach (var value in metadata.Concat(values))

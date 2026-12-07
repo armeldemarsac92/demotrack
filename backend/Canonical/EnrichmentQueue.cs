@@ -1,0 +1,95 @@
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
+{
+    private const int LeaseSeconds = 120;
+    private const int MaxAttempts = 6;
+    private const string LockCurrentClaim = """
+        SELECT lease_expires_at FROM knowledge.enrichment_request
+        WHERE kind = @Kind AND request_key = @RequestKey
+          AND input_revision = @InputRevision AND lease_token = @LeaseToken
+        FOR UPDATE
+        """;
+
+    public async Task<EnrichmentClaim?> ClaimAsync(string kind, string provider, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition("""
+            WITH candidate AS (
+                SELECT kind, request_key FROM knowledge.enrichment_request
+                WHERE kind = @Kind AND next_attempt_at <= statement_timestamp()
+                  AND (lease_expires_at IS NULL OR lease_expires_at <= statement_timestamp())
+                  AND NOT EXISTS (
+                      SELECT 1 FROM knowledge.enrichment_provider_cooldown
+                      WHERE provider = @Provider AND blocked_until > statement_timestamp())
+                ORDER BY priority DESC, next_attempt_at, request_key
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+            ), claimed AS (
+                UPDATE knowledge.enrichment_request AS request
+                SET lease_token = CASE WHEN attempts < @MaxAttempts THEN @LeaseToken END,
+                    lease_expires_at = CASE WHEN attempts < @MaxAttempts
+                        THEN statement_timestamp() + @LeaseSeconds * interval '1 second' END,
+                    next_attempt_at = CASE WHEN attempts < @MaxAttempts THEN next_attempt_at END,
+                    outcome = CASE WHEN attempts >= @MaxAttempts THEN 'lease_expired' ELSE outcome END,
+                    attempts = LEAST(attempts + 1, @MaxAttempts)
+                FROM candidate
+                WHERE (request.kind, request.request_key) = (candidate.kind, candidate.request_key)
+                RETURNING request.kind, request.request_key, request.input_revision, request.attempts, request.lease_token
+            )
+            SELECT kind AS "Kind", request_key AS "RequestKey", input_revision AS "InputRevision",
+                attempts AS "Attempts", lease_token AS "LeaseToken", CAST(@Provider AS text) AS "Provider"
+            FROM claimed WHERE lease_token IS NOT NULL
+            """, new { Kind = kind, Provider = provider, LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts },
+            cancellationToken: cancellationToken));
+    }
+
+    public static Task<bool> LockCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        EnrichmentClaim claim, CancellationToken cancellationToken) => connection.QuerySingleAsync<bool>(new CommandDefinition($"""
+        WITH locked AS MATERIALIZED ({LockCurrentClaim})
+        SELECT COALESCE((SELECT lease_expires_at > clock_timestamp() FROM locked), false)
+        """, claim, transaction, cancellationToken: cancellationToken));
+
+    public async Task<bool> FinishAsync(EnrichmentClaim claim, string outcome, CancellationToken cancellationToken,
+        DateTimeOffset? nextAttemptAt = null, bool retryable = false, TimeSpan? providerRetryAfter = null)
+    {
+        var retrySeconds = retryable ? Math.Min(900, 60 * (1 << (claim.Attempts - 1))) : 0;
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition($"""
+            WITH locked AS MATERIALIZED ({LockCurrentClaim}), settled AS (
+                UPDATE knowledge.enrichment_request
+                SET outcome = @Outcome,
+                    next_attempt_at = CASE
+                        WHEN NOT @Retryable THEN @NextAttemptAt
+                        WHEN attempts < @MaxAttempts THEN GREATEST(@NextAttemptAt,
+                            statement_timestamp() + @RetrySeconds * interval '1 second',
+                            statement_timestamp() + @ProviderRetrySeconds * interval '1 second')
+                    END,
+                    attempts = CASE WHEN NOT @Retryable AND @NextAttemptAt IS NOT NULL THEN 0 ELSE attempts END,
+                    lease_token = NULL,
+                    lease_expires_at = NULL
+                WHERE kind = @Kind AND request_key = @RequestKey
+                  AND (SELECT lease_expires_at > clock_timestamp() FROM locked)
+                RETURNING 1
+            ), cooldown AS (
+                INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
+                SELECT @Provider, statement_timestamp() + @ProviderRetrySeconds * interval '1 second'
+                WHERE @ProviderRetrySeconds IS NOT NULL
+                ON CONFLICT (provider) DO UPDATE
+                SET blocked_until = GREATEST(provider.blocked_until, EXCLUDED.blocked_until)
+            )
+            SELECT EXISTS (SELECT 1 FROM settled)
+            """, new
+            {
+                claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.Provider, MaxAttempts,
+                Outcome = outcome, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
+                RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds
+            }, cancellationToken: cancellationToken));
+    }
+}
+
+internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,
+    string Provider);

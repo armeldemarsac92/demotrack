@@ -312,7 +312,7 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         }
 
         var siret = ReadString(headquarters, "siret");
-        return siret is { Length: 14 } && siret.StartsWith(siren, StringComparison.Ordinal) && siret.All(char.IsAsciiDigit)
+        return siret is not null && IsSiret(siret) && siret.StartsWith(siren, StringComparison.Ordinal)
             ? siret : null;
     }
 

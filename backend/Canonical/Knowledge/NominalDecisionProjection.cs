@@ -1,0 +1,289 @@
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Canonical.Knowledge;
+
+internal static class NominalDecisionProjection
+{
+    public static async Task ApplyBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid importId, string source, long revision, bool incremental, Guid baselineId, CancellationToken token)
+    {
+        var parameters = new { importId, source, revision, incremental, baselineId };
+        if (incremental)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                SelectTouchedArticles + CaptureTouchedReferences + CaptureTouchedCessationNames + RemoveTouchedDecisions +
+                WriteDecisions + PublishTouchedPeople + CaptureTouchedCessationNames,
+                parameters, transaction, cancellationToken: token));
+            return;
+        }
+
+        await IndexReferencesAsync(connection, transaction, importId, token);
+        await connection.ExecuteAsync(new CommandDefinition(
+            CaptureSourceReferences + CaptureCessationNames + RemoveSnapshot + WriteDecisions + WriteReferenceClaims +
+            CaptureSourceReferences + CaptureCessationNames,
+            parameters, transaction, cancellationToken: token));
+    }
+
+    public static async Task RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string source, string scope, string key, CancellationToken token)
+    {
+        await BeginAsync(connection, transaction, token);
+        await connection.ExecuteAsync(new CommandDefinition(CaptureWithdrawal, new { source, scope, key }, transaction,
+            cancellationToken: token));
+        await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+    }
+
+    public static async Task BeginAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token)
+    {
+        // Different sources can change the same official reference. Keep candidate updates serial,
+        // while observations and source projections continue to be written in parallel.
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            SELECT pg_advisory_xact_lock(501794120947239668);
+            CREATE TEMP TABLE nominal_changed_reference (id text PRIMARY KEY) ON COMMIT DROP;
+            CREATE TEMP TABLE nominal_changed_name (name text PRIMARY KEY) ON COMMIT DROP;
+            CREATE TEMP TABLE nominal_touched_article (text_id text, article_id text, PRIMARY KEY (text_id, article_id)) ON COMMIT DROP;
+            """, transaction: transaction, cancellationToken: token));
+    }
+
+    private static async Task IndexReferencesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid importId, CancellationToken token)
+    {
+        var rows = await connection.QueryAsync<ReferenceArray>(new CommandDefinition(
+            """
+            SELECT observation.id, observation.document_references AS References
+            FROM ingestion.position_observation AS position
+            JOIN ingestion.observation AS observation ON observation.id = position.observation_id
+            WHERE position.batch_id = @importId AND observation.visibility = 'public'
+              AND observation.observed_on IS NOT NULL AND position.temporal_status = 'observed_current'
+              AND observation.assertion_kind = 'official_record' AND cardinality(observation.document_references) > 0
+            """, new { importId }, transaction, cancellationToken: token));
+        var links = rows.SelectMany(row => row.References.Cast<string>().Select(NominalDocumentRule.ReferenceId)
+            .OfType<string>().Distinct().Select(reference => (row.Id, Reference: reference))).ToArray();
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            DELETE FROM ingestion.observation_reference AS reference USING ingestion.observation AS observation
+            WHERE observation.batch_id = @importId AND observation.id = reference.observation_id;
+            INSERT INTO ingestion.observation_reference (observation_id, reference_id)
+            SELECT * FROM unnest(@ids, @references)
+            """, new { importId, ids = links.Select(link => link.Id).ToArray(),
+                references = links.Select(link => link.Reference).ToArray() },
+            transaction, cancellationToken: token));
+    }
+
+    private sealed record ReferenceArray(long Id, Array References);
+
+    private const string CaptureSourceReferences = """
+        INSERT INTO nominal_changed_reference (id)
+        SELECT reference_id FROM knowledge.identity_reference_claim WHERE source = @source
+        UNION
+        SELECT text_id FROM read_model.projected_nominal_decision WHERE source = @source
+        UNION
+        SELECT article_id FROM read_model.projected_nominal_decision WHERE source = @source AND article_id <> ''
+        UNION
+        SELECT text_id || '#' || article_id
+        FROM read_model.projected_nominal_decision WHERE source = @source AND article_id <> ''
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string CaptureCessationNames = """
+        INSERT INTO nominal_changed_name (name)
+        SELECT DISTINCT decision.normalized_name
+        FROM read_model.projected_nominal_decision AS decision
+        JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
+        WHERE decision.source = @source AND detail.decision_kind = 'fin_fonctions'
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string CaptureTouchedCessationNames = """
+        INSERT INTO nominal_changed_name (name)
+        SELECT DISTINCT decision.normalized_name
+        FROM nominal_touched_article AS article
+        JOIN read_model.projected_nominal_decision AS decision USING (text_id, article_id)
+        JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
+        WHERE decision.source = @source AND detail.decision_kind = 'fin_fonctions'
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string CaptureWithdrawal = """
+        INSERT INTO nominal_changed_reference (id)
+        SELECT claim.reference_id
+        FROM knowledge.identity_reference_claim AS claim
+        JOIN read_model.projected_position AS assignment ON assignment.observation_id = claim.observation_id
+        JOIN read_model.projected_identity AS person ON person.entity_id = assignment.person_id
+        JOIN read_model.projected_identity AS organization ON organization.entity_id = assignment.organization_id
+        WHERE claim.source = @source AND (
+            (@scope = 'document' AND EXISTS (
+                SELECT FROM ingestion.withdrawn_document AS withdrawal
+                WHERE withdrawal.id IN (assignment.document_id, person.document_id, organization.document_id)
+                  AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
+            ))
+            OR (@scope = 'observation' AND @key IN (assignment.external_id, assignment.source_record_id,
+                person.external_id, person.source_record_id, organization.external_id, organization.source_record_id))
+        )
+        ON CONFLICT DO NOTHING;
+
+        CREATE TEMP TABLE nominal_withdrawn_decision ON COMMIT DROP AS
+        SELECT decision.text_id, decision.article_id, decision.normalized_name, detail.decision_kind
+        FROM read_model.projected_nominal_decision AS decision
+        JOIN read_model.projected_identity AS subject ON subject.entity_id = decision.subject_id
+        JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
+        WHERE decision.source = @source AND (
+            (@scope = 'document' AND (@key IN (decision.text_id, decision.article_id) OR EXISTS (
+                SELECT FROM ingestion.withdrawn_document AS withdrawal
+                WHERE withdrawal.id IN (decision.document_id, subject.document_id)
+                  AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
+            )))
+            OR (@scope = 'observation' AND @key IN (
+                decision.external_id, decision.source_record_id, subject.external_id, subject.source_record_id))
+        );
+
+        INSERT INTO nominal_changed_reference (id)
+        SELECT reference.id
+        FROM nominal_withdrawn_decision AS decision
+        CROSS JOIN LATERAL (VALUES (decision.text_id), (decision.article_id),
+            (decision.text_id || '#' || NULLIF(decision.article_id, ''))) AS reference(id)
+        WHERE reference.id <> ''
+        ON CONFLICT DO NOTHING;
+
+        INSERT INTO nominal_changed_name (name)
+        SELECT normalized_name FROM nominal_withdrawn_decision WHERE decision_kind = 'fin_fonctions'
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string SelectTouchedArticles = """
+        DELETE FROM nominal_touched_article;
+
+        WITH advanced AS (
+            INSERT INTO knowledge.nominal_article_revision AS current (source, text_id, article_id, edition_order, batch_id)
+            SELECT @source, article.text_id, article.article_id, batch.edition_order, batch.id
+            FROM ingestion.nominal_article_scope AS article
+            JOIN ingestion.batch AS batch ON batch.id = article.batch_id
+            JOIN ingestion.batch AS baseline ON baseline.id = @baselineId
+            WHERE article.batch_id = @importId AND (
+                batch.edition_order > baseline.edition_order
+                OR (article.published_on NOT BETWEEN baseline.coverage_start AND baseline.coverage_end
+                    -- Keep decisions withdrawn by later undated legacy scopes hidden during replay.
+                    AND NOT EXISTS (
+                        SELECT FROM ingestion.nominal_article_scope AS later_article
+                        JOIN ingestion.batch AS later_batch ON later_batch.id = later_article.batch_id
+                        WHERE (later_article.text_id, later_article.article_id) = (article.text_id, article.article_id)
+                          AND later_article.published_on IS NULL AND later_batch.source = @source
+                          AND later_batch.revision < baseline.revision
+                          AND later_batch.edition_order > batch.edition_order
+                          AND later_batch.edition_order <= baseline.edition_order
+                    ))
+            )
+            ON CONFLICT (source, text_id, article_id) DO UPDATE
+            SET edition_order = EXCLUDED.edition_order, batch_id = EXCLUDED.batch_id
+            WHERE EXCLUDED.edition_order > current.edition_order
+            RETURNING text_id, article_id
+        )
+        INSERT INTO nominal_touched_article (text_id, article_id)
+        SELECT text_id, article_id FROM advanced;
+        """;
+
+    private const string CaptureTouchedReferences = """
+        INSERT INTO nominal_changed_reference (id)
+        SELECT DISTINCT reference.id
+        FROM nominal_touched_article AS article
+        CROSS JOIN LATERAL (VALUES (article.text_id), (article.article_id),
+            (article.text_id || '#' || NULLIF(article.article_id, ''))) AS reference(id)
+        WHERE reference.id <> ''
+        ON CONFLICT DO NOTHING;
+        """;
+
+    // Both deletes read the same snapshot. Ignore the articles removed by the first delete when checking for another use.
+    private const string RemoveTouchedDecisions = """
+        WITH removed AS (
+            DELETE FROM read_model.projected_nominal_decision AS decision
+            USING nominal_touched_article AS article
+            WHERE decision.source = @source
+              AND (decision.text_id, decision.article_id) = (article.text_id, article.article_id)
+            RETURNING decision.subject_id
+        )
+        DELETE FROM read_model.projected_identity AS person
+        WHERE person.source = @source AND person.entity_id IN (SELECT subject_id FROM removed)
+          AND NOT EXISTS (
+              SELECT FROM read_model.projected_nominal_decision AS decision
+              WHERE decision.subject_id = person.entity_id AND (decision.source <> @source OR NOT EXISTS (
+                  SELECT FROM nominal_touched_article AS article
+                  WHERE (article.text_id, article.article_id) = (decision.text_id, decision.article_id)
+              ))
+          )
+          AND NOT EXISTS (
+              SELECT FROM read_model.projected_position AS position WHERE position.person_id = person.entity_id
+          );
+        """;
+
+    private const string RemoveSnapshot = """
+        DELETE FROM knowledge.identity_reference_claim WHERE source = @source;
+        DELETE FROM read_model.projected_nominal_decision WHERE source = @source;
+        DELETE FROM knowledge.nominal_article_revision WHERE source = @source;
+        """;
+
+    private const string WriteDecisions = """
+        INSERT INTO knowledge.nominal_decision (observation_id, subject_id)
+        SELECT detail.observation_id, subject.id
+        FROM ingestion.nominal_decision_observation AS detail
+        JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE source = @source AND kind = 'person' AND source_entity_id = detail.person_key
+            LIMIT 1
+        ) AS subject ON true
+        WHERE detail.batch_id = @importId
+          AND (NOT @incremental OR EXISTS (
+              SELECT FROM nominal_touched_article AS article
+              WHERE (article.text_id, article.article_id) = (detail.text_id, detail.article_id)
+          ))
+        ON CONFLICT (observation_id) DO NOTHING;
+
+        INSERT INTO read_model.projected_nominal_decision (
+            observation_id, subject_id, normalized_name, text_id, article_id, document_id,
+            document_key, source_record_id, external_id, source, revision)
+        SELECT canonical.observation_id, canonical.subject_id, person.normalized_name, detail.text_id, detail.article_id,
+               document.id, document.external_id, observation.source_record_id, observation.external_id, @source, @revision
+        FROM ingestion.nominal_decision_observation AS detail
+        JOIN knowledge.nominal_decision AS canonical ON canonical.observation_id = detail.observation_id
+        JOIN ingestion.observation AS observation ON observation.id = detail.observation_id
+        JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
+        JOIN ingestion.document AS document ON document.id = batch.document_id
+        JOIN ingestion.person_observation AS person ON person.batch_id = detail.batch_id AND person.source_entity_id = detail.person_key
+        WHERE detail.batch_id = @importId AND observation.visibility = 'public'
+          AND (NOT @incremental OR EXISTS (
+              SELECT FROM nominal_touched_article AS article
+              WHERE (article.text_id, article.article_id) = (detail.text_id, detail.article_id)
+          ));
+        """;
+
+    private const string PublishTouchedPeople = """
+        INSERT INTO read_model.projected_identity (
+            entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
+            source, source_entity_id, revision, document_id, document_key)
+        SELECT DISTINCT projected.subject_id, 'person', btrim(concat_ws(' ', person.given_name, person.family_name)),
+               person.normalized_name, observation.id, observation.external_id, observation.source_record_id,
+               projected.source, person.source_entity_id, projected.revision, projected.document_id, projected.document_key
+        FROM ingestion.nominal_decision_observation AS detail
+        JOIN nominal_touched_article AS article USING (text_id, article_id)
+        JOIN read_model.projected_nominal_decision AS projected ON projected.observation_id = detail.observation_id
+        JOIN ingestion.person_observation AS person ON person.batch_id = detail.batch_id AND person.source_entity_id = detail.person_key
+        JOIN ingestion.observation AS observation ON observation.id = person.observation_id
+        WHERE detail.batch_id = @importId AND observation.visibility = 'public'
+        ON CONFLICT (entity_id) DO NOTHING;
+        """;
+
+    private const string WriteReferenceClaims = """
+        INSERT INTO knowledge.identity_reference_claim (
+            observation_id, reference_id, claimant_id, normalized_name, source, rule_version)
+        SELECT assignment.observation_id, reference.reference_id, assignment.person_id, claimant.normalized_name, @source, 2
+        FROM read_model.projected_position AS assignment
+        JOIN ingestion.observation_reference AS reference ON reference.observation_id = assignment.observation_id
+        JOIN read_model.projected_identity AS claimant ON claimant.entity_id = assignment.person_id
+        JOIN ingestion.position_observation AS detail ON detail.observation_id = assignment.observation_id
+        JOIN ingestion.observation AS observation ON observation.id = assignment.observation_id
+        WHERE assignment.source = @source AND detail.batch_id = @importId AND detail.temporal_status = 'observed_current'
+          AND observation.assertion_kind = 'official_record' AND observation.observed_on IS NOT NULL;
+        """;
+}

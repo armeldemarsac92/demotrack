@@ -1,5 +1,6 @@
 export type Kind = "organization" | "person";
-export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional";
+export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional"
+  | "cabinet-to-lobbying" | "collaboration-to-lobbying";
 
 export type Entity = {
   id: string;
@@ -35,7 +36,6 @@ export type Evidence = {
 };
 
 export type Position = {
-  legalIdentity?: { siren: string; sources: Evidence[] };
   id: string;
   title: string;
   status: string;
@@ -47,47 +47,15 @@ export type Position = {
   person?: Entity | null;
   employer?: Entity | null;
   organization?: Entity | null;
+  municipalMandate?: { legalUnitId: string; siren: string } | null;
   sources: Evidence[];
-};
-
-export type Related = Entity & { sources: Evidence[]; directoryGrouping?: boolean };
-
-export type Organization = Entity & {
-  acronym?: string | null;
-  mission?: string | null;
-  website?: string | null;
-  siren?: string | null;
-  siret?: string | null;
-  municipalityCode?: string | null;
-  sectors?: string[] | null;
-  lobbyingCategories?: string[] | null;
-  lobbyingOrganization?: Entity | null;
-  formerNames?: string[] | null;
-  isDirectory?: boolean;
-  legalIdentity?: {
-    name: string;
-    activityCode?: string | null;
-    legalForm: string;
-    organizationSector?: "public" | "associative" | "international" | "mixed" | null;
-    administrativeStatus: string;
-    createdAt?: string | null;
-    closedAt?: string | null;
-    headquartersSiret?: string | null;
-    sources: Evidence[];
-  } | null;
-  sources: Evidence[];
-  parents: Related[];
-  children: Related[];
-  positions: Position[];
 };
 
 export type Decision = {
   contextExcerpt?: string | null;
-  governmentRole?: string | null;
   id: string;
   kind: string;
   title: string;
-  nor?: string | null;
   publishedAt?: string | null;
   signedAt?: string | null;
   effectiveAt?: string | null;
@@ -108,81 +76,6 @@ export type Vote = {
   sources: Evidence[];
 };
 
-export type ProcurementParty = {
-  id: string;
-  identifier: string;
-  identifierType: string;
-  sources: Evidence[];
-};
-
-export type ContractChange = {
-  id: string;
-  number: number;
-  notificationDate?: string | null;
-  publicationDate?: string | null;
-  amount?: string | null;
-  durationMonths?: number | null;
-  dateConflict?: boolean | null;
-  suppliers: ProcurementParty[];
-  sources: Evidence[];
-};
-
-export type Contract = ContractChange & {
-  contractId: string;
-  marketId: string;
-  object: string;
-  cpv?: string | null;
-  procedure?: string | null;
-  buyer: ProcurementParty;
-  modifications: ContractChange[];
-};
-
-export type LobbyingExercise = {
-  id: string;
-  startsAt?: string | null;
-  endsAt?: string | null;
-  expenseBandEuro?: string | null;
-  sources: Evidence[];
-};
-
-export type LobbyingAction = {
-  types: string[];
-  publicOfficialCategories: string[];
-  decisionTypes: string[];
-  beneficiaries: string[];
-  sources: Evidence[];
-};
-
-export type LobbyingActivity = {
-  id: string;
-  subject: string;
-  publishedAt?: string | null;
-  domains: string[];
-  exercise: LobbyingExercise;
-  actions: LobbyingAction[];
-  sources: Evidence[];
-};
-
-export type LobbyingClient = {
-  id: string;
-  name: string;
-  externalId: string;
-  isFormer?: boolean | null;
-  sources: Evidence[];
-};
-
-export type Person = Entity & {
-  resolutionStatus: string;
-  positions: Position[];
-  decisions?: Decision[];
-  declaredProfessions?: { label: string; evidence: Evidence }[];
-};
-
-export type VerifiedIdentity = Entity & {
-  identities: Entity[];
-  sources: Evidence[];
-};
-
 export type Paged<T> = {
   items: T[];
   page: number;
@@ -190,59 +83,10 @@ export type Paged<T> = {
   hasMore: boolean;
 };
 
-export type Statistics = {
-  organizations: number;
-  directories?: number;
-  persons: number;
-  positions: number;
-  hierarchyLinks: number;
-  sources: number;
-};
-
-export type ImportRun = {
-  source: string;
-  startedAt: string;
-  finishedAt?: string | null;
-  publishedAt?: string | null;
-  lastSuccessfulAt?: string | null;
-  acceptedPublishedAt?: string | null;
-  lastAcceptedAt?: string | null;
-  projectionPending?: boolean;
-  status: string;
-  received?: number | null;
-  valid?: number | null;
-  rejected?: number | null;
-  unresolved?: number | null;
-  duplicates?: number | null;
-  contradictions?: number | null;
-};
-
-export type SourceCheck = {
-  source: string;
-  checkedAt?: string | null;
-  lastSuccessAt?: string | null;
-  status: "checked" | "failed" | "pending";
-  nextDueAt?: string | null;
-  scheduleStatus?: "running" | "interrupted" | "late" | "checked" | "failed" | null;
-};
-
-export type GraphQuality = {
-  checkedAt: string;
-  contradictoryDates: number;
-  unresolvedIdentityGroups: number;
-};
-
-export type Graph = {
-  nodes: Entity[];
-  edges: { from: string; to: string; label: string; sources: Evidence[] }[];
-  truncated?: boolean;
-};
-
 export type Query = Record<string, string | string[] | undefined>;
 
 export const MAX_SEARCH_LENGTH = 120;
 export const MAX_PAGE = 2000;
-export const DECLARED_COLLABORATIONS_TIMEOUT_MS = 30_000;
 export const INSTITUTIONAL_SEARCH_TIMEOUT_MS = 20_000;
 
 export function readParam(query: Query, key: string) {
@@ -255,17 +99,8 @@ export function readPage(query: Query) {
   return Number.isSafeInteger(value) && value > 0 && value <= MAX_PAGE ? value : 1;
 }
 
-export function isEntityId(value: string) {
-  return /^[a-z0-9:_ -]{1,128}$/i.test(value);
-}
-
-export function readEntitySegment(segment: string): string | null {
-  try {
-    const id = decodeURIComponent(segment);
-    return isEntityId(id) ? id : null;
-  } catch {
-    return null;
-  }
+export function isOrganizationSearchIdentity(value: string) {
+  return /^[a-z0-9:_ -]{1,200}$/i.test(value);
 }
 
 export function readKind(value: string): Kind | undefined {
@@ -273,7 +108,8 @@ export function readKind(value: string): Kind | undefined {
 }
 
 export function readCareer(value: string): Career | undefined {
-  if (value === "mixed" || value === "private-to-public" || value === "public-to-private" || value === "institutional") return value;
+  if (value === "mixed" || value === "private-to-public" || value === "public-to-private" || value === "institutional"
+    || value === "cabinet-to-lobbying" || value === "collaboration-to-lobbying") return value;
 }
 
 export const careerFilterKeys = ["source", "sector", "roleKind", "proofNature", "fromYear", "toYear"] as const;
@@ -301,7 +137,7 @@ export function withQuery(path: string, query: Record<string, string | number | 
 }
 
 export function fetchApi(path: string, timeoutMs = 10_000) {
-  const origin = process.env.DEMOTRACK_API_URL ?? "http://localhost:5080";
+  const origin = process.env.DEMOTRACK_CANONICAL_API_URL ?? process.env.DEMOTRACK_API_URL ?? "http://localhost:5080";
   return fetch(new URL(path, origin), {
     cache: "no-store",
     redirect: "error",

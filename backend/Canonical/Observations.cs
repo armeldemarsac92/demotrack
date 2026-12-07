@@ -1,0 +1,112 @@
+using System.Globalization;
+using System.Text;
+
+namespace Demotrack.Canonical;
+
+internal interface ISourceConnector
+{
+    string SourceKey { get; }
+    Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken);
+}
+
+internal sealed record ObservationDocument(
+    string ExternalId, string Version, string Producer, string Title, string Url, string License,
+    DateTimeOffset CollectedAt, DateOnly? PublishedOn, string Sha256, DateTimeOffset? ProviderUpdatedAt = null);
+
+internal sealed record ObservationSnapshot(
+    string Source, ObservationDocument Document, IReadOnlyList<Observation> Observations,
+    int Received, int Rejected, IReadOnlyDictionary<string, int> MinimumCoverage,
+    DateOnly? CoverageStart = null, DateOnly? CoverageEnd = null,
+    DateTime? EditionOrder = null, NominalArticleScope[]? ReplacedArticles = null, string? PublicationScope = null,
+    long? ProviderRevision = null, RneEdition? RegistryEdition = null)
+{
+    public const int ContractVersion = 1;
+}
+internal sealed record NominalArticleScope(string TextId, string ArticleId, DateOnly PublishedOn);
+
+internal sealed record ObservationEvidence(
+    string ExternalId, string Locator, string AssertionKind, DateOnly? ObservedOn,
+    IReadOnlyList<string> References, bool IsPublic = true, string? SourceRecordId = null,
+    ObservationWithdrawalKey[]? WithdrawalKeys = null, string? WithdrawalGroup = null,
+    string? WithdrawalGroupMember = null, ObservationDocument? Document = null);
+
+internal sealed record ObservationWithdrawalKey(string Scope, string Key, bool CarryForward = false);
+
+internal abstract record Observation(ObservationEvidence Evidence);
+internal sealed record PersonObservation(
+    ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName) : Observation(Evidence);
+internal sealed record OrganizationObservation(
+    ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
+    string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null)
+    : Observation(Evidence);
+internal sealed record PositionObservation(
+    ObservationEvidence Evidence, string PersonKey, string? OrganizationKey, string Title,
+    string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null,
+    string? EffectiveFromPrecision = null, string? EffectiveToPrecision = null, string? EffectiveFromRaw = null,
+    string? EffectiveToRaw = null, bool TemporalConflict = false, bool? DeclaredRetained = null,
+    DateOnly? SourcePublishedOn = null, string? EmployerPersonKey = null, string? EmployerPositionKey = null,
+    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null)
+    : Observation(Evidence);
+internal sealed record DeclarationObservation(
+    ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,
+    string? FiledValue = null, string? FiledPrecision = null) : Observation(Evidence);
+internal sealed record RelationshipObservation(
+    ObservationEvidence Evidence, string SubjectKey, string ObjectKey, string RelationshipType) : Observation(Evidence);
+internal sealed record NominalDecisionObservation(
+    ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,
+    string Title, string Excerpt, DateOnly PublishedOn, DateOnly? SignedOn, DateOnly? EffectiveOn,
+    string? ContextLocator = null, string? ContextExcerpt = null) : Observation(Evidence);
+internal sealed record LobbyingExerciseObservation(
+    ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, DateOnly StartsOn, DateOnly EndsOn,
+    DateTime? PublishedAt, string? PublicationValue) : Observation(Evidence);
+internal sealed record LobbyingActivityObservation(
+    ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, string ActivityId, string Subject,
+    string[] Domains, DateTime? PublishedAt, string? PublicationValue) : Observation(Evidence);
+internal sealed record LobbyingClientObservation(
+    ObservationEvidence Evidence, string OrganizationKey, string IdentifierType, string Identifier,
+    string Name, bool? IsFormer) : Observation(Evidence);
+internal sealed record EthicsOpinionObservation(
+    ObservationEvidence Evidence, string Number, DateOnly OpinionOn, string Category, string? Outcome,
+    string ReferenceUrl) : Observation(Evidence);
+internal sealed record RecusalObservation(
+    ObservationEvidence Evidence, string ActNumber, string Role, DateOnly SignedOn, string ReferenceUrl,
+    string? Scope = null, string? TransferTo = null, DateOnly? EffectiveOn = null, string? Excerpt = null)
+    : Observation(Evidence);
+
+internal static class ObservationNames
+{
+    public static string Normalize(string original)
+    {
+        var result = new StringBuilder(original.Length);
+        var separator = false;
+        foreach (var rune in original.Normalize(NormalizationForm.FormD).EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark
+                or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark)
+            {
+                continue;
+            }
+
+            if (!Rune.IsLetterOrDigit(rune))
+            {
+                separator = result.Length > 0;
+                continue;
+            }
+
+            if (separator)
+            {
+                result.Append(' ');
+                separator = false;
+            }
+
+            result.Append(rune.Value switch
+            {
+                'Œ' or 'œ' => "oe",
+                'Æ' or 'æ' => "ae",
+                _ => Rune.ToLowerInvariant(rune).ToString()
+            });
+        }
+
+        return result.ToString();
+    }
+}

@@ -1,0 +1,239 @@
+using Dapper;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, IdentityProjection projection)
+{
+    public async Task<IReadOnlyList<DocumentaryReviewCount>> DocumentaryReviewStatusAsync(CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return (await connection.QueryAsync<DocumentaryReviewCount>(new CommandDefinition("""
+            SELECT source, kind, count(*) AS Count
+            FROM ingestion.current_documentary_review
+            GROUP BY source, kind
+            ORDER BY source, kind
+            """, commandTimeout: 10, cancellationToken: token))).AsList();
+    }
+
+    public async Task<bool> RebuildAsync(string source, CancellationToken cancellationToken)
+    {
+        List<ObservationBatchAccepted> messages;
+        await using (var connection = await dataSource.OpenConnectionAsync(cancellationToken))
+        {
+            messages = (await connection.QueryAsync<ObservationBatchAccepted>(new CommandDefinition(
+                """
+                SELECT DISTINCT ON (batch.publication_scope)
+                       event.event_id AS EventId, event.import_id AS ImportId, event.source, event.revision,
+                       event.contract_version AS ContractVersion
+                FROM events.event_journal AS event
+                JOIN ingestion.batch AS batch ON batch.id = event.import_id
+                WHERE event.source = @source AND event.event_type = 'observation_batch_accepted'
+                ORDER BY batch.publication_scope, event.revision DESC
+                """, new { source }, cancellationToken: cancellationToken))).AsList();
+        }
+
+        foreach (var message in messages)
+            await projection.ProjectAsync(message, cancellationToken, rebuild: true);
+        return messages.Count > 0;
+    }
+
+    public async Task WithdrawAsync(string source, string scope, string key, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var withdrawalIsIndependent = source is AssembleeVotes.Source or SenatVotes.Source or DecpConnector.Source
+            or EntrepriseConnector.Source or CanonicalBodaccMandates.Source
+            or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource;
+        if (!withdrawalIsIndependent)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO ingestion.source (key) VALUES (@source) ON CONFLICT DO NOTHING;
+                SELECT revision FROM ingestion.source WHERE key = @source FOR UPDATE
+                """, new { source }, transaction, cancellationToken: cancellationToken));
+        }
+        var inserted = await connection.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING
+            """, new { source, scope, key }, transaction, cancellationToken: cancellationToken));
+        if (source == BercyBiographyConnector.Source && scope == "document" &&
+            Uri.TryCreate(key, UriKind.Absolute, out var url) && url.Host == BercyBiographyConnector.Index.Host)
+        {
+            var permalink = BercyBiographyConnector.PermalinkKey(key);
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO ingestion.withdrawal (source, scope, external_id)
+                SELECT @source, 'document', 'permalink:' || @permalink
+                UNION
+                SELECT @source, 'document', 'publication:' || registered.publication_key
+                FROM ingestion.bercy_publication_permalink AS registered
+                WHERE registered.permalink_key = @permalink
+                ON CONFLICT DO NOTHING
+                """, new { source, permalink }, transaction, cancellationToken: cancellationToken));
+        }
+        if (source == CanonicalBodaccMandates.Source && scope == "observation")
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO ingestion.withdrawal (source, scope, external_id)
+                SELECT 'bodacc', 'document', notice.parts[1]
+                FROM regexp_match(@key, '^bodacc:([ABC][0-9]{9,}):[0-9a-f]{64}$') AS notice(parts)
+                ON CONFLICT DO NOTHING
+                """, new { key }, transaction, cancellationToken: cancellationToken));
+        }
+        if (source == AmendmentsConnector.SenatSource)
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO ingestion.withdrawal (source, scope, external_id)
+                SELECT source, 'observation', amendment_key
+                FROM ingestion.parliament_amendment_provider_key
+                WHERE source = @source AND provider_id = @key
+                ON CONFLICT DO NOTHING
+                """, new { source, key }, transaction, cancellationToken: cancellationToken));
+        }
+        if (source == SenatAgasConnector.Source)
+        {
+            await CanonicalSenatAgas.WithdrawAsync(connection, transaction, scope, key, cancellationToken);
+        }
+        else if (DocumentaryReviewStaging.IsSource(source))
+        {
+            if (source == CadaConnector.Source)
+            {
+                var stableKey = scope == "observation" ? CanonicalCadaObservations.StableAssertionKey(key) : key;
+                await connection.ExecuteAsync(new CommandDefinition(RedactCadaAssertions, new { source, scope, key, stableKey },
+                    transaction, cancellationToken: cancellationToken));
+            }
+        }
+        else if (inserted > 0 && !withdrawalIsIndependent)
+        {
+            if (scope == "observation")
+            {
+                var withdrawal = source switch
+                {
+                    EcologieBiographyConnector.Source => WithdrawEcologiePeriods,
+                    AssembleeConnector.Source when key.StartsWith("assemblee:collaboration", StringComparison.Ordinal) =>
+                        WithdrawAssemblyCollaborations,
+                    _ => WithdrawObservationSuccessors
+                };
+                await connection.ExecuteAsync(new CommandDefinition(withdrawal, new { source, key },
+                    transaction, cancellationToken: cancellationToken));
+            }
+            await NominalDecisionProjection.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
+            await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, source, cancellationToken);
+            await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, source, cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public sealed record DocumentaryReviewCount(string Source, string Kind, long Count);
+
+    private const string RedactCadaAssertions = """
+        INSERT INTO ingestion.withdrawal (source, scope, external_id)
+        SELECT @source, @scope, @stableKey WHERE @stableKey <> @key
+        ON CONFLICT DO NOTHING;
+
+        WITH withdrawn AS (
+            UPDATE ingestion.observation AS proof SET locator = 'Retiré'
+            FROM ingestion.batch AS batch, ingestion.document AS document
+            WHERE (proof.batch_id, batch.document_id) = (batch.id, document.id)
+              AND proof.kind = 'administrative_assertion' AND batch.source = @source
+              AND ((@scope = 'document' AND @key IN (document.external_id, document.url, batch.publication_scope))
+                OR (@scope = 'observation' AND (@key = proof.external_id OR @stableKey = proof.source_record_id)))
+            RETURNING proof.id
+        )
+        DELETE FROM ingestion.administrative_assertion_observation AS assertion
+        USING withdrawn WHERE assertion.observation_id = withdrawn.id;
+        """;
+
+    private const string WithdrawEcologiePeriods = """
+        INSERT INTO ingestion.withdrawal (source, scope, external_id)
+        SELECT DISTINCT @source, 'observation', period.term_key
+        FROM ingestion.ecologie_biography_period AS period
+        WHERE period.term_key = @key OR @key = ANY(period.alias_keys)
+        ON CONFLICT DO NOTHING
+        """;
+
+    private const string TargetAssemblyCollaboration = """
+        WITH matched AS (
+            SELECT observation.id FROM ingestion.batch AS batch
+            JOIN ingestion.observation AS observation ON observation.batch_id = batch.id AND observation.external_id = @key
+            WHERE batch.source = @source
+            UNION
+            SELECT alias.observation_id FROM ingestion.observation_withdrawal_key AS alias
+            WHERE alias.scope = 'observation' AND alias.external_id = @key
+              AND starts_with(alias.external_id, 'assemblee:collaboration')
+        ), target AS (
+            SELECT observation.batch_id, membership.group_key, membership.member_key
+            FROM matched
+            JOIN ingestion.observation AS observation ON observation.id = matched.id
+            JOIN ingestion.batch AS batch ON batch.id = observation.batch_id AND batch.source = @source
+            JOIN ingestion.observation_exclusion_group AS membership ON membership.observation_id = observation.id
+            WHERE observation.kind = 'position' AND observation.visibility = 'public'
+              AND starts_with(membership.group_key, 'assemblee:collaborations:') AND membership.member_key IS NOT NULL
+            ORDER BY batch.revision, observation.id
+            LIMIT 1
+        )
+
+        """;
+
+    private const string WithdrawAssemblyCollaborations = TargetAssemblyCollaboration + """
+        INSERT INTO ingestion.withdrawal (source, scope, external_id)
+        SELECT @source, 'observation', target.member_key FROM target
+        ON CONFLICT DO NOTHING;
+
+        """ + TargetAssemblyCollaboration + """
+        INSERT INTO ingestion.withdrawal_group (source, group_key, retained_keys)
+        SELECT @source, target.group_key, ARRAY(
+            SELECT DISTINCT sibling.member_key
+            FROM ingestion.observation AS observation
+            JOIN ingestion.observation_exclusion_group AS sibling ON sibling.observation_id = observation.id
+            WHERE observation.batch_id = target.batch_id AND observation.kind = 'position'
+              AND observation.visibility = 'public' AND sibling.group_key = target.group_key
+              AND sibling.member_key IS NOT NULL AND sibling.member_key <> target.member_key
+              AND NOT EXISTS (
+                  SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = @source
+                    AND withdrawal.scope = 'observation' AND withdrawal.external_id = sibling.member_key
+              )
+        )
+        FROM target
+        ON CONFLICT (source, group_key) DO UPDATE SET retained_keys = ARRAY(
+            SELECT unnest(ingestion.withdrawal_group.retained_keys)
+            INTERSECT SELECT unnest(EXCLUDED.retained_keys)
+        );
+        """;
+
+    private const string WithdrawObservationSuccessors = """
+        INSERT INTO ingestion.withdrawal (source, scope, external_id)
+        SELECT @source, alias.scope, alias.external_id
+        FROM ingestion.batch AS batch
+        JOIN ingestion.observation AS observation ON observation.batch_id = batch.id AND observation.external_id = @key
+        JOIN ingestion.observation_withdrawal_key AS alias ON alias.observation_id = observation.id AND alias.carry_forward
+        WHERE batch.source = @source
+        ON CONFLICT DO NOTHING;
+
+        WITH target AS (
+            SELECT observation.batch_id, exclusion.group_key
+            FROM ingestion.batch AS batch
+            JOIN ingestion.observation AS observation ON observation.batch_id = batch.id AND observation.external_id = @key
+            JOIN ingestion.observation_exclusion_group AS exclusion ON exclusion.observation_id = observation.id
+            LEFT JOIN knowledge.position AS published ON published.observation_id = observation.id
+            WHERE batch.source = @source AND observation.visibility = 'public'
+            ORDER BY (published.observation_id IS NOT NULL) DESC, batch.revision DESC LIMIT 1
+        )
+        INSERT INTO ingestion.withdrawal_group (source, group_key, retained_keys)
+        SELECT @source, target.group_key, ARRAY(
+            SELECT sibling.external_id
+            FROM ingestion.public_observation AS sibling
+            JOIN ingestion.observation_exclusion_group AS exclusion ON exclusion.observation_id = sibling.id
+            JOIN knowledge.position AS published ON published.observation_id = sibling.id
+            WHERE sibling.batch_id = target.batch_id AND exclusion.group_key = target.group_key
+        )
+        FROM target
+        ON CONFLICT (source, group_key) DO UPDATE
+        SET retained_keys = array_remove(ingestion.withdrawal_group.retained_keys, @key);
+        """;
+}

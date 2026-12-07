@@ -1,6 +1,6 @@
 import { Building2, FileText, GitFork, IdCard, UsersRound } from "lucide-react";
-import { type ImportRun, type SourceCheck, type Statistics } from "@/lib/api";
-import { displayStatus, formatDate, formatNumber } from "@/lib/format";
+import { type Publication, type SourceCheck, type Statistics } from "@/lib/canonical-publication";
+import { formatDate, formatNumber } from "@/lib/format";
 import { Empty } from "./directory";
 
 const indicators = [
@@ -11,30 +11,28 @@ const indicators = [
   { key: "sources", title: "Sources importées", Icon: FileText },
 ] as const;
 
-const importStates = {
-  completed: "Terminé",
-  success: "Réussi",
-  succeeded: "Réussi",
-  published: "Publié",
-  failed: "Échoué",
-  cancelled: "Annulé",
-  rejected: "Rejeté",
-  running: "En cours",
-  started: "En cours",
-  accepted: "Validé, en attente de projection",
-  superseded: "Remplacé par une version plus récente",
-  unchanged: "Sans changement",
-};
-
 const sourceNames: Record<string, string> = {
   dila: "DILA",
   hatvp: "Déclarations d’intérêts HATVP",
+  "hatvp-parliament-proofs": "Identifiants parlementaires HATVP",
+  lobbying: "Répertoire des représentants d’intérêts HATVP",
   jorf: "Journal officiel",
-  "jorf-history": "Stock historique du Journal officiel",
   entreprises: "Recherche d’entreprises",
+  bodacc: "Mandats corroborés par le BODACC",
   decp: "Commande publique",
   ethics: "Avis déontologiques",
   recusals: "Registre des déports",
+  "recusals-stock": "Décrets de déport au Journal officiel",
+  assemblee: "Assemblée nationale",
+  "assemblee-archives": "Archives de l’Assemblée nationale",
+  senat: "Sénat",
+  "assemblee-votes": "Votes de l’Assemblée nationale",
+  "senat-votes": "Votes du Sénat",
+  "assemblee-amendments": "Amendements de l’Assemblée nationale",
+  "senat-amendments": "Amendements du Sénat",
+  biographies: "Notices biographiques officielles",
+  "ecologie-biographies": "Notices de la Transition écologique",
+  "bercy-biographies": "Nominations de Bercy",
 };
 
 export function Indicators({ statistics }: { statistics: Statistics }) {
@@ -51,34 +49,30 @@ export function Indicators({ statistics }: { statistics: Statistics }) {
   );
 }
 
-export function latestSuccessfulImport(items: ImportRun[]) {
+export function latestPublication(items: Publication[]) {
   return items.reduce<string | null>((latest, item) => {
-    const publication = item.lastSuccessfulAt;
+    const publication = item.publishedAt;
     if (publication && (!latest || Date.parse(publication) > Date.parse(latest))) return publication;
     return latest;
   }, null);
 }
 
-export function ImportRuns({ runs }: { runs: ImportRun[] }) {
-  if (runs.length === 0) return <Empty>Aucun import enregistré.</Empty>;
+export function Publications({ items }: { items: Publication[] }) {
+  if (items.length === 0) return <Empty>Aucune édition validée.</Empty>;
   return (
     <ul className="imports">
-      {runs.map((run, index) => (
-        <li key={`${run.source}:${run.startedAt}:${index}`}>
-          <div className="card-title"><h3>{sourceNames[run.source] ?? run.source}</h3><span className="tag">{displayStatus(run.status, importStates)}</span></div>
+      {items.map((item) => (
+        <li key={item.source}>
+          <div className="card-title"><h3>{sourceNames[item.source] ?? item.source}</h3>
+            <span className="tag">{item.projectionPending
+              ? item.publicationFailed ? "Publication en échec" : "En attente de publication"
+              : "Publié"}</span></div>
           <dl className="metadata">
-            <div><dt>Début de l’import</dt><dd>{formatDate(run.startedAt)}</dd></div>
-            <div><dt>Fin de l’import</dt><dd>{formatDate(run.finishedAt)}</dd></div>
-            <div><dt>Version à la source</dt><dd>{formatDate(run.publishedAt)}</dd></div>
-            <div><dt>{run.lastAcceptedAt ? "Dernière projection publiée" : "Dernier import réussi"}</dt><dd>{formatDate(run.lastSuccessfulAt)}</dd></div>
-            {run.lastAcceptedAt && <div><dt>Dernière validation</dt><dd>{formatDate(run.lastAcceptedAt)}{run.projectionPending && " · En attente de projection"}</dd></div>}
-            {run.projectionPending && run.acceptedPublishedAt && <div><dt>Date à la source de la version en attente</dt><dd>{formatDate(run.acceptedPublishedAt)}</dd></div>}
-            <div><dt>Lignes reçues</dt><dd>{formatNumber(run.received)}</dd></div>
-            <div><dt>Lignes valides</dt><dd>{formatNumber(run.valid)}</dd></div>
-            <div><dt>Lignes rejetées</dt><dd>{formatNumber(run.rejected)}</dd></div>
-            <div><dt>Éléments non résolus</dt><dd>{formatNumber(run.unresolved)}</dd></div>
-            <div><dt>Doublons</dt><dd>{formatNumber(run.duplicates)}</dd></div>
-            {run.contradictions != null && <div><dt>Périodes contradictoires</dt><dd>{formatNumber(run.contradictions)}</dd></div>}
+            <div><dt>Dernière édition validée</dt><dd>{formatDate(item.acceptedAt)}</dd></div>
+            {item.editionOn && <div><dt>Date de cette édition à la source</dt><dd>{formatDate(item.editionOn)}</dd></div>}
+            {item.publishedAt && <div><dt>Dernière publication sur Demotrack</dt><dd>{formatDate(item.publishedAt)}</dd></div>}
+            {item.received != null && <div><dt>Lignes reçues</dt><dd>{formatNumber(item.received)}</dd></div>}
+            {item.rejected != null && <div><dt>Lignes rejetées</dt><dd>{formatNumber(item.rejected)}</dd></div>}
           </dl>
         </li>
       ))}
@@ -86,22 +80,27 @@ export function ImportRuns({ runs }: { runs: ImportRun[] }) {
   );
 }
 
+const checkStatuses: Record<SourceCheck["status"], string> = {
+  running: "Contrôle en cours",
+  interrupted: "Contrôle interrompu",
+  "rate-limited": "Collecte différée par le producteur",
+  pending: "Premier contrôle attendu",
+  failed: "Contrôle en échec",
+  late: "Contrôle en retard",
+  checked: "Vérifiée",
+};
+
 export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
   if (checks.length === 0) return <Empty>Aucun contrôle de source enregistré.</Empty>;
   const dateTime = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
   return (
     <dl className="definitions">
       {checks.map((check) => (
-        <div key={check.source}>
-          <dt>{sourceNames[check.source] ?? check.source}</dt>
+        <div key={`${check.source}:${check.selector ?? ""}`}>
+          <dt>{sourceNames[check.source] ?? check.source}{check.selector && check.selector !== "auto" && ` · ${check.selector}`}</dt>
           <dd>
             {check.checkedAt && <><time dateTime={check.checkedAt}>{formatDate(check.checkedAt)}</time> · </>}
-            {check.scheduleStatus === "running" ? "Contrôle en cours"
-              : check.scheduleStatus === "interrupted" ? "Contrôle interrompu"
-              : check.scheduleStatus === "late" ? "Contrôle en retard"
-              : check.status === "checked" ? "Vérifiée"
-              : check.status === "failed" ? "Contrôle en échec"
-              : "Premier contrôle attendu"}
+            {checkStatuses[check.status]}
             {check.status === "failed" && check.lastSuccessAt && (
               <> · Dernier contrôle réussi le <time dateTime={check.lastSuccessAt}>{formatDate(check.lastSuccessAt)}</time></>
             )}

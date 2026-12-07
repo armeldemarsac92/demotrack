@@ -15,7 +15,8 @@ internal sealed partial class EcologieBiographyConnector(
     private const int MaxNotices = 20;
     private const int MaxPageBytes = 2 * 1024 * 1024;
     private const int MaxCareerItems = 40;
-    private const string License = "Licence ouverte Etalab 2.0";
+    internal const string License = "Licence ouverte Etalab 2.0";
+    internal const string Producer = "Ministères de la Transition écologique et de l’Aménagement du territoire (ecologie.gouv.fr)";
     private const string Date = @"(?:[0-9]{4}(?:, (?:[0-9]{1,2} )?[\p{L}]+)?|(?:[0-9]{1,2} )?[\p{L}]+ [0-9]{4})";
     private const string Start = $"(?<start>{Date})";
     private const string End = $"(?<end>{Date})";
@@ -54,19 +55,25 @@ internal sealed partial class EcologieBiographyConnector(
         .SelectMany(organization => organization.Aliases.Select(name => (Name: name, Organization: organization)))
         .OrderByDescending(alias => alias.Name.Length).ToArray();
 
-    public async Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken)
+    public Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken) =>
+        ReadAsync(cancellationToken, includeOrganizationAttestations: true);
+
+    public async Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken, bool includeOrganizationAttestations)
     {
         using var client = clients.CreateClient(Source);
+        Page index;
         MinisterLink[] links;
         using (var activity = Telemetry.Activities.StartActivity("biography.discover"))
         {
-            var index = await ReadPageAsync(client, Index, cancellationToken)
+            index = await ReadPageAsync(client, Index, cancellationToken)
                 ?? throw new InvalidDataException("L’index des ministres n’est plus publié.");
             links = ReadIndex(index.Content);
             activity?.SetTag("source", Source);
             activity?.SetTag("biography.notices", links.Length);
         }
-        var associations = await BiographyAssociationEvidence.ReadManifestAsync(cancellationToken);
+        var associations = includeOrganizationAttestations
+            ? await BiographyAssociationEvidence.ReadManifestAsync(cancellationToken)
+            : null;
         var profiles = new List<BiographyProfile>(links.Length);
         foreach (var link in links)
         {
@@ -75,7 +82,7 @@ internal sealed partial class EcologieBiographyConnector(
             if (page is not null)
             {
                 var profile = ReadNotice(link, page);
-                foreach (var evidence in associations[profile.Document.Url])
+                foreach (var evidence in associations?[profile.Document.Url] ?? [])
                 {
                     var positions = profile.Positions.Where(position => BiographyAssociationEvidence.Matches(evidence, position)).ToArray();
                     if (positions.Length != 1 || await ReadAssociationEvidenceAsync(client, evidence, cancellationToken) is not { } attestation)
@@ -89,7 +96,7 @@ internal sealed partial class EcologieBiographyConnector(
             }
         }
 
-        return new BiographyCollection(profiles, links.Length);
+        return new BiographyCollection(profiles, links.Length, index.Hash);
     }
 
     private async Task<BiographyOrganizationAttestation?> ReadAssociationEvidenceAsync(
@@ -176,7 +183,7 @@ internal sealed partial class EcologieBiographyConnector(
         var slug = link.Url.AbsolutePath[1..];
         var id = $"ecologie-{slug}";
         var document = new SourceDocument($"{Source}:{id}:{page.Hash}",
-            "Ministères de la Transition écologique et de l’Aménagement du territoire (ecologie.gouv.fr)",
+            Producer,
             "Notices biographiques des ministres", slug, link.Url.AbsoluteUri, link.Name, clock.GetUtcNow().ToString("O"),
             publishedAt, slug, License, page.Hash);
         var space = link.Name.IndexOf(' ');

@@ -15,7 +15,7 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
     private const int MaxPublicationBytes = 8 * 1024 * 1024;
     private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
 
-    public async Task<LobbyingSnapshot> ReadAsync(CancellationToken cancellationToken)
+    public async Task<LobbyingSnapshot> ReadAsync(CancellationToken cancellationToken, bool includeNamedRoles = false)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.download");
         activity?.SetTag("source", Source);
@@ -31,7 +31,7 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
                 throw new InvalidDataException("La HATVP n’a pas renvoyé un export complet du répertoire.");
             }
 
-            return await ParseResponseAsync(response.Content, timeout.Token);
+            return await ParseResponseAsync(response.Content, includeNamedRoles, timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -39,7 +39,8 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
         }
     }
 
-    private async Task<LobbyingSnapshot> ParseResponseAsync(HttpContent content, CancellationToken cancellationToken)
+    private async Task<LobbyingSnapshot> ParseResponseAsync(
+        HttpContent content, bool includeNamedRoles, CancellationToken cancellationToken)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
         activity?.SetTag("source", Source);
@@ -81,7 +82,7 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
             buffered += read;
             var isFinal = read < available;
             var consumed = ParsePublications(buffer.AsSpan(0, buffered), isFinal, ref readerState, ref stage,
-                organizations, cancellationToken);
+                organizations, includeNamedRoles, cancellationToken);
             if (isFinal)
             {
                 break;
@@ -114,7 +115,7 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
 
     private static int ParsePublications(
         ReadOnlySpan<byte> buffer, bool isFinal, ref JsonReaderState state, ref ExportStage stage,
-        List<LobbyingOrganization> organizations, CancellationToken cancellationToken)
+        List<LobbyingOrganization> organizations, bool includeNamedRoles, CancellationToken cancellationToken)
     {
         var reader = new Utf8JsonReader(buffer, isFinal, state);
         try
@@ -138,7 +139,7 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
 
                     using (publication)
                     {
-                        organizations.Add(ReadOrganization(publication.RootElement, organizations.Count));
+                        organizations.Add(ReadOrganization(publication.RootElement, organizations.Count, includeNamedRoles));
                     }
 
                     continue;
@@ -165,7 +166,7 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
         return checked((int)reader.BytesConsumed);
     }
 
-    private static LobbyingOrganization ReadOrganization(JsonElement item, int index)
+    private static LobbyingOrganization ReadOrganization(JsonElement item, int index, bool includeNamedRoles)
     {
         var locator = $"$.publications[{index}]";
         var clients = ReadArray(item, "clients", locator, ReadClient);
@@ -174,9 +175,27 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
         var declaredActivity = OptionalObject(item, "activites");
         var sectors = ReadArray(declaredActivity, "listSecteursActivites", $"{locator}.activites",
             static (sector, _) => RequireText(sector, "label"));
+        LobbyingNamedRole[]? namedRoles = includeNamedRoles
+            ?
+            [
+                .. ReadArray(item, "dirigeants", locator,
+                    static (row, path) => ReadNamedRole(row, path, LobbyingRoleKind.Management)),
+                .. ReadArray(item, "collaborateurs", locator,
+                    static (row, path) => ReadNamedRole(row, path, LobbyingRoleKind.Representation))
+            ]
+            : null;
         return new LobbyingOrganization(RequireText(item, "typeIdentifiantNational"),
             RequireText(item, "identifiantNational"), RequireText(item, "denomination"),
-            ReadText(category, "label"), sectors, clients, exercises, locator);
+            ReadText(category, "label"), sectors, clients, exercises, locator, namedRoles);
+    }
+
+    private static LobbyingNamedRole ReadNamedRole(JsonElement row, string locator, LobbyingRoleKind kind)
+    {
+        string? ReadField(string name) => row.ValueKind == JsonValueKind.Object &&
+            row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        return new LobbyingNamedRole(kind, ReadField("prenom"), ReadField("nom"), ReadField("fonction"),
+            ReadField("civilite"), locator);
     }
 
     private static LobbyingClient ReadClient(JsonElement item, string locator) => new(
@@ -272,7 +291,13 @@ internal sealed record LobbyingSnapshot(
 
 internal sealed record LobbyingOrganization(
     string IdentifierType, string Identifier, string Name, string? Category, string[] Sectors,
-    IReadOnlyList<LobbyingClient> Clients, IReadOnlyList<LobbyingExercise> Exercises, string Locator);
+    IReadOnlyList<LobbyingClient> Clients, IReadOnlyList<LobbyingExercise> Exercises, string Locator,
+    IReadOnlyList<LobbyingNamedRole>? NamedRoles = null);
+
+internal enum LobbyingRoleKind { Management, Representation }
+
+internal sealed record LobbyingNamedRole(
+    LobbyingRoleKind Kind, string? GivenName, string? FamilyName, string? Function, string? Honorific, string Locator);
 
 internal sealed record LobbyingClient(string IdentifierType, string Identifier, string Name, bool? IsFormer, string Locator);
 

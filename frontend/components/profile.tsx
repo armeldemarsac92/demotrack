@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Network } from "lucide-react";
-import { entityPath, graphPath, type Decision, type Entity, type Position, type Related } from "@/lib/api";
-import { displayStatus, formatDate } from "@/lib/format";
+import { entityPath, graphPath, type Decision, type Entity, type Position, withQuery } from "@/lib/api";
+import { displayStatus, formatCivilDate, formatDate } from "@/lib/format";
 import { Empty, EntityIcon, kindLabels } from "./directory";
 import { EvidenceList } from "./evidence";
 
@@ -36,9 +36,9 @@ export function ProfileHeader({ entity }: { entity: Entity }) {
   );
 }
 
-export function Timeline({ positions, entity }: { positions: Position[]; entity: Entity }) {
+export function Timeline({ positions, entity, preserveOrder = false }: { positions: Position[]; entity: Entity; preserveOrder?: boolean }) {
   if (positions.length === 0) return <Empty>Aucune fonction documentée sur cette fiche.</Empty>;
-  const chronology = [...positions].sort((a, b) => {
+  const chronology = preserveOrder ? positions : [...positions].sort((a, b) => {
     const knownA = a.startDate ?? "";
     const knownB = b.startDate ?? "";
     return knownB.localeCompare(knownA) || (b.observedAt ?? "").localeCompare(a.observedAt ?? "");
@@ -48,6 +48,7 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
     <ol className="timeline">
       {chronology.map((position) => {
         const counterpart = entity.kind === "person" ? position.employer ?? position.organization : position.person;
+        const legalUnitPath = position.municipalMandate && entityPath({ id: position.municipalMandate.legalUnitId, kind: "organization" });
         return (
           <li key={`${position.id}:${position.employer?.id ?? position.organization?.id}:${position.startDate}:${position.endDate}:${position.title}`}>
             <div className="position-tags">
@@ -56,36 +57,21 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
             </div>
             <h3>{position.title}</h3>
             {counterpart && <Link className="text-link" href={entityPath(counterpart)}>{counterpart.name} <ArrowRight size={16} aria-hidden="true" /></Link>}
-            {position.legalIdentity && position.organization && (
-              <p>Organisation citée dans la pièce : <Link className="text-link" href={entityPath(position.organization)}>{position.organization.name}</Link></p>
-            )}
+            {position.municipalMandate && legalUnitPath && <p>
+              <Link className="text-link" href={legalUnitPath}>Commune · SIREN {position.municipalMandate.siren}</Link>
+              {" · "}<Link className="text-link" href={withQuery(`${legalUnitPath}/marches`, { role: "buyer" })}>Marchés publics de la commune</Link>
+            </p>}
             <dl className="position-dates">
-              <div><dt>Début</dt><dd>{formatDate(position.startDate)}</dd></div>
-              <div><dt>Fin</dt><dd>{formatDate(position.endDate)}</dd></div>
+              <div><dt>Début</dt><dd>{formatCivilDate(position.startDate)}</dd></div>
+              <div><dt>Fin</dt><dd>{formatCivilDate(position.endDate)}</dd></div>
               <div><dt>Observation</dt><dd>{formatDate(position.observedAt)}</dd></div>
             </dl>
             {position.dateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
             <EvidenceList sources={position.sources} />
-            {position.legalIdentity && <EvidenceList sources={position.legalIdentity.sources} label={`Unité légale SIREN ${position.legalIdentity.siren}`} />}
           </li>
         );
       })}
     </ol>
-  );
-}
-
-export function Hierarchy({ related, empty }: { related: Related[]; empty: string }) {
-  if (related.length === 0) return <Empty>{empty}</Empty>;
-  return (
-    <ul className="hierarchy">
-      {related.map((entity) => (
-        <li key={entity.id}>
-          <Link className="text-link" href={entityPath(entity)}>{entity.name} <ArrowRight size={16} aria-hidden="true" /></Link>
-          {entity.directoryGrouping && <p className="note">Classement dans l’annuaire</p>}
-          <EvidenceList sources={entity.sources} />
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -105,14 +91,12 @@ export function Decisions({ decisions }: { decisions: Decision[] }) {
             <span className="tag">{decisionLabels[decision.kind] ?? "Mesure officielle"}</span>
           </div>
           <h3>{decision.title}</h3>
-          {decision.governmentRole && <p>{decision.governmentRole}</p>}
           {decision.contextExcerpt && <blockquote>{decision.contextExcerpt}</blockquote>}
           {decision.excerpt && <blockquote>{decision.excerpt}</blockquote>}
           <dl className="position-dates">
             <div><dt>Signature</dt><dd>{formatDate(decision.signedAt)}</dd></div>
             <div><dt>Publication</dt><dd>{formatDate(decision.publishedAt)}</dd></div>
             <div><dt>Prise d’effet</dt><dd>{formatDate(decision.effectiveAt)}</dd></div>
-            {decision.nor && <div><dt>NOR</dt><dd>{decision.nor}</dd></div>}
           </dl>
           <EvidenceList sources={decision.sources} />
         </li>

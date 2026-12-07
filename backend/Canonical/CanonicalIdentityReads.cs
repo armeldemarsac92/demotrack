@@ -1,0 +1,180 @@
+using System.Text.Json;
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
+{
+    public static void MapRoutes(WebApplication app)
+    {
+        var routes = app.MapGroup("/api/canonical/entities/{id:guid}");
+        routes.MapGet("/identity", async (Guid id, CanonicalIdentityReads reads, CancellationToken token) =>
+        {
+            var rows = await reads.IdentityAsync(id, token);
+            if (rows.Count == 0)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Ok(new
+            {
+                id,
+                rows[0].CanonicalId,
+                links = rows.Where(row => row.AliasId.HasValue).Select(row => new
+                {
+                    row.AliasId, row.ClaimEvidenceId, row.DecisionEvidenceId, row.ClaimLocator,
+                    row.DecisionLocator, row.ReferenceId, row.RuleVersion, row.Method, row.ProviderEntityId,
+                    row.CanonicalEvidenceId, row.CanonicalLocator, row.CanonicalDocumentId, row.CanonicalDocumentKey,
+                    row.CanonicalSource, row.AliasEvidenceId, row.AliasLocator, row.AliasDocumentId,
+                    row.AliasDocumentKey, row.AliasSource,
+                    hatvpProof = row.HatvpProofJson is { } json ? JsonSerializer.Deserialize<JsonElement>(json) : (JsonElement?)null
+                })
+            });
+        });
+
+        routes.MapGet("/decisions", async (Guid id, long? after, int? limit,
+            CanonicalIdentityReads reads, CancellationToken token) =>
+        {
+            if (after is < 0 || limit is < 1 or > 100)
+            {
+                return Results.BadRequest();
+            }
+
+            var size = limit ?? 25;
+            var rows = await reads.DecisionsAsync(id, after ?? 0, size + 1, token);
+            if (rows.Count == 0)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Ok(new
+            {
+                items = rows.Where(row => row.EvidenceId.HasValue).Take(size),
+                next = rows.Count > size ? rows[size - 1].EvidenceId : null
+            });
+        });
+    }
+
+    private const string EntityScope = """
+        WITH entity_scope AS (
+            SELECT requested.entity_id AS requested_id, coalesce(anchor.canonical_id, requested.entity_id) AS canonical_id
+            FROM read_model.identity AS requested
+            LEFT JOIN LATERAL (
+                SELECT (array_agg(canonical_id))[1] AS canonical_id
+                FROM (
+                    SELECT DISTINCT canonical_id
+                    FROM read_model.identity_link
+                    WHERE alias_id = requested.entity_id
+                    LIMIT 2
+                ) AS anchors
+                HAVING count(*) = 1
+            ) AS anchor ON true
+            WHERE requested.entity_id = @id
+        )
+        """;
+
+    private async Task<List<IdentityLinkRow>> IdentityAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return (await connection.QueryAsync<IdentityLinkRow>(new CommandDefinition(
+            """
+            SELECT coalesce(proof.canonical_id, requested.entity_id) AS CanonicalId, proof.alias_id AS AliasId,
+                   proof.claim_observation_id AS ClaimEvidenceId, proof.decision_observation_id AS DecisionEvidenceId,
+                   CASE WHEN proof.claim_observation_id IS NOT NULL THEN proof.canonical_locator END AS ClaimLocator,
+                   CASE WHEN proof.decision_observation_id IS NOT NULL THEN proof.alias_locator END AS DecisionLocator,
+                   proof.reference_id AS ReferenceId, proof.rule_version AS RuleVersion, proof.method AS Method,
+                   proof.provider_entity_id AS ProviderEntityId,
+                   proof.canonical_observation_id AS CanonicalEvidenceId, proof.canonical_locator AS CanonicalLocator,
+                   proof.canonical_document_id AS CanonicalDocumentId, proof.canonical_document_key AS CanonicalDocumentKey,
+                   proof.canonical_source AS CanonicalSource,
+                   proof.alias_observation_id AS AliasEvidenceId, proof.alias_locator AS AliasLocator,
+                   proof.alias_document_id AS AliasDocumentId, proof.alias_document_key AS AliasDocumentKey,
+                   proof.alias_source AS AliasSource, proof.hatvp_proof_json AS HatvpProofJson
+            FROM read_model.identity AS requested
+            LEFT JOIN LATERAL (
+                SELECT link.*, canonical.locator AS canonical_locator, alias.locator AS alias_locator,
+                       canonical_doc.id AS canonical_document_id, canonical_doc.external_id AS canonical_document_key,
+                       canonical_doc.source AS canonical_source,
+                       alias_doc.id AS alias_document_id, alias_doc.external_id AS alias_document_key,
+                       alias_doc.source AS alias_source, documentary.proof_json AS hatvp_proof_json
+                FROM read_model.identity_link AS link
+                JOIN ingestion.observation AS canonical ON canonical.id = link.canonical_observation_id
+                JOIN ingestion.batch AS canonical_batch ON canonical_batch.id = canonical.batch_id
+                JOIN ingestion.document AS canonical_doc ON canonical_doc.id = canonical_batch.document_id
+                JOIN ingestion.observation AS alias ON alias.id = link.alias_observation_id
+                JOIN ingestion.batch AS alias_batch ON alias_batch.id = alias.batch_id
+                JOIN ingestion.document AS alias_doc ON alias_doc.id = alias_batch.document_id
+                LEFT JOIN LATERAL (
+                    SELECT jsonb_build_object(
+                        'index', jsonb_build_object('url', document.index_url, 'sha256', document.index_sha256,
+                            'key', document.index_document_key, 'locator', document.index_locator),
+                        'xml', jsonb_build_object('url', document.xml_url, 'sha256', document.xml_sha256,
+                            'key', document.xml_document_key, 'uuidLocator', document.xml_uuid_locator,
+                            'versionLocator', document.xml_version_locator),
+                        'filing', jsonb_build_object('url', document.export_url, 'sha256', document.export_sha256,
+                            'locator', document.declaration_locator),
+                        'actor', jsonb_build_object('url', document.canonical_url, 'sha256', document.canonical_sha256,
+                            'locator', document.canonical_locator),
+                        'validUntil', document.valid_until)::text AS proof_json
+                    FROM read_model.hatvp_parliament_identity_proof AS document
+                    WHERE link.method = 'exact_hatvp_parliament_declaration' AND document.reference_id = link.reference_id
+                      AND (document.canonical_id, document.alias_id) = (link.canonical_id, link.alias_id)
+                    LIMIT 1
+                ) AS documentary ON true
+                WHERE link.canonical_id = @id OR link.alias_id = @id
+            ) AS proof ON true
+            WHERE requested.entity_id = @id
+            ORDER BY proof.alias_id, proof.canonical_observation_id, proof.alias_observation_id, proof.rule_version
+            """, new { id }, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+    }
+
+    private async Task<List<DecisionRow>> DecisionsAsync(Guid id, long after, int limit, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return (await connection.QueryAsync<DecisionRow>(new CommandDefinition(
+            EntityScope + """
+
+            SELECT decision.observation_id AS EvidenceId, decision.subject_id AS SubjectId, decision.subject_name AS SubjectName,
+                   decision.decision_kind AS DecisionKind, decision.text_id AS TextId, decision.article_id AS ArticleId,
+                   decision.title, decision.excerpt, decision.published_on AS PublishedOn, decision.signed_on AS SignedOn,
+                   decision.effective_on AS EffectiveOn, decision.context_locator AS ContextLocator,
+                   decision.context_excerpt AS ContextExcerpt, decision.source, decision.revision, decision.document_key AS DocumentKey,
+                   decision.external_id AS ObservationKey, decision.locator, document.producer,
+                   document.title AS Document, document.url AS DocumentUrl, document.version AS DocumentVersion,
+                   document.license, proof.assertion_kind AS AssertionKind, proof.document_references AS OtherReferences
+            FROM entity_scope
+            LEFT JOIN LATERAL (
+                SELECT decision.*
+                FROM (
+                    SELECT direct.observation_id
+                    FROM read_model.projected_nominal_decision AS direct
+                    WHERE direct.subject_id IN (entity_scope.requested_id, entity_scope.canonical_id)
+                      AND direct.observation_id > @after
+                    UNION
+                    SELECT link.decision_observation_id
+                    FROM read_model.identity_link AS link
+                    WHERE link.canonical_id = entity_scope.canonical_id AND link.decision_observation_id > @after
+                ) AS evidence
+                JOIN read_model.nominal_decision AS decision ON decision.observation_id = evidence.observation_id
+                ORDER BY evidence.observation_id
+                LIMIT @limit
+            ) AS decision ON true
+            LEFT JOIN ingestion.observation AS proof ON proof.id = decision.observation_id
+            LEFT JOIN ingestion.document AS document ON document.id = decision.document_id
+            ORDER BY decision.observation_id
+            """, new { id, after, limit }, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+    }
+
+    private sealed record IdentityLinkRow(Guid CanonicalId, Guid? AliasId, long? ClaimEvidenceId, long? DecisionEvidenceId,
+        string? ClaimLocator, string? DecisionLocator, string? ReferenceId, int? RuleVersion, string? Method,
+        string? ProviderEntityId, long? CanonicalEvidenceId, string? CanonicalLocator, long? CanonicalDocumentId,
+        string? CanonicalDocumentKey, string? CanonicalSource, long? AliasEvidenceId, string? AliasLocator,
+        long? AliasDocumentId, string? AliasDocumentKey, string? AliasSource, string? HatvpProofJson);
+
+    private sealed record DecisionRow(long? EvidenceId, Guid? SubjectId, string? SubjectName, string? DecisionKind,
+        string? TextId, string? ArticleId, string? Title, string? Excerpt, DateOnly? PublishedOn, DateOnly? SignedOn,
+        DateOnly? EffectiveOn, string? ContextLocator, string? ContextExcerpt, string? Source, long? Revision,
+        string? DocumentKey, string? ObservationKey, string? Locator, string? Producer, string? Document,
+        string? DocumentUrl, string? DocumentVersion, string? License, string? AssertionKind, Array? OtherReferences);
+}

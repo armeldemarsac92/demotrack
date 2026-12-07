@@ -1,20 +1,20 @@
 import { ArrowUpRight, BookOpen } from "lucide-react";
 import Link from "next/link";
-import { ImportRuns, Indicators, SourceChecks } from "@/components/coverage";
+import { Indicators, Publications, SourceChecks } from "@/components/coverage";
 import { Empty } from "@/components/directory";
-import { type GraphQuality, type ImportRun, type SourceCheck, type Statistics, readApi } from "@/lib/api";
+import { readCanonicalPublicationStatus, readCanonicalStatistics } from "@/lib/canonical-publication";
 import { formatDate, formatNumber } from "@/lib/format";
 
 export const metadata = { title: "Sources et méthode" };
 export const dynamic = "force-dynamic";
 
 export default async function MethodPage() {
-  const [statistics, freshness, jorfCoverage, quality] = await Promise.allSettled([
-    readApi<Statistics>("/api/statistics"),
-    readApi<{ items: ImportRun[]; checks?: SourceCheck[] }>("/api/data-freshness"),
-    readApi<{ items: { documentId: string; coverageStart: string; coverageEnd: string; filename: string }[] }>("/api/jorf/coverage"),
-    readApi<GraphQuality>("/api/quality"),
+  const [statistics, freshness] = await Promise.allSettled([
+    readCanonicalStatistics(),
+    readCanonicalPublicationStatus(),
   ]);
+  const statisticsData = statistics.status === "fulfilled" ? statistics.value : null;
+  const publicationData = freshness.status === "fulfilled" ? freshness.value : null;
   const contact = process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
   return (
     <div className="frame standard-page">
@@ -34,31 +34,31 @@ export default async function MethodPage() {
             <h2>Couverture et mises à jour</h2>
             <p>La première source est le Référentiel de l’organisation administrative de l’État. La Direction de l’information légale et administrative (DILA) y publie des services, leurs rattachements et les responsables indiqués dans l’annuaire.</p>
             <p><a className="text-link" href="https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat">Consulter le référentiel de la DILA <ArrowUpRight size={16} aria-hidden="true" /></a></p>
-            <p>La couverture dépend des sources disponibles et des faits qu’elles documentent. Les indicateurs comptent les fiches de Demotrack. Plusieurs fiches peuvent correspondre à la même personne ou organisation lorsque les identifiants diffèrent entre sources. Le suivi indique la version à la source et le dernier import réussi.</p>
-            {statistics.status === "fulfilled" ? <Indicators statistics={statistics.value} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
-            <h3>Derniers imports par source</h3>
-            {freshness.status === "fulfilled" ? <ImportRuns runs={freshness.value.items} /> : <Empty>Le suivi des imports est temporairement indisponible.</Empty>}
+            <p>La couverture dépend des sources disponibles et des faits qu’elles documentent. Les indicateurs comptent les fiches de Demotrack. Plusieurs fiches peuvent correspondre à la même personne ou organisation lorsque les identifiants diffèrent entre sources. Le suivi indique la dernière édition validée et la dernière publication sur Demotrack.</p>
+            {statisticsData ? <Indicators statistics={statisticsData} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
+            <h3>Publications par source</h3>
+            {publicationData ? <Publications items={publicationData.items} /> : <Empty>Le suivi des publications est temporairement indisponible.</Empty>}
             <h3>Derniers contrôles des producteurs</h3>
-            {freshness.status === "fulfilled" ? <SourceChecks checks={freshness.value.checks ?? []} /> : <Empty>Le suivi des contrôles est temporairement indisponible.</Empty>}
-            <p>Le registre national des entreprises de l’INPI nécessite un accès dédié. Les pièces CADA sont intégrées à réception et examinées avant publication.</p>
-            {quality.status === "fulfilled" && (
+            {publicationData ? <SourceChecks checks={publicationData.checks} /> : <Empty>Le suivi des contrôles est temporairement indisponible.</Empty>}
+            <p>Le registre national des entreprises de l’INPI nécessite un accès dédié. La couverture des pièces CADA dépend des documents communiqués et de leurs conditions de réutilisation.</p>
+            {statisticsData && (
               <>
-                <h3>Dernier contrôle de cohérence</h3>
-                <p>Le {formatDate(quality.value.checkedAt)}, le contrôle a relevé {formatNumber(quality.value.contradictoryDates)} périodes contradictoires et {formatNumber(quality.value.unresolvedIdentityGroups)} groupes de mentions à vérifier.</p>
+                <h3>Cohérence des données publiées</h3>
+                <p>Le {formatDate(statisticsData.checkedAt)}, les données publiées comptent {formatNumber(statisticsData.contradictoryDates)} périodes signalées comme contradictoires et {formatNumber(statisticsData.unresolvedIdentityGroups)} groupes de rapprochements nominatifs à vérifier.</p>
               </>
             )}
             <h3>Périodes traitées dans les stocks JORF</h3>
             <p>Les dates indiquent la période de publication parcourue. Les actes retenus dépendent des formats et des mesures que l’importateur sait reconnaître.</p>
-            {jorfCoverage.status === "fulfilled" && jorfCoverage.value.items.length > 0 ? (
+            {!publicationData ? <Empty>Le suivi des périodes de stock est temporairement indisponible.</Empty> : publicationData.jorfCoverage.length > 0 ? (
               <dl className="definitions">
-                {jorfCoverage.value.items.map(window => (
-                  <div key={window.documentId}>
+                {publicationData.jorfCoverage.map(window => (
+                  <div key={window.filename}>
                     <dt>Du {formatDate(window.coverageStart)} au {formatDate(window.coverageEnd)}</dt>
                     <dd>{window.filename}</dd>
                   </div>
                 ))}
               </dl>
-            ) : <Empty>Aucune période de stock publiée ou couverture indisponible.</Empty>}
+            ) : <Empty>Aucune période de stock publiée.</Empty>}
           </section>
           <section id="identites">
             <h2>Identités et preuves</h2>

@@ -1,0 +1,306 @@
+using Dapper;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical.Knowledge;
+
+internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
+{
+    private const string ConsumerName = "canonical_identity";
+
+    public async Task ProjectAsync(ObservationBatchAccepted message, CancellationToken token, bool rebuild = false)
+    {
+        if (message.ContractVersion != ObservationBatchAccepted.CurrentVersion)
+        {
+            throw new InvalidOperationException("Version de l’événement d’import non prise en charge.");
+        }
+
+        using var activity = Telemetry.Activities.StartActivity("canonical.project");
+        activity?.SetTag("source", message.Source);
+        activity?.SetTag("messaging.message.id", message.EventId);
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        var parameters = new
+        {
+            message.EventId,
+            message.ImportId,
+            message.Source,
+            message.Revision,
+            message.ContractVersion,
+            EventType = ObservationBatchAccepted.EventType,
+            Consumer = ConsumerName,
+        };
+
+        var scope = await connection.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
+            LockBatchSource, parameters, transaction, cancellationToken: token));
+        if (scope is null)
+        {
+            throw new InvalidOperationException("Aucun lot accepté ne correspond à l’événement du journal.");
+        }
+
+        var stateSql = scope.Length == 0 ? """
+            SELECT coalesce((SELECT revision FROM knowledge.source_projection WHERE source = @Source), 0) AS Revision,
+                   EXISTS (SELECT FROM events.consumer_receipts WHERE consumer_name = @Consumer AND event_id = @EventId) AS Received
+            """ : """
+            SELECT coalesce((SELECT revision FROM knowledge.scope_projection WHERE source = @Source AND scope = @scope), 0) AS Revision,
+                   EXISTS (SELECT FROM events.consumer_receipts WHERE consumer_name = @Consumer AND event_id = @EventId) AS Received
+            """;
+        var current = await connection.QuerySingleAsync<ProjectionState>(new CommandDefinition(
+            stateSql, new { message.Source, message.EventId, Consumer = ConsumerName, scope }, transaction, cancellationToken: token));
+        if (rebuild ? current.Revision <= message.Revision : current.Revision < message.Revision && !current.Received)
+        {
+            if (scope.Length != 0)
+            {
+                await ProjectScopeAsync(connection, transaction, message, scope, token);
+            }
+            else
+            {
+                // Typed parliamentary imports use the validated edition without rewriting public entities.
+                var projectsIdentities = message.Source is not (AssembleeVotes.Source or SenatVotes.Source or SenatAgasConnector.Source);
+                if (projectsIdentities)
+                    await ProjectIdentitiesAsync(connection, transaction, message, current.Revision, rebuild, token);
+                await connection.ExecuteAsync(new CommandDefinition(
+                    """
+                    INSERT INTO knowledge.source_projection (source, revision) VALUES (@Source, @Revision)
+                    ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision
+                    """, parameters, transaction, cancellationToken: token));
+                if (projectsIdentities)
+                    await connection.ExecuteAsync(new CommandDefinition("""
+                        SELECT read_model.refresh_graph_edges(@Source);
+                        SELECT read_model.refresh_career_facts(@Source);
+                        """,
+                        parameters, transaction, cancellationToken: token));
+                await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, message.Source, token);
+                await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, message.Source, token);
+            }
+            // The original consumer committed these durable requests with its receipt.
+            if (!current.Received)
+                await EnrichmentAdmission.QueueAsync(connection, transaction, message, token);
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO knowledge.batch_publication (batch_id) VALUES (@ImportId)
+                ON CONFLICT (batch_id) DO NOTHING
+                """, parameters, transaction, cancellationToken: token));
+        }
+
+        if (!rebuild)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO events.consumer_receipts (consumer_name, event_id)
+                VALUES (@Consumer, @EventId) ON CONFLICT DO NOTHING
+                """, parameters, transaction, cancellationToken: token));
+        }
+
+        await transaction.CommitAsync(token);
+    }
+
+    private static async Task ProjectScopeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationBatchAccepted message, string scope, CancellationToken token)
+    {
+        var parameters = new { message.ImportId, message.Source, message.Revision, scope };
+        if (message.Source == EntrepriseConnector.Source)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge, parameters, transaction, cancellationToken: token));
+            await connection.ExecuteAsync(new CommandDefinition(PublishSnapshot, parameters, transaction, cancellationToken: token));
+        }
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO knowledge.scope_projection (source, scope, revision) VALUES (@Source, @scope, @Revision)
+            ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision
+            """, parameters, transaction, cancellationToken: token));
+    }
+
+    private static async Task ProjectIdentitiesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationBatchAccepted message, long current, bool rebuild, CancellationToken token)
+    {
+        var batches = (await connection.QueryAsync<ProjectionBatch>(new CommandDefinition(
+            ProjectionPlan, new { message.Source, message.Revision, Current = current, rebuild },
+            transaction, cancellationToken: token))).AsList();
+        if (batches.Count == 0)
+            return;
+
+        var nominalStarted = false;
+        foreach (var batch in batches)
+        {
+            var parameters = new { batch.ImportId, message.Source, batch.Revision, scope = "" };
+            using (Telemetry.Activities.StartActivity("canonical.consolidate"))
+            {
+                await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge, parameters, transaction, cancellationToken: token));
+            }
+
+            if (!batch.Incremental)
+            {
+                await connection.ExecuteAsync(new CommandDefinition(PublishSnapshot, parameters, transaction, cancellationToken: token));
+            }
+            if (!nominalStarted)
+            {
+                await NominalDecisionProjection.BeginAsync(connection, transaction, token);
+                nominalStarted = true;
+            }
+            await NominalDecisionProjection.ApplyBatchAsync(connection, transaction, batch.ImportId,
+                message.Source, batch.Revision, batch.Incremental, batch.BaselineId, token);
+        }
+        await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+        await ProviderIdentityProjection.ApplyAsync(connection, transaction, message.Source, token);
+    }
+
+    private const string LockBatchSource = """
+        SELECT batch.publication_scope
+        FROM ingestion.source source
+        JOIN ingestion.batch batch ON batch.source = source.key
+        JOIN events.event_journal journal ON journal.import_id = batch.id
+        WHERE source.key = @Source AND batch.id = @ImportId AND batch.revision = @Revision
+          AND journal.event_id = @EventId AND journal.event_type = @EventType
+          AND journal.source = batch.source AND journal.revision = batch.revision
+          AND journal.contract_version = @ContractVersion
+        FOR NO KEY UPDATE OF source
+        """;
+
+    private sealed record ProjectionState(long Revision, bool Received);
+    private sealed record ProjectionBatch(Guid ImportId, long Revision, bool Incremental, Guid BaselineId);
+
+    // A replacement snapshot resets the projection. Earlier feeds can still cover dates outside its window.
+    private const string ProjectionPlan = """
+        WITH baseline AS (
+            SELECT id, revision FROM ingestion.batch
+            WHERE source = @Source AND publication_scope = '' AND publication_mode = 'snapshot' AND revision <= @Revision
+            ORDER BY revision DESC LIMIT 1
+        )
+        SELECT batch.id AS ImportId, batch.revision, batch.publication_mode = 'incremental' AS Incremental,
+               baseline.id AS BaselineId
+        FROM ingestion.batch AS batch
+        CROSS JOIN baseline
+        WHERE batch.source = @Source AND batch.publication_scope = '' AND batch.revision <= @Revision AND (
+            (batch.id = baseline.id AND (@rebuild OR baseline.revision > @Current))
+            OR (batch.publication_mode = 'incremental'
+                AND (@rebuild OR baseline.revision > @Current OR batch.revision > @Current))
+        )
+        ORDER BY Incremental, batch.revision
+        """;
+
+    private const string WriteKnowledge = """
+        WITH identity_keys AS (
+            SELECT detail.kind, detail.source_entity_id,
+                   left(encode(sha256(convert_to(jsonb_build_array(
+                       'demotrack.identity.v1', @Source, detail.kind, detail.source_entity_id
+                   )::text, 'UTF8')), 'hex'), 32) AS uuid_hex
+            FROM knowledge.identity_observation AS detail
+            WHERE detail.batch_id = @ImportId
+        )
+        INSERT INTO knowledge.identity (id, source, kind, source_entity_id)
+        -- Keep the UUID stable across rebuilds and mark it as custom version 8.
+        SELECT overlay(overlay(uuid_hex placing '8' from 13) placing '8' from 17)::uuid,
+               @Source, kind, source_entity_id
+        FROM identity_keys
+        ON CONFLICT (source, kind, source_entity_id) DO NOTHING;
+
+        INSERT INTO knowledge.identity_evidence (observation_id, entity_id)
+        SELECT detail.observation_id, identity.id
+        FROM knowledge.identity_observation detail
+        JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE source = @Source AND kind = detail.kind AND source_entity_id = detail.source_entity_id
+            LIMIT 1
+        ) AS identity ON true
+        WHERE detail.batch_id = @ImportId
+        ON CONFLICT (observation_id) DO NOTHING;
+
+        INSERT INTO knowledge.position (
+            observation_id, person_id, organization_id, employer_person_id, employer_position_observation_id)
+        SELECT position.observation_id, person.id, organization.id, employer.id, mandate.observation_id
+        FROM ingestion.position_observation position
+        JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE source = @Source AND kind = 'person' AND source_entity_id = position.person_key
+            LIMIT 1
+        ) AS person ON true
+        LEFT JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE source = @Source AND kind = 'organization' AND source_entity_id = position.organization_key
+            LIMIT 1
+        ) AS organization ON true
+        LEFT JOIN knowledge.identity AS employer
+            ON employer.source = @Source AND employer.kind = 'person' AND employer.source_entity_id = position.employer_person_key
+        LEFT JOIN ingestion.observation AS mandate_evidence
+            ON mandate_evidence.batch_id = position.batch_id AND mandate_evidence.external_id = position.employer_position_key
+        LEFT JOIN ingestion.position_observation AS mandate
+            ON mandate.observation_id = mandate_evidence.id AND mandate.person_key = employer.source_entity_id
+        WHERE position.batch_id = @ImportId AND (position.organization_key IS NULL OR organization.id IS NOT NULL)
+        ON CONFLICT (observation_id) DO NOTHING;
+
+        INSERT INTO knowledge.declaration (observation_id, person_id)
+        SELECT declaration.observation_id, person.id
+        FROM ingestion.declaration_observation AS declaration
+        JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE source = @Source AND kind = 'person' AND source_entity_id = declaration.person_key
+            LIMIT 1
+        ) AS person ON true
+        WHERE declaration.batch_id = @ImportId
+        ON CONFLICT (observation_id) DO NOTHING;
+
+        INSERT INTO knowledge.relationship (observation_id, subject_id, object_id)
+        SELECT relationship.observation_id, subject.id, object.id
+        FROM ingestion.relationship_observation relationship
+        JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE source = @Source AND kind = 'organization' AND source_entity_id = relationship.subject_key
+            LIMIT 1
+        ) AS subject ON true
+        JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE source = @Source AND kind = 'organization' AND source_entity_id = relationship.object_key
+            LIMIT 1
+        ) AS object ON true
+        WHERE relationship.batch_id = @ImportId
+        ON CONFLICT (observation_id) DO NOTHING;
+
+        """;
+
+    private const string PublishSnapshot = """
+        DELETE FROM read_model.projected_position WHERE source = @Source AND @scope = '';
+        DELETE FROM read_model.projected_relationship WHERE source = @Source AND @scope = '';
+        DELETE FROM read_model.projected_identity WHERE source = @Source
+          AND (@scope = '' OR source_entity_id = 'entreprises:siren:' || @scope);
+
+        INSERT INTO read_model.projected_identity (
+            entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
+            source, source_entity_id, revision, document_id, document_key)
+        SELECT evidence.entity_id, detail.kind, btrim(detail.display_name), detail.normalized_name, observation.id,
+               observation.external_id, observation.source_record_id, @Source, detail.source_entity_id, @Revision, document.id, document.external_id
+        FROM knowledge.identity_observation AS detail
+        JOIN knowledge.identity_evidence AS evidence ON evidence.observation_id = detail.observation_id
+        JOIN ingestion.observation AS observation ON observation.id = detail.observation_id
+        JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
+        JOIN ingestion.document AS document ON document.id = batch.document_id
+        WHERE detail.batch_id = @ImportId AND observation.visibility = 'public';
+
+        INSERT INTO read_model.projected_position (
+            observation_id, person_id, organization_id, source, revision, document_id, document_key, external_id, source_record_id,
+            employer_person_id, employer_position_observation_id)
+        SELECT position.observation_id, position.person_id, position.organization_id,
+               @Source, @Revision, document.id, document.external_id, observation.external_id, observation.source_record_id,
+               position.employer_person_id, position.employer_position_observation_id
+        FROM ingestion.position_observation AS detail
+        JOIN knowledge.position AS position ON position.observation_id = detail.observation_id
+        JOIN ingestion.observation AS observation ON observation.id = detail.observation_id
+        JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
+        JOIN ingestion.document AS document ON document.id = batch.document_id
+        WHERE detail.batch_id = @ImportId AND observation.visibility = 'public';
+
+        INSERT INTO read_model.projected_relationship (
+            observation_id, subject_id, object_id, source, revision, document_id, document_key, external_id, source_record_id)
+        SELECT relationship.observation_id, relationship.subject_id, relationship.object_id,
+               @Source, @Revision, document.id, document.external_id, observation.external_id, observation.source_record_id
+        FROM ingestion.relationship_observation AS detail
+        JOIN knowledge.relationship AS relationship ON relationship.observation_id = detail.observation_id
+        JOIN ingestion.observation AS observation ON observation.id = detail.observation_id
+        JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
+        JOIN ingestion.document AS document ON document.id = batch.document_id
+        WHERE detail.batch_id = @ImportId AND observation.visibility = 'public';
+
+        """;
+}

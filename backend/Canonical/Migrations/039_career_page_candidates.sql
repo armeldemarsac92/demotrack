@@ -1,0 +1,66 @@
+CREATE OR REPLACE FUNCTION read_model.search_careers(mode text, name_terms text, source_key text, role_kind text, sector_key text,
+    proof_kind text, target_org uuid, from_date date, to_date date, after_id uuid, page_size integer)
+RETURNS TABLE (person_id uuid, position_ids bigint[])
+LANGUAGE plpgsql STABLE ROWS 1001 AS $$
+DECLARE
+    candidate_id uuid;
+    found_count integer := 0;
+    page_limit integer := greatest(0, least(coalesce(page_size, 50), 1001));
+BEGIN
+    IF mode IS NULL OR mode NOT IN ('mixed', 'public-to-private', 'private-to-public', 'institutional',
+                                    'cabinet-to-lobbying', 'collaboration-to-lobbying') OR from_date > to_date OR page_limit = 0 THEN
+        RETURN;
+    END IF;
+
+    FOR candidate_id IN
+        WITH institutional_roles AS (
+            SELECT role.person_id
+            FROM read_model.career_fact AS role
+            WHERE name_terms IS NULL AND mode = 'institutional' AND role.institutional
+              AND (source_key IS NULL OR role.source = source_key)
+              AND (role_kind IS NULL OR role.position_kind = role_kind)
+              AND (sector_key IS NULL OR role.documented_sector = sector_key)
+              AND (proof_kind IS NULL OR role.assertion_kind = proof_kind)
+              AND (target_org IS NULL OR role.organization_id = target_org)
+              AND (from_date IS NULL OR role.window_end >= from_date)
+              AND (to_date IS NULL OR role.window_start <= to_date)
+        ), seeds AS (
+            SELECT role.person_id AS id FROM institutional_roles AS role
+            GROUP BY role.person_id HAVING count(*) > 1
+            UNION
+            SELECT link.canonical_id FROM knowledge.assemblee_identity_link AS link
+            JOIN institutional_roles AS role ON role.person_id IN (link.canonical_id, link.alias_id)
+            GROUP BY link.canonical_id HAVING count(*) > 1
+            UNION
+            SELECT role.person_id
+            FROM read_model.career_fact AS role
+            WHERE name_terms IS NULL
+              AND ((mode IN ('mixed', 'public-to-private', 'private-to-public') AND role.documented_sector = 'private')
+                   OR (mode IN ('cabinet-to-lobbying', 'collaboration-to-lobbying') AND role.lobbying AND role.earliest_start IS NOT NULL))
+            UNION
+            SELECT role.person_id
+            FROM read_model.bodacc_mandate AS mandate
+            JOIN read_model.career_fact AS role ON role.observation_id = mandate.position_observation_id
+            WHERE name_terms IS NULL AND mode IN ('mixed', 'public-to-private', 'private-to-public') AND role.bodacc_candidate
+            UNION
+            SELECT resolved.entity_id
+            FROM read_model.projected_identity AS name
+            CROSS JOIN LATERAL read_model.resolve_graph_node(name.entity_id) AS resolved
+            WHERE name_terms IS NOT NULL AND name.kind = 'person' AND read_model.career_identity_is_current(name.entity_id)
+              AND to_tsvector('simple'::regconfig, name.normalized_name) @@ to_tsquery('simple'::regconfig, name_terms)
+        )
+        SELECT seed.id FROM seeds AS seed
+        WHERE after_id IS NULL OR seed.id > after_id
+        ORDER BY seed.id
+    LOOP
+        position_ids := read_model.career_pair(candidate_id, mode, source_key, role_kind, sector_key,
+            proof_kind, target_org, from_date, to_date);
+        IF position_ids IS NOT NULL THEN
+            person_id := candidate_id;
+            RETURN NEXT;
+            found_count := found_count + 1;
+            EXIT WHEN found_count >= page_limit;
+        END IF;
+    END LOOP;
+END;
+$$;

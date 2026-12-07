@@ -1,0 +1,98 @@
+using Dapper;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical.Knowledge;
+
+internal static class EnrichmentAdmission
+{
+    public static async Task QueueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationBatchAccepted message, CancellationToken token)
+    {
+        var candidates = message.Source switch
+        {
+            DilaConnector.Source or LobbyingConnector.Source => DirectoryCandidates,
+            DecpConnector.Source => ProcurementCandidates,
+            CanonicalBodaccMandates.Source => ConfirmedMandateCandidate,
+            HatvpConnector.Source => $"""
+                SELECT 'bodacc', eligible.PositionKey, @Revision, 20
+                FROM ({CanonicalBodaccMandates.EligibleMandates}) AS eligible
+                WHERE eligible.batch_id = @ImportId AND NOT EXISTS (
+                    SELECT FROM ingestion.source_scope AS scope
+                    JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                        = (scope.source, scope.scope, scope.revision)
+                    JOIN ingestion.bodacc_mandate_check AS mandate ON mandate.batch_id = batch.id
+                    WHERE scope.source = 'bodacc' AND scope.scope = eligible.PositionKey
+                      AND mandate.request_hash = eligible.request_hash
+                )
+                ORDER BY 2
+                """,
+            _ => null
+        };
+        if (candidates is null)
+            return;
+
+        await connection.ExecuteAsync(new CommandDefinition($"""
+            INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority)
+            {candidates}
+            ON CONFLICT (kind, request_key) DO UPDATE
+            SET (input_revision, priority, next_attempt_at, lease_token, lease_expires_at, attempts, outcome) = (
+                SELECT CASE WHEN restart THEN EXCLUDED.input_revision ELSE existing.input_revision END,
+                       GREATEST(existing.priority, EXCLUDED.priority),
+                       CASE WHEN restart THEN LEAST(existing.next_attempt_at, EXCLUDED.next_attempt_at)
+                            ELSE existing.next_attempt_at END,
+                       CASE WHEN NOT restart THEN existing.lease_token END,
+                       CASE WHEN NOT restart THEN existing.lease_expires_at END,
+                       CASE WHEN restart THEN 0 ELSE existing.attempts END,
+                       CASE WHEN NOT restart THEN existing.outcome END
+                FROM (SELECT COALESCE(({CanRestart}), false) AS restart) AS admission
+            )
+            WHERE EXCLUDED.priority > existing.priority OR ({CanRestart})
+            """, new { message.ImportId, message.Revision, titles = CanonicalBodaccMandates.EligibilityTitles,
+                today = DateOnly.FromDateTime(DateTime.UtcNow) },
+            transaction, cancellationToken: token));
+    }
+
+    private const string CanRestart = """
+        EXCLUDED.input_revision > existing.input_revision AND (
+            existing.kind = 'bodacc' OR (
+                existing.lease_token IS NULL AND (
+                    existing.outcome = 'unattested' OR (
+                        existing.next_attempt_at IS NULL AND existing.outcome <> 'withdrawn'
+                    )
+                )
+            )
+        )
+        """;
+
+    private const string DirectoryCandidates = """
+        SELECT DISTINCT 'entreprises', substr(identifier, 7), batch.document_id, 20
+        FROM ingestion.organization_observation AS organization
+        JOIN ingestion.batch AS batch ON batch.id = organization.batch_id
+        JOIN ingestion.source AS active ON active.key = batch.source AND active.revision = batch.revision
+        CROSS JOIN LATERAL (
+            SELECT 1 FROM ingestion.public_observation
+            WHERE id = organization.observation_id AND assertion_kind IN ('official_record', 'declaration')
+            LIMIT 1
+        ) AS proof
+        CROSS JOIN LATERAL unnest(organization.registry_identifiers) AS registry(identifier)
+        WHERE organization.batch_id = @ImportId AND identifier ~ '^siren:[0-9]{9}$'
+        ORDER BY 2
+        """;
+
+    private const string ProcurementCandidates = """
+        SELECT DISTINCT 'entreprises', party.siren, batch.document_id, 10
+        FROM read_model.public_contract_party AS party
+        JOIN ingestion.batch AS batch ON batch.id = party.batch_id
+        WHERE party.batch_id = @ImportId AND party.identifier_valid AND party.siren IS NOT NULL
+        ORDER BY 2
+        """;
+
+    private const string ConfirmedMandateCandidate = """
+        SELECT 'entreprises', mandate.siren, batch.document_id, 30
+        FROM ingestion.verified_bodacc_mandate AS mandate
+        JOIN ingestion.batch AS batch ON batch.id = mandate.batch_id
+        WHERE batch.id = @ImportId
+        """;
+}

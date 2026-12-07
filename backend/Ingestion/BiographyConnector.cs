@@ -24,7 +24,8 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         RespectNullableAnnotations = true
     };
 
-    public async Task<BiographyCollection> ReadAsync(string manifestPath, CancellationToken cancellationToken)
+    public async Task<BiographyCollection> ReadAsync(string manifestPath, CancellationToken cancellationToken,
+        bool includeOrganizationAttestations = true)
     {
         await using var manifest = File.OpenRead(manifestPath);
         if (manifest.Length > 128 * 1024)
@@ -32,7 +33,9 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             throw new InvalidDataException("Le manifeste biographique dépasse la taille maximale.");
         }
 
-        var notices = await JsonSerializer.DeserializeAsync<BiographyNotice[]>(manifest, ManifestOptions, cancellationToken);
+        var contents = new byte[manifest.Length];
+        await manifest.ReadExactlyAsync(contents, cancellationToken);
+        var notices = JsonSerializer.Deserialize<BiographyNotice[]>(contents, ManifestOptions);
         if (notices is null || notices.Length is 0 or > MaxProfiles || notices.Any(notice => notice is null) ||
             notices.Select(notice => notice.Id).Distinct(StringComparer.Ordinal).Count() != notices.Length ||
             notices.Select(notice => (notice.Url, Identity: notice.Url is { IsAbsoluteUri: true, Host: AgricultureHost }
@@ -41,7 +44,10 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             throw new InvalidDataException("Le manifeste doit contenir des notices biographiques distinctes.");
         }
 
-        var bodaccEvidence = await BiographyBodaccEvidence.ReadManifestAsync(cancellationToken);
+        var manifestHash = Convert.ToHexStringLower(SHA256.HashData(contents));
+        var bodaccEvidence = includeOrganizationAttestations
+            ? await BiographyBodaccEvidence.ReadManifestAsync(cancellationToken)
+            : null;
         using var client = clients.CreateClient(Source);
         var profiles = new List<BiographyProfile>(notices.Length);
         foreach (var notice in notices)
@@ -54,26 +60,29 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             }
         }
 
-        return new BiographyCollection(profiles, notices.Length);
+        return new BiographyCollection(profiles, notices.Length, manifestHash);
     }
 
     private async Task<BiographyProfile?> ReadNoticeAsync(HttpClient client, BiographyNotice notice,
-        IReadOnlyDictionary<(string, string), BodaccCorroboration> bodaccEvidence, CancellationToken cancellationToken)
+        IReadOnlyDictionary<(string, string), BodaccCorroboration>? bodaccEvidence, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var response = await client.GetAsync(notice.Url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (response.StatusCode == HttpStatusCode.Gone)
         {
+            if (response.RequestMessage?.RequestUri != notice.Url)
+                throw new InvalidDataException("Le retrait ne provient pas de l’URL officielle de la notice.");
             return null;
         }
         response.EnsureSuccessStatusCode();
         var (payload, html) = await ReadOfficialHtmlAsync(response, notice.Url, timeout.Token);
         var page = NonContent().Replace(html, "");
         var identity = NoticeIdentity(notice);
+        var identityLocator = "Titre de la notice";
         if (notice.Url.Host == AgricultureHost)
         {
-            CheckAgricultureArticle(notice, page, identity);
+            identityLocator = CheckAgricultureArticle(notice, page, identity);
         }
         else
         {
@@ -108,7 +117,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             notice.Url.Segments[^1], notice.License, hash);
         var positions = notice.Positions.Select(p => new BiographyPosition(p.Id, p.OrganizationId, p.OrganizationName,
             p.OrganizationType, p.Title, p.Sector, p.StartsAt, p.EndsAt, p.Locator) { Kind = p.Kind }).ToArray();
-        for (var index = 0; index < positions.Length; index++)
+        for (var index = 0; bodaccEvidence is not null && index < positions.Length; index++)
         {
             var position = positions[index];
             if (bodaccEvidence.TryGetValue((notice.Id, position.Id), out var evidence) &&
@@ -118,7 +127,10 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
                     OrganizationAttestation = await ReadBodaccEvidenceAsync(client, evidence, notice, position, cancellationToken)
                 };
         }
-        return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions);
+        return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions)
+        {
+            IdentityLocator = identityLocator
+        };
     }
 
     private async Task<BiographyOrganizationAttestation?> ReadBodaccEvidenceAsync(HttpClient client, BodaccCorroboration evidence,
@@ -245,7 +257,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             throw new InvalidDataException($"La preuve de la fonction {noticeId}/{position.Id} n’a pas été retrouvée ({position.Locator}).");
     }
 
-    private static void CheckAgricultureArticle(BiographyNotice notice, string html, string identity)
+    private static string CheckAgricultureArticle(BiographyNotice notice, string html, string identity)
     {
         using var document = new HtmlParser().ParseDocument(html);
         var article = document.QuerySelector("main article[typeof='schema:Article']");
@@ -284,6 +296,9 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
                 throw new InvalidDataException($"La preuve de la fonction {notice.Id}/{position.Id} n’a pas été retrouvée ({position.Locator}).");
             }
         }
+
+        return (notice.Positions.FirstOrDefault(position => position.AgricultureParagraph!.Workshop is null)
+            ?? notice.Positions[0]).Locator;
     }
 
     private static bool MatchesAgricultureWorkshop(IElement header, IElement introduction, AgricultureWorkshop workshop) =>
@@ -400,10 +415,15 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     private static partial Regex Slug();
 }
 
-internal sealed record BiographyCollection(IReadOnlyList<BiographyProfile> Profiles, int Received);
+internal sealed record BiographyCollection(IReadOnlyList<BiographyProfile> Profiles, int Received, string? IndexSha256 = null);
 
 internal sealed record BiographyProfile(string Id, string GivenName, string FamilyName, SourceDocument Document,
-    string? UpdatedAt, IReadOnlyList<BiographyPosition> Positions);
+    string? UpdatedAt, IReadOnlyList<BiographyPosition> Positions)
+{
+    public BiographyPosition? PlannedPosition { get; init; }
+    public string? EvidenceSha256 { get; init; }
+    public string IdentityLocator { get; init; } = "Titre de la notice";
+}
 
 internal sealed record BiographyPosition(string Id, string OrganizationId, string OrganizationName, string OrganizationType,
     string Title, string Sector, string? StartsAt, string? EndsAt, string Locator)

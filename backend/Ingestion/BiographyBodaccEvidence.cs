@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -145,7 +146,7 @@ internal static partial class BiographyBodaccEvidence
 
     public static async Task<BiographyOrganizationAttestation?> ObserveMandateAsync(HttpClient client, TimeProvider clock,
         string givenName, string familyName, string organizationName, string mandateTitle, DateOnly from, DateOnly through,
-        string declaredStart, string declaredEnd, CancellationToken token)
+        string declaredStart, string declaredEnd, CancellationToken token, Action<string>? reportCorrection = null)
     {
         var observation = clock.GetUtcNow();
         if (from == default || from >= through || through > DateOnly.FromDateTime(observation.UtcDateTime) ||
@@ -159,7 +160,7 @@ internal static partial class BiographyBodaccEvidence
             declaredStart, declaredEnd, FromDeclaration: true);
         try
         {
-            return await DiscoverMandatePairAsync(client, mandate, from, through, null, observation, token);
+            return await DiscoverMandatePairAsync(client, mandate, from, through, null, observation, token, reportCorrection);
         }
         catch (JsonException)
         {
@@ -222,7 +223,7 @@ internal static partial class BiographyBodaccEvidence
 
     private static async Task<BiographyOrganizationAttestation?> DiscoverMandatePairAsync(HttpClient client,
         MandateClaim mandate, DateOnly from, DateOnly through, string? knownSiren,
-        DateTimeOffset observation, CancellationToken token)
+        DateTimeOffset observation, CancellationToken token, Action<string>? reportCorrection = null)
     {
         var siren = knownSiren ?? await FindMandateSirenAsync(client, mandate, from, through, token);
         if (siren is null)
@@ -275,10 +276,10 @@ internal static partial class BiographyBodaccEvidence
             return null;
 
         var resolved = VerifyMandate(mandate, second.Notice, first.Company, second.Company, primary, supporting,
-            observation.ToString("O"));
+            observation.ToString("O"), retainVerifiedFacts: reportCorrection is not null);
         return resolved is not null && await BodaccNotices.NoCorrectionAsync(client, [primary.Id, supporting.Id],
             primary.PublishedAt, DateOnly.FromDateTime(observation.UtcDateTime), token,
-            requireComplete: mandate.FromDeclaration) ? resolved : null;
+            requireComplete: mandate.FromDeclaration, reportCorrection: reportCorrection) ? resolved : null;
     }
 
     private static bool ConsistentRepeatedMandates(IEnumerable<(BodaccCompany Company, MandateMention Role)> candidates,
@@ -395,7 +396,7 @@ internal static partial class BiographyBodaccEvidence
 
     private static BiographyOrganizationAttestation? VerifyMandate(MandateClaim mandate,
         BodaccNotice supporting, BodaccCompany company, BodaccCompany other, BodaccReference primary, BodaccReference reference,
-        string observedAt)
+        string observedAt, bool retainVerifiedFacts = false)
     {
         var role = ReadMandate(company.Administration, mandate, primary.PublishedAt, out _);
         var corroboration = ReadMandate(other.Administration, mandate, reference.PublishedAt, out _);
@@ -449,15 +450,34 @@ internal static partial class BiographyBodaccEvidence
             };
         }
 
+        var firstFacts = MandateFacts(primary, company, firstRole.Excerpt);
+        if (retainVerifiedFacts)
+        {
+            firstFacts = CanonicalMandateFacts(primary, company, mandate, firstRole);
+            facts = CanonicalMandateFacts(reference, other, mandate, secondRole,
+                previousName: renamed ? company.Name : null,
+                previousLegalForm: transformed ? company.LegalForm : null,
+                noticeEffectiveAt: transformed ? modification?.EffectiveAt : null);
+        }
+
         return new BiographyOrganizationAttestation(primary.Siren,
         [
-            Evidence(primary, observedAt, "official-act", MandateFacts(primary, company, firstRole.Excerpt), true),
-            Evidence(reference, observedAt, "administrative", facts, true)
+            Evidence(primary, observedAt, "official-act", firstFacts, true, retainVerifiedFacts),
+            Evidence(reference, observedAt, "administrative", facts, true, retainVerifiedFacts)
         ]);
     }
 
     private static object MandateFacts(BodaccReference reference, BodaccCompany company, string role) =>
         new { name = reference.Name, siren = reference.Siren, personType = LegalPerson, legalForm = company.LegalForm, role };
+
+    private static object CanonicalMandateFacts(BodaccReference reference, BodaccCompany company, MandateClaim mandate,
+        MandateMention role, string? previousName = null, string? previousLegalForm = null, DateOnly? noticeEffectiveAt = null) =>
+        new
+        {
+            name = reference.Name, siren = reference.Siren, personType = LegalPerson, legalForm = company.LegalForm,
+            role = mandate.Title, givenName = mandate.GivenName, familyName = mandate.FamilyName,
+            startedOn = role.Start, modifiedOn = role.Modification, previousName, previousLegalForm, noticeEffectiveAt
+        };
 
     private static bool DepartingMandate(string? administration, MandateClaim mandate) =>
         mandate.FromDeclaration && DeclaredMandateTransition(administration, mandate) ||
@@ -735,7 +755,7 @@ internal static partial class BiographyBodaccEvidence
     private sealed record MandateMention(string Excerpt, string Holder, DateOnly? Start, DateOnly? Modification);
 
     private static BiographyOrganizationEvidence Evidence(BodaccReference reference, string observedAt, string nature,
-        object verifiedFacts, bool includesModification)
+        object verifiedFacts, bool includesModification, bool retainVerifiedFacts = false)
     {
         var id = reference.Id;
         var publishedAt = IsoDate(reference.PublishedAt);
@@ -745,7 +765,8 @@ internal static partial class BiographyBodaccEvidence
             "BODACC, annonces commerciales", id, BodaccNotices.EvidenceUrl(id, includesModification), reference.Title, observedAt,
             publishedAt, "", "Licence ouverte Etalab 2.0", hash);
         return new BiographyOrganizationEvidence(document, reference.Locator, nature,
-            $"https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:{id}");
+            $"https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:{id}",
+            VerifiedFactsJson: retainVerifiedFacts ? Encoding.UTF8.GetString(facts) : null);
     }
 
     [GeneratedRegex(@";\s*|\.(?:\s+|$)", RegexOptions.None, 1000)]

@@ -14,7 +14,8 @@ namespace Demotrack.Ingestion;
 internal sealed record RegisteredRecusal(string Id, string ActNumber, string Role, string SignedAt,
     SourceDocument Document, string Locator, string ReferenceUrl);
 
-internal sealed record RecusalRegister(RegisteredRecusal[] Decrees, int Rejected, int Duplicates);
+internal sealed record RecusalRegister(RegisteredRecusal[] Decrees, int Rejected, int Duplicates,
+    DateTimeOffset ProviderUpdatedAt);
 
 internal sealed record HistoricalRecusal(string Id, string ActNumber, string Role, string Scope, string TransferTo,
     string SignedAt, SourceDocument Document, string Locator, string ReferenceUrl, string? EffectiveAt, string Passage);
@@ -92,7 +93,7 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
             "Registre de prévention des conflits d’intérêts – export XML", clock.GetUtcNow().ToString("O"),
             resource.PublishedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Path.GetFileName(url.AbsolutePath),
             "Licence ouverte Etalab", hash);
-        return ReadRegister(xml, document, timeout.Token);
+        return ReadRegister(xml, document, resource.PublishedAt, timeout.Token);
     }
 
     private static async Task<byte[]> DownloadAsync(HttpClient client, Uri url, string mediaType, CancellationToken token)
@@ -111,7 +112,8 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
         return payload;
     }
 
-    private static RecusalRegister ReadRegister(byte[] payload, SourceDocument document, CancellationToken token)
+    private static RecusalRegister ReadRegister(byte[] payload, SourceDocument document, DateTimeOffset providerUpdatedAt,
+        CancellationToken token)
     {
         using var parse = Telemetry.Activities.StartActivity("ingestion.parse");
         parse?.SetTag("source", Source);
@@ -173,7 +175,7 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
 
             return decree with { Role = string.Join(" · ", group.Select(record => record.Role).Distinct(StringComparer.Ordinal)) };
         }).ToArray();
-        return new RecusalRegister(decrees, rejected, records.Count - decrees.Length);
+        return new RecusalRegister(decrees, rejected, records.Count - decrees.Length, providerUpdatedAt);
     }
 
     [GeneratedRegex(@"\ADécret n[°º] (?<number>[0-9]{4}-[0-9]+) du (?<date>[0-9]{1,2}(?:er)? [\p{L}]+ [0-9]{4})(?:\s|\.|\z)",
