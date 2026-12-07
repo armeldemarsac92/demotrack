@@ -35,7 +35,7 @@ internal static class CanonicalGraphEndpoints
                 return Results.NotFound();
 
             var size = limit ?? 25;
-            var edges = await session.NeighborsAsync(root.Id, filter, after ?? 0, size + 1, deadline);
+            var edges = await session.NeighborsAsync(root, filter, after ?? 0, size + 1, deadline);
             var truncated = edges.Count > size;
             return Results.Ok(new
             {
@@ -110,20 +110,20 @@ internal static class CanonicalGraphEndpoints
             // Each inspected edge can introduce a distinct node, including when there are no matches.
             var budget = Math.Min(maxEdges ?? MaxEdges, MaxNodes - (left.Id == right.Id ? 1 : 2));
             var leftSize = budget / 2;
-            var leftEdges = await session.NeighborsAsync(left.Id, filter, 0, leftSize + 1, deadline);
+            var leftEdges = await session.NeighborsAsync(left, filter, 0, leftSize + 1, deadline);
             if (leftEdges.Count == 0)
                 return Page([], isTruncated: false);
 
             var rightSize = budget - Math.Min(leftEdges.Count, leftSize);
             var rightEdges = left.Id == right.Id && leftSize == rightSize ? leftEdges :
-                await session.NeighborsAsync(right.Id, filter, 0, rightSize + 1, deadline);
+                await session.NeighborsAsync(right, filter, 0, rightSize + 1, deadline);
             if (rightEdges.Count == 0)
                 return Page([], isTruncated: false);
 
             if (leftEdges.Count > leftSize && rightEdges.Count < rightSize)
             {
                 leftSize = budget - rightEdges.Count;
-                var additional = await session.NeighborsAsync(left.Id, filter, leftEdges[^1].EdgeId,
+                var additional = await session.NeighborsAsync(left, filter, leftEdges[^1].EdgeId,
                     leftSize + 1 - leftEdges.Count, deadline);
                 leftEdges = [.. leftEdges, .. additional];
             }
@@ -183,7 +183,7 @@ internal static class CanonicalGraphEndpoints
             }
 
             // At most the accepted edges can appear again at their other endpoint.
-            var neighbors = await session.NeighborsAsync(current.Node.Id, filter, 0, limits.Edges + 1, token);
+            var neighbors = await session.NeighborsAsync(current.Node, filter, 0, limits.Edges + 1, token);
             foreach (var edge in neighbors)
             {
                 if (!edgeIds.Add(edge.EdgeId))

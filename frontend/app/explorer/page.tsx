@@ -63,7 +63,7 @@ async function canonicalNeighborhood(id: string, type?: Kind, from?: string, to?
   });
   if (!graph) return null;
 
-  const neighbors = graph.items.map(({ edgeId, from, to, relationshipType, proof }): Neighbor => {
+  const neighbors = graph.items.map(({ edgeId, from, to, relationshipType, proof, corroboratingProofs }): Neighbor => {
     const outgoing = from.id === graph.root.id;
     const start = proofDate(proof.effectiveFrom, proof.effectiveFromPrecision);
     const end = proofDate(proof.effectiveTo, proof.effectiveToPrecision);
@@ -73,16 +73,20 @@ async function canonicalNeighborhood(id: string, type?: Kind, from?: string, to?
       proof.observedOn && `Observé le ${formatDate(proof.observedOn)}`,
     ].filter(Boolean).join(" · ");
     const assertion = assertionLabels[proof.assertionKind] ?? "Preuve";
+    const sources = [
+      canonicalEvidence(proof),
+      ...(corroboratingProofs ?? []).map(({ proof }) => canonicalEvidence(proof)),
+    ];
     return {
       key: String(edgeId),
       entity: outgoing ? to : from,
       outgoing,
       label: canonicalRelationLabels[relationshipType] ?? "Lien documenté",
       title: proof.title,
-      proofLabel: `${assertion} · ${proof.producer}`,
+      proofLabel: sources.length === 1 ? `${assertion} · ${proof.producer}` : undefined,
       dates,
       temporalConflict: proof.temporalConflict,
-      sources: [canonicalEvidence(proof)],
+      sources,
     };
   });
   return { root: graph.root, neighbors, next: graph.next };
@@ -112,7 +116,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
       <header className="page-heading">
         <div className="overline"><Network size={18} aria-hidden="true" /> Voisinage documentaire</div>
         <h1>Explorer les liens</h1>
-        <p>Ouvrez une relation pour consulter sa preuve, ou recentrez l’exploration sur une fiche voisine.</p>
+        <p>Ouvrez une relation pour consulter ses sources, ou recentrez l’exploration sur une fiche voisine.</p>
       </header>
       <form className="graph-filters" action="/explorer" method="get">
         <input type="hidden" name="kind" value={root.kind} />

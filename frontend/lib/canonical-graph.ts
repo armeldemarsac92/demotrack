@@ -33,6 +33,7 @@ type CanonicalGraphEdge = {
   to: Entity;
   relationshipType: string;
   proof: CanonicalGraphProof;
+  corroboratingProofs?: { edgeId: number; proof: CanonicalGraphProof }[];
 };
 
 type CanonicalGraph = {
@@ -199,12 +200,20 @@ export async function readCanonicalGraph(id: string, filters: { neighborKind?: K
     ...graph,
     items: graph.items.map((item) => ({
       ...item,
-      proof: {
-        ...item.proof,
-        publicReferenceId: Number.isSafeInteger(item.edgeId)
-          ? canonicalReference(item.proof, `edge-${item.edgeId}`) : undefined,
-      },
+      proof: graphProofReference(item.edgeId, item.proof),
+      corroboratingProofs: item.corroboratingProofs?.map(({ edgeId, proof }) => ({
+        edgeId,
+        proof: graphProofReference(edgeId, proof),
+      })),
     })),
+  };
+}
+
+function graphProofReference(edgeId: number, proof: CanonicalGraphProof): CanonicalGraphProof {
+  return {
+    ...proof,
+    publicReferenceId: Number.isSafeInteger(edgeId)
+      ? canonicalReference(proof, `edge-${edgeId}`) : undefined,
   };
 }
 
