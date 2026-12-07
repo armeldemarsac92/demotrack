@@ -94,10 +94,12 @@ internal sealed partial class GraphStore
                 MATCH (deputy)-[:HAS_COLLABORATION]->(previous:ParliamentaryCollaboration)-[:SUPPORTED_BY]->(baseline)
                 RETURN DISTINCT previous.withdrawalId
             } AS approvedKeys
+            WITH deputy, observation, approvedKeys, coalesce(baselineSequence, state.projectedSequence, 0) AS targetSequence
             MERGE (guard:ParliamentaryCollaborationGuard {id: deputy.id})
-            ON CREATE SET guard.approvedKeys = approvedKeys,
-                guard.baselineSequence = coalesce(baselineSequence, state.projectedSequence, 0)
-            SET guard.approvedKeys = [key IN guard.approvedKeys WHERE key <> observation.withdrawalId]
+            ON CREATE SET guard.approvedKeys = approvedKeys, guard.baselineSequence = targetSequence
+            SET guard.approvedKeys = [key IN guard.approvedKeys WHERE key IN approvedKeys AND key <> observation.withdrawalId],
+                guard.baselineSequence = CASE WHEN targetSequence < guard.baselineSequence
+                    THEN targetSequence ELSE guard.baselineSequence END
             MERGE (withdrawal:Withdrawal {id: observation.withdrawalId})
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
             SET withdrawal.collaborationDeputyId = deputy.id
