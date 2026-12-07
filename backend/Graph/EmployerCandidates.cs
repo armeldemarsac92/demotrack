@@ -82,9 +82,17 @@ internal sealed partial class GraphStore
 
     private static string EmployerRecords => $$"""
         CALL () {
-            {{DocumentaryEmployerMatches()}}
-            RETURN collect(candidatePosition.id) AS documentedRoles
+            {{DocumentedEmployerRoleIds}}
         }
+        {{EmployerRecordsUsing("documentedRoles")}}
+        """;
+
+    private static string DocumentedEmployerRoleIds => $$"""
+        {{DocumentaryEmployerMatches()}}
+        RETURN collect(candidatePosition.id) AS documentedRoles
+        """;
+
+    private static string EmployerRecordsUsing(string documentedRoles) => $$"""
         MATCH (state:SourceState)
         WHERE state.id IN $sources
             AND NOT coalesce(state.internalOnly, false)
@@ -98,7 +106,7 @@ internal sealed partial class GraphStore
         MATCH (person:Person)-[:HELD]->(position:Position {id: recordProof.positionId})-[relation:AT]->(organization)
         MATCH (position)-[proof:SUPPORTED_BY]->(document)
         WHERE {{VisiblePosition}} AND (recordProof.attestedSiren IS NULL OR NOT ({{DocumentedSirenProof}}))
-            AND NOT position.id IN documentedRoles
+            AND NOT position.id IN {{documentedRoles}}
             AND (document.connector <> 'hatvp' AND coalesce(proof.sector, position.sector) = 'private'
                 OR document.connector = 'hatvp' AND coalesce(proof.sector, position.sector) IS NULL
                     AND position.kind IN ['professional', 'consulting', 'management'])

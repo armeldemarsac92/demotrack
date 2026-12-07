@@ -79,6 +79,30 @@ internal sealed partial class GraphStore(IDriver driver)
     private async Task<List<IRecord>> ExecuteAsync(
         string cypher, object? parameters, bool write, CancellationToken cancellationToken)
     {
+        var result = await ExecuteInTransactionAsync(async transaction =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var cursor = await transaction.RunAsync(cypher, parameters ?? new { });
+            var rows = await cursor.ToListAsync(cancellationToken);
+            var summary = await cursor.ConsumeAsync();
+            return (Rows: rows, summary.Counters);
+        }, result =>
+        {
+            if (write)
+            {
+                RecordChange("nodes_created", result.Counters.NodesCreated);
+                RecordChange("relationships_created", result.Counters.RelationshipsCreated);
+                RecordChange("properties_set", result.Counters.PropertiesSet);
+                RecordChange("nodes_deleted", result.Counters.NodesDeleted);
+            }
+            return result.Rows.Count;
+        }, write, cancellationToken);
+        return result.Rows;
+    }
+
+    private async Task<T> ExecuteInTransactionAsync<T>(
+        Func<IAsyncQueryRunner, Task<T>> run, Func<T, int> recordResult, bool write, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         var operation = write ? "write" : "read";
         using var activity = Telemetry.Activities.StartActivity(write ? "graph.write_batch" : "graph.query");
@@ -87,27 +111,12 @@ internal sealed partial class GraphStore(IDriver driver)
         await using var session = driver.AsyncSession(options => options.WithDatabase("neo4j"));
         try
         {
-            async Task<(List<IRecord> Rows, ICounters Counters)> RunAsync(IAsyncQueryRunner transaction)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var cursor = await transaction.RunAsync(cypher, parameters ?? new { });
-                var rows = await cursor.ToListAsync(cancellationToken);
-                var summary = await cursor.ConsumeAsync();
-                return (rows, summary.Counters);
-            }
-
             var result = write
-                ? await session.ExecuteWriteAsync(RunAsync)
-                : await session.ExecuteReadAsync(RunAsync);
-            activity?.SetTag("graph.result.count", result.Rows.Count);
-            if (write)
-            {
-                RecordChange("nodes_created", result.Counters.NodesCreated);
-                RecordChange("relationships_created", result.Counters.RelationshipsCreated);
-                RecordChange("properties_set", result.Counters.PropertiesSet);
-                RecordChange("nodes_deleted", result.Counters.NodesDeleted);
-            }
-            return result.Rows;
+                ? await session.ExecuteWriteAsync(run)
+                : await session.ExecuteReadAsync(run);
+            var resultCount = recordResult(result);
+            activity?.SetTag("graph.result.count", resultCount);
+            return result;
         }
         catch (Exception exception)
         {
