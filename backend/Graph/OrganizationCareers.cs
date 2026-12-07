@@ -97,8 +97,8 @@ internal sealed partial class GraphStore
         """;
 
     private static string CareerRoleLegalIdentity(bool documentaryAlreadyRead = false) => $$"""
-        CALL (organization, record, document, position{{(documentaryAlreadyRead ? ", documentaryIdentity" : "")}}) {
-            {{(documentaryAlreadyRead ? "WITH * WHERE documentaryIdentity IS NULL" : "")}}
+        CALL (organization, record, document, position{{(documentaryAlreadyRead ? ", documentaryIdentity, hasLegalRegistration" : "")}}) {
+            {{(documentaryAlreadyRead ? "WITH * WHERE hasLegalRegistration AND documentaryIdentity IS NULL" : "")}}
             CALL (organization, record, document, position) {
                 MATCH (record)-[recordProof:SUPPORTED_BY {positionId: position.id}]->(document)
                 WHERE recordProof.attestedSiren IS NOT NULL
@@ -116,18 +116,24 @@ internal sealed partial class GraphStore
             $$"""
             MATCH (target:Organization {id: $id})
             {{CareerOrganizationEquivalents}}
+            WITH *, EXISTS {
+                MATCH (organization)-[:REGISTERED_AS]->(:SourceDocument {connector: 'entreprises', imported: true})
+            } AS hasLegalRegistration
             MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[:SUPPORTED_BY]->(document:SourceDocument)
             WHERE record.documentId = document.id AND EXISTS {
                 MATCH (state:SourceState {id: document.connector})
                 WHERE NOT coalesce(state.internalOnly, false)
                     AND document.id IN coalesce(state.currentDocumentIds, [state.currentDocumentId])
             }
-            WITH DISTINCT organization, legalIdentity, documentaryRoles, record, document
-            MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization)
-            MATCH (position)-[proof:SUPPORTED_BY]->(document)
-            WHERE {{VisiblePosition}} AND trim(proof.locator) <> ''
                 AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
                 AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+            WITH DISTINCT organization, legalIdentity, documentaryRoles, hasLegalRegistration, record, document
+            CALL (organization, document) {
+                MATCH (organization)<-[relation:AT]-(position:Position)-[proof:SUPPORTED_BY]->(document)
+                MATCH (position)<-[:HELD]-(person:Person)
+                WHERE {{VisiblePosition}} AND trim(proof.locator) <> ''
+                RETURN person, position, proof
+            }
             WITH *, head([role IN documentaryRoles WHERE role.position = position AND role.document = document |
                 role.legalIdentity]) AS documentaryIdentity
             WHERE legalIdentity IS NULL OR documentaryIdentity IS NOT NULL OR {{CareerRoleSiren("legalIdentity.siren")}}
