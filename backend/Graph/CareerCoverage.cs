@@ -10,9 +10,11 @@ internal sealed partial class GraphStore
             // Plan each section independently while keeping one read transaction for the report.
             var report = new Dictionary<string, object?> { ["measuredAt"] = now };
             var documentedRoles = (await ReadMetricsAsync(DocumentedEmployerRoleIds))["documentedRoles"];
+            var graphReferences = EmployerCandidateReferencesByName(await ReadRowsAsync(EmployerCandidateReferenceGroups));
             await AddMetricsAsync(EmployerCandidateCoverage, new
             {
                 documentedRoles,
+                graphReferences,
                 sources = EmployerCandidateSources,
                 maxEmptyAttempts = EmployerCandidateMaxEmptyAttempts
             });
@@ -28,12 +30,14 @@ internal sealed partial class GraphStore
                     report.Add(key, value);
             }
 
-            async Task<IRecord> ReadMetricsAsync(string query, object? parameters = null)
+            async Task<IRecord> ReadMetricsAsync(string query, object? parameters = null) =>
+                (await ReadRowsAsync(query, parameters)).Single();
+
+            async Task<List<IRecord>> ReadRowsAsync(string query, object? parameters = null)
             {
                 token.ThrowIfCancellationRequested();
                 var cursor = await transaction.RunAsync(query, parameters ?? new { });
-                var rows = await cursor.ToListAsync(token);
-                return rows.Single();
+                return await cursor.ToListAsync(token);
             }
         }, static _ => 1, write: false, token);
 
@@ -196,7 +200,9 @@ internal sealed partial class GraphStore
         OPTIONAL MATCH (search:EmployerCandidateSearch {id: key})
         WITH CASE
             WHEN search.checkedAt IS NULL THEN 'pending'
-            WHEN search.checkedInputs <> inputs THEN 'recheck-source-changed'
+            WHEN search.checkedInputs <> inputs OR
+                coalesce(search.checkedGraphOrganizations, []) <> coalesce($graphReferences[key], []) OR
+                {{EmployerCandidateAvailabilityChanged("search")}} THEN 'recheck-source-changed'
             WHEN size(coalesce(search.sirens, [])) = 0 AND coalesce(search.emptyAttempts, 1) >= $maxEmptyAttempts
                 THEN 'no-match-exhausted'
             WHEN size(coalesce(search.sirens, [])) = 0 THEN 'no-match'
