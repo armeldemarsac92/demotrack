@@ -82,6 +82,7 @@ internal sealed partial class GraphStore
             AND none(id IN [actor.id, actorDocument.id] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
         """;
 
+    // The index identifies the institutional actor and the XML identifies the filing. The bulk export can omit accents.
     internal const string HatvpParliamentEvidenceMatch = $$"""
         MATCH (proofState:SourceState {id: '{{HatvpParliamentProofSource}}'})
         MATCH (index:SourceDocument {id: proofState.currentDocumentId, connector: proofState.id})
@@ -105,9 +106,17 @@ internal sealed partial class GraphStore
             MATCH (hatvpDocument:SourceDocument {id: hatvpState.currentDocumentId, connector: 'hatvp', imported: true})
             MATCH (declaration:Declaration {externalId: reference.externalId, version: reference.version})
             MATCH (declarant:Person)-[:DECLARED]->(declaration)-[declarationProof:SUPPORTED_BY]->(hatvpDocument)
+            WITH declarant, declaration, hatvpDocument, declarationProof,
+                normalize(toLower(trim(actorName.name)), NFD) AS institutionalName,
+                normalize(toLower(trim(declarant.name)), NFD) AS filingName
             WHERE declarant.id STARTS WITH 'hatvp:person:' AND declaration.id STARTS WITH 'hatvp:declaration:'
                 AND declarationProof.locator IS NOT NULL
-                AND trim(actorName.name) <> '' AND toLower(normalize(trim(actorName.name))) = toLower(normalize(trim(declarant.name)))
+                AND filingName <> '' AND (filingName = institutionalName OR size(filingName) = reduce(
+                    matched = 0, character IN split(institutionalName, '') |
+                    CASE WHEN matched < 0 THEN -1
+                        WHEN character = substring(filingName, matched, 1) THEN matched + 1
+                        WHEN character =~ '\\p{M}' THEN matched
+                        ELSE -1 END))
                 AND none(id IN [declaration.id, declarant.id, hatvpDocument.id, 'canonical:person:' + actor.id]
                     WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
                 AND NOT EXISTS {
