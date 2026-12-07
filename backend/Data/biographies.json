@@ -184,6 +184,7 @@
     "url": "https://agriculture.gouv.fr/egalim-rendre-les-prix-dachat-des-produits-agricoles-plus-remunerateurs-pour-les-agriculteurs",
     "producer": "Ministère de l’Agriculture (agriculture.gouv.fr)",
     "title": "Ministère de l’Agriculture (agriculture.gouv.fr) – Atelier EGalim sur les prix agricoles",
+    "agricultureArticleTitle": "#EGalim : Rendre les prix d’achat des produits agricoles plus rémunérateurs pour les agriculteurs",
     "license": "Lien attribué au ministère de l’Agriculture. Conditions de citation et de reproduction dans les mentions légales d’agriculture.gouv.fr.",
     "publishedAt": "2017-10-03",
     "positions": [
@@ -197,6 +198,10 @@
         "sector": "private",
         "startsAt": "2005",
         "locator": "Les parcours des co-présidents (#section-2), premier paragraphe consacré à Serge Papin",
+        "agricultureParagraph": {
+          "sectionId": "section-2",
+          "sectionTitle": "Les parcours des co-présidents"
+        },
         "evidence": ["président-directeur général de Système U", "depuis 2005"]
       },
       {
@@ -207,7 +212,19 @@
         "title": "Coprésident de l’atelier sur la rémunération des produits agricoles",
         "sector": "public",
         "locator": "Chapeau de l’article, paragraphe précédant Les sujets abordés (#section-1)",
-        "evidence": ["Cet atelier centré sur la valeur est co-présidé", "et Serge Papin, président directeur général de l’enseigne Système U"]
+        "agricultureParagraph": {
+          "sectionId": "section-1",
+          "sectionTitle": "Les sujets abordés",
+          "workshop": {
+            "topic": "Rendre les prix d’achat des produits agricoles plus rémunérateurs pour les agriculteurs",
+            "tagPath": "/mots-cles/egalim",
+            "formula": "Cet atelier centré sur la valeur est co-présidé par",
+            "title": "Coprésident de l’atelier sur la rémunération des produits agricoles",
+            "organizationId": "etats-generaux-alimentation",
+            "organizationName": "États généraux de l’alimentation"
+          }
+        },
+        "evidence": ["président directeur général de l’enseigne Système U"]
       }
     ]
   }
