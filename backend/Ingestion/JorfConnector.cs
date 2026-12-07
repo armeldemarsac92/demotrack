@@ -31,7 +31,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 9;
+    internal const int ExtractionVersion = 10;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -40,6 +40,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     internal const int RecentPublicationDays = 30;
     private const string NamePattern = @"(?:M\.|Mme)\s+(?<name>\p{Lu}[\p{L}\p{M}'’\-]*(?:\s+(?:(?:de|du|des|d'|d’|la|van|von)\s+)*\p{Lu}[\p{L}\p{M}'’\-]*)+)";
     private const string CalendarDatePattern = @"[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4}";
+    private const string StateSecretaryPattern = @"(?:du|de la) secrétaire d['’][ÉE]tat";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
 
     public async Task<JorfSnapshot> ReadAsync(string archiveName, CancellationToken cancellationToken)
@@ -456,7 +457,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                 governmentAct is null ? null : title, additionalMeasure is null ? null : title, governmentArticleSilent);
     }
 
-    private static List<JorfFact> ReadInstitutionalFacts(string id, string path, string[] excerpts)
+    internal static List<JorfFact> ReadInstitutionalFacts(string id, string path, string[] excerpts)
     {
         var facts = new List<JorfFact>();
         (string Excerpt, string Locator, string? EffectiveAt)? cabinet = null;
@@ -639,7 +640,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExcludedScope();
 
-    [GeneratedRegex(@"\b(?:cour d['’]appel|cour de cassation|tribunal administratif|tribunal judiciaire|Conseil d['’][ÉE]tat|Cour des comptes|ARCOM|Société des grands projets|cabinet (?:du (?:Premier ministre|ministre)|de la ministre)|préf(?:et|ète)(?: du | de | des |,)|rect(?:eur|rice) (?:de |d['’])|administration centrale|services déconcentrés|(?:délégué|directeur|directrice) interministériel(?:le)?)\b",
+    [GeneratedRegex(@"\b(?:cour d['’]appel|cour de cassation|tribunal administratif|tribunal judiciaire|Conseil d['’][ÉE]tat|Cour des comptes|ARCOM|Société des grands projets|cabinet (?:du (?:Premier ministre|ministre)|de la ministre|" +
+        StateSecretaryPattern + @"(?=\z|[\s,.;:]))|préf(?:et|ète)(?: du | de | des |,)|rect(?:eur|rice) (?:de |d['’])|administration centrale|services déconcentrés|(?:délégué|directeur|directrice) interministériel(?:le)?)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InstitutionalRole();
 
@@ -652,7 +654,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     private static partial Regex EndOfOffice();
 
     [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet (?:du Premier ministre(?:,? à compter du " + CalendarDatePattern +
-        @")?|(?:du ministre|de la ministre)(?: [^:;.!?]+)?) *:\z",
+        @")?|(?:du ministre|de la ministre)(?: [^:;.!?]+)?|" + StateSecretaryPattern + @"(?:,? [^:;.!?]+)?) *:\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CollectiveCabinetHeading();
 
