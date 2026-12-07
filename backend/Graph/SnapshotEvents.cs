@@ -13,7 +13,7 @@ internal sealed partial class GraphStore
             {
                 ["received"] = snapshot.Received, ["rejected"] = snapshot.Rejected, ["duplicates"] = snapshot.Duplicates,
                 ["valid"] = snapshot.Organizations.Count + snapshot.Positions.Count + snapshot.Hierarchy.Count,
-                ["unresolved"] = snapshot.Positions.Count
+                ["unresolved"] = snapshot.Positions.Count, ["contradictoryIdentifiers"] = snapshot.ContradictoryIdentifiers
             }, token, organizations: snapshot.Organizations.Count, hierarchyLinks: snapshot.Hierarchy.Count);
 
     private async Task AcceptSnapshotAsync(string source, string runId, SourceDocument sourceDocument, bool unchanged,

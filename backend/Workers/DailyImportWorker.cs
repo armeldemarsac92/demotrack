@@ -120,7 +120,9 @@ internal sealed class DailyImportWorker(
     {
         Job[] jobs =
         [
-            new("dila", (_, ct) => ProbeAsync("dila", DilaConnector.ExportUrl, services.GetRequiredService<DilaImport>().RunAsync, ct)),
+            new("dila", async (_, ct) => await ProbeAsync("dila", DilaConnector.ExportUrl,
+                services.GetRequiredService<DilaImport>().RunAsync, ct,
+                force: !await graph.HasAcceptedSnapshotAsync(DilaConnector.Source, ct, ":v" + DilaImport.MappingVersion))),
             new("hatvp", async (_, ct) => await ProbeAsync(HatvpConnector.Source, HatvpConnector.ExportUrl,
                 services.GetRequiredService<HatvpImport>().RunAsync, ct,
                 force: !await graph.HasAcceptedSnapshotAsync(HatvpConnector.Source, ct, ":v" + HatvpImport.MappingVersion))),

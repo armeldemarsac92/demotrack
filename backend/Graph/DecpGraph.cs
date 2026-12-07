@@ -295,6 +295,7 @@ internal sealed partial class GraphStore
                 UNION
                 MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
                 WHERE document IN activeDocuments AND record.siren IS NOT NULL AND {{VisibleRecordProof}}
+                    AND NOT coalesce(record.invalidSiret, false)
                     AND (document.connector <> 'decp' OR document.decpIdentifiersValidated = true)
                 WITH DISTINCT record.siren AS siren, record.siret AS siret
                 MATCH (actor:Organization {decpSiren: siren, decpIdentifierValidated: true})

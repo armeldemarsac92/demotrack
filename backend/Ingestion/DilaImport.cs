@@ -6,11 +6,13 @@ internal sealed class DilaImport(
     DilaConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<DilaImport> logger)
 {
     private const string Source = DilaConnector.Source;
+    internal const string MappingVersion = "2";
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
         runner.RunAsync(Source, async (runId, lease, token) =>
         {
             var snapshot = await connector.ReadAsync(token);
+            snapshot = snapshot with { Document = snapshot.Document with { Id = $"{snapshot.Document.Id}:v{MappingVersion}" } };
             using (var validation = Telemetry.Activities.StartActivity("quality.validate"))
             {
                 Validate(snapshot, lease);
@@ -27,6 +29,7 @@ internal sealed class DilaImport(
             ImportRunner.Count(Source, "rejected", snapshot.Rejected);
             ImportRunner.Count(Source, "identity_unresolved", snapshot.Positions.Count);
             ImportRunner.Count(Source, "duplicate", snapshot.Duplicates);
+            ImportRunner.Count(Source, "contradictory_identifiers", snapshot.ContradictoryIdentifiers);
             logger.LogInformation(
                 "Observation {Source} {ImportId}. Export {Filename}, {Organizations} services, {Positions} affectations, {Links} liens, {Rejected} rejetés, {Duplicates} doublons, inchangée {Unchanged}",
                 Source, runId, snapshot.Document.Filename, snapshot.Organizations.Count,

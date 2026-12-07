@@ -236,11 +236,29 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
             return false;
         }
 
-        var sum = 0;
-        for (var index = 0; index < siren.Length; index++)
+        return HasValidChecksum(siren);
+    }
+
+    public static bool IsSiret(string? siret)
+    {
+        if (siret is not { Length: 14 } || !siret.All(char.IsAsciiDigit))
         {
-            var digit = siren[index] - '0';
-            var value = index % 2 == 0 ? digit : digit * 2;
+            return false;
+        }
+
+        var siren = siret[..9];
+        // Establishments of La Poste can use a checksum divisible by five.
+        return (siren == "356000000" && siret.Sum(digit => digit - '0') % 5 == 0) ||
+            (IsSiren(siren) && HasValidChecksum(siret));
+    }
+
+    private static bool HasValidChecksum(ReadOnlySpan<char> digits)
+    {
+        var sum = 0;
+        for (var index = digits.Length - 1; index >= 0; index--)
+        {
+            var digit = digits[index] - '0';
+            var value = (digits.Length - 1 - index) % 2 == 0 ? digit : digit * 2;
             sum += value > 9 ? value - 9 : value;
         }
 

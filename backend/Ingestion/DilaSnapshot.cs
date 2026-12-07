@@ -7,11 +7,11 @@ internal sealed record SourceDocument(
 internal sealed record DilaSnapshot(
     SourceDocument Document, IReadOnlyList<DilaOrganization> Organizations,
     IReadOnlyList<DilaPosition> Positions, IReadOnlyList<DilaHierarchy> Hierarchy,
-    int Received, int Rejected, int Duplicates);
+    int Received, int Rejected, int Duplicates, int ContradictoryIdentifiers);
 
 internal sealed record DilaOrganization(
     string Id, string ExternalId, string Name, string? Type, string? Acronym,
-    string? Mission, string? Website, string? Siren, string[] FormerNames, string? RecordUrl,
+    string? Mission, string? Website, string? Siren, string? Siret, bool InvalidSiret, string[] FormerNames, string? RecordUrl,
     string Locator, bool IsDirectory);
 
 internal sealed record DilaPosition(

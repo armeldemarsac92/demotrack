@@ -75,9 +75,10 @@ internal sealed partial class GraphStore
                     {
                         ["id"] = row.Id, ["externalId"] = row.ExternalId, ["name"] = row.Name,
                         ["type"] = row.Type, ["acronym"] = row.Acronym, ["mission"] = row.Mission,
-                        ["website"] = row.Website, ["siren"] = row.Siren, ["formerNames"] = row.FormerNames,
+                        ["website"] = row.Website, ["siren"] = row.Siren, ["siret"] = row.Siret, ["formerNames"] = row.FormerNames,
+                        ["invalidSiret"] = row.InvalidSiret,
                         ["recordUrl"] = row.RecordUrl, ["locator"] = row.Locator, ["isDirectory"] = row.IsDirectory,
-                        ["searchName"] = $"{row.Name} {row.Acronym} {row.Siren} {string.Join(' ', row.FormerNames)}"
+                        ["searchName"] = $"{row.Name} {row.Acronym} {row.Siren} {row.Siret} {string.Join(' ', row.FormerNames)}"
                     }).ToArray()
                 }, cancellationToken);
         }
