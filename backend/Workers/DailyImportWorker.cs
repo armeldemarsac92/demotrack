@@ -467,9 +467,12 @@ internal sealed class DailyImportWorker(
         var limit = Math.Clamp(configuration.GetValue("Sync:CompanyBatchSize", 100), 1, 100);
         foreach (var siren in await graph.SirensToRefreshAsync(limit, token))
         {
-            var imported = await importer.RunAsync(siren, token, preserveProviderDelay: true);
-            success &= imported;
-            observations.Add(new SourceCheckObservation("entreprises:" + siren, imported, null));
+            var attemptedAt = clock.GetUtcNow();
+            if (!await importer.CheckAsync(siren, token))
+            {
+                success = false;
+                observations.Add(new SourceCheckObservation("entreprises:" + siren, false, null, attemptedAt));
+            }
         }
 
         var connector = services.GetRequiredService<EntrepriseConnector>();

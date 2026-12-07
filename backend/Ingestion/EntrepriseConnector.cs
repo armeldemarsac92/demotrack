@@ -13,7 +13,14 @@ internal sealed record EntrepriseRecord(
     public const string Locator = "$.results[0]";
 }
 
-internal sealed record EntrepriseObservation(SourceDocument Document, string Siren, EntrepriseRecord? Company);
+internal sealed record EntrepriseObservation(
+    string Siren, string Outcome, SourceDocument? Document = null, EntrepriseRecord? Company = null)
+{
+    public const string Found = "checked";
+    public const string Restricted = "restricted";
+    public const string NoResult = "no-result";
+    public const string OutsideScope = "outside-scope";
+}
 
 internal sealed class EntrepriseRetryAfterException(HttpStatusCode status, TimeSpan delay)
     : HttpRequestException("L’API Recherche d’entreprises a différé la prochaine requête.", null, status)
@@ -60,6 +67,10 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
             throw new InvalidDataException("La réponse de l’API Recherche d’entreprises est incohérente.");
         }
 
+        if (count == 0)
+        {
+            return new EntrepriseObservation(siren, EntrepriseObservation.NoResult);
+        }
         if (count != 1)
         {
             return null;
@@ -74,7 +85,7 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         var diffusion = ReadString(result, "statut_diffusion");
         if (diffusion is "P" or "N")
         {
-            return RestrictedObservation(siren, url);
+            return NonPublicObservation(siren, url, EntrepriseObservation.Restricted);
         }
         if (diffusion != "O")
         {
@@ -85,10 +96,15 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         var sigle = ReadString(result, "sigle")?.Trim();
         if ((denomination is not null && IsProtected(denomination)) || (sigle is not null && IsProtected(sigle)))
         {
-            return RestrictedObservation(siren, url);
+            return NonPublicObservation(siren, url, EntrepriseObservation.Restricted);
         }
 
-        var nature = CorporateLegalForm(result);
+        var nature = ReadLegalForm(result);
+        if (IsIndividual(result) || (nature is not null && nature[0] < '3'))
+        {
+            return NonPublicObservation(siren, url, EntrepriseObservation.OutsideScope);
+        }
+
         if (nature is null)
         {
             return null;
@@ -116,19 +132,21 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
             $"entreprises:{siren}:{hash}", "Annuaire des Entreprises / DINUM", "API Recherche d’entreprises",
             siren, url, denomination, clock.GetUtcNow().ToString("O"), null, "search.json",
             "Données agrégées, licence selon la source primaire", hash);
-        return new EntrepriseObservation(document, siren, new EntrepriseRecord(document, siren, denomination,
-            sigle, activityCode, nature, state, created, closed, headquarters));
+        return new EntrepriseObservation(siren, EntrepriseObservation.Found, document,
+            new EntrepriseRecord(document, siren, denomination,
+                sigle, activityCode, nature, state, created, closed, headquarters));
     }
 
-    private EntrepriseObservation RestrictedObservation(string siren, string url)
+    private EntrepriseObservation NonPublicObservation(string siren, string url, string outcome)
     {
-        var evidence = JsonSerializer.SerializeToUtf8Bytes(new { siren, diffusion = "restricted" });
+        var evidence = JsonSerializer.SerializeToUtf8Bytes(new { siren, diffusion = outcome });
         var hash = Convert.ToHexStringLower(SHA256.HashData(evidence));
+        var title = outcome == EntrepriseObservation.OutsideScope ? "Contrôle d’éligibilité" : "Contrôle de diffusion";
         var document = new SourceDocument(
             $"entreprises:{siren}:{hash}", "Annuaire des Entreprises / DINUM", "API Recherche d’entreprises",
-            siren, url, "Contrôle de diffusion", clock.GetUtcNow().ToString("O"), null,
+            siren, url, title, clock.GetUtcNow().ToString("O"), null,
             "search.json", "Données agrégées, licence selon la source primaire", hash);
-        return new EntrepriseObservation(document, siren, null);
+        return new EntrepriseObservation(siren, outcome, document);
     }
 
     public async Task<(string Url, string[] Sirens)> FindCorporateCandidatesAsync(string name, CancellationToken token)
@@ -152,17 +170,21 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
 
     private static string? CorporateLegalForm(JsonElement result)
     {
-        var nature = ReadString(result, "nature_juridique");
-        if (nature is not { Length: 4 } || !nature.All(char.IsAsciiDigit) || nature[0] < '3' ||
-            (result.TryGetProperty("complements", out var complements) &&
-             complements.ValueKind == JsonValueKind.Object &&
-             complements.TryGetProperty("est_entrepreneur_individuel", out var individual) &&
-             individual.ValueKind == JsonValueKind.True))
-        {
-            return null;
-        }
-        return nature;
+        var nature = ReadLegalForm(result);
+        return nature is not null && nature[0] >= '3' && !IsIndividual(result) ? nature : null;
     }
+
+    private static string? ReadLegalForm(JsonElement result)
+    {
+        var nature = ReadString(result, "nature_juridique");
+        return nature is { Length: 4 } && nature.All(char.IsAsciiDigit) ? nature : null;
+    }
+
+    private static bool IsIndividual(JsonElement result) =>
+        result.TryGetProperty("complements", out var complements) &&
+        complements.ValueKind == JsonValueKind.Object &&
+        complements.TryGetProperty("est_entrepreneur_individuel", out var individual) &&
+        individual.ValueKind == JsonValueKind.True;
 
     private async Task<byte[]> DownloadAsync(string url, CancellationToken cancellationToken)
     {

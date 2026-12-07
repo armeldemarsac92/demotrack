@@ -5,9 +5,15 @@ namespace Demotrack.Ingestion;
 
 internal sealed class ImportRunner(GraphStore graph, TimeProvider clock, ILogger<ImportRunner> logger)
 {
-    public async Task<bool> RunAsync(string source,
+    public Task<bool> RunAsync(string source,
         Func<string, SourceLease, CancellationToken, Task<bool>> import, CancellationToken cancellationToken,
-        string changedOutcome = "succeeded", bool preserveEntrepriseDelay = false)
+        string changedOutcome = "succeeded") =>
+        RunWithOutcomeAsync(source, async (runId, lease, token) =>
+            await import(runId, lease, token) ? "unchanged" : changedOutcome, cancellationToken);
+
+    public async Task<bool> RunWithOutcomeAsync(string source,
+        Func<string, SourceLease, CancellationToken, Task<string>> import, CancellationToken cancellationToken,
+        bool preserveEntrepriseDelay = false)
     {
         var runId = Guid.NewGuid().ToString("N");
         var start = clock.GetUtcNow();
@@ -26,7 +32,7 @@ internal sealed class ImportRunner(GraphStore graph, TimeProvider clock, ILogger
         var status = "failed";
         try
         {
-            status = await import(runId, lease, cancellationToken) ? "unchanged" : changedOutcome;
+            status = await import(runId, lease, cancellationToken);
             return true;
         }
         catch (Exception exception)

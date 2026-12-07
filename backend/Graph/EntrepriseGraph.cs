@@ -144,25 +144,51 @@ internal sealed partial class GraphStore
         return rows.Count > 0;
     }
 
+    private static string LockedEntrepriseCheck => $$"""
+        MATCH (importState:SourceState {id: $source})
+        SET importState.lockVersion = coalesce(importState.lockVersion, 0) + 1
+        WITH importState WHERE importState.owner = $runId AND importState.leaseUntil >= datetime()
+        MATCH (run:ImportRun {id: $runId, source: $source})
+        CALL () {
+            WITH $siren AS siren
+            {{DocumentedSiren}}
+            WITH DISTINCT organization.id AS id ORDER BY id
+            RETURN collect(id) AS attestedOrganizations
+        }
+        """;
+
+    public async Task RecordEntrepriseNoResultAsync(string runId, string siren, string now, CancellationToken token)
+    {
+        // An empty search does not revoke a previously published legal identity.
+        var rows = await ExecuteAsync(
+            $$"""
+            {{LockedEntrepriseCheck}}
+            WITH importState, run, attestedOrganizations WHERE size(attestedOrganizations) > 0
+            MERGE (check:SyncCheck {source: $source + ':' + $siren})
+            SET check.status = $outcome, check.checkedAt = $now, check.attestedOrganizations = attestedOrganizations,
+                importState.owner = null, importState.leaseUntil = null,
+                run.status = $outcome, run.lookupOutcome = $outcome, run.finishedAt = $now, run.siren = $siren,
+                run.received = 0, run.valid = 0, run.rejected = 0, run.unresolved = 1, run.duplicates = 0
+            RETURN run.id
+            """,
+            new { source = EntrepriseConnector.Source, runId, siren, now, outcome = EntrepriseObservation.NoResult },
+            write: true, token);
+        if (rows.Count == 0)
+        {
+            throw new InvalidOperationException("Le contrôle d’identité juridique requiert le verrou d’import et une preuve SIREN publiée.");
+        }
+    }
+
     public async Task<bool> AcceptEntrepriseSnapshotAsync(
         string runId, EntrepriseObservation entry, string now, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
         var eventId = Guid.ParseExact(runId, "N").ToString("D");
-        var document = entry.Document;
+        var document = entry.Document ?? throw new ArgumentException("Une photographie d’identité juridique est requise.", nameof(entry));
         var company = entry.Company;
         var rows = await ExecuteAsync(
             $$"""
-            MATCH (importState:SourceState {id: $source})
-            SET importState.lockVersion = coalesce(importState.lockVersion, 0) + 1
-            WITH importState WHERE importState.owner = $runId AND importState.leaseUntil >= datetime()
-            MATCH (run:ImportRun {id: $runId, source: $source})
-            CALL () {
-                WITH $siren AS siren
-                {{DocumentedSiren}}
-                WITH DISTINCT organization.id AS id ORDER BY id
-                RETURN collect(id) AS attestedOrganizations
-            }
+            {{LockedEntrepriseCheck}}
             WITH importState, run, $siren AS siren, attestedOrganizations
             WHERE size(attestedOrganizations) > 0 OR $restricted
             MERGE (legal:LegalIdentityState {siren: siren})
@@ -207,9 +233,12 @@ internal sealed partial class GraphStore
             FOREACH (_ IN CASE WHEN unchanged AND legal.acceptedSequence = legal.projectedSequence THEN [1] ELSE [] END |
                 SET importState.lastSuccessfulAt = $now
             )
+            MERGE (check:SyncCheck {source: $source + ':' + $siren})
             SET legal.lastObservedAt = $observedAt,
+                check.status = $outcome, check.checkedAt = $observedAt, check.attestedOrganizations = null,
                 importState.owner = null, importState.leaseUntil = null,
-                run.finishedAt = $now, run.status = CASE WHEN unchanged THEN 'unchanged' ELSE 'accepted' END,
+                run.finishedAt = $now, run.lookupOutcome = $outcome,
+                run.status = CASE WHEN unchanged THEN 'unchanged' ELSE 'accepted' END,
                 run.received = 1, run.valid = 1,
                 run.rejected = 0, run.unresolved = 0, run.duplicates = 0
             MERGE (run)-[:USED]->(document)
@@ -217,7 +246,8 @@ internal sealed partial class GraphStore
             """,
             new
             {
-                source = EntrepriseConnector.Source, runId, eventId, now, siren = entry.Siren, restricted = company is null,
+                source = EntrepriseConnector.Source, runId, eventId, now, siren = entry.Siren,
+                outcome = entry.Outcome, restricted = company is null,
                 documentId = document.Id, properties = SourceDocumentProperties(document), observedAt = document.CollectedAt,
                 traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString,
                 metadata = new Dictionary<string, object?>

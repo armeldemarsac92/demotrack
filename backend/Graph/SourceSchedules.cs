@@ -2,7 +2,8 @@ namespace Demotrack.Graph;
 
 internal sealed record SourceScheduleClaim(string Source, string Id);
 
-internal sealed record SourceCheckObservation(string Source, bool Succeeded, SourceValidator? Validator);
+internal sealed record SourceCheckObservation(
+    string Source, bool Succeeded, SourceValidator? Validator, DateTimeOffset? AttemptedAt = null);
 
 internal sealed partial class GraphStore
 {
@@ -160,9 +161,14 @@ internal sealed partial class GraphStore
                 REMOVE schedule.providerRetryAt)
             FOREACH (observation IN $observations |
                 MERGE (check:SyncCheck {source: observation.source})
-                SET check.checkedAt = toString(now), check.status = observation.status
-                FOREACH (_ IN CASE WHEN observation.acceptValidator THEN [1] ELSE [] END |
-                    SET check.etag = observation.etag, check.lastModified = observation.lastModified))
+                SET check._writeLock = true
+                REMOVE check._writeLock
+                FOREACH (_ IN CASE WHEN observation.attemptedAt IS NULL OR check.checkedAt IS NULL
+                    OR datetime(check.checkedAt) < datetime(observation.attemptedAt) THEN [1] ELSE [] END |
+                    SET check.checkedAt = coalesce(observation.attemptedAt, toString(now)),
+                        check.status = observation.status
+                    FOREACH (_ IN CASE WHEN observation.acceptValidator THEN [1] ELSE [] END |
+                        SET check.etag = observation.etag, check.lastModified = observation.lastModified)))
             RETURN schedule.id AS source
             """,
             new
@@ -173,6 +179,7 @@ internal sealed partial class GraphStore
                 {
                     ["source"] = observation.Source,
                     ["status"] = observation.Succeeded ? "checked" : "failed",
+                    ["attemptedAt"] = observation.AttemptedAt?.ToString("O"),
                     ["acceptValidator"] = observation.Validator is not null,
                     ["etag"] = observation.Validator?.Etag,
                     ["lastModified"] = observation.Validator?.LastModified

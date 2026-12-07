@@ -71,19 +71,23 @@ internal sealed partial class GraphStore
                 {{DocumentaryEmployerMatches()}}
                 RETURN corroboration.siren AS siren, candidateOrganization.id AS organizationId
             }
-            WITH siren, organizationId ORDER BY organizationId
+            WITH DISTINCT siren, organizationId ORDER BY organizationId
             WITH siren, collect(organizationId) AS attestedOrganizations
             OPTIONAL MATCH (check:SyncCheck {source: 'entreprises:' + siren})
             OPTIONAL MATCH (legal:LegalIdentityState {siren: siren})
             WITH siren, check, legal, attestedOrganizations,
                 date(datetime(coalesce(legal.lastObservedAt, check.checkedAt))) AS observedDate
-            WHERE check.status = 'failed' OR observedDate IS NULL OR observedDate < date.realtime('+00:00')
-                OR coalesce(legal.acceptedOrganizations, []) <> attestedOrganizations
-                OR (legal.acceptedSequence = legal.projectedSequence AND NOT coalesce(legal.diffusionRestricted, false)
-                    AND {{MissingCurrentLegalRegistration}})
-                OR (coalesce(legal.projectedSequence, 0) < legal.acceptedSequence AND EXISTS {
-                    MATCH (:ProcessedMessage {id: legal.acceptedEventId, outcome: 'unattested'})
-                })
+            WHERE CASE WHEN check.status = '{{EntrepriseObservation.NoResult}}' THEN
+                    date(datetime(check.checkedAt)) < date.realtime('+00:00')
+                    OR check.attestedOrganizations <> attestedOrganizations
+                ELSE check.status = 'failed' OR observedDate IS NULL OR observedDate < date.realtime('+00:00')
+                    OR coalesce(legal.acceptedOrganizations, []) <> attestedOrganizations
+                    OR (legal.acceptedSequence = legal.projectedSequence AND NOT coalesce(legal.diffusionRestricted, false)
+                        AND {{MissingCurrentLegalRegistration}})
+                    OR (coalesce(legal.projectedSequence, 0) < legal.acceptedSequence AND EXISTS {
+                        MATCH (:ProcessedMessage {id: legal.acceptedEventId, outcome: 'unattested'})
+                    })
+                END
             RETURN siren ORDER BY coalesce(check.checkedAt, legal.lastObservedAt, ''), siren LIMIT $limit
             """, new { limit }, write: false, token);
         return rows.Select(row => (string)row["siren"]).ToArray();
