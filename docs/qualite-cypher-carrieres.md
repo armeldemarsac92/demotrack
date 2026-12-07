@@ -41,3 +41,21 @@ Les pages comparées sont identiques, y compris les listes de preuves. La premi�
 Les plans observés ne contiennent pas de `AllNodesScan`. Les produits cartésiens du plan de recherche sont déjà présents dans le plan de référence et leur cardinalité reste identique. Les tailles intermédiaires de la recherche et des fonctions directes varient selon les documents de qualification. Ces compteurs donnent une mesure du travail dans Neo4j pour les cas décrits.
 
 Le corpus contrôlé contenait 32 organisations inscrites avec des candidates équivalentes et un SIRET attesté. La vérification a profilé la lecture complète d’un de ces cas. Un SIREN contradictoire et une organisation inscrite sans attestation restent couverts par les prédicats et nécessiteraient des données de qualification dédiées.
+
+## Fonctions d’une organisation après la PR #77
+
+La lecture vérifie l’existence d’une inscription au registre une fois par organisation du périmètre. Les fonctions conservent leur place dans le parcours lorsque cette inscription est absente. La lecture sélectionne les fiches et les documents courants avant de vérifier, dans une sous-requête limitée à l’organisation et au document, les relations et les preuves de chaque fonction. Les contrôles d’équivalence, de retrait et de diffusion précèdent toujours le regroupement et la pagination.
+
+Les requêtes émises par le backend sur `7c78877` et après correction ont été comparées sur la même copie Neo4j 5.26.34 avec les mêmes paramètres. Chaque ligne a été comparée dans l’ordre avec toutes ses preuves. `PROFILE` a mesuré les accès au graphe et `EXPLAIN` a confirmé la planification. La page Assemblée contient aussi la ligne supplémentaire lue par l’API pour déterminer si une autre page est disponible.
+
+| Organisation sans inscription au registre | Lignes comparées | Accès au graphe avant → après | Cardinalité maximale avant → après |
+| --- | ---: | ---: | ---: |
+| Service DILA avec 30 fonctions | 20 | 6 735 → 4 432 | 60 → 60 |
+| Sénat | 20 | 454 415 → 402 127 | 3 735 → 3 735 |
+| Organe de l’Assemblée nationale, `SKIP 20 LIMIT 21` | 21 | 283 346 → 254 682 | 6 144 → 6 144 |
+
+Une première variante relisait les fiches de l’organisation pour chaque fonction. Sur la page DILA, elle produisait les mêmes lignes et montait à 8 763 accès. Le plan retenu sélectionne les fiches courantes en amont et retire les recherches de preuves juridiques répétées quand le registre est absent.
+
+Une fiche d’organisation équivalente a été ajoutée dans une transaction annulée à la fin du contrôle, à partir de la fiche du registre de Groupama Asset Management et de ses preuves existantes. La fonction renvoyée, le SIREN, les attestations et leur ordre sont identiques. Les accès passent de 6 954 à 6 999, avec une cardinalité maximale de 140 dans les deux plans.
+
+La lecture de Système U conserve sa fonction et masque son identité légale à la suite du retrait d’un avis BODACC sur la copie. Les accès passent de 1 964 à 1 985, avec une cardinalité maximale de 53. L’API de l’Assemblée renvoie 20 fonctions pour la deuxième page de taille 20 et indique qu’une page suivante est disponible.
