@@ -227,6 +227,10 @@ internal sealed partial class GraphStore
     private const string HasDeclaredProfession = """
         document.connector = 'assemblee' AND nameProof.declaredProfession IS NOT NULL
         AND nameProof.professionLocator IS NOT NULL AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+        AND EXISTS {
+            MATCH (assembly:SourceState {id: 'assemblee', currentDocumentId: document.id})
+            WHERE NOT coalesce(assembly.internalOnly, false)
+        }
         """;
 
     private const string DeclaredProfession = """
