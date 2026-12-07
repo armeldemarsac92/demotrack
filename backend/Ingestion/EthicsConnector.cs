@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using AngleSharp.Html.Parser;
 
 namespace Demotrack.Ingestion;
 
@@ -19,6 +20,7 @@ internal sealed partial class EthicsConnector(IHttpClientFactory clients, TimePr
 
     public async Task<IReadOnlyList<EthicsOpinion>> ReadAsync(CancellationToken cancellationToken)
     {
+        var collectedAt = clock.GetUtcNow();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var client = clients.CreateClient(Source);
@@ -46,43 +48,50 @@ internal sealed partial class EthicsConnector(IHttpClientFactory clients, TimePr
         var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
         var document = new SourceDocument($"{Source}:catalogue:{hash}", "Haute Autorité pour la transparence de la vie publique",
             "Délibérations et avis", "table-deliberations", CatalogueUrl, "Catalogue des délibérations et avis",
-            clock.GetUtcNow().ToString("O"), null, "consulter-les-deliberations-et-avis",
-            $"Mentions légales HATVP – droits de reproduction réservés et strictement limités ({TermsUrl})", hash);
+            collectedAt.ToString("O"), null, "consulter-les-deliberations-et-avis",
+            $"© Haute Autorité pour la transparence de la vie publique, droits de reproduction réservés ({TermsUrl})", hash);
         return ReadOpinions(html, document, timeout.Token);
     }
 
     private static EthicsOpinion[] ReadOpinions(string html, SourceDocument document, CancellationToken cancellationToken)
     {
-        var table = Table().Match(html);
-        if (!table.Success || !table.Value.Contains("Sens de l'avis", StringComparison.Ordinal))
+        using var page = new HtmlParser().ParseDocument(html);
+        var table = page.QuerySelector("table#table-deliberations");
+        var headings = table?.QuerySelectorAll("thead th").Select(cell => Normalize(cell.TextContent)).ToArray() ?? [];
+        var numberColumn = Array.IndexOf(headings, "N° de délibération");
+        var dateColumn = Array.IndexOf(headings, "Date");
+        var categoryColumn = Array.IndexOf(headings, "Type de document");
+        var outcomeColumn = Array.IndexOf(headings, "Sens de l'avis");
+        if (table is null || headings.Length != 5 || numberColumn < 0 || dateColumn < 0 ||
+            categoryColumn < 0 || outcomeColumn < 0)
         {
             throw new InvalidDataException("Le tableau des délibérations et avis HATVP est absent ou son schéma a changé.");
         }
 
         var opinions = new Dictionary<string, EthicsOpinion>(StringComparer.Ordinal);
-        foreach (Match row in Rows().Matches(table.Groups["rows"].Value))
+        foreach (var row in table.QuerySelectorAll("tbody > tr"))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var columns = Columns().Matches(row.Value);
-            if (columns.Count != 5)
+            var columns = row.Children;
+            if (columns.Length != headings.Length || columns.Any(cell => cell.LocalName != "td"))
             {
                 throw new InvalidDataException("Une ligne du tableau HATVP ne correspond pas au schéma attendu.");
             }
 
-            var category = Normalize(columns[2].Groups[1].Value);
+            var category = Normalize(columns[categoryColumn].TextContent);
             if (category is not ("Reconversion professionnelle (agent)" or "Reconversion professionnelle (resp.)" or
                 "Création / reprise d'entreprise" or "Prénomination" or "Avis sur une question déontologique"))
             {
                 continue;
             }
 
-            var link = Reference().Match(columns[1].Value);
-            var number = Normalize(link.Groups["number"].Value);
-            var outcome = Normalize(columns[4].Groups[1].Value);
+            var link = columns[numberColumn].QuerySelector("a[href]");
+            var number = Normalize(link?.TextContent ?? "");
+            var outcome = Normalize(columns[outcomeColumn].TextContent);
             if (!Number().IsMatch(number) ||
-                !DateOnly.TryParseExact(Normalize(columns[0].Groups[1].Value), "yyyy/MM/dd",
+                !DateOnly.TryParseExact(Normalize(columns[dateColumn].TextContent), "yyyy/MM/dd",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
-                !Uri.TryCreate(WebUtility.HtmlDecode(link.Groups["href"].Value), UriKind.Absolute, out var reference) ||
+                !Uri.TryCreate(link?.GetAttribute("href"), UriKind.Absolute, out var reference) ||
                 reference is not { Scheme: "https", IsDefaultPort: true, Host: "www.hatvp.fr", UserInfo.Length: 0,
                     Query.Length: 0, Fragment.Length: 0 } ||
                 !reference.AbsolutePath.StartsWith("/wordpress/wp-content/uploads/", StringComparison.Ordinal) ||
@@ -112,25 +121,10 @@ internal sealed partial class EthicsConnector(IHttpClientFactory clients, TimePr
         return opinions.Values.ToArray();
     }
 
-    private static string Normalize(string html) => Whitespace().Replace(WebUtility.HtmlDecode(Tags().Replace(html, "")), " ").Trim();
-
-    [GeneratedRegex("""<table\s+id=(?:"table-deliberations"|'table-deliberations'|table-deliberations)(?=\s|>)[^>]*>\s*<thead>[\s\S]*?</thead>\s*<tbody>(?<rows>[\s\S]*?)</tbody>\s*</table>""", RegexOptions.IgnoreCase, 1000)]
-    private static partial Regex Table();
-
-    [GeneratedRegex(@"<tr\b[^>]*>[\s\S]*?</tr>", RegexOptions.IgnoreCase, 1000)]
-    private static partial Regex Rows();
-
-    [GeneratedRegex("""<div\s+class=(?:"col"|'col'|col)(?=\s|>)[^>]*>([\s\S]*?)</div>""", RegexOptions.IgnoreCase, 1000)]
-    private static partial Regex Columns();
-
-    [GeneratedRegex("""<a\b[^>]*?\bhref=(?:"(?<href>[^"]+)"|'(?<href>[^']+)'|(?<href>[^\s>]+))[^>]*>(?<number>[\s\S]*?)</a>""", RegexOptions.IgnoreCase, 1000)]
-    private static partial Regex Reference();
+    private static string Normalize(string text) => Whitespace().Replace(text, " ").Trim();
 
     [GeneratedRegex(@"\A[0-9]{4}-(?:[A-Z0-9]+-)?[0-9]{1,6}\z", RegexOptions.None, 1000)]
     private static partial Regex Number();
-
-    [GeneratedRegex(@"<[^>]+>", RegexOptions.None, 1000)]
-    private static partial Regex Tags();
 
     [GeneratedRegex(@"\s+", RegexOptions.None, 1000)]
     private static partial Regex Whitespace();

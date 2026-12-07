@@ -24,7 +24,8 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
     private const string DatasetId = "5cd57bf68b4c4179299eb0e9";
     private const string DatasetSlug = "donnees-essentielles-de-la-commande-publique-fichiers-consolides";
     private const int MaxCatalogBytes = 1024 * 1024;
-    private const int MaxFileBytes = 256 * 1024 * 1024;
+    private const int MaxMonthlyFileBytes = 256 * 1024 * 1024;
+    private const int MaxAnnualFileBytes = 1024 * 1024 * 1024;
     private const int MaxRecordBytes = 4 * 1024 * 1024;
     private const int BufferBytes = 64 * 1024;
 
@@ -34,7 +35,8 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
     // The named client must have automatic redirects disabled.
     public async IAsyncEnumerable<DecpRecord> ReadAsync(string period,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        Func<Resource, CancellationToken, Task<bool>>? skipUnchangedArchive = null)
+        Func<Resource, CancellationToken, Task<bool>>? skipUnchangedArchive = null,
+        Action<int, int>? reportCounts = null)
     {
         var annual = period is { Length: 4 } && TryEditionDate(period + "-01", out _);
         if (!annual && (period is not { Length: 7 } || !TryEditionDate(period, out _)))
@@ -54,7 +56,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         }
 
         await using var spool = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), spoolOptions);
-        var document = await ReadFileAsync($"decp-{period}.json", spool, annual ? skipUnchangedArchive : null,
+        var document = await ReadFileAsync($"decp-{period}.json", spool, annual, annual ? skipUnchangedArchive : null,
             cancellationToken);
         if (document is null)
         {
@@ -119,10 +121,11 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
             Count("excluded_identifier", excludedIdentifiers);
             Count("date_conflict", dateConflicts);
             Count("redacted_object", redactedObjects);
+            reportCounts?.Invoke(received, rejected);
         }
     }
 
-    private async Task<SourceDocument?> ReadFileAsync(string filename, Stream spool,
+    private async Task<SourceDocument?> ReadFileAsync(string filename, Stream spool, bool annual,
         Func<Resource, CancellationToken, Task<bool>>? skipUnchangedArchive, CancellationToken cancellationToken)
     {
         using var client = clients.CreateClient(Source);
@@ -131,7 +134,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         try
         {
             var resources = await ReadCatalogueAsync(client, timeout.Token);
-            var resource = Resolve(resources, filename);
+            var resource = Resolve(resources, filename, annual);
             if (skipUnchangedArchive is not null && await skipUnchangedArchive(resource, timeout.Token))
             {
                 return null;
@@ -196,7 +199,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
     private static bool IsMainJson(JsonElement resource) =>
         ReadText(resource, "format") == "json" && ReadText(resource, "type") == "main";
 
-    private static Resource Resolve(JsonElement resources, string filename)
+    private static Resource Resolve(JsonElement resources, string filename, bool annual = false)
     {
         var matches = resources.EnumerateArray().Where(resource => IsMainJson(resource) &&
             ReadText(resource, "title") == filename).ToArray();
@@ -207,9 +210,10 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
 
         var match = matches[0];
         var size = Property(match, "filesize");
+        var maxFileBytes = annual ? MaxAnnualFileBytes : MaxMonthlyFileBytes;
         if (!Guid.TryParseExact(ReadText(match, "id"), "D", out var id) ||
             size.ValueKind != JsonValueKind.Number || !size.TryGetInt32(out var length) ||
-            length is <= 0 or > MaxFileBytes ||
+            length <= 0 || length > maxFileBytes ||
             !Uri.TryCreate(ReadText(match, "url"), UriKind.Absolute, out var url) ||
             !IsEligibleDownload(url, filename))
         {
