@@ -130,6 +130,13 @@ internal sealed class DailyImportWorker(
                 services.GetRequiredService<LobbyingImport>().RunAsync, ct)),
             new("assemblee", RefreshAssemblyAsync),
             new("senat", RefreshSenateAsync),
+            new(SenatAgasConnector.Source, async (_, ct) =>
+            {
+                if (await graph.CurrentParliamentActorsAsync(SenatConnector.Source, ct) is null)
+                    return new CheckResult("awaiting_reference");
+
+                return await ImportResultAsync(services.GetRequiredService<SenatAgasImport>().RunAsync(ct));
+            }, CanWait: true),
             new("decp", (_, ct) => ImportResultAsync(RefreshDecpAsync(ct))),
             new("ethics", async (_, ct) => await ProbeAsync("ethics", EthicsConnector.CatalogueUrl,
                 cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct,
@@ -170,6 +177,8 @@ internal sealed class DailyImportWorker(
         {
             "wikidata" or EcologieBiographyConnector.Source => biographiesEnabled,
             GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
+            SenatAgasConnector.Source => configuration.GetValue<bool>(SenatAgasConnector.EnabledKey) &&
+                configuration.GetValue($"Sync:Sources:{SenatAgasConnector.Source}", true),
             "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
                 (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
             "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),

@@ -149,6 +149,13 @@ internal sealed partial class GraphStore
                     AND NOT EXISTS { MATCH (position)-[:SUPPORTED_BY]->(:SourceDocument {id: state.currentDocumentId}) }
                 RETURN count(*) > 0 AS newEcologieRole
             }
+            CALL (outcome) {
+                WITH outcome WHERE outcome = 'projected' AND $source = 'senat'
+                MATCH (schedule:SourceSchedule {id: '{{SenatAgasConnector.Source}}'})
+                SET schedule.requestedAt = datetime.realtime('+00:00'),
+                    schedule.consecutiveFailures = CASE WHEN schedule.lastFailure = 'awaiting_reference'
+                        THEN 0 ELSE schedule.consecutiveFailures END
+            }
             {{(snapshot.Source == SenatAgasConnector.Source ? AgasProject : "")}}
             FOREACH (_ IN CASE WHEN $source IN $biographySources AND outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET state.currentDocumentIds = [notice IN biographyNotices | notice.id]
