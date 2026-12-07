@@ -28,6 +28,7 @@ internal sealed class HatvpBodaccWorker(
         using var activity = Telemetry.Activities.StartActivity("organization.hatvp_bodacc.check");
         var source = new KeyValuePair<string, object?>("source", GraphStore.HatvpBodaccSource);
         var titles = MandateTitles.Keys.ToArray();
+        await graph.RestoreHatvpBodaccEvidenceAsync(token);
         var due = await graph.HatvpBodaccMandatesDueAsync(titles, limit, clock.GetUtcNow(), token);
         using var client = clients.CreateClient(GraphStore.HatvpBodaccSource);
         var checkedCount = 0;

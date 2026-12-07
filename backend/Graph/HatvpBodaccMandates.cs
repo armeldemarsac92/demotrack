@@ -12,6 +12,23 @@ internal sealed partial class GraphStore
     internal const string HatvpBodaccSource = "hatvp-bodacc";
     private const int HatvpBodaccMaxUnconfirmedAttempts = 3;
 
+    private const string ApplyHatvpBodaccEvidence = """
+        CALL (check, candidatePosition, candidateRecord, candidateProof) {
+            MATCH (candidateRecord)-[previous:IDENTIFIER_SUPPORTED_BY {positionId: candidatePosition.id}]->(evidence:SourceDocument)
+            WHERE evidence.id STARTS WITH 'bodacc:'
+            DELETE previous
+        }
+        SET candidateProof.attestedSiren = check.siren,
+            candidateProof.bodaccCheckedAt = CASE WHEN check.siren IS NOT NULL THEN check.checkedAt END
+        WITH *
+        CALL (check, candidatePosition, candidateRecord) {
+            MATCH (check)-[reference:IDENTIFIER_SUPPORTED_BY]->(evidence:SourceDocument)
+            MERGE (candidateRecord)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: candidatePosition.id}]->(evidence)
+            SET identifier.locator = reference.locator, identifier.nature = reference.nature,
+                identifier.recordUrl = reference.recordUrl
+        }
+        """;
+
     private static string CurrentHatvpCorporateMandate => $$"""
         MATCH (hatvp:SourceState {id: 'hatvp'})
         MATCH (candidatePosition:Position {kind: 'management', status: 'declared'})-[declarationRole:SUPPORTED_BY]->
@@ -81,6 +98,21 @@ internal sealed partial class GraphStore
         return rows.Single()["ready"].As<long>();
     }
 
+    public async Task RestoreHatvpBodaccEvidenceAsync(CancellationToken token)
+    {
+        await ExecuteAsync($$"""
+            MATCH (hatvp:SourceState {id: 'hatvp'})
+            SET hatvp.lockVersion = coalesce(hatvp.lockVersion, 0) + 1
+            WITH hatvp
+            MATCH (check:SyncCheck {status: 'corroborated'})-[:CHECKS_MANDATE]->(candidatePosition:Position)
+            {{CurrentHatvpCorporateMandate}}
+            WITH * WHERE check.mandateNameKey = filing.mandateNameKey AND check.filedAt = filing.filedAt
+                AND coalesce(candidateProof.bodaccCheckedAt, '') <> check.checkedAt
+            {{ApplyHatvpBodaccEvidence}}
+            RETURN count(*) AS copied
+            """, null, write: true, token);
+    }
+
     public async Task<string?> RecordHatvpBodaccMandateAsync(HatvpBodaccMandate mandate, BiographyOrganizationAttestation? attestation,
         bool incompleteHistory, DateTimeOffset started, DateTimeOffset finished, CancellationToken token)
     {
@@ -108,12 +140,12 @@ internal sealed partial class GraphStore
             MERGE (check)-[:CHECKS_MANDATE]->(candidatePosition)
             SET check.attempts = attempts,
                 check.mandateNameKey = filing.mandateNameKey, check.through = $through,
-                check.declarationId = declaration.id, check.declarantId = declarant.id, check.filedAt = filing.filedAt,
+                check.filedAt = filing.filedAt,
                 check.checkedAt = $finished, check.nextCheckAt = $next,
                 check.siren = $siren, check.status = CASE WHEN $siren IS NOT NULL THEN 'corroborated'
                     WHEN $incompleteHistory THEN 'incomplete-history'
                     WHEN attempts >= $maxAttempts THEN 'rejected' ELSE 'awaiting-evidence' END
-            WITH check, requestRegistry
+            WITH check, requestRegistry, candidatePosition, candidateRecord, candidateProof
             CALL (check) {
                 MATCH (check)-[prior:IDENTIFIER_SUPPORTED_BY]->(:SourceDocument)
                 DELETE prior
@@ -125,6 +157,8 @@ internal sealed partial class GraphStore
                 SET identifier.locator = reference.locator, identifier.nature = reference.nature,
                     identifier.recordUrl = reference.recordUrl
             )
+            WITH check, requestRegistry, candidatePosition, candidateRecord, candidateProof
+            {{ApplyHatvpBodaccEvidence}}
             FOREACH (_ IN CASE WHEN requestRegistry THEN [1] ELSE [] END |
                 MERGE (schedule:SourceSchedule {id: 'entreprises'})
                 ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = 1, schedule.consecutiveFailures = 0,
@@ -149,35 +183,4 @@ internal sealed partial class GraphStore
         return rows.SingleOrDefault()?["outcome"] as string;
     }
 
-    private static string DocumentaryBodaccEmployers(bool scoped) => $$"""
-        MATCH (check:SyncCheck {status: 'corroborated'})-[:CHECKS_MANDATE]->(candidatePosition:Position)-[:AT]->
-            (candidateOrganization{{(scoped ? "" : ":Organization")}})
-        MATCH (hatvp:SourceState {id: 'hatvp'})
-        MATCH (declaration:Declaration {id: check.declarationId})-[filing:SUPPORTED_BY]->
-            (candidateDocument:SourceDocument {id: hatvp.currentDocumentId, connector: 'hatvp', imported: true})
-        MATCH (candidateOrganization)-[:DESCRIBED_BY]->(candidateRecord:OrganizationRecord {documentId: candidateDocument.id})
-            -[candidateProof:SUPPORTED_BY {positionId: candidatePosition.id}]->(candidateDocument)
-        WHERE check.siren IS NOT NULL AND check.mandateNameKey = filing.mandateNameKey AND check.filedAt = filing.filedAt
-            AND NOT coalesce(hatvp.internalOnly, false) AND NOT coalesce(candidateDocument.internalOnly, false)
-            AND candidateRecord.siret IS NULL AND candidateRecord.siren IS NULL
-            AND NOT EXISTS {
-                MATCH (removed:Withdrawal) WHERE removed.id IN [check.siren, check.declarantId, check.declarationId,
-                    candidatePosition.id, candidatePosition.legacyId, candidatePosition.previousId,
-                    candidateOrganization.id, candidateRecord.id, candidateDocument.id,
-                    '{{HatvpParliamentTuplePrefix}}' + declaration.externalId + ':' + declaration.version]
-            }
-        MATCH (check)-[identifier:IDENTIFIER_SUPPORTED_BY]->(evidence:SourceDocument)
-        WHERE identifier.nature IN ['official-act', 'administrative'] AND trim(identifier.locator) <> ''
-            AND NOT coalesce(evidence.internalOnly, false)
-            AND {{VisibleIdentifierDocument("evidence")}}
-        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof, check, identifier, evidence
-        ORDER BY evidence.publishedAt, evidence.id
-        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof, check,
-            collect(DISTINCT identifier.nature) AS natures, max(evidence.publishedAt) AS observedOn,
-            collect(evidence {.*, locator: identifier.locator, nature: identifier.nature,
-                recordUrl: identifier.recordUrl, publicReference: false}) AS sources
-        WHERE size(sources) = 2 AND size(natures) = 2
-        RETURN {{(scoped ? "" : "candidateOrganization, ")}}candidateRecord, candidateDocument, candidatePosition, candidateProof,
-            {siren: check.siren, observedOn: observedOn, sources: sources} AS verified
-        """;
 }

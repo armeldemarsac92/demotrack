@@ -90,7 +90,7 @@ internal sealed partial class GraphStore
         """;
 
     // Both sources document the same foundation presidency on the date the legal unit was observed.
-    private static string DocumentaryBiographyEmployers(bool scoped) => $$"""
+    private static string DocumentaryEmployerMatches(bool uniqueRole = true, bool scoped = false) => $$"""
         {{(scoped ? DocumentaryHatvpEmployers(true) : DocumentaryBiographyPresidencies)}}
         {{(scoped ? DocumentaryBiographyPresidencies : DocumentaryHatvpEmployers(false))}}
         WITH * WHERE candidateRecord.name IN noticeRecordProof.documentaryDesignations
@@ -106,23 +106,10 @@ internal sealed partial class GraphStore
             AND toLower(trim(candidatePosition.title)) = office
             AND candidatePosition.startDate < left(observedOn, size(candidatePosition.startDate))
             AND left(observedOn, size(candidatePosition.endDate)) < candidatePosition.endDate
-        RETURN {{(scoped ? "" : "candidateOrganization, ")}}candidateRecord, candidateDocument, candidatePosition, candidateProof,
-            {siren: noticeRecordProof.attestedSiren, observedOn: observedOn,
+        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof,
+            collect(DISTINCT {siren: noticeRecordProof.attestedSiren, observedOn: observedOn,
                 sources: [notice {.*, locator: biographyRole.locator, nature: biographyRole.nature}]
-                    + {{BiographyIdentifierEvidenceFrom("noticeRecord", "noticeRecordProof")}}} AS verified
-        """;
-
-    private static string DocumentaryEmployerMatches(bool uniqueRole = true, bool scoped = false) => $$"""
-        CALL ({{(scoped ? "candidateOrganization" : "")}}) {
-            {{DocumentaryBiographyEmployers(scoped)}}
-            UNION ALL
-            {{DocumentaryBodaccEmployers(scoped)}}
-        }
-        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof,
-            verified.siren AS verifiedSiren, max(verified.observedOn) AS latestObservation,
-            reduce(evidence = [], bundle IN collect(DISTINCT verified.sources) | evidence + bundle) AS documentarySources
-        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof,
-            collect({siren: verifiedSiren, observedOn: latestObservation, sources: documentarySources}) AS matches
+                    + {{BiographyIdentifierEvidenceFrom("noticeRecord", "noticeRecordProof")}}}) AS matches
         {{(uniqueRole ? "WHERE size(matches) = 1" : "")}}
         UNWIND matches AS corroboration
         WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof, corroboration,

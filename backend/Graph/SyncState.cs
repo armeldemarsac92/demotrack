@@ -66,7 +66,8 @@ internal sealed partial class GraphStore
                 {{ActiveSnapshot}}
                 MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
                 WHERE {{AttestedOrganizationSiren}} =~ '^[0-9]{9}$' AND {{DocumentedSirenProof}}
-                RETURN {{AttestedOrganizationSiren}} AS siren, organization.id AS organizationId, 0 AS priority
+                RETURN {{AttestedOrganizationSiren}} AS siren, organization.id AS organizationId,
+                    CASE WHEN document.connector = 'hatvp' AND recordProof.attestedSiren IS NOT NULL THEN 1 ELSE 0 END AS priority
                 UNION
                 {{DocumentaryEmployerMatches()}}
                 RETURN corroboration.siren AS siren, candidateOrganization.id AS organizationId, 1 AS priority
