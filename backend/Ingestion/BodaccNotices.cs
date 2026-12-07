@@ -138,4 +138,27 @@ internal sealed record BodaccRegistration([property: JsonPropertyName("numeroIde
 internal sealed record BodaccModification(
     [property: JsonPropertyName("descriptif")] string? Description,
     [property: JsonPropertyName("dateEffet")] DateOnly? EffectiveAt,
-    [property: JsonPropertyName("dateCommencementActivite")] DateOnly? ActivityStartedAt);
+    [property: JsonPropertyName("dateCommencementActivite")] DateOnly? ActivityStartedAt)
+{
+    public bool Changes(string field)
+    {
+        const string changes = "Modification survenue sur ";
+        return (Description ?? "").Split('.', StringSplitOptions.TrimEntries).Any(clause =>
+            clause.Equals($"Modification de {field}", StringComparison.OrdinalIgnoreCase) ||
+            clause.StartsWith(changes, StringComparison.OrdinalIgnoreCase) &&
+            clause[changes.Length..].Split(',', StringSplitOptions.TrimEntries)
+                .SelectMany(item => item.Split(" et ", StringSplitOptions.TrimEntries))
+                .Contains(field, StringComparer.OrdinalIgnoreCase));
+    }
+
+    public bool TransformsTo(string legalForm) => Changes("la forme juridique") ||
+        NamesNewForm("Transformation en ", legalForm) || NamesNewForm("Transformation de la société en ", legalForm);
+
+    private bool NamesNewForm(string prefix, string legalForm)
+    {
+        var announced = prefix + legalForm;
+        var description = Description?.Trim().TrimEnd('.');
+        return string.Equals(description, announced, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(description, announced + " Augmentation de capital", StringComparison.OrdinalIgnoreCase);
+    }
+}
