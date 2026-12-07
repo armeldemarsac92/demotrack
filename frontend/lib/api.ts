@@ -44,6 +44,7 @@ export type Position = {
   dateConflict?: boolean | null;
   observedAt?: string | null;
   person?: Entity | null;
+  employer?: Entity | null;
   organization?: Entity | null;
   sources: Evidence[];
 };

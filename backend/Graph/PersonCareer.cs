@@ -10,12 +10,14 @@ internal sealed partial class GraphStore
 
     private const string PersonCareerOrder = "ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC, data.id";
 
-    private static string PersonCareerEntry(string sources, string sector = "position.sector") => $$"""
-        RETURN position { .id, title: coalesce(proof.title, position.title), .status, sector: {{sector}}, .kind,
+    private static string PersonCareerEntry(string sources, string sector = "position.sector", bool resolveEmployer = false) => $$"""
+        WITH position { .id, title: coalesce(proof.title, position.title), .status, sector: {{sector}}, .kind,
             startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
             endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
-            observedAt: document.publishedAt, organization: {{OrganizationEntity}},
-            sources: {{sources}} } AS data
+            observedAt: document.publishedAt, sources: {{sources}} } AS role,
+            {{OrganizationEntity}} AS organization{{(resolveEmployer ? ", employer" : "")}}
+        RETURN {{(resolveEmployer ? "CASE WHEN employer IS NOT NULL THEN role {.*, employer: employer, organization: null} ELSE role {.*, organization: organization} END"
+            : "role {.*, organization: organization}")}} AS data
         {{PersonCareerOrder}}
         SKIP $skip LIMIT $limit
         """;
@@ -60,9 +62,14 @@ internal sealed partial class GraphStore
                     MATCH (person)-[:DECLARED]->(declaration)-[filing:SUPPORTED_BY]->(document)
                     WHERE trim(filing.locator) <> '' AND proof.locator STARTS WITH filing.locator + '/'
                 }, false) AS complete
+        {{VerifiedParliamentaryEmployer}}
+        WITH CASE WHEN activity IS NOT NULL THEN activity + [verifiedEmployer.employer.id] END AS activity,
+            person, position, document, proof, organization, record, declaration, sector, complete,
+            verifiedEmployer.employer AS employer, careerSources + coalesce(verifiedEmployer.sources, []) AS careerSources
         ORDER BY position.id, document.id, proof.locator, organization.id, record.id
         WITH activity, collect({position: position, document: document, proof: proof,
-            organization: organization, record: record, sources: careerSources, complete: complete, sector: sector}) AS entries,
+            organization: organization, record: record, sources: careerSources, complete: complete,
+            sector: sector, employer: employer}) AS entries,
             count(DISTINCT person) AS people, count(DISTINCT declaration) AS filings,
             count(DISTINCT [declaration.externalId, declaration.version]) AS filingReferences,
             count(DISTINCT position) AS roles, count(DISTINCT [document.id, proof.locator]) AS localizers
@@ -81,10 +88,13 @@ internal sealed partial class GraphStore
         }
         WITH entries, head(entries) AS representative, repeated AND consistentEmployer AS consolidate
         UNWIND CASE WHEN consolidate
-            THEN [representative {.*, sources: reduce(sources = [], entry IN entries | sources + entry.sources)}]
+            THEN [representative {.*, sources: reduce(sources = [], entry IN entries | sources +
+                [source IN entry.sources WHERE none(existing IN sources WHERE
+                    existing.id = source.id AND existing.locator = source.locator)])}]
             ELSE entries END AS entry
         WITH entry.position AS position, entry.document AS document, entry.proof AS proof,
-            entry.organization AS organization, entry.record AS record, entry.sources AS careerSources, entry.sector AS sector
+            entry.organization AS organization, entry.record AS record, entry.sources AS careerSources,
+            entry.sector AS sector, entry.employer AS employer
         """;
 
     private static string CanonicalCareer => $$"""
@@ -100,7 +110,7 @@ internal sealed partial class GraphStore
             proofs + [source IN [mandate.declaration, mandate.appointment]
                 WHERE none(existing IN proofs WHERE existing.id = source.id AND existing.locator = source.locator)]) AS careerSources
         {{ConsolidatedDeclaredActivities}}
-        {{PersonCareerEntry("careerSources", "sector")}}
+        {{PersonCareerEntry("careerSources", "sector", resolveEmployer: true)}}
         """;
 
     public Task<Dictionary<string, object?>[]> CareerAsync(string id, int skip, int limit, CancellationToken token) =>
