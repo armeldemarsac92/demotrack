@@ -42,10 +42,13 @@ internal sealed partial class GraphStore
         }
         """;
 
+    private static string PositionNotWithdrawn(string position) => $$"""
+        none(id IN [{{position}}.id, {{position}}.legacyId, {{position}}.previousId] + coalesce({{position}}.biographyAliases, [])
+            WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+        """;
+
     private static readonly string VisiblePosition =
-        "NOT EXISTS { MATCH (:Withdrawal {id: position.id}) } AND " +
-        "NOT EXISTS { MATCH (:Withdrawal {id: position.legacyId}) } AND " +
-        "NOT EXISTS { MATCH (:Withdrawal {id: position.previousId}) } AND " +
+        PositionNotWithdrawn("position") + " AND " +
         "NOT EXISTS { MATCH (:Withdrawal {id: person.id}) } AND " +
         "NOT EXISTS { MATCH (position)-[:DECLARED_IN]->(declaration:Declaration) " +
         "MATCH (:Withdrawal {id: declaration.id}) } AND " + VisibleOrganization +
@@ -337,7 +340,20 @@ internal sealed partial class GraphStore
     public Task<Dictionary<string, object?>?> SourceAsync(string id, CancellationToken cancellationToken) =>
         SingleMapAsync($$"""
             MATCH (document:SourceDocument {id: $id})
-            WHERE {{VisibleSourceDocument}} AND (document.connector IS NULL OR document.connector <> 'hatvp' OR
+            WHERE ({{VisibleSourceDocument}} OR (
+                document.connector = 'ecologie-biographies' AND EXISTS {
+                    MATCH (state:SourceState {id: document.connector})
+                    MATCH (person:Person)-[:HELD]->(historical:Position)-[citation:SUPPORTED_BY|CITES_BIOGRAPHY_NOTICE]->(document)
+                    MATCH (person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(current:SourceDocument)
+                    MATCH (position)-[:AT {documentId: current.id}]->(organization:Organization)
+                    WHERE current.id IN state.currentDocumentIds
+                        AND (position = historical OR historical.id IN position.biographyAliases)
+                        AND (type(citation) = 'CITES_BIOGRAPHY_NOTICE' OR position.biographyPeriods IS NULL OR
+                            coalesce(citation.startDate, '') + '|' + coalesce(citation.endDate, '') IN position.biographyPeriods)
+                        AND {{PositionNotWithdrawn("position")}} AND {{VisibleOrganization}}
+                        AND NOT EXISTS { MATCH (:Withdrawal {id: person.id}) }
+                }
+            )) AND (document.connector IS NULL OR document.connector <> 'hatvp' OR
                 EXISTS { MATCH (:SourceState {id: 'hatvp', currentDocumentId: document.id}) })
                 AND (document.imported = true OR (document.connector = 'jorf' AND {{JorfArchiveAccepted}}
                     AND EXISTS {
@@ -365,6 +381,11 @@ internal sealed partial class GraphStore
         var result = await ExecuteAsync(
             """
             CALL () {
+                MATCH (state:SourceState {id: 'ecologie-biographies'})
+                WHERE $id STARTS WITH 'biographies:position:ecologie-'
+                SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
+            }
+            CALL () {
                 MATCH (target {id: $id})
                 WHERE target:Person OR target:Position OR target:Organization OR target:Declaration OR
                     target:Decision OR target:CanonicalPerson OR target:PublicContract OR target:PublicContractVersion OR
@@ -378,6 +399,11 @@ internal sealed partial class GraphStore
                 MATCH (amendment:Amendment {stableId: $id}) RETURN amendment.stableId AS targetId
                 UNION
                 MATCH (:UnresolvedVote {personId: $id}) RETURN DISTINCT $id AS targetId
+                UNION
+                WITH $id AS id WHERE id STARTS WITH 'biographies:position:ecologie-'
+                MATCH (:Person {id: 'biographies:person:' + split(id, ':')[2]})-[:HELD]->(position:Position)
+                WHERE id IN position.biographyAliases
+                RETURN DISTINCT id AS targetId
             }
             MERGE (withdrawal:Withdrawal {id: targetId})
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason

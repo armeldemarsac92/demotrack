@@ -53,10 +53,25 @@ internal sealed partial class GraphStore
                 UNION
                 WITH targets, target
                 WHERE $id STARTS WITH 'biographies:position:ecologie-' AND (size(targets) = 0 OR target:Position)
-                MATCH (person:Person)-[:HELD]->(successor:Position {previousId: $id})
-                WHERE successor.id STARTS WITH 'biographies:position:ecologie-'
+                MATCH (person:Person {id: 'biographies:person:' + split($id, ':')[2]})-[:HELD]->(successor:Position)
+                WHERE successor.id STARTS WITH 'biographies:position:ecologie-' AND successor.id <> $id
                     AND NOT (successor:Organization OR successor:SourceDocument)
-                    AND (target IS NULL OR EXISTS { MATCH (person)-[:HELD]->(target) })
+                    AND (
+                        $id IN successor.biographyAliases OR successor.id IN target.biographyAliases
+                        OR EXISTS {
+                            MATCH (person)-[:HELD]->(resolved:Position)
+                            WHERE $id IN resolved.biographyAliases AND successor.id IN resolved.biographyAliases
+                        }
+                        OR (successor.previousId = $id AND NOT EXISTS {
+                            MATCH (person)-[:HELD]->(resolved:Position)
+                            WHERE resolved.biographyGroupId IS NOT NULL
+                                AND (resolved.id = $id OR $id IN resolved.biographyAliases)
+                        } AND (target IS NULL OR EXISTS {
+                            MATCH (target)-[earlier:SUPPORTED_BY]->(:SourceDocument {connector: 'ecologie-biographies'})
+                            MATCH (successor)-[later:SUPPORTED_BY]->(:SourceDocument {connector: 'ecologie-biographies'})
+                            WHERE earlier.startDate = later.startDate OR earlier.endDate = later.endDate
+                        }))
+                    )
                 RETURN DISTINCT successor
             } AS correctedPositions, COLLECT {
                 MATCH (target)-[link:HELD|DECLARED|SUBJECT_OF|HAS_CANDIDATE]->(fact)
@@ -210,6 +225,20 @@ internal sealed partial class GraphStore
                 WITH DISTINCT proof
                 DELETE proof
                 RETURN count(*) AS deletedProofs
+            }
+            CALL (facts) {
+                UNWIND facts AS position
+                MATCH (person:Person)-[:HELD]->(position:Position)
+                    -[proof:SUPPORTED_BY]->(notice:SourceDocument {connector: 'ecologie-biographies'})
+                WITH person, position, min(notice.collectedAt) AS observedAt,
+                    collect(DISTINCT coalesce(proof.startDate, '') + '|' + coalesce(proof.endDate, '')) AS periods
+                MERGE (tombstone:Withdrawal {id: position.id})
+                ON CREATE SET tombstone.createdAt = $now, tombstone.reason = 'privacy-purge'
+                SET tombstone.biographyGroupId = coalesce(position.biographyGroupId, position.previousId, position.id),
+                    tombstone.biographyStable = position.biographyGroupId IS NOT NULL,
+                    tombstone.biographyObservedAt = observedAt, tombstone.biographyPeriods = coalesce(position.biographyPeriods, periods),
+                    tombstone.biographyAliases = position.biographyAliases, tombstone.biographyLegacyId = position.legacyId
+                MERGE (person)-[:WITHDRAWN_BIOGRAPHY_POSITION]->(tombstone)
             }
             // These positions were hidden through their declaration and remain hidden after its deletion.
             FOREACH (positionId IN preservedPositionIds |

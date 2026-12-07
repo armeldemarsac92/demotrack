@@ -180,33 +180,8 @@ internal sealed partial class EcologieBiographyConnector(
             publishedAt, slug, License, page.Hash);
         var space = link.Name.IndexOf(' ');
         return new BiographyProfile(id, link.Name[..space], link.Name[(space + 1)..], document, updatedAt,
-            positions.GroupBy(position => position.Id, StringComparer.Ordinal).SelectMany(IdentifyPeriods).ToArray());
+            positions.DistinctBy(position => position.Id).ToArray());
     }
-
-    private static IEnumerable<BiographyPosition> IdentifyPeriods(IGrouping<string, BiographyPosition> group)
-    {
-        var periods = group.DistinctBy(position => (position.StartsAt, position.EndsAt)).ToArray();
-        if (periods.Length == 1)
-        {
-            return periods;
-        }
-
-        var years = periods.ToLookup(position => PeriodKey(position, 4), StringComparer.Ordinal);
-        var months = periods.ToLookup(position => PeriodKey(position, 7), StringComparer.Ordinal);
-        return periods.Select(position =>
-        {
-            // Use the least precise bounds that distinguish the terms. A correction at that precision can change the ID.
-            var year = PeriodKey(position, 4);
-            var month = PeriodKey(position, 7);
-            var period = years[year].Count() == 1 ? year : months[month].Count() == 1 ? month : PeriodKey(position, 10);
-            return position with { Id = Fingerprint($"{group.Key}|{period}")[..32], PreviousId = group.Key };
-        });
-    }
-
-    private static string PeriodKey(BiographyPosition position, int precision) =>
-        $"{DatePrefix(position.StartsAt, precision)}|{DatePrefix(position.EndsAt, precision)}";
-
-    private static string? DatePrefix(string? date, int precision) => date is null ? null : date[..Math.Min(precision, date.Length)];
 
     private static async Task<Page?> ReadPageAsync(HttpClient client, Uri url, CancellationToken token)
     {
@@ -354,12 +329,14 @@ internal sealed partial class EcologieBiographyConnector(
         var title = string.Concat(relationship.Title[..1].ToUpper(French), relationship.Title.AsSpan(1));
         var kind = ElectiveRole().IsMatch(title) ? "mandate"
             : LeadershipRole().IsMatch(title) ? "management" : null;
-        var id = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}")[..32];
-        var legacyId = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}|{start}")[..32];
+        var groupId = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}")[..32];
+        var id = Fingerprint($"{groupId}|term|{start}|{end}")[..32];
+        var legacyId = LegacyStartId(organization.Id, title, start);
         return new BiographyPosition(id, organization.Id, organization.Name, organization.Type, title,
             relationship.Sector, start, end, locator)
         {
-            Excerpt = excerpt.Trim(), Kind = kind, LegacyId = legacyId, OrganizationDesignation = relationship.Designation
+            Excerpt = excerpt.Trim(), Kind = kind, LegacyId = legacyId, GroupId = groupId,
+            OrganizationDesignation = relationship.Designation
         };
     }
 
@@ -405,6 +382,22 @@ internal sealed partial class EcologieBiographyConnector(
     }
 
     private static string Fingerprint(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    internal static IEnumerable<string> LegacyPeriodIds(BiographyPosition position, string? start, string? end)
+    {
+        yield return position.GroupId!;
+        yield return LegacyStartId(position.OrganizationId, position.Title, start);
+        foreach (var precision in new[] { 4, 7, 10 })
+        {
+            yield return Fingerprint($"{position.GroupId}|{DatePrefix(start, precision)}|{DatePrefix(end, precision)}")[..32];
+        }
+    }
+
+    private static string LegacyStartId(string organizationId, string title, string? start) =>
+        Fingerprint($"{organizationId}|{CompareText(title).ToLowerInvariant()}|{start}")[..32];
+
+    private static string? DatePrefix(string? date, int precision) =>
+        date is null ? null : date[..Math.Min(precision, date.Length)];
 
     private static string CompareText(string value) => value.Replace('’', '\'');
 

@@ -9,6 +9,9 @@ internal sealed partial class GraphStore
     public async Task WriteBiographyAsync(string source, string runId, BiographyProfile profile, CancellationToken token)
     {
         var document = profile.Document;
+        var personId = $"biographies:person:{profile.Id}";
+        var identities = source == EcologieBiographyConnector.Source
+            ? await ResolveEcologiePositionsAsync(profile, personId, token) : [];
         await WriteOwnedAsync(runId, document.Id,
             """
             WITH EXISTS {
@@ -26,9 +29,30 @@ internal sealed partial class GraphStore
             SET identity.name = $name
             WITH person, document
             UNWIND $rows AS row
-            WITH person, document, row WHERE none(id IN [row.id, row.legacyId, row.previousId] WHERE EXISTS {
-                MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
-            })
+            CALL (person, row) {
+                UNWIND [row.id] + row.aliases + row.legacyWithdrawals + row.roleWideWithdrawals AS id
+                MATCH (tombstone:Withdrawal {id: id})
+                WHERE row.groupId IS NOT NULL AND (tombstone.biographyGroupId IS NULL OR tombstone.biographyGroupId = row.groupId)
+                    AND (tombstone.purgedAt IS NOT NULL OR id IN row.roleWideWithdrawals)
+                SET tombstone.biographyGroupId = row.groupId,
+                    tombstone.biographyStable = coalesce(tombstone.biographyStable, true),
+                    tombstone.biographyRoleWide = coalesce(tombstone.biographyRoleWide, false) OR id IN row.roleWideWithdrawals,
+                    tombstone.biographyPeriods = reduce(periods = coalesce(tombstone.biographyPeriods, []), period IN row.periods |
+                        CASE WHEN period IN periods THEN periods ELSE periods + period END)
+                MERGE (person)-[:WITHDRAWN_BIOGRAPHY_POSITION]->(tombstone)
+                WITH person, row, tombstone, id
+                MATCH (person)-[:HELD]->(known:Position {id: row.id})
+                WHERE id <> row.id AND NOT tombstone.biographyRoleWide
+                SET known.biographyAliases = CASE WHEN id IN coalesce(known.biographyAliases, []) THEN known.biographyAliases
+                    ELSE coalesce(known.biographyAliases, []) + id END
+            }
+            WITH person, document, row
+            WHERE none(id IN [row.id, row.legacyId] + row.aliases + row.legacyWithdrawals WHERE EXISTS {
+                    MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
+                })
+                AND none(id IN row.roleWideWithdrawals + row.unattributedWithdrawals WHERE EXISTS {
+                    MATCH (:Withdrawal {id: id})
+                })
             MERGE (organization:Organization {id: row.organizationId})
             MERGE (record:OrganizationRecord {id: organization.id + ':' + document.id})
             SET record.organizationId = organization.id, record.documentId = document.id,
@@ -47,7 +71,17 @@ internal sealed partial class GraphStore
             )
             MERGE (position:Position {id: row.id})
             ON CREATE SET position.status = 'documented', position.sector = row.sector, position.kind = row.kind,
-                position.legacyId = row.legacyId, position.previousId = row.previousId
+                position.legacyId = row.legacyId
+            FOREACH (_ IN CASE WHEN row.groupId IS NULL THEN [] ELSE [1] END |
+                SET position.biographyGroupId = row.groupId, position.biographyAliases = row.aliases,
+                    position.biographyPeriods = row.periods
+                REMOVE position.legacyId, position.previousId)
+            WITH person, document, row, position, organization
+            CALL (position, row) {
+                UNWIND row.references AS id
+                MATCH (reference:SourceDocument {id: id, connector: $source})
+                MERGE (position)-[:CITES_BIOGRAPHY_NOTICE]->(reference)
+            }
             MERGE (person)-[:HELD]->(position)
             MERGE (position)-[:AT {documentId: document.id}]->(organization)
             MERGE (position)-[proof:SUPPORTED_BY]->(document)
@@ -57,26 +91,34 @@ internal sealed partial class GraphStore
             """,
             new Dictionary<string, object?>
             {
-                ["personId"] = $"biographies:person:{profile.Id}", ["name"] = $"{profile.GivenName} {profile.FamilyName}",
+                ["personId"] = personId, ["name"] = $"{profile.GivenName} {profile.FamilyName}",
                 ["properties"] = SourceDocumentProperties(document),
                 ["updatedAt"] = profile.UpdatedAt,
-                ["rows"] = profile.Positions.Select(position => new Dictionary<string, object?>
+                ["rows"] = profile.Positions.Select(position =>
                 {
-                    ["id"] = $"biographies:position:{profile.Id}:{position.Id}",
-                    ["legacyId"] = position.LegacyId is null ? null : $"biographies:position:{profile.Id}:{position.LegacyId}",
-                    ["previousId"] = position.PreviousId is null ? null : $"biographies:position:{profile.Id}:{position.PreviousId}",
-                    ["organizationId"] = $"biographies:org:{profile.Id}:{position.OrganizationId}",
-                    ["organization"] = position.OrganizationName, ["organizationType"] = position.OrganizationType,
-                    ["title"] = position.Title, ["sector"] = position.Sector, ["startDate"] = position.StartsAt,
-                    ["endDate"] = position.EndsAt, ["locator"] = position.Locator,
-                    ["excerpt"] = position.Excerpt, ["kind"] = position.Kind,
-                    ["attestedSiren"] = position.OrganizationAttestation?.Siren,
-                    ["organizationProofs"] = position.OrganizationAttestation?.Sources.Select(evidence =>
-                        new Dictionary<string, object?>
-                        {
-                            ["id"] = evidence.Document.Id, ["properties"] = SourceDocumentProperties(evidence.Document),
-                            ["locator"] = evidence.Locator, ["nature"] = evidence.Nature, ["recordUrl"] = evidence.RecordUrl
-                        }).ToArray() ?? [],
+                    var identity = identities.GetValueOrDefault(position.Id);
+                    return new Dictionary<string, object?>
+                    {
+                        ["id"] = identity?.Id ?? $"biographies:position:{profile.Id}:{position.Id}",
+                        ["legacyId"] = identity is not null || position.LegacyId is null ? null : $"biographies:position:{profile.Id}:{position.LegacyId}",
+                        ["groupId"] = identity?.GroupId, ["aliases"] = identity?.Aliases ?? [],
+                        ["periods"] = identity?.Periods ?? [], ["references"] = identity?.References ?? [],
+                        ["legacyWithdrawals"] = identity?.LegacyWithdrawals ?? [],
+                        ["roleWideWithdrawals"] = identity?.RoleWideWithdrawals ?? [],
+                        ["unattributedWithdrawals"] = identity?.UnattributedWithdrawals ?? [],
+                        ["organizationId"] = $"biographies:org:{profile.Id}:{position.OrganizationId}",
+                        ["organization"] = position.OrganizationName, ["organizationType"] = position.OrganizationType,
+                        ["title"] = position.Title, ["sector"] = position.Sector, ["startDate"] = position.StartsAt,
+                        ["endDate"] = position.EndsAt, ["locator"] = position.Locator,
+                        ["excerpt"] = position.Excerpt, ["kind"] = position.Kind,
+                        ["attestedSiren"] = position.OrganizationAttestation?.Siren,
+                        ["organizationProofs"] = position.OrganizationAttestation?.Sources.Select(evidence =>
+                            new Dictionary<string, object?>
+                            {
+                                ["id"] = evidence.Document.Id, ["properties"] = SourceDocumentProperties(evidence.Document),
+                                ["locator"] = evidence.Locator, ["nature"] = evidence.Nature, ["recordUrl"] = evidence.RecordUrl
+                            }).ToArray() ?? [],
+                    };
                 }).ToArray()
             }, token, source, allowEmpty: true);
     }

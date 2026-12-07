@@ -340,7 +340,7 @@ internal sealed record BiographyPosition(string Id, string OrganizationId, strin
     public string? LegacyId { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? PreviousId { get; init; }
+    public string? GroupId { get; init; }
 
     [JsonIgnore]
     public string? OrganizationDesignation { get; init; }
