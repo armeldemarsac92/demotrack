@@ -99,17 +99,48 @@ internal sealed partial class GraphStore
         WITH document, organization, record, toLower(name) AS key, name, mention
         """;
 
+    private static string EmployerCandidateGroups => $$"""
+        {{EmployerRecords}}
+        WITH DISTINCT key, name, organization, record, document, mention ORDER BY mention
+        WITH key, min(name) AS name, count(DISTINCT organization) AS mentions,
+            collect(DISTINCT {record: record, document: document}) AS evidence,
+            collect(DISTINCT mention) AS inputs
+        OPTIONAL MATCH (candidate:EmployerCandidateSearch {id: key})
+        """;
+
+    private const string EmployerCandidateDue = """
+        WITH key, name, mentions, evidence, inputs, datetime(candidate.checkedAt) AS checkedAt,
+            coalesce(candidate.checkedInputs <> inputs, false) AS inputsChanged, candidate
+        WHERE checkedAt IS NULL OR inputsChanged OR (
+            size(coalesce(candidate.sirens, [])) = 0
+            AND coalesce(candidate.emptyAttempts, 1) < $maxEmptyAttempts
+            AND checkedAt <= datetime($now) - duration({days: $retryDays})
+        )
+        """;
+
+    public async Task<long> CountDueEmployerNamesAsync(string now, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            $$"""
+            {{EmployerCandidateGroups}}
+            {{EmployerCandidateDue}}
+            RETURN count(*) AS ready
+            """, new
+            {
+                sources = EmployerCandidateSources,
+                maxEmptyAttempts = EmployerCandidateMaxEmptyAttempts,
+                retryDays = EmployerCandidateRetryDays,
+                now
+            }, write: false, token);
+        return (long)rows[0]["ready"];
+    }
+
     public async Task<(string Key, string Name)[]> EmployerNamesToCheckAsync(
         int batchSize, string stageId, string now, CancellationToken token)
     {
         var rows = await ExecuteAsync(
             $$"""
-            {{EmployerRecords}}
-            WITH DISTINCT key, name, organization, record, document, mention ORDER BY mention
-            WITH key, min(name) AS name, count(DISTINCT organization) AS mentions,
-                collect(DISTINCT {record: record, document: document}) AS evidence,
-                collect(DISTINCT mention) AS inputs
-            OPTIONAL MATCH (candidate:EmployerCandidateSearch {id: key})
+            {{EmployerCandidateGroups}}
             CALL (candidate, evidence, inputs) {
                 WITH candidate, evidence WHERE candidate.checkedAt IS NOT NULL
                 FOREACH (_ IN CASE WHEN candidate.checkedInputs IS NULL THEN [1] ELSE [] END |
@@ -127,13 +158,7 @@ internal sealed partial class GraphStore
                 MERGE (record)-[:HAS_IDENTIFIER_CANDIDATES]->(candidate)
                 MERGE (candidate)-[:BASED_ON]->(evidenceDocument)
             }
-            WITH key, name, mentions, evidence, inputs, candidate, datetime(candidate.checkedAt) AS checkedAt,
-                candidate.checkedInputs <> inputs AS inputsChanged
-            WHERE checkedAt IS NULL OR inputsChanged OR (
-                size(coalesce(candidate.sirens, [])) = 0
-                AND coalesce(candidate.emptyAttempts, 1) < $maxEmptyAttempts
-                AND checkedAt <= datetime() - duration({days: $retryDays})
-            )
+            {{EmployerCandidateDue}}
             WITH key, name, mentions, evidence, inputs, checkedAt, inputsChanged
             ORDER BY coalesce(inputsChanged, false) DESC, checkedAt IS NULL, checkedAt, mentions DESC, key LIMIT $limit
             MERGE (search:EmployerCandidateSearch {id: key})
@@ -159,11 +184,11 @@ internal sealed partial class GraphStore
         return rows.Select(row => ((string)row["key"], (string)row["name"])).ToArray();
     }
 
-    public async Task RecordEmployerCandidatesAsync(
+    public async Task<bool> RecordEmployerCandidatesAsync(
         string key, string stageId, string url, string[] sirens, string now, CancellationToken token)
     {
         // Lock the search before checking whether a new batch superseded it.
-        await ExecuteAsync(
+        var rows = await ExecuteAsync(
             """
             MATCH (search:EmployerCandidateSearch {id: $key})
             SET search.pendingStageId = search.pendingStageId
@@ -181,6 +206,8 @@ internal sealed partial class GraphStore
                     WHEN 0 THEN 'no-diffusible-candidate' WHEN 1 THEN 'missing-documentary-proof'
                     ELSE 'multiple-unproven-candidates' END
             REMOVE search.pendingStageId, search.pendingInputs
+            RETURN search.id AS id
             """, new { key, stageId, url, sirens, now }, write: true, token);
+        return rows.Count != 0;
     }
 }

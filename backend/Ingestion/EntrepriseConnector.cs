@@ -15,6 +15,12 @@ internal sealed record EntrepriseRecord(
 
 internal sealed record EntrepriseObservation(SourceDocument Document, string Siren, EntrepriseRecord? Company);
 
+internal sealed class EntrepriseRetryAfterException(HttpStatusCode status, TimeSpan delay)
+    : HttpRequestException("L’API Recherche d’entreprises a différé la prochaine requête.", null, status)
+{
+    public TimeSpan Delay { get; } = delay;
+}
+
 internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "entreprises";
@@ -28,6 +34,7 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
     private readonly SemaphoreSlim requests = new(1);
     private long cooldownStarted;
     private TimeSpan cooldown;
+    private HttpStatusCode? cooldownStatus;
 
     public async Task<EntrepriseRecord?> ReadAsync(string siren, CancellationToken cancellationToken) =>
         (await ObserveAsync(siren, cancellationToken))?.Company;
@@ -167,10 +174,9 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
             for (var attempt = 1; ; attempt++)
             {
                 var wait = cooldown == TimeSpan.Zero ? TimeSpan.Zero : cooldown - clock.GetElapsedTime(cooldownStarted);
-                if (wait > MaxRetryWait)
+                if (wait > TimeSpan.Zero && (cooldownStatus == HttpStatusCode.TooManyRequests || wait > MaxRetryWait))
                 {
-                    throw new HttpRequestException("L’API Recherche d’entreprises impose une attente prolongée.",
-                        null, HttpStatusCode.TooManyRequests);
+                    throw new EntrepriseRetryAfterException(cooldownStatus ?? HttpStatusCode.TooManyRequests, wait);
                 }
 
                 if (wait > TimeSpan.Zero)
@@ -197,11 +203,13 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
                     {
                         var retryAfter = response.Headers.RetryAfter;
                         var delay = retryAfter?.Delta ?? (retryAfter?.Date - clock.GetUtcNow()) ?? TimeSpan.FromSeconds(attempt);
-                        SetCooldown(delay < RequestInterval ? RequestInterval : delay);
-                        if (attempt < MaxAttempts && delay <= MaxRetryWait)
+                        delay = delay < RequestInterval ? RequestInterval : delay;
+                        SetCooldown(delay, response.StatusCode);
+                        if (response.StatusCode != HttpStatusCode.TooManyRequests && attempt < MaxAttempts && delay <= MaxRetryWait)
                         {
                             continue;
                         }
+                        throw new EntrepriseRetryAfterException(response.StatusCode, delay);
                     }
 
                     response.EnsureSuccessStatusCode();
@@ -223,9 +231,10 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         }
     }
 
-    private void SetCooldown(TimeSpan duration)
+    private void SetCooldown(TimeSpan duration, HttpStatusCode? status = null)
     {
         cooldown = duration;
+        cooldownStatus = status;
         cooldownStarted = clock.GetTimestamp();
     }
 

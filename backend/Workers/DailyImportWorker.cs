@@ -22,7 +22,7 @@ internal sealed class DailyImportWorker(
         Func<List<SourceCheckObservation>, CancellationToken, Task<CheckResult>> Run, int CadenceDays = 1,
         bool CanWait = false);
 
-    private sealed record CheckResult(string? Failure = null, SourceValidator? Validator = null)
+    private sealed record CheckResult(string? Failure = null, SourceValidator? Validator = null, TimeSpan? FollowUpAfter = null)
     {
         public bool Succeeded => Failure is null;
     }
@@ -143,7 +143,7 @@ internal sealed class DailyImportWorker(
                 services.GetRequiredService<BiographyImport>().RunEcologieAsync(ct)), CadenceDays: 7, CanWait: true),
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
                 CadenceDays: 7, CanWait: true),
-            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true),
+            new(EntrepriseConnector.Source, RefreshCompaniesAsync, CanWait: true),
             new(GraphStore.HatvpParliamentProofSource, async (_, ct) =>
             {
                 var limit = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchSize", HatvpParliamentProofWorker.BatchLimit),
@@ -204,6 +204,20 @@ internal sealed class DailyImportWorker(
             {
                 result = await CheckAsync(job.Name, ct => job.Run(observations, ct), attempt.Token);
             }
+            catch (EntrepriseRetryAfterException exception)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await graph.StoreSourceRetryAfterAsync(claim, exception.Delay, timeout.Token);
+                var failure = exception.StatusCode switch
+                {
+                    HttpStatusCode.TooManyRequests => "rate_limited",
+                    HttpStatusCode.RequestTimeout => "timeout",
+                    _ => "provider_unavailable"
+                };
+                logger.LogWarning("Synchronisation {Source} différée par le fournisseur ({Failure}, attente {Delay})",
+                    job.Name, failure, exception.Delay);
+                result = new CheckResult(failure);
+            }
             finally
             {
                 await heartbeat.CancelAsync();
@@ -212,7 +226,7 @@ internal sealed class DailyImportWorker(
 
             attempt.Token.ThrowIfCancellationRequested();
             observations.Add(new SourceCheckObservation(job.Name, result.Succeeded, result.Validator));
-            if (!await graph.CompleteSourceScheduleAsync(claim, result.Failure, observations, token))
+            if (!await graph.CompleteSourceScheduleAsync(claim, result.Failure, observations, token, result.FollowUpAfter))
             {
                 logger.LogWarning("Bail expiré pour le contrôle {Source}", job.Name);
                 return false;
@@ -299,7 +313,7 @@ internal sealed class DailyImportWorker(
         {
             return await run(token);
         }
-        catch (Exception exception) when (!token.IsCancellationRequested)
+        catch (Exception exception) when (!token.IsCancellationRequested && exception is not EntrepriseRetryAfterException)
         {
             logger.LogError(exception, "Synchronisation {Source} interrompue", source);
             return new CheckResult(exception switch
@@ -446,14 +460,14 @@ internal sealed class DailyImportWorker(
         return await services.GetRequiredService<JorfImport>().RunAsync($"stock:1990-{year}", token);
     }
 
-    private async Task<bool> RefreshCompaniesAsync(List<SourceCheckObservation> observations, CancellationToken token)
+    private async Task<CheckResult> RefreshCompaniesAsync(List<SourceCheckObservation> observations, CancellationToken token)
     {
         var importer = services.GetRequiredService<EntrepriseImport>();
         var success = true;
         var limit = Math.Clamp(configuration.GetValue("Sync:CompanyBatchSize", 100), 1, 100);
         foreach (var siren in await graph.SirensToRefreshAsync(limit, token))
         {
-            var imported = await importer.RunAsync(siren, token);
+            var imported = await importer.RunAsync(siren, token, preserveProviderDelay: true);
             success &= imported;
             observations.Add(new SourceCheckObservation("entreprises:" + siren, imported, null));
         }
@@ -470,16 +484,32 @@ internal sealed class DailyImportWorker(
             foreach (var (key, name) in dueNames)
             {
                 var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
-                await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token);
+                if (!await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token))
+                    throw new InvalidOperationException("Le lot de candidats employeurs a été remplacé avant son enregistrement.");
                 checkedNames++;
+                var outcome = candidates.Length switch
+                {
+                    0 => "no-match",
+                    1 => "awaiting-evidence",
+                    _ => "ambiguous"
+                };
+                Telemetry.EmployerSearches.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
             }
 
             if (dueNames.Length < employerBatch)
                 break;
         }
-        candidateSearch?.SetTag("organization.candidate.searches", checkedNames);
+        var ready = checkedNames > 0 ? await graph.CountDueEmployerNamesAsync(clock.GetUtcNow().ToString("O"), token) : 0;
+        var continuation = success && ready > 0
+            ? TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("Sync:EmployerCandidateContinuationMinutes", 60), 1, 1_440))
+            : (TimeSpan?)null;
 
-        return success;
+        Telemetry.EmployerBacklog.Record(ready);
+        candidateSearch?.SetTag("organization.candidate.searches", checkedNames);
+        candidateSearch?.SetTag("organization.candidate.ready", ready);
+        logger.LogInformation("Recherche employeurs : {Checked} groupes vérifiés, {Ready} prêts, reprise anticipée {FollowUp}",
+            checkedNames, ready, continuation);
+        return new CheckResult(success ? null : "import_failed", FollowUpAfter: continuation);
     }
 
     private async Task<CheckResult> ProbeAsync(

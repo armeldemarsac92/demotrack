@@ -68,6 +68,9 @@ services:
       Sync__Enabled: ${DEMOTRACK_SYNC_ENABLED:-true}
       Sync__HourUtc: ${DEMOTRACK_SYNC_HOUR_UTC:-5}
       Sync__RunOnStart: ${DEMOTRACK_SYNC_ON_START:-false}
+      Sync__EmployerCandidateBatchSize: ${DEMOTRACK_EMPLOYER_CANDIDATE_BATCH_SIZE:-96}
+      Sync__EmployerCandidateBatchesPerRun: ${DEMOTRACK_EMPLOYER_CANDIDATE_BATCHES_PER_RUN:-2}
+      Sync__EmployerCandidateContinuationMinutes: ${DEMOTRACK_EMPLOYER_CANDIDATE_CONTINUATION_MINUTES:-60}
       Telemetry__Console: ${DEMOTRACK_OTEL_CONSOLE:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   frontend:

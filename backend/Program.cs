@@ -90,7 +90,7 @@ foreach (var source in new[]
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)");
     })
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-    if (source is HatvpParliamentReferences.ClientName or EcologieBiographyConnector.Source)
+    if (source is HatvpParliamentReferences.ClientName or EcologieBiographyConnector.Source or EntrepriseConnector.Source)
         sourceClient.RemoveAllLoggers();
 }
 builder.Services.AddOpenApi();

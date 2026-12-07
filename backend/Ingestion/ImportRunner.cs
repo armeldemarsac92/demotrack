@@ -7,7 +7,7 @@ internal sealed class ImportRunner(GraphStore graph, TimeProvider clock, ILogger
 {
     public async Task<bool> RunAsync(string source,
         Func<string, SourceLease, CancellationToken, Task<bool>> import, CancellationToken cancellationToken,
-        string changedOutcome = "succeeded")
+        string changedOutcome = "succeeded", bool preserveEntrepriseDelay = false)
     {
         var runId = Guid.NewGuid().ToString("N");
         var start = clock.GetUtcNow();
@@ -42,6 +42,8 @@ internal sealed class ImportRunner(GraphStore graph, TimeProvider clock, ILogger
             logger.LogError(exception, "Import {Source} {ImportId} {Status} ({ErrorCategory})", source, runId, status, reason);
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await graph.FailAsync(source, runId, status, reason, clock.GetUtcNow().ToString("O"), cleanup.Token);
+            if (preserveEntrepriseDelay && exception is EntrepriseRetryAfterException)
+                throw;
             cancellationToken.ThrowIfCancellationRequested();
             return false;
         }

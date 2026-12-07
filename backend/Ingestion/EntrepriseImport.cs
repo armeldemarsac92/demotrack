@@ -5,7 +5,7 @@ namespace Demotrack.Ingestion;
 internal sealed class EntrepriseImport(
     EntrepriseConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock)
 {
-    public Task<bool> RunAsync(string siren, CancellationToken cancellationToken) =>
+    public Task<bool> RunAsync(string siren, CancellationToken cancellationToken, bool preserveProviderDelay = false) =>
         runner.RunAsync(EntrepriseConnector.Source, async (runId, _, token) =>
         {
             using var activity = Telemetry.Activities.StartActivity("enrichment.organization");
@@ -19,5 +19,5 @@ internal sealed class EntrepriseImport(
             var unchanged = await graph.AcceptEntrepriseSnapshotAsync(runId, entry, clock.GetUtcNow().ToString("O"), token);
             ImportRunner.Count(EntrepriseConnector.Source, "valid", 1);
             return unchanged;
-        }, cancellationToken, changedOutcome: "accepted");
+        }, cancellationToken, changedOutcome: "accepted", preserveEntrepriseDelay: preserveProviderDelay);
 }

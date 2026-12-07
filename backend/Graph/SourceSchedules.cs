@@ -48,6 +48,7 @@ internal sealed partial class GraphStore
             MATCH (schedule:SourceSchedule {id: $sources[priority]})
             WITH schedule, priority, datetime.realtime('+00:00') AS now
             WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
+                AND (schedule.providerRetryAt IS NULL OR schedule.providerRetryAt <= now)
                 AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
                      (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
                         (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
@@ -71,6 +72,7 @@ internal sealed partial class GraphStore
             REMOVE schedule._writeLock
             WITH schedule, datetime.realtime('+00:00') AS now
             WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
+                AND (schedule.providerRetryAt IS NULL OR schedule.providerRetryAt <= now)
                 AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
                      (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
                         (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
@@ -104,8 +106,24 @@ internal sealed partial class GraphStore
         return rows.Count != 0;
     }
 
+    public async Task StoreSourceRetryAfterAsync(SourceScheduleClaim claim, TimeSpan delay, CancellationToken token)
+    {
+        await ExecuteAsync(
+            """
+            MATCH (schedule:SourceSchedule {id: $source})
+            SET schedule._writeLock = true
+            REMOVE schedule._writeLock
+            WITH schedule, datetime.realtime('+00:00') + duration({seconds: $seconds}) AS deadline
+            WHERE schedule.claimId = $claimId
+                AND (schedule.providerRetryAt IS NULL OR schedule.providerRetryAt < deadline)
+            SET schedule.providerRetryAt = deadline
+            """,
+            new { source = claim.Source, claimId = claim.Id, seconds = (long)Math.Ceiling(delay.TotalSeconds) },
+            write: true, token);
+    }
+
     public async Task<bool> CompleteSourceScheduleAsync(SourceScheduleClaim claim, string? failure,
-        IReadOnlyList<SourceCheckObservation> observations, CancellationToken token)
+        IReadOnlyList<SourceCheckObservation> observations, CancellationToken token, TimeSpan? followUpAfter = null)
     {
         var rows = await ExecuteAsync(
             """
@@ -117,6 +135,17 @@ internal sealed partial class GraphStore
             WITH schedule, now, datetime.truncate('day', now, {hour: schedule.hourUtc}) AS slot,
                 CASE WHEN $failure IS NULL THEN 0 WHEN $failure = 'interrupted' THEN schedule.consecutiveFailures
                      ELSE schedule.consecutiveFailures + 1 END AS failures
+            WITH schedule, now, failures,
+                CASE WHEN $followUpSeconds IS NOT NULL THEN now + duration({seconds: $followUpSeconds}) END AS followUpAt,
+                CASE
+                    WHEN $failure IS NULL
+                    THEN slot + duration({days: schedule.cadenceDays - CASE WHEN now < slot THEN 1 ELSE 0 END})
+                    WHEN $failure = 'interrupted' THEN now
+                    ELSE now + duration({minutes: CASE WHEN failures >= 8 THEN 360
+                        ELSE toInteger(5 * 2 ^ (failures - 1)) END})
+                END AS regularDueAt
+            WITH schedule, now, failures, CASE WHEN $failure IS NULL AND followUpAt < regularDueAt
+                THEN followUpAt ELSE regularDueAt END AS dueAt
             SET schedule.lastOutcome = CASE WHEN $failure IS NULL THEN 'checked'
                     WHEN $failure = 'interrupted' THEN 'interrupted' ELSE 'failed' END,
                 schedule.lastSuccessAt = CASE WHEN $failure IS NULL THEN now ELSE schedule.lastSuccessAt END,
@@ -125,14 +154,10 @@ internal sealed partial class GraphStore
                 schedule.lastFailure = CASE WHEN $failure = 'interrupted' THEN schedule.lastFailure
                     ELSE coalesce($failure, schedule.lastFailure) END,
                 schedule.consecutiveFailures = failures,
-                schedule.nextDueAt = CASE
-                    WHEN $failure IS NULL
-                    THEN slot + duration({days: schedule.cadenceDays - CASE WHEN now < slot THEN 1 ELSE 0 END})
-                    WHEN $failure = 'interrupted' THEN now
-                    ELSE now + duration({minutes: CASE WHEN failures >= 8 THEN 360
-                        ELSE toInteger(5 * 2 ^ (failures - 1)) END})
-                END
+                schedule.nextDueAt = CASE WHEN schedule.providerRetryAt > dueAt THEN schedule.providerRetryAt ELSE dueAt END
             REMOVE schedule.claimId, schedule.leaseUntil
+            FOREACH (_ IN CASE WHEN schedule.providerRetryAt <= now THEN [1] ELSE [] END |
+                REMOVE schedule.providerRetryAt)
             FOREACH (observation IN $observations |
                 MERGE (check:SyncCheck {source: observation.source})
                 SET check.checkedAt = toString(now), check.status = observation.status
@@ -143,6 +168,7 @@ internal sealed partial class GraphStore
             new
             {
                 source = claim.Source, claimId = claim.Id, failure,
+                followUpSeconds = followUpAfter is { } delay ? (long?)Math.Ceiling(delay.TotalSeconds) : null,
                 observations = observations.Select(observation => new Dictionary<string, object?>
                 {
                     ["source"] = observation.Source,
