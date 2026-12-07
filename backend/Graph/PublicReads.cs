@@ -115,12 +115,12 @@ internal sealed partial class GraphStore
                 UNION
                 {{ActiveSnapshot}}
                 MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-                MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
                 WHERE ($kind IS NULL OR $kind = 'person') AND ($source IS NULL OR state.id = $source)
-                    AND {{VisiblePosition}}
                 OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
-                WITH person, proof, position, document, record, nameProof
+                WITH person, proof, position, document, nameProof
                 WHERE toLower(coalesce(nameProof.name, person.searchName)) CONTAINS $query
+                MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+                WHERE {{VisiblePosition}}
                 WITH person, proof, position, document, record, coalesce(nameProof.name, person.name) AS name
                 ORDER BY coalesce(proof.startDate, position.startDate) DESC, position.id
                 WITH person, name, collect({
