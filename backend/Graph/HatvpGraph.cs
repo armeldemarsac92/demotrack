@@ -82,7 +82,8 @@ internal sealed partial class GraphStore
                 ["title"] = position.Title, ["sector"] = position.Sector, ["kind"] = position.Kind,
                 ["startDate"] = position.StartDate, ["startPrecision"] = position.StartPrecision,
                 ["endDate"] = position.EndDate, ["endPrecision"] = position.EndPrecision,
-                ["dateConflict"] = position.DateConflict, ["locator"] = position.Locator
+                ["dateConflict"] = position.DateConflict, ["locator"] = position.Locator,
+                ["declaredRetained"] = position.DeclaredRetained
             }));
         foreach (var batch in records.Chunk(250))
         {
@@ -108,7 +109,8 @@ internal sealed partial class GraphStore
                 MERGE (position)-[:DECLARED_IN]->(declaration)
                 MERGE (position)-[proof:SUPPORTED_BY]->(document)
                 SET proof.locator = row.locator, proof.externalId = row.externalId, proof.version = row.version,
-                    proof.filedAt = row.filedAt, proof.nature = 'declaration', proof.dateConflict = row.dateConflict
+                    proof.filedAt = row.filedAt, proof.nature = 'declaration', proof.dateConflict = row.dateConflict,
+                    proof.declaredRetained = row.declaredRetained
                 FOREACH (_ IN CASE WHEN row.organizationId IS NOT NULL THEN [1] ELSE [] END |
                     MERGE (organization:Organization {id: row.organizationId})
                     MERGE (record:OrganizationRecord {id: row.organizationId + ':' + $documentId})

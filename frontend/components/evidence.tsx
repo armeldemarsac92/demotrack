@@ -37,6 +37,10 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <div><dt>Publication</dt><dd>{formatDate(evidence.publishedAt)}</dd></div>
         {evidence.updatedAt && <div><dt>Mise à jour de la source</dt><dd>{formatDate(evidence.updatedAt)}</dd></div>}
         {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatDate(evidence.filedAt)}</dd></div>}
+        {typeof evidence.declaredRetained === "boolean" && <div>
+          <dt>Poursuite envisagée pendant le mandat</dt>
+          <dd>{evidence.declaredRetained ? "Case cochée" : "Case non cochée"}</dd>
+        </div>}
         {evidence.declaredStartDate && <div><dt>Début déclaré</dt><dd>{formatDate(evidence.declaredStartDate)}</dd></div>}
         {evidence.declaredEndDate && <div><dt>Fin déclarée</dt><dd>{formatDate(evidence.declaredEndDate)}</dd></div>}
         {evidence.version && <div><dt>Version</dt><dd>{evidence.version}</dd></div>}

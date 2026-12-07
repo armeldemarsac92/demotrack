@@ -29,6 +29,7 @@ export type Evidence = {
   version?: string | null;
   locators?: string[] | null;
   filedAt?: string | null;
+  declaredRetained?: boolean | null;
   declaredStartDate?: string | null;
   declaredEndDate?: string | null;
 };

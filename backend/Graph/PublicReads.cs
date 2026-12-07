@@ -10,6 +10,7 @@ internal sealed partial class GraphStore
     private const string PositionEvidence =
         "document {.*, externalId: coalesce(proof.externalId, document.externalId), version: proof.version, " +
         "filedAt: proof.filedAt, locator: proof.locator, nature: proof.nature, recordUrl: record.recordUrl, " +
+        "declaredRetained: proof.declaredRetained, " +
         "publishedAt: coalesce(proof.publishedAt, document.publishedAt), references: proof.references, excerpt: proof.excerpt}";
 
     private const string OrganizationEvidence = $$"""

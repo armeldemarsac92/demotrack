@@ -9,7 +9,7 @@ namespace Demotrack.Ingestion;
 internal sealed record DeclaredPosition(
     string Id, string Kind, string Title, string? OrganizationId, string? OrganizationName, string? Sector,
     string? StartDate, string? StartPrecision, string? EndDate, string? EndPrecision, bool DateConflict, string Locator,
-    string? LegacyId, string? PreviousId, string? MandateGroupId);
+    string? LegacyId, string? PreviousId, string? MandateGroupId, bool? DeclaredRetained);
 
 internal sealed record MappedDeclaration(
     string Id, string PersonId, string ExternalId, string Version, string Name, string? FiledAt,
@@ -19,7 +19,7 @@ internal sealed partial class HatvpImport(
     HatvpConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<HatvpImport> logger)
 {
     private const string Source = HatvpConnector.Source;
-    internal const string MappingVersion = "5";
+    internal const string MappingVersion = "6";
     private const int LabelLimit = 180;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
@@ -88,13 +88,20 @@ internal sealed partial class HatvpImport(
 
         foreach (var activity in declaration.Activities)
         {
+            // The retained-activity checkbox applies to parliamentary DIA filings.
+            bool? declaredRetained = (declaration.Type.Value, activity.Retained?.Value) switch
+            {
+                ("DIA", "true") => true,
+                ("DIA", "false") => false,
+                _ => null
+            };
             if (activity.Kind == "elected_mandate")
             {
                 var mandate = ProfessionalLabel(activity.Title, limit: int.MaxValue);
                 if (mandate is not null && !EmptyMandateLabel().IsMatch(mandate))
                 {
                     var position = Position(declarationKey, activity.Kind, mandate, null, null, activity.StartsAt,
-                        activity.EndsAt, activity.Locator);
+                        activity.EndsAt, activity.Locator, declaredRetained: declaredRetained);
                     positions.Add(position with
                     {
                         Title = MandateTitle(mandate),
@@ -118,7 +125,7 @@ internal sealed partial class HatvpImport(
                 _ => "Activité professionnelle déclarée"
             };
             positions.Add(Position(declarationKey, activity.Kind, title, organization, null, activity.StartsAt,
-                activity.EndsAt, activity.Locator));
+                activity.EndsAt, activity.Locator, declaredRetained: declaredRetained));
         }
 
         return new MappedDeclaration($"hatvp:declaration:{declarationKey}", $"hatvp:person:{declarationKey}", uuid, version,
@@ -139,7 +146,7 @@ internal sealed partial class HatvpImport(
 
     private static DeclaredPosition Position(
         string declarationKey, string kind, string title, string? organization, string? sector,
-        HatvpDate? start, HatvpDate? end, string locator, string? legacyOrganization = null)
+        HatvpDate? start, HatvpDate? end, string locator, string? legacyOrganization = null, bool? declaredRetained = null)
     {
         var organizationKey = organization is null ? null : Key(declarationKey, organization);
         var id = PositionId(declarationKey, kind, title, organizationKey, start?.Value, end?.Value);
@@ -155,7 +162,7 @@ internal sealed partial class HatvpImport(
         var dateConflict = start?.Earliest > end?.Latest;
         return new DeclaredPosition(id, kind, title, organizationKey is null ? null : $"hatvp:org:{organizationKey}",
             organization, sector, start?.Value, start?.Precision, end?.Value, end?.Precision, dateConflict, locator,
-            legacyId, previousId, null);
+            legacyId, previousId, null, declaredRetained);
     }
 
     private static string PositionId(string declarationKey, string kind, string title, string? organizationKey,

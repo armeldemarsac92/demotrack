@@ -155,6 +155,12 @@ Le périmètre du retrait suit le couple UUID et `declarationVersion`. Pour les 
 
 Une période est signalée si le début le plus tôt possible est postérieur à la fin la plus tardive possible. Les quatre contradictions supplémentaires de cet export, qui en compte huit, concernent des mandats nouvellement retenus. Les dates observées sont au mois ou au jour. Des entrées de contrôle couvrent aussi l’année, la seconde, les bornes d’un mois bissextile et les fins absentes. Une période compatible conserve la précision déclarée.
 
+### Activités que le déclarant envisage de conserver
+
+Pour les déclarations DIA des parlementaires, la preuve associée à une activité professionnelle, de conseil, de direction ou à un mandat électif restitue la case `conservee` lorsqu’elle contient `true` ou `false`. Sur la fiche et dans le parcours, elle apparaît comme cochée ou non cochée. La colonne `source_declared_retained` de l’export CSV reprend cette valeur et reste vide si la case est absente ou si la déclaration est de type DI. Les dates d’exercice proviennent des champs de période. [Guide du déclarant, rubrique 10](https://declarations-access.hatvp.fr/ressources/guide_fichiers/guide.htm)
+
+Sur Neo4j 5.26, les 69 830 preuves comprennent 13 851 lignes DIA dans les quatre rubriques, dont 5 811 cases cochées, 1 214 cases non cochées et 6 826 champs absents. La case est sans objet pour 55 721 lignes DI ainsi que pour les 258 mandats issus de l’en-tête de déclaration. La comparaison avec le XML officiel couvre chaque preuve. Les API de la fiche et du parcours ont restitué, pour chacune des quatre rubriques, les trois cas DIA et le cas DI. L’export CSV a restitué `true`, `false` et une cellule vide. Le retrait d’une position a masqué sa preuve dans le CSV. [Export global HATVP](https://www.hatvp.fr/livraison/merge/declarations.xml)
+
 ## Notices de l’espace presse de Bercy
 
 Le manifeste vérifié ajoute deux notices et sept fonctions, en complément des sept notices découvertes auprès de la Transition écologique. À chaque collecte, le connecteur vérifie le titre nominatif et les passages professionnels dans la page HTML officielle. Il contrôle les dates portées par les métadonnées `article:published_time` et `article:modified_time`. Le pied de page publie la licence ouverte Etalab 2.0 et les mentions légales identifient le service de la communication du ministère comme responsable éditorial. [Mentions légales](https://presse.economie.gouv.fr/mentions-legales/)

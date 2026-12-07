@@ -13,7 +13,7 @@ internal static class SearchExport
         "relation_type", "relation_status", "sector",
         "start_date", "start_precision", "end_date", "end_precision",
         "source_id", "source_url", "source_record_url", "source_locator", "source_locators",
-        "source_nature", "source_published_at"
+        "source_nature", "source_published_at", "source_declared_retained"
     ];
 
     public static IResult Csv(
@@ -54,7 +54,8 @@ internal static class SearchExport
                         end, Field(position, "endPrecision") ?? DatePrecision(end),
                         Field(source, "id"), Field(source, "url"), Field(source, "recordUrl"), Field(source, "locator"),
                         Value(source, "locators") is { } locators ? JsonSerializer.Serialize(locators) : null,
-                        Field(source, "nature"), Field(source, "publishedAt")
+                        Field(source, "nature"), Field(source, "publishedAt"),
+                        Value(source, "declaredRetained") switch { true => "true", false => "false", _ => null }
                     ]);
                 }
             }
