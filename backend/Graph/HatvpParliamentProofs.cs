@@ -180,27 +180,31 @@ internal sealed partial class GraphStore
         return rows.Count == 1;
     }
 
-    public async Task<HatvpParliamentProofCheck[]> PendingHatvpParliamentProofsAsync(HatvpParliamentReferenceList index, int limit,
-        CancellationToken token)
-    {
-        var rows = await ExecuteAsync(
-            $$"""
+    private static string DueHatvpParliamentProofs => $$"""
             MATCH (:SourceState {id: '{{HatvpParliamentProofSource}}', currentDocumentId: $indexId})
             MATCH (index:SourceDocument {id: $indexId})-[:INDEXES_HATVP_DECLARATION]->(reference:HatvpParliamentReference)
             MATCH (hatvp:SourceState {id: 'hatvp'})
             MATCH (export:SourceDocument {id: hatvp.currentDocumentId, connector: 'hatvp', imported: true})
             WHERE reference.purgedAt IS NULL
                 AND none(id IN [index.id, export.id, reference.id] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
-                AND (reference.nextCheckAt IS NULL OR reference.checkedAt < reference.activeSince OR
-                    reference.nextCheckAt <= datetime.realtime() OR (
-                        reference.exportMatched AND reference.exportId <> export.id AND reference.status = 'checked' AND NOT EXISTS {
-                            MATCH (export)<-[:SUPPORTED_BY]-(:Declaration {externalId: reference.externalId, version: reference.version})
-                        }
-                    ))
+            WITH index, reference, export, hatvp, datetime.realtime() AS now,
+                reference.nextCheckAt IS NULL OR reference.checkedAt < reference.activeSince AS newlyReady,
+                reference.exportMatched AND reference.exportId <> export.id AND reference.status = 'checked' AND NOT EXISTS {
+                    MATCH (export)<-[:SUPPORTED_BY]-(:Declaration {externalId: reference.externalId, version: reference.version})
+                } AS exportInvalidated
+            WHERE newlyReady OR reference.nextCheckAt <= now OR exportInvalidated
             CALL (reference) {
                 {{HatvpParliamentActorMatch}}
                 RETURN DISTINCT actor
             }
+            """;
+
+    public async Task<HatvpParliamentProofCheck[]> PendingHatvpParliamentProofsAsync(HatvpParliamentReferenceList index, int limit,
+        CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            DueHatvpParliamentProofs + """
+
             WITH actor, reference, export
             ORDER BY reference.checkedAt IS NOT NULL, reference.checkedAt, reference.id
             WITH actor, collect(reference) AS candidates, export
@@ -218,6 +222,25 @@ internal sealed partial class GraphStore
             return new HatvpParliamentProofCheck(id, row["exportId"].As<string>(), row["checkId"].As<string>(),
                 row["activeSince"].As<string>(), references[id]);
         }).ToArray();
+    }
+
+    public async Task<(long Ready, long OldestSeconds)> HatvpParliamentProofBacklogAsync(string indexId, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            DueHatvpParliamentProofs + """
+
+            WITH DISTINCT reference, now, CASE
+                WHEN newlyReady THEN coalesce(reference.activeSince, datetime(index.collectedAt))
+                WHEN reference.nextCheckAt <= now THEN reference.nextCheckAt END AS individualDueAt,
+                CASE WHEN exportInvalidated THEN coalesce(datetime(hatvp.lastSuccessfulAt), datetime(export.collectedAt))
+                END AS exportDueAt
+            WITH reference, now, CASE WHEN exportDueAt < individualDueAt OR individualDueAt IS NULL
+                THEN exportDueAt ELSE individualDueAt END AS dueAt
+            RETURN count(reference) AS ready,
+                coalesce(max(duration.inSeconds(dueAt, now).seconds), 0) AS oldestSeconds
+            """, new { indexId }, write: false, token);
+        var row = rows.Single();
+        return (row["ready"].As<long>(), Math.Max(0, row["oldestSeconds"].As<long>()));
     }
 
     public async Task<bool> StoreHatvpParliamentProofAsync(string indexId, HatvpParliamentProofCheck check,

@@ -17,12 +17,13 @@ internal sealed class DailyImportWorker(
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan LeaseRenewal = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan HatvpBacklogContinuation = TimeSpan.FromHours(1);
 
     private sealed record Job(string Name,
         Func<List<SourceCheckObservation>, CancellationToken, Task<CheckResult>> Run, int CadenceDays = 1,
         bool CanWait = false);
 
-    private sealed record CheckResult(string? Failure = null, SourceValidator? Validator = null)
+    private sealed record CheckResult(string? Failure = null, SourceValidator? Validator = null, TimeSpan? FollowUpAfter = null)
     {
         public bool Succeeded => Failure is null;
     }
@@ -148,9 +149,13 @@ internal sealed class DailyImportWorker(
             {
                 var limit = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchSize", HatvpParliamentProofWorker.BatchLimit),
                     1, HatvpParliamentProofWorker.BatchLimit);
-                var result = await services.GetRequiredService<HatvpParliamentProofWorker>().RunAsync(ct, limit);
+                var batches = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchesPerRun", 2),
+                    1, HatvpParliamentProofWorker.MaxBatches);
+                var result = await services.GetRequiredService<HatvpParliamentProofWorker>().RunAsync(limit, batches, ct);
                 await services.GetRequiredService<IdentityReconciler>().ReconcileHatvpAsync(ct);
-                return new CheckResult(result.Deferred > 0 ? "provider_deferred" : null);
+                return result.Deferred
+                    ? new CheckResult("provider_deferred")
+                    : new CheckResult(FollowUpAfter: result.Ready > 0 ? HatvpBacklogContinuation : null);
             }, CanWait: true),
             new("identity", async (_, ct) =>
             {
@@ -204,6 +209,12 @@ internal sealed class DailyImportWorker(
             {
                 result = await CheckAsync(job.Name, ct => job.Run(observations, ct), attempt.Token);
             }
+            catch (HatvpRateLimitedException exception)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await graph.StoreSourceRetryAfterAsync(claim, exception.RetryAfter, timeout.Token);
+                result = new CheckResult("rate_limited");
+            }
             finally
             {
                 await heartbeat.CancelAsync();
@@ -212,7 +223,7 @@ internal sealed class DailyImportWorker(
 
             attempt.Token.ThrowIfCancellationRequested();
             observations.Add(new SourceCheckObservation(job.Name, result.Succeeded, result.Validator));
-            if (!await graph.CompleteSourceScheduleAsync(claim, result.Failure, observations, token))
+            if (!await graph.CompleteSourceScheduleAsync(claim, result.Failure, observations, token, result.FollowUpAfter))
             {
                 logger.LogWarning("Bail expiré pour le contrôle {Source}", job.Name);
                 return false;
@@ -299,7 +310,7 @@ internal sealed class DailyImportWorker(
         {
             return await run(token);
         }
-        catch (Exception exception) when (!token.IsCancellationRequested)
+        catch (Exception exception) when (exception is not HatvpRateLimitedException && !token.IsCancellationRequested)
         {
             logger.LogError(exception, "Synchronisation {Source} interrompue", source);
             return new CheckResult(exception switch

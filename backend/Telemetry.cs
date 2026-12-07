@@ -19,6 +19,8 @@ internal static class Telemetry
     public static readonly Counter<long> SourceChecks = Meter.CreateCounter<long>("demotrack.source.checks");
     public static readonly Histogram<double> SourceAge = Meter.CreateHistogram<double>("demotrack.source.age", "s");
     public static readonly Counter<long> IdentityReviews = Meter.CreateCounter<long>("demotrack.identity.reviews");
+    public static readonly Gauge<long> EnrichmentBacklog = Meter.CreateGauge<long>("demotrack.enrichment.backlog");
+    public static readonly Gauge<long> EnrichmentBacklogAge = Meter.CreateGauge<long>("demotrack.enrichment.backlog.age", "s");
 }
 
 internal sealed class HttpUrlRedaction : BaseProcessor<Activity>
