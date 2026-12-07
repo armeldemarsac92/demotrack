@@ -7,7 +7,7 @@ namespace Demotrack.Canonical.Knowledge;
 
 internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 {
-    private const string ConsumerName = "canonical_identity";
+    internal const string ConsumerName = "canonical_identity";
 
     public async Task ProjectAsync(ObservationBatchAccepted message, CancellationToken token, bool rebuild = false)
     {

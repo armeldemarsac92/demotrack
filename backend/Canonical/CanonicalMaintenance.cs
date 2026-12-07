@@ -9,6 +9,48 @@ namespace Demotrack.Canonical;
 
 internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, IdentityProjection projection)
 {
+    public async Task<IntegrityReport> CheckIntegrityAsync(CancellationToken token)
+    {
+        using var activity = Telemetry.Activities.StartActivity("canonical.quality");
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        await connection.ExecuteAsync(new CommandDefinition("SET TRANSACTION READ ONLY; SET LOCAL jit = off", transaction: transaction,
+            cancellationToken: token));
+        var report = await connection.QuerySingleAsync<IntegrityReport>(new CommandDefinition("""
+            WITH readable_proofs AS MATERIALIZED (
+                SELECT id FROM ingestion.public_observation WHERE kind IN ('relationship', 'nominal_decision')
+            ), unproved_relationships AS MATERIALIZED (
+                SELECT observation_id FROM read_model.projected_relationship AS edge
+                WHERE NOT EXISTS (SELECT FROM readable_proofs AS proof WHERE proof.id = edge.observation_id)
+            ), unproved_decisions AS MATERIALIZED (
+                SELECT observation_id FROM read_model.projected_nominal_decision AS decision
+                WHERE NOT EXISTS (SELECT FROM readable_proofs AS proof WHERE proof.id = decision.observation_id)
+            )
+            SELECT clock_timestamp() AS CheckedAt,
+                   (SELECT count(*) FROM unproved_relationships AS edge
+                    JOIN LATERAL (
+                        SELECT 1 FROM read_model.relationship WHERE observation_id = edge.observation_id LIMIT 1
+                    ) AS visible ON true) AS ReadableRelationshipsWithoutProof,
+                   (SELECT count(*) FROM unproved_decisions AS decision
+                    JOIN LATERAL (
+                        SELECT 1 FROM read_model.nominal_decision WHERE observation_id = decision.observation_id LIMIT 1
+                    ) AS visible ON true) AS ReadableDecisionsWithoutProof,
+                   (SELECT count(*) FROM events.event_journal AS event
+                    WHERE event.event_type = @EventType AND NOT EXISTS (
+                        SELECT FROM events.outbox AS envelope WHERE envelope.event_id = event.event_id
+                    )) AS ImportsWithoutOutbox,
+                   (SELECT count(*) FROM events.outbox AS envelope
+                    JOIN events.event_journal AS event ON event.event_id = envelope.event_id
+                    WHERE envelope.status = 'published' AND event.event_type = @EventType AND NOT EXISTS (
+                        SELECT FROM events.consumer_receipts AS receipt
+                        WHERE receipt.event_id = envelope.event_id AND receipt.consumer_name = @ConsumerName
+                    )) AS PublishedImportsAwaitingReceipt;
+            """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName }, transaction,
+            commandTimeout: 45, cancellationToken: token));
+        await transaction.CommitAsync(token);
+        return report;
+    }
+
     public async Task<IReadOnlyList<DocumentaryReviewCount>> DocumentaryReviewStatusAsync(CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -130,6 +172,10 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     }
 
     public sealed record DocumentaryReviewCount(string Source, string Kind, long Count);
+
+    public sealed record IntegrityReport(DateTime CheckedAt, long ReadableRelationshipsWithoutProof,
+        long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
+        long PublishedImportsAwaitingReceipt);
 
     private const string RedactCadaAssertions = """
         INSERT INTO ingestion.withdrawal (source, scope, external_id)

@@ -76,12 +76,12 @@ internal static class CanonicalHost
                 or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource or CanonicalHatvpParliamentIdentity.Source, _]
             or ["import", CadaConnector.Source, _, _]
             or ["rebuild", _]
-            or ["collection-status"] or ["retry-outbox", _]
+            or ["collection-status"] or ["quality"] or ["retry-outbox", _]
             or ["identity", "revoke" or "restore"]
             or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import cada <manifeste> <pièce>|enrich <bodacc|entreprises>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import cada <manifeste> <pièce>|enrich <bodacc|entreprises>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -138,6 +138,13 @@ internal static class CanonicalHost
         Console.CancelKeyPress += Cancel;
         try
         {
+            if (args is ["quality"])
+            {
+                var report = await app.Services.GetRequiredService<CanonicalMaintenance>().CheckIntegrityAsync(stopping.Token);
+                Console.WriteLine(JsonSerializer.Serialize(report, JsonSerializerOptions.Web));
+                return 0;
+            }
+
             await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(stopping.Token);
             if (args is ["migrate"])
             {
