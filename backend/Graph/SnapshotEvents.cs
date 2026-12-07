@@ -99,7 +99,7 @@ internal sealed partial class GraphStore
         CancellationToken token, bool rebuild = false)
     {
         var rows = await ExecuteAsync(
-            """
+            $$"""
             MATCH (event:DomainEvent {id: $eventId, source: $source, eventType: 'SourceSnapshotValidated', schemaVersion: 1})
                 -[:BASED_ON]->(document:SourceDocument {id: $documentId, connector: $source})
             WHERE event.sourceDocumentId = document.id AND event.aggregateSequence = $sequence
@@ -143,6 +143,45 @@ internal sealed partial class GraphStore
                     AND NOT EXISTS { MATCH (:Withdrawal {id: position.id}) }
                     AND NOT EXISTS { MATCH (position)-[:SUPPORTED_BY]->(:SourceDocument {id: state.currentDocumentId}) }
                 RETURN count(*) > 0 AS newEcologieRole
+            }
+            CALL (document, state, outcome, biographyNotices) {
+                WITH document, state, outcome, biographyNotices
+                WHERE outcome IN ['projected', 'rebuilt'] AND NOT $source IN $voteSources
+                WITH CASE WHEN $source IN $biographySources THEN [notice IN biographyNotices | notice.id]
+                    ELSE [document.id] END AS incoming,
+                    CASE WHEN $source IN $biographySources THEN state.currentDocumentIds
+                        WHEN state.currentDocumentId IS NOT NULL THEN [state.currentDocumentId] END AS current
+                WITH incoming, CASE WHEN size(current) > 0 AND all(id IN current WHERE EXISTS {
+                    MATCH (:SourceDocument {id: id, connector: $source, imported: true})
+                }) THEN current END AS knownOutgoing
+                CALL (state, knownOutgoing) {
+                    WITH state, knownOutgoing
+                    WHERE ($rebuild OR knownOutgoing IS NULL) AND state.projectedSequence > 0
+                    MATCH (prior:DomainEvent {
+                        idempotencyKey: $source + ':' + toString(state.projectedSequence),
+                        source: $source, eventType: 'SourceSnapshotValidated', schemaVersion: 1,
+                        aggregateSequence: state.projectedSequence
+                    })-[:BASED_ON]->(previous:SourceDocument {connector: $source, imported: true})
+                    MATCH (:ImportRun {id: prior.importRunId, source: $source, status: 'succeeded'})
+                    WHERE prior.sourceDocumentId = previous.id
+                    WITH prior, CASE WHEN $source IN $biographySources THEN COLLECT {
+                        MATCH (previous)-[:HAS_BIOGRAPHY_NOTICE]->(notice:SourceDocument {connector: $source, imported: true})
+                        RETURN DISTINCT notice.id
+                    } ELSE [previous.id] END AS recovered
+                    WHERE NOT $source IN $biographySources OR size(recovered) = prior.records
+                    RETURN collect(recovered) AS priorScopes
+                }
+                WITH incoming, coalesce(CASE WHEN size(priorScopes) = 1 THEN head(priorScopes) END, knownOutgoing) AS outgoing
+                CALL (state, outcome, outgoing) {
+                    WITH state, outcome, outgoing
+                    WHERE outgoing IS NULL AND (outcome = 'rebuilt' OR state.projectedSequence > 0)
+                    {{RestartIdentityCandidateBootstrap}}
+                }
+                WITH incoming, coalesce(outgoing, []) AS outgoing
+                WITH CASE WHEN $source IN $biographySources AND NOT $rebuild THEN
+                    [id IN incoming WHERE NOT id IN outgoing] + [id IN outgoing WHERE NOT id IN incoming]
+                    ELSE incoming + outgoing END AS documents
+                {{QueueIdentityCandidateDocuments}}
             }
             FOREACH (_ IN CASE WHEN $source IN $biographySources AND outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET state.currentDocumentIds = [notice IN biographyNotices | notice.id]

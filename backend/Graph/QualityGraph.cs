@@ -16,7 +16,12 @@ internal sealed partial class GraphStore
                     AND NOT EXISTS { MATCH (:Withdrawal {id: canonical.id}) }
                 RETURN count(DISTINCT canonical) AS activeIdentitiesWithoutCurrentProof
             }
-            WITH activeIdentitiesWithoutCurrentProof, {
+            CALL () {
+                MATCH (person:Person)
+                WHERE person.identityCandidateDueAt IS NOT NULL
+                RETURN count(person) AS pendingIdentityCandidatePeople, min(person.identityCandidateDueAt) AS oldestCandidate
+            }
+            WITH activeIdentitiesWithoutCurrentProof, pendingIdentityCandidatePeople, oldestCandidate, {
                 organizationsWithConflictingLegalIdentities: COUNT {
                     MATCH (organization:Organization)-[identity:REGISTERED_AS]->(document:SourceDocument)
                     MATCH (legal:LegalIdentityState {siren: identity.siren, currentDocumentId: document.id})
@@ -49,8 +54,11 @@ internal sealed partial class GraphStore
                     RETURN DISTINCT position
                 },
                 unresolvedIdentityGroups: COUNT {
-                    MATCH (:IdentityCandidateGroup {status: 'unresolved', lastObservedAt: $now})
+                    MATCH (:IdentityCandidateGroup {status: 'unresolved'})
                 },
+                identityCandidateBootstrapPending: CASE WHEN EXISTS {
+                    MATCH (:SourceSchedule {id: '{{IdentityCandidateSchedule}}', candidateBootstrapComplete: true})
+                } THEN 0 ELSE 1 END,
                 eventsWithoutOutbox: COUNT {
                     MATCH (event:DomainEvent)
                     WHERE NOT EXISTS { MATCH (:OutboxMessage {id: event.id}) }
@@ -87,6 +95,8 @@ internal sealed partial class GraphStore
             MERGE (report:GraphQuality {id: 'latest'})
             SET report += counts,
                 report.activeIdentitiesWithoutCurrentProof = activeIdentitiesWithoutCurrentProof,
+                report.pendingIdentityCandidatePeople = pendingIdentityCandidatePeople,
+                report.identityCandidateBacklogAgeSeconds = coalesce(duration.inSeconds(oldestCandidate, datetime.realtime()).seconds, 0),
                 report.checkedAt = $now
             RETURN report {.*, id: null} AS data
             """, new { now, id = (string?)null }, write: true, token);

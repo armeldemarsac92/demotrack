@@ -259,8 +259,9 @@ if (args.Length != 0)
 
     if (args is ["identity", "audit"])
     {
-        var (groups, candidates) = await graph.RecordIdentityCandidatesAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);
-        Console.WriteLine($"{groups} groupes d’homonymes, {candidates} fiches à vérifier.");
+        var review = await graph.RecordIdentityCandidatesAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        Console.WriteLine($"{review.People} fiches réexaminées, {review.Names} clés de nom recalculées.");
+        if (review.HasMore) Console.WriteLine("Des fiches restent à réexaminer.");
         traces.ForceFlush();
         return 0;
     }

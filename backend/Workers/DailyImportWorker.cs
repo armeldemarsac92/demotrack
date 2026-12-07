@@ -15,6 +15,7 @@ internal sealed class DailyImportWorker(
     private const int BacklogCountThreshold = 50;
     private const int BacklogAgeThresholdSeconds = 300;
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan CandidatePressureSpacing = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan LeaseRenewal = TimeSpan.FromSeconds(30);
 
@@ -69,13 +70,14 @@ internal sealed class DailyImportWorker(
                     var backlog = await graph.GetOutboxBacklogAsync(stoppingToken);
                     var underPressure = backlog.Count >= BacklogCountThreshold ||
                         backlog.AgeSeconds >= BacklogAgeThresholdSeconds;
+                    var candidateSpacing = underPressure ? CandidatePressureSpacing : TimeSpan.Zero;
                     var available = jobs.Values.Where(job => !running.ContainsKey(job.Name) && (!underPressure || !job.CanWait))
                         .Select(job => job.Name).ToArray();
                     var ready = await graph.ReadySourceSchedulesAsync(available,
-                        forceSince, Concurrency - running.Count, stoppingToken);
+                        forceSince, Concurrency - running.Count, candidateSpacing, stoppingToken);
                     foreach (var source in ready)
                     {
-                        running.Add(source, RunJobAsync(jobs[source], forceSince, stoppingToken));
+                        running.Add(source, RunJobAsync(jobs[source], forceSince, stoppingToken, candidateSpacing));
                     }
 
                     if (recordAges && running.Count == 0)
@@ -157,6 +159,7 @@ internal sealed class DailyImportWorker(
                 await services.GetRequiredService<IdentityReconciler>().RunAsync(ct);
                 return new CheckResult();
             }, CanWait: true),
+            new(GraphStore.IdentityCandidateSchedule, (_, ct) => ReviewIdentityCandidatesAsync(ct)),
             new("quality", async (_, ct) =>
             {
                 await services.GetRequiredService<QualityChecks>().RunAsync(ct);
@@ -183,12 +186,18 @@ internal sealed class DailyImportWorker(
                 job => Math.Max(1, configuration.GetValue($"Sync:CadenceDays:{job.Name}", job.CadenceDays))),
             Math.Clamp(configuration.GetValue("Sync:HourUtc", 5), 0, 23), updateExisting, token);
 
-    private async Task<bool> RunJobAsync(Job job, string? forceSince, CancellationToken token)
+    private async Task<CheckResult> ReviewIdentityCandidatesAsync(CancellationToken token, bool underPressure = false)
+    {
+        await graph.RecordIdentityCandidatesAsync(clock.GetUtcNow().ToString("O"), token, maxBatches: underPressure ? 1 : 4);
+        return new CheckResult();
+    }
+
+    private async Task<bool> RunJobAsync(Job job, string? forceSince, CancellationToken token, TimeSpan candidateSpacing = default)
     {
         SourceScheduleClaim? claim = null;
         try
         {
-            claim = await graph.ClaimSourceScheduleAsync(job.Name, forceSince, LeaseDuration, token);
+            claim = await graph.ClaimSourceScheduleAsync(job.Name, forceSince, LeaseDuration, candidateSpacing, token);
             if (claim is null)
             {
                 logger.LogDebug("Contrôle {Source} déjà réservé ou effectué", job.Name);
@@ -202,7 +211,9 @@ internal sealed class DailyImportWorker(
             CheckResult result;
             try
             {
-                result = await CheckAsync(job.Name, ct => job.Run(observations, ct), attempt.Token);
+                result = await CheckAsync(job.Name, ct => job.Name == GraphStore.IdentityCandidateSchedule && candidateSpacing > TimeSpan.Zero
+                    ? ReviewIdentityCandidatesAsync(ct, underPressure: true)
+                    : job.Run(observations, ct), attempt.Token);
             }
             finally
             {

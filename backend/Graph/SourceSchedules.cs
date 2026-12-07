@@ -6,6 +6,16 @@ internal sealed record SourceCheckObservation(string Source, bool Succeeded, Sou
 
 internal sealed partial class GraphStore
 {
+    private const string SourceScheduleReady = """
+        (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
+        AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
+             (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
+                (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
+             ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
+        AND ($candidateSpacingSeconds = 0 OR schedule.id <> $candidateSource OR schedule.lastAttemptAt IS NULL
+            OR schedule.lastAttemptAt <= now - duration({seconds: $candidateSpacingSeconds}))
+        """;
+
     public async Task PrepareSourceSchedulesAsync(
         IReadOnlyDictionary<string, int> cadences, int hourUtc, bool updateExisting, CancellationToken token)
     {
@@ -40,41 +50,37 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string[]> ReadySourceSchedulesAsync(
-        string[] sources, string? forceSince, int limit, CancellationToken token)
+        string[] sources, string? forceSince, int limit, TimeSpan candidateSpacing, CancellationToken token)
     {
         var rows = await ExecuteAsync(
-            """
+            $$"""
             UNWIND range(0, size($sources) - 1) AS priority
             MATCH (schedule:SourceSchedule {id: $sources[priority]})
             WITH schedule, priority, datetime.realtime('+00:00') AS now
-            WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
-                AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
-                     (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
-                        (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
-                     ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
+            WHERE {{SourceScheduleReady}}
             RETURN schedule.id AS source
             ORDER BY coalesce(schedule.leaseUntil, schedule.nextDueAt), priority
             LIMIT $limit
             """,
-            new { sources, forceSince, limit }, write: false, token);
+            new
+            {
+                sources, forceSince, limit, candidateSource = IdentityCandidateSchedule,
+                candidateSpacingSeconds = (long)candidateSpacing.TotalSeconds
+            }, write: false, token);
         return rows.Select(row => (string)row["source"]).ToArray();
     }
 
     public async Task<SourceScheduleClaim?> ClaimSourceScheduleAsync(
-        string source, string? forceSince, TimeSpan lease, CancellationToken token)
+        string source, string? forceSince, TimeSpan lease, TimeSpan candidateSpacing, CancellationToken token)
     {
         // Take the node's write lock before rechecking the deadline and ownership.
         var rows = await ExecuteAsync(
-            """
+            $$"""
             MATCH (schedule:SourceSchedule {id: $source})
             SET schedule._writeLock = true
             REMOVE schedule._writeLock
             WITH schedule, datetime.realtime('+00:00') AS now
-            WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
-                AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
-                     (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
-                        (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
-                     ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
+            WHERE {{SourceScheduleReady}}
             WITH schedule, now, schedule.claimId IS NOT NULL AS expired
             SET schedule.lastAttemptAt = now, schedule.claimId = randomUUID(),
                 schedule.leaseUntil = now + duration({seconds: $leaseSeconds}),
@@ -83,7 +89,11 @@ internal sealed partial class GraphStore
                 schedule.lastFailureAt = CASE WHEN expired THEN now ELSE schedule.lastFailureAt END
             RETURN schedule.claimId AS claimId
             """,
-            new { source, forceSince, leaseSeconds = (long)lease.TotalSeconds }, write: true, token);
+            new
+            {
+                source, forceSince, leaseSeconds = (long)lease.TotalSeconds, candidateSource = IdentityCandidateSchedule,
+                candidateSpacingSeconds = (long)candidateSpacing.TotalSeconds
+            }, write: true, token);
         return rows.Count == 0 ? null : new SourceScheduleClaim(source, (string)rows[0]["claimId"]);
     }
 

@@ -363,7 +363,7 @@ internal sealed partial class GraphStore
         }
 
         var result = await ExecuteAsync(
-            """
+            $$"""
             CALL () {
                 MATCH (target {id: $id})
                 WHERE target:Person OR target:Position OR target:Organization OR target:Declaration OR
@@ -381,6 +381,10 @@ internal sealed partial class GraphStore
             }
             MERGE (withdrawal:Withdrawal {id: targetId})
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
+            WITH withdrawal, targetId
+            CALL (targetId) {
+                {{QueueWithdrawnIdentityCandidates}}
+            }
             RETURN withdrawal.id AS id
             """,
             new { id, reason, now }, write: true, cancellationToken);

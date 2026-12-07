@@ -11,9 +11,13 @@ internal sealed partial class GraphStore(IDriver driver)
         [
             "CREATE CONSTRAINT organization_id IF NOT EXISTS FOR (n:Organization) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT person_id IF NOT EXISTS FOR (n:Person) REQUIRE n.id IS UNIQUE",
+            "CREATE INDEX person_identity_candidate_key IF NOT EXISTS FOR (n:Person) ON (n.identityCandidateKey)",
+            "CREATE INDEX person_identity_candidate_due IF NOT EXISTS FOR (n:Person) ON (n.identityCandidateDueAt)",
             "CREATE CONSTRAINT unresolved_vote_id IF NOT EXISTS FOR (n:UnresolvedVote) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX unresolved_vote_person IF NOT EXISTS FOR (n:UnresolvedVote) ON (n.personId)",
             "CREATE CONSTRAINT position_id IF NOT EXISTS FOR (n:Position) REQUIRE n.id IS UNIQUE",
+            "CREATE INDEX position_legacy_id IF NOT EXISTS FOR (n:Position) ON (n.legacyId)",
+            "CREATE INDEX position_previous_id IF NOT EXISTS FOR (n:Position) ON (n.previousId)",
             "CREATE CONSTRAINT document_id IF NOT EXISTS FOR (n:SourceDocument) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT organization_record_id IF NOT EXISTS FOR (n:OrganizationRecord) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT import_id IF NOT EXISTS FOR (n:ImportRun) REQUIRE n.id IS UNIQUE",
