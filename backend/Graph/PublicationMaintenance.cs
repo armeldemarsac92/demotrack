@@ -69,7 +69,8 @@ internal sealed partial class GraphStore
                 WHERE NOT observation.withdrawalId IN guard.approvedKeys AND NOT EXISTS {
                     MATCH (event:DomainEvent {source: document.connector})-[:BASED_ON]->(document)
                     WHERE event.aggregateSequence < guard.baselineSequence
-                    MATCH (:ProcessedMessage {id: event.id, outcome: 'projected'})
+                    MATCH (receipt:ProcessedMessage {id: event.id})
+                    WHERE receipt.outcome IN ['projected', 'rebuilt']
                 }
                 RETURN observation
                 UNION

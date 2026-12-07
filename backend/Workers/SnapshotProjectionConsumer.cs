@@ -5,7 +5,8 @@ using MassTransit;
 
 namespace Demotrack.Workers;
 
-internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider clock, ILogger<SnapshotProjectionConsumer> logger)
+internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider clock, IConfiguration configuration,
+    ILogger<SnapshotProjectionConsumer> logger)
     : IConsumer<SourceSnapshotValidated>
 {
     public async Task Consume(ConsumeContext<SourceSnapshotValidated> context)
@@ -24,6 +25,9 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider 
             WikidataConnector.Source or CadaConnector.Source => await graph.ProjectInternalEvidenceAsync(message, now, context.CancellationToken),
             EthicsConnector.Source or RecusalConnector.Source or PreventionImport.ArchiveSource =>
                 await graph.ProjectPreventionAsync(message, now, context.CancellationToken),
+            SenatAgasConnector.Source when configuration.GetValue<bool>(SenatAgasConnector.EnabledKey) =>
+                await graph.ProjectSnapshotAsync(message, now, context.CancellationToken),
+            SenatAgasConnector.Source => throw new InvalidOperationException("La qualification interne AGAS est désactivée."),
             DilaConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or BiographyConnector.Source or EcologieBiographyConnector.Source
                 or AssembleeConnector.Source or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source
                 or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource =>

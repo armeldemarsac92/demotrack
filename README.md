@@ -60,7 +60,7 @@ docker compose exec backend dotnet Demotrack.dll import recusals-stock
 docker compose exec backend dotnet Demotrack.dll verify recusals-archives
 ```
 
-Importer les acteurs avant leurs votes et amendements. Les contrôles par SIREN portent sur des identifiants déjà attestés dans les sources. Les documents de revue CADA, Wikidata et RNE sont traités par les commandes décrites dans les [procédures d’exploitation](docs/exploitation.md).
+Importer les acteurs avant leurs votes et amendements. Les contrôles par SIREN portent sur des identifiants déjà attestés dans les sources. Les documents de revue CADA, Wikidata et RNE sont traités par les commandes décrites dans les [procédures d’exploitation](docs/exploitation.md). Les mentions AGAS du Sénat ont une [procédure de qualification interne](docs/senat-agas.md).
 
 L’import des déports lit l’export XML du Premier ministre. L’import du stock joint les articles originaux du JORF aux décrets recensés dans le registre. La commande `verify recusals-archives` vérifie les articles sélectionnés et affiche leurs références.
 

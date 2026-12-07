@@ -8,6 +8,7 @@ namespace Demotrack.Graph;
 internal sealed partial class GraphStore
 {
     private const string AssembleeCollaborationIdPrefix = AssembleeConnector.Source + ":collaboration:";
+    private const string AgasCollaborationIdPrefix = SenatAgasConnector.Source + ":collaboration:";
 
     public async Task WriteParliamentaryCollaborationsAsync(string source, string runId, SourceDocument document,
         IReadOnlyList<ParliamentaryCollaboration> collaborations, CancellationToken token)
@@ -73,7 +74,7 @@ internal sealed partial class GraphStore
             ORDER BY data.familyName, data.givenName, data.id SKIP $skip LIMIT $limit
             """, new { id, skip, limit, source = AssembleeConnector.Source }, token);
 
-    private async Task WithdrawCollaborationAsync(string id, string reason, string now, CancellationToken token)
+    private async Task WithdrawCollaborationAsync(string source, string id, string reason, string now, CancellationToken token)
     {
         // The reference is the document the withdrawn row came from, even if a newer one has since been projected.
         var rows = await ExecuteAsync(
@@ -82,16 +83,12 @@ internal sealed partial class GraphStore
             SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
             WITH state
             MATCH (deputy:Person)-[:HAS_COLLABORATION]->(observation:ParliamentaryCollaboration {id: $id})
-                -[:SUPPORTED_BY]->(evidence:SourceDocument)
-            OPTIONAL MATCH (baseline:SourceDocument {
-                id: CASE WHEN evidence.imported THEN evidence.id ELSE state.currentDocumentId END
-            })
-            WITH state, deputy, observation, baseline, head(COLLECT {
-                MATCH (event:DomainEvent {source: $source})-[:BASED_ON]->(baseline)
-                MATCH (:ProcessedMessage {id: event.id, outcome: 'projected'})
+                -[:SUPPORTED_BY]->(evidence:SourceDocument {connector: $source})
+            WITH state, deputy, observation, evidence, head(COLLECT {
+                MATCH (event:DomainEvent {source: $source})-[:BASED_ON]->(evidence)
                 RETURN event.aggregateSequence AS sequence ORDER BY sequence LIMIT 1
             }) AS baselineSequence, COLLECT {
-                MATCH (deputy)-[:HAS_COLLABORATION]->(previous:ParliamentaryCollaboration)-[:SUPPORTED_BY]->(baseline)
+                MATCH (deputy)-[:HAS_COLLABORATION]->(previous:ParliamentaryCollaboration)-[:SUPPORTED_BY]->(evidence)
                 RETURN DISTINCT previous.withdrawalId
             } AS approvedKeys
             WITH deputy, observation, approvedKeys, coalesce(baselineSequence, state.projectedSequence, 0) AS targetSequence
@@ -103,8 +100,16 @@ internal sealed partial class GraphStore
             MERGE (withdrawal:Withdrawal {id: observation.withdrawalId})
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
             SET withdrawal.collaborationDeputyId = deputy.id
+            WITH deputy, guard, withdrawal
+            CALL (deputy, guard) {
+                WITH deputy, guard WHERE $source = $agasSource
+                MATCH (deputy)-[:HAS_COLLABORATION]->(candidate:ParliamentaryCollaboration)
+                    -[:SUPPORTED_BY]->(:SourceDocument {connector: $source})
+                WHERE NOT candidate.withdrawalId IN guard.approvedKeys
+                REMOVE candidate.displayName
+            }
             RETURN withdrawal.id AS id
-            """, new { id, reason, now, source = AssembleeConnector.Source }, write: true, token);
+            """, new { id, reason, now, source, agasSource = SenatAgasConnector.Source }, write: true, token);
 
         if (rows.Count == 0)
         {

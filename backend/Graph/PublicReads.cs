@@ -78,7 +78,8 @@ internal sealed partial class GraphStore
         """;
 
     private static readonly string VisibleSourceDocument = $$"""
-        (document.connector IS NULL OR NOT document.connector IN ['biographies', '{{Ingestion.EcologieBiographyConnector.Source}}'] OR EXISTS {
+        NOT coalesce(document.internalOnly, false)
+        AND (document.connector IS NULL OR NOT document.connector IN ['biographies', '{{Ingestion.EcologieBiographyConnector.Source}}'] OR EXISTS {
             MATCH (state:SourceState {id: document.connector})
             MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
             MATCH (position)-[relation:AT]->(organization:Organization)
@@ -295,9 +296,9 @@ internal sealed partial class GraphStore
 
     public Task<Dictionary<string, object?>[]> FreshnessAsync(CancellationToken cancellationToken) =>
         MapsAsync(
-            """
+            $$"""
             MATCH (state:SourceState)
-            WHERE NOT coalesce(state.internalOnly, false) AND NOT state.id IN ['wikidata', 'cada', 'inpi']
+            WHERE NOT coalesce(state.internalOnly, false) AND NOT state.id IN ['wikidata', 'cada', 'inpi', '{{Ingestion.SenatAgasConnector.Source}}']
             CALL (state) {
                 MATCH (run:ImportRun {source: state.id})
                 RETURN run ORDER BY run.startedAt DESC LIMIT 1
@@ -353,7 +354,12 @@ internal sealed partial class GraphStore
         using var activity = Telemetry.Activities.StartActivity("publication.withdraw");
         if (id.StartsWith(AssembleeCollaborationIdPrefix, StringComparison.Ordinal))
         {
-            await WithdrawCollaborationAsync(id, reason, now, cancellationToken);
+            await WithdrawCollaborationAsync(Ingestion.AssembleeConnector.Source, id, reason, now, cancellationToken);
+            return;
+        }
+        if (id.StartsWith(AgasCollaborationIdPrefix, StringComparison.Ordinal))
+        {
+            await WithdrawCollaborationAsync(Ingestion.SenatAgasConnector.Source, id, reason, now, cancellationToken);
             return;
         }
 
@@ -369,7 +375,8 @@ internal sealed partial class GraphStore
         }
 
         var result = await ExecuteAsync(
-            """
+            $$"""
+            {{(id.StartsWith(Ingestion.SenatConnector.Source + ":", StringComparison.Ordinal) ? LockSenatForAgas : "")}}
             CALL () {
                 MATCH (target {id: $id})
                 WHERE target:Person OR target:Position OR target:Organization OR target:Declaration OR
