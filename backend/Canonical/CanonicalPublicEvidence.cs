@@ -66,7 +66,7 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
             edgeId = edge;
             scope = "graph";
         }
-        else if (scope is not ("entity" or "position" or "decision"))
+        else if (scope is not ("entity" or "position" or "decision" or "interest"))
         {
             return null;
         }
@@ -95,6 +95,7 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
             "entity" => EntityPublication,
             "position" => PositionPublication,
             "decision" => DecisionPublication,
+            "interest" => InterestPublication,
             "graph" => GraphPublication,
             _ => throw new InvalidOperationException()
         };
@@ -116,7 +117,8 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
                coalesce(position.source_published_on, decision.published_on, document.published_on)::text AS PublishedAt,
                document.provider_updated_at AS UpdatedAt, observation.observed_on::text AS ObservedAt,
-               observation.locator, decision.context_locator AS ContextLocator, decision.excerpt,
+               observation.locator, decision.context_locator AS ContextLocator,
+               coalesce(decision.excerpt, interest.issuer_name) AS Excerpt,
                observation.assertion_kind AS AssertionKind, observation.document_references AS References
         FROM candidate
         CROSS JOIN LATERAL (
@@ -127,6 +129,7 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
             (candidate.source, coalesce(linked.document_id, candidate.document_id))
         LEFT JOIN ingestion.position_observation AS position ON position.observation_id = candidate.id
         LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = candidate.id
+        LEFT JOIN ingestion.interest_observation AS interest ON interest.observation_id = candidate.id
         WHERE NOT EXISTS (
             SELECT FROM ingestion.withdrawal AS withdrawal
             WHERE (withdrawal.source, withdrawal.scope, withdrawal.external_id) = (document.source, 'document', document.external_id)
@@ -173,6 +176,14 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
             WHERE (decision.observation_id, decision.source, decision.revision) =
                 (candidate.id, candidate.source, candidate.revision)
               AND candidate.publication_scope = '' AND candidate.revision <= published.revision
+        )
+        """;
+
+    private const string InterestPublication = """
+        AND EXISTS (
+            SELECT FROM read_model.interest AS interest
+            WHERE (interest.observation_id, interest.source, interest.revision) =
+                (candidate.id, candidate.source, candidate.revision)
         )
         """;
 

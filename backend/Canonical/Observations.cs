@@ -50,6 +50,9 @@ internal sealed record PositionObservation(
 internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,
     string? FiledValue = null, string? FiledPrecision = null) : Observation(Evidence);
+internal sealed record InterestObservation(
+    ObservationEvidence Evidence, string PersonKey, string DeclarationKey, string InterestKind, string IssuerName,
+    decimal? CapitalPercentage = null, decimal? ShareCount = null, decimal? ValuationEuro = null) : Observation(Evidence);
 internal sealed record RelationshipObservation(
     ObservationEvidence Evidence, string SubjectKey, string ObjectKey, string RelationshipType) : Observation(Evidence);
 internal sealed record NominalDecisionObservation(

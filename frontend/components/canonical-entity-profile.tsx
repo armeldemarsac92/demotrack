@@ -6,6 +6,32 @@ import { ProfileHeader, Timeline } from "@/components/profile";
 import { entityPath, type Kind, withQuery } from "@/lib/api";
 import { canonicalEvidence, canonicalPosition, type CanonicalEntity, readCanonicalChronology, readCanonicalEntity, readCanonicalPositions } from "@/lib/canonical-graph";
 import { readCanonicalIdentity } from "@/lib/canonical-identity";
+import { formatInterestQuantity, interestEvidence, readCanonicalInterests, type CanonicalInterest } from "@/lib/canonical-interests";
+import { formatCivilDate } from "@/lib/format";
+
+export const declaredInterestsTitle = "Participations financières déclarées";
+export const declaredInterestsDescription = "Ces participations financières directes figurent dans les déclarations d’intérêts publiées par la HATVP. Le nom de chaque émetteur est repris tel que l’a indiqué le déclarant.";
+
+export function DeclaredInterests({ items }: { items: CanonicalInterest[] }) {
+  return (
+    <ul className="timeline">
+      {items.map((item) => (
+        <li key={item.evidenceId}>
+          <h3>{item.title}</h3>
+          {(item.filedValue || item.capitalPercentage != null || item.shareCount != null || item.valuationEuro != null) && (
+            <dl className="position-dates">
+              {item.filedValue && <div><dt>Date de dépôt</dt><dd>{formatCivilDate(item.filedValue)}</dd></div>}
+              {item.capitalPercentage != null && <div><dt>Part du capital</dt><dd>{formatInterestQuantity(item.capitalPercentage)} %</dd></div>}
+              {item.shareCount != null && <div><dt>Nombre de parts</dt><dd>{formatInterestQuantity(item.shareCount)}</dd></div>}
+              {item.valuationEuro != null && <div><dt>Valeur déclarée</dt><dd>{formatInterestQuantity(item.valuationEuro)} €</dd></div>}
+            </dl>
+          )}
+          <EvidenceList sources={[interestEvidence(item)]} />
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export async function CanonicalPositionsPage({ id, kind, after }: { id: string; kind: Kind; after?: string }) {
   const [entity, page] = await Promise.all([readCanonicalEntity(id), readCanonicalChronology(id, after)]);
@@ -32,10 +58,12 @@ export async function CanonicalPositionsPage({ id, kind, after }: { id: string; 
 
 export async function CanonicalEntityProfile({ entity, after }: { entity: CanonicalEntity; after?: string }) {
   const identityState = entity.kind === "person" ? entity.identityState : null;
-  const [page, identity] = await Promise.all([
+  const [page, identity, interests] = await Promise.all([
     readCanonicalPositions(entity.id, after).catch(() => null),
     identityState === "corroborated" ? readCanonicalIdentity(entity.id).catch(() => null) : null,
+    entity.kind === "person" ? readCanonicalInterests(entity.id, undefined, 3).catch(() => null) : null,
   ]);
+  const interestItems = interests?.items ?? [];
   const showIdentity = identityState === "corroborated" || identityState === "provisional";
   const url = entityPath(entity);
   const positions = page?.items.map(canonicalPosition) ?? [];
@@ -49,6 +77,7 @@ export async function CanonicalEntityProfile({ entity, after }: { entity: Canoni
           <Link className="filter" href={`${url}/decisions`}>Décisions officielles</Link>
           <Link className="filter" href={`${url}/collaborations`}>Collaborations parlementaires</Link>
           <Link className="filter" href={`${url}/collaborations-declarees`}>Collaborations déclarées</Link>
+          {interestItems.length > 0 && <Link className="filter" href={`${url}/interets`}>{declaredInterestsTitle}</Link>}
           <Link className="filter" href={`${url}/votes`}>Votes</Link>
           <Link className="filter" href={`${url}/amendements`}>Amendements</Link>
         </> : <>
@@ -59,14 +88,22 @@ export async function CanonicalEntityProfile({ entity, after }: { entity: Canoni
         </>}
       </nav>
       <div className="profile-columns">
-        <section className="profile-section profile-primary">
-          <h2>Fonctions documentées</h2>
-          {page ? <Timeline positions={positions} entity={entity} /> : <Empty>Fonctions indisponibles.</Empty>}
-          {(after || page?.next != null) && <nav className="filters" aria-label="Pages des fonctions">
-            {after && <Link className="filter" href={url}>Premières fonctions</Link>}
-            {page?.next != null && <Link className="filter" href={withQuery(url, { after: page.next })}>Fonctions suivantes</Link>}
-          </nav>}
-        </section>
+        <div>
+          <section className="profile-section profile-primary">
+            <h2>Fonctions documentées</h2>
+            {page ? <Timeline positions={positions} entity={entity} /> : <Empty>Fonctions indisponibles.</Empty>}
+            {(after || page?.next != null) && <nav className="filters" aria-label="Pages des fonctions">
+              {after && <Link className="filter" href={url}>Premières fonctions</Link>}
+              {page?.next != null && <Link className="filter" href={withQuery(url, { after: page.next })}>Fonctions suivantes</Link>}
+            </nav>}
+          </section>
+          {interestItems.length > 0 && <section className="profile-section">
+            <h2>{declaredInterestsTitle}</h2>
+            <p>{declaredInterestsDescription}</p>
+            <DeclaredInterests items={interestItems} />
+            <Link className="text-link" href={`${url}/interets`}>Voir toutes les participations déclarées</Link>
+          </section>}
+        </div>
         <aside className="profile-sidebar">
           <h2>{showIdentity ? "Identité professionnelle" : "Source de la fiche"}</h2>
           {showIdentity && <dl className="metadata">

@@ -1,11 +1,14 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
 internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConnector
 {
-    private const string MappingVersion = "3";
+    private const string MappingVersion = "4";
 
     public string SourceKey => HatvpConnector.Source;
 
@@ -54,6 +57,27 @@ internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConne
             mapped.PersonId, mapped.ExternalId, mapped.Version, declaration.Type.Value, mapped.FiledAt,
             declaration.FiledAt?.Precision));
 
+        var participationOccurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var holding in declaration.FinancialParticipations)
+        {
+            if (HatvpDeclarationMapping.ProfessionalLabel(holding.Issuer) is not { } issuer)
+                continue;
+
+            var issuerName = issuer.Normalize(NormalizationForm.FormC).ToUpperInvariant();
+            var issuerKey = Digest(mapped.ExternalId, issuerName);
+            var fingerprint = Digest(issuerKey, Quantity(holding.CapitalPercentage),
+                Quantity(holding.ShareCount), Quantity(holding.ValuationEuro));
+            var occurrence = participationOccurrences.GetValueOrDefault(fingerprint) + 1;
+            participationOccurrences[fingerprint] = occurrence;
+            var id = $"hatvp:interest:{Digest(mapped.Version, fingerprint)}:{occurrence.ToString(CultureInfo.InvariantCulture)}";
+            // The filing does not identify individual holdings. Withdrawal follows the
+            // disclosed issuer within the same filing even if its quantities change.
+            ObservationWithdrawalKey[] keys = [..roleKeys, new("observation", $"hatvp:interest-issuer:{issuerKey}", CarryForward: true)];
+            observations.Add(new InterestObservation(Evidence(id, holding.Locator, keys), mapped.PersonId,
+                mapped.Id, "direct_financial_participation", issuer, holding.CapitalPercentage, holding.ShareCount,
+                holding.ValuationEuro));
+        }
+
         var activities = declaration.Activities.ToDictionary(item => item.Locator, StringComparer.Ordinal);
         var organizations = new HashSet<string>(StringComparer.Ordinal);
         foreach (var position in mapped.Positions)
@@ -89,4 +113,9 @@ internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConne
 
     // Unparsed field contents may be arbitrary and the graph importer never published them.
     private static string? ParsedDateText(HatvpDate? date) => date?.Value is null ? null : date.SourceText;
+
+    private static string? Quantity(decimal? value) => value?.ToString("G29", CultureInfo.InvariantCulture);
+
+    private static string Digest(params string?[] parts) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(parts)));
 }

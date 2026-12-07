@@ -105,6 +105,22 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             var items = await reads.DeclarationsAsync(id, after, size + 1, token);
             return Results.Ok(Page(items, size, item => item.EvidenceId));
         });
+
+        routes.MapGet("/entities/{id:guid}/interests", async (Guid id, long? after, int? limit,
+            CanonicalReads reads, HttpContext context, CancellationToken token) =>
+        {
+            if (after is < 0 || limit is < 1 or > 100)
+                return Results.BadRequest();
+
+            var size = limit ?? 25;
+            var rows = await reads.InterestsAsync(id, after, size + 1, token);
+            if (rows.Count == 0)
+                return Results.NotFound();
+
+            var items = rows.Where(row => row.EvidenceId.HasValue).AsList();
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(Page(items, size, row => row.EvidenceId.GetValueOrDefault()));
+        });
     }
 
     private static object Page<T, TKey>(List<T> rows, int limit, Func<T, TKey> cursor) where TKey : struct =>
@@ -513,6 +529,60 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             """, new { id, after, limit }, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
     }
 
+    private async Task<List<InterestDetail>> InterestsAsync(Guid id, long? after, int limit, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
+            cancellationToken: cancellationToken));
+        var rows = (await connection.QueryAsync<InterestDetail>(new CommandDefinition("""
+            WITH root AS MATERIALIZED (
+                SELECT entity_id FROM read_model.resolve_graph_node(@id) WHERE kind = 'person'
+            ), interests AS MATERIALIZED (
+                SELECT visible.*
+                FROM root
+                CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
+                JOIN LATERAL (
+                    SELECT interest.*
+                    FROM knowledge.declaration AS filing
+                    JOIN knowledge.interest AS candidate ON candidate.declaration_observation_id = filing.observation_id
+                    JOIN LATERAL (
+                        SELECT * FROM read_model.interest
+                        WHERE observation_id = candidate.observation_id AND person_id = filing.person_id LIMIT 1
+                    ) AS interest ON true
+                    WHERE filing.person_id = member.entity_id AND candidate.observation_id > coalesce(@after::bigint, 0)
+                    ORDER BY candidate.observation_id LIMIT @limit
+                ) AS visible ON true
+                ORDER BY visible.observation_id LIMIT @limit
+            )
+            SELECT interests.observation_id AS EvidenceId, interests.issuer_name AS Title, interests.interest_kind AS InterestKind,
+                   interests.source, interests.revision, observation.external_id AS ObservationKey,
+                   observation.locator, observation.assertion_kind AS AssertionKind,
+                   document.title AS Document, document.url AS DocumentUrl, document.version AS DocumentVersion,
+                   document.producer, document.license, observation.document_references AS OtherReferences,
+                   interests.filed_value AS FiledValue, interests.filed_precision AS FiledPrecision,
+                   interests.capital_percentage::text AS CapitalPercentage, interests.share_count::text AS ShareCount,
+                   interests.valuation_euro::text AS ValuationEuro, official.url AS DeclarationUrl
+            FROM root
+            LEFT JOIN interests ON true
+            LEFT JOIN ingestion.observation AS observation ON observation.id = interests.observation_id
+            LEFT JOIN ingestion.document AS document ON document.id = interests.document_id
+            LEFT JOIN LATERAL (
+                SELECT min(candidate.dossier_url) AS url
+                FROM (
+                    SELECT DISTINCT proof.dossier_url
+                    FROM ingestion.active_hatvp_parliament_xml_proof AS proof
+                    WHERE (proof.declaration_id, proof.declaration_version) = (interests.provider_id, interests.provider_version)
+                    LIMIT 2
+                ) AS candidate
+                HAVING count(*) = 1
+            ) AS official ON interests.source = 'hatvp'
+            ORDER BY interests.observation_id
+            """, new { id, after, limit }, transaction, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+        await transaction.CommitAsync(cancellationToken);
+        return rows;
+    }
+
     internal sealed record PositionDetail(long EvidenceId, Guid PersonId, Guid? OrganizationId, string Title,
         string PositionKind, string TemporalStatus, string? ObservedOn, string? PublishedOn, string? EffectiveFrom, string? EffectiveTo,
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict, bool? DeclaredRetained,
@@ -534,6 +604,10 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
     private sealed record DeclarationDetail(long EvidenceId, Guid PersonId, string Source, string ProviderId,
         string ProviderVersion, string DeclarationKind, string? FiledOn, string? FiledPrecision, string ObservationKey,
         string Locator, string DocumentUrl, string DocumentVersion, string DocumentSha256, string License);
+    private sealed record InterestDetail(long? EvidenceId, string Title, string InterestKind, string Source, long? Revision,
+        string ObservationKey, string Locator, string AssertionKind, string Document, string DocumentUrl, string DocumentVersion,
+        string Producer, string License, string[] OtherReferences, string? FiledValue, string? FiledPrecision,
+        string? CapitalPercentage, string? ShareCount, string? ValuationEuro, string? DeclarationUrl);
     private sealed record RelationshipDetail(long EvidenceId, Guid SubjectId, Guid ObjectId, string RelationshipType,
         string? ObservedOn, string Source, string AssertionKind, string ObservationKey, string Locator, string Producer,
         string Document, string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,

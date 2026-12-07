@@ -134,7 +134,7 @@ export function chronologyCursor(value: string) {
   }) && BigInt(parts[3]) <= 9223372036854775807n ? value : undefined;
 }
 
-function canonicalReference(source: CanonicalSource & { revision: number }, scope: string) {
+export function canonicalReference(source: CanonicalSource & { revision: number }, scope: string) {
   if (!Number.isSafeInteger(source.revision) || source.revision < 1 || !source.observationKey) return undefined;
   const key = Buffer.from(source.observationKey, "utf8").toString("base64url");
   if (key.length > 2048) return undefined;

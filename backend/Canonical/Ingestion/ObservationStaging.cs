@@ -26,6 +26,7 @@ internal static class ObservationStaging
             lobbying_exercise_id bigint, lobbying_published_at timestamp, lobbying_publication_value text,
             lobbying_domains text[], lobbying_former_client boolean, lobbying_expense_band_euro text, lobbying_actions jsonb,
             prevention_reference_url text, ethics_outcome text, recusal_scope text, recusal_transfer_to text,
+            declaration_key text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
             suppressed boolean NOT NULL DEFAULT false
         ) ON COMMIT DROP
         """;
@@ -117,6 +118,11 @@ internal static class ObservationStaging
             SELECT source_record_id FROM observation_stage WHERE kind IN ('nominal_decision', 'declaration') AND suppressed
         );
 
+        UPDATE observation_stage AS stage SET suppressed = true
+        FROM observation_stage AS filing
+        WHERE NOT stage.suppressed AND stage.kind = 'interest' AND filing.kind = 'declaration' AND filing.suppressed
+          AND (stage.declaration_key, stage.subject_key) = (filing.external_id, filing.subject_key);
+
         WITH withdrawn_entities AS (
             SELECT entity_key FROM observation_stage WHERE suppressed AND entity_key IS NOT NULL
         )
@@ -189,6 +195,16 @@ internal static class ObservationStaging
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'declaration';
 
+        INSERT INTO ingestion.interest_observation (
+            observation_id, batch_id, person_key, declaration_observation_id, interest_kind, issuer_name,
+            capital_percentage, share_count, valuation_euro)
+        SELECT stage.observation_id, @id, stage.subject_key, filing.observation_id, stage.business_kind, stage.first_label,
+               stage.capital_percentage, stage.share_count, stage.valuation_euro
+        FROM observation_stage AS stage
+        LEFT JOIN observation_stage AS filing ON filing.kind = 'declaration' AND NOT filing.suppressed
+            AND (filing.external_id, filing.subject_key) = (stage.declaration_key, stage.subject_key)
+        WHERE NOT stage.suppressed AND stage.kind = 'interest';
+
         INSERT INTO ingestion.lobbying_exercise_observation (
             observation_id, batch_id, organization_key, exercise_id, starts_on, ends_on, published_at, publication_value,
             expense_band_euro)
@@ -255,6 +271,7 @@ internal static class ObservationStaging
         RelationshipObservation => "relationship",
         NominalDecisionObservation => "nominal_decision",
         DeclarationObservation => "declaration",
+        InterestObservation => "interest",
         LobbyingExerciseObservation => "lobbying_exercise",
         LobbyingActivityObservation => "lobbying_activity",
         LobbyingClientObservation => "lobbying_client",
@@ -285,7 +302,8 @@ internal static class ObservationStaging
                 employer_person_key, employer_position_key, municipality_code, municipality_code_locator,
                 lobbying_exercise_id, lobbying_published_at,
                 lobbying_publication_value, lobbying_domains, lobbying_former_client, lobbying_expense_band_euro, lobbying_actions,
-                prevention_reference_url, ethics_outcome, recusal_scope, recusal_transfer_to)
+                prevention_reference_url, ethics_outcome, recusal_scope, recusal_transfer_to,
+                declaration_key, capital_percentage, share_count, valuation_euro)
             FROM STDIN (FORMAT BINARY)
             """, cancellationToken);
 
@@ -383,6 +401,11 @@ internal static class ObservationStaging
             await WriteTextAsync(opinion?.Outcome);
             await WriteTextAsync(recusal?.Scope);
             await WriteTextAsync(recusal?.TransferTo);
+            var interest = observation as InterestObservation;
+            await WriteTextAsync(interest?.DeclarationKey);
+            await WriteNumericAsync(interest?.CapitalPercentage);
+            await WriteNumericAsync(interest?.ShareCount);
+            await WriteNumericAsync(interest?.ValuationEuro);
         }
 
         await import.CompleteAsync(cancellationToken);
@@ -398,6 +421,10 @@ internal static class ObservationStaging
         Task WriteBooleanAsync(bool? value) => value is null
             ? import.WriteNullAsync(cancellationToken)
             : import.WriteAsync(value.Value, NpgsqlDbType.Boolean, cancellationToken);
+
+        Task WriteNumericAsync(decimal? value) => value is null
+            ? import.WriteNullAsync(cancellationToken)
+            : import.WriteAsync(value.Value, NpgsqlDbType.Numeric, cancellationToken);
 
         Task WriteListAsync(IReadOnlyList<string>? values) => values is null
             ? import.WriteNullAsync(cancellationToken)
@@ -428,6 +455,8 @@ internal static class ObservationStaging
                 SubjectKey: decision.PersonKey, EffectiveFrom: decision.EffectiveOn),
             DeclarationObservation declaration => new Attributes(BusinessKind: declaration.DeclarationKind,
                 SubjectKey: declaration.PersonKey),
+            InterestObservation interest => new Attributes(FirstLabel: interest.IssuerName, BusinessKind: interest.InterestKind,
+                SubjectKey: interest.PersonKey),
             LobbyingExerciseObservation exercise => new Attributes(SubjectKey: exercise.OrganizationKey,
                 EffectiveFrom: exercise.StartsOn, EffectiveTo: exercise.EndsOn),
             LobbyingActivityObservation activity => new Attributes(FirstLabel: activity.Subject, SecondLabel: activity.ActivityId,
