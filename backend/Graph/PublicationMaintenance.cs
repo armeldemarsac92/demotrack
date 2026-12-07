@@ -11,7 +11,8 @@ internal sealed partial class GraphStore
         // Serialize deletion with the source writes managed by WriteOwnedAsync.
         var rows = await ExecuteAsync(
             $$$"""
-            MATCH (withdrawal:Withdrawal {id: $id})
+            OPTIONAL MATCH (collaboration:ParliamentaryCollaboration {id: $id})
+            MATCH (withdrawal:Withdrawal {id: coalesce(collaboration.withdrawalId, $id)})
             CALL () {
                 MATCH (state:SourceState)
                 WITH state ORDER BY state.id
@@ -34,9 +35,10 @@ internal sealed partial class GraphStore
             WITH withdrawal, target, COLLECT {
                 WITH targets, target
                 WHERE $id STARTS WITH 'hatvp:position:' AND (size(targets) = 0 OR target:Position)
-                MATCH (person:Person)-[:HELD]->(successor:Position {legacyId: $id, kind: 'public_mandate'})
+                MATCH (person:Person)-[:HELD]->(successor:Position)
                     -[:DECLARED_IN]->(declaration:Declaration)
                 WHERE successor.id STARTS WITH 'hatvp:position:' AND successor.id <> $id
+                    AND (successor.previousId = $id OR (successor.legacyId = $id AND successor.kind = 'public_mandate'))
                     AND NOT (successor:Organization OR successor:SourceDocument)
                     AND declaration.id STARTS WITH 'hatvp:declaration:'
                     AND EXISTS { MATCH (person)-[:DECLARED]->(declaration) }
@@ -51,14 +53,60 @@ internal sealed partial class GraphStore
                     })
                 RETURN DISTINCT successor
                 UNION
-                WITH targets, target
-                WHERE $id STARTS WITH 'biographies:position:ecologie-' AND (size(targets) = 0 OR target:Position)
-                MATCH (person:Person)-[:HELD]->(successor:Position {previousId: $id})
-                WHERE successor.id STARTS WITH 'biographies:position:ecologie-'
+                WITH withdrawal
+                MATCH (scope:Withdrawal {id: withdrawal.mandateGroupId}),
+                    (person:Person)-[:HELD]->(successor:Position {mandateGroupId: scope.id, kind: 'elected_mandate'})
+                        -[:DECLARED_IN]->(declaration:Declaration)
+                WHERE successor.id <> $id AND NOT successor.id IN coalesce(scope.retainedMandateIds, [])
+                    AND successor.id STARTS WITH 'hatvp:position:' AND declaration.id STARTS WITH 'hatvp:declaration:'
                     AND NOT (successor:Organization OR successor:SourceDocument)
-                    AND (target IS NULL OR EXISTS { MATCH (person)-[:HELD]->(target) })
+                    AND EXISTS { MATCH (person)-[:DECLARED]->(declaration) }
+                    AND NOT EXISTS { MATCH (other:Person)-[:HELD]->(successor) WHERE other <> person }
+                    AND NOT EXISTS { MATCH (successor)-[:DECLARED_IN]->(other:Declaration) WHERE other <> declaration }
+                RETURN DISTINCT successor
+                UNION
+                WITH targets, target, withdrawal
+                WHERE $id STARTS WITH 'biographies:position:ecologie-' AND (size(targets) = 0 OR target:Position)
+                MATCH (person:Person {id: 'biographies:person:' + split($id, ':')[2]})-[:HELD]->(successor:Position)
+                WHERE successor.id STARTS WITH 'biographies:position:ecologie-' AND successor.id <> $id
+                    AND NOT (successor:Organization OR successor:SourceDocument)
+                    AND (
+                        $id IN successor.biographyAliases OR successor.id IN target.biographyAliases
+                        OR ($id IN successor.biographyWithdrawalKeys AND coalesce(withdrawal.biographyRoleWide, true))
+                        OR EXISTS {
+                            MATCH (person)-[:HELD]->(resolved:Position)
+                            WHERE $id IN resolved.biographyAliases AND successor.id IN resolved.biographyAliases
+                        }
+                        OR (successor.previousId = $id AND NOT EXISTS {
+                            MATCH (person)-[:HELD]->(resolved:Position)
+                            WHERE resolved.biographyGroupId IS NOT NULL
+                                AND (resolved.id = $id OR $id IN resolved.biographyAliases)
+                        } AND (target IS NULL OR EXISTS {
+                            MATCH (target)-[earlier:SUPPORTED_BY]->(:SourceDocument {connector: 'ecologie-biographies'})
+                            MATCH (successor)-[later:SUPPORTED_BY]->(:SourceDocument {connector: 'ecologie-biographies'})
+                            WHERE earlier.startDate = later.startDate OR earlier.endDate = later.endDate
+                        }))
+                    )
                 RETURN DISTINCT successor
             } AS correctedPositions, COLLECT {
+                MATCH (observation:ParliamentaryCollaboration {withdrawalId: withdrawal.id})
+                RETURN observation
+                UNION
+                MATCH (guard:ParliamentaryCollaborationGuard {id: withdrawal.collaborationDeputyId})
+                MATCH (:Person {id: guard.id})-[:HAS_COLLABORATION]->(observation:ParliamentaryCollaboration)
+                    -[:SUPPORTED_BY]->(document:SourceDocument)
+                WHERE NOT observation.withdrawalId IN guard.approvedKeys AND NOT EXISTS {
+                    MATCH (event:DomainEvent {source: document.connector})-[:BASED_ON]->(document)
+                    WHERE event.aggregateSequence < guard.baselineSequence
+                    MATCH (receipt:ProcessedMessage {id: event.id})
+                    WHERE receipt.outcome IN ['projected', 'rebuilt']
+                }
+                RETURN observation
+                UNION
+                WITH target
+                MATCH (target)-[:HAS_COLLABORATION|DURING_MANDATE]-(observation:ParliamentaryCollaboration)
+                RETURN observation
+            } AS collaborations, COLLECT {
                 MATCH (target)-[link:HELD|DECLARED|SUBJECT_OF|HAS_CANDIDATE]->(fact)
                 WHERE target:Person AND fact.id IS NOT NULL
                     AND NOT (fact:Organization OR fact:SourceDocument)
@@ -107,11 +155,12 @@ internal sealed partial class GraphStore
                 MATCH (vote:UnresolvedVote {personId: $id}) RETURN vote
             } AS unresolvedVotes
             WITH withdrawal, CASE
-                    WHEN target IS NOT NULL OR size(correctedPositions) > 0 OR size(unresolvedVotes) > 0 THEN 'purged'
+                    WHEN target IS NOT NULL OR size(correctedPositions) > 0 OR size(unresolvedVotes) > 0
+                        OR size(collaborations) > 0 THEN 'purged'
                     WHEN withdrawal.purgedAt IS NOT NULL THEN 'already_purged'
                     ELSE 'unsupported_or_missing_target'
                 END AS status,
-                correctedPositions + CASE WHEN target IS NULL THEN [] ELSE [target] + personalFacts
+                collaborations + correctedPositions + CASE WHEN target IS NULL THEN [] ELSE [target] + personalFacts
                     + [entry IN declarationPositions WHERE entry.exclusive | entry.position] END AS facts,
                 [entry IN declarationPositions WHERE NOT entry.exclusive | entry.position.id] AS preservedPositionIds,
                 emptyReviews, unresolvedVotes
@@ -210,6 +259,24 @@ internal sealed partial class GraphStore
                 WITH DISTINCT proof
                 DELETE proof
                 RETURN count(*) AS deletedProofs
+            }
+            CALL (facts) {
+                UNWIND facts AS position
+                MATCH (person:Person)-[:HELD]->(position:Position)
+                    -[proof:SUPPORTED_BY]->(notice:SourceDocument {connector: 'ecologie-biographies'})
+                WITH person, position, min(notice.collectedAt) AS observedAt,
+                    collect(DISTINCT coalesce(proof.startDate, '') + '|' + coalesce(proof.endDate, '')) AS periods
+                MERGE (tombstone:Withdrawal {id: position.id})
+                ON CREATE SET tombstone.createdAt = $now, tombstone.reason = 'privacy-purge'
+                // Tombstones generated by a period-specific purge inherit the fact's individual scope.
+                SET tombstone.biographyGroupId = coalesce(position.biographyGroupId, position.previousId, position.id),
+                    tombstone.biographyStable = position.biographyGroupId IS NOT NULL,
+                    tombstone.biographyObservedAt = observedAt, tombstone.biographyPeriods = coalesce(position.biographyPeriods, periods),
+                    tombstone.biographyAliases = position.biographyAliases, tombstone.biographyLegacyId = position.legacyId,
+                    tombstone.biographyWithdrawalKeys = position.biographyWithdrawalKeys,
+                    tombstone.biographyRoleWide = CASE WHEN position.id <> $id THEN coalesce(tombstone.biographyRoleWide, false)
+                        ELSE tombstone.biographyRoleWide END
+                MERGE (person)-[:WITHDRAWN_BIOGRAPHY_POSITION]->(tombstone)
             }
             // These positions were hidden through their declaration and remain hidden after its deletion.
             FOREACH (positionId IN preservedPositionIds |

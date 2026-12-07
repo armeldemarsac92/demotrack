@@ -22,14 +22,16 @@ internal sealed partial class GraphStore
                 ON CREATE SET person.name = row.name, person.searchName = row.name, person.resolutionStatus = 'source-scoped',
                     person.createdAt = document.collectedAt, person.externalId = row.externalId
                 MERGE (person)-[proof:SUPPORTED_BY]->(document)
-                SET proof.locator = row.locator, proof.name = row.name
+                SET proof.locator = row.locator, proof.name = row.name,
+                    proof.declaredProfession = row.declaredProfession, proof.professionLocator = row.professionLocator
                 """,
                 new Dictionary<string, object?>
                 {
                     ["rows"] = actors.Select(actor => new Dictionary<string, object?>
                     {
                         ["externalId"] = actor.ExternalId, ["name"] = actor.Name,
-                        ["locator"] = actor.Locator
+                        ["locator"] = actor.Locator, ["declaredProfession"] = actor.DeclaredProfession,
+                        ["professionLocator"] = actor.ProfessionLocator
                     }).ToArray()
                 }, token, source, allowEmpty: true);
         }

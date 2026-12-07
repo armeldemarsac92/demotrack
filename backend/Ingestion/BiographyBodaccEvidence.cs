@@ -1,208 +1,491 @@
-using System.Net;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
 
-internal static class BiographyBodaccEvidence
+internal static partial class BiographyBodaccEvidence
 {
-    private const string Siren = "389522152";
-    private const string Company = "GROUPAMA ASSET MANAGEMENT";
-    private const string RegistrationId = "B200801102803";
-    private const string RegistrationDate = "2008-06-25";
-    private const string FundId = "B200801121165";
-    private const string FundName = "SECURI - GAN ( SICAV COURT TERME )";
-    private const string FundSiren = "324755966";
-    private const string FundDate = "2008-06-27";
-    private const string FundLegalForm = "Société d'investissements à capital variable";
+    private const string ManifestPath = "Data/biographies-bodacc.json";
     private const string LegalPerson = "pm";
-    private const string Representation = "représentée par LESCURE, Roland,";
-    private const string Administrator = "modification de l'Administrateur";
-    private const string SystemeUSiren = "304602956";
-    private const string SystemeUFormerName = "SYSTEME U CENTRALE NATIONALE";
-    private const string SystemeURenamedName = "COOPERATIVE U ENSEIGNE";
-    private const string SystemeUFormerNameId = "B201701461424";
-    private const string SystemeURenamedId = "B201701461446";
-    private const string SystemeUNoticeDate = "2017-08-02";
-    private const string SystemeULegalForm = "Société coopérative à forme anonyme à capital variable";
-    private const string SystemeUPresident = "Président du conseil d'administration Directeur général : PAPIN Serge modification le 21 Février 2005";
-    private const string DenominationModification = "Modification de la dénomination.";
-    private const string ModificationFields = ",familleavis,modificationsgenerales";
-    private const string Records = "https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records";
-    private const int MaxResponseBytes = 32 * 1024;
+    private const string NameChange = "Modification de la dénomination.";
     private static readonly string[] RequiredOfficeFields = ["numeroVoie", "typeVoie", "nomVoie", "codePostal", "ville"];
-
-    public static bool IsGroupamaRole(BiographyNotice notice, BiographyPosition position) =>
-        notice.Id == "lescure-roland" && notice.GivenName == "Roland" && notice.FamilyName == "Lescure" &&
-        notice.Url.AbsoluteUri == "https://presse.economie.gouv.fr/roland-lescure-114396/" &&
-        position.Id == "direction-groupama-asset-management" && position.OrganizationId == "groupama-asset-management" &&
-        position.OrganizationName == "Groupama Asset Management" && position.Sector == "private" &&
-        position.Title == "Directeur général adjoint et directeur des gestions" &&
-        position.StartsAt == "2006" && position.EndsAt == "2009";
-
-    public static async Task<BiographyOrganizationAttestation?> ObserveGroupamaAsync(HttpClient client,
-        TimeProvider clock, CancellationToken token)
+    private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web)
     {
-        var url = new Uri(RecordsUrl($"id in ('{RegistrationId}','{FundId}')"));
-        using var json = await ReadNoticesAsync(client, url, token);
-        if (json is null)
-            return null;
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
 
-        var records = json.RootElement.GetProperty("results");
-        if (json.RootElement.GetProperty("total_count").GetInt32() != 2 || records.GetArrayLength() != 2)
-            return null;
+    public static async Task<IReadOnlyDictionary<(string, string), BodaccCorroboration>> ReadManifestAsync(CancellationToken token)
+    {
+        await using var manifest = File.OpenRead(Path.Combine(AppContext.BaseDirectory, ManifestPath));
+        if (manifest.Length > 128 * 1024)
+            throw new InvalidDataException("Le manifeste BODACC dépasse la taille maximale.");
 
-        var registration = records.EnumerateArray().SingleOrDefault(record => record.GetProperty("id").GetString() == RegistrationId);
-        var fund = records.EnumerateArray().SingleOrDefault(record => record.GetProperty("id").GetString() == FundId);
-        if (registration.ValueKind != JsonValueKind.Object || fund.ValueKind != JsonValueKind.Object)
-            return null;
+        var entries = await JsonSerializer.DeserializeAsync<BodaccCorroboration[]>(manifest, ManifestJson, token);
+        if (entries is null || entries.Length > 40 || entries.Any(entry => entry is null || !ValidEntry(entry)) ||
+            entries.Select(entry => (entry.NoticeId, entry.PositionId)).Distinct().Count() != entries.Length)
+            throw new InvalidDataException("Le manifeste BODACC contient un rattachement invalide ou dupliqué.");
 
-        using var registrationDetails = ReadDetails(registration);
-        using var fundDetails = ReadDetails(fund);
-        var company = registrationDetails.RootElement.GetProperty("personne");
-        var sicav = fundDetails.RootElement.GetProperty("personne");
-        if (!IsUnit(registration, company, RegistrationDate, Siren, Company) ||
-            !IsUnit(fund, sicav, FundDate, FundSiren, FundName) ||
-            sicav.GetProperty("formeJuridique").GetString() != FundLegalForm ||
-            !HasGroupamaRepresentative(sicav.GetProperty("administration").GetString()))
-            return null;
-
-        var companyOffice = ReadRegisteredOffice(company);
-        var fundOffice = ReadRegisteredOffice(sicav);
-        if (!companyOffice.SequenceEqual(fundOffice) || RequiredOfficeFields.Any(field =>
-            !companyOffice.TryGetValue(field, out var value) || string.IsNullOrWhiteSpace(value)))
-            return null;
-
-        var observedAt = clock.GetUtcNow().ToString("O");
-        return new BiographyOrganizationAttestation(Siren,
-        [
-            Evidence(RegistrationId, RegistrationDate, observedAt, "Avis de modification de Groupama Asset Management",
-                "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, $.personne.adresseSiegeSocial",
-                "official-act", new { name = Company, siren = Siren, personType = LegalPerson, registeredOffice = companyOffice }),
-            Evidence(FundId, FundDate, observedAt, "Avis de modification de la SICAV SECURI-GAN",
-                "registre et listepersonnes $.personne.administration (représentation de Groupama Asset Management), $.personne.adresseSiegeSocial",
-                "administrative", new
-                {
-                    name = FundName, siren = FundSiren, personType = LegalPerson, legalForm = FundLegalForm,
-                    representation = $"{Administrator} {Company} {Representation}", registeredOffice = fundOffice
-                })
-        ]);
+        return entries.ToDictionary(entry => (entry.NoticeId, entry.PositionId));
     }
 
-    public static async Task<BiographyOrganizationAttestation?> ObserveSystemeUAsync(HttpClient client,
-        TimeProvider clock, CancellationToken token)
+    private static bool ValidEntry(BodaccCorroboration entry) =>
+        entry.NoticeUrl is { IsAbsoluteUri: true, Scheme: "https" } &&
+        !new[] { entry.NoticeId, entry.GivenName, entry.FamilyName, entry.PositionId, entry.OrganizationId,
+            entry.OrganizationName, entry.PositionTitle }.Any(string.IsNullOrWhiteSpace) &&
+        (entry.EmployerAlias is null || entry.EmployerAlias is
+            { ReferenceUrl: { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 } } alias &&
+            !string.IsNullOrWhiteSpace(alias.Locator) && !string.IsNullOrWhiteSpace(alias.RegisteredName) &&
+            SameDesignation(entry.OrganizationName, alias.Designation)) &&
+        ValidProofInput(entry);
+
+    private static bool ValidProofInput(BodaccCorroboration entry)
     {
-        var url = new Uri(RecordsUrl($"id in ('{SystemeUFormerNameId}','{SystemeURenamedId}')", ModificationFields));
-        using var json = await ReadNoticesAsync(client, url, token);
-        if (json is null)
-            return null;
-
-        var records = json.RootElement.GetProperty("results");
-        if (json.RootElement.GetProperty("total_count").GetInt32() != 2 || records.GetArrayLength() != 2)
-            return null;
-
-        var formerName = records.EnumerateArray().SingleOrDefault(record => record.GetProperty("id").GetString() == SystemeUFormerNameId);
-        var renamed = records.EnumerateArray().SingleOrDefault(record => record.GetProperty("id").GetString() == SystemeURenamedId);
-        if (!IsSystemeUNotice(formerName, SystemeUFormerName) || !IsSystemeUNotice(renamed, SystemeURenamedName))
-            return null;
-
-        using var changes = JsonDocument.Parse(renamed.GetProperty("modificationsgenerales").GetString() ?? "");
-        if (changes.RootElement.GetProperty("descriptif").GetString()?.StartsWith(DenominationModification, StringComparison.Ordinal) != true)
-            return null;
-
-        const string companyAndRole = "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, $.personne.formeJuridique, $.personne.administration (président du conseil d’administration et directeur général : Serge Papin)";
-        var observedAt = clock.GetUtcNow().ToString("O");
-        return new BiographyOrganizationAttestation(SystemeUSiren,
-        [
-            Evidence(SystemeUFormerNameId, SystemeUNoticeDate, observedAt, "Avis de modification de Système U Centrale Nationale",
-                companyAndRole, "official-act", new
-                {
-                    name = SystemeUFormerName, siren = SystemeUSiren, personType = LegalPerson,
-                    legalForm = SystemeULegalForm, role = SystemeUPresident
-                }, ModificationFields),
-            Evidence(SystemeURenamedId, SystemeUNoticeDate, observedAt, "Avis de changement de dénomination en Coopérative U Enseigne",
-                $"{companyAndRole} ; modificationsgenerales $.descriptif (changement de dénomination)", "administrative", new
-                {
-                    name = SystemeURenamedName, siren = SystemeUSiren, personType = LegalPerson,
-                    legalForm = SystemeULegalForm, role = SystemeUPresident, modification = DenominationModification
-                }, ModificationFields)
-        ]);
-    }
-
-    private static async Task<JsonDocument?> ReadNoticesAsync(HttpClient client, Uri url, CancellationToken token)
-    {
-        using var activity = Telemetry.Activities.StartActivity("organization.resolve");
-        activity?.SetTag("source", "bodacc");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
-            return null;
-
-        response.EnsureSuccessStatusCode();
-        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != url ||
-            response.Content.Headers.ContentType?.MediaType != "application/json")
-            return null;
-
-        await response.Content.LoadIntoBufferAsync(MaxResponseBytes, timeout.Token);
-        return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
-    }
-
-    private static bool IsSystemeUNotice(JsonElement announcement, string name)
-    {
-        if (announcement.ValueKind != JsonValueKind.Object || announcement.GetProperty("familleavis").GetString() != "modification")
+        var mandate = !string.IsNullOrWhiteSpace(entry.MandateTitle) && entry.RepresentationRole is null;
+        if (entry.RequireDenominationChange && !mandate)
             return false;
 
-        using var details = ReadDetails(announcement);
-        var company = details.RootElement.GetProperty("personne");
-        return IsUnit(announcement, company, SystemeUNoticeDate, SystemeUSiren, name) &&
-            company.GetProperty("formeJuridique").GetString() == SystemeULegalForm &&
-            company.GetProperty("administration").GetString()?.Split(';', StringSplitOptions.TrimEntries)
-                .Count(entry => entry == SystemeUPresident) == 1;
+        if (entry.Discovery is { } discovery)
+            return mandate && entry.Primary is null && entry.Supporting is null && entry.SupportingThrough is null &&
+                EntrepriseConnector.IsSiren(discovery.Siren) && discovery.From != default && discovery.From < discovery.Through &&
+                discovery.SirenSource is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 } &&
+                !string.IsNullOrWhiteSpace(discovery.SirenLocator);
+
+        if (entry.Primary is not { } primary || !ValidReference(primary))
+            return false;
+
+        if (entry.Supporting is not { } supporting)
+            return mandate && entry.SupportingThrough >= primary.PublishedAt;
+
+        return entry.SupportingThrough is null && ValidReference(supporting) && primary.Id != supporting.Id &&
+            primary.PublishedAt <= supporting.PublishedAt &&
+            (mandate && primary.Siren == supporting.Siren ||
+                entry.MandateTitle is null && !string.IsNullOrWhiteSpace(entry.RepresentationRole) &&
+                primary.Siren != supporting.Siren && supporting.LegalForm is not null);
     }
 
-    private static JsonDocument ReadDetails(JsonElement record) =>
-        JsonDocument.Parse(record.GetProperty("listepersonnes").GetString() ?? "");
+    private static bool ValidReference(BodaccReference reference) =>
+        reference.Id is { Length: >= 2 and <= 32 } && reference.Id[0] is 'A' or 'B' &&
+        reference.Id.Skip(1).All(char.IsAsciiDigit) &&
+        reference.PublishedAt != default && EntrepriseConnector.IsSiren(reference.Siren) &&
+        !string.IsNullOrWhiteSpace(reference.Name) && !string.IsNullOrWhiteSpace(reference.Title) &&
+        !string.IsNullOrWhiteSpace(reference.Locator) &&
+        (reference.LegalForm is null || !string.IsNullOrWhiteSpace(reference.LegalForm));
 
-    private static bool IsUnit(JsonElement announcement, JsonElement company, string date, string siren, string name)
+    public static bool Matches(BodaccCorroboration entry, BiographyNotice notice, BiographyPosition position) =>
+        entry.NoticeId == notice.Id && entry.NoticeUrl.AbsoluteUri == notice.Url.AbsoluteUri &&
+        entry.GivenName == notice.GivenName && entry.FamilyName == notice.FamilyName &&
+        entry.PositionId == position.Id && entry.OrganizationId == position.OrganizationId &&
+        entry.OrganizationName == position.OrganizationName && entry.PositionTitle == position.Title &&
+        position.Sector == "private";
+
+    public static async Task<BiographyOrganizationAttestation?> ObserveAsync(HttpClient client, TimeProvider clock,
+        BodaccCorroboration entry, BiographyNotice biography, BiographyPosition position, CancellationToken token)
     {
-        var register = announcement.GetProperty("registre");
-        return announcement.GetProperty("dateparution").GetString() == date &&
-            register.GetArrayLength() > 0 && register.EnumerateArray().All(number => SameSiren(number, siren)) &&
-            company.GetProperty("typePersonne").GetString() == LegalPerson && company.GetProperty("denomination").GetString() == name &&
-            SameSiren(company.GetProperty("numeroImmatriculation").GetProperty("numeroIdentification"), siren);
-    }
+        if (!Matches(entry, biography, position) ||
+            (biography.UpdatedAt ?? biography.PublishedAt) is not { } biographyDate ||
+            (entry.Primary?.PublishedAt ?? entry.Discovery?.From) is not { } firstDate ||
+            (entry.Supporting?.PublishedAt ?? entry.SupportingThrough ?? entry.Discovery?.Through) is not { } lastDate ||
+            !WithinPosition(firstDate, position) || !WithinPosition(lastDate, position) ||
+            string.CompareOrdinal(IsoDate(lastDate), biographyDate) > 0)
+            return null;
 
-    private static bool SameSiren(JsonElement number, string siren) => number.GetString()?.Replace(" ", "") == siren;
+        var observation = clock.GetUtcNow();
+        var observedAt = observation.ToString("O");
+        if (entry.Discovery is { } discovery && entry.MandateTitle is { } discoveredMandate)
+            return await DiscoverMandatePairAsync(client, entry, position, discovery, discoveredMandate, observation, token);
 
-    private static bool HasGroupamaRepresentative(string? administration) =>
-        administration?.Split($" {Company} ", StringSplitOptions.None) is [var before, var after] &&
-        (before == Administrator || before.EndsWith($", {Administrator}", StringComparison.Ordinal)) &&
-        after.StartsWith(Representation, StringComparison.Ordinal);
+        if (entry.Primary is not { } primaryReference)
+            return null;
 
-    private static SortedDictionary<string, string?> ReadRegisteredOffice(JsonElement company)
-    {
-        var office = new SortedDictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var component in company.GetProperty("adresseSiegeSocial").EnumerateObject())
+        if (entry.Supporting is not { } reference)
+            return await DiscoverMandateProofAsync(client, entry, position, primaryReference, lastDate, observation, token);
+
+        var notices = await BodaccNotices.ReadAsync(client, primaryReference.Id, reference.Id, token);
+        if (notices is null)
+            return null;
+
+        var primary = notices.Single(notice => notice.Id == primaryReference.Id);
+        var supporting = notices.Single(notice => notice.Id == reference.Id);
+        var company = ReadCompany(primary, primaryReference);
+        var corroboratingCompany = ReadCompany(supporting, reference);
+        if (company is null || corroboratingCompany is null)
+            return null;
+
+        if (entry.MandateTitle is { } mandate)
         {
-            if (!office.TryAdd(component.Name, component.Value.GetString()))
-                throw new InvalidDataException("Le siège social BODACC contient un champ en double.");
+            var attestation = VerifyMandate(entry, position, supporting, company, corroboratingCompany,
+                primaryReference, reference, mandate, observedAt);
+            if (attestation is not null && !SameDesignation(company.LegalForm, corroboratingCompany.LegalForm) &&
+                !await BodaccNotices.NoCorrectionAsync(client, [primaryReference.Id, reference.Id], primaryReference.PublishedAt,
+                    DateOnly.FromDateTime(observation.UtcDateTime), token))
+                return null;
+
+            return attestation;
         }
-        return office;
+
+        return NamesEmployer(position.OrganizationName, company, entry.EmployerAlias)
+            ? VerifyRepresentation(entry, company, corroboratingCompany, primaryReference, reference, observedAt) : null;
     }
 
-    private static string RecordsUrl(string filter, string additionalFields = "") =>
-        $"{Records}?where={Uri.EscapeDataString(filter)}&select=id,dateparution,registre,listepersonnes{additionalFields}&limit=2";
-
-    private static BiographyOrganizationEvidence Evidence(string id, string publishedAt, string observedAt, string title,
-        string locator, string nature, object verifiedFacts, string additionalFields = "")
+    private static async Task<BiographyOrganizationAttestation?> DiscoverMandateProofAsync(HttpClient client,
+        BodaccCorroboration entry, BiographyPosition position, BodaccReference primaryReference, DateOnly lastDate,
+        DateTimeOffset observation, CancellationToken token)
     {
+        using var activity = Telemetry.Activities.StartActivity("organization.bodacc.discover");
+        var notices = await BodaccNotices.DiscoverBySirenAsync(client, primaryReference.Siren, primaryReference.PublishedAt,
+            lastDate, token);
+        activity?.SetTag("bodacc.notices", notices.Length);
+        var primary = notices.SingleOrDefault(notice => notice.Id == primaryReference.Id);
+        if (primary is null || ReadCompany(primary, primaryReference) is not { } company || entry.MandateTitle is not { } mandate)
+        {
+            activity?.SetTag("bodacc.outcome", "unverified-primary");
+            return null;
+        }
+
+        BiographyOrganizationAttestation? resolved = null;
+        foreach (var notice in notices.Where(notice => notice.Id != primaryReference.Id))
+        {
+            if (notice.PublishedAt < primaryReference.PublishedAt || notice.PublishedAt > lastDate ||
+                BodaccNotices.ReadEmbedded<BodaccPeople>(notice.People)?.Company is not { } other ||
+                DiscoveredReference(notice, other, primaryReference.Siren, company.Name) is not { } reference)
+                continue;
+
+            if (DepartingMandate(other.Administration, mandate, entry.FamilyName, entry.GivenName))
+                return null;
+
+            var candidate = VerifyMandate(entry, position, notice, company, other, primaryReference, reference, mandate,
+                observation.ToString("O"));
+            if (candidate is null)
+                continue;
+            if (resolved is not null)
+            {
+                activity?.SetTag("bodacc.outcome", "ambiguous");
+                return null;
+            }
+            resolved = candidate;
+        }
+
+        if (resolved is not null)
+        {
+            var ids = resolved.Sources.Select(evidence => evidence.Document.ExternalId).ToArray();
+            if (!await BodaccNotices.NoCorrectionAsync(client, ids, primaryReference.PublishedAt,
+                DateOnly.FromDateTime(observation.UtcDateTime), token))
+            {
+                activity?.SetTag("bodacc.outcome", "correction-unverified");
+                return null;
+            }
+        }
+
+        activity?.SetTag("bodacc.outcome", resolved is null ? "no-match" : "confirmed");
+        return resolved;
+    }
+
+    private static async Task<BiographyOrganizationAttestation?> DiscoverMandatePairAsync(HttpClient client,
+        BodaccCorroboration entry, BiographyPosition position, BodaccMandateDiscovery discovery, string mandate,
+        DateTimeOffset observation, CancellationToken token)
+    {
+        var notices = await BodaccNotices.DiscoverBySirenAsync(client, discovery.Siren, discovery.From, discovery.Through, token);
+        var candidates = new List<(BodaccNotice Notice, BodaccCompany Company, DateOnly PublishedAt)>();
+        foreach (var notice in notices)
+        {
+            if (notice.PublishedAt is not { } date || date < discovery.From || date > discovery.Through ||
+                BodaccNotices.ReadEmbedded<BodaccPeople>(notice.People)?.Company is not { } company)
+                return null;
+
+            if (DepartingMandate(company.Administration, mandate, entry.FamilyName, entry.GivenName))
+                return null;
+
+            var role = ReadMandate(company.Administration, mandate, entry.FamilyName, entry.GivenName, date, position, out var invalidClaim);
+            if (invalidClaim)
+                return null;
+
+            if (role is not null)
+                candidates.Add((notice, company, date));
+        }
+
+        if (candidates.OrderBy(candidate => candidate.PublishedAt).ToArray() is not [var first, var second] ||
+            first.PublishedAt == second.PublishedAt ||
+            DiscoveredReference(first.Notice, first.Company, discovery.Siren) is not { } primary ||
+            DiscoveredReference(second.Notice, second.Company, discovery.Siren, first.Company.Name) is not { } supporting)
+            return null;
+
+        var resolved = VerifyMandate(entry, position, second.Notice, first.Company, second.Company, primary, supporting, mandate,
+            observation.ToString("O"));
+        return resolved is not null && await BodaccNotices.NoCorrectionAsync(client, [primary.Id, supporting.Id],
+            primary.PublishedAt, DateOnly.FromDateTime(observation.UtcDateTime), token) ? resolved : null;
+    }
+
+    private static BodaccReference? DiscoveredReference(BodaccNotice notice, BodaccCompany company, string siren,
+        string? precedingName = null)
+    {
+        if (notice is not { Id: { } id, PublishedAt: { } date } || company.Name is not { } name)
+            return null;
+
+        var reference = new BodaccReference(id, date, siren, name, $"Avis BODACC concernant {name}",
+            "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, "
+            + "$.personne.formeJuridique, $.personne.administration"
+            + (precedingName is not null && precedingName != name ? " ; modificationsgenerales $.descriptif" : ""));
+        return ValidReference(reference) && MatchesRegistration(notice, reference, company) ? reference : null;
+    }
+
+    private static BodaccCompany? ReadCompany(BodaccNotice notice, BodaccReference reference)
+    {
+        var company = BodaccNotices.ReadEmbedded<BodaccPeople>(notice.People)?.Company;
+        return company is not null && MatchesRegistration(notice, reference, company) ? company : null;
+    }
+
+    private static bool MatchesRegistration(BodaccNotice notice, BodaccReference reference, BodaccCompany company) =>
+        notice is { Type: "annonce", Family: "creation" or "modification", Registry.Length: > 0 } &&
+        notice.PublishedAt == reference.PublishedAt && notice.Registry.All(number => SameSiren(number, reference.Siren)) &&
+        company.Type == LegalPerson && company.Name == reference.Name &&
+        SameSiren(company.Registration?.Identifier, reference.Siren) &&
+        (reference.LegalForm is null || company.LegalForm == reference.LegalForm);
+
+    private static bool SameSiren(string? value, string siren) => value?.Replace(" ", "") == siren;
+
+    private static bool SameDesignation(string? left, string? right) =>
+        !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right) &&
+        CultureInfo.GetCultureInfo("fr-FR").CompareInfo.Compare(left.Trim(), right.Trim(),
+            CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) == 0;
+
+    private static bool NamesEmployer(string designation, BodaccCompany company, BodaccEmployerAlias? reviewedAlias) =>
+        SameDesignation(designation, company.Name) || SameDesignation(designation, company.CommercialName) ||
+        reviewedAlias is { } alias && SameDesignation(designation, alias.Designation) &&
+            SameDesignation(company.Name, alias.RegisteredName);
+
+    private static BiographyOrganizationAttestation? VerifyMandate(BodaccCorroboration entry, BiographyPosition position,
+        BodaccNotice supporting, BodaccCompany company, BodaccCompany other, BodaccReference primary, BodaccReference reference, string mandate,
+        string observedAt)
+    {
+        var role = ReadMandate(company.Administration, mandate, entry.FamilyName, entry.GivenName, primary.PublishedAt, position, out _);
+        var corroboration = ReadMandate(other.Administration, mandate, entry.FamilyName, entry.GivenName, reference.PublishedAt, position, out _);
+        if (role is not { } firstRole || corroboration is not { } secondRole ||
+            firstRole.Start is { } firstStart && secondRole.Start is { } secondStart && firstStart != secondStart ||
+            firstRole.Modification > secondRole.Modification ||
+            DepartingMandate(company.Administration, mandate, entry.FamilyName, entry.GivenName) ||
+            DepartingMandate(other.Administration, mandate, entry.FamilyName, entry.GivenName))
+            return null;
+
+        var start = firstRole.Start ?? secondRole.Start;
+        if (start > primary.PublishedAt || firstRole.Modification < start || secondRole.Modification < start ||
+            string.IsNullOrWhiteSpace(company.LegalForm) || string.IsNullOrWhiteSpace(other.LegalForm))
+            return null;
+
+        if (!NamesEmployer(position.OrganizationName, company, entry.EmployerAlias) &&
+            !NamesEmployer(position.OrganizationName, other, entry.EmployerAlias))
+            return null;
+
+        var renamed = company.Name != other.Name;
+        var transformed = !SameDesignation(company.LegalForm, other.LegalForm);
+        var modification = (renamed || transformed) && supporting.Family == "modification"
+            ? BodaccNotices.ReadEmbedded<BodaccModification>(supporting.Modifications) : null;
+        if (entry.RequireDenominationChange && !renamed || renamed && modification?.Changes("la dénomination") != true)
+            return null;
+
+        var facts = MandateFacts(reference, other, secondRole.Excerpt);
+        if (transformed)
+        {
+            if (modification?.TransformsTo(other.LegalForm) != true || primary.PublishedAt >= reference.PublishedAt ||
+                modification.EffectiveAt <= primary.PublishedAt || modification.EffectiveAt > reference.PublishedAt)
+                return null;
+
+            var locator = reference.Locator.Contains("$.descriptif", StringComparison.Ordinal)
+                ? reference.Locator : reference.Locator + " ; modificationsgenerales $.descriptif";
+            reference = reference with
+            {
+                Locator = modification.EffectiveAt is null ? locator : locator + " ; modificationsgenerales $.dateEffet"
+            };
+            facts = new
+            {
+                name = reference.Name, siren = reference.Siren, personType = LegalPerson,
+                previousLegalForm = company.LegalForm, legalForm = other.LegalForm, role = secondRole.Excerpt,
+                modification = "Transformation de la forme juridique", noticeEffectiveAt = modification.EffectiveAt
+            };
+        }
+        else if (renamed)
+        {
+            facts = new
+            {
+                name = reference.Name, siren = reference.Siren, personType = LegalPerson,
+                legalForm = other.LegalForm, role = secondRole.Excerpt, modification = NameChange
+            };
+        }
+
+        return new BiographyOrganizationAttestation(primary.Siren,
+        [
+            Evidence(primary, observedAt, "official-act", MandateFacts(primary, company, firstRole.Excerpt), true),
+            Evidence(reference, observedAt, "administrative", facts, true)
+        ]);
+    }
+
+    private static object MandateFacts(BodaccReference reference, BodaccCompany company, string role) =>
+        new { name = reference.Name, siren = reference.Siren, personType = LegalPerson, legalForm = company.LegalForm, role };
+
+    private static bool DepartingMandate(string? administration, string title, string familyName, string givenName) =>
+        AdministrationEntries(administration).Any(entry =>
+            entry.Split(" : ", 2, StringSplitOptions.None) is [var description, var holder] &&
+            DepartureRole().IsMatch(description) &&
+            DepartureRole().Replace(description, "").Split(',').Any(role =>
+                title.Split(',').Any(evidencedRole => MatchesDepartingTitle(role, evidencedRole))) &&
+            NamesDepartureHolder(holder, familyName, givenName));
+
+    private static bool MatchesDepartingTitle(string role, string evidencedRole) =>
+        SameDesignation(role, evidencedRole) ||
+        CombinedChairAndDirector().Match(evidencedRole.Trim()) is { Success: true } combined &&
+        (SameDesignation(role, combined.Groups[1].Value) || SameDesignation(role, combined.Groups[2].Value));
+
+    private static bool NamesDepartureHolder(string holder, string familyName, string givenName) =>
+        holder.Split(',', StringSplitOptions.TrimEntries) switch
+        {
+            [var fullName] => SameHolderName(fullName, $"{familyName} {givenName}"),
+            [var family, var given] => SameHolderName(given, givenName) && SameHolderName(family, familyName),
+            [var family, var usage, var given] when UsageName().Match(usage) is { Success: true } match =>
+                SameHolderName(given, givenName) &&
+                (SameHolderName(family, familyName) || SameHolderName(match.Groups[1].Value, familyName)),
+            _ => false
+        };
+
+    private static bool SameHolderName(string left, string right) =>
+        string.Equals(left.Trim().Normalize(), right.Trim().Normalize(), StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> AdministrationEntries(string? administration)
+    {
+        foreach (var block in AdministrationSeparator().Split(administration ?? ""))
+        {
+            var firstHolder = block.IndexOf(" : ", StringComparison.Ordinal);
+            if (firstHolder < 0)
+                continue;
+
+            var start = 0;
+            foreach (Match separator in AdministrationFieldSeparator().Matches(block, firstHolder + 3))
+            {
+                yield return block[start..separator.Index].Trim();
+                start = separator.Groups[1].Index;
+            }
+            yield return block[start..].Trim();
+        }
+    }
+
+    private static (string Excerpt, DateOnly? Start, DateOnly? Modification)? ReadMandate(string? administration,
+        string title, string familyName, string givenName, DateOnly publishedAt, BiographyPosition position, out bool invalidClaim)
+    {
+        invalidClaim = false;
+        if (DepartureRole().IsMatch(title))
+            return null;
+
+        const string startMarker = " en fonction le ";
+        const string modificationMarker = " modification le ";
+        string[] labels = [$"{title} : {familyName} {givenName}", $"{title} : {familyName}, {givenName}"];
+        var matching = AdministrationEntries(administration).Select(entry => (Entry: entry, Label: labels.FirstOrDefault(label =>
+            entry.Equals(label, StringComparison.OrdinalIgnoreCase) ||
+            entry.StartsWith(label + modificationMarker, StringComparison.OrdinalIgnoreCase) ||
+            entry.StartsWith(label + startMarker, StringComparison.OrdinalIgnoreCase))))
+            .Where(match => match.Label is not null).ToArray();
+        if (matching is not [(var excerpt, { } label)])
+        {
+            invalidClaim = matching.Length > 0;
+            return null;
+        }
+        var suffix = excerpt[label.Length..];
+        if (suffix.Length == 0)
+            return (excerpt, null, null);
+
+        var startsMandate = suffix.StartsWith(startMarker, StringComparison.OrdinalIgnoreCase);
+        var dateText = suffix[(startsMandate ? startMarker.Length : modificationMarker.Length)..];
+        if (!DateOnly.TryParseExact(dateText, ["d MMMM yyyy", "dd MMMM yyyy"], CultureInfo.GetCultureInfo("fr-FR"),
+                DateTimeStyles.None, out var date) || date > publishedAt || !WithinPosition(date, position))
+        {
+            invalidClaim = true;
+            return null;
+        }
+        return startsMandate ? (excerpt, date, null) : (excerpt, null, date);
+    }
+
+    private static BiographyOrganizationAttestation? VerifyRepresentation(BodaccCorroboration entry, BodaccCompany company,
+        BodaccCompany other, BodaccReference primary, BodaccReference reference, string observedAt)
+    {
+        var representedName = $" {primary.Name} ";
+        var subject = $"représentée par {entry.FamilyName.ToUpperInvariant()}, {entry.GivenName},";
+        if (entry.RepresentationRole is not { } role || DepartureRole().IsMatch(role) ||
+            other.Administration?.Split(representedName, StringSplitOptions.None) is not [var before, var after] ||
+            (before != entry.RepresentationRole && !before.EndsWith($", {entry.RepresentationRole}", StringComparison.Ordinal)) ||
+            !after.StartsWith(subject, StringComparison.Ordinal) ||
+            BodaccNotices.ReadOffice(company.RegisteredOffice) is not { } first ||
+            BodaccNotices.ReadOffice(other.RegisteredOffice) is not { } second ||
+            RequiredOfficeFields.Any(field => !first.TryGetValue(field, out var value) || string.IsNullOrWhiteSpace(value)) ||
+            first.Count != second.Count || first.Any(field => !second.TryGetValue(field.Key, out var value) || field.Value != value))
+            return null;
+
+        var companyOffice = new SortedDictionary<string, string?>(first, StringComparer.Ordinal);
+        var corroboratingOffice = new SortedDictionary<string, string?>(second, StringComparer.Ordinal);
+        var excerpt = $"{entry.RepresentationRole}{representedName}{subject}";
+        return new BiographyOrganizationAttestation(primary.Siren,
+        [
+            Evidence(primary, observedAt, "official-act",
+                new { name = primary.Name, siren = primary.Siren, personType = LegalPerson, registeredOffice = companyOffice }, false),
+            Evidence(reference, observedAt, "administrative", new
+            {
+                name = reference.Name, siren = reference.Siren, personType = LegalPerson,
+                legalForm = other.LegalForm, representation = excerpt, registeredOffice = corroboratingOffice
+            }, false)
+        ]);
+    }
+
+    private static string IsoDate(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static bool WithinPosition(DateOnly date, BiographyPosition position)
+    {
+        var day = IsoDate(date);
+        return position.StartsAt is { } start && string.CompareOrdinal(day[..start.Length], start) >= 0 &&
+            (position.EndsAt is not { } end || string.CompareOrdinal(day[..end.Length], end) <= 0);
+    }
+
+    private static BiographyOrganizationEvidence Evidence(BodaccReference reference, string observedAt, string nature,
+        object verifiedFacts, bool includesModification)
+    {
+        var id = reference.Id;
+        var publishedAt = IsoDate(reference.PublishedAt);
         var facts = JsonSerializer.SerializeToUtf8Bytes(new { id, publishedAt, verifiedFacts });
         var hash = Convert.ToHexStringLower(SHA256.HashData(facts));
         var document = new SourceDocument($"bodacc:{id}:{hash}", "Direction de l’information légale et administrative",
-            "BODACC, annonces commerciales", id, RecordsUrl($"id = '{id}'", additionalFields), title, observedAt,
+            "BODACC, annonces commerciales", id, BodaccNotices.EvidenceUrl(id, includesModification), reference.Title, observedAt,
             publishedAt, "", "Licence ouverte Etalab 2.0", hash);
-        return new BiographyOrganizationEvidence(document, locator, nature,
+        return new BiographyOrganizationEvidence(document, reference.Locator, nature,
             $"https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:{id}");
     }
+
+    [GeneratedRegex(@";\s*|\.(?:\s+|$)", RegexOptions.None, 1000)]
+    private static partial Regex AdministrationSeparator();
+
+    [GeneratedRegex(@",(?!\s*nom d['’]usage : )\s*([^,:]+?) : ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AdministrationFieldSeparator();
+
+    [GeneratedRegex(@"\b(?:partant(?:e)?s?|sortant(?:e)?s?|ancien(?:ne)?s?|d[ée]part|d[ée]mission\w*|cessation|r[ée]vocation|fin de)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex DepartureRole();
+
+    [GeneratedRegex(@"^nom d['’]usage\s*:\s*(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex UsageName();
+
+    [GeneratedRegex(@"^(Président du conseil d['’]administration)\s+(Directeur général)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex CombinedChairAndDirector();
 }
+
+internal sealed record BodaccCorroboration(string NoticeId, Uri NoticeUrl, string GivenName, string FamilyName, string PositionId,
+    string OrganizationId, string OrganizationName, string PositionTitle, BodaccReference? Primary = null, BodaccReference? Supporting = null,
+    string? MandateTitle = null, string? RepresentationRole = null, BodaccEmployerAlias? EmployerAlias = null,
+    DateOnly? SupportingThrough = null, bool RequireDenominationChange = false, BodaccMandateDiscovery? Discovery = null);
+
+internal sealed record BodaccMandateDiscovery(string Siren, Uri SirenSource, string SirenLocator, DateOnly From, DateOnly Through);
+
+internal sealed record BodaccEmployerAlias(string Designation, string RegisteredName, Uri ReferenceUrl, string Locator);
+
+internal sealed record BodaccReference(string Id, DateOnly PublishedAt, string Siren, string Name, string Title, string Locator,
+    string? LegalForm = null);

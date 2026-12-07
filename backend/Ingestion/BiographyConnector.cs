@@ -38,12 +38,13 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             throw new InvalidDataException("Le manifeste doit contenir des notices biographiques distinctes.");
         }
 
+        var bodaccEvidence = await BiographyBodaccEvidence.ReadManifestAsync(cancellationToken);
         using var client = clients.CreateClient(Source);
         var profiles = new List<BiographyProfile>(notices.Length);
         foreach (var notice in notices)
         {
             Validate(notice);
-            var profile = await ReadNoticeAsync(client, notice, cancellationToken);
+            var profile = await ReadNoticeAsync(client, notice, bodaccEvidence, cancellationToken);
             if (profile is not null)
             {
                 profiles.Add(profile);
@@ -54,7 +55,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     }
 
     private async Task<BiographyProfile?> ReadNoticeAsync(HttpClient client, BiographyNotice notice,
-        CancellationToken cancellationToken)
+        IReadOnlyDictionary<(string, string), BodaccCorroboration> bodaccEvidence, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -105,31 +106,28 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             notice.Id, notice.Url.AbsoluteUri, notice.Title, clock.GetUtcNow().ToString("O"), notice.PublishedAt,
             notice.Url.Segments[^1], notice.License, hash);
         var positions = notice.Positions.Select(p => new BiographyPosition(p.Id, p.OrganizationId, p.OrganizationName,
-            p.OrganizationType, p.Title, p.Sector, p.StartsAt, p.EndsAt, p.Locator)).ToArray();
+            p.OrganizationType, p.Title, p.Sector, p.StartsAt, p.EndsAt, p.Locator) { Kind = p.Kind }).ToArray();
         for (var index = 0; index < positions.Length; index++)
         {
             var position = positions[index];
-            if (BiographyBodaccEvidence.IsGroupamaRole(notice, position))
-                positions[index] = position with { OrganizationAttestation = await ReadBodaccEvidenceAsync(client, BiographyBodaccEvidence.ObserveGroupamaAsync, cancellationToken) };
-            else if (papinAgricultureNotice && position.Id == "direction-systeme-u")
+            if (bodaccEvidence.TryGetValue((notice.Id, position.Id), out var evidence) &&
+                BiographyBodaccEvidence.Matches(evidence, notice, position))
                 positions[index] = position with
                 {
-                    Kind = "management",
-                    OrganizationAttestation = await ReadBodaccEvidenceAsync(client, BiographyBodaccEvidence.ObserveSystemeUAsync, cancellationToken)
+                    OrganizationAttestation = await ReadBodaccEvidenceAsync(client, evidence, notice, position, cancellationToken)
                 };
         }
         return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions);
     }
 
-    private async Task<BiographyOrganizationAttestation?> ReadBodaccEvidenceAsync(HttpClient client,
-        Func<HttpClient, TimeProvider, CancellationToken, Task<BiographyOrganizationAttestation?>> observe, CancellationToken token)
+    private async Task<BiographyOrganizationAttestation?> ReadBodaccEvidenceAsync(HttpClient client, BodaccCorroboration evidence,
+        BiographyNotice notice, BiographyPosition position, CancellationToken token)
     {
         try
         {
-            return await observe(client, clock, token);
+            return await BiographyBodaccEvidence.ObserveAsync(client, clock, evidence, notice, position, token);
         }
-        catch (Exception exception) when (IsDiscoveryFailure(exception, token) ||
-            exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        catch (Exception exception) when (IsDiscoveryFailure(exception, token) || exception is IOException or JsonException)
         {
             logger.LogWarning("Attestations BODACC indisponibles pour le rattachement de l’entreprise ({ErrorType}).",
                 exception.GetType().Name);
@@ -172,7 +170,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             if (position.Id is null || !Slug().IsMatch(position.Id) ||
                 position.OrganizationId is null || !Slug().IsMatch(position.OrganizationId) ||
                 Missing(position.OrganizationName, position.OrganizationType, position.Title, position.Locator) ||
-                position.Sector is not ("public" or "private") ||
+                position.Sector is not ("public" or "private") || position.Kind is not (null or "management") ||
                 !ValidDate(position.StartsAt) || !ValidDate(position.EndsAt) ||
                 EndsBeforeStart(position.StartsAt, position.EndsAt) ||
                 position.Evidence is null || position.Evidence.Length < 2 ||
@@ -340,7 +338,7 @@ internal sealed record BiographyPosition(string Id, string OrganizationId, strin
     public string? LegacyId { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? PreviousId { get; init; }
+    public string? GroupId { get; init; }
 
     [JsonIgnore]
     public string? OrganizationDesignation { get; init; }
@@ -364,4 +362,7 @@ internal sealed record BiographyNotice(string Id, string GivenName, string Famil
     string Title, string License, string? PublishedAt, string? UpdatedAt, BiographySelection[] Positions);
 
 internal sealed record BiographySelection(string Id, string OrganizationId, string OrganizationName, string OrganizationType,
-    string Title, string Sector, string? StartsAt, string? EndsAt, string Locator, string[] Evidence);
+    string Title, string Sector, string? StartsAt, string? EndsAt, string Locator, string[] Evidence)
+{
+    public string? Kind { get; init; }
+}

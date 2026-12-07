@@ -1,0 +1,22 @@
+# Revue incrémentale des homonymes
+
+Lorsqu’une photographie devient active ou qu’une archive JORF en remplace une autre, la transaction de projection met en attente les fiches reliées aux documents entrants et sortants. Pour les collections de notices, elle sélectionne les notices ajoutées ou retirées. Un retrait met en attente les fiches touchées et, lorsque la personne peut être purgée, les autres membres de ses groupes.
+
+Après la perte d’un pointeur, la séquence projetée permet de retrouver la dernière photographie dans l’événement validé et, pour les biographies, la liste complète de ses notices projetées. Si les pièces sortantes ne peuvent être établies, la transaction remet au début le curseur d’indexation des personnes.
+
+Le worker utilise l’échéance `identity-candidates` pour traiter jusqu’à 2 000 fiches par exécution, par transactions de 500. Lorsque l’outbox dépasse le seuil de pression, le worker traite un lot de 500 et espace les réservations d’au moins une minute. Il termine l’indexation initiale par identifiant de fiche, puis lit l’index des fiches en attente. Pour chacune, il vérifie les preuves actives, privilégie le nom attesté sur la pièce et calcule une clé en tenant compte de la casse, des accents, des séparateurs et de l’ordre des mots. Les graphies originales sont conservées sur les fiches et les preuves. Une recherche indexée recalcule les groupes des anciennes et nouvelles clés. Un groupe est supprimé quand il reste moins de deux candidats.
+
+La commande `identity audit` traite le même nombre maximal de fiches et indique si du travail reste. Le contrôle `quality` indique le nombre de groupes ambigus, les fiches en attente, l’âge de la plus ancienne et l’état de l’indexation initiale. La trace `identity.candidates` rapporte le volume traité sans noms.
+
+Un groupe interne au statut `unresolved` indique une ressemblance de nom. Une confirmation passe par les règles documentaires de `IdentityReconciler` et leurs événements habituels. La recherche par nom utilise une graphie active par fiche. Le rattachement de graphies qui donnent des clés différentes demande une corroboration documentaire.
+
+## Qualification locale sur Neo4j 5.26 et RabbitMQ 4.4
+
+- Une photographie parlementaire synthétique remplace un nom attesté et ajoute un homonyme. Le worker de projection met deux fiches en attente. L’audit recalcule deux clés, conserve le groupe sans rapport et exclut une fiche dont la photographie est encore en préparation.
+- La rediffusion du même message conserve un seul reçu et l’audit suivant traite zéro fiche. Le retrait suivi d’une purge supprime la fiche des groupes, et un retrait de décision écarte la fiche dont elle était la seule preuve.
+- Le remplacement d’une archive JORF écarte sa fiche dont la preuve a expiré. Le groupe passe de trois à deux membres après le traitement automatique. Une nouvelle photographie parlementaire omet ensuite une fiche présente uniquement dans la version précédente. Sa clé est retirée et le groupe disparaît.
+- Après suppression des pointeurs de l’Assemblée et d’une collection de deux notices, la reconstruction des nouvelles versions a mis en attente exactement quatre fiches uniquement présentes dans les anciennes pièces. Les quatre clés ont été retirées et le groupe a disparu après un audit ciblé.
+- Quand l’historique du Sénat ne permettait pas de retrouver la portée sortante, la reconstruction a redémarré l’indexation. Le premier passage de 2 000 fiches a mémorisé son curseur, retiré la clé devenue caduque et conservé la clé de la fiche encore attestée. La reprise a traité 11 613 fiches en six passages et a vidé la file.
+- Avec un message étranger publié depuis plus de dix minutes et sans reçu, le retrait a été appliqué dans un premier lot de 500 fiches en 2,5 secondes. Le second lot a traité les 12 fiches restantes 60,2 secondes plus tard, pendant que le message étranger restait en attente de son reçu.
+- L’export DILA du 6 décembre 2026 a fourni 11 086 affectations nominatives. Le worker a indexé les 11 086 fiches et résorbé la file, y compris après un redémarrage avec 1 087 fiches restantes. Les données DILA contribuent à 395 groupes et 830 candidatures. Le second import de la même archive a renvoyé `unchanged`. Aucune personne canonique n’a été créée pendant cet essai.
+- Le plan Neo4j de la recherche par clé emploie `NodeIndexSeek` sur l’index `Person(identityCandidateKey)`.

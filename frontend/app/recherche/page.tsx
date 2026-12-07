@@ -5,7 +5,7 @@ import { Empty, EntityRows, Pagination } from "@/components/directory";
 import { Timeline } from "@/components/profile";
 import { SearchForm } from "@/components/search-form";
 import {
-  entityPath, getApi, isEntityId, readApi, readCareerFilters, readPage, readParam, readSearch,
+  INSTITUTIONAL_SEARCH_TIMEOUT_MS, entityPath, getApi, isEntityId, readApi, readCareerFilters, readPage, readParam, readSearch,
   type Career, type Entity, type Kind, type Paged, type Position, type Query, withQuery,
 } from "@/lib/api";
 
@@ -23,7 +23,17 @@ const careers: { label: string; value: Career }[] = [
   { label: "Public et privé", value: "mixed" },
   { label: "Du privé vers le public", value: "private-to-public" },
   { label: "Du public vers le privé", value: "public-to-private" },
+  { label: "Plusieurs fonctions institutionnelles", value: "institutional" },
 ];
+
+const transitionDescription = "Chaque résultat comporte une fonction dont la fin connue précède le début connu de la suivante, dans un autre secteur.";
+
+const careerDescriptions: Record<Career, string> = {
+  mixed: "Chaque résultat réunit une fonction publique et une fonction privée, attribuées à une même fiche source ou à une identité consolidée.",
+  "private-to-public": transitionDescription,
+  "public-to-private": transitionDescription,
+  institutional: "La recherche retient les personnes qui ont au moins deux fonctions institutionnelles distinctes documentées par des sources officielles. Chaque fonction affichée répond aux filtres choisis.",
+};
 
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
@@ -42,7 +52,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     organizationId ? getApi<Entity>(`/api/organizations/${encodeURIComponent(organizationId)}`) : null,
     !periodError && (q || career) ? readApi<Paged<SearchMatch>>(withQuery("/api/search", {
       ...search, kind: career ? "person" : kind, page: readPage(query), pageSize: 24,
-    })) : null,
+    }), career === "institutional" ? INSTITUTIONAL_SEARCH_TIMEOUT_MS : undefined) : null,
   ]);
   if (organizationId && !organization) notFound();
   return (
@@ -55,6 +65,9 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           : !career && <p>Recherchez une personne ou une organisation par nom ou par sigle.</p>}
       </header>
       <SearchForm key={JSON.stringify(search)} {...search} careerFilters={careerFilters} />
+      <p className="directory-shortcut"><Link className="text-link" href="/recherche/collaborations">
+        Rechercher une collaboration parlementaire
+      </Link></p>
       {periodError && <p className="note" role="alert">{periodError}</p>}
       <nav className="filters" aria-label="Parcours professionnels">
         <Link className="filter" href={withQuery("/recherche", { q, kind })} aria-current={!career ? "page" : undefined}>Tous les parcours</Link>
@@ -63,11 +76,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
             aria-current={career === value ? "page" : undefined}>{label}</Link>
         ))}
       </nav>
-      {career && <p className="note">
-        {career === "mixed"
-          ? "Chaque résultat réunit une fonction publique et une fonction privée, attribuées à une même fiche source ou à une identité consolidée."
-          : "Chaque résultat comporte une fonction dont la fin connue précède le début connu de la suivante, dans un autre secteur."}
-      </p>}
+      {career && <p className="note">{careerDescriptions[career]}</p>}
       {result ? (
         <section className="search-results">
           <div className="section-lead">

@@ -2,20 +2,35 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    private const string PersonCareerMatch = """
+    private const string PersonCareerMatch = $$"""
         MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-        MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+        {{PersonPositionOrganizationMatch}}
 
         """;
 
     private const string PersonCareerOrder = "ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC, data.id";
 
-    private static string PersonCareerEntry(string sources) => $$"""
-        RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
+    private static string PersonCareerData(string sources, string sector = "position.sector",
+        bool resolveEmployer = false, string? occupant = null)
+    {
+        var observedAt = resolveEmployer
+            ? "CASE WHEN employer IS NOT NULL THEN document.collectedAt ELSE document.publishedAt END"
+            : "document.publishedAt";
+
+        return $$"""
+        WITH position { .id, title: coalesce(proof.title, position.title), .status, sector: {{sector}}, .kind,
             startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
-            endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
-            observedAt: document.publishedAt, organization: {{OrganizationEntity}},
-            sources: {{sources}} } AS data
+            endDate: coalesce(proof.endDate, position.endDate), .endPrecision,
+            dateConflict: coalesce(proof.dateConflict, position.dateConflict),
+            observedAt: {{observedAt}}, sources: {{sources}}{{(occupant is null ? "" : ", person: " + occupant)}} } AS role,
+            {{OrganizationEntity}} AS organization{{(resolveEmployer ? ", employer" : "")}}
+        WITH {{(resolveEmployer ? "CASE WHEN employer IS NOT NULL THEN role {.*, employer: employer, organization: null} ELSE role {.*, organization: organization} END"
+            : "role {.*, organization: organization}")}} AS data
+        """;
+    }
+
+    private static string PersonCareerPage => $$"""
+        RETURN data
         {{PersonCareerOrder}}
         SKIP $skip LIMIT $limit
         """;
@@ -23,24 +38,28 @@ internal sealed partial class GraphStore
     private static string CanonicalCareerMatch => $$"""
         UNWIND members AS observed
         WITH observed.person AS person, observed.document AS document, excludedPositions, corroboratedMandates
-        CALL (person) {
-            {{PersonCareerMatch}}
-            RETURN position, proof, document AS careerDocument, relation, organization, record
+        MATCH (person)-[:HELD]->(position:Position)
+        WHERE NOT position.id IN excludedPositions
+        CALL (person, position, document) {
+            MATCH (position)-[proof:SUPPORTED_BY]->(document)
+            {{PersonPositionOrganizationMatch}}
+            WHERE {{VisiblePosition}}
+            RETURN proof, organization, record
         }
-        WITH * WHERE careerDocument = document AND NOT position.id IN excludedPositions AND {{VisiblePosition}}
         """;
 
     private static string ConsolidatedDeclaredActivities => $$"""
         WITH *, CASE WHEN document.connector = 'hatvp' AND position.kind IN ['professional', 'consulting', 'management']
             THEN [position.title, record.name, position.kind, position.status, coalesce(position.sector, ''),
-                position.startDate, position.startPrecision, position.endDate, position.endPrecision]
+                position.startDate, position.startPrecision, position.endDate, position.endPrecision,
+                [mandate IN corroboratedMandates WHERE mandate.declaredId = position.id | mandate.decisionId]]
             END AS activity
         WITH *, CASE WHEN activity IS NOT NULL THEN COLLECT {
             MATCH (position)-[:DECLARED_IN]->(declaration:Declaration)
             RETURN DISTINCT declaration
         } ELSE [] END AS declarations
         WITH *, CASE WHEN size(declarations) = 1 THEN head(declarations) END AS declaration
-        WITH activity, person, position, document, proof, organization, record, careerSources, declaration,
+        WITH activity, person, position, document, proof, organization, record, careerSources, declaration, sector,
             coalesce(activity IS NOT NULL AND position.status = 'declared' AND proof.nature = 'declaration'
                 AND trim(position.title) <> '' AND trim(record.name) <> ''
                 AND NOT position.title IN ['Activité professionnelle déclarée', 'Activité de conseil déclarée',
@@ -59,9 +78,14 @@ internal sealed partial class GraphStore
                     MATCH (person)-[:DECLARED]->(declaration)-[filing:SUPPORTED_BY]->(document)
                     WHERE trim(filing.locator) <> '' AND proof.locator STARTS WITH filing.locator + '/'
                 }, false) AS complete
+        {{VerifiedParliamentaryEmployer}}
+        WITH CASE WHEN activity IS NOT NULL THEN activity + [verifiedEmployer.employer.id] END AS activity,
+            person, position, document, proof, organization, record, declaration, sector, complete,
+            verifiedEmployer.employer AS employer, careerSources + coalesce(verifiedEmployer.sources, []) AS careerSources
         ORDER BY position.id, document.id, proof.locator, organization.id, record.id
         WITH activity, collect({position: position, document: document, proof: proof,
-            organization: organization, record: record, sources: careerSources, complete: complete}) AS entries,
+            organization: organization, record: record, sources: careerSources, complete: complete,
+            sector: sector, employer: employer}) AS entries,
             count(DISTINCT person) AS people, count(DISTINCT declaration) AS filings,
             count(DISTINCT [declaration.externalId, declaration.version]) AS filingReferences,
             count(DISTINCT position) AS roles, count(DISTINCT [document.id, proof.locator]) AS localizers
@@ -72,28 +96,41 @@ internal sealed partial class GraphStore
             UNWIND CASE WHEN repeated THEN entries ELSE [] END AS entry
             WITH DISTINCT entry.organization AS organization
             CALL (organization) {
-                {{CurrentOrganizationSirens}}
+                {{CurrentOrganizationIdentifierRecords}}
+                RETURN {{AttestedOrganizationSiren}} AS siren, record.siret AS siret
             }
-            UNWIND CASE WHEN size(sirens) = 0 THEN [null] ELSE sirens END AS siren
-            UNWIND CASE WHEN size(sirets) = 0 THEN [null] ELSE sirets END AS siret
             RETURN count(DISTINCT siren) <= 1 AND count(DISTINCT siret) <= 1 AS consistentEmployer
         }
         WITH entries, head(entries) AS representative, repeated AND consistentEmployer AS consolidate
         UNWIND CASE WHEN consolidate
-            THEN [representative {.*, sources: reduce(sources = [], entry IN entries | sources + entry.sources)}]
+            THEN [representative {.*, sources: reduce(sources = [], entry IN entries | sources +
+                [source IN entry.sources WHERE none(existing IN sources WHERE
+                    existing.id = source.id AND existing.locator = source.locator)])}]
             ELSE entries END AS entry
         WITH entry.position AS position, entry.document AS document, entry.proof AS proof,
-            entry.organization AS organization, entry.record AS record, entry.sources AS careerSources
+            entry.organization AS organization, entry.record AS record, entry.sources AS careerSources,
+            entry.sector AS sector, entry.employer AS employer
         """;
 
-    private static string CanonicalCareer => $$"""
+    private static string CanonicalCareerRoles => $$"""
         {{CanonicalCareerMatch}}
-        WITH * WHERE none(mandate IN corroboratedMandates WHERE mandate.declaredId = position.id)
-        WITH *, reduce(proofs = [{{PositionEvidence}}], mandate IN [item IN corroboratedMandates WHERE item.observedId = position.id] |
+        WITH *, [mandate IN corroboratedMandates WHERE none(other IN corroboratedMandates WHERE
+            other.observedId = mandate.observedId AND other.decisionId <> mandate.decisionId) | mandate.declaredId]
+            AS mergedDeclarationPositions
+        WITH * WHERE NOT position.id IN mergedDeclarationPositions
+        WITH *, [item IN corroboratedMandates WHERE item.declaredId = position.id OR
+            (item.observedId = position.id AND item.declaredId IN mergedDeclarationPositions)] AS verifiedAppointments
+        WITH *, CASE WHEN any(item IN verifiedAppointments WHERE item.publicOffice) THEN 'public' ELSE position.sector END AS sector,
+            reduce(proofs = [{{PositionEvidence}}], mandate IN verifiedAppointments |
             proofs + [source IN [mandate.declaration, mandate.appointment]
                 WHERE none(existing IN proofs WHERE existing.id = source.id AND existing.locator = source.locator)]) AS careerSources
         {{ConsolidatedDeclaredActivities}}
-        {{PersonCareerEntry("careerSources")}}
+        """;
+
+    private static string CanonicalCareer => $$"""
+        {{CanonicalCareerRoles}}
+        {{PersonCareerData("careerSources", "sector", resolveEmployer: true)}}
+        {{PersonCareerPage}}
         """;
 
     public Task<Dictionary<string, object?>[]> CareerAsync(string id, int skip, int limit, CancellationToken token) =>
@@ -101,6 +138,7 @@ internal sealed partial class GraphStore
             ? MapsAsync(CanonicalIdentityMatch + CanonicalCareer, new { id, skip, limit }, token)
             : MapsAsync(ActiveSnapshot + PersonCareerMatch + $$"""
                 WHERE person.id = $id AND {{VisiblePosition}}
-                {{PersonCareerEntry("[" + PositionEvidence + "]")}}
+                {{PersonCareerData("[" + PositionEvidence + "]")}}
+                {{PersonCareerPage}}
                 """, new { id, skip, limit }, token);
 }

@@ -104,7 +104,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectInternalEvidenceAsync(SourceSnapshotValidated message, string now,
-        CancellationToken token, bool rebuild = false)
+        CancellationToken token, bool rebuild = false, TimeSpan? timeout = null)
     {
         var parameters = new Dictionary<string, object?>
         {
@@ -118,7 +118,7 @@ internal sealed partial class GraphStore
 
             RETURN collection.payload AS payload, collection.eventId = event.id AS isHead,
                 EXISTS { MATCH (:Withdrawal {id: collection.personId}) } AS withdrawn
-            """, parameters, write: false, token);
+            """, parameters, write: false, token, timeout);
         var capture = rows.SingleOrDefault() ?? throw UnrecognizedEvidenceEvent(message.Source);
         var payload = (bool)capture["isHead"] ? capture["payload"] as string : null;
         if ((bool)capture["isHead"] && payload is null && !(bool)capture["withdrawn"])
@@ -168,7 +168,7 @@ internal sealed partial class GraphStore
                 } THEN 'succeeded' ELSE 'superseded' END, run.projectedAt = $now
             }
             RETURN outcome
-            """, parameters, write: true, token);
+            """, parameters, write: true, token, timeout);
         return rows.SingleOrDefault()?["outcome"] as string ?? throw UnrecognizedEvidenceEvent(message.Source);
     }
 

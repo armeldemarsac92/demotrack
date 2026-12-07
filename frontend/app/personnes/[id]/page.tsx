@@ -1,11 +1,19 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { cache } from "react";
 import { EvidenceList } from "@/components/evidence";
 import { Decisions, ProfileHeader, Timeline } from "@/components/profile";
 import { type Person, type VerifiedIdentity, entityPath, getApi, readEntitySegment } from "@/lib/api";
 import { displayStatus } from "@/lib/format";
 
 type Props = { params: Promise<{ id: string }> };
+
+const readPerson = cache((id: string) => getApi<Person & Partial<VerifiedIdentity>>(
+  `/api/persons/${encodeURIComponent(id)}`,
+  id.startsWith("canonical:person:") ? 30_000 : undefined,
+));
+
+const assemblyActorIdPattern = /^assemblee:person:PA[0-9]+$/;
 
 const resolutionLabels = {
   resolved: "Identité résolue",
@@ -30,20 +38,26 @@ function identitySourceLabel(id: string) {
 export async function generateMetadata({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) return { title: "Personne" };
-  const person = await getApi<Person>(`/api/persons/${encodeURIComponent(id)}`).catch(() => null);
+  const person = await readPerson(id).catch(() => null);
   return { title: person?.name || "Personne" };
 }
 
 export default async function PersonPage({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
-  const [person, identity] = await Promise.all([
-    getApi<Person>(`/api/persons/${encodeURIComponent(id)}`),
-    getApi<VerifiedIdentity>(`/api/persons/${encodeURIComponent(id)}/verified-identity`).catch(() => null),
+  const [person, linkedIdentity] = await Promise.all([
+    readPerson(id),
+    id.startsWith("canonical:person:") ? null :
+      getApi<VerifiedIdentity>(`/api/persons/${encodeURIComponent(id)}/verified-identity`).catch(() => null),
   ]);
   if (!person) notFound();
+  const identity = person.identities && person.sources
+    ? { id: person.id, kind: person.kind, identities: person.identities, sources: person.sources }
+    : linkedIdentity;
   const parliamentaryId = identity?.identities.find(observed => /^(assemblee|senat):person:/.test(observed.id))?.id ||
     (/^(assemblee|senat):person:/.test(person.id) ? person.id : undefined);
+  const assemblyId = person.id.startsWith("assemblee:person:") ? person.id :
+    identity?.identities.find(observed => observed.id.startsWith("assemblee:person:"))?.id;
 
   return (
     <div className="frame standard-page">
@@ -57,9 +71,13 @@ export default async function PersonPage({ params }: Props) {
             <Link className="text-link" href={`/personnes/${encodeURIComponent(person.id)}/carriere`}>Voir toutes les fonctions</Link>
           )}
           {parliamentaryId && (
-            <nav className="filters" aria-label="Travaux parlementaires">
+            <nav className="filters" aria-label="Activité parlementaire">
+              {assemblyId && <Link className="filter" href={`/personnes/${encodeURIComponent(assemblyId)}/collaborations`}>Collaborations parlementaires</Link>}
               <Link className="filter" href={`/personnes/${encodeURIComponent(parliamentaryId)}/votes`}>Votes nominatifs</Link>
               <Link className="filter" href={`/personnes/${encodeURIComponent(parliamentaryId)}/amendements`}>Amendements signés</Link>
+              {assemblyId && assemblyActorIdPattern.test(assemblyId) && (
+                <Link className="filter" href={`/personnes/${encodeURIComponent(assemblyId)}/collaborations-declarees`}>Collaborations déclarées</Link>
+              )}
             </nav>
           )}
           {!!person.decisions?.length && <>
@@ -71,6 +89,12 @@ export default async function PersonPage({ params }: Props) {
           <h2>Identité professionnelle</h2>
           <dl className="metadata">
             <div className="metadata-full"><dt>État du rapprochement</dt><dd>{displayStatus(person.resolutionStatus, resolutionLabels)}</dd></div>
+            {person.declaredProfessions?.map(({ label, evidence }) => (
+              <div className="metadata-full" key={`${evidence.id}:${evidence.locator}`}>
+                <dt>Profession déclarée</dt>
+                <dd>{label}<EvidenceList sources={[evidence]} label="Source de la profession déclarée" /></dd>
+              </div>
+            ))}
           </dl>
           {identity && identity.id !== person.id && (
             <p><Link className="text-link" href={entityPath(identity)}>Voir le parcours consolidé</Link></p>

@@ -17,6 +17,12 @@ internal sealed record HatvpParliamentReference(string ActorId, string DossierUr
 
 internal sealed record HatvpParliamentDeclarationProof(Guid Uuid, string DeclarationVersion, string Sha256, string CollectedAt);
 
+internal sealed class HatvpRateLimitedException(TimeSpan retryAfter)
+    : HttpRequestException("La HATVP a demandé de différer les téléchargements.", null, HttpStatusCode.TooManyRequests)
+{
+    public TimeSpan RetryAfter { get; } = retryAfter;
+}
+
 internal sealed class HatvpParliamentReferences(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string ClientName = "hatvp-parliament-references";
@@ -103,13 +109,21 @@ internal sealed class HatvpParliamentReferences(IHttpClientFactory clients, Time
         return timeout;
     }
 
-    private static async Task<HttpResponseMessage> ReadResponseAsync(HttpClient client, string url, CancellationToken token)
+    private async Task<HttpResponseMessage> ReadResponseAsync(HttpClient client, string url, CancellationToken token)
     {
         var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
         if (response.RequestMessage?.RequestUri is { } address && address.AbsoluteUri != url)
         {
             response.Dispose();
             throw new InvalidDataException("La réponse HATVP provient d’une adresse inattendue.");
+        }
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retryAfter = response.Headers.RetryAfter;
+            var delay = retryAfter?.Delta ?? retryAfter?.Date - clock.GetUtcNow();
+            response.Dispose();
+            throw new HatvpRateLimitedException(delay is { } retry && retry > TimeSpan.Zero ? retry : TimeSpan.FromMinutes(5));
         }
 
         return response;

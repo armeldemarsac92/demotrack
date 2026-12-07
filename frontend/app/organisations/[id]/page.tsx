@@ -8,6 +8,12 @@ import { formatDate } from "@/lib/format";
 
 type Props = { params: Promise<{ id: string }> };
 
+const organizationSectorLabels = {
+  associative: "Associatif",
+  international: "International",
+  mixed: "Économie mixte",
+};
+
 export async function generateMetadata({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) return { title: "Organisation" };
@@ -52,6 +58,7 @@ export default async function OrganizationPage({ params }: Props) {
             <dl className="metadata">
               <div><dt>Dénomination</dt><dd>{identity.name}</dd></div>
               <div><dt>Catégorie juridique</dt><dd>{identity.legalForm}</dd></div>
+              {identity.organizationSector && <div><dt>Secteur de l’unité légale</dt><dd>{organizationSectorLabels[identity.organizationSector]}</dd></div>}
               {identity.activityCode && <div><dt>Activité principale</dt><dd>{identity.activityCode}</dd></div>}
               <div><dt>État administratif</dt><dd>{identity.administrativeStatus === "A" ? "Active" : "Cessée"}</dd></div>
               {identity.createdAt && <div><dt>Création</dt><dd>{formatDate(identity.createdAt)}</dd></div>}

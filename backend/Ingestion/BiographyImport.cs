@@ -5,7 +5,8 @@ using Demotrack.Graph;
 namespace Demotrack.Ingestion;
 
 internal sealed class BiographyImport(
-    BiographyConnector connector, EcologieBiographyConnector ecologie, GraphStore graph, ImportRunner runner,
+    BiographyConnector connector, EcologieBiographyConnector ecologie, BercyBiographyConnector bercy,
+    GraphStore graph, ImportRunner runner,
     TimeProvider clock, ILogger<BiographyImport> logger)
 {
     private const string Source = BiographyConnector.Source;
@@ -15,6 +16,9 @@ internal sealed class BiographyImport(
 
     public Task<bool> RunEcologieAsync(CancellationToken cancellationToken) =>
         ImportAsync(EcologieBiographyConnector.Source, ecologie.ReadAsync, cancellationToken);
+
+    public Task<bool> RunBercyAsync(CancellationToken cancellationToken) =>
+        ImportAsync(BercyBiographyConnector.Source, bercy.ReadAsync, cancellationToken);
 
     private Task<bool> ImportAsync(string source, Func<CancellationToken, Task<BiographyCollection>> read,
         CancellationToken cancellationToken) =>
@@ -28,12 +32,17 @@ internal sealed class BiographyImport(
             {
                 throw new InvalidDataException("Une notice toujours en ligne n’a plus de fonction lisible.");
             }
+            if (source == BercyBiographyConnector.Source)
+            {
+                await graph.ValidateBercySnapshotAsync(lease.AcceptedDocumentId, collection.Profiles, token);
+            }
             var versions = collection.Profiles.Select(profile =>
             {
                 var fingerprint = JsonSerializer.SerializeToUtf8Bytes(
                     new
                     {
-                        projection = 3, profile.Id, profile.GivenName, profile.FamilyName, profile.UpdatedAt,
+                        projection = source == EcologieBiographyConnector.Source ? 6 : 4,
+                        profile.Id, profile.GivenName, profile.FamilyName, profile.UpdatedAt,
                         Positions = profile.Positions.Select(position => position.OrganizationAttestation is { } attestation
                             ? position with
                             {

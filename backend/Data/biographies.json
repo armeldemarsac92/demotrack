@@ -193,6 +193,7 @@
         "organizationName": "Système U",
         "organizationType": "Entreprise privée",
         "title": "Président-directeur général",
+        "kind": "management",
         "sector": "private",
         "startsAt": "2005",
         "locator": "Les parcours des co-présidents (#section-2), premier paragraphe consacré à Serge Papin",

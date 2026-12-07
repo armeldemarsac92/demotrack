@@ -11,9 +11,13 @@ internal sealed partial class GraphStore(IDriver driver)
         [
             "CREATE CONSTRAINT organization_id IF NOT EXISTS FOR (n:Organization) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT person_id IF NOT EXISTS FOR (n:Person) REQUIRE n.id IS UNIQUE",
+            "CREATE INDEX person_identity_candidate_key IF NOT EXISTS FOR (n:Person) ON (n.identityCandidateKey)",
+            "CREATE INDEX person_identity_candidate_due IF NOT EXISTS FOR (n:Person) ON (n.identityCandidateDueAt)",
             "CREATE CONSTRAINT unresolved_vote_id IF NOT EXISTS FOR (n:UnresolvedVote) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX unresolved_vote_person IF NOT EXISTS FOR (n:UnresolvedVote) ON (n.personId)",
             "CREATE CONSTRAINT position_id IF NOT EXISTS FOR (n:Position) REQUIRE n.id IS UNIQUE",
+            "CREATE INDEX position_legacy_id IF NOT EXISTS FOR (n:Position) ON (n.legacyId)",
+            "CREATE INDEX position_previous_id IF NOT EXISTS FOR (n:Position) ON (n.previousId)",
             "CREATE CONSTRAINT document_id IF NOT EXISTS FOR (n:SourceDocument) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT organization_record_id IF NOT EXISTS FOR (n:OrganizationRecord) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT import_id IF NOT EXISTS FOR (n:ImportRun) REQUIRE n.id IS UNIQUE",
@@ -23,6 +27,9 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT decision_id IF NOT EXISTS FOR (n:Decision) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT declaration_id IF NOT EXISTS FOR (n:Declaration) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT parliamentary_vote_id IF NOT EXISTS FOR (n:ParliamentaryVote) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT parliamentary_collaboration_id IF NOT EXISTS FOR (n:ParliamentaryCollaboration) REQUIRE n.id IS UNIQUE",
+            "CREATE CONSTRAINT parliamentary_collaboration_guard_id IF NOT EXISTS FOR (n:ParliamentaryCollaborationGuard) REQUIRE n.id IS UNIQUE",
+            "CREATE INDEX parliamentary_collaboration_withdrawal IF NOT EXISTS FOR (n:ParliamentaryCollaboration) ON (n.withdrawalId)",
             "CREATE CONSTRAINT public_contract_id IF NOT EXISTS FOR (n:PublicContract) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT public_contract_version_id IF NOT EXISTS FOR (n:PublicContractVersion) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT public_contract_modification_id IF NOT EXISTS FOR (n:PublicContractModification) REQUIRE n.id IS UNIQUE",
@@ -46,6 +53,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT outbox_message_id IF NOT EXISTS FOR (n:OutboxMessage) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT processed_message_id IF NOT EXISTS FOR (n:ProcessedMessage) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX outbox_ready IF NOT EXISTS FOR (n:OutboxMessage) ON (n.status, n.availableAt)",
+            "CREATE INDEX outbox_published IF NOT EXISTS FOR (n:OutboxMessage) ON (n.status, n.publishedAt)",
             "CREATE CONSTRAINT source_schedule_id IF NOT EXISTS FOR (n:SourceSchedule) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT identity_link_id IF NOT EXISTS FOR (n:IdentityLink) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT canonical_identity_review_id IF NOT EXISTS FOR (n:CanonicalIdentityReview) REQUIRE n.id IS UNIQUE",
@@ -77,7 +85,32 @@ internal sealed partial class GraphStore(IDriver driver)
     }
 
     private async Task<List<IRecord>> ExecuteAsync(
-        string cypher, object? parameters, bool write, CancellationToken cancellationToken)
+        string cypher, object? parameters, bool write, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    {
+        var result = await ExecuteInTransactionAsync(async transaction =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var cursor = await transaction.RunAsync(cypher, parameters ?? new { });
+            var rows = await cursor.ToListAsync(cancellationToken);
+            var summary = await cursor.ConsumeAsync();
+            return (Rows: rows, summary.Counters);
+        }, result =>
+        {
+            if (write)
+            {
+                RecordChange("nodes_created", result.Counters.NodesCreated);
+                RecordChange("relationships_created", result.Counters.RelationshipsCreated);
+                RecordChange("properties_set", result.Counters.PropertiesSet);
+                RecordChange("nodes_deleted", result.Counters.NodesDeleted);
+            }
+            return result.Rows.Count;
+        }, write, cancellationToken, timeout);
+        return result.Rows;
+    }
+
+    private async Task<T> ExecuteInTransactionAsync<T>(
+        Func<IAsyncQueryRunner, Task<T>> run, Func<T, int> recordResult, bool write, CancellationToken cancellationToken,
+        TimeSpan? timeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var operation = write ? "write" : "read";
@@ -87,27 +120,13 @@ internal sealed partial class GraphStore(IDriver driver)
         await using var session = driver.AsyncSession(options => options.WithDatabase("neo4j"));
         try
         {
-            async Task<(List<IRecord> Rows, ICounters Counters)> RunAsync(IAsyncQueryRunner transaction)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var cursor = await transaction.RunAsync(cypher, parameters ?? new { });
-                var rows = await cursor.ToListAsync(cancellationToken);
-                var summary = await cursor.ConsumeAsync();
-                return (rows, summary.Counters);
-            }
-
+            Action<TransactionConfigBuilder>? configure = timeout.HasValue ? options => options.WithTimeout(timeout) : null;
             var result = write
-                ? await session.ExecuteWriteAsync(RunAsync)
-                : await session.ExecuteReadAsync(RunAsync);
-            activity?.SetTag("graph.result.count", result.Rows.Count);
-            if (write)
-            {
-                RecordChange("nodes_created", result.Counters.NodesCreated);
-                RecordChange("relationships_created", result.Counters.RelationshipsCreated);
-                RecordChange("properties_set", result.Counters.PropertiesSet);
-                RecordChange("nodes_deleted", result.Counters.NodesDeleted);
-            }
-            return result.Rows;
+                ? await session.ExecuteWriteAsync(run, configure)
+                : await session.ExecuteReadAsync(run, configure);
+            var resultCount = recordResult(result);
+            activity?.SetTag("graph.result.count", resultCount);
+            return result;
         }
         catch (Exception exception)
         {

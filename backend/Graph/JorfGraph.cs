@@ -80,7 +80,7 @@ internal sealed partial class GraphStore
                 MERGE (decision)-[:ESTABLISHED_BY]->(text)
                 MERGE (text)-[:SUPPORTED_BY]->(document)
                 MERGE (decision)-[proof:SUPPORTED_BY]->(document)
-                SET proof.nor = row.nor, proof.title = row.title, proof.nature = row.nature, proof.url = row.url,
+                SET proof.name = row.personName, proof.nor = row.nor, proof.title = row.title, proof.nature = row.nature, proof.url = row.url,
                     proof.publishedAt = row.publishedAt, proof.signedAt = row.signedAt, proof.authority = row.authority,
                     proof.ministry = row.ministry, proof.effectiveAt = row.effectiveAt, proof.articleId = row.articleId,
                     proof.locator = row.locator, proof.excerpt = row.excerpt,
@@ -156,7 +156,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectJorfArchiveAsync(
-        SourceSnapshotValidated snapshot, string now, CancellationToken cancellationToken, bool rebuild = false)
+        SourceSnapshotValidated snapshot, string now, CancellationToken cancellationToken, bool rebuild = false, TimeSpan? timeout = null)
     {
         // Every archive contributes its own proofs, regardless of the order of delivery.
         var rows = await ExecuteAsync(
@@ -183,6 +183,12 @@ internal sealed partial class GraphStore
             WITH event, document, run, state, processed IS NULL AS firstDelivery, replaced, superseded,
                 NOT coalesce(document.imported, false) OR size(replaced) > 0 AS newEvidence,
                 CASE WHEN event.migrationVersion IS NULL THEN $now ELSE run.finishedAt END AS successfulAt
+            CALL (document, firstDelivery, newEvidence, replaced, superseded) {
+                WITH document, firstDelivery, newEvidence, replaced, superseded
+                WHERE NOT superseded AND ($rebuild OR (firstDelivery AND newEvidence))
+                WITH [document.id] + [peer IN replaced | peer.id] AS documents
+                {{QueueIdentityCandidateDocuments}}
+            }
             FOREACH (_ IN CASE WHEN (firstDelivery OR $rebuild) AND NOT superseded THEN [1] ELSE [] END |
                 SET state.identityEvidenceRevision = coalesce(state.identityEvidenceRevision, 0) +
                         CASE WHEN newEvidence THEN 1 ELSE 0 END,
@@ -221,7 +227,7 @@ internal sealed partial class GraphStore
             {
                 eventId = snapshot.EventId.ToString("D"), documentId = snapshot.SourceDocumentId,
                 sequence = snapshot.AggregateSequence, now, rebuild
-            }, write: true, cancellationToken);
+            }, write: true, cancellationToken, timeout);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le message JORF ne correspond à aucune archive validée.");
     }

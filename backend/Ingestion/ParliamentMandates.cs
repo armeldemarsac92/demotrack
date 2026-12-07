@@ -5,7 +5,8 @@ internal sealed record ParliamentaryMandates(
     IReadOnlyList<ParliamentaryBody> Bodies, IReadOnlyList<ParliamentaryMandate> Mandates,
     int Received, int Excluded, int Rejected, string? ExportLastModified = null);
 
-internal sealed record ParliamentaryActor(string ExternalId, string Name, string Locator);
+internal sealed record ParliamentaryActor(string ExternalId, string Name, string Locator,
+    string? DeclaredProfession = null, string? ProfessionLocator = null);
 
 internal sealed record ParliamentaryBody(string ExternalId, string Name, string Type, string Locator);
 

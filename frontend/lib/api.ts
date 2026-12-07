@@ -1,5 +1,5 @@
 export type Kind = "organization" | "person";
-export type Career = "mixed" | "private-to-public" | "public-to-private";
+export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional";
 
 export type Entity = {
   id: string;
@@ -29,6 +29,7 @@ export type Evidence = {
   version?: string | null;
   locators?: string[] | null;
   filedAt?: string | null;
+  declaredRetained?: boolean | null;
   declaredStartDate?: string | null;
   declaredEndDate?: string | null;
 };
@@ -44,6 +45,7 @@ export type Position = {
   dateConflict?: boolean | null;
   observedAt?: string | null;
   person?: Entity | null;
+  employer?: Entity | null;
   organization?: Entity | null;
   sources: Evidence[];
 };
@@ -65,6 +67,7 @@ export type Organization = Entity & {
     name: string;
     activityCode?: string | null;
     legalForm: string;
+    organizationSector?: "associative" | "international" | "mixed" | null;
     administrativeStatus: string;
     createdAt?: string | null;
     closedAt?: string | null;
@@ -171,6 +174,7 @@ export type Person = Entity & {
   resolutionStatus: string;
   positions: Position[];
   decisions?: Decision[];
+  declaredProfessions?: { label: string; evidence: Evidence }[];
 };
 
 export type VerifiedIdentity = Entity & {
@@ -237,6 +241,8 @@ export type Query = Record<string, string | string[] | undefined>;
 
 export const MAX_SEARCH_LENGTH = 120;
 export const MAX_PAGE = 2000;
+export const DECLARED_COLLABORATIONS_TIMEOUT_MS = 30_000;
+export const INSTITUTIONAL_SEARCH_TIMEOUT_MS = 20_000;
 
 export function readParam(query: Query, key: string) {
   const value = query[key];
@@ -266,7 +272,7 @@ export function readKind(value: string): Kind | undefined {
 }
 
 export function readCareer(value: string): Career | undefined {
-  if (value === "mixed" || value === "private-to-public" || value === "public-to-private") return value;
+  if (value === "mixed" || value === "private-to-public" || value === "public-to-private" || value === "institutional") return value;
 }
 
 export const careerFilterKeys = ["source", "sector", "roleKind", "proofNature", "fromYear", "toYear"] as const;
@@ -293,25 +299,25 @@ export function withQuery(path: string, query: Record<string, string | number | 
   return search ? `${path}?${search}` : path;
 }
 
-export function fetchApi(path: string) {
+export function fetchApi(path: string, timeoutMs = 10_000) {
   const origin = process.env.DEMOTRACK_API_URL ?? "http://localhost:5080";
   return fetch(new URL(path, origin), {
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: { Accept: "application/json" },
   });
 }
 
-export async function getApi<T>(path: string): Promise<T | null> {
-  const response = await fetchApi(path);
+export async function getApi<T>(path: string, timeoutMs?: number): Promise<T | null> {
+  const response = await fetchApi(path, timeoutMs);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Réponse API ${response.status}`);
   return response.json();
 }
 
-export async function readApi<T>(path: string): Promise<T> {
-  const result = await getApi<T>(path);
+export async function readApi<T>(path: string, timeoutMs?: number): Promise<T> {
+  const result = await getApi<T>(path, timeoutMs);
   if (result === null) throw new Error("Ressource API indisponible");
   return result;
 }

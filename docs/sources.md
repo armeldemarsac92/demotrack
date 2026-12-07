@@ -1,5 +1,7 @@
 # Sources et limites de couverture
 
+Le [catalogue des schémas et jointures](catalogue-des-sources.md) décrit les champs lus et les clés vérifiées sur les échantillons officiels.
+
 ## DILA
 
 Le connecteur lit le dernier export JSON complet du Référentiel de l’organisation administrative de l’État. Le producteur est Service-Public.gouv.fr / DILA. La Licence ouverte Etalab 2.0 et les conditions du jeu de données demandent le nom du fichier, sa date et son URL longue de téléchargement. Les preuves conservent ces éléments et le chemin JSON de l’enregistrement.

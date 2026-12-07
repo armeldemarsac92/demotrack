@@ -14,15 +14,18 @@ internal sealed class DailyImportWorker(
     private const int Concurrency = 2;
     private const int BacklogCountThreshold = 50;
     private const int BacklogAgeThresholdSeconds = 300;
+    private const int MaximumEnrichmentDeferralSeconds = 1800;
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan CandidatePressureSpacing = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan LeaseRenewal = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan HatvpBacklogContinuation = TimeSpan.FromHours(1);
 
     private sealed record Job(string Name,
         Func<List<SourceCheckObservation>, CancellationToken, Task<CheckResult>> Run, int CadenceDays = 1,
         bool CanWait = false);
 
-    private sealed record CheckResult(string? Failure = null, SourceValidator? Validator = null)
+    private sealed record CheckResult(string? Failure = null, SourceValidator? Validator = null, TimeSpan? FollowUpAfter = null)
     {
         public bool Succeeded => Failure is null;
     }
@@ -69,13 +72,23 @@ internal sealed class DailyImportWorker(
                     var backlog = await graph.GetOutboxBacklogAsync(stoppingToken);
                     var underPressure = backlog.Count >= BacklogCountThreshold ||
                         backlog.AgeSeconds >= BacklogAgeThresholdSeconds;
+                    var candidateSpacing = underPressure ? CandidatePressureSpacing : TimeSpan.Zero;
+                    if (underPressure && !running.Keys.Any(source => jobs[source].CanWait))
+                    {
+                        var deferred = jobs.Values.Where(job => job.CanWait).Select(job => job.Name).ToArray();
+                        var oldest = await graph.ReadySourceSchedulesAsync(deferred, forceSince, 1, candidateSpacing, stoppingToken,
+                            overdueSeconds: MaximumEnrichmentDeferralSeconds);
+                        foreach (var source in oldest)
+                            running.Add(source, RunJobAsync(jobs[source], forceSince, stoppingToken));
+                    }
                     var available = jobs.Values.Where(job => !running.ContainsKey(job.Name) && (!underPressure || !job.CanWait))
                         .Select(job => job.Name).ToArray();
-                    var ready = await graph.ReadySourceSchedulesAsync(available,
-                        forceSince, Concurrency - running.Count, stoppingToken);
-                    foreach (var source in ready)
+                    if (running.Count < Concurrency)
                     {
-                        running.Add(source, RunJobAsync(jobs[source], forceSince, stoppingToken));
+                        var ready = await graph.ReadySourceSchedulesAsync(available,
+                            forceSince, Concurrency - running.Count, candidateSpacing, stoppingToken);
+                        foreach (var source in ready)
+                            running.Add(source, RunJobAsync(jobs[source], forceSince, stoppingToken, candidateSpacing));
                     }
 
                     if (recordAges && running.Count == 0)
@@ -120,7 +133,9 @@ internal sealed class DailyImportWorker(
     {
         Job[] jobs =
         [
-            new("dila", (_, ct) => ProbeAsync("dila", DilaConnector.ExportUrl, services.GetRequiredService<DilaImport>().RunAsync, ct)),
+            new("dila", async (_, ct) => await ProbeAsync("dila", DilaConnector.ExportUrl,
+                services.GetRequiredService<DilaImport>().RunAsync, ct,
+                force: !await graph.HasAcceptedSnapshotAsync(DilaConnector.Source, ct, ":v" + DilaImport.MappingVersion))),
             new("hatvp", async (_, ct) => await ProbeAsync(HatvpConnector.Source, HatvpConnector.ExportUrl,
                 services.GetRequiredService<HatvpImport>().RunAsync, ct,
                 force: !await graph.HasAcceptedSnapshotAsync(HatvpConnector.Source, ct, ":v" + HatvpImport.MappingVersion))),
@@ -130,6 +145,13 @@ internal sealed class DailyImportWorker(
                 services.GetRequiredService<LobbyingImport>().RunAsync, ct)),
             new("assemblee", RefreshAssemblyAsync),
             new("senat", RefreshSenateAsync),
+            new(SenatAgasConnector.Source, async (_, ct) =>
+            {
+                if (await graph.CurrentParliamentActorsAsync(SenatConnector.Source, ct) is null)
+                    return new CheckResult("awaiting_reference");
+
+                return await ImportResultAsync(services.GetRequiredService<SenatAgasImport>().RunAsync(ct));
+            }, CanWait: true),
             new("decp", (_, ct) => ImportResultAsync(RefreshDecpAsync(ct))),
             new("ethics", async (_, ct) => await ProbeAsync("ethics", EthicsConnector.CatalogueUrl,
                 cancellation => services.GetRequiredService<PreventionImport>().RunAsync("ethics", cancellation), ct,
@@ -141,22 +163,29 @@ internal sealed class DailyImportWorker(
                 Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), ct)), CadenceDays: 30, CanWait: true),
             new(EcologieBiographyConnector.Source, (_, ct) => ImportResultAsync(
                 services.GetRequiredService<BiographyImport>().RunEcologieAsync(ct)), CadenceDays: 7, CanWait: true),
+            new(BercyBiographyConnector.Source, (_, ct) => ImportResultAsync(
+                services.GetRequiredService<BiographyImport>().RunBercyAsync(ct)), CadenceDays: 7, CanWait: true),
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
                 CadenceDays: 7, CanWait: true),
-            new("entreprises", (checks, ct) => ImportResultAsync(RefreshCompaniesAsync(checks, ct)), CanWait: true),
+            new(EntrepriseConnector.Source, RefreshCompaniesAsync, CanWait: true),
             new(GraphStore.HatvpParliamentProofSource, async (_, ct) =>
             {
                 var limit = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchSize", HatvpParliamentProofWorker.BatchLimit),
                     1, HatvpParliamentProofWorker.BatchLimit);
-                var result = await services.GetRequiredService<HatvpParliamentProofWorker>().RunAsync(ct, limit);
+                var batches = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchesPerRun", 2),
+                    1, HatvpParliamentProofWorker.MaxBatches);
+                var result = await services.GetRequiredService<HatvpParliamentProofWorker>().RunAsync(limit, batches, ct);
                 await services.GetRequiredService<IdentityReconciler>().ReconcileHatvpAsync(ct);
-                return new CheckResult(result.Deferred > 0 ? "provider_deferred" : null);
+                return result.Deferred
+                    ? new CheckResult("provider_deferred")
+                    : new CheckResult(FollowUpAfter: result.Ready > 0 ? HatvpBacklogContinuation : null);
             }, CanWait: true),
             new("identity", async (_, ct) =>
             {
                 await services.GetRequiredService<IdentityReconciler>().RunAsync(ct);
                 return new CheckResult();
             }, CanWait: true),
+            new(GraphStore.IdentityCandidateSchedule, (_, ct) => ReviewIdentityCandidatesAsync(ct)),
             new("quality", async (_, ct) =>
             {
                 await services.GetRequiredService<QualityChecks>().RunAsync(ct);
@@ -166,9 +195,11 @@ internal sealed class DailyImportWorker(
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
         var hatvpParliamentEnabled = configuration.GetValue("Sync:Sources:hatvp", true) &&
             (configuration.GetValue("Sync:Sources:senat", true) || configuration.GetValue("Sync:Sources:assemblee", true));
-        return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
+        var senatAgasEnabled = configuration.GetValue<bool>(SenatAgasConnector.EnabledKey);
+        return jobs.Where(job => job.Name != SenatAgasConnector.Source || senatAgasEnabled)
+            .Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
         {
-            "wikidata" or EcologieBiographyConnector.Source => biographiesEnabled,
+            "wikidata" or EcologieBiographyConnector.Source or BercyBiographyConnector.Source => biographiesEnabled,
             GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
             "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
                 (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
@@ -183,12 +214,18 @@ internal sealed class DailyImportWorker(
                 job => Math.Max(1, configuration.GetValue($"Sync:CadenceDays:{job.Name}", job.CadenceDays))),
             Math.Clamp(configuration.GetValue("Sync:HourUtc", 5), 0, 23), updateExisting, token);
 
-    private async Task<bool> RunJobAsync(Job job, string? forceSince, CancellationToken token)
+    private async Task<CheckResult> ReviewIdentityCandidatesAsync(CancellationToken token, bool underPressure = false)
+    {
+        await graph.RecordIdentityCandidatesAsync(clock.GetUtcNow().ToString("O"), token, maxBatches: underPressure ? 1 : 4);
+        return new CheckResult();
+    }
+
+    private async Task<bool> RunJobAsync(Job job, string? forceSince, CancellationToken token, TimeSpan candidateSpacing = default)
     {
         SourceScheduleClaim? claim = null;
         try
         {
-            claim = await graph.ClaimSourceScheduleAsync(job.Name, forceSince, LeaseDuration, token);
+            claim = await graph.ClaimSourceScheduleAsync(job.Name, forceSince, LeaseDuration, candidateSpacing, token);
             if (claim is null)
             {
                 logger.LogDebug("Contrôle {Source} déjà réservé ou effectué", job.Name);
@@ -202,7 +239,29 @@ internal sealed class DailyImportWorker(
             CheckResult result;
             try
             {
-                result = await CheckAsync(job.Name, ct => job.Run(observations, ct), attempt.Token);
+                result = await CheckAsync(job.Name, ct => job.Name == GraphStore.IdentityCandidateSchedule && candidateSpacing > TimeSpan.Zero
+                    ? ReviewIdentityCandidatesAsync(ct, underPressure: true)
+                    : job.Run(observations, ct), attempt.Token);
+            }
+            catch (HatvpRateLimitedException exception)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await graph.StoreSourceRetryAfterAsync(claim, exception.RetryAfter, timeout.Token);
+                result = new CheckResult("rate_limited");
+            }
+            catch (EntrepriseRetryAfterException exception)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await graph.StoreSourceRetryAfterAsync(claim, exception.Delay, timeout.Token);
+                var failure = exception.StatusCode switch
+                {
+                    HttpStatusCode.TooManyRequests => "rate_limited",
+                    HttpStatusCode.RequestTimeout => "timeout",
+                    _ => "provider_unavailable"
+                };
+                logger.LogWarning("Synchronisation {Source} différée par le fournisseur ({Failure}, attente {Delay})",
+                    job.Name, failure, exception.Delay);
+                result = new CheckResult(failure);
             }
             finally
             {
@@ -212,7 +271,7 @@ internal sealed class DailyImportWorker(
 
             attempt.Token.ThrowIfCancellationRequested();
             observations.Add(new SourceCheckObservation(job.Name, result.Succeeded, result.Validator));
-            if (!await graph.CompleteSourceScheduleAsync(claim, result.Failure, observations, token))
+            if (!await graph.CompleteSourceScheduleAsync(claim, result.Failure, observations, token, result.FollowUpAfter))
             {
                 logger.LogWarning("Bail expiré pour le contrôle {Source}", job.Name);
                 return false;
@@ -299,7 +358,8 @@ internal sealed class DailyImportWorker(
         {
             return await run(token);
         }
-        catch (Exception exception) when (!token.IsCancellationRequested)
+        catch (Exception exception) when (!token.IsCancellationRequested &&
+            exception is not (HatvpRateLimitedException or EntrepriseRetryAfterException))
         {
             logger.LogError(exception, "Synchronisation {Source} interrompue", source);
             return new CheckResult(exception switch
@@ -446,31 +506,59 @@ internal sealed class DailyImportWorker(
         return await services.GetRequiredService<JorfImport>().RunAsync($"stock:1990-{year}", token);
     }
 
-    private async Task<bool> RefreshCompaniesAsync(List<SourceCheckObservation> observations, CancellationToken token)
+    private async Task<CheckResult> RefreshCompaniesAsync(List<SourceCheckObservation> observations, CancellationToken token)
     {
         var importer = services.GetRequiredService<EntrepriseImport>();
         var success = true;
         var limit = Math.Clamp(configuration.GetValue("Sync:CompanyBatchSize", 100), 1, 100);
         foreach (var siren in await graph.SirensToRefreshAsync(limit, token))
         {
-            var imported = await importer.RunAsync(siren, token);
-            success &= imported;
-            observations.Add(new SourceCheckObservation("entreprises:" + siren, imported, null));
+            var attemptedAt = clock.GetUtcNow();
+            if (!await importer.CheckAsync(siren, token))
+            {
+                success = false;
+                observations.Add(new SourceCheckObservation("entreprises:" + siren, false, null, attemptedAt));
+            }
         }
 
         var connector = services.GetRequiredService<EntrepriseConnector>();
         var employerBatch = Math.Clamp(configuration.GetValue("Sync:EmployerCandidateBatchSize", 96), 1, 96);
-        var stageId = Guid.NewGuid().ToString("N");
+        var maxBatches = Math.Clamp(configuration.GetValue("Sync:EmployerCandidateBatchesPerRun", 2), 1, 4);
         using var candidateSearch = Telemetry.Activities.StartActivity("organization.resolve");
-        var dueNames = await graph.EmployerNamesToCheckAsync(employerBatch, stageId, token);
-        candidateSearch?.SetTag("organization.candidate.searches", dueNames.Length);
-        foreach (var (key, name) in dueNames)
+        var checkedNames = 0;
+        for (var batch = 0; batch < maxBatches; batch++)
         {
-            var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
-            await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token);
-        }
+            var stageId = Guid.NewGuid().ToString("N");
+            var dueNames = await graph.EmployerNamesToCheckAsync(employerBatch, stageId, clock.GetUtcNow().ToString("O"), token);
+            foreach (var (key, name) in dueNames)
+            {
+                var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
+                if (!await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token))
+                    throw new InvalidOperationException("Le lot de candidats employeurs a été remplacé avant son enregistrement.");
+                checkedNames++;
+                var outcome = candidates.Length switch
+                {
+                    0 => "no-match",
+                    1 => "awaiting-evidence",
+                    _ => "ambiguous"
+                };
+                Telemetry.EmployerSearches.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
+            }
 
-        return success;
+            if (dueNames.Length < employerBatch)
+                break;
+        }
+        var ready = checkedNames > 0 ? await graph.CountDueEmployerNamesAsync(clock.GetUtcNow().ToString("O"), token) : 0;
+        var continuation = success && ready > 0
+            ? TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("Sync:EmployerCandidateContinuationMinutes", 60), 1, 1_440))
+            : (TimeSpan?)null;
+
+        Telemetry.EmployerBacklog.Record(ready);
+        candidateSearch?.SetTag("organization.candidate.searches", checkedNames);
+        candidateSearch?.SetTag("organization.candidate.ready", ready);
+        logger.LogInformation("Recherche employeurs : {Checked} groupes vérifiés, {Ready} prêts, reprise anticipée {FollowUp}",
+            checkedNames, ready, continuation);
+        return new CheckResult(success ? null : "import_failed", FollowUpAfter: continuation);
     }
 
     private async Task<CheckResult> ProbeAsync(

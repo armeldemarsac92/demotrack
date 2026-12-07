@@ -2,35 +2,73 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record BiographyOrganizationEvidence(SourceDocument Document, string Locator, string Nature, string? RecordUrl = null);
+internal sealed record BiographyOrganizationEvidence(SourceDocument Document, string Locator, string Nature,
+    string? RecordUrl = null, string? ObservedOrganizationOn = null);
 
-internal sealed record BiographyOrganizationAttestation(string Siren, BiographyOrganizationEvidence[] Sources);
+internal sealed record BiographyOrganizationAttestation(string Siren, BiographyOrganizationEvidence[] Sources,
+    string[]? DocumentaryDesignations = null);
+
+internal sealed record AssociationAct(string Id, string Producer, string Dataset, Uri Url, string Title,
+    DateOnly PublishedAt, string Filename, string Locator, Uri RecordUrl);
+
+internal sealed record AssociationCorroboration(Uri NoticeUrl, string OrganizationId, string Designation,
+    string PositionTitle, string Siren, string LegalName, DateOnly ClosingDate, AssociationAct Act)
+{
+    public string DepositId => Siren + "_" + ClosingDate.ToString("ddMMyyyy", CultureInfo.InvariantCulture);
+}
 
 internal static class BiographyAssociationEvidence
 {
-    private const string Siren = "302518667";
-    private const string Denomination = "FONDS MONDIAL POUR LA NATURE FRANCE";
-    internal const string WwfDualDesignation = "WWF France ou Fonds mondial pour la nature France";
-    private const string DepositId = Siren + "_30062022";
-    private static readonly DateOnly ClosingDate = new(2022, 6, 30);
+    private const string ManifestPath = "Data/biographies-associations.json";
     private const string DilaRecords = "https://journal-officiel-datadila.opendatasoft.com/api/explore/v2.0/catalog/datasets/jo_associations/records";
-    private const string Decision = "SOCC0710167S";
     private const int MaxResponseBytes = 32 * 1024;
+    private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
 
-    public static bool IsWwfPresidency(BiographyProfile profile, BiographyPosition position) =>
-        profile.Document.Url == "https://www.ecologie.gouv.fr/monique-barbut" &&
-        position.OrganizationId == "wwf-france" && position.OrganizationDesignation == WwfDualDesignation &&
-        position.Title == "Présidente" && position.Sector == "private" && position.Kind == "management" &&
-        WithinPresidency(position, ClosingDate);
+    public static async Task<ILookup<string, AssociationCorroboration>> ReadManifestAsync(CancellationToken token)
+    {
+        await using var manifest = File.OpenRead(Path.Combine(AppContext.BaseDirectory, ManifestPath));
+        if (manifest.Length > 128 * 1024)
+            throw new InvalidDataException("Le manifeste des dépôts de comptes dépasse la taille maximale.");
 
-    public static async Task<BiographyOrganizationAttestation?> ObserveWwfAsync(
-        HttpClient client, TimeProvider clock, CancellationToken token)
+        var entries = await JsonSerializer.DeserializeAsync<AssociationCorroboration[]>(manifest, ManifestJson, token);
+        if (entries is null || entries.Any(entry => entry is null || !ValidEntry(entry)) ||
+            entries.Select(entry => (entry.NoticeUrl, entry.OrganizationId, entry.PositionTitle)).Distinct().Count() != entries.Length)
+            throw new InvalidDataException("Le manifeste des dépôts de comptes contient un rattachement invalide ou dupliqué.");
+
+        return entries.ToLookup(entry => entry.NoticeUrl.AbsoluteUri, StringComparer.Ordinal);
+    }
+
+    private static bool ValidEntry(AssociationCorroboration entry) =>
+        entry.NoticeUrl is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 } &&
+        EntrepriseConnector.IsSiren(entry.Siren) && entry.ClosingDate != default &&
+        entry.Act.Url is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 } &&
+        entry.Act.RecordUrl is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 } &&
+        entry.Act.PublishedAt != default && entry.Act.PublishedAt <= entry.ClosingDate &&
+        entry.Designation.Split(" ou ", StringSplitOptions.TrimEntries).Contains(entry.LegalName, StringComparer.OrdinalIgnoreCase) &&
+        !new[] { entry.OrganizationId, entry.Designation, entry.PositionTitle, entry.LegalName, entry.Act.Id,
+            entry.Act.Producer, entry.Act.Dataset, entry.Act.Title, entry.Act.Filename, entry.Act.Locator }
+            .Any(string.IsNullOrWhiteSpace);
+
+    public static bool Matches(AssociationCorroboration entry, BiographyPosition position) =>
+        position.OrganizationId == entry.OrganizationId && position.OrganizationDesignation == entry.Designation &&
+        position.Title == entry.PositionTitle && position.Sector == "private" && position.Kind == "management" &&
+        WithinPosition(position, entry.ClosingDate);
+
+    public static async Task<BiographyOrganizationAttestation?> ObserveAsync(
+        HttpClient client, TimeProvider clock, AssociationCorroboration evidence, CancellationToken token)
     {
         var fields = "id,source,titre,dca_siren,dca_datecloture,dca_rectificatif_version,dateparution";
-        var filter = Uri.EscapeDataString($"id = '{DepositId}'");
+        var filter = Uri.EscapeDataString($"id = '{evidence.DepositId}'");
         var url = $"{DilaRecords}?where={filter}&select={fields}&limit=2";
         using var activity = Telemetry.Activities.StartActivity("organization.resolve");
         activity?.SetTag("source", "comptes-associations");
@@ -53,11 +91,11 @@ internal static class BiographyAssociationEvidence
         var closing = entry.GetProperty("dca_datecloture").GetString();
         var publishedAt = entry.GetProperty("dateparution").GetString();
         if (recordId is not { Length: 40 } || !recordId.All(char.IsAsciiHexDigit) ||
-            entry.GetProperty("id").GetString() != DepositId || entry.GetProperty("source").GetString() != "dca" ||
-            entry.GetProperty("dca_siren").GetString() != Siren ||
-            entry.GetProperty("titre").GetString() != Denomination ||
+            entry.GetProperty("id").GetString() != evidence.DepositId || entry.GetProperty("source").GetString() != "dca" ||
+            entry.GetProperty("dca_siren").GetString() != evidence.Siren ||
+            entry.GetProperty("titre").GetString() != evidence.LegalName ||
             !DateTimeOffset.TryParse(closing, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
-            DateOnly.FromDateTime(date.Date) != ClosingDate ||
+            DateOnly.FromDateTime(date.Date) != evidence.ClosingDate ||
             !DateOnly.TryParseExact(publishedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
             !entry.GetProperty("dca_rectificatif_version").TryGetInt32(out var revision) || revision < 0)
         {
@@ -68,24 +106,22 @@ internal static class BiographyAssociationEvidence
         var hash = Convert.ToHexStringLower(SHA256.HashData(facts));
         var observedAt = clock.GetUtcNow().ToString("O");
         var deposit = new SourceDocument($"comptes-associations:{recordId}:{hash}",
-            "Direction de l’information légale et administrative", "Comptes associations", DepositId,
-            $"{DilaRecords}/{recordId}", "Dépôt des comptes de la fondation Fonds mondial pour la nature France",
+            "Direction de l’information légale et administrative", "Comptes associations", evidence.DepositId,
+            $"{DilaRecords}/{recordId}", $"Dépôt des comptes de {evidence.LegalName}",
             observedAt, publishedAt, "", "Licence Ouverte", hash);
-        // The historical citation was checked in the published bulletin. The live deposit corroborates it during the presidency.
-        var bulletin = new SourceDocument($"bulletin-travail:{Decision}", "Ministère de l’Emploi",
-            "Bulletin officiel Travail 2007/2", Decision,
-            "https://travail-emploi.gouv.fr/sites/travail-emploi/files/2024-08/TRE_20070002_0010_s000.pdf#page=267",
-            "Décision du 15 décembre 2006 portant agrément des missions proposées au titre du service civil volontaire par la fondation WWF France",
-            "", "2007-02-28", "TRE_20070002_0010_s000.pdf", "Référence à un acte officiel", "");
-        return new BiographyOrganizationAttestation(Siren,
+        var act = evidence.Act;
+        var bulletin = new SourceDocument($"bulletin-travail:{act.Id}", act.Producer, act.Dataset, act.Id,
+            act.Url.AbsoluteUri, act.Title, "", act.PublishedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            act.Filename, "Référence à un acte officiel", "");
+        return new BiographyOrganizationAttestation(evidence.Siren,
         [
-            new(bulletin, "PDF p. 267, texte 92/109, article 1", "official-act",
-                "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000000275268"),
-            new(deposit, "$.record.fields (titre, dca_siren, dca_datecloture)", "administrative")
-        ]);
+            new(bulletin, act.Locator, "official-act", act.RecordUrl.AbsoluteUri),
+            new(deposit, "$.record.fields (titre, dca_siren, dca_datecloture)", "administrative",
+                ObservedOrganizationOn: evidence.ClosingDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+        ], evidence.Designation.Split(" ou ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
     }
 
-    private static bool WithinPresidency(BiographyPosition position, DateOnly date)
+    private static bool WithinPosition(BiographyPosition position, DateOnly date)
     {
         var day = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return position.StartsAt is { } start && position.EndsAt is { } end &&

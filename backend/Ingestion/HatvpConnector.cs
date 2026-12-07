@@ -371,20 +371,29 @@ internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider cl
         var culture = CultureInfo.InvariantCulture;
         if (DateTime.TryParseExact(field.Value, "dd/MM/yyyy HH:mm:ss", culture, DateTimeStyles.None, out var time))
         {
-            return new HatvpDate(field.Value, time.ToString("yyyy-MM-dd'T'HH:mm:ss", culture), "second", field.Locator);
+            return new HatvpDate(field.Value, time.ToString("yyyy-MM-dd'T'HH:mm:ss", culture), "second", time, time);
         }
 
         if (DateOnly.TryParseExact(field.Value, "dd/MM/yyyy", culture, DateTimeStyles.None, out var day))
         {
-            return new HatvpDate(field.Value, day.ToString("yyyy-MM-dd", culture), "day", field.Locator);
+            return new HatvpDate(field.Value, day.ToString("yyyy-MM-dd", culture), "day",
+                day.ToDateTime(TimeOnly.MinValue), day.ToDateTime(TimeOnly.MaxValue));
         }
 
         if (DateTime.TryParseExact(field.Value, "MM/yyyy", culture, DateTimeStyles.None, out var month))
         {
-            return new HatvpDate(field.Value, month.ToString("yyyy-MM", culture), "month", field.Locator);
+            var lastDay = new DateOnly(month.Year, month.Month, DateTime.DaysInMonth(month.Year, month.Month));
+            return new HatvpDate(field.Value, month.ToString("yyyy-MM", culture), "month",
+                month, lastDay.ToDateTime(TimeOnly.MaxValue));
         }
 
-        return new HatvpDate(field.Value, null, null, field.Locator);
+        if (DateTime.TryParseExact(field.Value, "yyyy", culture, DateTimeStyles.None, out var year))
+        {
+            return new HatvpDate(field.Value, year.ToString("yyyy", culture), "year", year,
+                new DateOnly(year.Year, 12, 31).ToDateTime(TimeOnly.MaxValue));
+        }
+
+        return new HatvpDate(field.Value, null, null, null, null);
     }
 
     // XmlReader has no cancellation token for asynchronous reads. Supply it at the
@@ -455,4 +464,4 @@ internal sealed record HatvpActivity(
     HatvpField? Retained, string Locator);
 
 internal sealed record HatvpField(string Value, string Locator);
-internal sealed record HatvpDate(string SourceText, string? Value, string? Precision, string Locator);
+internal sealed record HatvpDate(string SourceText, string? Value, string? Precision, DateTime? Earliest, DateTime? Latest);
