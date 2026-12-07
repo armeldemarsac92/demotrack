@@ -15,7 +15,7 @@ internal sealed partial class GraphStore
 
     private const string PositionEvidence =
         "document {.*, externalId: coalesce(proof.externalId, document.externalId), version: proof.version, " +
-        "filedAt: proof.filedAt, locator: proof.locator, nature: proof.nature, recordUrl: record.recordUrl, " +
+        "filedAt: proof.filedAt, locator: proof.locator, locators: proof.locators, nature: proof.nature, recordUrl: record.recordUrl, " +
         "declaredRetained: proof.declaredRetained, " +
         "publishedAt: coalesce(proof.publishedAt, document.publishedAt), references: proof.references, excerpt: proof.excerpt}";
 
@@ -211,6 +211,7 @@ internal sealed partial class GraphStore
                 subtitle: CASE WHEN record.isDirectory THEN 'Rubrique de l’annuaire' ELSE record.type END,
                 isDirectory: coalesce(record.isDirectory, false), acronym: record.acronym,
                 mission: record.mission, website: record.website, siren: siren, siret: record.siret,
+                municipalityCode: record.municipalityCode,
                 formerNames: record.formerNames, sectors: record.sectors, lobbyingCategories: record.lobbyingCategories,
                 lobbyingOrganization: head(COLLECT {
                     MATCH (registry:SourceState {id: 'lobbying'})

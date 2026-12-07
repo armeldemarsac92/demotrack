@@ -58,6 +58,7 @@ export type Organization = Entity & {
   website?: string | null;
   siren?: string | null;
   siret?: string | null;
+  municipalityCode?: string | null;
   sectors?: string[] | null;
   lobbyingCategories?: string[] | null;
   lobbyingOrganization?: Entity | null;

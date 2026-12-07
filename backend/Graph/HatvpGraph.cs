@@ -83,6 +83,8 @@ internal sealed partial class GraphStore
                 ["mandateGroupId"] = position.MandateGroupId,
                 ["externalId"] = declaration.ExternalId, ["version"] = declaration.Version, ["filedAt"] = declaration.FiledAt,
                 ["organizationId"] = position.OrganizationId, ["name"] = position.OrganizationName,
+                ["municipalityCode"] = position.MunicipalityCode, ["municipalityCodeLocator"] = position.MunicipalityCodeLocator,
+                ["municipalRoleLocator"] = position.MunicipalRoleLocator,
                 ["title"] = position.Title, ["sector"] = position.Sector, ["kind"] = position.Kind,
                 ["startDate"] = position.StartDate, ["startPrecision"] = position.StartPrecision,
                 ["endDate"] = position.EndDate, ["endPrecision"] = position.EndPrecision,
@@ -112,14 +114,20 @@ internal sealed partial class GraphStore
                 MERGE (person)-[:HELD]->(position)
                 MERGE (position)-[:DECLARED_IN]->(declaration)
                 MERGE (position)-[proof:SUPPORTED_BY]->(document)
-                SET proof.locator = row.locator, proof.externalId = row.externalId, proof.version = row.version,
+                SET proof.locator = coalesce(row.municipalRoleLocator, row.locator),
+                    proof.locators = CASE WHEN row.municipalRoleLocator IS NOT NULL
+                        THEN [row.municipalRoleLocator, row.locator, row.municipalityCodeLocator] END,
+                    proof.externalId = row.externalId, proof.version = row.version,
                     proof.filedAt = row.filedAt, proof.nature = 'declaration', proof.dateConflict = row.dateConflict,
                     proof.declaredRetained = row.declaredRetained
                 FOREACH (_ IN CASE WHEN row.organizationId IS NOT NULL THEN [1] ELSE [] END |
                     MERGE (organization:Organization {id: row.organizationId})
                     MERGE (record:OrganizationRecord {id: row.organizationId + ':' + $documentId})
                     ON CREATE SET record.documentId = $documentId, record.organizationId = row.organizationId,
-                        record.name = row.name, record.searchName = row.name, record.type = 'Organisme déclaré'
+                        record.name = row.name, record.searchName = row.name,
+                        record.type = CASE WHEN row.municipalityCode IS NOT NULL THEN 'Commune déclarée' ELSE 'Organisme déclaré' END,
+                        record.municipalityCode = row.municipalityCode,
+                        record.locators = CASE WHEN row.municipalityCode IS NOT NULL THEN [row.locator, row.municipalityCodeLocator] END
                     MERGE (organization)-[:DESCRIBED_BY]->(record)
                     MERGE (record)-[recordProof:SUPPORTED_BY {positionId: row.id}]->(document)
                     SET recordProof.locator = row.locator, recordProof.externalId = row.externalId,

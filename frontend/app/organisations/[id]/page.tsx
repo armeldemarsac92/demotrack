@@ -38,11 +38,12 @@ export default async function OrganizationPage({ params }: Props) {
           <section className="profile-section">
             <h2>Présentation</h2>
             <p>{organization.mission || "Missions non renseignées dans les données disponibles."}</p>
-            {(organization.acronym || organization.siren || organization.siret || website || Boolean(organization.formerNames?.length)) && (
+            {(organization.acronym || organization.siren || organization.siret || organization.municipalityCode || website || Boolean(organization.formerNames?.length)) && (
               <dl className="metadata">
                 {organization.acronym && <div><dt>Sigle</dt><dd>{organization.acronym}</dd></div>}
                 {organization.siren && <div><dt>SIREN</dt><dd>{organization.siren}</dd></div>}
                 {organization.siret && <div><dt>SIRET</dt><dd>{organization.siret}</dd></div>}
+                {organization.municipalityCode && <div><dt>Code commune dans la déclaration HATVP</dt><dd>{organization.municipalityCode}</dd></div>}
                 {website && <div className="metadata-full"><dt>Site officiel</dt><dd><a className="text-link" href={website}>{website} <ArrowUpRight size={16} aria-hidden="true" /></a></dd></div>}
                 {Boolean(organization.formerNames?.length) && <div className="metadata-full"><dt>Anciennes dénominations</dt><dd>{organization.formerNames?.join(" · ")}</dd></div>}
               </dl>
