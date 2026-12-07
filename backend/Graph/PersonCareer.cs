@@ -23,11 +23,15 @@ internal sealed partial class GraphStore
     private static string CanonicalCareerMatch => $$"""
         UNWIND members AS observed
         WITH observed.person AS person, observed.document AS document, excludedPositions, corroboratedMandates
-        CALL (person) {
-            {{PersonCareerMatch}}
-            RETURN position, proof, document AS careerDocument, relation, organization, record
+        MATCH (person)-[:HELD]->(position:Position)
+        WHERE NOT position.id IN excludedPositions
+        CALL (person, position, document) {
+            MATCH (position)-[proof:SUPPORTED_BY]->(document)
+            MATCH (position)-[relation:AT]->(organization:Organization)
+                -[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+            WHERE {{VisiblePosition}}
+            RETURN proof, organization, record
         }
-        WITH * WHERE careerDocument = document AND NOT position.id IN excludedPositions AND {{VisiblePosition}}
         """;
 
     private static string ConsolidatedDeclaredActivities => $$"""

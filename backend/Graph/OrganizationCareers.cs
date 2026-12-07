@@ -25,34 +25,32 @@ internal sealed partial class GraphStore
         CALL (target) {
             RETURN target AS organization, null AS legalIdentity
             UNION ALL
-            MATCH (target)-[registration:REGISTERED_AS]->
-                (registry:SourceDocument {connector: 'entreprises', imported: true})
-            WHERE registry.externalId = registration.siren
-            WITH DISTINCT target, registry, registry.externalId AS siren
+            CALL (target) {
+                WITH target AS organization
+                {{CurrentOrganizationSirens}}
+            }
+            WITH target, head(sirens) AS siren, sirenEvidence AS targetEvidence
+            WHERE size(sirens) = 1 AND size(sirets) = 0 AND size(sirenEvidence) > 0
+            MATCH (target)-[:REGISTERED_AS {siren: siren}]->
+                (registry:SourceDocument {connector: 'entreprises', imported: true, externalId: siren})
+            WITH DISTINCT target, registry, siren, targetEvidence
             MATCH (legal:LegalIdentityState {siren: siren, currentDocumentId: registry.id})
                 -[:AUTHORIZES_LEGAL_DOCUMENT]->(registry)
             WHERE NOT coalesce(legal.diffusionRestricted, false)
                 AND {{VisibleLegalDocument("registry")}}
                 AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
                 AND NOT EXISTS { MATCH (:Withdrawal {id: siren}) }
-            WITH DISTINCT target, registry, siren
-            MATCH (equivalent:Organization)-[identity:REGISTERED_AS {siren: siren}]->(registry)
-            WHERE equivalent <> target AND trim(identity.locator) <> ''
-            CALL (target, equivalent, siren) {
-                UNWIND [target, equivalent] AS organization
-                CALL (organization) {
-                    {{CurrentOrganizationSirens}}
-                }
-                WITH organization, sirens, sirets, sirenEvidence
-                WHERE sirens = [siren] AND size(sirets) = 0 AND size(sirenEvidence) > 0
-                WITH sirenEvidence ORDER BY organization <> target
-                RETURN collect(sirenEvidence) AS attestation
+            WITH DISTINCT target, registry, siren, targetEvidence
+            MATCH (organization:Organization)-[identity:REGISTERED_AS {siren: siren}]->(registry)
+            WHERE organization <> target AND trim(identity.locator) <> ''
+            CALL (organization) {
+                {{CurrentOrganizationSirens}}
             }
-            WITH equivalent AS organization, registry, siren, identity, attestation
-            WHERE size(attestation) = 2
+            WITH organization, registry, siren, identity, targetEvidence, sirenEvidence
+            WHERE sirens = [siren] AND size(sirets) = 0 AND size(sirenEvidence) > 0
             RETURN DISTINCT organization, {siren: siren,
                 sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}] +
-                    attestation[0] + attestation[1]} AS legalIdentity
+                    targetEvidence + sirenEvidence} AS legalIdentity
         }
         """;
 
