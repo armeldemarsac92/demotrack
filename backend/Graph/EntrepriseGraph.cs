@@ -9,19 +9,27 @@ internal sealed partial class GraphStore
 {
     private const string AttestedOrganizationSiren = "coalesce(record.siren, recordProof.attestedSiren)";
 
-    private static string BodaccNoticeKey(string document) => $$"""
-        CASE WHEN toLower({{document}}.id) STARTS WITH 'bodacc:'
-            THEN 'bodacc:' + toUpper(split({{document}}.id, ':')[1]) END
+    private static string IdentifierDocumentKey(string document) => $$"""
+        CASE
+            WHEN toLower({{document}}.id) STARTS WITH 'bodacc:'
+            THEN 'bodacc:' + toUpper(split({{document}}.id, ':')[1])
+            WHEN {{document}}.id STARTS WITH 'comptes-associations:'
+            THEN 'comptes-associations:' + {{document}}.externalId
+        END
         """;
 
     private static string VisibleIdentifierDocument(string document) => $$"""
         NOT EXISTS { MATCH (:Withdrawal {id: {{document}}.id}) }
         AND NOT EXISTS {
-            WITH {{BodaccNoticeKey(document)}} AS stableBodaccNoticeId
-            WHERE stableBodaccNoticeId IS NOT NULL
+            WITH {{IdentifierDocumentKey(document)}} AS stableKey
+            WHERE stableKey IS NOT NULL
             MATCH (identifierWithdrawal:Withdrawal)
-            WHERE identifierWithdrawal.id = stableBodaccNoticeId
-                OR identifierWithdrawal.id STARTS WITH (stableBodaccNoticeId + ':')
+            WHERE identifierWithdrawal.id = stableKey
+                OR identifierWithdrawal.id STARTS WITH (stableKey + ':')
+                OR (stableKey STARTS WITH 'comptes-associations:' AND EXISTS {
+                    MATCH (previous:SourceDocument {id: identifierWithdrawal.id, externalId: {{document}}.externalId})
+                    WHERE previous.id STARTS WITH 'comptes-associations:'
+                })
         }
         """;
 

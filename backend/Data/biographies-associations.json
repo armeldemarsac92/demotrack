@@ -1,0 +1,22 @@
+[
+  {
+    "noticeUrl": "https://www.ecologie.gouv.fr/monique-barbut",
+    "organizationId": "wwf-france",
+    "designation": "WWF France ou Fonds mondial pour la nature France",
+    "positionTitle": "Présidente",
+    "siren": "302518667",
+    "legalName": "FONDS MONDIAL POUR LA NATURE FRANCE",
+    "closingDate": "2022-06-30",
+    "act": {
+      "id": "SOCC0710167S",
+      "producer": "Ministère de l’Emploi",
+      "dataset": "Bulletin officiel Travail 2007/2",
+      "url": "https://travail-emploi.gouv.fr/sites/travail-emploi/files/2024-08/TRE_20070002_0010_s000.pdf#page=267",
+      "title": "Décision du 15 décembre 2006 portant agrément des missions proposées au titre du service civil volontaire par la fondation WWF France",
+      "publishedAt": "2007-02-28",
+      "filename": "TRE_20070002_0010_s000.pdf",
+      "locator": "PDF p. 267, texte 92/109, article 1",
+      "recordUrl": "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000000275268"
+    }
+  }
+]

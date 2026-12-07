@@ -40,7 +40,7 @@ internal sealed partial class EcologieBiographyConnector(
         new("cabinet-action-comptes-publics", "Cabinet du ministre de l’Action et des Comptes publics", "Cabinet ministériel", "public"),
         new("cabinet-interieur", "Cabinet du ministre de l’Intérieur", "Cabinet ministériel", "public"),
         new("pnue", "Programme des Nations unies pour l’environnement", "Organisation intergouvernementale", "public"),
-        new("wwf-france", "WWF France", "Fondation", "private", BiographyAssociationEvidence.WwfDualDesignation),
+        new("wwf-france", "WWF France", "Fondation", "private", "WWF France ou Fonds mondial pour la nature France"),
         new("commune-chateaugiron", "Châteaugiron", "Commune", "public", "Châteaugiron (Ille-et-Vilaine)"),
         new("commune-hay-les-roses", "L’Haÿ-les-Roses", "Commune", "public", "L’Haÿ-les-Roses (Val-de-Marne)"),
         new("departement-val-de-marne", "Département du Val-de-Marne", "Collectivité territoriale", "public",
@@ -66,6 +66,7 @@ internal sealed partial class EcologieBiographyConnector(
             activity?.SetTag("source", Source);
             activity?.SetTag("biography.notices", links.Length);
         }
+        var associations = await BiographyAssociationEvidence.ReadManifestAsync(cancellationToken);
         var profiles = new List<BiographyProfile>(links.Length);
         foreach (var link in links)
         {
@@ -74,16 +75,15 @@ internal sealed partial class EcologieBiographyConnector(
             if (page is not null)
             {
                 var profile = ReadNotice(link, page);
-                var presidency = profile.Positions.Where(position =>
-                    BiographyAssociationEvidence.IsWwfPresidency(profile, position)).ToArray();
-                if (presidency.Length == 1 && await ReadWwfEvidenceAsync(client, cancellationToken) is { } attestation)
+                foreach (var evidence in associations[profile.Document.Url])
                 {
-                    profile = profile with
-                    {
-                        Positions = profile.Positions.Select(position => ReferenceEquals(position, presidency[0])
-                            ? position with { OrganizationAttestation = attestation }
-                            : position).ToArray()
-                    };
+                    var positions = profile.Positions.Where(position => BiographyAssociationEvidence.Matches(evidence, position)).ToArray();
+                    if (positions.Length != 1 || await ReadAssociationEvidenceAsync(client, evidence, cancellationToken) is not { } attestation)
+                        continue;
+
+                    profile = profile with { Positions = profile.Positions.Select(position => ReferenceEquals(position, positions[0])
+                        ? position with { OrganizationAttestation = attestation }
+                        : position).ToArray() };
                 }
                 profiles.Add(profile);
             }
@@ -92,16 +92,17 @@ internal sealed partial class EcologieBiographyConnector(
         return new BiographyCollection(profiles, links.Length);
     }
 
-    private async Task<BiographyOrganizationAttestation?> ReadWwfEvidenceAsync(HttpClient client, CancellationToken token)
+    private async Task<BiographyOrganizationAttestation?> ReadAssociationEvidenceAsync(
+        HttpClient client, AssociationCorroboration evidence, CancellationToken token)
     {
         try
         {
-            return await BiographyAssociationEvidence.ObserveWwfAsync(client, clock, token);
+            return await BiographyAssociationEvidence.ObserveAsync(client, clock, evidence, token);
         }
         catch (Exception exception) when (BiographyConnector.IsDiscoveryFailure(exception, token) ||
             exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
-            logger.LogWarning("Attestation du dépôt DILA indisponible pour le rattachement de la fondation ({ErrorType}).",
+            logger.LogWarning("Attestation du dépôt de comptes DILA indisponible ({ErrorType}).",
                 exception.GetType().Name);
             return null;
         }

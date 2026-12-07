@@ -86,7 +86,7 @@ internal sealed partial class GraphStore
                 AND {{VisiblePosition}}
         })
         AND (coalesce(document.connector, '') <> 'entreprises' OR {{VisibleLegalDocument("document")}})
-        AND (NOT toLower(document.id) STARTS WITH 'bodacc:' OR ({{VisibleIdentifierDocument("document")}}))
+        AND ({{IdentifierDocumentKey("document")}} IS NULL OR ({{VisibleIdentifierDocument("document")}}))
         """;
 
     public async Task<Dictionary<string, object?>[]> SearchAsync(
@@ -365,6 +365,7 @@ internal sealed partial class GraphStore
 
         var bodaccId = id.Split(':') is [var source, var notice] && source.Equals("bodacc", StringComparison.OrdinalIgnoreCase)
             ? "bodacc:" + notice.ToUpperInvariant() : null;
+        var depositId = id.Split(':') is ["comptes-associations", var deposit] ? deposit : null;
         var result = await ExecuteAsync(
             $$"""
             CALL () {
@@ -376,11 +377,15 @@ internal sealed partial class GraphStore
                     OR (target:SourceDocument AND EXISTS {
                         MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target)
                     })
-                RETURN coalesce({{BodaccNoticeKey("target")}}, target.stableId, target.id) AS targetId
+                RETURN coalesce({{IdentifierDocumentKey("target")}}, target.stableId, target.id) AS targetId
                 UNION
                 MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target:SourceDocument)
                 WHERE target.id STARTS WITH ($bodaccId + ':')
                 RETURN DISTINCT $bodaccId AS targetId
+                UNION
+                MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target:SourceDocument {externalId: $depositId})
+                WHERE target.id STARTS WITH 'comptes-associations:'
+                RETURN DISTINCT 'comptes-associations:' + $depositId AS targetId
                 UNION
                 MATCH (amendment:Amendment {stableId: $id}) RETURN amendment.stableId AS targetId
                 UNION
@@ -390,7 +395,7 @@ internal sealed partial class GraphStore
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
             RETURN withdrawal.id AS id
             """,
-            new { id, bodaccId, reason, now }, write: true, cancellationToken);
+            new { id, bodaccId, depositId, reason, now }, write: true, cancellationToken);
         if (result.Count == 0)
         {
             throw new ArgumentException("Identifiant de fait ou de fiche inconnu.");
