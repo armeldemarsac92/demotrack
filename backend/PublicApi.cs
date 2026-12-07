@@ -204,8 +204,11 @@ internal static class PublicApi
 
         foreach (var position in Entries(root, "positions"))
         {
-            var neighbor = (IDictionary<string, object?>)position[kind == "person" ? "organization" : "person"]!;
-            Link(neighbor, (string)position["title"]!, position["sources"], outgoing: kind == "person");
+            if (position.TryGetValue(kind == "person" ? "organization" : "person", out var value) &&
+                value is IDictionary<string, object?> neighbor)
+            {
+                Link(neighbor, (string)position["title"]!, position["sources"], outgoing: kind == "person");
+            }
         }
 
         return Results.Ok(new { nodes = nodes.Values, edges, truncated });

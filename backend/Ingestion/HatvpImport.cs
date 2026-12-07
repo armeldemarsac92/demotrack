@@ -7,9 +7,9 @@ using Demotrack.Graph;
 namespace Demotrack.Ingestion;
 
 internal sealed record DeclaredPosition(
-    string Id, string Kind, string Title, string OrganizationId, string OrganizationName, string? Sector,
+    string Id, string Kind, string Title, string? OrganizationId, string? OrganizationName, string? Sector,
     string? StartDate, string? StartPrecision, string? EndDate, string? EndPrecision, bool DateConflict, string Locator,
-    string? LegacyId);
+    string? LegacyId, string? PreviousId, string? MandateGroupId);
 
 internal sealed record MappedDeclaration(
     string Id, string PersonId, string ExternalId, string Version, string Name, string? FiledAt,
@@ -19,7 +19,8 @@ internal sealed partial class HatvpImport(
     HatvpConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<HatvpImport> logger)
 {
     private const string Source = HatvpConnector.Source;
-    internal const string MappingVersion = "2";
+    internal const string MappingVersion = "5";
+    private const int LabelLimit = 180;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
         runner.RunAsync(Source, async (runId, lease, token) =>
@@ -87,6 +88,23 @@ internal sealed partial class HatvpImport(
 
         foreach (var activity in declaration.Activities)
         {
+            if (activity.Kind == "elected_mandate")
+            {
+                var mandate = ProfessionalLabel(activity.Title, limit: int.MaxValue);
+                if (mandate is not null && !EmptyMandateLabel().IsMatch(mandate))
+                {
+                    var position = Position(declarationKey, activity.Kind, mandate, null, null, activity.StartsAt,
+                        activity.EndsAt, activity.Locator);
+                    positions.Add(position with
+                    {
+                        Title = MandateTitle(mandate),
+                        MandateGroupId = $"hatvp:mandate:{Key(uuid, version)}"
+                    });
+                }
+
+                continue;
+            }
+
             var organization = ProfessionalLabel(activity.Organization);
             if (organization is null)
             {
@@ -120,28 +138,47 @@ internal sealed partial class HatvpImport(
     }
 
     private static DeclaredPosition Position(
-        string declarationKey, string kind, string title, string organization, string? sector,
+        string declarationKey, string kind, string title, string? organization, string? sector,
         HatvpDate? start, HatvpDate? end, string locator, string? legacyOrganization = null)
     {
-        var organizationKey = Key(declarationKey, organization);
+        var organizationKey = organization is null ? null : Key(declarationKey, organization);
         var id = PositionId(declarationKey, kind, title, organizationKey, start?.Value, end?.Value);
-        var legacyId = legacyOrganization is not null && legacyOrganization != organization
-            ? PositionId(declarationKey, kind, title, Key(declarationKey, legacyOrganization), start?.Value, end?.Value)
+        // Earlier imports left year-only dates out of the position ID.
+        var previousStart = start?.Precision == "year" ? null : start?.Value;
+        var previousEnd = end?.Precision == "year" ? null : end?.Value;
+        var previousId = organizationKey is not null && (previousStart != start?.Value || previousEnd != end?.Value)
+            ? PositionId(declarationKey, kind, title, organizationKey, previousStart, previousEnd)
             : null;
-        var dateConflict = start?.Value is not null && end?.Value is not null && start.Precision == end.Precision &&
-            string.CompareOrdinal(start.Value, end.Value) > 0;
-        return new DeclaredPosition(id, kind, title, $"hatvp:org:{organizationKey}", organization,
-            sector, start?.Value, start?.Precision, end?.Value, end?.Precision, dateConflict, locator, legacyId);
+        var legacyId = legacyOrganization is not null && legacyOrganization != organization
+            ? PositionId(declarationKey, kind, title, Key(declarationKey, legacyOrganization), previousStart, previousEnd)
+            : null;
+        var dateConflict = start?.Earliest > end?.Latest;
+        return new DeclaredPosition(id, kind, title, organizationKey is null ? null : $"hatvp:org:{organizationKey}",
+            organization, sector, start?.Value, start?.Precision, end?.Value, end?.Precision, dateConflict, locator,
+            legacyId, previousId, null);
     }
 
-    private static string PositionId(string declarationKey, string kind, string title, string organizationKey,
+    private static string PositionId(string declarationKey, string kind, string title, string? organizationKey,
         string? start, string? end) =>
         $"hatvp:position:{Key(declarationKey, kind, title, organizationKey, start, end)}";
 
-    private static string? ProfessionalLabel(HatvpField? field)
+    private static string MandateTitle(string label)
+    {
+        if (label.Length <= LabelLimit)
+        {
+            return label;
+        }
+
+        var lead = label.AsSpan(0, LabelLimit - 1);
+        var separator = lead.IndexOfAny(',', ';', '\n');
+        var end = separator > 1 ? separator : lead.LastIndexOf(' ');
+        return end > 1 ? lead[..end].TrimEnd().ToString() + "…" : "Mandat déclaré";
+    }
+
+    private static string? ProfessionalLabel(HatvpField? field, int limit = LabelLimit)
     {
         var label = field?.Value.Trim();
-        return label is { Length: > 1 and <= 180 } && label.Any(char.IsLetter) &&
+        return label is { Length: > 1 } && label.Length <= limit && label.Any(char.IsLetter) &&
             !label.Contains('@') && !label.Contains('<') && !label.Contains('>') && !Phone().IsMatch(label) &&
             !MissingLabel().IsMatch(label) ? label : null;
     }
@@ -155,4 +192,8 @@ internal sealed partial class HatvpImport(
     [GeneratedRegex(@"\A(?:néant|non renseigné[es]?|non applicable|sans objet|n/?a)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MissingLabel();
+
+    [GeneratedRegex(@"\A(?:r\.?\s*a\.?\s*s|rien à signaler|aucun(?:e)?|non)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyMandateLabel();
 }

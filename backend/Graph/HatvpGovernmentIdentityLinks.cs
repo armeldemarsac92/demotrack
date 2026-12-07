@@ -69,10 +69,10 @@ internal sealed partial class GraphStore
             AND {{GovernmentOffice("ministryRecord.name")}} =
                 'ministère' + substring(replace(replace(portfolio, 'ministre déléguée ', 'ministre délégué '),
                     'ministre délégué chargée ', 'ministre délégué chargé '), size('ministre'))
-            AND mandate.startPrecision = 'day' AND NOT coalesce(mandate.dateConflict, false)
+            AND mandate.startPrecision = 'day' AND NOT coalesce(mandateProof.dateConflict, mandate.dateConflict, false)
             AND mandate.startDate = coalesce(proof.effectiveAt, proof.signedAt)
             AND none(id IN [person.id, assignment.id, office.id, service.id, directory.id, jorf.id, decision.id, text.id,
-                proof.articleId, archive.id, declarant.id, declaration.id, mandate.id, mandate.legacyId,
+                proof.articleId, archive.id, declarant.id, declaration.id, mandate.id, mandate.legacyId, mandate.previousId,
                 ministry.id, ministryRecord.id, hatvp.id,
                 'canonical:person:' + person.id] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
         """;

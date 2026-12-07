@@ -6,7 +6,8 @@ internal sealed partial class GraphStore
         CALL () {
             {{ActiveSnapshot}}
             MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
-            MATCH (position)-[relation:AT]->(organization:Organization)
+            OPTIONAL MATCH (position)-[relation:AT]->(organization:Organization)
+            WITH *
             WHERE {{VisiblePosition}}
             RETURN DISTINCT person
             UNION

@@ -34,9 +34,10 @@ internal sealed partial class GraphStore
             WITH withdrawal, target, COLLECT {
                 WITH targets, target
                 WHERE $id STARTS WITH 'hatvp:position:' AND (size(targets) = 0 OR target:Position)
-                MATCH (person:Person)-[:HELD]->(successor:Position {legacyId: $id, kind: 'public_mandate'})
+                MATCH (person:Person)-[:HELD]->(successor:Position)
                     -[:DECLARED_IN]->(declaration:Declaration)
                 WHERE successor.id STARTS WITH 'hatvp:position:' AND successor.id <> $id
+                    AND (successor.previousId = $id OR (successor.legacyId = $id AND successor.kind = 'public_mandate'))
                     AND NOT (successor:Organization OR successor:SourceDocument)
                     AND declaration.id STARTS WITH 'hatvp:declaration:'
                     AND EXISTS { MATCH (person)-[:DECLARED]->(declaration) }
@@ -49,6 +50,18 @@ internal sealed partial class GraphStore
                     AND (target IS NULL OR EXISTS {
                         MATCH (person)-[:HELD]->(target)-[:DECLARED_IN]->(declaration)
                     })
+                RETURN DISTINCT successor
+                UNION
+                WITH withdrawal
+                MATCH (scope:Withdrawal {id: withdrawal.mandateGroupId}),
+                    (person:Person)-[:HELD]->(successor:Position {mandateGroupId: scope.id, kind: 'elected_mandate'})
+                        -[:DECLARED_IN]->(declaration:Declaration)
+                WHERE successor.id <> $id AND NOT successor.id IN coalesce(scope.retainedMandateIds, [])
+                    AND successor.id STARTS WITH 'hatvp:position:' AND declaration.id STARTS WITH 'hatvp:declaration:'
+                    AND NOT (successor:Organization OR successor:SourceDocument)
+                    AND EXISTS { MATCH (person)-[:DECLARED]->(declaration) }
+                    AND NOT EXISTS { MATCH (other:Person)-[:HELD]->(successor) WHERE other <> person }
+                    AND NOT EXISTS { MATCH (successor)-[:DECLARED_IN]->(other:Declaration) WHERE other <> declaration }
                 RETURN DISTINCT successor
                 UNION
                 WITH targets, target

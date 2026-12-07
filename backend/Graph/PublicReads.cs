@@ -26,7 +26,7 @@ internal sealed partial class GraphStore
 
     // Older biographies identify the organization through the record proof for that position and document.
     private static string PositionOrganization(string position, string relation, string organization) => $$"""
-        ({{relation}}.documentId = document.id OR ({{relation}}.documentId IS NULL AND (
+        ({{relation}}.documentId = document.id OR ({{relation}} IS NOT NULL AND {{relation}}.documentId IS NULL AND (
             NOT {{position}}.id STARTS WITH 'biographies:position:' OR (
                 NOT EXISTS { MATCH ({{position}})-[:AT {documentId: document.id}]->(:Organization) }
                 AND EXISTS {
@@ -34,7 +34,10 @@ internal sealed partial class GraphStore
                         -[:SUPPORTED_BY {positionId: {{position}}.id}]->(document)
                 }
             )
-        )))
+        )) OR (
+            {{organization}} IS NULL AND document.connector = 'hatvp' AND {{position}}.kind = 'elected_mandate'
+            AND NOT EXISTS { MATCH ({{position}})-[:AT]->(:Organization) }
+        ))
         AND NOT EXISTS {
             MATCH ({{position}})-[legacyMandateProof:SUPPORTED_BY]->(document)
             WHERE document.connector = 'hatvp' AND {{position}}.kind = 'public_mandate'
@@ -49,7 +52,14 @@ internal sealed partial class GraphStore
         "NOT EXISTS { MATCH (:Withdrawal {id: person.id}) } AND " +
         "NOT EXISTS { MATCH (position)-[:DECLARED_IN]->(declaration:Declaration) " +
         "MATCH (:Withdrawal {id: declaration.id}) } AND " + VisibleOrganization +
+        " AND " + VisibleHatvpMandate("position.mandateGroupId", "position.id") +
         " AND " + PositionOrganization("position", "relation", "organization");
+
+    private const string PersonPositionOrganizationMatch = """
+        OPTIONAL MATCH (position)-[relation:AT]->(organization:Organization)
+            -[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+        WITH *
+        """;
 
     private static readonly string VisibleRecordProof = $$"""
         (recordProof.positionId IS NULL OR EXISTS {
@@ -115,7 +125,7 @@ internal sealed partial class GraphStore
                 UNION
                 {{ActiveSnapshot}}
                 MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-                MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+                {{PersonPositionOrganizationMatch}}
                 WHERE ($kind IS NULL OR $kind = 'person') AND ($source IS NULL OR state.id = $source)
                     AND {{VisiblePosition}}
                 OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
@@ -216,7 +226,8 @@ internal sealed partial class GraphStore
                     OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
                     RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
                         startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
-                        endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
+                        endDate: coalesce(proof.endDate, position.endDate), .endPrecision,
+                        dateConflict: coalesce(proof.dateConflict, position.dateConflict),
                         observedAt: document.publishedAt,
                         person: {{PersonEntity}}, sources: [{{PositionEvidence}}]} AS entry
                     ORDER BY entry.person.name, entry.id LIMIT 100
@@ -234,11 +245,12 @@ internal sealed partial class GraphStore
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
             WITH person, document, coalesce(nameProof.name, person.name) AS name, COLLECT {
                 MATCH (person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-                MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+                {{PersonPositionOrganizationMatch}}
                 WHERE {{VisiblePosition}}
                 RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
                     startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
-                    endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
+                    endDate: coalesce(proof.endDate, position.endDate), .endPrecision,
+                    dateConflict: coalesce(proof.dateConflict, position.dateConflict),
                     observedAt: document.publishedAt,
                     organization: {{OrganizationEntity}}, sources: [{{PositionEvidence}}]} AS entry
                 ORDER BY entry.observedAt DESC, entry.id LIMIT 100
@@ -268,8 +280,9 @@ internal sealed partial class GraphStore
                 },
                 persons: COUNT {
                     {{ActiveSnapshot}}
-                    MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization:Organization)
-                    MATCH (position)-[:SUPPORTED_BY]->(document) WHERE {{VisiblePosition}}
+                    MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
+                    OPTIONAL MATCH (position)-[relation:AT]->(organization:Organization)
+                    WITH * WHERE {{VisiblePosition}}
                     RETURN DISTINCT person
                     UNION
                     MATCH (person:Person)-[:SUBJECT_OF]->(decision:Decision)-[:SUPPORTED_BY]->(:SourceDocument {connector: 'jorf', imported: true})
@@ -279,8 +292,10 @@ internal sealed partial class GraphStore
                 },
                 positions: COUNT {
                     {{ActiveSnapshot}}
-                    MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization:Organization)
-                    MATCH (position)-[:SUPPORTED_BY]->(document) WHERE {{VisiblePosition}}
+                    MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
+                    OPTIONAL MATCH (position)-[relation:AT]->(organization:Organization)
+                    WITH * WHERE {{VisiblePosition}}
+                    RETURN position
                 },
                 hierarchyLinks: COUNT {
                     {{ActiveSnapshot}}
@@ -363,7 +378,7 @@ internal sealed partial class GraphStore
         }
 
         var result = await ExecuteAsync(
-            """
+            $$"""
             CALL () {
                 MATCH (target {id: $id})
                 WHERE target:Person OR target:Position OR target:Organization OR target:Declaration OR
@@ -381,6 +396,8 @@ internal sealed partial class GraphStore
             }
             MERGE (withdrawal:Withdrawal {id: targetId})
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
+            WITH targetId, withdrawal
+            {{WithdrawHatvpMandate}}
             RETURN withdrawal.id AS id
             """,
             new { id, reason, now }, write: true, cancellationToken);

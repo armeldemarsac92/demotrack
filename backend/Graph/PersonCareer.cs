@@ -2,9 +2,9 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    private const string PersonCareerMatch = """
+    private const string PersonCareerMatch = $$"""
         MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
-        MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+        {{PersonPositionOrganizationMatch}}
 
         """;
 
@@ -13,7 +13,8 @@ internal sealed partial class GraphStore
     private static string PersonCareerEntry(string sources) => $$"""
         RETURN position { .id, title: coalesce(proof.title, position.title), .status, .sector, .kind,
             startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
-            endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
+            endDate: coalesce(proof.endDate, position.endDate), .endPrecision,
+            dateConflict: coalesce(proof.dateConflict, position.dateConflict),
             observedAt: document.publishedAt, organization: {{OrganizationEntity}},
             sources: {{sources}} } AS data
         {{PersonCareerOrder}}

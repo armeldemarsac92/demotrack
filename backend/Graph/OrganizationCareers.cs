@@ -95,16 +95,18 @@ internal sealed partial class GraphStore
                 {{OrganizationEntity}} AS organizationEntity, document.publishedAt AS observedAt,
                 coalesce(proof.title, position.title) AS title, coalesce(proof.sector, position.sector) AS sector,
                 coalesce(proof.startDate, position.startDate) AS startDate, coalesce(proof.endDate, position.endDate) AS endDate,
+                coalesce(proof.dateConflict, position.dateConflict) AS dateConflict,
                 {{PositionEvidence}} AS evidence
             ORDER BY observedAt DESC, evidence.id, evidence.locator, personEntity.name, organizationEntity.name
             WITH person, position, organization, legalIdentity, title, sector, startDate, endDate,
-                head(collect({person: personEntity, organization: organizationEntity, observedAt: observedAt})) AS latest,
+                head(collect({person: personEntity, organization: organizationEntity, observedAt: observedAt,
+                    dateConflict: dateConflict})) AS latest,
                 collect(DISTINCT evidence) AS sources
             RETURN position { .id, title: title, .status, sector: sector, .kind, startDate: startDate,
-                startPrecision: CASE size(startDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' END,
+                startPrecision: CASE size(startDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' WHEN 19 THEN 'second' END,
                 endDate: endDate,
-                endPrecision: CASE size(endDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' END,
-                .dateConflict, observedAt: latest.observedAt, person: latest.person, organization: latest.organization,
+                endPrecision: CASE size(endDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' WHEN 19 THEN 'second' END,
+                dateConflict: latest.dateConflict, observedAt: latest.observedAt, person: latest.person, organization: latest.organization,
                 sources: sources, legalIdentity: legalIdentity } AS data
             ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC,
                 data.person.id, data.id, data.organization.id, data.endDate, data.title, data.sector

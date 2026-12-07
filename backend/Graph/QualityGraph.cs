@@ -34,15 +34,18 @@ internal sealed partial class GraphStore
                 positionsWithoutActorOrEmployer: COUNT {
                     MATCH (position:Position)
                     WHERE NOT EXISTS { MATCH (:Person)-[:HELD]->(position) }
-                        OR NOT EXISTS { MATCH (position)-[:AT]->(:Organization) }
+                        OR (NOT EXISTS { MATCH (position)-[:AT]->(:Organization) } AND NOT EXISTS {
+                            MATCH (position {kind: 'elected_mandate'})-[proof:SUPPORTED_BY]->(:SourceDocument {connector: 'hatvp'})
+                            WHERE trim(proof.locator) <> ''
+                        })
                 },
                 decisionsWithoutProof: COUNT {
                     MATCH (decision:Decision)
                     WHERE NOT EXISTS { MATCH (decision)-[:SUPPORTED_BY]->(:SourceDocument) }
                 },
                 contradictoryDates: COUNT {
-                    MATCH (position:Position {dateConflict: true})-[:SUPPORTED_BY]->(document:SourceDocument)
-                    WHERE EXISTS {
+                    MATCH (position:Position)-[proof:SUPPORTED_BY]->(document:SourceDocument)
+                    WHERE coalesce(proof.dateConflict, position.dateConflict, false) AND EXISTS {
                         MATCH (state:SourceState)
                         WHERE document.id IN coalesce(state.currentDocumentIds, [state.currentDocumentId])
                     }
