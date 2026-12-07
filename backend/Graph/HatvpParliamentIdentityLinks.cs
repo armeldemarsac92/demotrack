@@ -134,6 +134,11 @@ internal sealed partial class GraphStore
         WITH canonical, link, reference, index, xml, actor, actorDocument, actorName, declarant, declaration,
             hatvpDocument, declarationProof, row
         WHERE canonical.id = 'canonical:person:' + actor.id
+            AND NOT coalesce(actorDocument.internalOnly, false) AND NOT coalesce(hatvpDocument.internalOnly, false)
+            AND NOT EXISTS {
+                MATCH (state:SourceState) WHERE state.id IN [actorDocument.connector, hatvpDocument.connector]
+                    AND coalesce(state.internalOnly, false)
+            }
             AND NOT EXISTS { MATCH (:Withdrawal {id: index.id}) }
             AND EXISTS {
                 MATCH (link)-[:OBSERVED_IDENTITY {role: 'actor'}]->(actor),

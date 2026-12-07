@@ -30,7 +30,8 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, ProjectionDel
             SenatAgasConnector.Source => throw new InvalidOperationException("La qualification interne AGAS est désactivée."),
             DilaConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or BiographyConnector.Source or EcologieBiographyConnector.Source
                 or BercyBiographyConnector.Source
-                or AssembleeConnector.Source or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source
+                or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source
+                or AssembleeVotes.Source or SenatVotes.Source
                 or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource =>
                 graph.ProjectSnapshotAsync(message, now, token, timeout: timeout),
             _ => throw new InvalidDataException("La projection de photographies ne reconnaît pas cette source.")

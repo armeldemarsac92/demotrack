@@ -1,3 +1,5 @@
+using Demotrack.Ingestion;
+
 namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
@@ -35,8 +37,8 @@ internal sealed partial class GraphStore
         SKIP $skip LIMIT $limit
         """;
 
-    private static string CanonicalCareerMatch => $$"""
-        UNWIND members AS observed
+    private static string CanonicalCareerMatch(string memberList = "members") => $$"""
+        UNWIND {{memberList}} AS observed
         WITH observed.person AS person, observed.document AS document, excludedPositions, corroboratedMandates
         MATCH (person)-[:HELD]->(position:Position)
         WHERE NOT position.id IN excludedPositions
@@ -112,8 +114,8 @@ internal sealed partial class GraphStore
             entry.sector AS sector, entry.employer AS employer
         """;
 
-    private static string CanonicalCareerRoles => $$"""
-        {{CanonicalCareerMatch}}
+    private static string CanonicalCareerRoles(string memberList = "members") => $$"""
+        {{CanonicalCareerMatch(memberList)}}
         WITH *, [mandate IN corroboratedMandates WHERE none(other IN corroboratedMandates WHERE
             other.observedId = mandate.observedId AND other.decisionId <> mandate.decisionId) | mandate.declaredId]
             AS mergedDeclarationPositions
@@ -128,7 +130,14 @@ internal sealed partial class GraphStore
         """;
 
     private static string CanonicalCareer => $$"""
-        {{CanonicalCareerRoles}}
+        WITH excludedPositions, corroboratedMandates, members + COLLECT {
+            UNWIND [member IN members WHERE member.document.connector = 'assemblee' | member.person] AS deputy
+            {{CurrentParliamentaryMandateDocuments}}
+            WITH deputy, export WHERE export.connector = '{{AssembleeConnector.ArchiveSource}}'
+            MATCH (deputy)-[:SUPPORTED_BY]->(export)
+            RETURN DISTINCT {person: deputy, document: export} AS observation
+        } AS careerMembers
+        {{CanonicalCareerRoles("careerMembers")}}
         {{PersonCareerData("careerSources", "sector", resolveEmployer: true)}}
         {{PersonCareerPage}}
         """;
@@ -136,7 +145,7 @@ internal sealed partial class GraphStore
     public Task<Dictionary<string, object?>[]> CareerAsync(string id, int skip, int limit, CancellationToken token) =>
         id.StartsWith("canonical:person:", StringComparison.Ordinal)
             ? MapsAsync(CanonicalIdentityMatch + CanonicalCareer, new { id, skip, limit }, token)
-            : MapsAsync(ActiveSnapshot + PersonCareerMatch + $$"""
+            : MapsAsync(PublicActiveSnapshot + PersonCareerMatch + $$"""
                 WHERE person.id = $id AND {{VisiblePosition}}
                 {{PersonCareerData("[" + PositionEvidence + "]")}}
                 {{PersonCareerPage}}

@@ -10,7 +10,9 @@ namespace Demotrack.Ingestion;
 internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "assemblee";
+    public const string ArchiveSource = "assemblee-archives";
     public const string ExportUrl = "https://data.assemblee-nationale.fr/static/openData/repository/17/amo/deputes_senateurs_ministres_legislature/AMO20_dep_sen_min_tous_mandats_et_organes.json.zip";
+    public const string ArchiveUrl = "https://data.assemblee-nationale.fr/static/openData/repository/17/amo/tous_acteurs_mandats_organes_xi_legislature/AMO30_tous_acteurs_tous_mandats_tous_organes_historique.json.zip";
     public const string VotesUrl = "https://data.assemblee-nationale.fr/static/openData/repository/17/loi/scrutins/Scrutins.json.zip";
     private const string Legislature = "17";
     private const string ActorDirectory = "json/acteur";
@@ -19,17 +21,25 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
     private const int MaxEntries = 50_000;
     private const int MaxEntryBytes = 512 * 1024;
     private const int MiB = 1024 * 1024;
-    private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
     private static readonly (string Field, string Position)[] Positions =
         [("pours", "pour"), ("contres", "contre"), ("abstentions", "abstention"), ("nonVotants", "non-votant")];
 
-    public async Task<AssembleeSnapshot> ReadAsync(CancellationToken cancellationToken)
+    public Task<AssembleeSnapshot> ReadAsync(CancellationToken cancellationToken) =>
+        ReadMandatesAsync(historical: false, cancellationToken);
+
+    public Task<AssembleeSnapshot> ReadArchiveAsync(CancellationToken cancellationToken) =>
+        ReadMandatesAsync(historical: true, cancellationToken);
+
+    private async Task<AssembleeSnapshot> ReadMandatesAsync(bool historical, CancellationToken cancellationToken)
     {
-        var (payload, document, versionUpdatedAt) = await DownloadAsync(ExportUrl,
-            "Acteurs, mandats et organes de la XVIIe législature", 16 * MiB, cancellationToken);
+        var source = historical ? ArchiveSource : Source;
+        var (payload, document, versionUpdatedAt) = historical
+            ? await DownloadAsync(source, ArchiveUrl, "Mandats historiques des députés", 32 * MiB, cancellationToken)
+            : await DownloadAsync(source, ExportUrl, "Acteurs, mandats et organes de la XVIIe législature", 16 * MiB,
+                cancellationToken);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
-        activity?.SetTag("source", Source);
-        using var archive = OpenArchive(payload, 64L * MiB);
+        activity?.SetTag("source", source);
+        using var archive = OpenArchive(payload, (historical ? 192L : 64L) * MiB);
         var actors = new List<AssembleeActor>();
         var mandates = new List<AssembleeMandate>();
         var collaborations = new List<ParliamentaryCollaboration>();
@@ -49,7 +59,7 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             var mandateField = actor.GetProperty("mandats").GetProperty("mandat");
             var actorMandates = Items(mandateField, $"{actorLocator}.mandats.mandat").ToArray();
             received += actorMandates.Length;
-            if (!actorMandates.Any(item => Text(item.Element, "legislature") == Legislature &&
+            if (!actorMandates.Any(item => IsMandateLegislature(Text(item.Element, "legislature"), historical) &&
                 Text(item.Element, "typeOrgane") == "ASSEMBLEE"))
             {
                 excluded += actorMandates.Length;
@@ -57,17 +67,16 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             }
 
             var identity = actor.GetProperty("etatCivil").GetProperty("ident");
-            var occupation = actor.TryGetProperty("profession", out var profession) && profession.ValueKind == JsonValueKind.Object &&
+            var occupation = !historical &&
+                actor.TryGetProperty("profession", out var profession) && profession.ValueKind == JsonValueKind.Object &&
                 profession.TryGetProperty("libelleCourant", out var label) && label.ValueKind == JsonValueKind.String
                     ? Text(profession, "libelleCourant") : null;
-            actors.Add(new AssembleeActor(actorId, RequiredText(identity, "prenom"), RequiredText(identity, "nom"),
-                $"{actorLocator}.etatCivil.ident", occupation,
-                occupation is null ? null : $"{actorLocator}.profession.libelleCourant"));
-
+            var mandateCount = mandates.Count;
             foreach (var (mandate, locator) in actorMandates)
             {
                 var type = RequiredText(mandate, "typeOrgane");
-                if (Text(mandate, "legislature") != Legislature || !IsParliamentaryMandate(type))
+                if (!IsMandateLegislature(Text(mandate, "legislature"), historical) ||
+                    (historical ? type != "ASSEMBLEE" : !IsParliamentaryMandate(type)))
                 {
                     excluded++;
                     continue;
@@ -80,14 +89,14 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                 }
 
                 JsonElement collaborators = default;
-                if (type == "ASSEMBLEE" && !mandate.TryGetProperty("collaborateurs", out collaborators))
+                if (!historical && type == "ASSEMBLEE" && !mandate.TryGetProperty("collaborateurs", out collaborators))
                 {
                     throw new InvalidDataException("La rubrique des collaborateurs manque dans un mandat de député.");
                 }
 
                 var startsAt = ReadDate(mandate, "dateDebut");
                 var endsAt = ReadDate(mandate, "dateFin");
-                if (endsAt < startsAt)
+                if (endsAt < startsAt || (historical && (startsAt is null || endsAt is null)))
                 {
                     rejected++;
                     continue;
@@ -119,6 +128,13 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                 {
                     ReadCollaborations(collaborators, actorId, mandateId, bodyId, locator, collaborations);
                 }
+            }
+
+            if (!historical || mandates.Count > mandateCount)
+            {
+                actors.Add(new AssembleeActor(actorId, RequiredText(identity, "prenom"), RequiredText(identity, "nom"),
+                    $"{actorLocator}.etatCivil.ident", occupation,
+                    occupation is null ? null : $"{actorLocator}.profession.libelleCourant"));
             }
         }
 
@@ -168,7 +184,7 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 
     public async IAsyncEnumerable<AssembleeScrutin> ReadVotesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var (payload, document, versionUpdatedAt) = await DownloadAsync(VotesUrl, "Scrutins publics et votes nominatifs", 96 * MiB,
+        var (payload, document, versionUpdatedAt) = await DownloadAsync(Source, VotesUrl, "Scrutins publics et votes nominatifs", 96 * MiB,
             cancellationToken);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
         activity?.SetTag("source", Source);
@@ -242,9 +258,9 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
     }
 
     private async Task<(byte[] Payload, SourceDocument Document, string? VersionUpdatedAt)> DownloadAsync(
-        string url, string dataset, int byteLimit, CancellationToken cancellationToken)
+        string source, string url, string dataset, int byteLimit, CancellationToken cancellationToken)
     {
-        using var client = clients.CreateClient(Source);
+        using var client = clients.CreateClient(source);
         for (var attempt = 1; ; attempt++)
         {
             var delay = TimeSpan.FromSeconds(attempt * 2);
@@ -253,7 +269,7 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             try
             {
                 using var activity = Telemetry.Activities.StartActivity("ingestion.download");
-                activity?.SetTag("source", Source);
+                activity?.SetTag("source", source);
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.StatusCode == HttpStatusCode.OK)
                 {
@@ -261,8 +277,8 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                     var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
                     var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
                     var filename = url[(url.LastIndexOf('/') + 1)..];
-                    Telemetry.DownloadBytes.Add(payload.Length, SourceTag);
-                    var document = new SourceDocument($"{Source}:{hash}", "Assemblée nationale", dataset, filename,
+                    Telemetry.DownloadBytes.Add(payload.Length, new KeyValuePair<string, object?>("source", source));
+                    var document = new SourceDocument($"{source}:{hash}", "Assemblée nationale", dataset, filename,
                         url, dataset, clock.GetUtcNow().ToString("O"), null, filename, "Licence ouverte Etalab", hash);
                     return (payload, document, response.Content.Headers.LastModified?.ToString("O"));
                 }
@@ -295,6 +311,9 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
     private static bool IsTransient(HttpStatusCode code) => code is HttpStatusCode.RequestTimeout or
         HttpStatusCode.TooManyRequests or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or
         HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+
+    private static bool IsMandateLegislature(string? legislature, bool historical) =>
+        historical ? legislature is "11" or "12" or "13" or "14" or "15" or "16" : legislature == Legislature;
 
     private static bool IsParliamentaryMandate(string type) => type is "ASSEMBLEE" or "BUREAU" or "COMPER" or
         "COMNL" or "CMP" or "CNPE" or "CNPS" or "CONFPT" or "DELEG" or "DELEGBUREAU" or "GP" or

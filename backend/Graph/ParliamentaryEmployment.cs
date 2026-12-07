@@ -20,12 +20,13 @@ internal sealed partial class GraphStore
         """;
 
     private static string DeputyDeclaredCollaborationCandidates => $$"""
-        MATCH (assembly:SourceState {id: 'assemblee'}), (hatvp:SourceState {id: 'hatvp'})
-        WITH assembly, hatvp WHERE NOT coalesce(assembly.internalOnly, false) AND NOT coalesce(hatvp.internalOnly, false)
-        MATCH (:Person {id: $deputyId})-[identity:SUPPORTED_BY]->(:SourceDocument {id: assembly.currentDocumentId})
+        {{CurrentParliamentaryMandateDocuments}}
+        MATCH (:Person {id: $deputyId})-[identity:SUPPORTED_BY]->(export)
+        MATCH (hatvp:SourceState {id: 'hatvp'})
+        WHERE NOT coalesce(hatvp.internalOnly, false)
         MATCH (record:OrganizationRecord {documentId: hatvp.currentDocumentId})<-[:DESCRIBED_BY]-(organization:Organization)
         WHERE record.type = 'Organisme déclaré'
-            AND toLower(normalize(trim(record.name))) = toLower(normalize(trim(identity.name)))
+            AND {{DeclaredParliamentaryEmployerNameKey("record.name")}} = {{ParliamentaryPersonNameKey("identity.name")}}
         MATCH (organization)<-[:AT]-(role:Position {kind: 'professional'})<-[:HELD]-(declarant:Person)
         WHERE {{HatvpParliamentaryEmploymentTitle("role.title")}}
         WITH DISTINCT declarant
@@ -39,10 +40,10 @@ internal sealed partial class GraphStore
             {{CanonicalIdentityForTargets}}
             WITH members, excludedPositions, corroboratedMandates, canonical {.id, name: name, kind: 'person'} AS collaborator
             CALL (members, excludedPositions, corroboratedMandates, collaborator) {
-                {{CanonicalCareerRoles}}
+                {{CanonicalCareerRoles()}}
                 WITH * WHERE employer IS NOT NULL AND ($deputyId IS NULL OR employer.id = $deputyId)
                     AND ($query IS NULL OR toLower(normalize(collaborator.name)) CONTAINS $query
-                        OR toLower(normalize(employer.name)) CONTAINS $query)
+                        OR {{ParliamentaryPersonNameKey("employer.name")}} CONTAINS {{ParliamentaryPersonNameKey("$query")}})
                 {{PersonCareerData("careerSources", "sector", resolveEmployer: true, occupant: "collaborator")}}
                 RETURN data {.*, relationType: 'declared-parliamentary-collaboration'} AS data
             }
@@ -59,6 +60,34 @@ internal sealed partial class GraphStore
         CASE size({{value}}) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' WHEN 19 THEN 'second' END
         """;
 
+    private static string ParliamentaryPersonNameKey(string expression) =>
+        $"replace(toLower(normalize(trim({expression}))), '-', ' ')";
+
+    // Some professional filings put the capacity of the employer after the name.
+    private static string DeclaredParliamentaryEmployerNameKey(string expression)
+    {
+        const string suffix = " - député employeur";
+        var designation = $"toLower(normalize(trim({expression})))";
+        return $$"""
+            replace(CASE WHEN {{designation}} ENDS WITH '{{suffix}}'
+                THEN left({{designation}}, size({{designation}}) - size('{{suffix}}'))
+                ELSE {{designation}} END, '-', ' ')
+            """;
+    }
+
+    private static string CurrentParliamentaryMandateDocuments => $$"""
+        MATCH (state:SourceState)
+        WHERE state.id IN ['assemblee', '{{AssembleeConnector.ArchiveSource}}', 'senat']
+            AND NOT coalesce(state.internalOnly, false)
+        MATCH (export:SourceDocument {id: state.currentDocumentId, connector: state.id, imported: true})
+        WHERE export.url = CASE state.id
+                WHEN 'assemblee' THEN '{{AssembleeConnector.ExportUrl}}'
+                WHEN '{{AssembleeConnector.ArchiveSource}}' THEN '{{AssembleeConnector.ArchiveUrl}}'
+                WHEN 'senat' THEN '{{SenatConnector.ExportUrl}}' END
+            AND NOT coalesce(export.internalOnly, false)
+            AND NOT EXISTS { MATCH (:Withdrawal {id: export.id}) }
+        """;
+
     // The career already restricts person and document to current, corroborated identities.
     // Every ordered choice of declared dates must overlap the mandate. Ordering clips the
     // latest feasible start and earliest feasible end when both dates are in the same period.
@@ -72,6 +101,7 @@ internal sealed partial class GraphStore
                 AND position.endPrecision = {{EmploymentDatePrecision("position.endDate")}}
             MATCH (hatvp:SourceState {id: 'hatvp', currentDocumentId: document.id})
             WHERE NOT coalesce(hatvp.internalOnly, false)
+                AND NOT coalesce(document.internalOnly, false)
                 AND none(id IN [document.id, record.id, '{{HatvpParliamentTuplePrefix}}' + declaration.externalId + ':' + declaration.version]
                     WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
                 AND EXISTS {
@@ -90,9 +120,9 @@ internal sealed partial class GraphStore
             CALL (organization) {
                 RETURN EXISTS { {{CurrentOrganizationIdentifierRecords}} } AS hasLegalIdentifier
             }
-            WITH toLower(normalize(trim(record.name))) AS employerName,
+            WITH {{DeclaredParliamentaryEmployerNameKey("record.name")}} AS employerName,
                 left(position.startDate, 10) AS startDate, left(position.endDate, 10) AS endDate
-            WHERE NOT hasLegalIdentifier AND employerName <> toLower(normalize(trim(person.name)))
+            WHERE NOT hasLegalIdentifier AND employerName <> {{ParliamentaryPersonNameKey("person.name")}}
             WITH employerName, toString({{EarliestPossibleDay("startDate")}}) AS earliestStart,
                 toString({{LatestPossibleDay("startDate")}}) AS latestStart,
                 toString({{EarliestPossibleDay("endDate")}}) AS earliestEnd,
@@ -102,31 +132,27 @@ internal sealed partial class GraphStore
                 CASE WHEN latestStart <= latestEnd THEN latestStart ELSE latestEnd END AS latestFeasibleStart,
                 CASE WHEN earliestEnd >= earliestStart THEN earliestEnd ELSE earliestStart END AS earliestFeasibleEnd
 
-            MATCH (state:SourceState)
-            WHERE state.id IN ['assemblee', 'senat'] AND NOT coalesce(state.internalOnly, false)
-            MATCH (export:SourceDocument {id: state.currentDocumentId, connector: state.id, imported: true})
-            WHERE export.url = CASE state.id WHEN 'assemblee' THEN '{{AssembleeConnector.ExportUrl}}'
-                WHEN 'senat' THEN '{{SenatConnector.ExportUrl}}' END
-                AND NOT EXISTS { MATCH (:Withdrawal {id: export.id}) }
+            {{CurrentParliamentaryMandateDocuments}}
+            WITH *, CASE WHEN export.connector = '{{AssembleeConnector.ArchiveSource}}' THEN 'assemblee' ELSE export.connector END AS authority
             MATCH (parliamentarian:Person)-[identity:SUPPORTED_BY]->(export)
-            WHERE parliamentarian.id = export.connector + ':person:' + parliamentarian.externalId
-                AND toLower(normalize(trim(identity.name))) = employerName
-                AND CASE export.connector WHEN 'assemblee' THEN parliamentarian.externalId =~ 'PA[0-9]+'
+            WHERE parliamentarian.id = authority + ':person:' + parliamentarian.externalId
+                AND {{ParliamentaryPersonNameKey("identity.name")}} = employerName
+                AND CASE authority WHEN 'assemblee' THEN parliamentarian.externalId =~ 'PA[0-9]+'
                     AND identity.locator = 'json/acteur/' + parliamentarian.externalId + '.json#$.acteur.etatCivil.ident'
                 ELSE parliamentarian.externalId =~ '[A-Za-z0-9]{6}' AND identity.locator STARTS WITH 'export_sens.sql#L'
                     AND identity.locator ENDS WITH ' (sen:' + parliamentarian.externalId + ')' END
-            WITH parliamentarian, identity, export, earliestStart, latestEnd, latestFeasibleStart, earliestFeasibleEnd,
+            WITH parliamentarian, identity, export, authority, earliestStart, latestEnd, latestFeasibleStart, earliestFeasibleEnd,
                 left(export.collectedAt, 10) AS observedDay
             WHERE earliestStart <= observedDay
             MATCH (parliamentarian)-[:HELD]->(mandate:Position:Mandate)-[mandateProof:SUPPORTED_BY]->(export)
             MATCH (mandate)-[mandateRelation:AT]->(chamber:Organization)-[:DESCRIBED_BY]->(chamberRecord:OrganizationRecord
                 {documentId: export.id})-[chamberProof:SUPPORTED_BY]->(export)
             WHERE mandate.status = 'parliamentary-mandate'
-                AND chamber.id = export.connector + ':org:' + chamberRecord.externalId
-                AND mandate.id = export.connector + ':position:' + mandate.externalId + ':' + chamberRecord.externalId + ':' + parliamentarian.externalId
+                AND chamber.id = authority + ':org:' + chamberRecord.externalId
+                AND mandate.id = authority + ':position:' + mandate.externalId + ':' + chamberRecord.externalId + ':' + parliamentarian.externalId
                 AND chamberProof.nature = 'parliamentary-record'
                 AND mandateProof.nature = 'parliamentary-record' AND mandateProof.externalId = mandate.externalId
-                AND CASE export.connector WHEN 'assemblee' THEN chamberRecord.type = 'ASSEMBLEE'
+                AND CASE authority WHEN 'assemblee' THEN chamberRecord.type = 'ASSEMBLEE'
                     AND chamberRecord.externalId =~ 'PO[0-9]+' AND mandate.externalId =~ 'PM[0-9]+'
                     AND chamberProof.locator = 'json/organe/' + chamberRecord.externalId + '.json#$.organe'
                     AND mandateProof.locator STARTS WITH 'json/acteur/' + parliamentarian.externalId + '.json#$.acteur.mandats.mandat'
@@ -137,16 +163,18 @@ internal sealed partial class GraphStore
                 AND mandateProof.startDate <= observedDay AND mandateProof.startDate <= latestEnd
                 AND (mandateProof.endDate IS NULL OR (mandateProof.endDate >= earliestStart
                     AND mandateProof.endDate >= mandateProof.startDate))
+                AND (export.connector <> '{{AssembleeConnector.ArchiveSource}}' OR mandateProof.endDate <= observedDay)
                 AND NOT coalesce(mandate.dateConflict, false) AND NOT coalesce(mandateProof.dateConflict, false)
-            WITH parliamentarian, identity.name AS name, export, mandateProof, export.connector = 'assemblee'
+            WITH parliamentarian, identity.name AS name, export, mandateProof, authority = 'assemblee'
                 AND mandateProof.startDate <= earliestFeasibleEnd AND latestFeasibleStart <= observedDay
                 AND (mandateProof.endDate IS NULL OR mandateProof.endDate >= latestFeasibleStart)
                 AND {{PositionVisibility("parliamentarian", "mandate", "mandateRelation", "chamber", "export")}}
                 AND none(id IN [parliamentarian.legacyId, parliamentarian.previousId, chamberRecord.id,
-                    'canonical:person:' + parliamentarian.id, export.connector + ':position:' + mandate.externalId + ':' + chamberRecord.externalId]
+                    'canonical:person:' + parliamentarian.id, authority + ':position:' + mandate.externalId + ':' + chamberRecord.externalId]
                     WHERE EXISTS { MATCH (:Withdrawal {id: id}) }) AS verified
-            ORDER BY parliamentarian.id, mandateProof.locator
-            WITH parliamentarian, name, collect(DISTINCT CASE WHEN verified THEN export {.*, externalId: mandateProof.externalId,
+            ORDER BY parliamentarian.id, export.connector = 'assemblee' DESC, mandateProof.locator, name
+            WITH parliamentarian, head(collect(CASE WHEN verified THEN name END)) AS name,
+                collect(DISTINCT CASE WHEN verified THEN export {.*, externalId: mandateProof.externalId,
                 locator: mandateProof.locator, nature: mandateProof.nature,
                 publishedAt: coalesce(mandateProof.publishedAt, export.publishedAt)} END) AS sources
             LIMIT 2

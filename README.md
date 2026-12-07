@@ -47,6 +47,7 @@ docker compose exec backend dotnet Demotrack.dll import biographies
 docker compose exec backend dotnet Demotrack.dll import ecologie-biographies
 docker compose exec backend dotnet Demotrack.dll import bercy-biographies
 docker compose exec backend dotnet Demotrack.dll import assemblee
+docker compose exec backend dotnet Demotrack.dll import assemblee-archives
 docker compose exec backend dotnet Demotrack.dll import assemblee-votes
 docker compose exec backend dotnet Demotrack.dll import assemblee-amendments
 docker compose exec backend dotnet Demotrack.dll import senat

@@ -82,7 +82,7 @@ if (args is ["worker"])
 foreach (var source in new[]
 {
     DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, HatvpParliamentReferences.ClientName, EntrepriseConnector.Source,
-    AssembleeConnector.Source, SenatConnector.Source, BiographyConnector.Source, EcologieBiographyConnector.Source,
+    AssembleeConnector.Source, AssembleeConnector.ArchiveSource, SenatConnector.Source, BiographyConnector.Source, EcologieBiographyConnector.Source,
     BercyBiographyConnector.Source, DecpConnector.Source, LobbyingConnector.Source,
     EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source,
     AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource, "source-check"
@@ -174,7 +174,8 @@ if (args is ["worker"])
 
 if (args.Length != 0)
 {
-    if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or SenatAgasConnector.Source or "assemblee-votes" or "senat-votes"
+    if (args is not (["import", "dila" or "hatvp" or "assemblee" or AssembleeConnector.ArchiveSource or "senat"
+        or SenatAgasConnector.Source or "assemblee-votes" or "senat-votes"
         or "biographies" or EcologieBiographyConnector.Source or BercyBiographyConnector.Source or "lobbying" or "ethics" or "recusals"
         or PreventionImport.ArchiveSource or "wikidata"
         or "assemblee-amendments" or "senat-amendments"]
@@ -188,7 +189,7 @@ if (args.Length != 0)
         or ["projection", "rebuild", "wikidata" or "cada" or "identity"]
         or ["projection", "rebuild", "dila" or "hatvp" or "lobbying" or "ethics" or "recusals" or "biographies" or "jorf" or "decp"
             or EcologieBiographyConnector.Source or BercyBiographyConnector.Source or PreventionImport.ArchiveSource
-            or "assemblee" or "senat" or SenatAgasConnector.Source or "assemblee-votes" or "senat-votes"
+            or "assemblee" or AssembleeConnector.ArchiveSource or "senat" or SenatAgasConnector.Source or "assemblee-votes" or "senat-votes"
             or "assemblee-amendments" or "senat-amendments"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
@@ -343,6 +344,7 @@ if (args.Length != 0)
             "hatvp" => await app.Services.GetRequiredService<HatvpImport>().RunAsync(command.Token),
             "entreprises" => await app.Services.GetRequiredService<EntrepriseImport>().RunAsync(args[2], command.Token),
             "assemblee" => await app.Services.GetRequiredService<AssembleeImport>().RunAsync(command.Token),
+            AssembleeConnector.ArchiveSource => await app.Services.GetRequiredService<AssembleeImport>().RunArchiveAsync(command.Token),
             "senat" => await app.Services.GetRequiredService<SenatImport>().RunAsync(command.Token),
             SenatAgasConnector.Source => await app.Services.GetRequiredService<SenatAgasImport>().RunAsync(command.Token),
             "assemblee-votes" => await app.Services.GetRequiredService<ParliamentVotesImport>().RunAsync(

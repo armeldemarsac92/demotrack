@@ -7,6 +7,12 @@ internal sealed partial class GraphStore
         "UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS activeDocumentId " +
         "MATCH (document:SourceDocument {id: activeDocumentId})\n";
 
+    private const string PublicActiveSnapshot = ActiveSnapshot + """
+        WHERE NOT coalesce(state.internalOnly, false) AND NOT coalesce(document.internalOnly, false)
+            AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+
+        """;
+
     private const string PositionEvidence =
         "document {.*, externalId: coalesce(proof.externalId, document.externalId), version: proof.version, " +
         "filedAt: proof.filedAt, locator: proof.locator, nature: proof.nature, recordUrl: record.recordUrl, " +
@@ -102,6 +108,11 @@ internal sealed partial class GraphStore
 
     private static readonly string VisibleSourceDocument = $$"""
         NOT coalesce(document.internalOnly, false)
+        AND (coalesce(document.connector, '') <> '{{Ingestion.AssembleeConnector.ArchiveSource}}' OR EXISTS {
+            MATCH (archive:SourceState {id: '{{Ingestion.AssembleeConnector.ArchiveSource}}', currentDocumentId: document.id})
+            WHERE NOT coalesce(archive.internalOnly, false)
+                AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+        })
         AND (document.connector IS NULL OR NOT document.connector IN ['biographies',
             '{{Ingestion.EcologieBiographyConnector.Source}}', '{{Ingestion.BercyBiographyConnector.Source}}'] OR EXISTS {
             MATCH (state:SourceState {id: document.connector})
@@ -120,7 +131,7 @@ internal sealed partial class GraphStore
         career is null ? await MapsAsync(
             $$"""
             CALL () {
-                {{ActiveSnapshot}}
+                {{PublicActiveSnapshot}}
                 MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
                 WHERE ($kind IS NULL OR $kind = 'organization') AND toLower(record.searchName) CONTAINS $query
                     AND ($source IS NULL OR state.id = $source)
@@ -139,7 +150,7 @@ internal sealed partial class GraphStore
                     CASE WHEN hit.directory THEN 'Rubrique de l’annuaire' ELSE hit.type END AS subtitle,
                     [hit.evidence] AS sources
                 UNION
-                {{ActiveSnapshot}}
+                {{PublicActiveSnapshot}}
                 MATCH (person:Person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
                 WHERE ($kind IS NULL OR $kind = 'person') AND ($source IS NULL OR state.id = $source)
                 OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
@@ -149,10 +160,10 @@ internal sealed partial class GraphStore
                 WHERE {{VisiblePosition}}
                 WITH person, proof, position, document, record, coalesce(nameProof.name, person.name) AS name
                 ORDER BY coalesce(proof.startDate, position.startDate) DESC, position.id
-                WITH person, name, collect({
+                WITH person, collect({name: name,
                     subtitle: coalesce(proof.title, position.title), evidence: {{PositionEvidence}}
                 })[0] AS hit
-                RETURN person.id AS id, name, 'person' AS kind,
+                RETURN person.id AS id, hit.name AS name, 'person' AS kind,
                     hit.subtitle AS subtitle, [hit.evidence] AS sources
                 UNION
                 MATCH (person:Person)-[:SUBJECT_OF]->(decision:Decision)-[:ESTABLISHED_BY]->(text:LegalText)
@@ -177,7 +188,7 @@ internal sealed partial class GraphStore
             : career == "institutional" ? await SearchInstitutionalCareersAsync(query, skip, limit, cancellationToken, organizationId, careerFilters)
             : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId, careerFilters);
 
-    private static string VisibleOrganizationRecords => ActiveSnapshot + $$"""
+    private static string VisibleOrganizationRecords => PublicActiveSnapshot + $$"""
         MATCH (organization:Organization {id: $id})-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
         WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
         """;
@@ -293,7 +304,7 @@ internal sealed partial class GraphStore
         id.StartsWith("canonical:person:", StringComparison.Ordinal) ? ReadCanonicalPersonAsync(id, cancellationToken) :
         id.StartsWith("jorf:", StringComparison.Ordinal) ? JorfPersonAsync(id, cancellationToken) :
         SingleMapAsync(
-            ActiveSnapshot +
+            PublicActiveSnapshot +
             $$"""
             MATCH (person:Person {id: $id})
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
@@ -314,8 +325,13 @@ internal sealed partial class GraphStore
                     MATCH (person)-[:DECLARED]->(declaration:Declaration)-[:SUPPORTED_BY]->(document)
                     WHERE NOT EXISTS { MATCH (:Withdrawal {id: declaration.id}) }
                 }))
-            RETURN person { .id, name: name, kind: 'person', .resolutionStatus, positions: positions,
-                declaredProfessions: CASE WHEN {{HasDeclaredProfession}} THEN [{{DeclaredProfession}}] ELSE [] END } AS data
+            WITH person, name, positions, document,
+                CASE WHEN {{HasDeclaredProfession}} THEN {{DeclaredProfession}} END AS profession
+            ORDER BY document.connector = 'assemblee' DESC, document.collectedAt DESC, document.id
+            WITH person, head(collect(name)) AS name, collect(profession) AS professions,
+                reduce(entries = [], batch IN collect(positions) | entries + batch) AS positions
+            RETURN person { .id, name: name, kind: 'person', .resolutionStatus, positions: positions[..100],
+                declaredProfessions: professions } AS data
             """, new { id }, cancellationToken);
 
     public Task<Dictionary<string, object?>?> StatisticsAsync(CancellationToken cancellationToken) =>
@@ -323,18 +339,18 @@ internal sealed partial class GraphStore
             $$"""
             RETURN {
                 organizations: COUNT {
-                    {{ActiveSnapshot}}
+                    {{PublicActiveSnapshot}}
                     MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
                     WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}} AND NOT coalesce(record.isDirectory, false)
                     RETURN DISTINCT organization
                 },
                 directories: COUNT {
-                    {{ActiveSnapshot}}
+                    {{PublicActiveSnapshot}}
                     MATCH (organization:Organization)-[:DESCRIBED_BY]->(:OrganizationRecord {isDirectory: true})-[:SUPPORTED_BY]->(document)
                     WHERE {{VisibleOrganization}}
                 },
                 persons: COUNT {
-                    {{ActiveSnapshot}}
+                    {{PublicActiveSnapshot}}
                     MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
                     OPTIONAL MATCH (position)-[relation:AT]->(organization:Organization)
                     WITH * WHERE {{VisiblePosition}}
@@ -346,14 +362,14 @@ internal sealed partial class GraphStore
                     RETURN DISTINCT person
                 },
                 positions: COUNT {
-                    {{ActiveSnapshot}}
+                    {{PublicActiveSnapshot}}
                     MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
                     OPTIONAL MATCH (position)-[relation:AT]->(organization:Organization)
                     WITH * WHERE {{VisiblePosition}}
-                    RETURN position
+                    RETURN DISTINCT position
                 },
                 hierarchyLinks: COUNT {
-                    {{ActiveSnapshot}}
+                    {{PublicActiveSnapshot}}
                     MATCH (organization:Organization)-[:PART_OF {documentId: document.id}]->(parent:Organization)
                     WHERE {{VisibleOrganization}} AND NOT EXISTS { MATCH (:Withdrawal {id: parent.id}) }
                 },

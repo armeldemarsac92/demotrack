@@ -96,7 +96,7 @@ internal sealed partial class GraphStore
         CALL () {
             {{CanonicalIdentityMatch}}
             CALL (members, excludedPositions, corroboratedMandates) {
-                {{CanonicalCareerMatch}}
+                {{CanonicalCareerMatch()}}
                 WITH person, document, position, proof WHERE trim(proof.locator) <> ''
                 RETURN count(DISTINCT position) AS positions,
                     collect(DISTINCT coalesce(proof.sector, position.sector)) AS sectors,
