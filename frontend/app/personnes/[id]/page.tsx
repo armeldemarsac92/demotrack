@@ -44,6 +44,8 @@ export default async function PersonPage({ params }: Props) {
   if (!person) notFound();
   const parliamentaryId = identity?.identities.find(observed => /^(assemblee|senat):person:/.test(observed.id))?.id ||
     (/^(assemblee|senat):person:/.test(person.id) ? person.id : undefined);
+  const assemblyId = person.id.startsWith("assemblee:person:") ? person.id :
+    identity?.identities.find(observed => observed.id.startsWith("assemblee:person:"))?.id;
 
   return (
     <div className="frame standard-page">
@@ -57,7 +59,8 @@ export default async function PersonPage({ params }: Props) {
             <Link className="text-link" href={`/personnes/${encodeURIComponent(person.id)}/carriere`}>Voir toutes les fonctions</Link>
           )}
           {parliamentaryId && (
-            <nav className="filters" aria-label="Travaux parlementaires">
+            <nav className="filters" aria-label="Activité parlementaire">
+              {assemblyId && <Link className="filter" href={`/personnes/${encodeURIComponent(assemblyId)}/collaborations`}>Collaborations parlementaires</Link>}
               <Link className="filter" href={`/personnes/${encodeURIComponent(parliamentaryId)}/votes`}>Votes nominatifs</Link>
               <Link className="filter" href={`/personnes/${encodeURIComponent(parliamentaryId)}/amendements`}>Amendements signés</Link>
             </nav>
