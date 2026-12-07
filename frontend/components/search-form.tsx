@@ -17,21 +17,29 @@ const careerChoices = [
   ] },
 ] as const;
 
-export function SearchForm({ q = "", kind, career, organizationId, careerFilters, hero = false, collaborations = false, collaborationMode }: {
-  q?: string; kind?: Kind; career?: Career; organizationId?: string; careerFilters?: CareerFilters; hero?: boolean; collaborations?: boolean;
+export function SearchForm({ q = "", kind, career, organizationId, careerFilters, hero = false, scope, collaborationMode }: {
+  q?: string; kind?: Kind; career?: Career; organizationId?: string; careerFilters?: CareerFilters; hero?: boolean;
+  scope?: "collaborations" | "shared-employers";
   collaborationMode?: "declared";
 }) {
+  const collaborations = scope === "collaborations";
+  const sharedEmployers = scope === "shared-employers";
+  const action = collaborations ? "/recherche/collaborations" : sharedEmployers ? "/recherche/employeurs-communs" : "/recherche";
+  const label = collaborations ? "Rechercher un nom dans les collaborations"
+    : sharedEmployers ? "Rechercher par nom d’employeur, SIREN ou nom de responsable public"
+    : career ? "Rechercher une personne" : "Rechercher une personne ou une organisation";
+  const placeholder = collaborations ? "Un nom de collaborateur ou de député…"
+    : sharedEmployers ? "Un employeur, un SIREN, un responsable public…"
+    : career ? "Un nom de personne…" : "Un nom, une administration, un sigle…";
+
   return (
     <form className={hero ? "search-form search-hero" : careerFilters ? "search-form search-with-career-filters" : "search-form"}
-      action={collaborations ? "/recherche/collaborations" : "/recherche"} method="get" role="search">
-      <label className="visually-hidden" htmlFor="search-query">{collaborations ? "Rechercher un nom dans les collaborations" :
-        career ? "Rechercher une personne" : "Rechercher une personne ou une organisation"}</label>
+      action={action} method="get" role="search">
+      <label className="visually-hidden" htmlFor="search-query">{label}</label>
       <div className="search-field">
         <Search size={20} aria-hidden="true" />
         <input id="search-query" type="search" name="q" defaultValue={q} maxLength={MAX_SEARCH_LENGTH}
-          minLength={collaborations ? 2 : undefined} required={collaborations}
-          placeholder={collaborations ? "Un nom de collaborateur ou de député…" :
-            career ? "Un nom de personne…" : "Un nom, une administration, un sigle…"} />
+          minLength={scope ? 2 : undefined} required={collaborations} placeholder={placeholder} />
       </div>
       {kind && <input type="hidden" name="kind" value={kind} />}
       {career && <input type="hidden" name="career" value={career} />}

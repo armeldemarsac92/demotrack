@@ -48,7 +48,7 @@ export default async function CollaborationSearchPage({ searchParams }: { search
           Collaborations déclarées
         </Link>
       </nav>
-      <SearchForm key={q} q={q} collaborations collaborationMode={mode} />
+      <SearchForm key={q} q={q} scope="collaborations" collaborationMode={mode} />
       {q && !valid && <p className="note" role="alert">Indiquez un nom de 2 à {MAX_SEARCH_LENGTH} caractères.</p>}
       {result && (
         <section className="search-results">

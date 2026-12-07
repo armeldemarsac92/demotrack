@@ -128,6 +128,37 @@ internal static class PublicApi
                 ? SearchExport.DeclaredCollaborationsCsv(items, criteria, generatedAt, scope, resultLimit, truncated)
                 : SearchExport.CollaborationsCsv(items, criteria, generatedAt, scope, resultLimit, truncated);
         });
+        api.MapGet("/shared-employers", async (GraphStore graph, string? q, int? page, int? pageSize, CancellationToken token) =>
+        {
+            var query = SearchTerm(q);
+            if (query.Length is 1 or > 120)
+                return Results.BadRequest(new { message = "Indiquez un terme de 2 à 120 caractères ou laissez la recherche vide." });
+
+            if (!TryPage(page, pageSize, out var number, out var size))
+                return InvalidPage();
+
+            return Page(await graph.SharedEmployersAsync(query, (number - 1) * size, size + 1, token), number, size);
+        });
+        api.MapGet("/shared-employers/export", async (GraphStore graph, string? q, string? format, CancellationToken token) =>
+        {
+            var query = SearchTerm(q);
+            if (query.Length is 1 or > 120)
+                return Results.BadRequest(new { message = "Indiquez un terme de 2 à 120 caractères ou laissez la recherche vide." });
+
+            if (format is not (null or "json" or "csv"))
+                return Results.BadRequest(new { message = "Format d’export invalide." });
+
+            const int resultLimit = 100;
+            const string scope = "shared-employer-search";
+            var criteria = new { q = query };
+            var matches = await graph.SharedEmployersAsync(query, 0, resultLimit + 1, token);
+            var items = matches.Take(resultLimit).ToArray();
+            var truncated = matches.Length > resultLimit;
+            var generatedAt = DateTimeOffset.UtcNow;
+            return format == "csv"
+                ? SearchExport.SharedEmployersCsv(items, criteria, generatedAt, scope, resultLimit, truncated)
+                : Results.Ok(new { items, truncated, criteria, generatedAt, scope, resultLimit });
+        });
         api.MapGet("/persons/{id}/amendments", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.AmendmentsAsync, token));
         api.MapGet("/statistics", async (GraphStore graph, CancellationToken token) =>
