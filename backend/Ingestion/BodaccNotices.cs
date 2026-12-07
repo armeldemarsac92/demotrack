@@ -26,15 +26,33 @@ internal static class BodaccNotices
             page.Results.Count(result => result?.Id == secondId) == 1 ? page.Results : null;
     }
 
-    public static async Task<BodaccNotice[]> DiscoverBySirenAsync(HttpClient client, string siren, DateOnly first, DateOnly last,
+    public static Task<BodaccNotice[]> DiscoverBySirenAsync(HttpClient client, string siren, DateOnly first, DateOnly last,
         CancellationToken token)
     {
         var spaced = $"{siren[..3]} {siren[3..6]} {siren[6..]}";
+        return ReadDiscoveryNoticesAsync(client, $"(registre = '{siren}' or registre = '{spaced}')", ProofFields, first, last, token);
+    }
+
+    public static Task<BodaccNotice[]> DiscoverByNameAsync(HttpClient client, string designation, DateOnly first, DateOnly last,
+        CancellationToken token)
+    {
+        var name = designation.Trim();
+        if (name.Length is 0 or > 180)
+            return Task.FromResult(Array.Empty<BodaccNotice>());
+
+        var literal = name.ToLowerInvariant().Replace("\\", "\\\\").Replace("'", "\\'");
+        return ReadDiscoveryNoticesAsync(client, $"company = '{literal}'", ProofFields + ",lower(commercant) as company",
+            first, last, token);
+    }
+
+    private static async Task<BodaccNotice[]> ReadDiscoveryNoticesAsync(HttpClient client, string candidateFilter, string fields,
+        DateOnly first, DateOnly last, CancellationToken token)
+    {
         var start = first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var end = last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var filter = $"(registre = '{siren}' or registre = '{spaced}') and dateparution >= date'{start}' and dateparution <= date'{end}'"
+        var filter = $"{candidateFilter} and dateparution >= date'{start}' and dateparution <= date'{end}'"
             + " and familleavis in ('creation','modification') and typeavis = 'annonce'";
-        var page = await ReadPageAsync<BodaccNotice>(client, filter, ProofFields, MaxDiscoveryNotices, 8 * MaxResponseBytes, token);
+        var page = await ReadPageAsync<BodaccNotice>(client, filter, fields, MaxDiscoveryNotices, 8 * MaxResponseBytes, token);
         if (page is not { Results: { } notices } || notices.Length != page.TotalCount ||
             notices.Length > MaxDiscoveryNotices || notices.Any(notice => notice is not { Type: "annonce" }) ||
             notices.Select(notice => notice.Id).Distinct(StringComparer.Ordinal).Count() != notices.Length)

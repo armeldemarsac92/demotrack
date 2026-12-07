@@ -52,9 +52,11 @@ internal static partial class BiographyBodaccEvidence
 
         if (entry.Discovery is { } discovery)
             return mandate && entry.Primary is null && entry.Supporting is null && entry.SupportingThrough is null &&
-                EntrepriseConnector.IsSiren(discovery.Siren) && discovery.From != default && discovery.From < discovery.Through &&
-                discovery.SirenSource is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 } &&
-                !string.IsNullOrWhiteSpace(discovery.SirenLocator);
+                discovery.From != default && discovery.From < discovery.Through &&
+                (discovery is { Siren: null, SirenSource: null, SirenLocator: null } ||
+                    discovery.Siren is { } siren && EntrepriseConnector.IsSiren(siren) &&
+                    discovery.SirenSource is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 } &&
+                    !string.IsNullOrWhiteSpace(discovery.SirenLocator));
 
         if (entry.Primary is not { } primary || !ValidReference(primary))
             return false;
@@ -190,7 +192,11 @@ internal static partial class BiographyBodaccEvidence
         BodaccCorroboration entry, BiographyPosition position, BodaccMandateDiscovery discovery, string mandate,
         DateTimeOffset observation, CancellationToken token)
     {
-        var notices = await BodaccNotices.DiscoverBySirenAsync(client, discovery.Siren, discovery.From, discovery.Through, token);
+        var siren = discovery.Siren ?? await FindMandateSirenAsync(client, entry, position, discovery, mandate, token);
+        if (siren is null)
+            return null;
+
+        var notices = await BodaccNotices.DiscoverBySirenAsync(client, siren, discovery.From, discovery.Through, token);
         var candidates = new List<(BodaccNotice Notice, BodaccCompany Company, DateOnly PublishedAt)>();
         foreach (var notice in notices)
         {
@@ -211,14 +217,45 @@ internal static partial class BiographyBodaccEvidence
 
         if (candidates.OrderBy(candidate => candidate.PublishedAt).ToArray() is not [var first, var second] ||
             first.PublishedAt == second.PublishedAt ||
-            DiscoveredReference(first.Notice, first.Company, discovery.Siren) is not { } primary ||
-            DiscoveredReference(second.Notice, second.Company, discovery.Siren, first.Company.Name) is not { } supporting)
+            DiscoveredReference(first.Notice, first.Company, siren) is not { } primary ||
+            DiscoveredReference(second.Notice, second.Company, siren, first.Company.Name) is not { } supporting)
             return null;
 
         var resolved = VerifyMandate(entry, position, second.Notice, first.Company, second.Company, primary, supporting, mandate,
             observation.ToString("O"));
         return resolved is not null && await BodaccNotices.NoCorrectionAsync(client, [primary.Id, supporting.Id],
             primary.PublishedAt, DateOnly.FromDateTime(observation.UtcDateTime), token) ? resolved : null;
+    }
+
+    // The name search only selects a SIREN. The full history for the requested period is checked by SIREN.
+    private static async Task<string?> FindMandateSirenAsync(HttpClient client, BodaccCorroboration entry,
+        BiographyPosition position, BodaccMandateDiscovery discovery, string mandate, CancellationToken token)
+    {
+        var designation = entry.EmployerAlias?.RegisteredName ?? position.OrganizationName;
+        var notices = await BodaccNotices.DiscoverByNameAsync(client, designation, discovery.From, discovery.Through, token);
+        string? found = null;
+        foreach (var notice in notices)
+        {
+            if (notice.PublishedAt is not { } date || date < discovery.From || date > discovery.Through ||
+                BodaccNotices.ReadEmbedded<BodaccPeople>(notice.People)?.Company is not { } company)
+                return null;
+
+            if (!SameDesignation(designation, company.Name))
+                continue;
+
+            var role = ReadMandate(company.Administration, mandate, entry.FamilyName, entry.GivenName, date, position, out var invalidClaim);
+            if (invalidClaim)
+                return null;
+            if (role is null)
+                continue;
+
+            var siren = company.Registration?.Identifier?.Replace(" ", "");
+            if (siren is null || DiscoveredReference(notice, company, siren) is null || (found is not null && found != siren))
+                return null;
+            found = siren;
+        }
+
+        return found;
     }
 
     private static BodaccReference? DiscoveredReference(BodaccNotice notice, BodaccCompany company, string siren,
@@ -483,7 +520,8 @@ internal sealed record BodaccCorroboration(string NoticeId, Uri NoticeUrl, strin
     string? MandateTitle = null, string? RepresentationRole = null, BodaccEmployerAlias? EmployerAlias = null,
     DateOnly? SupportingThrough = null, bool RequireDenominationChange = false, BodaccMandateDiscovery? Discovery = null);
 
-internal sealed record BodaccMandateDiscovery(string Siren, Uri SirenSource, string SirenLocator, DateOnly From, DateOnly Through);
+internal sealed record BodaccMandateDiscovery(DateOnly From, DateOnly Through, string? Siren = null,
+    Uri? SirenSource = null, string? SirenLocator = null);
 
 internal sealed record BodaccEmployerAlias(string Designation, string RegisteredName, Uri ReferenceUrl, string Locator);
 
