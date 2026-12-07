@@ -145,16 +145,18 @@ internal static partial class BiographyBodaccEvidence
 
     public static async Task<BiographyOrganizationAttestation?> ObserveMandateAsync(HttpClient client, TimeProvider clock,
         string givenName, string familyName, string organizationName, string mandateTitle, DateOnly from, DateOnly through,
-        CancellationToken token)
+        string declaredStart, string declaredEnd, CancellationToken token)
     {
         var observation = clock.GetUtcNow();
         if (from == default || from >= through || through > DateOnly.FromDateTime(observation.UtcDateTime) ||
             string.IsNullOrWhiteSpace(givenName) || string.IsNullOrWhiteSpace(familyName) ||
-            string.IsNullOrWhiteSpace(organizationName) || string.IsNullOrWhiteSpace(mandateTitle))
+            string.IsNullOrWhiteSpace(organizationName) || string.IsNullOrWhiteSpace(mandateTitle) ||
+            declaredStart.Length is not (4 or 7 or 10) || declaredEnd.Length is not (4 or 7 or 10) ||
+            !WithinPeriod(from, declaredStart, declaredEnd) || !WithinPeriod(through, declaredStart, declaredEnd))
             return null;
 
         var mandate = new MandateClaim(givenName, familyName, organizationName, mandateTitle,
-            IsoDate(from), IsoDate(through), FromDeclaration: true);
+            declaredStart, declaredEnd, FromDeclaration: true);
         try
         {
             return await DiscoverMandatePairAsync(client, mandate, from, through, null, observation, token);
@@ -752,7 +754,7 @@ internal static partial class BiographyBodaccEvidence
     [GeneratedRegex(@",(?!\s*nom d['’]usage : )\s*([^,:]+?) : ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AdministrationFieldSeparator();
 
-    [GeneratedRegex(@"\s+(?=(?:Administrateur|Commissaire aux comptes|Directeur général|Gérant|Membre|Président|Vice-président)(?: [^,;:]+)? : )",
+    [GeneratedRegex(@"\s+(?=(?:Administrat(?:eur|rice)|Commissaire aux comptes|Directeur général|Directrice générale|Gérante?|Membre|Présidente?|Vice-présidente?)(?: [^,;:]+)? : )",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex InlineAdministrationTitle();
 

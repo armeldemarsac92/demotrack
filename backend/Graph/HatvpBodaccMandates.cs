@@ -5,7 +5,7 @@ using Neo4j.Driver;
 namespace Demotrack.Graph;
 
 internal sealed record HatvpBodaccMandate(string PositionId, string GivenName, string FamilyName, string OrganizationName,
-    string DeclaredTitle, DateOnly From, DateOnly Through);
+    string DeclaredTitle, DateOnly From, DateOnly Through, string DeclaredStart, string DeclaredEnd);
 
 internal sealed partial class GraphStore
 {
@@ -80,13 +80,15 @@ internal sealed partial class GraphStore
             {{HatvpBodaccDue}}
             RETURN DISTINCT candidatePosition.id AS positionId, filing.givenName AS givenName, filing.familyName AS familyName,
                 candidateRecord.name AS organization, candidatePosition.title AS title, toString(fromDay) AS fromDay,
-                toString(throughDay) AS throughDay, check.checkedAt AS lastChecked
+                toString(throughDay) AS throughDay, left(candidatePosition.startDate, 10) AS declaredStart,
+                left(candidatePosition.endDate, 10) AS declaredEnd, check.checkedAt AS lastChecked
             ORDER BY lastChecked IS NULL, lastChecked, throughDay DESC, positionId LIMIT $limit
             """, new { titles, limit, now = now.ToString("O"), maxAttempts = HatvpBodaccMaxUnconfirmedAttempts }, write: false, token);
         return rows.Select(row => new HatvpBodaccMandate(row["positionId"].As<string>(), row["givenName"].As<string>(),
             row["familyName"].As<string>(), row["organization"].As<string>(), row["title"].As<string>(),
             DateOnly.ParseExact(row["fromDay"].As<string>(), "yyyy-MM-dd", CultureInfo.InvariantCulture),
-            DateOnly.ParseExact(row["throughDay"].As<string>(), "yyyy-MM-dd", CultureInfo.InvariantCulture))).ToArray();
+            DateOnly.ParseExact(row["throughDay"].As<string>(), "yyyy-MM-dd", CultureInfo.InvariantCulture),
+            row["declaredStart"].As<string>(), row["declaredEnd"].As<string>())).ToArray();
     }
 
     public async Task<long> CountDueHatvpBodaccMandatesAsync(string[] titles, DateTimeOffset now, CancellationToken token)

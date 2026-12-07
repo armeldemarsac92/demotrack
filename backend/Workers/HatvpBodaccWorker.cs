@@ -35,18 +35,18 @@ internal sealed class HatvpBodaccWorker(
         var corroborated = 0;
         var requests = 0;
         var claims = due.GroupBy(mandate => (mandate.GivenName, mandate.FamilyName, mandate.OrganizationName,
-            Title: MandateTitles[mandate.DeclaredTitle.Trim()], mandate.From, mandate.Through));
+            Title: MandateTitles[mandate.DeclaredTitle.Trim()], mandate.From, mandate.Through, mandate.DeclaredStart, mandate.DeclaredEnd));
         foreach (var claim in claims)
         {
             if (requests++ > 0) await Task.Delay(TimeSpan.FromMilliseconds(250), clock, token);
             var started = clock.GetUtcNow();
-            var (givenName, familyName, organization, title, from, through) = claim.Key;
+            var (givenName, familyName, organization, title, from, through, declaredStart, declaredEnd) = claim.Key;
             BiographyOrganizationAttestation? attestation = null;
             var incompleteHistory = false;
             try
             {
                 attestation = await BiographyBodaccEvidence.ObserveMandateAsync(client, clock, givenName, familyName,
-                    organization, title, from, through, token);
+                    organization, title, from, through, declaredStart, declaredEnd, token);
             }
             catch (BodaccHistoryIncompleteException)
             {
