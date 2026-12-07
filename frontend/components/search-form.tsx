@@ -10,6 +10,7 @@ const sources = [
   ["biographies", "Notices biographiques officielles"],
   ["ecologie-biographies", "Notices de la Transition écologique"],
   ["bercy-biographies", "Nominations de Bercy"],
+  ["documented-transitions", "Parcours professionnels documentés"],
 ] as const;
 
 const textSources = [...sources, ["jorf", "Journal officiel"], ["entreprises", "Répertoire des entreprises"]] as const;

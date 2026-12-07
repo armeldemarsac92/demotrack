@@ -33,6 +33,7 @@ const sourceNames: Record<string, string> = {
   biographies: "Notices biographiques officielles",
   "ecologie-biographies": "Notices de la Transition écologique",
   "bercy-biographies": "Nominations de Bercy",
+  "documented-transitions": "Parcours professionnels documentés",
 };
 
 export function Indicators({ statistics }: { statistics: Statistics }) {

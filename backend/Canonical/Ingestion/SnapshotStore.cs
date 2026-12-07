@@ -770,7 +770,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     }
 
     private static bool IsCapturedCatalogue(string source) =>
-        source is EthicsConnector.Source or CadaConnector.Source or WikidataConnector.Source ||
+        source is EthicsConnector.Source or CadaConnector.Source or WikidataConnector.Source or
+            DocumentedTransitionObservations.Source ||
         CanonicalBiographyObservations.IsSource(source);
 
     private static void ValidateCoverage(ObservationSnapshot snapshot, IReadOnlyList<Coverage> previous,

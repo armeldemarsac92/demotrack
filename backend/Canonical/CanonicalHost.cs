@@ -334,7 +334,7 @@ internal static class CanonicalHost
             AssembleeConnector.ArchiveSource,
             DecpConnector.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
             BiographyConnector.Source, EcologieBiographyConnector.Source, BercyBiographyConnector.Source,
-            EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source, CanonicalHatvpMunicipalRegistry.Source })
+            DocumentedTransitionObservations.Source, EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source, CanonicalHatvpMunicipalRegistry.Source })
             RegisterProviderClient(services, source, scheduled);
 
         services.AddSingleton<DilaConnector>();
@@ -376,6 +376,7 @@ internal static class CanonicalHost
         services.AddSingleton<ISourceConnector, BiographyObservations>();
         services.AddSingleton<ISourceConnector, EcologieBiographyObservations>();
         services.AddSingleton<ISourceConnector, BercyBiographyObservations>();
+        services.AddSingleton<ISourceConnector, DocumentedTransitionObservations>();
         services.AddSingleton<ISourceConnector, EthicsObservations>();
         services.AddSingleton<ISourceConnector, RecusalObservations>();
         services.AddSingleton<ISourceConnector, RecusalArchiveObservations>();

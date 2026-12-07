@@ -14,6 +14,7 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         AssembleeVotes.Source, SenatVotes.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
         DecpConnector.Source, EntrepriseConnector.Source, CanonicalBodaccMandates.Source,
         BiographyConnector.Source, EcologieBiographyConnector.Source, BercyBiographyConnector.Source,
+        DocumentedTransitionObservations.Source,
         EthicsConnector.Source, RecusalConnector.Source, RecusalArchiveObservations.Source, CanonicalHatvpParliamentIdentity.Source
     ];
 

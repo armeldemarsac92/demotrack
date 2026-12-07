@@ -38,7 +38,7 @@ internal sealed class CanonicalImports(
         AssembleeConnector.Source or AssembleeConnector.ArchiveSource or BiographyConnector.Source or
         EcologieBiographyConnector.Source or BercyBiographyConnector.Source or EthicsConnector.Source or
         RecusalConnector.Source or RecusalArchiveObservations.Source or WikidataConnector.Source
-        or CanonicalHatvpMunicipalRegistry.Source => selector == "",
+        or CanonicalHatvpMunicipalRegistry.Source or DocumentedTransitionObservations.Source => selector == "",
         _ => false
     };
 

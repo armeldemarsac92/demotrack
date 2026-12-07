@@ -51,6 +51,7 @@ const labels = {
   exact_hatvp_parliament_declaration: "Voir le rapprochement avec la déclaration HATVP",
   government_appointment: "Voir les pièces du rapprochement gouvernemental",
   senate_biography_mandates: "Voir la notice et les mandats du Sénat",
+  lobbying_documented_management: "Voir les pièces du rapprochement avec le répertoire HATVP",
 };
 
 const proofLabels = {
@@ -62,6 +63,12 @@ const proofLabels = {
   official_biography: ["Notice biographique officielle", "institutional-biography"],
   first_senate_mandate: ["Premier mandat attesté par le Sénat", "parliamentary-record"],
   last_senate_mandate: ["Dernier mandat attesté par le Sénat", "parliamentary-record"],
+  lobbying_registry_organization: ["Organisation inscrite au répertoire HATVP", "declaration"],
+  lobbying_registry_management: ["Fonction dirigeante déclarée au répertoire HATVP", "declaration"],
+  publisher_management: ["Fonction dirigeante annoncée par l’association", "administrative"],
+  publisher_siren: ["SIREN dans la déclaration publiée par l’association", "declaration"],
+  publisher_biography: ["Biographie jointe au communiqué", "institutional-biography"],
+  former_ministerial_office: ["Fonction ministérielle aux Archives nationales", "administrative"],
 };
 
 const producers: Record<string, string> = {
@@ -92,7 +99,7 @@ function identityEvidence(
 
 function identitySources(link: IdentityLink): Evidence[] {
   const { hatvpProof, method } = link;
-  if (method === "government_appointment" || method === "senate_biography_mandates") {
+  if (method === "government_appointment" || method === "senate_biography_mandates" || method === "lobbying_documented_management") {
     return (link.documentaryProofs ?? []).map((proof) => {
       const [title, nature] = proofLabels[proof.kind];
       return {

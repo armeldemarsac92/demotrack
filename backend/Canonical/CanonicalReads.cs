@@ -316,6 +316,10 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         bool chronological = false, string? start = null, string? observation = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        // A single profile does not benefit from compiling all the documentary view branches.
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
+            cancellationToken: cancellationToken));
         const string startDate = "coalesce(visible.effective_from, DATE '0001-01-01')";
         const string observedDate = "coalesce(visible.observed_on, DATE '0001-01-01')";
         // Keep the cursor floor as text until PostgreSQL casts it. Npgsql maps DateOnly.MinValue to infinity.
@@ -333,7 +337,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         var command = new CommandDefinition(
             """
             WITH entity_members AS MATERIALIZED (
-                SELECT member.entity_id FROM read_model.resolve_graph_node(@id) AS root
+                SELECT member.entity_id, root.entity_id AS canonical_id FROM read_model.resolve_graph_node(@id) AS root
                 CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
             )
 
@@ -353,6 +357,10 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                             LIMIT 1
                         ) AS visible ON true
                         WHERE (candidate.person_id = member.entity_id OR candidate.organization_id = member.entity_id)
+                          AND CASE WHEN candidate.source = 'lobbying' AND candidate.person_id = member.entity_id
+                              THEN NOT read_model.is_redundant_lobbying_position(
+                                  member.canonical_id, candidate.person_id, candidate.observation_id)
+                              ELSE true END
                           AND {{afterFilter}}
                         ORDER BY {{candidateOrder}} LIMIT @limit
                     ) AS evidence ON true
@@ -361,12 +369,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                 ORDER BY {{resultOrder}} LIMIT @limit
             ) AS position
             """ + "\n" + PositionEvidenceJoins + "\nORDER BY " + resultOrder,
-            new { id, after, limit, start, observation }, commandTimeout: 2, cancellationToken: cancellationToken);
+            new { id, after, limit, start, observation }, transaction, commandTimeout: 2, cancellationToken: cancellationToken);
         var rows = chronological
             ? await connection.QueryAsync<PositionDetail, string, PositionDetail>(command,
                 (position, cursor) => position with { ChronologyCursor = cursor }, splitOn: "ChronologyCursor")
             : await connection.QueryAsync<PositionDetail>(command);
         var positions = rows.AsList();
+        await transaction.CommitAsync(cancellationToken);
         await CanonicalHatvpMunicipalReads.AttachAsync(connection, positions, cancellationToken);
         return positions;
     }

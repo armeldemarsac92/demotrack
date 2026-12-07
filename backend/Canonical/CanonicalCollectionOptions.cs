@@ -78,6 +78,7 @@ internal sealed record CanonicalCollectionOptions(
         Recurring(AmendmentsConnector.SenatSource, 12),
         Recurring(DecpConnector.Source, 24),
         Recurring(BiographyConnector.Source, 720),
+        Recurring(DocumentedTransitionObservations.Source, 168),
         Recurring(EcologieBiographyConnector.Source, 168),
         Recurring(BercyBiographyConnector.Source, 24),
         Recurring(EthicsConnector.Source, 24),
