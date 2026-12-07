@@ -124,7 +124,9 @@ internal sealed partial class GraphStore
                     THEN schedule.lastFailureAt ELSE now END,
                 schedule.lastFailure = CASE WHEN $failure = 'interrupted' THEN schedule.lastFailure
                     ELSE coalesce($failure, schedule.lastFailure) END,
-                schedule.consecutiveFailures = failures,
+                schedule.consecutiveFailures = CASE
+                    WHEN $failure = 'awaiting_reference' AND schedule.requestedAt > schedule.lastAttemptAt THEN 0
+                    ELSE failures END,
                 schedule.nextDueAt = CASE
                     WHEN $failure IS NULL
                     THEN slot + duration({days: schedule.cadenceDays - CASE WHEN now < slot THEN 1 ELSE 0 END})
