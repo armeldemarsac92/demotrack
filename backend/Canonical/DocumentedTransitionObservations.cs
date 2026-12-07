@@ -50,7 +50,7 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
         var document = new ObservationDocument($"{Source}:collection", $"documented-transitions-v2:{observationHash}",
             "Demotrack", "Collection des changements de fonction documentés", "", "", collectedAt, null, sourceHash);
         return new ObservationSnapshot(Source, document, observations, Transitions.Length, Rejected: 0,
-            new Dictionary<string, int> { ["person"] = 1, ["position"] = 2 });
+            new Dictionary<string, int> { ["person"] = Transitions.Length, ["position"] = Transitions.Length * 2 });
     }
 
     private static void AddRole(List<Observation> observations, Transition transition, Role role,
@@ -67,7 +67,8 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
         observations.Add(new OrganizationObservation(organizationEvidence,
             organizationKey, role.Organization, "documented_organization", role.Sector, role.OrganizationType, [],
             role.Publisher is { } registered && publisher is not null ? [$"siren:{registered.Siren}"] : []));
-        observations.Add(new PositionObservation(Evidence(roleKey, role.Locator), personKey, organizationKey, role.Title,
+        var positionEvidence = Evidence(roleKey, role.Locator) with { SourceRecordId = role.SourceRecordId };
+        observations.Add(new PositionObservation(positionEvidence, personKey, organizationKey, role.Title,
             role.Kind, role.EndsOn is null ? "unknown" : "ended", role.StartsOn, role.EndsOn,
             "day", role.EndsOn is null ? null : "day", IsoDate(role.StartsOn), role.EndsOn is { } end ? IsoDate(end) : null,
             SourcePublishedOn: document.PublishedOn));
@@ -93,9 +94,10 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
                 throw new InvalidDataException($"Le passage documentaire de {source.Id} est introuvable ou ambigu ({claim.Selector}, {claim.Field}).");
         }
 
-        if (role == transition.Later && section.QuerySelectorAll("a[href]").Count(link =>
-            Uri.TryCreate(source.Url, link.GetAttribute("href"), out var target) && target == transition.Biography.Url &&
-            Matches(link.TextContent, "^CV de {person}$", transition, role)) != 1)
+        var biography = transition.Biography;
+        if (role == transition.Later && section.QuerySelectorAll(biography.LinkSelector).Count(link =>
+            Uri.TryCreate(source.Url, link.GetAttribute("href"), out var target) && target == biography.Url &&
+            Matches(link.TextContent, biography.LinkPattern, transition, role)) != 1)
             throw new InvalidDataException($"La biographie associée à {source.Id} est introuvable ou ambiguë.");
 
         return new ObservationDocument($"{Source}:document:{source.Id}", hash, source.Producer, source.Title,
@@ -111,10 +113,14 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
         using var response = await ReadOfficialAsync(client, attachment.Url, "application/pdf", timeout.Token);
         var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
         using var pdf = PdfDocument.Open(payload, new ParsingOptions { UseLenientParsing = false });
-        if (pdf.NumberOfPages != 1 ||
-            !Matches(ContentOrderTextExtractor.GetText(pdf.GetPage(1), true), attachment.Pattern, transition, transition.Former,
-                pdfTypography: true))
-            throw new InvalidDataException($"La biographie jointe ne confirme pas la fonction antérieure de {transition.Id}.");
+        if (pdf.NumberOfPages != attachment.Pages)
+            throw new InvalidDataException($"La biographie jointe de {transition.Id} a une pagination inattendue.");
+
+        var page = ObservationNames.Normalize(ContentOrderTextExtractor.GetText(pdf.GetPage(1), true));
+        if (!Matches(page, attachment.FormerPattern, transition, transition.Former, pdfTypography: true) ||
+            attachment.LaterPattern is { } later &&
+            !Matches(page, later, transition, transition.Later, pdfTypography: true))
+            throw new InvalidDataException($"La biographie jointe ne confirme pas le parcours de {transition.Id}.");
 
         var hash = Digest(payload);
         return new ObservationDocument($"{Source}:document:{transition.Id}:biography", hash,
@@ -128,7 +134,9 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
         if (role.Publisher is not { } publisher)
             return null;
 
-        if (publisher.Url.Authority != role.Document.Url.Authority || !EntrepriseConnector.IsSiren(publisher.Siren))
+        var siret = publisher.Siret;
+        if (publisher.Url.Authority != role.Document.Url.Authority || !EntrepriseConnector.IsSiren(publisher.Siren) ||
+            siret is not null && (!EntrepriseConnector.IsSiret(siret) || !siret.StartsWith(publisher.Siren, StringComparison.Ordinal)))
             throw new InvalidDataException("La déclaration de l’association doit provenir du même domaine et citer un SIREN valide.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -136,24 +144,33 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
         using var response = await ReadOfficialAsync(client, publisher.Url, "application/pdf", timeout.Token);
         var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
         using var pdf = PdfDocument.Open(payload, new ParsingOptions { UseLenientParsing = false });
-        var page = ObservationNames.Normalize(ContentOrderTextExtractor.GetText(pdf.GetPage(1), true));
+        var page = ObservationNames.Normalize(ContentOrderTextExtractor.GetText(pdf.GetPage(publisher.Page), true));
         var name = Regex.Escape(ObservationNames.Normalize(role.Organization));
-        var date = publisher.FiledOn.ToString("dd MM yyyy", CultureInfo.InvariantCulture);
-        var identity = $@"\braison sociale {name} siren {publisher.Siren} code naf\b";
-        var filing = $@"\bdeclaration du {date} pour le siren {publisher.Siren} et l annee {publisher.ReferenceYear}\b";
-        if (Regex.Matches(page, identity, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Count != 1 ||
-            !Regex.IsMatch(page, filing, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+        var identity = publisher.IdentityPattern.Replace("{organization}", name, StringComparison.Ordinal)
+            .Replace("{siren}", publisher.Siren, StringComparison.Ordinal);
+        if (siret is not null)
+            identity = identity.Replace("{siret}", $"{siret[..3]} {siret[3..6]} {siret[6..9]} {siret[9..]}", StringComparison.Ordinal);
+        if (!MatchesText(page, identity) ||
+            publisher.FilingPattern is { } filing &&
+            !MatchesText(page, filing.Replace("{siren}", publisher.Siren, StringComparison.Ordinal)))
             throw new InvalidDataException("La déclaration ne confirme pas le nom de l’association et son SIREN dans le même encadré.");
 
         var hash = Digest(payload);
         return new ObservationDocument($"{Source}:document:{publisher.Id}", hash, role.Document.Producer,
-            publisher.Title, publisher.Url.AbsoluteUri, "", collectedAt, publisher.FiledOn, hash);
+            publisher.Title, publisher.Url.AbsoluteUri, "", collectedAt, publisher.PublishedOn, hash);
     }
 
     private static async Task<HttpResponseMessage> ReadOfficialAsync(HttpClient client, Uri url, string mediaType, CancellationToken token)
     {
-        if (url is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0,
-            Query.Length: 0, Fragment.Length: 0, Host: "www.france-terre-asile.org" or "rdf.archives-nationales.culture.gouv.fr" })
+        if (url is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0, Fragment.Length: 0 } ||
+            !(url.Host switch
+            {
+                "www.assemblee-nationale.fr" => mediaType == "text/html" && url.Query == "?archive=oui" &&
+                    AssemblyArchivePath().IsMatch(url.AbsolutePath),
+                "www.france-terre-asile.org" or "rdf.archives-nationales.culture.gouv.fr" or "www.oxfamfrance.org"
+                    => url.Query.Length == 0,
+                _ => false
+            }))
             throw new InvalidDataException("La pièce ne désigne pas une URL officielle autorisée.");
 
         var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
@@ -176,8 +193,7 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
 
     private static bool Matches(string text, string pattern, Transition transition, Role role, bool pdfTypography = false)
     {
-        string NormalizeText(string value) => pdfTypography ? ObservationNames.Normalize(value) : Normalize(value);
-        string Literal(string value) => Regex.Escape(NormalizeText(value));
+        string Literal(string value) => Regex.Escape(pdfTypography ? ObservationNames.Normalize(value) : Normalize(value));
 
         var expression = pattern
             .Replace("{person}", Literal($"{transition.GivenName} {transition.FamilyName}"), StringComparison.Ordinal)
@@ -185,10 +201,13 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
             .Replace("{organization}", Literal(role.Organization), StringComparison.Ordinal)
             .Replace("{start}", Literal(FrenchDate(role.StartsOn)), StringComparison.Ordinal)
             .Replace("{end}", role.EndsOn is { } end ? Literal(FrenchDate(end)) : "", StringComparison.Ordinal)
+            .Replace("{published}", role.Document.PublishedOn is { } published ? Literal(FrenchDate(published)) : "", StringComparison.Ordinal)
             .Replace("{years}", Literal($"{role.StartsOn.Year}-{role.EndsOn?.Year}"), StringComparison.Ordinal);
-        return Regex.IsMatch(NormalizeText(text), expression, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-            TimeSpan.FromSeconds(1));
+        return MatchesText(pdfTypography ? text : Normalize(text), expression);
     }
+
+    private static bool MatchesText(string text, string expression) =>
+        Regex.Matches(text, expression, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Count == 1;
 
     private static string FrenchDate(DateOnly date) => date.ToString("d MMMM yyyy", CultureInfo.GetCultureInfo("fr-FR"));
     private static string IsoDate(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -198,15 +217,20 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
 
+    [GeneratedRegex(@"\A/dyn/deputes/PA[0-9]{1,6}/fonctions\z")]
+    private static partial Regex AssemblyArchivePath();
+
     private sealed record Transition(string Id, string GivenName, string FamilyName, string IdentityLocator,
         Role Former, Role Later, BiographyAttachment Biography);
     private sealed record Role(string Id, string Title, string Kind, string OrganizationId, string Organization,
         string OrganizationType, string Sector, DateOnly StartsOn, DateOnly? EndsOn, string Locator,
-        string OrganizationLocator, RoleDocument Document, string[] References, PublisherIdentity? Publisher = null);
+        string OrganizationLocator, RoleDocument Document, string[] References, PublisherIdentity? Publisher = null,
+        string? SourceRecordId = null);
     private sealed record RoleDocument(string Id, Uri Url, string Producer, string Title, string License,
         DateOnly? PublishedOn, string Scope, HtmlClaim[] Claims);
     private sealed record HtmlClaim(string Selector, string Pattern, string? Field = null);
-    private sealed record BiographyAttachment(Uri Url, string Pattern);
-    private sealed record PublisherIdentity(string Id, Uri Url, string Siren, DateOnly FiledOn, int ReferenceYear,
-        string Title, string Locator);
+    private sealed record BiographyAttachment(Uri Url, string LinkSelector, string LinkPattern, int Pages,
+        string FormerPattern, string? LaterPattern = null);
+    private sealed record PublisherIdentity(string Id, Uri Url, string Siren, DateOnly? PublishedOn, string Title,
+        string Locator, int Page, string IdentityPattern, string? FilingPattern = null, string? Siret = null);
 }

@@ -363,8 +363,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                             LIMIT 1
                         ) AS visible ON true
                         WHERE (candidate.person_id = member.entity_id OR candidate.organization_id = member.entity_id)
-                          AND CASE WHEN candidate.source = 'lobbying' AND candidate.person_id = member.entity_id
-                              THEN NOT read_model.is_redundant_lobbying_position(
+                          AND CASE WHEN candidate.source IN ('lobbying', 'documented-transitions')
+                                      AND candidate.person_id = member.entity_id
+                              THEN NOT read_model.is_redundant_documented_position(
                                   member.canonical_id, candidate.person_id, candidate.observation_id)
                               ELSE true END
                           AND {{afterFilter}}

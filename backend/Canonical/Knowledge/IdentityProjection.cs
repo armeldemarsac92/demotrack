@@ -77,7 +77,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 if (message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
                     await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
                 await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);
-                if (message.Source is LobbyingConnector.Source or DocumentedTransitionObservations.Source)
+                if (message.Source is LobbyingConnector.Source or DocumentedTransitionObservations.Source
+                    or AssembleeConnector.Source or AssembleeConnector.ArchiveSource)
                 {
                     await connection.ExecuteAsync(new CommandDefinition(
                         "SELECT pg_advisory_xact_lock(hashtextextended('demotrack.lobbying_documented_identity_link', 0))",

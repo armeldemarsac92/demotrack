@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Dapper;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -59,8 +60,8 @@ internal sealed class CanonicalIdentityExclusions(NpgsqlDataSource dataSource)
         && source.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '-')
         && identity.SourceEntityId is { Length: > 0 and <= 256 } key
         && !key.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))
-        && key.Contains(":person:", StringComparison.Ordinal)
-        && !key.EndsWith(":person:", StringComparison.Ordinal);
+        && (source == LobbyingConnector.Source && LobbyingPeopleObservations.IsNamedPersonKey(key)
+            || key.Contains(":person:", StringComparison.Ordinal) && !key.EndsWith(":person:", StringComparison.Ordinal));
 
     private const string InputPairs = """
         WITH supplied AS (

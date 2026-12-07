@@ -52,6 +52,7 @@ const labels = {
   government_appointment: "Voir les pièces du rapprochement gouvernemental",
   senate_biography_mandates: "Voir la notice et les mandats du Sénat",
   lobbying_documented_management: "Voir les pièces du rapprochement avec le répertoire HATVP",
+  documented_parliamentary_career: "Voir les pièces du parcours après l’Assemblée",
 };
 
 const proofLabels = {
@@ -65,10 +66,14 @@ const proofLabels = {
   last_senate_mandate: ["Dernier mandat attesté par le Sénat", "parliamentary-record"],
   lobbying_registry_organization: ["Organisation inscrite au répertoire HATVP", "declaration"],
   lobbying_registry_management: ["Fonction dirigeante déclarée au répertoire HATVP", "declaration"],
+  lobbying_registry_representation: ["Fonction de représentation déclarée au répertoire HATVP", "declaration"],
   publisher_management: ["Fonction dirigeante annoncée par l’association", "administrative"],
   publisher_siren: ["SIREN dans la déclaration publiée par l’association", "declaration"],
   publisher_biography: ["Biographie jointe au communiqué", "institutional-biography"],
   former_ministerial_office: ["Fonction ministérielle aux Archives nationales", "administrative"],
+  assembly_archive_mandate: ["Mandat dans la fiche de l’Assemblée nationale", "parliamentary-record"],
+  assembly_actor: ["Identité dans l’export de l’Assemblée nationale", "parliamentary-record"],
+  assembly_export_mandate: ["Mandat dans l’export de l’Assemblée nationale", "parliamentary-record"],
 };
 
 const producers: Record<string, string> = {
@@ -99,7 +104,8 @@ function identityEvidence(
 
 function identitySources(link: IdentityLink): Evidence[] {
   const { hatvpProof, method } = link;
-  if (method === "government_appointment" || method === "senate_biography_mandates" || method === "lobbying_documented_management") {
+  if (method === "government_appointment" || method === "senate_biography_mandates" ||
+      method === "lobbying_documented_management" || method === "documented_parliamentary_career") {
     return (link.documentaryProofs ?? []).map((proof) => {
       const [title, nature] = proofLabels[proof.kind];
       return {

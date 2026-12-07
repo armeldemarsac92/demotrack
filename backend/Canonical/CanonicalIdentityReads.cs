@@ -157,7 +157,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                     JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
                     LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = observation.id
                     WHERE (entry.canonical_id, entry.alias_id, entry.method) = (link.canonical_id, link.alias_id, link.method)
-                ) AS pieces ON link.method IN ('government_appointment', 'senate_biography_mandates', 'lobbying_documented_management')
+                ) AS pieces ON link.method IN ('government_appointment', 'senate_biography_mandates',
+                    'lobbying_documented_management', 'documented_parliamentary_career')
                 WHERE link.canonical_id = @id OR link.alias_id = @id
             ) AS proof ON true
             WHERE requested.entity_id = @id

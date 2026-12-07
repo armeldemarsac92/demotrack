@@ -9,6 +9,11 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
 {
     public string SourceKey => LobbyingConnector.Source;
 
+    internal static bool IsNamedPersonKey(string key) =>
+        key.Split(':') is ["lobbying", "org", { Length: > 0 }, { Length: > 0 },
+            "dirigeants" or "collaborateurs", { Length: 64 } digest]
+        && digest.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
         var snapshot = await connector.ReadAsync(cancellationToken, includeNamedRoles: true);
