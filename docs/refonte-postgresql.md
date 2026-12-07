@@ -330,6 +330,8 @@ Pour Laurent Panifous, l’API de qualification rattache deux déclarations HATV
 
 Pour Jean-Marie Rausch, les trois mandats de l’export du Sénat couvrent la période de 1974 à 2001 citée dans la notice de l’Élysée. L’identité de l’élu, la notice et les deux mandats qui fixent les bornes fournissent les passages du rapprochement. La qualification a réimporté et projeté 29 091 observations de l’export officiel du Sénat et 30 observations tirées des notices. L’API et Next.js ont affiché les quatre pièces. Après exclusion, l’API a confirmé la séparation des deux fiches, puis rétabli le rapprochement après restauration. Un mandat intermédiaire est requis pour vérifier la continuité de la période. Les scénarios ciblés ont vérifié qu’un mandat aux dates inversées bloque la corroboration et que le retrait d’un mandat par sa clé officielle reste rattaché à l’acteur lorsque l’édition suivante omet ce mandat. Pour attester la complétude, la règle exige un réimport sous `export_sens.sql:mandates-v2`. [Notice de l’Élysée](https://www.elysee.fr/emmanuel-macron/2024/01/08/deces-de-jean-marie-rausch) · [Notice du Sénat](https://www.senat.fr/senateur/rausch_jean_marie74042q.html)
 
+Sur la même copie de qualification, le retrait de l’URL officielle de la notice a immédiatement masqué le rapprochement. Avec RabbitMQ arrêté, la reconstruction et le réimport de la collection officielle ont conservé ce résultat. Le nouveau lot a accepté les 25 observations des autres notices.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces effectivement communiquées par la CADA, les pièces historiques et les éditions successives des avis, déports et biographies.
