@@ -9,6 +9,7 @@ import { formatDate } from "@/lib/format";
 type Props = { params: Promise<{ id: string }> };
 
 const organizationSectorLabels = {
+  public: "Public",
   associative: "Associatif",
   international: "International",
   mixed: "Économie mixte",

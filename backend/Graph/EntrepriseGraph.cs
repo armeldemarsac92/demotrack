@@ -11,6 +11,8 @@ internal sealed partial class GraphStore
 
     private static string RegisteredOrganizationSector(string legalForm) => $$"""
         CASE
+            WHEN {{legalForm}} =~ '7[1-4][0-9]{2}'
+                OR {{legalForm}} IN ['4110', '4120', '4130', '4140', '4150', '4160'] THEN 'public'
             WHEN {{legalForm}} IN ['9220', '9230', '9260'] THEN 'associative'
             WHEN {{legalForm}} = '3205' THEN 'international'
             WHEN {{legalForm}} IN ['5415', '5515', '5615'] THEN 'mixed'
