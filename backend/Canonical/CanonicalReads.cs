@@ -606,7 +606,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         string Locator, string DocumentUrl, string DocumentVersion, string DocumentSha256, string License);
     private sealed record InterestDetail(long? EvidenceId, string Title, string InterestKind, string Source, long? Revision,
         string ObservationKey, string Locator, string AssertionKind, string Document, string DocumentUrl, string DocumentVersion,
-        string Producer, string License, string[] OtherReferences, string? FiledValue, string? FiledPrecision,
+        string Producer, string License, Array OtherReferences, string? FiledValue, string? FiledPrecision,
         string? CapitalPercentage, string? ShareCount, string? ValuationEuro, string? DeclarationUrl);
     private sealed record RelationshipDetail(long EvidenceId, Guid SubjectId, Guid ObjectId, string RelationshipType,
         string? ObservedOn, string Source, string AssertionKind, string ObservationKey, string Locator, string Producer,
