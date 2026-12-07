@@ -1,3 +1,5 @@
+using Demotrack.Ingestion;
+
 namespace Demotrack.Graph;
 
 internal sealed record PublicationPurgeResult(string Status, long DeletedNodes, long DeletedProofs);
@@ -271,8 +273,9 @@ internal sealed partial class GraphStore
                     RETURN check
                 }
                 WITH DISTINCT check WHERE check.source STARTS WITH '{{{HatvpBodaccSource}}}:'
+                    OR check.source STARTS WITH '{{{HatvpMunicipalRegistryConnector.Source}}}:'
                 DETACH DELETE check
-                RETURN count(*) AS deletedBodaccChecks
+                RETURN count(*) AS deletedMandateChecks
             }
             CALL (facts) {
                 UNWIND facts AS position
@@ -302,13 +305,13 @@ internal sealed partial class GraphStore
                 SET tombstone.purgedAt = coalesce(tombstone.purgedAt, $now)
                 DETACH DELETE fact)
             FOREACH (review IN emptyReviews | DETACH DELETE review)
-            WITH status, facts, emptyReviews, deletedUnresolvedVotes, deletedBodaccChecks,
+            WITH status, facts, emptyReviews, deletedUnresolvedVotes, deletedMandateChecks,
                 deletedProofs + deletedHatvpProofs AS deletedProofs
             CALL () {
                 MATCH (capture:InternalEvidenceCollection {source: 'wikidata', personId: $id})
                 REMOVE capture.payload
             }
-            RETURN status, size(facts) + size(emptyReviews) + deletedUnresolvedVotes + deletedBodaccChecks AS deletedNodes, deletedProofs
+            RETURN status, size(facts) + size(emptyReviews) + deletedUnresolvedVotes + deletedMandateChecks AS deletedNodes, deletedProofs
             """,
             new { id, now, biographySources = BiographySources }, write: true, cancellationToken);
 

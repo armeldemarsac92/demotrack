@@ -34,6 +34,10 @@ internal sealed partial class GraphStore
             THEN 'bodacc:' + toUpper(split({{document}}.id, ':')[1])
             WHEN {{document}}.id STARTS WITH 'comptes-associations:'
             THEN 'comptes-associations:' + {{document}}.externalId
+            WHEN {{document}}.id STARTS WITH 'banatic-commune:'
+            THEN 'banatic-commune:' + {{document}}.externalId
+            WHEN {{document}}.id STARTS WITH 'dgcl-communes:' OR {{document}}.id STARTS WITH 'insee-communes:'
+            THEN split({{document}}.id, ':')[0] + ':' + {{document}}.externalId
         END
         """;
 
@@ -65,14 +69,58 @@ internal sealed partial class GraphStore
         } = 2
         """;
 
-    private static string DocumentedSirenProof => $$"""
+    private static string MunicipalOrganizationProofVisibility => $$"""
+        NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
+        AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+        AND NOT EXISTS { MATCH (:Withdrawal {id: recordProof.attestedSiren}) }
+        AND EXISTS {
+            MATCH (check:SyncCheck {source: '{{HatvpMunicipalRegistryConnector.Source}}:' + recordProof.positionId,
+                documentId: document.id, municipalityCode: record.municipalityCode, siren: recordProof.attestedSiren,
+                checkedAt: recordProof.municipalCheckedAt, status: 'corroborated'})
+            MATCH (position:Position {id: recordProof.positionId, startDate: check.startsOn})-[:DECLARED_IN]->(declaration:Declaration)
+            WHERE NOT EXISTS {
+                MATCH (:Withdrawal {id: '{{HatvpParliamentTuplePrefix}}' + declaration.externalId + ':' + declaration.version})
+            }
+        }
+        AND COUNT {
+            MATCH (record)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: recordProof.positionId}]->(evidence:SourceDocument)
+            WHERE identifier.nature IN ['municipal-archive', 'municipal-geography', 'municipal-current']
+                AND trim(identifier.locator) <> '' AND {{VisibleIdentifierDocument("evidence")}}
+            RETURN DISTINCT identifier.nature
+        } = 3
+        """;
+
+    private static string PublishedMunicipalRegistration => $$"""
+        EXISTS {
+            MATCH (municipalLegal:LegalIdentityState {siren: recordProof.attestedSiren})
+                -[:AUTHORIZES_LEGAL_DOCUMENT]->(municipalRegistry:SourceDocument {connector: 'entreprises', imported: true})
+                <-[:SUPPORTED_BY]-(municipalSnapshot:LegalIdentitySnapshot {siren: recordProof.attestedSiren,
+                    legalForm: '7210', administrativeStatus: 'A'})
+            MATCH (municipalPosition:Position {id: recordProof.positionId})
+            WHERE municipalLegal.currentDocumentId = municipalRegistry.id
+                AND NOT coalesce(municipalLegal.diffusionRestricted, false)
+                AND organization.id IN coalesce(municipalLegal.projectedOrganizations, [])
+                AND municipalSnapshot.createdAt <= municipalPosition.startDate
+                AND {{VisibleLegalDocument("municipalRegistry")}}
+                AND NOT EXISTS { MATCH (:Withdrawal {id: municipalRegistry.id}) }
+        }
+        """;
+
+    private static string DocumentedSirenProof => OrganizationIdentifierProof(requireMunicipalRegistration: true);
+    private static string DocumentedSirenCandidateProof => OrganizationIdentifierProof(requireMunicipalRegistration: false);
+
+    private static string OrganizationIdentifierProof(bool requireMunicipalRegistration) => $$"""
         {{VisibleOrganization}} AND {{VisibleRecordProof}}
         AND (coalesce(document.connector, '') <> 'decp' OR document.decpIdentifiersValidated = true)
-        AND (coalesce(document.connector, '') <> 'hatvp' OR recordProof.attestedSiren IS NULL OR EXISTS {
-            MATCH (:SyncCheck {source: '{{HatvpBodaccSource}}:' + recordProof.positionId,
-                siren: recordProof.attestedSiren, checkedAt: recordProof.bodaccCheckedAt})
-        })
-        AND (recordProof.attestedSiren IS NULL OR ({{BiographyOrganizationProofVisibility("record", "recordProof", "document")}}))
+        AND (recordProof.attestedSiren IS NULL OR CASE
+            WHEN document.connector = 'hatvp' AND record.municipalityCode IS NOT NULL
+                THEN {{MunicipalOrganizationProofVisibility}}
+                    {{(requireMunicipalRegistration ? "AND " + PublishedMunicipalRegistration : "")}}
+            ELSE (coalesce(document.connector, '') <> 'hatvp' OR EXISTS {
+                MATCH (:SyncCheck {source: '{{HatvpBodaccSource}}:' + recordProof.positionId,
+                    siren: recordProof.attestedSiren, checkedAt: recordProof.bodaccCheckedAt})
+            }) AND ({{BiographyOrganizationProofVisibility("record", "recordProof", "document")}})
+        END)
         """;
 
     private static string BiographyIdentifierEvidenceFrom(string record, string recordProof) => $$"""
@@ -80,6 +128,7 @@ internal sealed partial class GraphStore
             MATCH ({{record}})-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: {{recordProof}}.positionId}]->(evidence:SourceDocument)
             WHERE {{VisibleIdentifierDocument("evidence")}}
             RETURN evidence {.*, locator: identifier.locator, nature: identifier.nature,
+                collectedAt: coalesce(identifier.checkedAt, evidence.collectedAt),
                 recordUrl: identifier.recordUrl, publicReference: false} AS identifierSource
             ORDER BY identifierSource.nature, identifierSource.id
         }
@@ -175,7 +224,7 @@ internal sealed partial class GraphStore
         CALL (siren) {
             {{ActiveSnapshot}}
             MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {siren: siren})-[recordProof:SUPPORTED_BY]->(document)
-            WHERE {{DocumentedSirenProof}}
+            WHERE {{DocumentedSirenCandidateProof}}
             RETURN organization
             UNION
             MATCH (state:SourceState)
@@ -184,7 +233,7 @@ internal sealed partial class GraphStore
             UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS noticeId
             MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)
                 -[recordProof:SUPPORTED_BY {attestedSiren: siren}]->(document:SourceDocument {id: noticeId})
-            WHERE document.connector = state.id AND NOT coalesce(document.internalOnly, false) AND {{DocumentedSirenProof}}
+            WHERE document.connector = state.id AND NOT coalesce(document.internalOnly, false) AND {{DocumentedSirenCandidateProof}}
             RETURN organization
             UNION
             {{DocumentaryEmployerMatches()}}
