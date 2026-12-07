@@ -183,9 +183,15 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         string? kind, string? name, Guid? after, int limit, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        return (await connection.QueryAsync<EntitySummary>(new CommandDefinition(
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        // A bounded page does not benefit from compiling every documentary identity branch.
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
+            cancellationToken: cancellationToken));
+        var rows = (await connection.QueryAsync<EntitySummary>(new CommandDefinition(
             string.IsNullOrEmpty(name) ? BrowseEntities : SearchEntities,
-            new { kind, name, after, limit }, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+            new { kind, name, after, limit }, transaction, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+        await transaction.CommitAsync(cancellationToken);
+        return rows;
     }
 
     private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken cancellationToken)
