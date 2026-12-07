@@ -31,10 +31,9 @@ internal sealed partial class GraphStore
         WITH DISTINCT declarant
         """;
 
-    private Task<Dictionary<string, object?>[]> ReadDeclaredCollaborationsAsync(string? deputyId, string? query,
-        int skip, int limit, CancellationToken token) =>
-        MapsAsync($$"""
-            {{(deputyId is null ? DeclaredCollaborationCandidates : DeputyDeclaredCollaborationCandidates)}}
+    private static string DeclaredCollaborationRows(bool forDeputy, bool shared = false) => $$"""
+            {{(forDeputy ? DeputyDeclaredCollaborationCandidates : DeclaredCollaborationCandidates)}}
+            {{(shared ? "WHERE declarant.id IN $declarants" : "")}}
             MATCH (declarant)<-[:OBSERVED_IDENTITY]-(:IdentityLink {active: true})<-[:RESOLVED_FROM]-(target:CanonicalPerson)
             WITH DISTINCT target
             {{CanonicalIdentityForTargets}}
@@ -47,6 +46,12 @@ internal sealed partial class GraphStore
                 {{PersonCareerData("careerSources", "sector", resolveEmployer: true, occupant: "collaborator")}}
                 RETURN data {.*, relationType: 'declared-parliamentary-collaboration'} AS data
             }
+            """;
+
+    private Task<Dictionary<string, object?>[]> ReadDeclaredCollaborationsAsync(string? deputyId, string? query,
+        int skip, int limit, CancellationToken token) =>
+        MapsAsync($$"""
+            {{DeclaredCollaborationRows(deputyId is not null)}}
             {{PersonCareerPage}}
             """, new { deputyId, query, id = (string?)null, skip, limit }, token);
 

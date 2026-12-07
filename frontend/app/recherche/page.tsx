@@ -68,6 +68,9 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       <p className="directory-shortcut"><Link className="text-link" href="/recherche/collaborations">
         Rechercher une collaboration parlementaire
       </Link></p>
+      <p className="directory-shortcut"><Link className="text-link" href="/recherche/employeurs-communs">
+        Employeurs communs
+      </Link></p>
       {periodError && <p className="note" role="alert">{periodError}</p>}
       <nav className="filters" aria-label="Parcours professionnels">
         <Link className="filter" href={withQuery("/recherche", { q, kind })} aria-current={!career ? "page" : undefined}>Tous les parcours</Link>

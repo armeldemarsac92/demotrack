@@ -27,6 +27,13 @@ internal static class SearchExport
         "start_date", "start_precision", "end_date", "end_precision", "observed_at", "source_id", "source_url",
         "source_record_url", "source_external_id", "source_locator", "source_nature"
     ];
+    private static readonly string[] SharedEmployerColumns =
+    [
+        "group_id", "employer_id", "employer_kind", "employer_name", "employer_siren", "person_id", "person_name",
+        "position_id", "position_title", "organization_id", "organization_name", "relation_type", "relation_status", "start_date", "start_precision",
+        "end_date", "end_precision", "observed_at", "source_id", "source_url", "source_record_url",
+        "source_external_id", "source_version", "source_filed_at", "source_locator", "source_nature"
+    ];
 
     public static IResult Csv(
         Dictionary<string, object?>[] items, object criteria, DateTimeOffset generatedAt,
@@ -124,6 +131,41 @@ internal static class SearchExport
         }
 
         return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "demotrack-collaborations-declarees.csv");
+    }
+
+    public static IResult SharedEmployersCsv(Dictionary<string, object?>[] items, object criteria, DateTimeOffset generatedAt,
+        string scope, int resultLimit, bool truncated)
+    {
+        var csv = CreateCsv(SharedEmployerColumns);
+        var metadata = ExportMetadata(criteria, generatedAt, scope, resultLimit, truncated);
+        if (items.Length == 0)
+            WriteRow(csv, "metadata", metadata, new string?[SharedEmployerColumns.Length]);
+
+        foreach (var group in items)
+        {
+            var employer = Value(group, "employer") as IDictionary<string, object?>;
+            foreach (var position in Entries(group, "positions"))
+            {
+                var person = Value(position, "person") as IDictionary<string, object?>;
+                var organization = Value(position, "organization") as IDictionary<string, object?>;
+                foreach (var source in Entries(position, "sources"))
+                {
+                    WriteRow(csv, "result", metadata,
+                    [
+                        Field(group, "id"), Field(employer, "id"), Field(employer, "kind"), Field(employer, "name"),
+                        Field(employer, "siren"), Field(person, "id"), Field(person, "name"), Field(position, "id"),
+                        Field(position, "title"), Field(organization, "id"), Field(organization, "name"),
+                        Field(position, "relationType"), Field(position, "status"),
+                        Field(position, "startDate"), Field(position, "startPrecision"), Field(position, "endDate"),
+                        Field(position, "endPrecision"), Field(position, "observedAt"), Field(source, "id"), Field(source, "url"),
+                        Field(source, "recordUrl"), Field(source, "externalId"), Field(source, "version"), Field(source, "filedAt"),
+                        Field(source, "locator"), Field(source, "nature")
+                    ]);
+                }
+            }
+        }
+
+        return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "demotrack-employeurs-communs.csv");
     }
 
     private static StringBuilder CreateCsv(string[] columns) =>

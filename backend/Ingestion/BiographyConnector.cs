@@ -170,7 +170,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             if (position.Id is null || !Slug().IsMatch(position.Id) ||
                 position.OrganizationId is null || !Slug().IsMatch(position.OrganizationId) ||
                 Missing(position.OrganizationName, position.OrganizationType, position.Title, position.Locator) ||
-                position.Sector is not ("public" or "private") || position.Kind is not (null or "management") ||
+                position.Sector is not ("public" or "private") || position.Kind is not (null or "management" or "professional") ||
                 !ValidDate(position.StartsAt) || !ValidDate(position.EndsAt) ||
                 EndsBeforeStart(position.StartsAt, position.EndsAt) ||
                 position.Evidence is null || position.Evidence.Length < 2 ||

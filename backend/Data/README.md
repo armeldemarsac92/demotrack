@@ -6,6 +6,8 @@ Chaque notice porte les expériences d’une seule personne. Les identifiants so
 
 Lors d’une mise à jour, relire la notice et ses conditions de réutilisation. Conserver les identifiants pour les mêmes faits. Le connecteur vérifie le titre, les dates éditoriales renseignées et, pour chaque fonction, la présence de courts fragments dans un même paragraphe ou élément de liste. Le graphe peut publier la référence à la notice et le repère du paragraphe. Le manifeste ne reprend que les champs professionnels structurés et les fragments nécessaires à cette vérification.
 
+Renseigner `kind: "professional"` quand le passage cité établit explicitement l’emploi auprès de l’organisme indiqué. Employer `management` pour une fonction de direction et laisser le champ vide lorsque le passage décrit une activité sans préciser la relation. La recherche d’employeurs communs exige aussi une preuve juridique rattachée à l’emploi.
+
 La collecte prépare les notices vérifiées et leur collection versionnée. La validation enregistre un événement et son entrée d’outbox. Le projecteur publie la collection en une transaction. Il reconstruit cette publication à partir des preuves en base. Une réponse HTTP 410 retire la notice à la prochaine projection. Les autres erreurs de collecte laissent la dernière collection publique en place.
 
 ## Notices du Sénat
