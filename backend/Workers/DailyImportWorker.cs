@@ -532,29 +532,34 @@ internal sealed class DailyImportWorker(
         var maxBatches = Math.Clamp(configuration.GetValue("Sync:EmployerCandidateBatchesPerRun", 2), 1, 4);
         using var candidateSearch = Telemetry.Activities.StartActivity("organization.resolve");
         var checkedNames = 0;
+        var checkedFromGraph = 0;
         for (var batch = 0; batch < maxBatches; batch++)
         {
             var stageId = Guid.NewGuid().ToString("N");
-            var dueNames = await graph.EmployerNamesToCheckAsync(employerBatch, stageId, clock.GetUtcNow().ToString("O"), token);
+            var graphReferences = await graph.ReadEmployerCandidateReferencesAsync(token);
+            var dueNames = await graph.EmployerNamesToCheckAsync(graphReferences, employerBatch, stageId, clock.GetUtcNow().ToString("O"), token);
             foreach (var (key, name) in dueNames)
             {
-                var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
-                if (!await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token))
+                var result = await graph.RecordEmployerCandidatesAsync(key, stageId, null, [], clock.GetUtcNow().ToString("O"), token);
+                var fromGraph = result is { RequiresRegistry: false };
+                if (result is { RequiresRegistry: true })
+                {
+                    var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
+                    result = await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token);
+                }
+                if (result?.Status is not { } outcome)
                     throw new InvalidOperationException("Le lot de candidats employeurs a été remplacé avant son enregistrement.");
                 checkedNames++;
-                var outcome = candidates.Length switch
-                {
-                    0 => "no-match",
-                    1 => "awaiting-evidence",
-                    _ => "ambiguous"
-                };
+                if (fromGraph)
+                    checkedFromGraph++;
                 Telemetry.EmployerSearches.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
             }
 
             if (dueNames.Length < employerBatch)
                 break;
         }
-        var ready = checkedNames > 0 ? await graph.CountDueEmployerNamesAsync(clock.GetUtcNow().ToString("O"), token) : 0;
+        var ready = checkedNames > 0 ? await graph.CountDueEmployerNamesAsync(
+            await graph.ReadEmployerCandidateReferencesAsync(token), clock.GetUtcNow().ToString("O"), token) : 0;
         var continuation = success && ready > 0
             ? TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("Sync:EmployerCandidateContinuationMinutes", 60), 1, 1_440))
             : (TimeSpan?)null;
@@ -562,8 +567,8 @@ internal sealed class DailyImportWorker(
         Telemetry.EmployerBacklog.Record(ready);
         candidateSearch?.SetTag("organization.candidate.searches", checkedNames);
         candidateSearch?.SetTag("organization.candidate.ready", ready);
-        logger.LogInformation("Recherche employeurs : {Checked} groupes vérifiés, {Ready} prêts, reprise anticipée {FollowUp}",
-            checkedNames, ready, continuation);
+        logger.LogInformation("Recherche employeurs : {Checked} groupes vérifiés, dont {FromGraph} depuis le graphe, {Ready} prêts, reprise anticipée {FollowUp}",
+            checkedNames, checkedFromGraph, ready, continuation);
         return new CheckResult(success ? null : "import_failed", FollowUpAfter: continuation);
     }
 
