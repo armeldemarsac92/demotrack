@@ -57,13 +57,17 @@ internal sealed partial class GraphStore
                 MERGE (person)-[:DECLARED]->(declaration)
                 MERGE (declaration)-[proof:SUPPORTED_BY]->(document)
                 SET proof.locator = row.locator, proof.filedAt = row.filedAt,
-                    proof.publicTitle = row.publicTitle, proof.publicTitleLocator = row.publicTitleLocator
+                    proof.publicTitle = row.publicTitle, proof.publicTitleLocator = row.publicTitleLocator,
+                    proof.givenName = row.givenName, proof.familyName = row.familyName,
+                    proof.mandateNameKey = row.mandateNameKey
                 """,
                 new Dictionary<string, object?>
                 {
                     ["rows"] = batch.Select(declaration => new Dictionary<string, object?>
                     {
                         ["id"] = declaration.Id, ["personId"] = declaration.PersonId, ["name"] = declaration.Name,
+                        ["givenName"] = declaration.GivenName, ["familyName"] = declaration.FamilyName,
+                        ["mandateNameKey"] = declaration.MandateNameKey,
                         ["externalId"] = declaration.ExternalId, ["version"] = declaration.Version,
                         ["filedAt"] = declaration.FiledAt, ["locator"] = declaration.Locator,
                         ["publicTitle"] = declaration.PublicTitle, ["publicTitleLocator"] = declaration.PublicTitleLocator

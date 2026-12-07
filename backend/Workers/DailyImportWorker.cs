@@ -173,6 +173,13 @@ internal sealed class DailyImportWorker(
             new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
                 CadenceDays: 7, CanWait: true),
             new(EntrepriseConnector.Source, RefreshCompaniesAsync, CanWait: true),
+            new(GraphStore.HatvpBodaccSource, async (_, ct) =>
+            {
+                var limit = Math.Clamp(configuration.GetValue("Sync:HatvpBodaccBatchSize", HatvpBodaccWorker.BatchLimit),
+                    1, HatvpBodaccWorker.BatchLimit);
+                var ready = await services.GetRequiredService<HatvpBodaccWorker>().RunAsync(limit, ct);
+                return new CheckResult(FollowUpAfter: ready > 0 ? TimeSpan.FromHours(1) : null);
+            }, CanWait: true),
             new(GraphStore.HatvpParliamentProofSource, async (_, ct) =>
             {
                 var limit = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchSize", HatvpParliamentProofWorker.BatchLimit),
@@ -206,6 +213,7 @@ internal sealed class DailyImportWorker(
         {
             "wikidata" or EcologieBiographyConnector.Source or BercyBiographyConnector.Source => biographiesEnabled,
             GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
+            GraphStore.HatvpBodaccSource => configuration.GetValue("Sync:Sources:hatvp", true),
             "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
                 (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
             "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),

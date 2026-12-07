@@ -106,7 +106,7 @@ internal sealed partial class GraphStore
                 UNION ALL
                 {{DocumentaryEmployerLegalIdentity(forRole: true)}}
             }
-            RETURN head(collect(entry)) AS roleLegalIdentity
+            RETURN CASE WHEN count(DISTINCT entry.siren) = 1 THEN head(collect(entry)) END AS roleLegalIdentity
         }
         """;
 

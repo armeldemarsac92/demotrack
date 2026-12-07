@@ -36,7 +36,8 @@ internal sealed partial class GraphStore
         """;
 
     private static string VisibleIdentifierDocument(string document) => $$"""
-        NOT EXISTS { MATCH (:Withdrawal {id: {{document}}.id}) }
+        NOT coalesce({{document}}.internalOnly, false)
+        AND NOT EXISTS { MATCH (:Withdrawal {id: {{document}}.id}) }
         AND NOT EXISTS {
             WITH {{IdentifierDocumentKey(document)}} AS stableKey
             WHERE stableKey IS NOT NULL
@@ -65,6 +66,10 @@ internal sealed partial class GraphStore
     private static string DocumentedSirenProof => $$"""
         {{VisibleOrganization}} AND {{VisibleRecordProof}}
         AND (coalesce(document.connector, '') <> 'decp' OR document.decpIdentifiersValidated = true)
+        AND (coalesce(document.connector, '') <> 'hatvp' OR recordProof.attestedSiren IS NULL OR EXISTS {
+            MATCH (:SyncCheck {source: '{{HatvpBodaccSource}}:' + recordProof.positionId,
+                siren: recordProof.attestedSiren, checkedAt: recordProof.bodaccCheckedAt})
+        })
         AND (recordProof.attestedSiren IS NULL OR ({{BiographyOrganizationProofVisibility("record", "recordProof", "document")}}))
         """;
 
@@ -103,6 +108,9 @@ internal sealed partial class GraphStore
 
     private static string DocumentaryEmployerLegalIdentity(bool forRole = false) => $$"""
         WITH *, organization AS candidateOrganization WHERE organization.id STARTS WITH 'hatvp:org:'
+            AND EXISTS {
+                MATCH (organization)-[:REGISTERED_AS]->(:SourceDocument {connector: 'entreprises', imported: true})
+            }
         CALL (candidateOrganization) {
             {{DocumentaryEmployerMatches(uniqueRole: forRole, scoped: true)}}
             RETURN candidateDocument, candidatePosition, candidateProof, corroboration
@@ -143,10 +151,11 @@ internal sealed partial class GraphStore
                 UNION ALL
                 {{DocumentaryEmployerLegalIdentity()}}
             }
-            WITH entry, sirens WHERE size(sirens) = 0 OR sirens = [entry.siren]
+            WITH entry, sirens
             ORDER BY entry.siren, entry.sources[1].locator
-            WITH count(DISTINCT entry.siren) AS units, head(collect(entry)) AS identity
-            RETURN CASE WHEN units = 1 THEN identity END AS documentedIdentity
+            WITH head(collect(sirens)) AS attestedSirens, count(DISTINCT entry.siren) AS units, head(collect(entry)) AS identity
+            RETURN CASE WHEN units = 1 AND (size(attestedSirens) = 0 OR attestedSirens = [identity.siren])
+                THEN identity END AS documentedIdentity
         }
         """;
 
@@ -168,11 +177,12 @@ internal sealed partial class GraphStore
             RETURN organization
             UNION
             MATCH (state:SourceState)
-            WHERE state.id IN ['{{BiographyConnector.Source}}', '{{EcologieBiographyConnector.Source}}']
-            UNWIND state.currentDocumentIds AS noticeId
+            WHERE state.id IN ['{{BiographyConnector.Source}}', '{{EcologieBiographyConnector.Source}}', '{{HatvpConnector.Source}}']
+                AND NOT coalesce(state.internalOnly, false)
+            UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS noticeId
             MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)
                 -[recordProof:SUPPORTED_BY {attestedSiren: siren}]->(document:SourceDocument {id: noticeId})
-            WHERE document.connector = state.id AND {{DocumentedSirenProof}}
+            WHERE document.connector = state.id AND NOT coalesce(document.internalOnly, false) AND {{DocumentedSirenProof}}
             RETURN organization
             UNION
             {{DocumentaryEmployerMatches()}}

@@ -40,6 +40,7 @@ builder.Services.AddSingleton<HatvpConnector>();
 builder.Services.AddSingleton<HatvpImport>();
 builder.Services.AddSingleton<HatvpParliamentReferences>();
 builder.Services.AddSingleton<HatvpParliamentProofWorker>();
+builder.Services.AddSingleton<HatvpBodaccWorker>();
 builder.Services.AddSingleton<EntrepriseConnector>();
 builder.Services.AddSingleton<EntrepriseImport>();
 builder.Services.AddSingleton<AssembleeConnector>();
@@ -81,7 +82,8 @@ if (args is ["worker"])
 }
 foreach (var source in new[]
 {
-    DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, HatvpParliamentReferences.ClientName, EntrepriseConnector.Source,
+    DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, HatvpParliamentReferences.ClientName,
+    GraphStore.HatvpBodaccSource, EntrepriseConnector.Source,
     AssembleeConnector.Source, AssembleeConnector.ArchiveSource, SenatConnector.Source, BiographyConnector.Source, EcologieBiographyConnector.Source,
     BercyBiographyConnector.Source, DecpConnector.Source, LobbyingConnector.Source,
     EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source,
@@ -93,7 +95,7 @@ foreach (var source in new[]
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)");
     })
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-    if (source is HatvpParliamentReferences.ClientName or EcologieBiographyConnector.Source or EntrepriseConnector.Source)
+    if (source is HatvpParliamentReferences.ClientName or GraphStore.HatvpBodaccSource or EcologieBiographyConnector.Source or EntrepriseConnector.Source)
         sourceClient.RemoveAllLoggers();
 }
 builder.Services.AddOpenApi();

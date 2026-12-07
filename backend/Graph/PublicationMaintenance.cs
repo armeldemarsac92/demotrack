@@ -261,6 +261,20 @@ internal sealed partial class GraphStore
                 RETURN count(*) AS deletedProofs
             }
             CALL (facts) {
+                CALL (facts) {
+                    UNWIND facts AS position
+                    MATCH (check:SyncCheck)-[:CHECKS_MANDATE]->(position:Position)
+                    RETURN check
+                    UNION
+                    UNWIND facts AS declaration
+                    MATCH (check:SyncCheck)-[:CHECKS_MANDATE]->(:Position)-[:DECLARED_IN]->(declaration:Declaration)
+                    RETURN check
+                }
+                WITH DISTINCT check WHERE check.source STARTS WITH '{{{HatvpBodaccSource}}}:'
+                DETACH DELETE check
+                RETURN count(*) AS deletedBodaccChecks
+            }
+            CALL (facts) {
                 UNWIND facts AS position
                 MATCH (person:Person)-[:HELD]->(position:Position)
                     -[proof:SUPPORTED_BY]->(notice:SourceDocument {connector: 'ecologie-biographies'})
@@ -288,12 +302,13 @@ internal sealed partial class GraphStore
                 SET tombstone.purgedAt = coalesce(tombstone.purgedAt, $now)
                 DETACH DELETE fact)
             FOREACH (review IN emptyReviews | DETACH DELETE review)
-            WITH status, facts, emptyReviews, deletedUnresolvedVotes, deletedProofs + deletedHatvpProofs AS deletedProofs
+            WITH status, facts, emptyReviews, deletedUnresolvedVotes, deletedBodaccChecks,
+                deletedProofs + deletedHatvpProofs AS deletedProofs
             CALL () {
                 MATCH (capture:InternalEvidenceCollection {source: 'wikidata', personId: $id})
                 REMOVE capture.payload
             }
-            RETURN status, size(facts) + size(emptyReviews) + deletedUnresolvedVotes AS deletedNodes, deletedProofs
+            RETURN status, size(facts) + size(emptyReviews) + deletedUnresolvedVotes + deletedBodaccChecks AS deletedNodes, deletedProofs
             """,
             new { id, now, biographySources = BiographySources }, write: true, cancellationToken);
 

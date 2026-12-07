@@ -116,17 +116,13 @@ internal sealed partial class GraphStore
             size(matches) = 1 AS uniqueCorroboration
         """;
 
-    private static string EmployerRecords(bool includeDeclarants) => $$"""
-        CALL () {
-            {{DocumentedEmployerRoleIds}}
-        }
-        {{EmployerRecordsUsing("documentedRoles", includeDeclarants)}}
-        """;
-
     private static string DocumentedEmployerRoleIds => $$"""
         {{DocumentaryEmployerMatches()}}
         RETURN collect(candidatePosition.id) AS documentedRoles
         """;
+
+    private async Task<object> ReadDocumentedEmployerRoleIdsAsync(CancellationToken token) =>
+        (await ExecuteAsync(DocumentedEmployerRoleIds, null, write: false, token)).Single()["documentedRoles"];
 
     private const string EmployerCandidateDeclarant = """
         CASE WHEN document.connector = 'hatvp' AND position.kind = 'professional'
@@ -163,7 +159,7 @@ internal sealed partial class GraphStore
         """;
 
     private static string EmployerCandidateGroups(bool includeDeclarants = false) => $$"""
-        {{EmployerRecords(includeDeclarants)}}
+        {{EmployerRecordsUsing("$documentedRoles", includeDeclarants)}}
         WITH DISTINCT key, name, organization, record, document, mention{{(includeDeclarants ? ", declarantId" : "")}} ORDER BY mention
         WITH key, min(name) AS name, count(DISTINCT organization) AS mentions,
             collect(DISTINCT {record: record, document: document}) AS evidence,
@@ -212,6 +208,7 @@ internal sealed partial class GraphStore
 
     public async Task<long> CountDueEmployerNamesAsync(Dictionary<string, object> graphReferences, string now, CancellationToken token)
     {
+        var documentedRoles = await ReadDocumentedEmployerRoleIdsAsync(token);
         var rows = await ExecuteAsync(
             $$"""
             {{EmployerCandidateGroups()}}
@@ -223,6 +220,7 @@ internal sealed partial class GraphStore
                 maxEmptyAttempts = EmployerCandidateMaxEmptyAttempts,
                 retryDays = EmployerCandidateRetryDays,
                 graphReferences,
+                documentedRoles,
                 now
             }, write: false, token);
         return (long)rows[0]["ready"];
@@ -234,6 +232,7 @@ internal sealed partial class GraphStore
         // Plan identity verification independently from the candidate write.
         var verifiedFilings = (await ExecuteAsync(VerifiedEmployerCandidateFilings, null, write: false, token))
             .Single()["verifiedFilings"];
+        var documentedRoles = await ReadDocumentedEmployerRoleIdsAsync(token);
         var rows = await ExecuteAsync(
             $$"""
             {{EmployerCandidateGroups(includeDeclarants: true)}}
@@ -280,6 +279,7 @@ internal sealed partial class GraphStore
                 limit = Math.Clamp(batchSize, 1, EmployerCandidateMaxBatchSize),
                 graphReferences,
                 verifiedFilings,
+                documentedRoles,
                 stageId,
                 now
             }, write: true, token);
