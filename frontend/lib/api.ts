@@ -1,5 +1,5 @@
 export type Kind = "organization" | "person";
-export type Career = "mixed" | "private-to-public" | "public-to-private";
+export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional";
 
 export type Entity = {
   id: string;
@@ -240,6 +240,7 @@ export type Query = Record<string, string | string[] | undefined>;
 export const MAX_SEARCH_LENGTH = 120;
 export const MAX_PAGE = 2000;
 export const DECLARED_COLLABORATIONS_TIMEOUT_MS = 30_000;
+export const INSTITUTIONAL_SEARCH_TIMEOUT_MS = 20_000;
 
 export function readParam(query: Query, key: string) {
   const value = query[key];
@@ -269,7 +270,7 @@ export function readKind(value: string): Kind | undefined {
 }
 
 export function readCareer(value: string): Career | undefined {
-  if (value === "mixed" || value === "private-to-public" || value === "public-to-private") return value;
+  if (value === "mixed" || value === "private-to-public" || value === "public-to-private" || value === "institutional") return value;
 }
 
 export const careerFilterKeys = ["source", "sector", "roleKind", "proofNature", "fromYear", "toYear"] as const;

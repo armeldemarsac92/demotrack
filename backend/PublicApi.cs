@@ -39,9 +39,14 @@ internal static class PublicApi
             var items = matches.Take(resultLimit).ToArray();
             var truncated = matches.Length > resultLimit;
             var generatedAt = DateTimeOffset.UtcNow;
-            var scope = career is null ? "public-entity-search" : "public-career-search";
+            var scope = career switch
+            {
+                null => "public-entity-search",
+                "institutional" => "institutional-functions-search",
+                _ => "public-career-search"
+            };
             return format == "csv"
-                ? SearchExport.Csv(items, criteria, generatedAt, scope, resultLimit, truncated)
+                ? SearchExport.Csv(items, criteria, generatedAt, scope, resultLimit, truncated, includeObservation: career == "institutional")
                 : Results.Ok(new { items, truncated, criteria, generatedAt, scope, resultLimit });
         });
         api.MapGet("/organizations/{id}", async (GraphStore graph, string id, CancellationToken token) =>
@@ -338,7 +343,7 @@ internal static class PublicApi
 
     private static bool ValidSearch(string? query, string? kind, string? career, string? organizationId) =>
         (query?.Length ?? 0) <= 120 && kind is null or "person" or "organization"
-        && career is null or "mixed" or "private-to-public" or "public-to-private"
+        && career is null or "mixed" or "private-to-public" or "public-to-private" or "institutional"
         && (organizationId is null || career is not null && ValidId(organizationId));
 
     private static string SearchTerm(string? query) => query?.Trim().ToLowerInvariant() ?? "";

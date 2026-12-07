@@ -151,7 +151,9 @@ internal sealed partial class GraphStore
             RETURN {id: id, name: name, kind: kind, subtitle: subtitle, sources: sources} AS data
             """,
             new { query, kind, roots, skip, limit, source }, cancellationToken)
-        : kind == "organization" ? [] : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId, careerFilters);
+            : kind == "organization" ? []
+            : career == "institutional" ? await SearchInstitutionalCareersAsync(query, skip, limit, cancellationToken, organizationId, careerFilters)
+            : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId, careerFilters);
 
     private static string VisibleOrganizationRecords => ActiveSnapshot + $$"""
         MATCH (organization:Organization {id: $id})-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)

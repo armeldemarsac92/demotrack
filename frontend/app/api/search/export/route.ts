@@ -1,4 +1,4 @@
-import { MAX_SEARCH_LENGTH, careerFilterKeys, isEntityId, readCareer, readKind, withQuery } from "@/lib/api";
+import { INSTITUTIONAL_SEARCH_TIMEOUT_MS, MAX_SEARCH_LENGTH, careerFilterKeys, isEntityId, readCareer, readKind, withQuery } from "@/lib/api";
 import { exportResponse } from "@/lib/export-response";
 
 export async function GET(request: Request) {
@@ -19,5 +19,5 @@ export async function GET(request: Request) {
     return Response.json({ error: "Indiquez un terme de recherche ou un filtre de parcours." }, { status: 400 });
   }
   return exportResponse(withQuery("/api/search/export", { q, kind, career, organizationId, format, ...filters }),
-    format, "demotrack-recherche");
+    format, "demotrack-recherche", career === "institutional" ? INSTITUTIONAL_SEARCH_TIMEOUT_MS : undefined);
 }

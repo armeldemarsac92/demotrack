@@ -15,6 +15,7 @@ internal static class SearchExport
         "source_id", "source_url", "source_record_url", "source_locator", "source_locators",
         "source_nature", "source_published_at"
     ];
+    private static readonly string[] InstitutionalFunctionColumns = [.. ResultColumns, "observed_at", "role_kind"];
     private static readonly string[] CollaborationColumns =
     [
         "observation_id", "relation_type", "given_name", "family_name", "deputy_id", "deputy_name", "mandate_id",
@@ -29,14 +30,15 @@ internal static class SearchExport
 
     public static IResult Csv(
         Dictionary<string, object?>[] items, object criteria, DateTimeOffset generatedAt,
-        string scope, int resultLimit, bool truncated)
+        string scope, int resultLimit, bool truncated, bool includeObservation = false)
     {
-        var csv = CreateCsv(ResultColumns);
+        var columns = includeObservation ? InstitutionalFunctionColumns : ResultColumns;
+        var csv = CreateCsv(columns);
         var metadata = ExportMetadata(criteria, generatedAt, scope, resultLimit, truncated);
 
         if (items.Length == 0)
         {
-            WriteRow(csv, "metadata", metadata, new string?[ResultColumns.Length]);
+            WriteRow(csv, "metadata", metadata, new string?[columns.Length]);
         }
 
         foreach (var item in items)
@@ -49,17 +51,20 @@ internal static class SearchExport
                 // Position evidence identifies that specific role. A listing without roles uses its entity evidence.
                 foreach (var source in Entries(position ?? item, "sources").DefaultIfEmpty())
                 {
-                    WriteRow(csv, "result", metadata,
+                    string?[] values =
                     [
                         Field(item, "id"), Field(item, "kind"), Field(item, "name"), Field(item, "subtitle"),
                         Field(position, "id"), Field(position, "title"), Field(organization, "id"), Field(organization, "name"),
-                        Field(position, "kind"), Field(position, "status"), Field(position, "sector"),
+                        Field(position, "relationType") ?? Field(position, "kind"), Field(position, "status"), Field(position, "sector"),
                         start, Field(position, "startPrecision") ?? DatePrecision(start),
                         end, Field(position, "endPrecision") ?? DatePrecision(end),
                         Field(source, "id"), Field(source, "url"), Field(source, "recordUrl"), Field(source, "locator"),
                         Value(source, "locators") is { } locators ? JsonSerializer.Serialize(locators) : null,
                         Field(source, "nature"), Field(source, "publishedAt")
-                    ]);
+                    ];
+                    WriteRow(csv, "result", metadata, includeObservation
+                        ? [.. values, Field(position, "observedAt"), Field(position, "kind")]
+                        : values);
                 }
             }
         }
