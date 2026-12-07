@@ -170,7 +170,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         foreach (var position in notice.Positions)
         {
             var anchor = position.AgricultureParagraph;
-            var shared = notice.Url.Host == AgricultureHost && anchor?.SharedRole is not null;
+            var shared = notice.Url.Host == AgricultureHost && anchor?.Workshop is not null;
             if (position.Id is null || !Slug().IsMatch(position.Id) ||
                 position.OrganizationId is null || !Slug().IsMatch(position.OrganizationId) ||
                 Missing(position.OrganizationName, position.OrganizationType, position.Title, position.Locator) ||
@@ -181,9 +181,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
                 position.Evidence.Any(fragment => fragment is null || Normalize(fragment).Length < 3) ||
                 (notice.Url.Host == AgricultureHost && (anchor is null || anchor.SectionId is null || !Slug().IsMatch(anchor.SectionId) ||
                     string.IsNullOrWhiteSpace(anchor.SectionTitle) ||
-                    (anchor.SharedRole is not null && (!WorkshopCoChairFormula().IsMatch(Normalize(anchor.SharedRole)) ||
-                        !WorkshopCoChairTitle().IsMatch(Normalize(position.Title)) || position.Sector != "public" ||
-                        position.Kind is not null || position.StartsAt is not null || position.EndsAt is not null)))))
+                    (anchor.Workshop is { } workshop && !ValidAgricultureWorkshop(workshop, position)))))
             {
                 throw new InvalidDataException($"Fonction biographique invalide ({notice.Id}/{position.Id}).");
             }
@@ -191,6 +189,13 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     }
 
     private static bool Missing(params string[] values) => values.Any(string.IsNullOrWhiteSpace);
+
+    private static bool ValidAgricultureWorkshop(AgricultureWorkshop workshop, BiographySelection position) =>
+        !Missing(workshop.Topic, workshop.TagPath, workshop.Formula, workshop.Title, workshop.OrganizationId, workshop.OrganizationName) &&
+        WorkshopCoChairFormula().IsMatch(Normalize(workshop.Formula)) && WorkshopCoChairTitle().IsMatch(Normalize(workshop.Title)) &&
+        position.Title == workshop.Title && position.OrganizationId == workshop.OrganizationId &&
+        position.OrganizationName == workshop.OrganizationName && position.Sector == "public" &&
+        position.Kind is null && position.StartsAt is null && position.EndsAt is null;
 
     private static bool EndsBeforeStart(string? start, string? end)
     {
@@ -266,21 +271,25 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
                 throw new InvalidDataException($"La section biographique de la notice {notice.Id} n’a pas été retrouvée ({position.Locator}).");
             }
 
-            var claims = anchor.SharedRole is null
-                ? ReadNamedAgricultureClaims(elements.Skip(heading + 1).TakeWhile(element => !IsArticleHeading(element)), identity, position)
-                : heading == firstHeading && heading > 0 && elements[0].LocalName == "p"
-                    ? ReadSharedAgricultureClaims(elements[0], identity, anchor.SharedRole)
-                    : [];
-            if (anchor.SharedRole is null)
+            if (anchor.Workshop is null)
             {
+                var section = elements.Skip(heading + 1).TakeWhile(element => !IsArticleHeading(element));
+                var claims = ReadNamedAgricultureClaims(section, identity, position);
                 CheckPositionEvidence(notice.Id, position, claims);
             }
-            else if (!claims.Contains(Normalize(position.Evidence.Single()), StringComparer.OrdinalIgnoreCase))
+            else if (heading != firstHeading || heading == 0 || !MatchesAgricultureWorkshop(header!, elements[0], anchor.Workshop) ||
+                !ReadSharedAgricultureClaims(elements[0], identity, anchor.Workshop.Formula)
+                    .Contains(Normalize(position.Evidence.Single()), StringComparer.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException($"La preuve de la fonction {notice.Id}/{position.Id} n’a pas été retrouvée ({position.Locator}).");
             }
         }
     }
+
+    private static bool MatchesAgricultureWorkshop(IElement header, IElement introduction, AgricultureWorkshop workshop) =>
+        introduction.LocalName == "p" && introduction.FirstElementChild is { LocalName: "strong" } topic &&
+        NormalizeText(topic.TextContent).Trim('«', '»', ' ') == Normalize(workshop.Topic) &&
+        header.QuerySelectorAll("a.fr-tag").Any(tag => tag.GetAttribute("href") == workshop.TagPath);
 
     private static bool IsArticleHeading(IElement element) => element.LocalName is "h1" or "h2" or "h3" or "h4" or "h5" or "h6";
 
@@ -442,4 +451,7 @@ internal sealed record BiographySelection(string Id, string OrganizationId, stri
     public AgricultureParagraph? AgricultureParagraph { get; init; }
 }
 
-internal sealed record AgricultureParagraph(string SectionId, string SectionTitle, string? SharedRole);
+internal sealed record AgricultureParagraph(string SectionId, string SectionTitle, AgricultureWorkshop? Workshop);
+
+internal sealed record AgricultureWorkshop(string Topic, string TagPath, string Formula, string Title,
+    string OrganizationId, string OrganizationName);

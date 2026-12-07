@@ -215,7 +215,14 @@
         "agricultureParagraph": {
           "sectionId": "section-1",
           "sectionTitle": "Les sujets abordés",
-          "sharedRole": "Cet atelier centré sur la valeur est co-présidé par"
+          "workshop": {
+            "topic": "Rendre les prix d’achat des produits agricoles plus rémunérateurs pour les agriculteurs",
+            "tagPath": "/mots-cles/egalim",
+            "formula": "Cet atelier centré sur la valeur est co-présidé par",
+            "title": "Coprésident de l’atelier sur la rémunération des produits agricoles",
+            "organizationId": "etats-generaux-alimentation",
+            "organizationName": "États généraux de l’alimentation"
+          }
         },
         "evidence": ["président directeur général de l’enseigne Système U"]
       }
