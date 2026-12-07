@@ -9,7 +9,8 @@ namespace Demotrack.Ingestion;
 internal sealed record DeclaredPosition(
     string Id, string Kind, string Title, string? OrganizationId, string? OrganizationName, string? Sector,
     string? StartDate, string? StartPrecision, string? EndDate, string? EndPrecision, bool DateConflict, string Locator,
-    string? LegacyId, string? PreviousId, string? MandateGroupId, bool? DeclaredRetained);
+    string? LegacyId, string? PreviousId, string? MandateGroupId, bool? DeclaredRetained,
+    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null, string? MunicipalRoleLocator = null);
 
 internal sealed record MappedDeclaration(
     string Id, string PersonId, string ExternalId, string Version, string Name, string GivenName, string FamilyName,
@@ -20,7 +21,7 @@ internal sealed partial class HatvpImport(
     HatvpConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<HatvpImport> logger)
 {
     private const string Source = HatvpConnector.Source;
-    internal const string MappingVersion = "7";
+    internal const string MappingVersion = "9";
     private const int LabelLimit = 180;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
@@ -78,13 +79,18 @@ internal sealed partial class HatvpImport(
         var titleField = ProfessionalLabel(declaration.PublishedPublicTitle) is not null
             ? declaration.PublishedPublicTitle : declaration.PublicTitle;
         var publicTitle = ProfessionalLabel(titleField);
-        var institutionField = MandateInstitution(declaration);
-        if (publicTitle is not null && institutionField is not null)
+        var municipalityCode = MandateMunicipalityCode(declaration);
+        var institutionField = MandateInstitution(declaration, municipalityCode);
+        // The PDF heading can describe another office held by the same declarant.
+        var mandateTitle = municipalityCode is null ? publicTitle : ProfessionalLabel(declaration.PublicTitle);
+        if (mandateTitle is not null && institutionField is not null)
         {
             // Carry forward withdrawals of the same mandate under its previous derived ID.
             var legacyOrganization = ProfessionalLabel(declaration.MandateOrganizationFieldLabel);
-            positions.Add(Position(declarationKey, "public_mandate", publicTitle, institutionField.Value, "public",
-                declaration.MandateStart, declaration.MandateEnd, institutionField.Locator, legacyOrganization));
+            positions.Add(Position(declarationKey, "public_mandate", mandateTitle, institutionField.Value, "public",
+                declaration.MandateStart, declaration.MandateEnd, institutionField.Locator, legacyOrganization,
+                municipalityCode: municipalityCode, legacyTitle: publicTitle,
+                municipalRoleLocator: municipalityCode is null ? null : declaration.PublicTitle?.Locator));
         }
 
         foreach (var activity in declaration.Activities)
@@ -136,22 +142,31 @@ internal sealed partial class HatvpImport(
             positions.DistinctBy(position => position.Id).ToArray());
     }
 
-    private static HatvpField? MandateInstitution(HatvpDeclaration declaration)
+    private static HatvpField? MandateMunicipalityCode(HatvpDeclaration declaration) =>
+        declaration.MandateOrganizationFieldLabel?.Value == "Commune"
+        && declaration.MandateType?.Value == "Maire ou adjoint municipal"
+        && declaration.MandateOrganizationCode is { } code
+        && code.Value != "00000" && MunicipalityCodeFormat().IsMatch(code.Value)
+            ? code : null;
+
+    private static HatvpField? MandateInstitution(HatvpDeclaration declaration, HatvpField? municipalityCode)
     {
         // The metadata caption identifies what the provider asked, and organe/labelOrgane supplies the answer.
-        // Département, Région, Commune, Collectivité and electoral departments designate a territory.
         var value = declaration.MandateOrganizationValue;
-        return declaration.MandateOrganizationFieldLabel?.Value is "AAI" or "EPCI" or "Intitulé du ministère" or "Nom de la société"
+        var caption = declaration.MandateOrganizationFieldLabel?.Value;
+        return (municipalityCode is not null || caption is "AAI" or "EPCI" or "Intitulé du ministère" or "Nom de la société")
             && ProfessionalLabel(value) is not null
-            && !string.Equals(value!.Value, declaration.MandateOrganizationFieldLabel.Value, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(value!.Value, caption, StringComparison.OrdinalIgnoreCase)
             ? value : null;
     }
 
     private static DeclaredPosition Position(
         string declarationKey, string kind, string title, string? organization, string? sector,
-        HatvpDate? start, HatvpDate? end, string locator, string? legacyOrganization = null, bool? declaredRetained = null)
+        HatvpDate? start, HatvpDate? end, string locator, string? legacyOrganization = null, bool? declaredRetained = null,
+        HatvpField? municipalityCode = null, string? legacyTitle = null, string? municipalRoleLocator = null)
     {
-        var organizationKey = organization is null ? null : Key(declarationKey, organization);
+        var organizationKey = municipalityCode is not null ? Key(declarationKey, "commune", municipalityCode.Value)
+            : organization is not null ? Key(declarationKey, organization) : null;
         var id = PositionId(declarationKey, kind, title, organizationKey, start?.Value, end?.Value);
         // Earlier imports left year-only dates out of the position ID.
         var previousStart = start?.Precision == "year" ? null : start?.Value;
@@ -160,12 +175,12 @@ internal sealed partial class HatvpImport(
             ? PositionId(declarationKey, kind, title, organizationKey, previousStart, previousEnd)
             : null;
         var legacyId = legacyOrganization is not null && legacyOrganization != organization
-            ? PositionId(declarationKey, kind, title, Key(declarationKey, legacyOrganization), previousStart, previousEnd)
+            ? PositionId(declarationKey, kind, legacyTitle ?? title, Key(declarationKey, legacyOrganization), previousStart, previousEnd)
             : null;
         var dateConflict = start?.Earliest > end?.Latest;
         return new DeclaredPosition(id, kind, title, organizationKey is null ? null : $"hatvp:org:{organizationKey}",
             organization, sector, start?.Value, start?.Precision, end?.Value, end?.Precision, dateConflict, locator,
-            legacyId, previousId, null, declaredRetained);
+            legacyId, previousId, null, declaredRetained, municipalityCode?.Value, municipalityCode?.Locator, municipalRoleLocator);
     }
 
     private static string PositionId(string declarationKey, string kind, string title, string? organizationKey,
@@ -195,6 +210,9 @@ internal sealed partial class HatvpImport(
 
     private static string Key(params string?[] values) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(values)));
+
+    [GeneratedRegex(@"\A(?:[0-9]{5}|2[AB][0-9]{3})\z", RegexOptions.CultureInvariant)]
+    private static partial Regex MunicipalityCodeFormat();
 
     [GeneratedRegex(@"\b(?:\+33\s*|0)\d(?:[\s.\-]*\d{2}){4}\b", RegexOptions.CultureInvariant)]
     private static partial Regex Phone();
