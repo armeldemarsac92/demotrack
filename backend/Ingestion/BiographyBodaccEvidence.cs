@@ -298,8 +298,13 @@ internal static partial class BiographyBodaccEvidence
             entry.Trim().Split(" : ", 2, StringSplitOptions.None) is [var description, var holder] &&
             DepartureRole().IsMatch(description) &&
             DepartureRole().Replace(description, "").Split(',').Any(role =>
-                title.Split(',').Any(evidencedRole => SameDesignation(role, evidencedRole))) &&
+                title.Split(',').Any(evidencedRole => MatchesDepartingTitle(role, evidencedRole))) &&
             NamesDepartureHolder(holder, familyName, givenName));
+
+    private static bool MatchesDepartingTitle(string role, string evidencedRole) =>
+        SameDesignation(role, evidencedRole) ||
+        CombinedChairAndDirector().Match(evidencedRole.Trim()) is { Success: true } combined &&
+        (SameDesignation(role, combined.Groups[1].Value) || SameDesignation(role, combined.Groups[2].Value));
 
     private static bool NamesDepartureHolder(string holder, string familyName, string givenName) =>
         holder.Split(',', StringSplitOptions.TrimEntries) switch
@@ -411,6 +416,10 @@ internal static partial class BiographyBodaccEvidence
 
     [GeneratedRegex(@"^nom d['’]usage\s*:\s*(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex UsageName();
+
+    [GeneratedRegex(@"^(Président du conseil d['’]administration)\s+(Directeur général)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex CombinedChairAndDirector();
 }
 
 internal sealed record BodaccCorroboration(string NoticeId, Uri NoticeUrl, string GivenName, string FamilyName, string PositionId,
