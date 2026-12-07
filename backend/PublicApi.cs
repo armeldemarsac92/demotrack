@@ -76,6 +76,8 @@ internal static class PublicApi
         });
         api.MapGet("/persons/{id}/votes", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.VotesAsync, token));
+        api.MapGet("/persons/{id}/collaborations", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            ParliamentPageAsync(graph, id, page, pageSize, graph.ParliamentaryCollaborationsAsync, token));
         api.MapGet("/persons/{id}/amendments", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.AmendmentsAsync, token));
         api.MapGet("/statistics", async (GraphStore graph, CancellationToken token) =>

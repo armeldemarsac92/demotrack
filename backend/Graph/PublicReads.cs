@@ -351,6 +351,12 @@ internal sealed partial class GraphStore
     public async Task WithdrawAsync(string id, string reason, string now, CancellationToken cancellationToken)
     {
         using var activity = Telemetry.Activities.StartActivity("publication.withdraw");
+        if (id.StartsWith(AssembleeCollaborationIdPrefix, StringComparison.Ordinal))
+        {
+            await WithdrawCollaborationAsync(id, reason, now, cancellationToken);
+            return;
+        }
+
         var voteId = await ResolveVoteWithdrawalIdAsync(id, cancellationToken);
         if (voteId is not null)
         {

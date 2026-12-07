@@ -32,6 +32,7 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
         using var archive = OpenArchive(payload, 64L * MiB);
         var actors = new List<AssembleeActor>();
         var mandates = new List<AssembleeMandate>();
+        var collaborations = new List<ParliamentaryCollaboration>();
         var bodies = new Dictionary<string, AssembleeBody>(StringComparer.Ordinal);
         var mandateIds = new HashSet<string>(StringComparer.Ordinal);
         var received = 0;
@@ -74,6 +75,12 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                     throw new InvalidDataException("L’export de l’Assemblée contient un mandat dupliqué ou un acteur incohérent.");
                 }
 
+                JsonElement collaborators = default;
+                if (type == "ASSEMBLEE" && !mandate.TryGetProperty("collaborateurs", out collaborators))
+                {
+                    throw new InvalidDataException("La rubrique des collaborateurs manque dans un mandat de député.");
+                }
+
                 var startsAt = ReadDate(mandate, "dateDebut");
                 var endsAt = ReadDate(mandate, "dateFin");
                 if (endsAt < startsAt)
@@ -104,6 +111,10 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                 var title = Text(quality, "libQualiteSex") ?? RequiredText(quality, "libQualite");
                 mandates.Add(new AssembleeMandate(mandateId, actorId, bodyId, type, title,
                     startsAt, endsAt, ReadDate(mandate, "datePublication"), locator));
+                if (collaborators.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+                {
+                    ReadCollaborations(collaborators, actorId, mandateId, bodyId, locator, collaborations);
+                }
             }
         }
 
@@ -112,7 +123,43 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             throw new InvalidDataException("L’export de l’Assemblée ne contient aucun mandat de député exploitable.");
         }
 
-        return new AssembleeSnapshot(document, actors, bodies.Values.ToArray(), mandates, received, excluded, rejected, versionUpdatedAt);
+        return new AssembleeSnapshot(document, actors, bodies.Values.ToArray(), mandates, collaborations, received, excluded, rejected,
+            versionUpdatedAt);
+    }
+
+    private static void ReadCollaborations(JsonElement collaborators, string actorId, string mandateId, string bodyId,
+        string locator, List<ParliamentaryCollaboration> collaborations)
+    {
+        foreach (var (group, groupLocator) in Items(collaborators, $"{locator}.collaborateurs"))
+        {
+            if (group.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+
+            if (group.ValueKind != JsonValueKind.Object || !group.TryGetProperty("collaborateur", out var rows))
+            {
+                throw new InvalidDataException("La rubrique des collaborateurs a un format inattendu.");
+            }
+
+            if (rows.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+
+            foreach (var (row, rowLocator) in Items(rows, $"{groupLocator}.collaborateur"))
+            {
+                var startsAt = ReadDate(row, "dateDebut");
+                var endsAt = ReadDate(row, "dateFin");
+                if (endsAt < startsAt)
+                {
+                    throw new InvalidDataException("Les dates d’une collaboration parlementaire sont incohérentes.");
+                }
+
+                collaborations.Add(new ParliamentaryCollaboration(actorId, mandateId, bodyId,
+                    RequiredText(row, "prenom"), RequiredText(row, "nom"), startsAt, endsAt, rowLocator));
+            }
+        }
     }
 
     public async IAsyncEnumerable<AssembleeScrutin> ReadVotesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
@@ -354,8 +401,8 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 }
 
 internal sealed record AssembleeSnapshot(SourceDocument Document, IReadOnlyList<AssembleeActor> Actors,
-    IReadOnlyList<AssembleeBody> Bodies, IReadOnlyList<AssembleeMandate> Mandates, int Received, int Excluded, int Rejected,
-    string? VersionUpdatedAt);
+    IReadOnlyList<AssembleeBody> Bodies, IReadOnlyList<AssembleeMandate> Mandates,
+    IReadOnlyList<ParliamentaryCollaboration> Collaborations, int Received, int Excluded, int Rejected, string? VersionUpdatedAt);
 internal sealed record AssembleeActor(string ExternalId, string GivenName, string FamilyName, string Locator);
 internal sealed record AssembleeBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record AssembleeMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
