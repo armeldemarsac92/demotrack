@@ -20,7 +20,9 @@ internal sealed partial class GraphStore
                         THEN coalesce(proof.endDate, position.endDate) END AS endDate,
                     CASE WHEN NOT coalesce(proof.dateConflict, false) AND NOT coalesce(position.dateConflict, false)
                         THEN coalesce(proof.startDate, position.startDate) END AS startDate
-                WITH person, count(DISTINCT position) AS positions, collect(DISTINCT source) AS sources,
+                WITH person, count(DISTINCT position) AS positions,
+                    count(DISTINCT CASE WHEN NOT trim(sector) IN ['', 'unknown'] THEN position END) AS positionsWithSector,
+                    collect(DISTINCT source) AS sources,
                     collect(DISTINCT sector) AS sectors, min({{LatestPossibleDay("endDate")}}) AS firstEnd,
                     min(CASE WHEN sector = 'public' THEN {{LatestPossibleDay("endDate")}} END) AS publicEnd,
                     min(CASE WHEN sector = 'private' THEN {{LatestPossibleDay("endDate")}} END) AS privateEnd,
@@ -30,6 +32,7 @@ internal sealed partial class GraphStore
                     count(CASE WHEN positions > 1 THEN 1 END) AS sourceCareersWithSeveralPositions,
                     count(CASE WHEN size(sources) > 1 THEN 1 END) AS multisourceSourceCareers,
                     sum(positions) AS positions,
+                    sum(positionsWithSector) AS positionsWithSector,
                     count(CASE WHEN 'public' IN sectors AND 'private' IN sectors THEN 1 END) AS sourceMixedCareers,
                     count(CASE WHEN publicEnd < privateStart THEN 1 END) AS sourcePublicToPrivateCareers,
                     count(CASE WHEN privateEnd < publicStart THEN 1 END) AS sourcePrivateToPublicCareers,
@@ -160,7 +163,8 @@ internal sealed partial class GraphStore
                 measuredAt: $now, sourceIdentities: sourceIdentities, canonicalPeople: canonicalPeople,
                 multisourcePeople: multisourcePeople, sameNameGroups: sameNameGroups, sameNameMentions: sameNameMentions,
                 sourceCareers: sourceCareers, sourceCareersWithSeveralPositions: sourceCareersWithSeveralPositions,
-                sourceMixedCareers: sourceMixedCareers, positions: positions, canonicalCareers: canonicalCareers,
+                sourceMixedCareers: sourceMixedCareers, positions: positions, positionsWithSector: positionsWithSector,
+                canonicalCareers: canonicalCareers,
                 canonicalCareersWithSeveralPositions: canonicalCareersWithSeveralPositions, canonicalMixedCareers: canonicalMixedCareers,
                 multisourceSourceCareers: multisourceSourceCareers, multisourceCanonicalCareers: multisourceCanonicalCareers,
                 sourcePublicToPrivateCareers: sourcePublicToPrivateCareers, sourcePrivateToPublicCareers: sourcePrivateToPublicCareers,

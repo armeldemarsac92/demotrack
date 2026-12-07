@@ -56,6 +56,10 @@ Le rattrapage des incréments a traité 53 archives du 8 novembre au 6 décembre
 
 ## Identités et contrôles
 
+Le contrôle des positions sans acteur ni organisme accepte un mandat électif HATVP sans organisme lorsque sa ligne appartient à la déclaration du même acteur et que les deux localisateurs concordent dans le même document. L’export officiel de qualification contient 17 112 mandats de ce type. Un mandat de test portant le localisateur d’une autre déclaration a été compté comme incohérent.
+
+Le relevé `quality coverage` indique `positionsWithSector` parmi les positions visibles avec une preuve localisée. Les valeurs vides et « inconnu » laissent la position dans le dénominateur.
+
 La qualification consolidée a publié une personne canonique et un parcours multisource. Le parcours de Jean-Marie Rausch réunit trois mandats précis du Sénat et le poste privé attesté par l’Élysée, en conservant la précision des dates. Le rejeu d’une ancienne validation après révocation a maintenu la fiche consolidée en HTTP 404. La restauration explicite a revalidé les pièces actives. [Notice du Sénat](https://www.senat.fr/senateur/rausch_jean_marie74042q.html) · [Notice de l’Élysée](https://www.elysee.fr/emmanuel-macron/2024/01/08/deces-de-jean-marie-rausch)
 
 L’audit de la base de qualification réunissant DILA, HATVP, biographies et les deux chambres a relevé 2 631 groupes de mentions aux noms identiques et 6 841 fiches à vérifier. Les groupes restent en revue. Les recherches d’employeurs explicitement documentés ont produit deux groupes de candidats internes. La qualification de la résolution juridique a confirmé au moins une unité légale par identifiant attesté, la DINUM.

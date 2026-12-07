@@ -35,8 +35,12 @@ internal sealed partial class GraphStore
                     MATCH (position:Position)
                     WHERE NOT EXISTS { MATCH (:Person)-[:HELD]->(position) }
                         OR (NOT EXISTS { MATCH (position)-[:AT]->(:Organization) } AND NOT EXISTS {
-                            MATCH (position {kind: 'elected_mandate'})-[proof:SUPPORTED_BY]->(:SourceDocument {connector: 'hatvp'})
-                            WHERE trim(proof.locator) <> ''
+                            MATCH (declarant:Person)-[:HELD]->(position)-[:DECLARED_IN]->(declaration:Declaration),
+                                (declarant)-[:DECLARED]->(declaration)-[filing:SUPPORTED_BY]->
+                                    (document:SourceDocument {connector: 'hatvp'}),
+                                (position)-[proof:SUPPORTED_BY]->(document)
+                            WHERE position.kind = 'elected_mandate' AND position.mandateGroupId IS NOT NULL
+                                AND trim(filing.locator) <> '' AND proof.locator STARTS WITH filing.locator + '/'
                         })
                 },
                 decisionsWithoutProof: COUNT {
