@@ -46,16 +46,25 @@ internal sealed partial class GraphStore
             """
             UNWIND range(0, size($sources) - 1) AS priority
             MATCH (schedule:SourceSchedule {id: $sources[priority]})
-            WITH schedule, priority, datetime.realtime('+00:00') AS now
+            WITH schedule, priority, datetime.realtime('+00:00') AS now,
+                CASE WHEN schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL
+                    AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)
+                    THEN schedule.requestedAt END AS requestedAt,
+                CASE WHEN $forceSince IS NOT NULL
+                    AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))
+                    THEN datetime($forceSince) END AS forcedAt
             WHERE (schedule.leaseUntil IS NULL OR schedule.leaseUntil <= now)
                 AND (schedule.claimId IS NOT NULL OR schedule.nextDueAt <= now OR
-                     (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
-                        (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
-                     ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
-                AND ($overdueSeconds IS NULL
-                    OR coalesce(schedule.leaseUntil, schedule.nextDueAt) <= now - duration({seconds: $overdueSeconds}))
+                    requestedAt IS NOT NULL OR forcedAt IS NOT NULL)
+            WITH schedule, priority, now, CASE
+                WHEN $overdueSeconds IS NULL OR schedule.claimId IS NOT NULL
+                    THEN coalesce(schedule.leaseUntil, schedule.nextDueAt)
+                ELSE reduce(due = schedule.nextDueAt, trigger IN [requestedAt, forcedAt] |
+                    CASE WHEN trigger IS NOT NULL AND (due IS NULL OR trigger < due) THEN trigger ELSE due END)
+                END AS dueAt
+            WHERE $overdueSeconds IS NULL OR dueAt <= now - duration({seconds: $overdueSeconds})
             RETURN schedule.id AS source
-            ORDER BY coalesce(schedule.leaseUntil, schedule.nextDueAt), priority
+            ORDER BY dueAt, priority
             LIMIT $limit
             """,
             new { sources, forceSince, limit, overdueSeconds }, write: false, token);

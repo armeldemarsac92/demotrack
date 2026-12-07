@@ -69,7 +69,7 @@ docker compose -p demotrack-restauration up -d worker
 
 Une restauration locale sur un volume Neo4j et un broker neufs a rejoué une entrée sauvegardée en attente et conservé la purge.
 
-Quand le seuil de backlog est dépassé, un créneau reste accessible à l’enrichissement dû le plus ancien après 30 minutes de retard. Les imports prioritaires gardent au moins un créneau disponible.
+Quand le seuil de backlog est dépassé, un créneau reste accessible à l’enrichissement dû le plus ancien après 30 minutes de retard. Le délai tient compte de l’échéance périodique, des demandes en attente et des déclenchements au démarrage. Les imports prioritaires gardent au moins un créneau disponible.
 
 Les traces distinguent la réconciliation, l’envoi à RabbitMQ et la projection. Une référence de trace relie l’envoi différé à l’import initial. Sur les mises à jour de requêtes Cypher, vérifier les transitions entre clauses en exécutant la transaction sur Neo4j 5.26. La compilation C# ne valide pas les requêtes incorporées.
 
@@ -95,6 +95,7 @@ Les autres scénarios utilisent des événements de qualification sur la même i
 | Livraison en file après épuisement du budget | Entrée préparée avec trois récupérations déjà consommées et livrée derrière la projection bloquée. Le relais a signalé l’attente de livraison. Le consommateur a ensuite produit l’unique reçu sur l’envoi initial. |
 | Séquence ancienne | Reçu `superseded`. Le pointeur de la photographie courante est resté à 1. |
 | Rejeu après retrait | Une entrée du parcours avant retrait, HTTP 404 après retrait et rejeu. Le nombre de reçus de l’événement est resté à un. |
-| Enrichissement différé | Le contrôle `identity` en retard de 31 minutes a terminé pendant qu’un événement restait en attente depuis plus de 10 minutes. |
+| Worker interrompu | Arrêt du processus pendant une projection sous bail. Après redémarrage, la première relivraison a rencontré le bail persistant. Le relais a republié le même événement après expiration et le worker a produit un unique reçu. |
+| Enrichissement différé | Le contrôle `identity` a terminé pendant qu’un événement restait en attente depuis plus de 10 minutes. Il a aussi traité une demande vieille de 31 minutes alors que l’échéance périodique était encore à 30 jours. |
 
-Le relevé OpenTelemetry contient le span `projection.reconcile` et les résultats des reprises. Le `PROFILE` de la sélection des confirmations anciennes a utilisé l’index composite `(status, publishedAt)` et l’index unique du reçu. Le test de contention porte sur un verrou de source. Le débit sous charge et le redémarrage brutal au milieu d’une projection restent à mesurer.
+Le relevé OpenTelemetry contient le span `projection.reconcile` et les résultats des reprises. Le `PROFILE` de la sélection des confirmations anciennes a utilisé l’index composite `(status, publishedAt)` et l’index unique du reçu. Le test de contention porte sur un verrou de source. Le débit sous charge reste à mesurer.
