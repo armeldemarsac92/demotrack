@@ -8,7 +8,15 @@ Le manifeste [biographies-bodacc.json](../backend/Data/biographies-bodacc.json) 
 - La période de la notice doit couvrir les avis. Les dates nominatives d’entrée en fonction et de modification sont vérifiées selon leur sens et peuvent différer. Une mention de départ seule ne corrobore pas l’exercice d’un mandat. La date de publication et la date d’effet générale correspondent à des faits distincts.
 - Le retrait cible le numéro stable de l’avis. Les références versionnées conservent leurs identifiants historiques. Un retrait existant d’une version couvre les versions ultérieures du même avis.
 
-La lecture des deux références se fait en un appel avec un délai de 10 secondes et un plafond de 32 Kio. Le rattachement exige un avis original de création ou de modification et une seule personne morale dont le SIREN concorde avec le registre. Chaque graphie espacée du SIREN est comparée au même identifiant de neuf chiffres. Un avis manquant, incohérent ou illisible laisse la fonction documentée par sa notice institutionnelle seule.
+La lecture de deux références explicites se fait en un appel avec un délai de 10 secondes et un plafond de 32 Kio. Le rattachement exige un avis original de création ou de modification et une seule personne morale dont le SIREN concorde avec le registre. Chaque graphie espacée du SIREN est comparée au même identifiant de neuf chiffres. Un avis manquant, incohérent ou illisible laisse la fonction documentée par sa notice institutionnelle seule.
+
+## Découverte d’une seconde pièce
+
+Pour un mandat social, une entrée peut renseigner `supportingThrough` à la place du second identifiant d’avis. La recherche part du SIREN de l’avis principal et de sa date de publication. Elle lit au plus 24 annonces de création ou modification dans l’intervalle documenté. Un résultat incomplet ou plusieurs pièces satisfaisant la même règle laissent le rattachement sans attestation. Le contrôle réutilise la concordance sur le titulaire, la fonction, la forme juridique, les dates et le SIREN. `requireDenominationChange` exige une modification explicite de la dénomination dans la seconde annonce.
+
+Avant validation, le connecteur cherche les rectificatifs et annulations par référence de parution dans le même intervalle. Une correction qui renvoie à l’un des deux avis suspend le rattachement. La recherche a retrouvé une annulation classée dans la famille « inconnue » et un rectificatif sans SIREN. [Annulation DILA](https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:B200900421732) · [Rectificatif DILA](https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:A20210095293)
+
+La recherche officielle du SIREN 304602956 sur l’édition du 2 août 2017 donne trois annonces. Sans la preuve du changement de dénomination, plusieurs pièces étaient compatibles et aucune attestation n’a été projetée. En exigeant ce changement, l’import a retrouvé l’avis B201701461446 et projeté les deux références historiques. L’avis principal reste renseigné dans le manifeste. La surveillance de rectifications après la fenêtre et la recherche pour tous les SIREN actifs restent à traiter. [Jeu de données DILA](https://bodacc-datadila.opendatasoft.com/explore/dataset/annonces-commerciales/information/)
 
 ## Qualification du 7 décembre 2026
 

@@ -52,14 +52,7 @@
       "title": "Avis de modification de Système U Centrale Nationale",
       "locator": "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, $.personne.formeJuridique, $.personne.administration (président du conseil d’administration et directeur général : Serge Papin)"
     },
-    "supporting": {
-      "id": "B201701461446",
-      "publishedAt": "2017-08-02",
-      "siren": "304602956",
-      "name": "COOPERATIVE U ENSEIGNE",
-      "legalForm": "Société coopérative à forme anonyme à capital variable",
-      "title": "Avis de changement de dénomination en Coopérative U Enseigne",
-      "locator": "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, $.personne.formeJuridique, $.personne.administration (président du conseil d’administration et directeur général : Serge Papin) ; modificationsgenerales $.descriptif (changement de dénomination)"
-    }
+    "supportingThrough": "2017-08-02",
+    "requireDenominationChange": true
   }
 ]
