@@ -103,6 +103,9 @@ internal sealed partial class GraphStore
 
     private static string DocumentaryEmployerLegalIdentity(bool forRole = false) => $$"""
         WITH *, organization AS candidateOrganization WHERE organization.id STARTS WITH 'hatvp:org:'
+            AND EXISTS {
+                MATCH (organization)-[:REGISTERED_AS]->(:SourceDocument {connector: 'entreprises', imported: true})
+            }
         CALL (candidateOrganization) {
             {{DocumentaryEmployerMatches(uniqueRole: forRole, scoped: true)}}
             RETURN candidateDocument, candidatePosition, candidateProof, corroboration

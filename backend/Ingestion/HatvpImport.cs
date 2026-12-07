@@ -12,14 +12,15 @@ internal sealed record DeclaredPosition(
     string? LegacyId, string? PreviousId, string? MandateGroupId, bool? DeclaredRetained);
 
 internal sealed record MappedDeclaration(
-    string Id, string PersonId, string ExternalId, string Version, string Name, string? FiledAt,
-    string Locator, string? PublicTitle, string? PublicTitleLocator, IReadOnlyList<DeclaredPosition> Positions);
+    string Id, string PersonId, string ExternalId, string Version, string Name, string GivenName, string FamilyName,
+    string MandateNameKey, string? FiledAt, string Locator, string? PublicTitle, string? PublicTitleLocator,
+    IReadOnlyList<DeclaredPosition> Positions);
 
 internal sealed partial class HatvpImport(
     HatvpConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<HatvpImport> logger)
 {
     private const string Source = HatvpConnector.Source;
-    internal const string MappingVersion = "6";
+    internal const string MappingVersion = "7";
     private const int LabelLimit = 180;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
@@ -129,7 +130,9 @@ internal sealed partial class HatvpImport(
         }
 
         return new MappedDeclaration($"hatvp:declaration:{declarationKey}", $"hatvp:person:{declarationKey}", uuid, version,
-            name, declaration.FiledAt?.Value, declaration.Locator, publicTitle, publicTitle is null ? null : titleField?.Locator,
+            name, declaration.GivenName.Value, declaration.FamilyName.Value,
+            Key(declaration.GivenName.Value, declaration.FamilyName.Value), declaration.FiledAt?.Value,
+            declaration.Locator, publicTitle, publicTitle is null ? null : titleField?.Locator,
             positions.DistinctBy(position => position.Id).ToArray());
     }
 

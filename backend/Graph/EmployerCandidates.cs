@@ -90,7 +90,7 @@ internal sealed partial class GraphStore
         """;
 
     // Both sources document the same foundation presidency on the date the legal unit was observed.
-    private static string DocumentaryEmployerMatches(bool uniqueRole = true, bool scoped = false) => $$"""
+    private static string DocumentaryBiographyEmployers(bool scoped) => $$"""
         {{(scoped ? DocumentaryHatvpEmployers(true) : DocumentaryBiographyPresidencies)}}
         {{(scoped ? DocumentaryBiographyPresidencies : DocumentaryHatvpEmployers(false))}}
         WITH * WHERE candidateRecord.name IN noticeRecordProof.documentaryDesignations
@@ -106,27 +106,36 @@ internal sealed partial class GraphStore
             AND toLower(trim(candidatePosition.title)) = office
             AND candidatePosition.startDate < left(observedOn, size(candidatePosition.startDate))
             AND left(observedOn, size(candidatePosition.endDate)) < candidatePosition.endDate
-        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof,
-            collect(DISTINCT {siren: noticeRecordProof.attestedSiren, observedOn: observedOn,
+        RETURN {{(scoped ? "" : "candidateOrganization, ")}}candidateRecord, candidateDocument, candidatePosition, candidateProof,
+            {siren: noticeRecordProof.attestedSiren, observedOn: observedOn,
                 sources: [notice {.*, locator: biographyRole.locator, nature: biographyRole.nature}]
-                    + {{BiographyIdentifierEvidenceFrom("noticeRecord", "noticeRecordProof")}}}) AS matches
+                    + {{BiographyIdentifierEvidenceFrom("noticeRecord", "noticeRecordProof")}}} AS verified
+        """;
+
+    private static string DocumentaryEmployerMatches(bool uniqueRole = true, bool scoped = false) => $$"""
+        CALL ({{(scoped ? "candidateOrganization" : "")}}) {
+            {{DocumentaryBiographyEmployers(scoped)}}
+            UNION ALL
+            {{DocumentaryBodaccEmployers(scoped)}}
+        }
+        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof,
+            verified.siren AS verifiedSiren, max(verified.observedOn) AS latestObservation,
+            reduce(evidence = [], bundle IN collect(DISTINCT verified.sources) | evidence + bundle) AS documentarySources
+        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof,
+            collect({siren: verifiedSiren, observedOn: latestObservation, sources: documentarySources}) AS matches
         {{(uniqueRole ? "WHERE size(matches) = 1" : "")}}
         UNWIND matches AS corroboration
         WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof, corroboration,
             size(matches) = 1 AS uniqueCorroboration
         """;
 
-    private static string EmployerRecords(bool includeDeclarants) => $$"""
-        CALL () {
-            {{DocumentedEmployerRoleIds}}
-        }
-        {{EmployerRecordsUsing("documentedRoles", includeDeclarants)}}
-        """;
-
     private static string DocumentedEmployerRoleIds => $$"""
         {{DocumentaryEmployerMatches()}}
         RETURN collect(candidatePosition.id) AS documentedRoles
         """;
+
+    private async Task<object> ReadDocumentedEmployerRoleIdsAsync(CancellationToken token) =>
+        (await ExecuteAsync(DocumentedEmployerRoleIds, null, write: false, token)).Single()["documentedRoles"];
 
     private const string EmployerCandidateDeclarant = """
         CASE WHEN document.connector = 'hatvp' AND position.kind = 'professional'
@@ -163,7 +172,7 @@ internal sealed partial class GraphStore
         """;
 
     private static string EmployerCandidateGroups(bool includeDeclarants = false) => $$"""
-        {{EmployerRecords(includeDeclarants)}}
+        {{EmployerRecordsUsing("$documentedRoles", includeDeclarants)}}
         WITH DISTINCT key, name, organization, record, document, mention{{(includeDeclarants ? ", declarantId" : "")}} ORDER BY mention
         WITH key, min(name) AS name, count(DISTINCT organization) AS mentions,
             collect(DISTINCT {record: record, document: document}) AS evidence,
@@ -212,6 +221,7 @@ internal sealed partial class GraphStore
 
     public async Task<long> CountDueEmployerNamesAsync(Dictionary<string, object> graphReferences, string now, CancellationToken token)
     {
+        var documentedRoles = await ReadDocumentedEmployerRoleIdsAsync(token);
         var rows = await ExecuteAsync(
             $$"""
             {{EmployerCandidateGroups()}}
@@ -223,6 +233,7 @@ internal sealed partial class GraphStore
                 maxEmptyAttempts = EmployerCandidateMaxEmptyAttempts,
                 retryDays = EmployerCandidateRetryDays,
                 graphReferences,
+                documentedRoles,
                 now
             }, write: false, token);
         return (long)rows[0]["ready"];
@@ -234,6 +245,7 @@ internal sealed partial class GraphStore
         // Plan identity verification independently from the candidate write.
         var verifiedFilings = (await ExecuteAsync(VerifiedEmployerCandidateFilings, null, write: false, token))
             .Single()["verifiedFilings"];
+        var documentedRoles = await ReadDocumentedEmployerRoleIdsAsync(token);
         var rows = await ExecuteAsync(
             $$"""
             {{EmployerCandidateGroups(includeDeclarants: true)}}
@@ -280,6 +292,7 @@ internal sealed partial class GraphStore
                 limit = Math.Clamp(batchSize, 1, EmployerCandidateMaxBatchSize),
                 graphReferences,
                 verifiedFilings,
+                documentedRoles,
                 stageId,
                 now
             }, write: true, token);

@@ -66,16 +66,16 @@ internal sealed partial class GraphStore
                 {{ActiveSnapshot}}
                 MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
                 WHERE {{AttestedOrganizationSiren}} =~ '^[0-9]{9}$' AND {{DocumentedSirenProof}}
-                RETURN {{AttestedOrganizationSiren}} AS siren, organization.id AS organizationId
+                RETURN {{AttestedOrganizationSiren}} AS siren, organization.id AS organizationId, 0 AS priority
                 UNION
                 {{DocumentaryEmployerMatches()}}
-                RETURN corroboration.siren AS siren, candidateOrganization.id AS organizationId
+                RETURN corroboration.siren AS siren, candidateOrganization.id AS organizationId, 1 AS priority
             }
-            WITH DISTINCT siren, organizationId ORDER BY organizationId
-            WITH siren, collect(organizationId) AS attestedOrganizations
+            WITH DISTINCT siren, organizationId, priority ORDER BY organizationId
+            WITH siren, collect(DISTINCT organizationId) AS attestedOrganizations, max(priority) AS documentaryPriority
             OPTIONAL MATCH (check:SyncCheck {source: 'entreprises:' + siren})
             OPTIONAL MATCH (legal:LegalIdentityState {siren: siren})
-            WITH siren, check, legal, attestedOrganizations,
+            WITH siren, check, legal, attestedOrganizations, documentaryPriority,
                 date(datetime(coalesce(legal.lastObservedAt, check.checkedAt))) AS observedDate
             WHERE CASE WHEN check.status = '{{EntrepriseObservation.NoResult}}' THEN
                     date(datetime(check.checkedAt)) < date.realtime('+00:00')
@@ -88,7 +88,10 @@ internal sealed partial class GraphStore
                         MATCH (:ProcessedMessage {id: legal.acceptedEventId, outcome: 'unattested'})
                     })
                 END
-            RETURN siren ORDER BY coalesce(check.checkedAt, legal.lastObservedAt, ''), siren LIMIT $limit
+            RETURN siren ORDER BY CASE WHEN documentaryPriority = 1 AND CASE
+                WHEN check.status = '{{EntrepriseObservation.NoResult}}' THEN check.attestedOrganizations <> attestedOrganizations
+                ELSE coalesce(legal.acceptedOrganizations, []) <> attestedOrganizations END THEN 1 ELSE 0 END DESC,
+                coalesce(check.checkedAt, legal.lastObservedAt, ''), siren LIMIT $limit
             """, new { limit }, write: false, token);
         return rows.Select(row => (string)row["siren"]).ToArray();
     }
@@ -114,7 +117,7 @@ internal sealed partial class GraphStore
                 UNION
                 MATCH (schedule:SourceSchedule) RETURN schedule.id AS source
             }
-            WITH source WHERE NOT source STARTS WITH 'entreprises:'
+            WITH source WHERE NOT source STARTS WITH 'entreprises:' AND NOT source STARTS WITH '{{HatvpBodaccSource}}:'
                 AND NOT source IN ['recusals-stock', 'wikidata', 'identity', 'quality', 'cada', 'inpi',
                     'hatvp-parliament-proofs', '{{SenatAgasConnector.Source}}']
             OPTIONAL MATCH (check:SyncCheck {source: source})

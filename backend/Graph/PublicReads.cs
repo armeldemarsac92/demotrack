@@ -490,12 +490,14 @@ internal sealed partial class GraphStore
                     target:PublicContractModification OR target:LobbyingExercise OR target:LobbyingActivity
                     OR target:EthicsOpinion OR target:Recusal OR target:Amendment
                     OR (target:SourceDocument AND EXISTS {
-                        MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target)
+                        MATCH (source)-[:IDENTIFIER_SUPPORTED_BY]->(target)
+                        WHERE source:OrganizationRecord OR (source:SyncCheck AND source.source STARTS WITH '{{HatvpBodaccSource}}:')
                     })
                 RETURN coalesce({{IdentifierDocumentKey("target")}}, target.stableId, target.id) AS targetId
                 UNION
-                MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target:SourceDocument)
+                MATCH (source)-[:IDENTIFIER_SUPPORTED_BY]->(target:SourceDocument)
                 WHERE target.id STARTS WITH ($bodaccId + ':')
+                    AND (source:OrganizationRecord OR (source:SyncCheck AND source.source STARTS WITH '{{HatvpBodaccSource}}:'))
                 RETURN DISTINCT $bodaccId AS targetId
                 UNION
                 MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target:SourceDocument {externalId: $depositId})
