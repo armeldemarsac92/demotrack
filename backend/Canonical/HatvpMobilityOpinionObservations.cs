@@ -1,0 +1,88 @@
+using System.Security.Cryptography;
+using System.Text;
+using Demotrack.Ingestion;
+
+namespace Demotrack.Canonical;
+
+internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConnector connector)
+{
+    public const string Source = HatvpMobilityOpinionConnector.Source;
+    private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
+
+    public static bool IsCandidate(EthicsOpinionObservation opinion) =>
+        (opinion.Category is "Reconversion professionnelle (agent)" or "Reconversion professionnelle (resp.)" or
+            "Création / reprise d'entreprise") && OpinionReference(opinion) is not null;
+
+    public async Task<ObservationSnapshot> ReadAsync(EthicsOpinionObservation opinion, CancellationToken token)
+    {
+        if (!IsCandidate(opinion) || OpinionReference(opinion) is not { } url)
+            throw new InvalidDataException("La référence ne correspond pas à un avis public de mobilité du catalogue HATVP.");
+
+        var result = await connector.ReadAsync(url, opinion.Number, opinion.OpinionOn, token);
+        return BuildSnapshot(opinion, result);
+    }
+
+    internal static ObservationSnapshot BuildSnapshot(EthicsOpinionObservation opinion, HatvpMobilityOpinion result)
+    {
+        var scope = opinion.Evidence.ExternalId;
+        var documentKey = $"{Source}:{scope}";
+        var catalogue = opinion.Evidence.Document!;
+        var document = new ObservationDocument(documentKey, result.IsAvailable ? "rules:1" : "unavailable", catalogue.Producer,
+            $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License,
+            result.CollectedAt, PublishedOn: null, result.Sha256);
+        var observations = new List<Observation>();
+        if (result.Subject is { } subject)
+        {
+            var personKey = documentKey + ":subject";
+            var documentKeys = new ObservationWithdrawalKey[]
+            {
+                new("document", opinion.ReferenceUrl), new("document", documentKey), new("observation", scope)
+            };
+            ObservationWithdrawalKey[] officeKeys = [..documentKeys, new("observation", personKey)];
+            observations.Add(new PersonObservation(new ObservationEvidence(personKey, "Page 1, titre et paragraphe 1",
+                "official_record", opinion.OpinionOn, [], WithdrawalKeys: documentKeys), personKey,
+                subject.GivenName, subject.FamilyName));
+
+            var organizations = new HashSet<string>(StringComparer.Ordinal);
+            var positions = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var office in subject.Offices)
+            {
+                var organizationKey = $"{documentKey}:organization:{Hash(ObservationNames.Normalize(office.Organization))}";
+                if (organizations.Add(organizationKey))
+                {
+                    observations.Add(new OrganizationObservation(new ObservationEvidence(organizationKey, office.Locator,
+                        "official_record", opinion.OpinionOn, [], WithdrawalKeys: officeKeys),
+                        organizationKey, office.Organization, "documented_organization", "public",
+                        office.Kind == "ministerial_cabinet" ? "cabinet ministériel" : null, [], []));
+                }
+
+                var positionKey = $"{documentKey}:office:{Hash($"{office.Title}|{office.StartsOn?.Raw}|{office.EndsOn?.Raw}")}";
+                if (positions.Add(positionKey))
+                {
+                    var evidence = new ObservationEvidence(positionKey, office.Locator, "official_record", opinion.OpinionOn,
+                        office.References, WithdrawalKeys: officeKeys);
+                    observations.Add(new PositionObservation(evidence, personKey, organizationKey, office.Title,
+                        office.Kind, "ended", office.StartsOn?.Value, office.EndsOn?.Value, office.StartsOn?.Precision,
+                        office.EndsOn?.Precision, office.StartsOn?.Raw, office.EndsOn?.Raw));
+                }
+            }
+        }
+
+        return new ObservationSnapshot(Source, document, observations, observations.Count, 0, NoMinimumCoverage,
+            PublicationScope: scope);
+    }
+
+    private static Uri? OpinionReference(EthicsOpinionObservation opinion)
+    {
+        var evidence = opinion.Evidence;
+        if (!evidence.IsPublic || evidence.Document?.Url != EthicsConnector.CatalogueUrl ||
+            !evidence.References.Contains(opinion.ReferenceUrl, StringComparer.Ordinal) ||
+            !Uri.TryCreate(opinion.ReferenceUrl, UriKind.Absolute, out var url) ||
+            !HatvpMobilityOpinionConnector.IsOfficialPdf(url) ||
+            evidence.ExternalId != $"{EthicsConnector.Source}:{opinion.Number}:{Hash(url.AbsoluteUri)}")
+            return null;
+        return url;
+    }
+
+    private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+}

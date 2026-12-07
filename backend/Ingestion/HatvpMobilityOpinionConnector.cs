@@ -1,0 +1,254 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
+
+namespace Demotrack.Ingestion;
+
+internal sealed record HatvpMobilityOpinion(string Sha256, DateTimeOffset CollectedAt, HatvpMobilitySubject? Subject,
+    bool IsAvailable = true);
+internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName, HatvpFormerOffice[] Offices);
+internal sealed record HatvpFormerOffice(string Title, string Organization, string Kind, string Locator,
+    HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References);
+internal sealed record HatvpOfficeDate(DateOnly Value, string Precision, string Raw);
+
+internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory clients, TimeProvider clock)
+{
+    public const string Source = "hatvp-mobility-opinions";
+    private const int MaxPdfBytes = 4 * 1024 * 1024;
+    private const int MaxPageCharacters = 40_000;
+    private const string Month = "(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)";
+    private const string Year = "[12][0-9]{3}";
+    private const string CalendarDate = $@"(?:(?:[0-9]{{1,2}}(?:er)? )?{Month}(?: {Year})?|{Year})";
+    private const string Period = $@"(?:du|de) (?<start>{CalendarDate}) (?:au|à) (?<end>{CalendarDate})(?![\p{{L}}0-9])";
+    private const string NamePart = @"\p{Lu}[\p{Ll}\p{M}]+(?:[-']\p{Lu}?[\p{Ll}\p{M}]+)*";
+    private const string OfficeVerb = "a (?:exercé|occupé)";
+    private const string OfficeNoun = "(?:les fonctions|le poste|l'emploi) de";
+    private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
+    private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+    private static readonly Regex[] DatedOfficePatterns =
+    [
+        CaseInsensitive($@"\A{OfficeVerb},? {Period},? {OfficeNoun} (?<role>.+)\z"),
+        CaseInsensitive($@"\A{Period},? l'intéress(?:é|ée) {OfficeVerb} {OfficeNoun} (?<role>.+)\z"),
+        CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?) {Period}\z")
+    ];
+
+    public static bool IsOfficialPdf(Uri url) =>
+        url is { Scheme: "https", IsDefaultPort: true, Host: "www.hatvp.fr", UserInfo.Length: 0,
+            Query.Length: 0, Fragment.Length: 0 } &&
+        url.AbsolutePath.StartsWith("/wordpress/wp-content/uploads/", StringComparison.Ordinal) &&
+        url.AbsolutePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+
+    public async Task<HatvpMobilityOpinion> ReadAsync(Uri url, string number, DateOnly opinionOn, CancellationToken token)
+    {
+        if (!IsOfficialPdf(url))
+            throw new InvalidDataException("Le lien du catalogue ne désigne pas un PDF officiel de la HATVP.");
+
+        var collectedAt = clock.GetUtcNow();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var client = clients.CreateClient(Source);
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (response.RequestMessage?.RequestUri != url)
+            throw new InvalidDataException("Le lien de l’avis HATVP a été redirigé.");
+
+        if (response.StatusCode is HttpStatusCode.Gone or HttpStatusCode.NotFound)
+            return new HatvpMobilityOpinion(Hash(Encoding.UTF8.GetBytes($"{url}:unavailable")), collectedAt, null, IsAvailable: false);
+
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType != "application/pdf")
+            throw new InvalidDataException("La HATVP n’a pas renvoyé directement le PDF de l’avis.");
+
+        await response.Content.LoadIntoBufferAsync(MaxPdfBytes, timeout.Token);
+        var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+        Telemetry.DownloadBytes.Add(payload.Length, new KeyValuePair<string, object?>("source", Source));
+        using var pdf = PdfDocument.Open(payload, new ParsingOptions { UseLenientParsing = false });
+        if (pdf.NumberOfPages is < 1 or > 32)
+            throw new InvalidDataException("La pagination de l’avis HATVP dépasse les limites de lecture.");
+
+        var page = ContentOrderTextExtractor.GetText(pdf.GetPage(1), true);
+        timeout.Token.ThrowIfCancellationRequested();
+        return new HatvpMobilityOpinion(Hash(payload), collectedAt, Extract(page, number, opinionOn));
+    }
+
+    internal static HatvpMobilitySubject? Extract(string page, string number, DateOnly opinionOn)
+    {
+        if (page.Length > MaxPageCharacters)
+            throw new InvalidDataException("Le texte de la première page de l’avis HATVP dépasse les limites de lecture.");
+
+        var text = Whitespace().Replace(page.Normalize(NormalizationForm.FormC).Replace('’', '\'').Replace('‑', '-'), " ").Trim();
+        var heading = Heading().Match(text);
+        if (!heading.Success || !NumberMatches(heading, number) || ReadDate(heading.Groups["date"].Value) is not { } date ||
+            date.Precision != "day" || date.Value != opinionOn)
+            return null;
+
+        var introduction = Introduction().Match(text, heading.Index + heading.Length);
+        if (!introduction.Success)
+            return null;
+
+        var given = heading.Groups["given"].Value;
+        var family = heading.Groups["family"].Value;
+        var honorific = Regex.Escape(heading.Groups["honorific"].Value);
+        var namedSubject = CaseInsensitive($@"\b(?:sur |à )la mobilité professionnelle de {honorific} {Regex.Escape(given)} {Regex.Escape(family)}(?=,|\s|$)");
+        var introductionText = introduction.Groups["body"].Value;
+        var named = namedSubject.Matches(introductionText);
+        if (named.Count != 1)
+            return null;
+
+        var roles = introductionText[(named[0].Index + named[0].Length)..];
+        var subsequentSubject = CaseInsensitive($@"\A(?:l'intéress(?:é|ée)|{honorific} {Regex.Escape(family)}) ");
+        var offices = new List<HatvpFormerOffice>();
+        var sentences = SentenceBoundary().Split(roles);
+        for (var index = 0; index < sentences.Length; index++)
+        {
+            var sentence = sentences[index].Trim(' ', ',', '.');
+            sentence = Previous().Replace(sentence, "");
+            if (index == 0)
+                sentence = RelativeSubject().Replace(sentence, "");
+            else if (!subsequentSubject.IsMatch(sentence) && !RangeBeforeSubject().IsMatch(sentence))
+                continue;
+
+            sentence = subsequentSubject.Replace(sentence, "");
+            // A second clause can describe another office. Match only a clause with its own institutional anchor.
+            var clauses = ConsecutiveOffice().Split(sentence);
+            for (var clause = 0; clause < clauses.Length; clause++)
+            {
+                var locator = $"Page 1, paragraphe 1, phrase {index + 1}";
+                if (clauses.Length > 1)
+                    locator += $", proposition {clause + 1}";
+                if (ReadOffice(clauses[clause], opinionOn, locator) is { } office)
+                    offices.Add(office);
+            }
+        }
+
+        return offices.Count == 0 ? null : new HatvpMobilitySubject(given, family, offices.ToArray());
+    }
+
+    private static bool NumberMatches(Match heading, string catalogueNumber) =>
+        // The catalogue includes the A designator for an Avis even when its published title omits it.
+        heading.Groups["number"].Value == catalogueNumber ||
+        (heading.Groups["kind"].Value == "Avis" && catalogueNumber.Contains("-A-", StringComparison.Ordinal) &&
+         heading.Groups["number"].Value == catalogueNumber.Replace("-A-", "-", StringComparison.Ordinal));
+
+    private static HatvpFormerOffice? ReadOffice(string sentence, DateOnly opinionOn, string locator)
+    {
+        var reference = AttachedReferences().Match(sentence);
+        if (reference.Success)
+            sentence = sentence[..reference.Index].TrimEnd();
+
+        HatvpOfficeDate? start = null;
+        HatvpOfficeDate? end = null;
+        string? role = null;
+        foreach (var pattern in DatedOfficePatterns)
+        {
+            var match = pattern.Match(sentence);
+            if (!match.Success)
+                continue;
+
+            end = ReadDate(match.Groups["end"].Value);
+            start = ReadDate(match.Groups["start"].Value, end?.Value.Year);
+            if (start is null || end is null || start.Value > end.Value || LatestPossibleDate(end) > opinionOn)
+                return null;
+            role = match.Groups["role"].Value;
+            break;
+        }
+
+        if (role is null && FormerWithoutDates().Match(sentence) is { Success: true } former)
+            role = former.Groups["role"].Value;
+        if (role is null || role.Length > 450 || OtherActivity().IsMatch(role))
+            return null;
+
+        var cabinet = Cabinet().Match(role);
+        var parliament = Parliamentary().Match(role);
+        var administration = Administration().Match(role);
+        var (organization, kind) = (cabinet.Success, parliament.Success, administration.Success) switch
+        {
+            (true, false, _) => (cabinet.Groups["organization"].Value, "ministerial_cabinet"),
+            (false, true, false) => (parliament.Groups["organization"].Value, "parliamentary_collaboration"),
+            (false, false, true) => (administration.Groups["organization"].Value, "administrative_assignment"),
+            _ => (null, null)
+        };
+        return organization is null || kind is null ? null :
+            new HatvpFormerOffice(role, organization, kind, locator, start, end,
+                JorfReferences().Matches(reference.Value).Select(item => JorfUrl(item.Value)).Distinct().ToArray());
+    }
+
+    private static string JorfUrl(string id) => $"https://www.legifrance.gouv.fr/jorf/id/{id}";
+
+    private static DateOnly LatestPossibleDate(HatvpOfficeDate date) => date.Precision switch
+    {
+        "year" => new DateOnly(date.Value.Year, 12, 31),
+        "month" => new DateOnly(date.Value.Year, date.Value.Month, DateTime.DaysInMonth(date.Value.Year, date.Value.Month)),
+        _ => date.Value
+    };
+
+    private static HatvpOfficeDate? ReadDate(string raw, int? sharedYear = null)
+    {
+        if (int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var year) && raw.Length == 4)
+            return new HatvpOfficeDate(new DateOnly(year, 1, 1), "year", raw);
+
+        var value = raw.StartsWith("1er ", StringComparison.Ordinal) ? "1 " + raw[4..] : raw;
+        if (sharedYear is { } tailYear && !EndsWithYear().IsMatch(value))
+            value += $" {tailYear.ToString(CultureInfo.InvariantCulture)}";
+        if (DateOnly.TryParseExact(value, "d MMMM yyyy", French, DateTimeStyles.None, out var day))
+            return new HatvpOfficeDate(day, "day", raw);
+        if (DateOnly.TryParseExact("1 " + value, "d MMMM yyyy", French, DateTimeStyles.None, out var month))
+            return new HatvpOfficeDate(month, "month", raw);
+        return null;
+    }
+
+    private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    private static Regex CaseInsensitive(string pattern) =>
+        new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) à la mobilité professionnelle de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>{NamePart}) (?=(?:LE PR[ÉE]SIDENT DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Heading();
+
+    [GeneratedRegex(@"\bRend l'avis suivant\s*:\s*1\. (?<body>.+?) (?:(?:2\. )|(?:I\. La saisine\b))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Introduction();
+
+    [GeneratedRegex(@"\.(?= (?:[A-ZÀ-Ü]|l'intéress)) ", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex SentenceBoundary();
+
+    [GeneratedRegex(@"\A(?:Précédemment|Parallèlement|Auparavant|Enfin),? ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Previous();
+
+    [GeneratedRegex(@"\Aqui ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex RelativeSubject();
+
+    [GeneratedRegex($@"\A{Period},? l'intéress(?:é|ée) ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex RangeBeforeSubject();
+
+    [GeneratedRegex(" puis ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex ConsecutiveOffice();
+
+    [GeneratedRegex(@"\Aancien(?:ne)? (?<role>.+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex FormerWithoutDates();
+
+    [GeneratedRegex(@"\b(?:envisag\w*|souhait\w*|pourrait|aurait|exercerait|occuperait|devrait|candidat\w*|société|entreprise|association|privé\w*)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex OtherActivity();
+
+    [GeneratedRegex(@"\A(?:conseill(?:er|ère)|direct(?:eur|rice)|chef(?:fe)?|chargé(?:e)?|collaborat(?:eur|rice))\b.+?\b(?<organization>cabinet (?:de (?:Monsieur|Madame) [^,]+, alors (?:Premier ministre|ministre|secrétaire d'État)\b.+|(?:du|de la) (?:Premier ministre|ministre|secrétaire d'État)\b.*|ministériel))\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Cabinet();
+
+    [GeneratedRegex(@"\Acollaborat(?:eur|rice) parlementaire (?:au sein d[eu]|à|au) (?:l')?(?<organization>Assemblée nationale|Sénat)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Parliamentary();
+
+    [GeneratedRegex(@"\A(?:chargé(?:e)? de mission|chef(?:fe)? de service|direct(?:eur|rice))\b.+?\b(?:du|au sein du) (?<organization>ministère [^,]+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Administration();
+
+    [GeneratedRegex($@" \((?:JORF : )?{JorfId}(?:(?:,| et) {JorfId})*\)\z", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AttachedReferences();
+
+    [GeneratedRegex(JorfId, RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex JorfReferences();
+
+    [GeneratedRegex($@" {Year}\z", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex EndsWithYear();
+
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Whitespace();
+}
