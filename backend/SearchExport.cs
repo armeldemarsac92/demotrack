@@ -15,20 +15,18 @@ internal static class SearchExport
         "source_id", "source_url", "source_record_url", "source_locator", "source_locators",
         "source_nature", "source_published_at"
     ];
+    private static readonly string[] CollaborationColumns =
+    [
+        "observation_id", "relation_type", "given_name", "family_name", "deputy_id", "deputy_name", "mandate_id",
+        "start_date", "end_date", "observed_at", "source_id", "source_url", "source_locator", "source_nature"
+    ];
 
     public static IResult Csv(
         Dictionary<string, object?>[] items, object criteria, DateTimeOffset generatedAt,
         string scope, int resultLimit, bool truncated)
     {
-        var csv = new StringBuilder();
-        csv.Append("row_type,criteria,generated_at,scope,result_limit,truncated,")
-            .AppendJoin(',', ResultColumns)
-            .Append("\r\n");
-        string[] metadata =
-        [
-            JsonSerializer.Serialize(criteria), generatedAt.ToString("O", CultureInfo.InvariantCulture),
-            scope, resultLimit.ToString(CultureInfo.InvariantCulture), truncated ? "true" : "false"
-        ];
+        var csv = CreateCsv(ResultColumns);
+        var metadata = ExportMetadata(criteria, generatedAt, scope, resultLimit, truncated);
 
         if (items.Length == 0)
         {
@@ -62,6 +60,38 @@ internal static class SearchExport
 
         return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "demotrack-recherche.csv");
     }
+
+    public static IResult CollaborationsCsv(Dictionary<string, object?>[] items, object criteria, DateTimeOffset generatedAt,
+        string scope, int resultLimit, bool truncated)
+    {
+        var csv = CreateCsv(CollaborationColumns);
+        var metadata = ExportMetadata(criteria, generatedAt, scope, resultLimit, truncated);
+        if (items.Length == 0)
+            WriteRow(csv, "metadata", metadata, new string?[CollaborationColumns.Length]);
+
+        foreach (var item in items)
+        {
+            foreach (var source in Entries(item, "sources"))
+            {
+                WriteRow(csv, "result", metadata,
+                [
+                    Field(item, "id"), Field(item, "kind"), Field(item, "givenName"), Field(item, "familyName"),
+                    Field(item, "deputyId"), Field(item, "deputyName"), Field(item, "mandateId"), Field(item, "startDate"),
+                    Field(item, "endDate"), Field(item, "observedAt"), Field(source, "id"), Field(source, "url"),
+                    Field(source, "locator"), Field(source, "nature")
+                ]);
+            }
+        }
+
+        return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "demotrack-collaborations.csv");
+    }
+
+    private static StringBuilder CreateCsv(string[] columns) =>
+        new StringBuilder("row_type,criteria,generated_at,scope,result_limit,truncated,").AppendJoin(',', columns).Append("\r\n");
+
+    private static string[] ExportMetadata(object criteria, DateTimeOffset generatedAt, string scope, int limit, bool truncated) =>
+        [JsonSerializer.Serialize(criteria), generatedAt.ToString("O", CultureInfo.InvariantCulture),
+            scope, limit.ToString(CultureInfo.InvariantCulture), truncated ? "true" : "false"];
 
     private static IEnumerable<IDictionary<string, object?>> Entries(IDictionary<string, object?> item, string key) =>
         Value(item, key) is IEnumerable<object> values ? values.OfType<IDictionary<string, object?>>() : [];

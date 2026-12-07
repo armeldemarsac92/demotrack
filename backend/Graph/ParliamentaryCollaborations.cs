@@ -53,25 +53,38 @@ internal sealed partial class GraphStore
     }
 
     public Task<Dictionary<string, object?>[]> ParliamentaryCollaborationsAsync(string id, int skip, int limit,
+        CancellationToken token) => ReadAssemblyCollaborationsAsync(id, null, skip, limit, token);
+
+    public Task<Dictionary<string, object?>[]> SearchParliamentaryCollaborationsAsync(string query, int skip, int limit,
+        CancellationToken token) => ReadAssemblyCollaborationsAsync(null, query, skip, limit, token);
+
+    private Task<Dictionary<string, object?>[]> ReadAssemblyCollaborationsAsync(string? id, string? query, int skip, int limit,
         CancellationToken token) =>
         MapsAsync(
             """
             MATCH (state:SourceState {id: $source})
-            MATCH (deputy:Person {id: $id})-[:HAS_COLLABORATION]->(observation:ParliamentaryCollaboration)
-                -[proof:SUPPORTED_BY]->(document:SourceDocument {id: state.currentDocumentId, connector: $source, imported: true})
-            MATCH (observation)-[:DURING_MANDATE]->(mandate:Mandate)-[:AT]->(chamber:Organization)
+            MATCH (document:SourceDocument {id: state.currentDocumentId, connector: $source, imported: true})
+                <-[proof:SUPPORTED_BY]-(observation:ParliamentaryCollaboration)<-[:HAS_COLLABORATION]-(deputy:Person)
+            MATCH (deputy)-[nameProof:SUPPORTED_BY]->(document)
+            MATCH (deputy)-[:HELD]->(mandate:Mandate)<-[:DURING_MANDATE]-(observation)
+            MATCH (mandate)-[:AT]->(chamber:Organization), (mandate)-[:SUPPORTED_BY]->(document)
             OPTIONAL MATCH (guard:ParliamentaryCollaborationGuard {id: deputy.id})
-            WITH deputy, observation, proof, document, mandate, chamber, guard
-            WHERE none(id IN [deputy.id, mandate.id, coalesce(mandate.legacyId, mandate.id), chamber.id, observation.id,
+            WITH deputy, coalesce(nameProof.name, deputy.name) AS deputyName,
+                observation, proof, document, mandate, chamber, guard
+            WHERE ($id IS NULL OR deputy.id = $id)
+                AND ($query IS NULL OR toLower(observation.givenName + ' ' + observation.familyName) CONTAINS $query
+                    OR toLower(observation.familyName + ' ' + observation.givenName) CONTAINS $query
+                    OR toLower(deputyName) CONTAINS $query)
+                AND none(id IN [deputy.id, mandate.id, coalesce(mandate.legacyId, mandate.id), chamber.id, observation.id,
                 observation.withdrawalId, document.id] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
                 AND (guard IS NULL OR observation.withdrawalId IN guard.approvedKeys)
             RETURN observation { .id, kind: 'parliamentary-collaboration', .givenName, .familyName,
                 startDate: observation.startDate, endDate: observation.endDate, observedAt: document.collectedAt,
-                deputyId: deputy.id, deputyExternalId: deputy.externalId, mandateId: mandate.id,
+                deputyId: deputy.id, deputyName: deputyName, deputyExternalId: deputy.externalId, mandateId: mandate.id,
                 mandateExternalId: mandate.externalId,
                 sources: [document {.*, locator: proof.locator, nature: 'parliamentary-record'}]} AS data
-            ORDER BY data.familyName, data.givenName, data.id SKIP $skip LIMIT $limit
-            """, new { id, skip, limit, source = AssembleeConnector.Source }, token);
+            ORDER BY data.familyName, data.givenName, data.deputyName, data.id SKIP $skip LIMIT $limit
+            """, new { id, query, skip, limit, source = AssembleeConnector.Source }, token);
 
     private async Task WithdrawCollaborationAsync(string id, string reason, string now, CancellationToken token)
     {
