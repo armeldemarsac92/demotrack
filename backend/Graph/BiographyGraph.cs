@@ -30,13 +30,20 @@ internal sealed partial class GraphStore
             WITH person, document
             UNWIND $rows AS row
             CALL (person, row) {
+                MATCH (person)-[:HELD]->(known:Position {id: row.id})
+                WHERE size(row.roleWideWithdrawals) > 0
+                SET known.biographyWithdrawalKeys = row.roleWideWithdrawals
+            }
+            CALL (person, row) {
                 UNWIND [row.id] + row.aliases + row.legacyWithdrawals + row.roleWideWithdrawals AS id
                 MATCH (tombstone:Withdrawal {id: id})
                 WHERE row.groupId IS NOT NULL AND (tombstone.biographyGroupId IS NULL OR tombstone.biographyGroupId = row.groupId)
-                    AND (tombstone.purgedAt IS NOT NULL OR id IN row.roleWideWithdrawals)
+                    AND ((tombstone.purgedAt IS NOT NULL AND id IN [row.id] + row.aliases + row.legacyWithdrawals)
+                        OR (id IN row.roleWideWithdrawals AND coalesce(tombstone.biographyRoleWide, true)))
                 SET tombstone.biographyGroupId = row.groupId,
                     tombstone.biographyStable = coalesce(tombstone.biographyStable, true),
-                    tombstone.biographyRoleWide = coalesce(tombstone.biographyRoleWide, false) OR id IN row.roleWideWithdrawals,
+                    tombstone.biographyRoleWide = coalesce(tombstone.biographyRoleWide, id IN row.roleWideWithdrawals),
+                    tombstone.biographyWithdrawalKeys = row.roleWideWithdrawals,
                     tombstone.biographyPeriods = reduce(periods = coalesce(tombstone.biographyPeriods, []), period IN row.periods |
                         CASE WHEN period IN periods THEN periods ELSE periods + period END)
                 MERGE (person)-[:WITHDRAWN_BIOGRAPHY_POSITION]->(tombstone)
@@ -50,7 +57,10 @@ internal sealed partial class GraphStore
             WHERE none(id IN [row.id, row.legacyId] + row.aliases + row.legacyWithdrawals WHERE EXISTS {
                     MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
                 })
-                AND none(id IN row.roleWideWithdrawals + row.unattributedWithdrawals WHERE EXISTS {
+                AND none(id IN row.roleWideWithdrawals WHERE EXISTS {
+                    MATCH (tombstone:Withdrawal {id: id}) WHERE coalesce(tombstone.biographyRoleWide, true)
+                })
+                AND none(id IN row.unattributedWithdrawals WHERE EXISTS {
                     MATCH (:Withdrawal {id: id})
                 })
             MERGE (organization:Organization {id: row.organizationId})
@@ -74,7 +84,7 @@ internal sealed partial class GraphStore
                 position.legacyId = row.legacyId
             FOREACH (_ IN CASE WHEN row.groupId IS NULL THEN [] ELSE [1] END |
                 SET position.biographyGroupId = row.groupId, position.biographyAliases = row.aliases,
-                    position.biographyPeriods = row.periods
+                    position.biographyPeriods = row.periods, position.biographyWithdrawalKeys = row.roleWideWithdrawals
                 REMOVE position.legacyId, position.previousId)
             WITH person, document, row, position, organization
             CALL (position, row) {

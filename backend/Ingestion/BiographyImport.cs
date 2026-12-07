@@ -33,7 +33,7 @@ internal sealed class BiographyImport(
                 var fingerprint = JsonSerializer.SerializeToUtf8Bytes(
                     new
                     {
-                        projection = source == EcologieBiographyConnector.Source ? 4 : 3,
+                        projection = source == EcologieBiographyConnector.Source ? 5 : 3,
                         profile.Id, profile.GivenName, profile.FamilyName, profile.UpdatedAt,
                         Positions = profile.Positions.Select(position => position.OrganizationAttestation is { } attestation
                             ? position with

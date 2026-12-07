@@ -12,6 +12,6 @@ La qualification a utilisé Neo4j 5.26 sur un environnement isolé. Les notices 
 | Observation initiale sans date puis deux périodes disjointes | La mention sans date ne relie pas les deux mandats. |
 | Ancien identifiant réutilisé dans deux notices successives | Les références restent rattachées à leurs périodes respectives pendant les imports successifs. |
 | Purge antérieure à la migration | Une ancienne référence reconnue continue de masquer le mandat après correction, y compris si ses dates changent à nouveau. |
-| Retrait adressé à une ancienne référence partagée | Le retrait couvre les mandats indissociables avec cette référence. |
+| Retrait adressé à une ancienne référence partagée après migration | Les deux mandats couverts ont disparu des lectures publiques et ont été purgés. Un réimport inchangé puis une correction ultérieure les ont laissés masqués. Un retrait ciblé par alias conserve sa portée individuelle. |
 
 Une correction entièrement disjointe des observations précédentes peut demander une pièce supplémentaire pour établir sa continuité. Lorsqu’une référence purgée reste impossible à attribuer, la réconciliation conserve uniquement les expériences déjà actives et individuellement identifiables pour le périmètre concerné.

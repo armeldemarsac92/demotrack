@@ -16,6 +16,7 @@ internal sealed partial class GraphStore
                 -[proof:SUPPORTED_BY]->(document:SourceDocument {connector: $source})
             RETURN position.id AS id, coalesce(position.biographyGroupId, position.previousId, position.id) AS groupId,
                 position.biographyGroupId IS NOT NULL AS stable, coalesce(position.biographyAliases, []) AS aliases,
+                coalesce(position.biographyWithdrawalKeys, []) AS withdrawalKeys,
                 position.legacyId AS legacyId, document.collectedAt AS observedAt,
                 position.biographyPeriods AS scopedPeriods, false AS purged, false AS roleWide, document.id AS documentId,
                 coalesce(document.id IN state.currentDocumentIds, false) AS active,
@@ -25,13 +26,14 @@ internal sealed partial class GraphStore
             UNWIND withdrawal.biographyPeriods AS period
             RETURN withdrawal.id AS id, withdrawal.biographyGroupId AS groupId,
                 withdrawal.biographyStable AS stable, coalesce(withdrawal.biographyAliases, []) AS aliases,
+                coalesce(withdrawal.biographyWithdrawalKeys, []) AS withdrawalKeys,
                 withdrawal.biographyLegacyId AS legacyId, withdrawal.biographyObservedAt AS observedAt,
                 null AS scopedPeriods, true AS purged, coalesce(withdrawal.biographyRoleWide, false) AS roleWide,
                 null AS documentId, false AS active, period
             UNION ALL
             MATCH (withdrawal:Withdrawal)
             WHERE withdrawal.id STARTS WITH $prefix AND withdrawal.biographyGroupId IS NULL AND withdrawal.purgedAt IS NOT NULL
-            RETURN withdrawal.id AS id, null AS groupId, false AS stable, [] AS aliases, null AS legacyId,
+            RETURN withdrawal.id AS id, null AS groupId, false AS stable, [] AS aliases, [] AS withdrawalKeys, null AS legacyId,
                 null AS observedAt, null AS scopedPeriods, true AS purged, false AS roleWide, null AS documentId,
                 false AS active, null AS period
             """,
@@ -61,7 +63,8 @@ internal sealed partial class GraphStore
                 }
                 var active = observations.Any(row => (bool)row["active"] && periods.Contains(BiographyPeriod.Parse((string)row["period"])));
                 return new BiographyPositionHistory(entries.Key, groupId, stable, ((IList<object>)first["aliases"]).Cast<string>().ToArray(),
-                    first["legacyId"] as string, first["observedAt"] as string, periods, purged, roleWide, active);
+                    first["legacyId"] as string, first["observedAt"] as string, periods, purged, roleWide, active,
+                    observations.SelectMany(row => ((IList<object>)row["withdrawalKeys"]).Cast<string>()).Distinct(StringComparer.Ordinal).ToArray());
             }).ToArray();
         var knownIds = history.SelectMany(entry => entry.Aliases.Append(entry.Id).Append(entry.LegacyId)).OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
@@ -83,11 +86,13 @@ internal sealed partial class GraphStore
             var broadLegacyKeys = group.SelectMany(position => legacyKeys[position.Id])
                 .GroupBy(id => id).Where(keys => keys.Count() > 1).Select(keys => keys.Key).ToHashSet(StringComparer.Ordinal);
             // Before migration a withdrawal against a reused key cannot disambiguate its separate terms.
-            if (oldSingleton is null || (!oldSingleton.Stable && reused.Length > 0))
+            if (oldSingleton is null || reused.Length > 0)
                 broadLegacyKeys.Add(groupId);
+            // Role-wide keys follow the group across imports. Aliases identify an individual period.
             var roleWideWithdrawals = recorded.Where(entry => entry.RoleWide).Select(entry => entry.Id)
+                .Concat(recorded.SelectMany(entry => entry.WithdrawalKeys))
                 .Concat(broadLegacyKeys.Where(orphanWithdrawals.Contains))
-                .Concat(oldSingleton is { Stable: false } && reused.Length > 0 ? [groupId] : []).ToArray();
+                .Concat(reused.Length > 0 ? [groupId] : []).Distinct(StringComparer.Ordinal).ToArray();
             var previous = recorded.Where(entry => !entry.RoleWide && !recorded.Any(owner => owner.Aliases.Contains(entry.Id, StringComparer.Ordinal)))
                 .Select(entry => entry with
                 {
@@ -154,7 +159,7 @@ internal sealed partial class GraphStore
         string[] LegacyWithdrawals, string[] RoleWideWithdrawals, string[] UnattributedWithdrawals, string[] References);
 
     private sealed record BiographyPositionHistory(string Id, string GroupId, bool Stable, string[] Aliases, string? LegacyId,
-        string? ObservedAt, BiographyPeriod[] Periods, bool Purged, bool RoleWide, bool Active)
+        string? ObservedAt, BiographyPeriod[] Periods, bool Purged, bool RoleWide, bool Active, string[] WithdrawalKeys)
     {
         public int Similarity(BiographyPosition position)
         {

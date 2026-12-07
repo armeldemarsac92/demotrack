@@ -45,6 +45,9 @@ internal sealed partial class GraphStore
     private static string PositionNotWithdrawn(string position) => $$"""
         none(id IN [{{position}}.id, {{position}}.legacyId, {{position}}.previousId] + coalesce({{position}}.biographyAliases, [])
             WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+        AND none(id IN coalesce({{position}}.biographyWithdrawalKeys, []) WHERE EXISTS {
+            MATCH (withdrawal:Withdrawal {id: id}) WHERE coalesce(withdrawal.biographyRoleWide, true)
+        })
         """;
 
     private static readonly string VisiblePosition =
@@ -402,11 +405,19 @@ internal sealed partial class GraphStore
                 UNION
                 WITH $id AS id WHERE id STARTS WITH 'biographies:position:ecologie-'
                 MATCH (:Person {id: 'biographies:person:' + split(id, ':')[2]})-[:HELD]->(position:Position)
-                WHERE id IN position.biographyAliases
+                WHERE id IN position.biographyAliases OR id IN position.biographyWithdrawalKeys
                 RETURN DISTINCT id AS targetId
             }
             MERGE (withdrawal:Withdrawal {id: targetId})
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
+            WITH withdrawal
+            CALL (withdrawal) {
+                WITH withdrawal WHERE withdrawal.id STARTS WITH 'biographies:position:ecologie-'
+                MATCH (:Person {id: 'biographies:person:' + split(withdrawal.id, ':')[2]})-[:HELD]->(position:Position)
+                WHERE withdrawal.id IN position.biographyWithdrawalKeys
+                WITH DISTINCT withdrawal
+                SET withdrawal.biographyRoleWide = true
+            }
             RETURN withdrawal.id AS id
             """,
             new { id, reason, now }, write: true, cancellationToken);
