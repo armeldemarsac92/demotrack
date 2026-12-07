@@ -408,11 +408,17 @@ internal sealed partial class GraphStore
             UNION ALL
             WITH target AS canonical
             {{HatvpGovernmentIdentityMatch}}
+            WITH *, CASE WHEN mandate.kind = 'professional' THEN
+                [mandateProof.locator + '/description', mandateProof.locator + '/employeur',
+                    mandateProof.locator + '/dateDebut']
+                    + CASE WHEN mandate.endDate IS NOT NULL THEN [mandateProof.locator + '/dateFin'] ELSE [] END
+                ELSE [declarationProof.publicTitleLocator, mandateProof.locator, declarationProof.locator + '/general/dateDebutMandat']
+                    + CASE WHEN mandate.endDate IS NOT NULL THEN [declarationProof.locator + '/general/dateFinMandat'] ELSE [] END
+                END AS mandateLocators
             WITH *, hatvp {.*, externalId: declaration.externalId, version: declaration.version, filedAt: declarationProof.filedAt,
-                locator: declarationProof.locator, declaredStartDate: mandate.startDate, declaredEndDate: mandate.endDate,
-                locators: [declarationProof.publicTitleLocator, mandateProof.locator, declarationProof.locator + '/general/dateDebutMandat']
-                    + CASE WHEN mandate.endDate IS NOT NULL THEN [declarationProof.locator + '/general/dateFinMandat'] ELSE [] END,
-                nature: 'declaration'} AS hatvpEvidence
+                locator: CASE WHEN mandate.kind = 'professional' THEN head(mandateLocators) ELSE declarationProof.locator END,
+                declaredStartDate: mandate.startDate, declaredEndDate: mandate.endDate,
+                locators: mandateLocators, nature: 'declaration'} AS hatvpEvidence
             RETURN canonical, person.name AS name,
                 [{person: person, document: directory, name: person.name},
                     {person: jorf, document: archive, name: jorf.name},
@@ -421,7 +427,8 @@ internal sealed partial class GraphStore
                 [directory {.*, locator: link.dilaLocator, nature: 'observed'}, act.evidence, hatvpEvidence] AS evidence,
                 [act] AS acts,
                 [{observedId: assignment.id, declaredId: mandate.id,
-                    declaration: hatvpEvidence, appointment: act.evidence}] AS governmentMandates
+                    decisionId: act.decision.id, declaration: hatvpEvidence, appointment: act.evidence,
+                    publicOffice: mandate.kind = 'professional'}] AS governmentMandates
         }
         WITH canonical, min(name) AS name,
             reduce(members = [], entry IN collect(observed) | members + entry) AS observations,
