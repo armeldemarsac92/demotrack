@@ -2,7 +2,7 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    private static string CurrentOrganizationSirens => $$"""
+    private static string CurrentOrganizationSirenRecords => $$"""
         MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document:SourceDocument)
         WITH DISTINCT organization, record, recordProof, document
         WHERE ({{AttestedOrganizationSiren}} IS NOT NULL OR record.siret IS NOT NULL)
@@ -15,6 +15,10 @@ internal sealed partial class GraphStore
             AND NOT coalesce(record.isDirectory, false)
             AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
             AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+        """;
+
+    private static string CurrentOrganizationSirens => $$"""
+        {{CurrentOrganizationSirenRecords}}
         RETURN collect(DISTINCT {{AttestedOrganizationSiren}}) AS sirens, collect(DISTINCT record.siret) AS sirets,
             reduce(sources = [], evidence IN collect(DISTINCT CASE WHEN {{AttestedOrganizationSiren}} IS NOT NULL
                 AND coalesce(recordProof.locator, record.locator) IS NOT NULL

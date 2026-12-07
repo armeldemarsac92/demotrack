@@ -62,6 +62,10 @@ internal static class PublicApi
             ValidId(id) ? Found(await graph.ReadCanonicalIdentityAsync(id, token)) : InvalidId());
         api.MapGet("/persons/{id}/career", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.CareerAsync, token));
+        api.MapGet("/persons/{id}/declared-collaborations", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            ValidAssemblyPersonId(id)
+                ? ParliamentPageAsync(graph, id, page, pageSize, graph.DeclaredCollaborationsAsync, token)
+                : Task.FromResult(InvalidId()));
         api.MapGet("/persons/{id}/decisions", async (GraphStore graph, string id, CancellationToken token) =>
         {
             if (!ValidId(id))
@@ -272,6 +276,13 @@ internal static class PublicApi
 
     private static bool ValidId(string id) =>
         id.Length is > 0 and <= 128 && id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-' or '_' or ' ');
+
+    private static bool ValidAssemblyPersonId(string id)
+    {
+        const string prefix = "assemblee:person:PA";
+        return id.Length > prefix.Length && id.StartsWith(prefix, StringComparison.Ordinal)
+            && id.AsSpan(prefix.Length).IndexOfAnyExceptInRange('0', '9') < 0;
+    }
 
     private static bool ValidSearch(string? query, string? kind, string? career, string? organizationId) =>
         (query?.Length ?? 0) <= 120 && kind is null or "person" or "organization"

@@ -4,6 +4,29 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
+    public Task<Dictionary<string, object?>[]> DeclaredCollaborationsAsync(string id, int skip, int limit, CancellationToken token) =>
+        MapsAsync($$"""
+            MATCH (assembly:SourceState {id: 'assemblee'}), (hatvp:SourceState {id: 'hatvp'})
+            WITH assembly, hatvp WHERE NOT coalesce(assembly.internalOnly, false) AND NOT coalesce(hatvp.internalOnly, false)
+            MATCH (deputy:Person {id: $deputyId})-[identity:SUPPORTED_BY]->(:SourceDocument {id: assembly.currentDocumentId})
+            MATCH (record:OrganizationRecord {documentId: hatvp.currentDocumentId})<-[:DESCRIBED_BY]-(organization:Organization)
+            WHERE record.type = 'Organisme déclaré'
+                AND toLower(normalize(trim(record.name))) = toLower(normalize(trim(identity.name)))
+            MATCH (organization)<-[:AT]-(role:Position {kind: 'professional'})<-[:HELD]-(declarant:Person)
+            WHERE {{HatvpParliamentaryEmploymentTitle("role.title")}}
+            MATCH (declarant)<-[:OBSERVED_IDENTITY]-(:IdentityLink {active: true})<-[:RESOLVED_FROM]-(target:CanonicalPerson)
+            WITH DISTINCT target
+            {{CanonicalIdentityForTargets}}
+            WITH members, excludedPositions, corroboratedMandates, canonical {.id, name: name, kind: 'person'} AS collaborator
+            CALL (members, excludedPositions, corroboratedMandates, collaborator) {
+                {{CanonicalCareerRoles}}
+                WITH * WHERE employer.id = $deputyId
+                {{PersonCareerData("careerSources", "sector", resolveEmployer: true, occupant: "collaborator")}}
+                RETURN data
+            }
+            {{PersonCareerPage}}
+            """, new { deputyId = id, id = (string?)null, skip, limit }, token);
+
     private static string EmploymentDatePrecision(string value) => $$"""
         CASE size({{value}}) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' WHEN 19 THEN 'second' END
         """;
@@ -37,11 +60,11 @@ internal sealed partial class GraphStore
                     WHERE other <> organization OR otherRecord <> record
                 }
             CALL (organization) {
-                {{CurrentOrganizationSirens}}
+                RETURN EXISTS { {{CurrentOrganizationSirenRecords}} } AS hasLegalIdentifier
             }
             WITH toLower(normalize(trim(record.name))) AS employerName,
                 left(position.startDate, 10) AS startDate, left(position.endDate, 10) AS endDate
-            WHERE size(sirens) = 0 AND size(sirets) = 0 AND employerName <> toLower(normalize(trim(person.name)))
+            WHERE NOT hasLegalIdentifier AND employerName <> toLower(normalize(trim(person.name)))
             WITH employerName, toString({{EarliestPossibleDay("startDate")}}) AS earliestStart,
                 toString({{LatestPossibleDay("startDate")}}) AS latestStart,
                 toString({{EarliestPossibleDay("endDate")}}) AS earliestEnd,

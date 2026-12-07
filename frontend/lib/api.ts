@@ -295,18 +295,18 @@ export function withQuery(path: string, query: Record<string, string | number | 
   return search ? `${path}?${search}` : path;
 }
 
-export function fetchApi(path: string) {
+export function fetchApi(path: string, timeoutMs = 10_000) {
   const origin = process.env.DEMOTRACK_API_URL ?? "http://localhost:5080";
   return fetch(new URL(path, origin), {
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: { Accept: "application/json" },
   });
 }
 
-export async function getApi<T>(path: string): Promise<T | null> {
-  const response = await fetchApi(path);
+export async function getApi<T>(path: string, timeoutMs?: number): Promise<T | null> {
+  const response = await fetchApi(path, timeoutMs);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Réponse API ${response.status}`);
   return response.json();

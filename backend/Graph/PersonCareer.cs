@@ -10,14 +10,19 @@ internal sealed partial class GraphStore
 
     private const string PersonCareerOrder = "ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC, data.id";
 
-    private static string PersonCareerEntry(string sources, string sector = "position.sector", bool resolveEmployer = false) => $$"""
+    private static string PersonCareerData(string sources, string sector = "position.sector",
+        bool resolveEmployer = false, string? occupant = null) => $$"""
         WITH position { .id, title: coalesce(proof.title, position.title), .status, sector: {{sector}}, .kind,
             startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
             endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
-            observedAt: document.publishedAt, sources: {{sources}} } AS role,
+            observedAt: document.publishedAt, sources: {{sources}}{{(occupant is null ? "" : ", person: " + occupant)}} } AS role,
             {{OrganizationEntity}} AS organization{{(resolveEmployer ? ", employer" : "")}}
-        RETURN {{(resolveEmployer ? "CASE WHEN employer IS NOT NULL THEN role {.*, employer: employer, organization: null} ELSE role {.*, organization: organization} END"
+        WITH {{(resolveEmployer ? "CASE WHEN employer IS NOT NULL THEN role {.*, employer: employer, organization: null} ELSE role {.*, organization: organization} END"
             : "role {.*, organization: organization}")}} AS data
+        """;
+
+    private static string PersonCareerPage => $$"""
+        RETURN data
         {{PersonCareerOrder}}
         SKIP $skip LIMIT $limit
         """;
@@ -25,11 +30,11 @@ internal sealed partial class GraphStore
     private static string CanonicalCareerMatch => $$"""
         UNWIND members AS observed
         WITH observed.person AS person, observed.document AS document, excludedPositions, corroboratedMandates
-        CALL (person) {
+        CALL (person, document) {
             {{PersonCareerMatch}}
-            RETURN position, proof, document AS careerDocument, relation, organization, record
+            RETURN position, proof, relation, organization, record
         }
-        WITH * WHERE careerDocument = document AND NOT position.id IN excludedPositions AND {{VisiblePosition}}
+        WITH * WHERE NOT position.id IN excludedPositions AND {{VisiblePosition}}
         """;
 
     private static string ConsolidatedDeclaredActivities => $$"""
@@ -80,10 +85,9 @@ internal sealed partial class GraphStore
             UNWIND CASE WHEN repeated THEN entries ELSE [] END AS entry
             WITH DISTINCT entry.organization AS organization
             CALL (organization) {
-                {{CurrentOrganizationSirens}}
+                {{CurrentOrganizationSirenRecords}}
+                RETURN {{AttestedOrganizationSiren}} AS siren, record.siret AS siret
             }
-            UNWIND CASE WHEN size(sirens) = 0 THEN [null] ELSE sirens END AS siren
-            UNWIND CASE WHEN size(sirets) = 0 THEN [null] ELSE sirets END AS siret
             RETURN count(DISTINCT siren) <= 1 AND count(DISTINCT siret) <= 1 AS consistentEmployer
         }
         WITH entries, head(entries) AS representative, repeated AND consistentEmployer AS consolidate
@@ -97,7 +101,7 @@ internal sealed partial class GraphStore
             entry.sector AS sector, entry.employer AS employer
         """;
 
-    private static string CanonicalCareer => $$"""
+    private static string CanonicalCareerRoles => $$"""
         {{CanonicalCareerMatch}}
         WITH *, [mandate IN corroboratedMandates WHERE none(other IN corroboratedMandates WHERE
             other.observedId = mandate.observedId AND other.decisionId <> mandate.decisionId) | mandate.declaredId]
@@ -110,7 +114,12 @@ internal sealed partial class GraphStore
             proofs + [source IN [mandate.declaration, mandate.appointment]
                 WHERE none(existing IN proofs WHERE existing.id = source.id AND existing.locator = source.locator)]) AS careerSources
         {{ConsolidatedDeclaredActivities}}
-        {{PersonCareerEntry("careerSources", "sector", resolveEmployer: true)}}
+        """;
+
+    private static string CanonicalCareer => $$"""
+        {{CanonicalCareerRoles}}
+        {{PersonCareerData("careerSources", "sector", resolveEmployer: true)}}
+        {{PersonCareerPage}}
         """;
 
     public Task<Dictionary<string, object?>[]> CareerAsync(string id, int skip, int limit, CancellationToken token) =>
@@ -118,6 +127,7 @@ internal sealed partial class GraphStore
             ? MapsAsync(CanonicalIdentityMatch + CanonicalCareer, new { id, skip, limit }, token)
             : MapsAsync(ActiveSnapshot + PersonCareerMatch + $$"""
                 WHERE person.id = $id AND {{VisiblePosition}}
-                {{PersonCareerEntry("[" + PositionEvidence + "]")}}
+                {{PersonCareerData("[" + PositionEvidence + "]")}}
+                {{PersonCareerPage}}
                 """, new { id, skip, limit }, token);
 }

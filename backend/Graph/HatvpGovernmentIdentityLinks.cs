@@ -288,17 +288,19 @@ internal sealed partial class GraphStore
         WHERE NOT coalesce(link.reconciliationDisabled, false) AND link.reviewSequence = link.projectedSequence
         MATCH (link)-[:BASED_ON {role: 'dila'}]->(directory:SourceDocument {imported: true, connector: 'dila'}),
             (link)-[:BASED_ON {role: 'hatvp'}]->(hatvp:SourceDocument {imported: true, connector: 'hatvp'}),
-            (link)-[:BASED_ON {role: 'jorf'}]->(archive:SourceDocument {imported: true, connector: 'jorf'}),
-            (link)-[:OBSERVED_IDENTITY {role: 'dila'}]->(person:Person),
+            (link)-[:BASED_ON {role: 'jorf'}]->(archive:SourceDocument {imported: true, connector: 'jorf'})
+        MATCH (:SourceState {id: 'dila', currentDocumentId: directory.id}),
+            (:SourceState {id: 'hatvp', currentDocumentId: hatvp.id})
+        WITH DISTINCT canonical, link, directory, hatvp, archive
+        MATCH (link)-[:OBSERVED_IDENTITY {role: 'dila'}]->(person:Person),
             (link)-[:OBSERVED_IDENTITY {role: 'declarant'}]->(declarant:Person),
-            (link)-[:OBSERVED_IDENTITY {role: 'jorf'}]->(jorf:Person),
-            (link)-[:USES_POSITION {role: 'dila-assignment'}]->(assignment:Position),
+            (link)-[:OBSERVED_IDENTITY {role: 'jorf'}]->(jorf:Person)
+        WHERE canonical.id = 'canonical:person:' + person.id
+        WITH DISTINCT canonical, link, directory, hatvp, archive, person, declarant, jorf
+        MATCH (link)-[:USES_POSITION {role: 'dila-assignment'}]->(assignment:Position),
             (link)-[:USES_POSITION {role: 'hatvp-mandate'}]->(mandate:Position),
             (link)-[:USES_DECLARATION {role: 'hatvp-declaration'}]->(declaration:Declaration),
             (link)-[:USES_DECISION {role: 'jorf-appointment'}]->(decision:Decision)
-        MATCH (:SourceState {id: 'dila', currentDocumentId: directory.id}),
-            (:SourceState {id: 'hatvp', currentDocumentId: hatvp.id})
-        WHERE canonical.id = 'canonical:person:' + person.id
         WITH *, person AS linkedPerson, coalesce(toLower(assignment.title) IN {{PrimeMinisterTitles}}, false) AS linkedPrimeMinister
         {{GovernmentIdentityCandidates(publicRead: true)}}
         UNWIND candidates AS candidate
