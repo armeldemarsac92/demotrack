@@ -80,11 +80,11 @@ internal sealed partial class GraphStore
             size(matches) = 1 AS uniqueCorroboration
         """;
 
-    private static string EmployerRecords => $$"""
+    private static string EmployerRecords(bool includeDeclarants) => $$"""
         CALL () {
             {{DocumentedEmployerRoleIds}}
         }
-        {{EmployerRecordsUsing("documentedRoles")}}
+        {{EmployerRecordsUsing("documentedRoles", includeDeclarants)}}
         """;
 
     private static string DocumentedEmployerRoleIds => $$"""
@@ -92,7 +92,16 @@ internal sealed partial class GraphStore
         RETURN collect(candidatePosition.id) AS documentedRoles
         """;
 
-    private static string EmployerRecordsUsing(string documentedRoles) => $$"""
+    private const string EmployerCandidateDeclarant = """
+        CASE WHEN document.connector = 'hatvp' AND position.kind = 'professional'
+            AND NOT coalesce(document.internalOnly, false)
+            AND recordProof.nature = 'declaration' AND proof.nature = 'declaration'
+            AND proof.locator CONTAINS '/activProfCinqDerniereDto/items[' AND recordProof.locator = proof.locator
+            AND NOT coalesce(position.dateConflict, false) AND NOT coalesce(proof.dateConflict, false)
+            THEN person.id END AS declarantId,
+        """;
+
+    private static string EmployerRecordsUsing(string documentedRoles, bool includeDeclarants = false) => $$"""
         MATCH (state:SourceState)
         WHERE state.id IN $sources
             AND NOT coalesce(state.internalOnly, false)
@@ -111,28 +120,23 @@ internal sealed partial class GraphStore
                 OR document.connector = 'hatvp' AND coalesce(proof.sector, position.sector) IS NULL
                     AND position.kind IN ['professional', 'consulting', 'management'])
         WITH document, organization, record, trim(record.name) AS name,
-            CASE WHEN document.connector = 'hatvp' AND position.kind = 'professional'
-                AND NOT coalesce(document.internalOnly, false)
-                AND recordProof.nature = 'declaration' AND proof.nature = 'declaration'
-                AND proof.locator CONTAINS '/activProfCinqDerniereDto/items[' AND recordProof.locator = proof.locator
-                AND NOT coalesce(position.dateConflict, false) AND NOT coalesce(proof.dateConflict, false)
-                THEN person.id END AS declarantId,
+            {{(includeDeclarants ? EmployerCandidateDeclarant : "")}}
             CASE WHEN document.connector = 'hatvp' THEN position.id ELSE record.id + '|' + position.id END AS mention
         WHERE size(name) >= 3 AND size(name) <= 180
-        WITH document, organization, record, toLower(name) AS key, name, mention, declarantId
+        WITH document, organization, record, toLower(name) AS key, name, mention{{(includeDeclarants ? ", declarantId" : "")}}
         """;
 
-    private static string EmployerCandidateGroups => $$"""
-        {{EmployerRecords}}
-        WITH DISTINCT key, name, organization, record, document, mention, declarantId ORDER BY mention
+    private static string EmployerCandidateGroups(bool includeDeclarants = false) => $$"""
+        {{EmployerRecords(includeDeclarants)}}
+        WITH DISTINCT key, name, organization, record, document, mention{{(includeDeclarants ? ", declarantId" : "")}} ORDER BY mention
         WITH key, min(name) AS name, count(DISTINCT organization) AS mentions,
             collect(DISTINCT {record: record, document: document}) AS evidence,
-            collect(DISTINCT mention) AS inputs, collect(DISTINCT declarantId) AS declarants
+            collect(DISTINCT mention) AS inputs{{(includeDeclarants ? ", collect(DISTINCT declarantId) AS declarants" : "")}}
         OPTIONAL MATCH (candidate:EmployerCandidateSearch {id: key})
         """;
 
-    private const string EmployerCandidateDue = """
-        WITH key, name, mentions, evidence, inputs, declarants, datetime(candidate.checkedAt) AS checkedAt,
+    private static string EmployerCandidateDue(bool includeDeclarants = false) => $$"""
+        WITH key, name, mentions, evidence, inputs{{(includeDeclarants ? ", declarants" : "")}}, datetime(candidate.checkedAt) AS checkedAt,
             coalesce(candidate.checkedInputs <> inputs, false) AS inputsChanged, candidate
         WHERE checkedAt IS NULL OR inputsChanged OR (
             size(coalesce(candidate.sirens, [])) = 0
@@ -166,8 +170,8 @@ internal sealed partial class GraphStore
     {
         var rows = await ExecuteAsync(
             $$"""
-            {{EmployerCandidateGroups}}
-            {{EmployerCandidateDue}}
+            {{EmployerCandidateGroups()}}
+            {{EmployerCandidateDue()}}
             RETURN count(*) AS ready
             """, new
             {
@@ -187,7 +191,7 @@ internal sealed partial class GraphStore
             .Single()["verifiedFilings"];
         var rows = await ExecuteAsync(
             $$"""
-            {{EmployerCandidateGroups}}
+            {{EmployerCandidateGroups(includeDeclarants: true)}}
             CALL (candidate, evidence, inputs) {
                 WITH candidate, evidence WHERE candidate.checkedAt IS NOT NULL
                 FOREACH (_ IN CASE WHEN candidate.checkedInputs IS NULL THEN [1] ELSE [] END |
@@ -205,7 +209,7 @@ internal sealed partial class GraphStore
                 MERGE (record)-[:HAS_IDENTIFIER_CANDIDATES]->(candidate)
                 MERGE (candidate)-[:BASED_ON]->(evidenceDocument)
             }
-            {{EmployerCandidateDue}}
+            {{EmployerCandidateDue(includeDeclarants: true)}}
             WITH key, name, mentions, evidence, inputs, checkedAt, inputsChanged,
                 CASE WHEN checkedAt IS NULL AND size(declarants) > 1 THEN
                     size([filings IN $verifiedFilings WHERE any(filing IN filings WHERE filing IN declarants)]) > 1
