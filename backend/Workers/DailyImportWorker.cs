@@ -173,12 +173,12 @@ internal sealed class DailyImportWorker(
         var biographiesEnabled = configuration.GetValue("Sync:Sources:biographies", true);
         var hatvpParliamentEnabled = configuration.GetValue("Sync:Sources:hatvp", true) &&
             (configuration.GetValue("Sync:Sources:senat", true) || configuration.GetValue("Sync:Sources:assemblee", true));
-        return jobs.Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
+        var senatAgasEnabled = configuration.GetValue<bool>(SenatAgasConnector.EnabledKey);
+        return jobs.Where(job => job.Name != SenatAgasConnector.Source || senatAgasEnabled)
+            .Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
         {
             "wikidata" or EcologieBiographyConnector.Source => biographiesEnabled,
             GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
-            SenatAgasConnector.Source => configuration.GetValue<bool>(SenatAgasConnector.EnabledKey) &&
-                configuration.GetValue($"Sync:Sources:{SenatAgasConnector.Source}", true),
             "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
                 (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
             "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
