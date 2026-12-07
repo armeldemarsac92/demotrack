@@ -7,12 +7,20 @@ type LobbyingPeriod = {
   publishedAt: string | null;
 };
 
-type LobbyingActivity = LobbyingPeriod & { subject: string; domains: string[] };
+type LobbyingAction = {
+  types: string[];
+  decisionTypes: string[];
+  publicOfficialCategories: string[];
+  locator: string;
+};
+
+type LobbyingActivity = LobbyingPeriod & { subject: string; domains: string[]; actions: LobbyingAction[] };
+type LobbyingExercise = LobbyingPeriod & { expenseBandEuro: string | null };
 type LobbyingClient = { name: string; isFormer: boolean | null };
 
-export type CanonicalLobbyingItem = (LobbyingActivity | LobbyingPeriod | LobbyingClient) & {
+export type CanonicalLobbyingItem = (LobbyingActivity | LobbyingExercise | LobbyingClient) & {
   observationId: string;
-  proof: CanonicalSource & { collectedAt: string };
+  proof: CanonicalSource & { collectedAt: string; updatedAt: string | null };
 };
 
 type CanonicalLobbyingPage = {

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -15,7 +16,7 @@ internal static class ObservationStaging
             sector text, original_type text, former_names text[], identifiers text[], invalid_siret boolean,
             subject_key text, object_key text, temporal_status text, effective_from date, effective_to date,
             text_id text, article_id text, excerpt text, published_on date, signed_on date,
-            context_locator text, context_excerpt text,
+            context_locator text, context_excerpt text, government_act_silent boolean,
             withdrawal_scopes text[], withdrawal_ids text[], carry_withdrawals boolean[], withdrawal_group text,
             withdrawal_group_member text,
             effective_from_precision text, effective_to_precision text, effective_from_raw text, effective_to_raw text,
@@ -23,7 +24,7 @@ internal static class ObservationStaging
             provider_id text, provider_version text, filed_value text, filed_precision text,
             employer_person_key text, employer_position_key text, municipality_code text, municipality_code_locator text,
             lobbying_exercise_id bigint, lobbying_published_at timestamp, lobbying_publication_value text,
-            lobbying_domains text[], lobbying_former_client boolean,
+            lobbying_domains text[], lobbying_former_client boolean, lobbying_expense_band_euro text, lobbying_actions jsonb,
             prevention_reference_url text, ethics_outcome text, recusal_scope text, recusal_transfer_to text,
             suppressed boolean NOT NULL DEFAULT false
         ) ON COMMIT DROP
@@ -174,10 +175,10 @@ internal static class ObservationStaging
 
         INSERT INTO ingestion.nominal_decision_observation (
             observation_id, batch_id, person_key, decision_kind, text_id, article_id, title, excerpt, published_on,
-            signed_on, effective_on, context_locator, context_excerpt)
+            signed_on, effective_on, context_locator, context_excerpt, government_act_silent)
         SELECT stage.observation_id, @id, stage.subject_key, stage.business_kind, stage.text_id, stage.article_id,
                stage.first_label, stage.excerpt, stage.published_on, stage.signed_on, stage.effective_from,
-               stage.context_locator, stage.context_excerpt
+               stage.context_locator, stage.context_excerpt, coalesce(stage.government_act_silent, false)
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'nominal_decision';
 
@@ -189,9 +190,10 @@ internal static class ObservationStaging
         WHERE NOT stage.suppressed AND stage.kind = 'declaration';
 
         INSERT INTO ingestion.lobbying_exercise_observation (
-            observation_id, batch_id, organization_key, exercise_id, starts_on, ends_on, published_at, publication_value)
+            observation_id, batch_id, organization_key, exercise_id, starts_on, ends_on, published_at, publication_value,
+            expense_band_euro)
         SELECT observation_id, @id, subject_key, lobbying_exercise_id, effective_from, effective_to,
-               lobbying_published_at, lobbying_publication_value
+               lobbying_published_at, lobbying_publication_value, lobbying_expense_band_euro
         FROM observation_stage WHERE NOT suppressed AND kind = 'lobbying_exercise';
 
         INSERT INTO ingestion.lobbying_activity_observation (
@@ -200,6 +202,16 @@ internal static class ObservationStaging
         SELECT observation_id, @id, subject_key, lobbying_exercise_id, second_label, first_label, lobbying_domains,
                lobbying_published_at, lobbying_publication_value, normalized_label
         FROM observation_stage WHERE NOT suppressed AND kind = 'lobbying_activity';
+
+        INSERT INTO ingestion.lobbying_action_detail (
+            activity_observation_id, ordinal, locator, types, decision_types, public_official_categories)
+        SELECT stage.observation_id, action.ordinal, detail.locator, detail.types, detail."decisionTypes",
+               detail."publicOfficialCategories"
+        FROM observation_stage AS stage
+        CROSS JOIN LATERAL jsonb_array_elements(stage.lobbying_actions) WITH ORDINALITY AS action(value, ordinal)
+        CROSS JOIN LATERAL jsonb_to_record(action.value) AS detail(
+            locator text, types text[], "decisionTypes" text[], "publicOfficialCategories" text[])
+        WHERE NOT stage.suppressed AND stage.kind = 'lobbying_activity';
 
         INSERT INTO ingestion.lobbying_client_observation (
             observation_id, batch_id, organization_key, identifier_type, identifier, client_name, is_former, search_text)
@@ -266,13 +278,13 @@ internal static class ObservationStaging
                 entity_key, first_label, second_label, normalized_label, business_kind, sector, original_type,
                 former_names, identifiers, invalid_siret, subject_key, object_key, temporal_status,
                 effective_from, effective_to, text_id, article_id, excerpt, published_on, signed_on,
-                context_locator, context_excerpt, withdrawal_scopes, withdrawal_ids, carry_withdrawals, withdrawal_group,
+                context_locator, context_excerpt, government_act_silent, withdrawal_scopes, withdrawal_ids, carry_withdrawals, withdrawal_group,
                 withdrawal_group_member,
                 effective_from_precision, effective_to_precision, effective_from_raw, effective_to_raw,
                 temporal_conflict, declared_retained, source_published_on, provider_id, provider_version, filed_value, filed_precision,
                 employer_person_key, employer_position_key, municipality_code, municipality_code_locator,
                 lobbying_exercise_id, lobbying_published_at,
-                lobbying_publication_value, lobbying_domains, lobbying_former_client,
+                lobbying_publication_value, lobbying_domains, lobbying_former_client, lobbying_expense_band_euro, lobbying_actions,
                 prevention_reference_url, ethics_outcome, recusal_scope, recusal_transfer_to)
             FROM STDIN (FORMAT BINARY)
             """, cancellationToken);
@@ -315,6 +327,7 @@ internal static class ObservationStaging
             await WriteDateAsync(decision?.SignedOn ?? recusal?.SignedOn);
             await WriteTextAsync(decision?.ContextLocator);
             await WriteTextAsync(decision?.ContextExcerpt);
+            await WriteBooleanAsync(decision?.GovernmentActSilent);
             var withdrawalKeys = evidence.WithdrawalKeys?.GroupBy(key => (key.Scope, key.Key))
                 .Select(group => group.MaxBy(key => key.CarryForward)!).ToArray();
             await WriteListAsync(withdrawalKeys?.Select(key => key.Scope).ToArray());
@@ -360,6 +373,12 @@ internal static class ObservationStaging
             await WriteTextAsync(exercise?.PublicationValue ?? lobbyingActivity?.PublicationValue);
             await WriteListAsync(lobbyingActivity?.Domains);
             await WriteBooleanAsync((observation as LobbyingClientObservation)?.IsFormer);
+            await WriteTextAsync(exercise?.ExpenseBandEuro);
+            if (lobbyingActivity is { Actions.Length: > 0 })
+                await import.WriteAsync(JsonSerializer.Serialize(lobbyingActivity.Actions, JsonSerializerOptions.Web),
+                    NpgsqlDbType.Jsonb, cancellationToken);
+            else
+                await import.WriteNullAsync(cancellationToken);
             await WriteTextAsync(opinion?.ReferenceUrl ?? recusal?.ReferenceUrl);
             await WriteTextAsync(opinion?.Outcome);
             await WriteTextAsync(recusal?.Scope);

@@ -74,6 +74,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                         parameters, transaction, cancellationToken: token));
                 await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, message.Source, token);
                 await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, message.Source, token);
+                if (message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
+                    await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
+                await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);
             }
             // The original consumer committed these durable requests with its receipt.
             if (!current.Received)

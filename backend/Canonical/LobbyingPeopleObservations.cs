@@ -42,7 +42,7 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
                 };
                 observations.Add(new LobbyingExerciseObservation(
                     exerciseEvidence, organizationId, exercise.Identifier, exercise.StartsAt, exercise.EndsAt,
-                    publishedAt, exercise.PublishedAt));
+                    publishedAt, exercise.PublishedAt, exercise.ExpenseBandEuro));
                 received++;
 
                 foreach (var entry in exercise.Activities)
@@ -60,7 +60,9 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
                         ]
                     };
                     observations.Add(new LobbyingActivityObservation(activityEvidence, organizationId, exercise.Identifier,
-                        entry.Identifier, entry.Subject, entry.Domains, activityPublishedAt, entry.PublishedAt));
+                        entry.Identifier, entry.Subject, entry.Domains, activityPublishedAt, entry.PublishedAt,
+                        entry.Actions.Select(action => new LobbyingActionDetails(
+                            action.Types, action.PublicOfficialCategories, action.DecisionTypes, action.Locator)).ToArray()));
                     received++;
                 }
             }
@@ -133,7 +135,7 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
 
         var document = snapshot.Document;
         return new ObservationSnapshot(SourceKey,
-            new ObservationDocument(document.ExternalId, $"{document.Filename}:lobbying-facts-v1", document.Producer, document.Title,
+            new ObservationDocument(document.ExternalId, $"{document.Filename}:lobbying-facts-v2", document.Producer, document.Title,
                 document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
                 PublishedOn: null, document.Sha256, snapshot.ExportLastModified?.ToUniversalTime()),
             observations, received, rejected, new Dictionary<string, int>

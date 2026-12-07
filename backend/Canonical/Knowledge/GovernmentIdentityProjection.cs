@@ -1,0 +1,276 @@
+using System.Globalization;
+using System.Text;
+using Dapper;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical.Knowledge;
+
+internal static class GovernmentIdentityProjection
+{
+    public static async Task ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        using var activity = Telemetry.Activities.StartActivity("canonical.resolve.government_appointment");
+        var candidates = await connection.QueryAsync<AppointmentCandidate>(new CommandDefinition(ReadAppointments,
+            transaction: transaction, cancellationToken: token));
+        var matches = candidates.Select(ReadAppointment).OfType<Appointment>()
+            .OrderByDescending(appointment => appointment.Candidate.ReferenceId.Contains('#'))
+            .ThenBy(appointment => appointment.Candidate.ReferenceId, StringComparer.Ordinal)
+            .DistinctBy(appointment => (appointment.Candidate.DilaObservationId, appointment.Candidate.JorfObservationId))
+            .ToArray();
+        var appointments = matches.GroupBy(appointment => (appointment.Candidate.DilaObservationId, appointment.Candidate.TextId))
+            .Where(group => group.Count() == 1).Select(group => group.Single())
+            .GroupBy(appointment => appointment.Candidate.JorfObservationId)
+            .Where(group => group.Count() == 1).Select(group => group.Single()).ToArray();
+
+        var names = appointments.Select(appointment => appointment.Candidate.NormalizedName).Distinct().ToArray();
+        var declarations = names.Length == 0 ? [] : (await connection.QueryAsync<MandateCandidate>(
+            new CommandDefinition(ReadDeclarations, new { names }, transaction, cancellationToken: token))).ToArray();
+        var byName = declarations.ToLookup(mandate => mandate.NormalizedName);
+        var confirmed = appointments.SelectMany(appointment => byName[appointment.Candidate.NormalizedName]
+                .Where(mandate => Corroborates(appointment, mandate))
+                .Select(mandate => (Appointment: appointment, Mandate: mandate)))
+            .GroupBy(match => match.Mandate.HatvpId)
+            .Where(group => group.Count() == 1).Select(group => group.Single()).ToArray();
+
+        var parameters = new
+        {
+            HatvpIds = confirmed.Select(match => match.Mandate.HatvpId).ToArray(),
+            CanonicalIds = confirmed.Select(match => match.Appointment.Candidate.CanonicalId).ToArray(),
+            JorfIds = confirmed.Select(match => match.Appointment.Candidate.JorfId).ToArray(),
+            DilaObservations = confirmed.Select(match => match.Appointment.Candidate.DilaObservationId).ToArray(),
+            JorfObservations = confirmed.Select(match => match.Appointment.Candidate.JorfObservationId).ToArray(),
+            MandateObservations = confirmed.Select(match => match.Mandate.HatvpObservationId).ToArray(),
+            FilingObservations = confirmed.Select(match => match.Mandate.HatvpDeclarationObservationId).ToArray(),
+            References = confirmed.Select(match => match.Appointment.Candidate.ReferenceId).ToArray(),
+            OfficialReferences = confirmed.Select(match => match.Appointment.OfficialReference).ToArray(),
+            StartsOn = confirmed.Select(match => match.Appointment.StartsOn).ToArray(),
+            UsesSignature = confirmed.Select(match => match.Appointment.Candidate.EffectiveOn is null).ToArray()
+        };
+        await connection.ExecuteAsync(new CommandDefinition(WriteProofs, parameters, transaction, cancellationToken: token));
+    }
+
+    private static Appointment? ReadAppointment(AppointmentCandidate candidate)
+    {
+        if (candidate.SignedOn is not { } signedOn || signedOn > candidate.PublishedOn
+            || candidate.PublishedOn > candidate.ObservedOn
+            || !candidate.JorfLocator.EndsWith($"({candidate.ArticleId})", StringComparison.Ordinal)
+            || (candidate.ContextExcerpt is null) != (candidate.ContextLocator is null)
+            || candidate.ContextLocator is { } context && (context == candidate.JorfLocator
+                || !context.EndsWith($"({candidate.ArticleId})", StringComparison.Ordinal))
+            || JorfConnector.ReadGovernmentAppointmentProof(candidate.Title, candidate.ArticleId,
+                candidate.Excerpt, candidate.ContextExcerpt, signedOn) is not { GovernmentRole: { } governmentRole } fact
+            || !JorfAppointmentEvidence.SameName(candidate.DilaName, fact.PersonName)
+            || !JorfAppointmentEvidence.SameName(candidate.JorfName, fact.PersonName)
+            || DateText(candidate.EffectiveOn) != fact.EffectiveAt)
+        {
+            return null;
+        }
+
+        var role = Office(governmentRole);
+        var directoryRole = Office(candidate.DilaTitle);
+        var directoryOrganization = Office(candidate.DilaOrganization);
+        var portfolio = Portfolio(role);
+        var primeMinister = role == "premier ministre";
+        if (primeMinister ? directoryRole != role || directoryOrganization != role
+            : !IsMinisterialPortfolio(portfolio) || !DirectoryTitleMatches(directoryRole, role, portfolio)
+              || directoryOrganization != role)
+        {
+            return null;
+        }
+
+        var startsOn = candidate.EffectiveOn ?? (candidate.GovernmentActSilent ? signedOn : (DateOnly?)null);
+        var reference = candidate.DilaReferences.Cast<string>().Order(StringComparer.Ordinal)
+            .FirstOrDefault(url => NominalDocumentRule.ReferenceId(url) == candidate.ReferenceId);
+        return reference is not null && startsOn is { } date && date <= candidate.ObservedOn
+            ? new Appointment(candidate, fact.PersonName, portfolio, primeMinister, date, reference)
+            : null;
+    }
+
+    private static bool Corroborates(Appointment appointment, MandateCandidate mandate)
+    {
+        if (mandate.EffectiveFrom != appointment.StartsOn
+            || (!JorfAppointmentEvidence.SameName(mandate.HatvpName, appointment.PersonName)
+                && !(appointment.PrimeMinister && JorfAppointmentEvidence.SameName(mandate.HatvpName,
+                    RemoveAccents(appointment.PersonName)))))
+        {
+            return false;
+        }
+
+        var title = Portfolio(Office(mandate.HatvpTitle));
+        var organization = Office(mandate.HatvpOrganization);
+        if (appointment.PrimeMinister)
+            return title == appointment.Portfolio && organization == appointment.Portfolio;
+
+        return mandate.PositionKind == "public_mandate" && title == appointment.Portfolio
+            && ObservationNames.Normalize(mandate.HatvpOrganization).StartsWith("ministere ", StringComparison.Ordinal)
+            && Portfolio(organization) == appointment.Portfolio;
+    }
+
+    private static string Office(string value)
+    {
+        var normalized = ObservationNames.Normalize(value);
+        if (normalized is "premier ministre" or "premiere ministre")
+            return "premier ministre";
+
+        if (normalized.StartsWith("ministere ", StringComparison.Ordinal))
+            normalized = "ministre" + normalized["ministere".Length..];
+        if (normalized.StartsWith("ministre deleguee ", StringComparison.Ordinal) || normalized == "ministre deleguee")
+            normalized = "ministre delegue" + normalized["ministre deleguee".Length..];
+
+        return normalized.Replace(" chargee ", " charge ", StringComparison.Ordinal);
+    }
+
+    private static string Portfolio(string office)
+    {
+        const string delegation = "ministre delegue aupres du premier ministre ";
+        return office.StartsWith(delegation, StringComparison.Ordinal) ? "ministre delegue " + office[delegation.Length..] : office;
+    }
+
+    private static bool DirectoryTitleMatches(string title, string role, string portfolio) => title switch
+    {
+        "ministre" => true,
+        "ministre delegue" or "ministre delegue aupres du premier ministre" => role.StartsWith(title + " ", StringComparison.Ordinal),
+        _ => Portfolio(title) == portfolio
+    };
+
+    private static bool IsMinisterialPortfolio(string office)
+    {
+        const string minister = "ministre ";
+        const string delegateMinister = "ministre delegue ";
+        if (!office.StartsWith(minister, StringComparison.Ordinal))
+            return false;
+
+        var remit = office.StartsWith(delegateMinister, StringComparison.Ordinal)
+            ? office[delegateMinister.Length..] : office[minister.Length..];
+        var separator = remit.IndexOf(' ');
+        return separator > 0 && remit[..separator] is "charge" or "de" or "d" or "du" or "des" or "aux" or "a" or "au";
+    }
+
+    private static string RemoveAccents(string name) =>
+        string.Concat(name.Normalize(NormalizationForm.FormD)
+            .Where(character => CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark));
+
+    private static string? DateText(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private sealed record AppointmentCandidate(Guid CanonicalId, Guid JorfId, long DilaObservationId,
+        long JorfObservationId, string ReferenceId, Array DilaReferences, string DilaName, string JorfName,
+        string NormalizedName, string DilaTitle, string DilaOrganization, DateOnly ObservedOn,
+        string Title, string TextId, string ArticleId, string Excerpt, string JorfLocator, string? ContextExcerpt, string? ContextLocator,
+        DateOnly PublishedOn, DateOnly? SignedOn, DateOnly? EffectiveOn, bool GovernmentActSilent);
+    private sealed record Appointment(AppointmentCandidate Candidate, string PersonName, string Portfolio,
+        bool PrimeMinister, DateOnly StartsOn, string OfficialReference);
+    private sealed record MandateCandidate(Guid HatvpId, long HatvpObservationId, long HatvpDeclarationObservationId,
+        string NormalizedName, string HatvpName, string HatvpTitle, string HatvpOrganization, string PositionKind, DateOnly EffectiveFrom);
+
+    private const string ReadAppointments = """
+        WITH directory_claims AS MATERIALIZED (
+            SELECT claim.*, detail.title AS assignment_title
+            FROM knowledge.identity_reference_claim AS claim
+            JOIN ingestion.position_observation AS detail ON detail.observation_id = claim.observation_id
+            WHERE claim.source = 'dila' AND claim.rule_version = 2 AND claim.normalized_name <> ''
+              AND claim.reference_id ~ '^JORFTEXT[0-9]{12}(#JORFARTI[0-9]{12})?$'
+              AND (detail.normalized_title IN ('ministre', 'premier ministre', 'premiere ministre')
+                   OR starts_with(detail.normalized_title, 'ministre '))
+        )
+        SELECT claim.claimant_id AS CanonicalId, decision.subject_id AS JorfId,
+               claim.observation_id AS DilaObservationId, decision.observation_id AS JorfObservationId,
+               claim.reference_id AS ReferenceId, assignment.document_references AS DilaReferences,
+               claimant.display_name AS DilaName, decision.subject_name AS JorfName, claim.normalized_name AS NormalizedName,
+               claim.assignment_title AS DilaTitle, office.display_name AS DilaOrganization, assignment.observed_on AS ObservedOn,
+               decision.title, decision.text_id AS TextId, decision.article_id AS ArticleId, decision.excerpt, decision.locator AS JorfLocator,
+               decision.context_excerpt AS ContextExcerpt, decision.context_locator AS ContextLocator,
+               decision.published_on AS PublishedOn, decision.signed_on AS SignedOn,
+               decision.effective_on AS EffectiveOn, decision.government_act_silent AS GovernmentActSilent
+        FROM directory_claims AS claim
+        CROSS JOIN LATERAL (
+            SELECT observation_id FROM read_model.projected_nominal_decision
+            WHERE text_id = split_part(claim.reference_id, '#', 1) AND normalized_name = claim.normalized_name
+              AND source = 'jorf' AND article_id <> ''
+              AND (strpos(claim.reference_id, '#') = 0 OR article_id = split_part(claim.reference_id, '#', 2))
+        ) AS subject
+        CROSS JOIN LATERAL (
+            SELECT * FROM read_model.government_nominal_decision_proof
+            WHERE observation_id = subject.observation_id
+            LIMIT 1
+        ) AS decision
+        CROSS JOIN LATERAL (
+            SELECT organization_id, document_id, observed_on, document_references
+            FROM read_model.position
+            WHERE observation_id = claim.observation_id AND person_id = claim.claimant_id
+              AND source = 'dila' AND position_kind = 'administrative_assignment'
+              AND assertion_kind = 'official_record' AND temporal_status = 'observed_current'
+              AND observed_on IS NOT NULL AND btrim(locator) <> ''
+            LIMIT 1
+        ) AS assignment
+        CROSS JOIN LATERAL (
+            SELECT person.display_name FROM read_model.identity AS person
+            JOIN ingestion.person_observation AS name ON name.observation_id = person.observation_id
+            WHERE person.entity_id = claim.claimant_id AND person.source = 'dila'
+              AND person.document_id = assignment.document_id
+              AND btrim(name.given_name) <> '' AND btrim(name.family_name) <> ''
+            LIMIT 1
+        ) AS claimant
+        CROSS JOIN LATERAL (
+            SELECT display_name FROM read_model.identity
+            WHERE entity_id = assignment.organization_id AND source = 'dila' AND document_id = assignment.document_id
+            LIMIT 1
+        ) AS office
+        """;
+
+    private const string ReadDeclarations = """
+        SELECT person.entity_id AS HatvpId, mandate.observation_id AS HatvpObservationId,
+               filing.observation_id AS HatvpDeclarationObservationId,
+               person.normalized_name AS NormalizedName, person.display_name AS HatvpName,
+               mandate.title AS HatvpTitle, organization.display_name AS HatvpOrganization,
+               mandate.position_kind AS PositionKind, mandate.effective_from AS EffectiveFrom
+        FROM read_model.projected_identity AS person
+        CROSS JOIN LATERAL (
+            SELECT declaration.observation_id, declaration.locator, declaration.external_id
+            FROM read_model.declaration AS declaration
+            WHERE declaration.person_id = person.entity_id AND declaration.source = 'hatvp'
+              AND declaration.document_id = person.document_id
+              AND declaration.declaration_kind IN ('DI', 'DIA') AND btrim(declaration.locator) <> ''
+        ) AS filing
+        CROSS JOIN LATERAL (
+            SELECT position.* FROM read_model.projected_position AS holder
+            JOIN ingestion.position_observation AS declared ON declared.observation_id = holder.observation_id
+            CROSS JOIN LATERAL (
+                SELECT * FROM read_model.position AS position
+                WHERE position.observation_id = holder.observation_id AND position.assertion_kind = 'declaration'
+                  AND position.effective_from IS NOT NULL AND declared.effective_from_precision = 'day'
+                  AND NOT position.temporal_conflict
+                  AND ((position.position_kind = 'public_mandate'
+                        AND position.locator = filing.locator || '/general/organe/labelOrgane')
+                    OR (position.position_kind = 'professional'
+                        AND starts_with(position.locator, filing.locator || '/activProfCinqDerniereDto/items[')))
+                LIMIT 1
+            ) AS position
+            WHERE holder.person_id = person.entity_id AND holder.source = 'hatvp'
+              AND holder.document_id = person.document_id AND holder.source_record_id = filing.external_id
+        ) AS mandate
+        CROSS JOIN LATERAL (
+            SELECT display_name FROM read_model.identity
+            WHERE entity_id = mandate.organization_id AND source = 'hatvp' AND document_id = person.document_id
+            LIMIT 1
+        ) AS organization
+        WHERE person.source = 'hatvp' AND person.kind = 'person' AND person.normalized_name = ANY(@names)
+        """;
+
+    private const string WriteProofs = """
+        DELETE FROM knowledge.government_identity_proof WHERE NOT (hatvp_id = ANY(@HatvpIds));
+
+        INSERT INTO knowledge.government_identity_proof AS stored (
+            hatvp_id, canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
+            hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature)
+        SELECT * FROM unnest(@HatvpIds, @CanonicalIds, @JorfIds, @DilaObservations, @JorfObservations,
+            @MandateObservations, @FilingObservations, @References, @OfficialReferences, @StartsOn, @UsesSignature)
+        ON CONFLICT (hatvp_id) DO UPDATE SET
+            (canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
+             hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature)
+            = (EXCLUDED.canonical_id, EXCLUDED.jorf_id, EXCLUDED.dila_observation_id, EXCLUDED.jorf_observation_id,
+               EXCLUDED.hatvp_observation_id, EXCLUDED.hatvp_declaration_observation_id, EXCLUDED.reference_id,
+               EXCLUDED.official_reference, EXCLUDED.starts_on, EXCLUDED.uses_signature)
+        WHERE stored IS DISTINCT FROM EXCLUDED
+        """;
+}

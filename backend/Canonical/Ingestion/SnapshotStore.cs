@@ -318,6 +318,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         else if (!rne)
         {
             previous = await ValidateSnapshotAsync(snapshot, scope, connection, transaction, cancellationToken);
+            if (snapshot.Source == LobbyingConnector.Source && previous.FirstOrDefault() is { } formerLobbying
+                && RemapsSameEdition(snapshot, formerLobbying) && formerLobbying.ProviderUpdatedAt is { } knownUpdate
+                && (document.ProviderUpdatedAt is null || document.ProviderUpdatedAt.Value.UtcDateTime < knownUpdate))
+            {
+                // Different HTTP responses can give the same register bytes different Last-Modified values.
+                document = document with { ProviderUpdatedAt = new DateTimeOffset(knownUpdate, TimeSpan.Zero) };
+            }
             if (registry && previous.FirstOrDefault() is { } current &&
                 current.Sha256 == document.Sha256)
             {
@@ -438,7 +445,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             snapshot = await CanonicalBiographyObservations.ReconcileEcologieAsync(snapshot,
                 previous.FirstOrDefault()?.BatchId, connection, transaction, token);
 
-        var incoming = snapshot.Observations.GroupBy(ObservationStaging.Kind)
+        var incoming = snapshot.Observations
+            .Where(observation => snapshot.Source != SenatConnector.Source || observation.Evidence.IsPublic)
+            .GroupBy(ObservationStaging.Kind)
             .ToDictionary(group => group.Key, group => group.Count());
         var assembly = snapshot.Source == AssembleeConnector.Source;
         if (assembly)
@@ -481,6 +490,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 new { snapshot.Source }, transaction, cancellationToken: token));
         await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.SuppressWithdrawn, new { snapshot.Source },
             transaction, cancellationToken: token));
+        if (snapshot.Source == JorfConnector.Source && snapshot.CoverageStart is not null)
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE observation_stage SET suppressed = true
+                WHERE NOT suppressed AND ingestion.jorf_stock_observation_is_withdrawn(@Version, @Sha256, observed_on)
+                """, new { snapshot.Document.Version, snapshot.Document.Sha256 }, transaction, cancellationToken: token));
+        }
         var count = await connection.QuerySingleAsync<int>(new CommandDefinition(ObservationStaging.Persist,
             new { id }, transaction, commandTimeout: 120, cancellationToken: token));
         await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.PersistWithdrawalKeys,
@@ -573,19 +589,30 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             """
             SELECT (SELECT edition_order FROM ingestion.batch
                     WHERE source = @Source AND publication_mode = 'snapshot' ORDER BY revision DESC LIMIT 1) AS StockOrder,
-                   EXISTS (SELECT FROM ingestion.batch
-                           WHERE source = @Source AND publication_mode = 'incremental'
-                             AND edition_order = @editionOrder) AS EditionAlreadyAccepted
-            """, new { snapshot.Source, editionOrder }, transaction, cancellationToken: cancellationToken));
+                   EXISTS (SELECT FROM ingestion.batch AS batch
+                           JOIN ingestion.document AS publisher ON publisher.id = batch.document_id
+                           WHERE batch.source = @Source AND batch.publication_mode = 'incremental'
+                             AND batch.edition_order = @editionOrder
+                             AND (publisher.external_id, publisher.sha256) <> (@ExternalId, @Sha256)) AS EditionConflict,
+                   (SELECT max(substring(publisher.version FROM '^rules:([0-9]{1,9}):daily$')::integer)
+                    FROM ingestion.batch AS batch
+                    JOIN ingestion.document AS publisher ON publisher.id = batch.document_id
+                    WHERE batch.source = @Source AND batch.publication_mode = 'incremental'
+                      AND batch.edition_order = @editionOrder) AS AcceptedMappingRevision
+            """, new { snapshot.Source, editionOrder, snapshot.Document.ExternalId, snapshot.Document.Sha256 },
+            transaction, cancellationToken: cancellationToken));
         if (status.StockOrder is null || editionOrder <= status.StockOrder)
         {
             throw new InvalidDataException("L’archive incrémentale doit suivre un stock officiel accepté.");
         }
 
-        if (status.EditionAlreadyAccepted)
+        if (status.EditionConflict)
         {
             throw new InvalidDataException("Le contenu de l’archive ne correspond plus à l’édition déjà acceptée.");
         }
+
+        if (status.AcceptedMappingRevision is { } accepted && JorfMappingRevision(snapshot.Document.Version) < accepted)
+            throw new InvalidDataException("L’édition quotidienne a déjà été collectée par une version plus récente du lecteur JORF.");
     }
 
     private static async Task<IReadOnlyList<Coverage>> ValidateSnapshotAsync(ObservationSnapshot snapshot, string scope, NpgsqlConnection connection,
@@ -658,15 +685,18 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (jorfStock && snapshot.EditionOrder < current.EditionOrder)
                 throw new InvalidDataException("Le stock JORF est antérieur à la dernière version validée.");
 
+            if ((jorfStock && JorfMappingRevision(incoming.Version) < JorfMappingRevision(current.Version)) ||
+                (snapshot.Source == LobbyingConnector.Source && LobbyingMappingRevision(incoming.Version) < LobbyingMappingRevision(current.Version)))
+                throw new InvalidDataException("La dernière édition a été collectée par une version plus récente du lecteur.");
+
             var incomingProviderTime = incoming.ProviderUpdatedAt?.UtcDateTime;
             var stockAdvanced = jorfStock && snapshot.EditionOrder > current.EditionOrder;
             var broadensSameStock = jorfStock && current.Sha256 == incoming.Sha256 &&
                 (snapshot.CoverageStart < current.CoverageStart || snapshot.CoverageEnd > current.CoverageEnd) &&
                 (current.ProviderUpdatedAt is null || incomingProviderTime >= current.ProviderUpdatedAt);
-            var remapsSameEdition = current.Sha256 == incoming.Sha256 && current.ExternalId == incoming.ExternalId
-                && current.Version != incoming.Version && snapshot.CoverageStart == current.CoverageStart
-                && snapshot.CoverageEnd == current.CoverageEnd
-                && (current.ProviderUpdatedAt is null || incomingProviderTime >= current.ProviderUpdatedAt);
+            var remapsSameEdition = RemapsSameEdition(snapshot, current) &&
+                (snapshot.Source == LobbyingConnector.Source || current.ProviderUpdatedAt is null
+                    || incomingProviderTime >= current.ProviderUpdatedAt);
             var providerAdvanced = incomingProviderTime is { } updated &&
                 (current.ProviderUpdatedAt is null || updated > current.ProviderUpdatedAt);
             var laterEvidenceCheck = snapshot.Source is EntrepriseConnector.Source or CanonicalBodaccMandates.Source
@@ -680,6 +710,26 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         }
 
         return previous;
+    }
+
+    private static bool RemapsSameEdition(ObservationSnapshot snapshot, Coverage current) =>
+        snapshot.Document.Sha256 == current.Sha256 && snapshot.Document.ExternalId == current.ExternalId
+        && snapshot.Document.Version != current.Version && snapshot.CoverageStart == current.CoverageStart
+        && snapshot.CoverageEnd == current.CoverageEnd;
+
+    private static int JorfMappingRevision(string version)
+    {
+        var fields = version.Split(':', 3);
+        return fields.Length == 3 && fields[0] == "rules"
+            && int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var revision) ? revision : 0;
+    }
+
+    private static int LobbyingMappingRevision(string version)
+    {
+        const string marker = ":lobbying-facts-v";
+        var start = version.LastIndexOf(marker, StringComparison.Ordinal);
+        return start >= 0 && int.TryParse(version.AsSpan(start + marker.Length), NumberStyles.None,
+            CultureInfo.InvariantCulture, out var revision) ? revision : 0;
     }
 
     private static async Task ValidateAdministrativeDocumentAsync(ObservationSnapshot snapshot, string scope,
@@ -738,7 +788,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
     private sealed record ExistingBatch(Guid Id, long Revision);
     private sealed record RegistryWatermark(bool Superseded, bool Conflicting);
-    private sealed record IncrementalStatus(DateTime? StockOrder, bool EditionAlreadyAccepted);
+    private sealed record IncrementalStatus(DateTime? StockOrder, bool EditionConflict, int? AcceptedMappingRevision);
     private sealed record WikidataRevision(long Number, string Sha256);
     private sealed record Coverage(Guid BatchId, long Revision, DateTime CollectedAt, DateOnly? PublishedOn,
         DateTime? ProviderUpdatedAt, string Sha256, string ExternalId,

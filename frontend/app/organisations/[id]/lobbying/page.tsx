@@ -38,9 +38,12 @@ function LobbyingLayout({ organization, profilePath, view, children }: {
 }
 
 function CanonicalLobbyingEntry({ item }: { item: CanonicalLobbyingItem }) {
+  const actions = "subject" in item ? item.actions ?? [] : [];
   const proof = {
     ...canonicalEvidence(item.proof),
     collectedAt: item.proof.collectedAt,
+    updatedAt: item.proof.updatedAt,
+    locators: [item.proof.locator, ...actions.map((action) => action.locator)],
     publishedAt: "publishedAt" in item ? item.publishedAt : undefined,
   };
 
@@ -57,11 +60,38 @@ function CanonicalLobbyingEntry({ item }: { item: CanonicalLobbyingItem }) {
           {item.domains.length > 0 && <p>{item.domains.join(" · ")}</p>}
           {item.publishedAt && <p>Publication le {formatDate(item.publishedAt)}</p>}
           <p>Exercice du {formatDate(item.startsOn)} au {formatDate(item.endsOn)}</p>
+          {actions.length > 0 && (
+            <details>
+              <summary>Actions déclarées</summary>
+              <ul>
+                {actions.map((action) => (
+                  <li key={action.locator}>
+                    <dl className="metadata">
+                      {action.types.length > 0 && <div className="metadata-full">
+                        <dt>Types d’action</dt><dd>{action.types.join(" · ")}</dd>
+                      </div>}
+                      {action.decisionTypes.length > 0 && <div className="metadata-full">
+                        <dt>Types de décisions publiques visées</dt><dd>{action.decisionTypes.join(" · ")}</dd>
+                      </div>}
+                      {action.publicOfficialCategories.length > 0 && <div className="metadata-full">
+                        <dt>Catégories de responsables publics visées</dt><dd>{action.publicOfficialCategories.join(" · ")}</dd>
+                      </div>}
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </>
       ) : (
         <>
           <h2>Exercice du {formatDate(item.startsOn)} au {formatDate(item.endsOn)}</h2>
           {item.publishedAt && <p>Publication le {formatDate(item.publishedAt)}</p>}
+          {item.expenseBandEuro && <dl className="metadata">
+            <div className="metadata-full">
+              <dt>Fourchette de dépenses déclarée</dt><dd>{item.expenseBandEuro}</dd>
+            </div>
+          </dl>}
         </>
       )}
       <EvidenceList sources={[proof]} label={`Voir la source · ${proof.title}`} />

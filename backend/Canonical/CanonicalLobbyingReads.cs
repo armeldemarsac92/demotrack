@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Dapper;
 using Npgsql;
 
@@ -55,6 +56,7 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
                    item.source, item.revision, item.locator, item.assertion_kind AS AssertionKind, item.observed_on AS ObservedOn,
                    document.id AS DocumentId, document.producer, document.title AS Document, document.url AS DocumentUrl,
                    document.version AS DocumentVersion, document.license, document.collected_at AS CollectedAt,
+                   document.provider_updated_at AS UpdatedAt,
 
         """;
 
@@ -71,7 +73,13 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
 
     private const string Activities = PageStart + """
                    item.activity_id AS ActivityId, item.exercise_id AS ExerciseId, item.subject, item.domains,
-                   item.published_at AS PublishedAt, exercise.starts_on AS StartsOn, exercise.ends_on AS EndsOn
+                   item.published_at AS PublishedAt, exercise.starts_on AS StartsOn, exercise.ends_on AS EndsOn,
+                   (SELECT jsonb_agg(jsonb_build_object(
+                       'locator', action.locator, 'types', action.types, 'decisionTypes', action.decision_types,
+                       'publicOfficialCategories', action.public_official_categories
+                   ) ORDER BY action.ordinal)::text
+                    FROM ingestion.lobbying_action_detail AS action
+                    WHERE action.activity_observation_id = item.observation_id) AS ActionsJson
             FROM read_model.lobbying_activity AS item
             JOIN read_model.lobbying_exercise AS exercise
                 ON (exercise.batch_id, exercise.observation_id) = (item.batch_id, item.exercise_observation_id)
@@ -79,7 +87,7 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
 
     private const string Exercises = PageStart + """
                    item.exercise_id AS ExerciseId, item.starts_on AS StartsOn, item.ends_on AS EndsOn,
-                   item.published_at AS PublishedAt
+                   item.published_at AS PublishedAt, item.expense_band_euro AS ExpenseBandEuro
             FROM read_model.lobbying_exercise AS item
         """ + PageEnd;
 
@@ -106,10 +114,13 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
         public string DocumentVersion { get; set; } = "";
         public string License { get; set; } = "";
         public DateTime CollectedAt { get; set; }
+        public DateTime? UpdatedAt { get; set; }
         public string? ActivityId { get; set; }
         public long? ExerciseId { get; set; }
         public string? Subject { get; set; }
         public string[]? Domains { get; set; }
+        public string? ActionsJson { get; set; }
+        public string? ExpenseBandEuro { get; set; }
         public DateTime? PublishedAt { get; set; }
         public DateOnly? StartsOn { get; set; }
         public DateOnly? EndsOn { get; set; }
@@ -124,12 +135,19 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
             var proof = new
             {
                 ObservationKey, Source, Revision, Locator, AssertionKind, ObservedOn, DocumentId, Producer, Document,
-                DocumentUrl, DocumentVersion, License, CollectedAt, otherReferences = Array.Empty<string>()
+                DocumentUrl, DocumentVersion, License, CollectedAt, UpdatedAt, otherReferences = Array.Empty<string>()
             };
             return view switch
             {
-                "activities" => new { observationId, ActivityId, ExerciseId, Subject, Domains, PublishedAt, StartsOn, EndsOn, proof },
-                "exercises" => new { observationId, ExerciseId, StartsOn, EndsOn, PublishedAt, proof },
+                "activities" => new
+                {
+                    observationId, ActivityId, ExerciseId, Subject, Domains, PublishedAt, StartsOn, EndsOn,
+                    actions = ActionsJson is { } json
+                        ? JsonSerializer.Deserialize<LobbyingActionDetails[]>(json, JsonSerializerOptions.Web) ?? []
+                        : [],
+                    proof
+                },
+                "exercises" => new { observationId, ExerciseId, StartsOn, EndsOn, PublishedAt, ExpenseBandEuro, proof },
                 _ => new { observationId, name = ClientName, IdentifierType, Identifier, IsFormer, proof }
             };
         }

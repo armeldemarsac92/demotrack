@@ -15,7 +15,8 @@ internal sealed class SenatObservations(SenatConnector connector) : ISourceConne
         var updated = DateTimeOffset.Parse(document.PublishedAt!, CultureInfo.InvariantCulture);
         var edition = DateOnly.FromDateTime(updated.UtcDateTime);
         var collected = DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture);
-        var observations = new List<Observation>(snapshot.Actors.Count + snapshot.Bodies.Count + snapshot.Mandates.Count);
+        var observations = new List<Observation>(
+            snapshot.Actors.Count + snapshot.Bodies.Count + snapshot.Mandates.Count + snapshot.RejectedTerms.Count);
 
         foreach (var actor in snapshot.Actors)
         {
@@ -37,20 +38,33 @@ internal sealed class SenatObservations(SenatConnector connector) : ISourceConne
         }
 
         foreach (var mandate in snapshot.Mandates)
-        {
-            var id = $"senat:position:{mandate.ExternalId}:{mandate.BodyId}:{mandate.ActorId}";
-            var status = mandate.EndsAt < edition ? "ended" : mandate.StartsAt > edition ? "planned" : "unknown";
-            observations.Add(new PositionObservation(Evidence(id, mandate.Locator),
-                $"senat:person:{mandate.ActorId}", $"senat:org:{mandate.BodyId}", mandate.Title,
-                "parliamentary_mandate", status, mandate.StartsAt, mandate.EndsAt));
-        }
+            AddPosition(mandate, rejected: false);
+
+        foreach (var term in snapshot.RejectedTerms)
+            AddPosition(term, rejected: true);
 
         return new ObservationSnapshot(SourceKey,
-            new ObservationDocument(document.ExternalId, document.Filename, document.Producer, document.Title,
+            new ObservationDocument(document.ExternalId, $"{document.Filename}:mandates-v2", document.Producer, document.Title,
                 document.Url, document.License, collected, edition, document.Sha256, updated),
             observations, snapshot.Received, snapshot.Rejected,
             new Dictionary<string, int> { ["position"] = 1_000 });
 
         ObservationEvidence Evidence(string id, string locator) => new(id, locator, "official_record", edition, []);
+
+        void AddPosition(SenatMandate mandate, bool rejected)
+        {
+            var shortId = $"senat:position:{mandate.ExternalId}:{mandate.BodyId}";
+            var id = $"{shortId}:{mandate.ActorId}";
+            var status = rejected ? "unknown" :
+                mandate.EndsAt < edition ? "ended" : mandate.StartsAt > edition ? "planned" : "unknown";
+            var evidence = Evidence(id, mandate.Locator) with
+            {
+                IsPublic = !rejected,
+                WithdrawalKeys = mandate.Type == "SENAT" ? [new("observation", shortId)] : null
+            };
+            observations.Add(new PositionObservation(evidence,
+                $"senat:person:{mandate.ActorId}", $"senat:org:{mandate.BodyId}", mandate.Title,
+                "parliamentary_mandate", status, mandate.StartsAt, mandate.EndsAt, TemporalConflict: rejected));
+        }
     }
 }

@@ -135,6 +135,10 @@ internal static class NominalDecisionProjection
                 SELECT FROM ingestion.withdrawn_document AS withdrawal
                 WHERE withdrawal.id IN (decision.document_id, subject.document_id)
                   AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
+            ) OR EXISTS (
+                SELECT FROM ingestion.document AS edition
+                WHERE decision.source = 'jorf' AND edition.id = decision.document_id
+                  AND ingestion.jorf_stock_withdrawal_applies(@key, edition.version, edition.sha256, detail.published_on)
             )))
             OR (@scope = 'observation' AND @key IN (
                 decision.external_id, decision.source_record_id, subject.external_id, subject.source_record_id))
@@ -178,7 +182,12 @@ internal static class NominalDecisionProjection
             )
             ON CONFLICT (source, text_id, article_id) DO UPDATE
             SET edition_order = EXCLUDED.edition_order, batch_id = EXCLUDED.batch_id
-            WHERE EXCLUDED.edition_order > current.edition_order
+            WHERE EXCLUDED.edition_order > current.edition_order OR (
+                EXCLUDED.edition_order = current.edition_order AND EXISTS (
+                    SELECT FROM ingestion.batch AS previous
+                    WHERE previous.id = current.batch_id AND previous.revision < @revision
+                )
+            )
             RETURNING text_id, article_id
         )
         INSERT INTO nominal_touched_article (text_id, article_id)

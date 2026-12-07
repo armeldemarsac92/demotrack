@@ -28,7 +28,9 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                     row.CanonicalEvidenceId, row.CanonicalLocator, row.CanonicalDocumentId, row.CanonicalDocumentKey,
                     row.CanonicalSource, row.AliasEvidenceId, row.AliasLocator, row.AliasDocumentId,
                     row.AliasDocumentKey, row.AliasSource,
-                    hatvpProof = row.HatvpProofJson is { } json ? JsonSerializer.Deserialize<JsonElement>(json) : (JsonElement?)null
+                    hatvpProof = row.HatvpProofJson is { } json ? JsonSerializer.Deserialize<JsonElement>(json) : (JsonElement?)null,
+                    documentaryProofs = row.DocumentaryProofsJson is { } pieces
+                        ? JsonSerializer.Deserialize<JsonElement>(pieces) : (JsonElement?)null
                 })
             });
         });
@@ -77,12 +79,16 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
     private async Task<List<IdentityLinkRow>> IdentityAsync(Guid id, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        return (await connection.QueryAsync<IdentityLinkRow>(new CommandDefinition(
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        // The views expand several proof types. Compiling them dominates a lookup by one identity.
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
+            cancellationToken: cancellationToken));
+        var rows = (await connection.QueryAsync<IdentityLinkRow>(new CommandDefinition(
             """
             SELECT coalesce(proof.canonical_id, requested.entity_id) AS CanonicalId, proof.alias_id AS AliasId,
                    proof.claim_observation_id AS ClaimEvidenceId, proof.decision_observation_id AS DecisionEvidenceId,
                    CASE WHEN proof.claim_observation_id IS NOT NULL THEN proof.canonical_locator END AS ClaimLocator,
-                   CASE WHEN proof.decision_observation_id IS NOT NULL THEN proof.alias_locator END AS DecisionLocator,
+                   proof.decision_locator AS DecisionLocator,
                    proof.reference_id AS ReferenceId, proof.rule_version AS RuleVersion, proof.method AS Method,
                    proof.provider_entity_id AS ProviderEntityId,
                    proof.canonical_observation_id AS CanonicalEvidenceId, proof.canonical_locator AS CanonicalLocator,
@@ -90,21 +96,28 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                    proof.canonical_source AS CanonicalSource,
                    proof.alias_observation_id AS AliasEvidenceId, proof.alias_locator AS AliasLocator,
                    proof.alias_document_id AS AliasDocumentId, proof.alias_document_key AS AliasDocumentKey,
-                   proof.alias_source AS AliasSource, proof.hatvp_proof_json AS HatvpProofJson
+                   proof.alias_source AS AliasSource, proof.hatvp_proof_json AS HatvpProofJson,
+                   proof.documentary_proofs_json AS DocumentaryProofsJson
             FROM read_model.identity AS requested
             LEFT JOIN LATERAL (
                 SELECT link.*, canonical.locator AS canonical_locator, alias.locator AS alias_locator,
+                       CASE WHEN link.decision_observation_id = alias.id THEN alias.locator ELSE act.locator END AS decision_locator,
                        canonical_doc.id AS canonical_document_id, canonical_doc.external_id AS canonical_document_key,
                        canonical_doc.source AS canonical_source,
                        alias_doc.id AS alias_document_id, alias_doc.external_id AS alias_document_key,
-                       alias_doc.source AS alias_source, documentary.proof_json AS hatvp_proof_json
+                       alias_doc.source AS alias_source, documentary.proof_json AS hatvp_proof_json,
+                       pieces.proofs_json AS documentary_proofs_json
                 FROM read_model.identity_link AS link
                 JOIN ingestion.observation AS canonical ON canonical.id = link.canonical_observation_id
                 JOIN ingestion.batch AS canonical_batch ON canonical_batch.id = canonical.batch_id
-                JOIN ingestion.document AS canonical_doc ON canonical_doc.id = canonical_batch.document_id
+                LEFT JOIN ingestion.observation_document AS canonical_piece ON canonical_piece.observation_id = canonical.id
+                JOIN ingestion.document AS canonical_doc ON canonical_doc.id = coalesce(canonical_piece.document_id, canonical_batch.document_id)
                 JOIN ingestion.observation AS alias ON alias.id = link.alias_observation_id
                 JOIN ingestion.batch AS alias_batch ON alias_batch.id = alias.batch_id
-                JOIN ingestion.document AS alias_doc ON alias_doc.id = alias_batch.document_id
+                LEFT JOIN ingestion.observation_document AS alias_piece ON alias_piece.observation_id = alias.id
+                JOIN ingestion.document AS alias_doc ON alias_doc.id = coalesce(alias_piece.document_id, alias_batch.document_id)
+                LEFT JOIN ingestion.observation AS act
+                    ON act.id = link.decision_observation_id AND act.id <> alias.id
                 LEFT JOIN LATERAL (
                     SELECT jsonb_build_object(
                         'index', jsonb_build_object('url', document.index_url, 'sha256', document.index_sha256,
@@ -122,11 +135,33 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                       AND (document.canonical_id, document.alias_id) = (link.canonical_id, link.alias_id)
                     LIMIT 1
                 ) AS documentary ON true
+                LEFT JOIN LATERAL (
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'kind', entry.kind, 'observationId', observation.id, 'locator', observation.locator,
+                        'key', document.external_id, 'producer', document.producer,
+                        'document', document.title, 'source', document.source, 'license', document.license,
+                        'version', document.version, 'sha256', document.sha256, 'collectedAt', document.collected_at,
+                        'documentUrl', document.url, 'contextLocator', decision.context_locator,
+                        'url', CASE WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
+                            THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
+                            ELSE document.url END) ORDER BY entry.ordinal)::text AS proofs_json
+                    FROM read_model.identity_link_documentary_observation AS entry
+                    JOIN LATERAL (
+                        SELECT * FROM ingestion.public_observation WHERE id = entry.observation_id LIMIT 1
+                    ) AS observation ON true
+                    JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
+                    LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
+                    JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
+                    LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = observation.id
+                    WHERE (entry.canonical_id, entry.alias_id, entry.method) = (link.canonical_id, link.alias_id, link.method)
+                ) AS pieces ON link.method IN ('government_appointment', 'senate_biography_mandates')
                 WHERE link.canonical_id = @id OR link.alias_id = @id
             ) AS proof ON true
             WHERE requested.entity_id = @id
             ORDER BY proof.alias_id, proof.canonical_observation_id, proof.alias_observation_id, proof.rule_version
-            """, new { id }, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+            """, new { id }, transaction, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+        await transaction.CommitAsync(cancellationToken);
+        return rows;
     }
 
     private async Task<List<DecisionRow>> DecisionsAsync(Guid id, long after, int limit, CancellationToken cancellationToken)
@@ -170,7 +205,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
         string? ClaimLocator, string? DecisionLocator, string? ReferenceId, int? RuleVersion, string? Method,
         string? ProviderEntityId, long? CanonicalEvidenceId, string? CanonicalLocator, long? CanonicalDocumentId,
         string? CanonicalDocumentKey, string? CanonicalSource, long? AliasEvidenceId, string? AliasLocator,
-        long? AliasDocumentId, string? AliasDocumentKey, string? AliasSource, string? HatvpProofJson);
+        long? AliasDocumentId, string? AliasDocumentKey, string? AliasSource, string? HatvpProofJson,
+        string? DocumentaryProofsJson);
 
     private sealed record DecisionRow(long? EvidenceId, Guid? SubjectId, string? SubjectName, string? DecisionKind,
         string? TextId, string? ArticleId, string? Title, string? Excerpt, DateOnly? PublishedOn, DateOnly? SignedOn,

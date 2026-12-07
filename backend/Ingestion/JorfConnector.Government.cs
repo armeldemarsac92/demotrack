@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace Demotrack.Ingestion;
 
@@ -19,23 +20,37 @@ internal sealed partial class JorfConnector
         return PrimeMinisterAppointmentTitle().IsMatch(title) ? GovernmentAct.PrimeMinisterAppointment : null;
     }
 
-    private static DateOnly? ReadPrimeMinisterSignature(
-        string title, string? metadataDate, DateOnly publication, bool allowMissing = false)
+    private static DateOnly? GovernmentTitleDate(GovernmentAct act, string title)
     {
-        var titleDate = PrimeMinisterAppointmentTitle().Match(title).Groups["date"].Value.ToLowerInvariant();
-        if (ParseFrenchDate(titleDate) is not { Year: >= 1990 } signature || signature > publication)
+        var format = act == GovernmentAct.Composition ? GovernmentCompositionTitle() : PrimeMinisterAppointmentTitle();
+        return ParseFrenchDate(format.Match(title).Groups["date"].Value.ToLowerInvariant());
+    }
+
+    private static DateOnly? ReadGovernmentSignature(
+        GovernmentAct act, string title, string? metadataDate, DateOnly publication, bool article = false)
+    {
+        if (GovernmentTitleDate(act, title) is not { Year: >= 1990 } signature || signature > publication)
         {
             return null;
         }
 
-        // Some historical decrees retain the date only in the title shared by text and article.
-        return metadataDate switch
+        // Historical appointments to the head of government can preserve the date only in the shared title.
+        return (act, metadataDate) switch
         {
-            "2999-01-01" => signature,
-            null when allowMissing => signature,
+            (GovernmentAct.PrimeMinisterAppointment, "2999-01-01") => signature,
+            (GovernmentAct.PrimeMinisterAppointment, null) when article => signature,
             _ => ParseDate(metadataDate) == signature ? signature : null
         };
     }
+
+    private static bool GovernmentArticleIsSilent(XElement article, XElement content, IReadOnlyList<string> excerpts) =>
+        excerpts.Count > 0
+        && article.Elements("BLOC_TEXTUEL").Count() == 1
+        && content.Parent!.Elements().Count() == 1
+        && content.DescendantNodes().All(node => node is XText or XComment ||
+            node is XElement element && element.Name.Namespace == XNamespace.None
+                && element.Name.LocalName is "p" or "div" or "br" or "ul" or "ol" or "li")
+        && !GovernmentEffectiveDateMention().IsMatch(Whitespace().Replace(string.Join(' ', excerpts), " "));
 
     private static List<JorfFact> ReadPrimeMinisterAppointment(string id, string path, string[] excerpts)
     {
@@ -46,10 +61,27 @@ internal sealed partial class JorfConnector
 
         var excerpt = Whitespace().Replace(clause, " ").Trim();
         var appointment = PrimeMinisterAppointmentClause().Match(excerpt);
-        return appointment.Success
+        var effectiveAt = appointment.Groups["effective"].Success ? ReadEffectiveDate(excerpt) : null;
+        return appointment.Success && (!appointment.Groups["effective"].Success || effectiveAt is not null)
             ? [CreateFact(id, path, 0, "nomination", appointment.Groups["name"].Value, excerpt,
-                effectiveAt: null, governmentRole: appointment.Groups["role"].Value)]
+                effectiveAt, governmentRole: appointment.Groups["role"].Value)]
             : [];
+    }
+
+    internal static JorfFact? ReadGovernmentAppointmentProof(
+        string title, string articleId, string excerpt, string? heading, DateOnly signedOn)
+    {
+        if (ReadGovernmentAct("DECRET", title) is not { } act || GovernmentTitleDate(act, title) != signedOn)
+            return null;
+
+        return act switch
+        {
+            GovernmentAct.PrimeMinisterAppointment when heading is null =>
+                ReadPrimeMinisterAppointment(articleId, "", [excerpt]).SingleOrDefault(),
+            GovernmentAct.Composition when heading is not null =>
+                ReadGovernmentFacts(articleId, "", [heading, excerpt]).SingleOrDefault(),
+            _ => null
+        };
     }
 
     private static List<JorfFact> ReadGovernmentFacts(string id, string path, string[] excerpts)
@@ -113,7 +145,7 @@ internal sealed partial class JorfConnector
         return facts;
     }
 
-    [GeneratedRegex(@"\ADécret du " + CalendarDatePattern + @" relatif à la composition du Gouvernement\z",
+    [GeneratedRegex(@"\ADécret du (?<date>" + CalendarDatePattern + @") relatif à la composition du Gouvernement\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex GovernmentCompositionTitle();
 
@@ -121,9 +153,16 @@ internal sealed partial class JorfConnector
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex PrimeMinisterAppointmentTitle();
 
-    [GeneratedRegex(@"\A(?:Art\. 1er\. - )?" + NamePattern + @" est (?:nommé (?<role>Premier ministre)|nommée (?<role>Première ministre))\.\z",
+    [GeneratedRegex(@"\A(?:Art\. 1er\. - )?" + NamePattern + @" est (?:nommé (?<role>Premier ministre)|nommée (?<role>Première ministre))" +
+        @"(?<effective>,? à compter du " + CalendarDatePattern + @")?\.\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex PrimeMinisterAppointmentClause();
+
+    [GeneratedRegex(@"\b(?:à compter|à partir|avec effet|en vigueur|" +
+        @"(?:prend|prennent|prendra|prendront)(?: immédiatement)? effet|date d['’]effet|effet immédiat|" +
+        @"application immédiate|applicable|s['’]applique|rétroacti\p{L}*|" + CalendarDatePattern + @")\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex GovernmentEffectiveDateMention();
 
     [GeneratedRegex(@"\ASont nommé(?:e)?s (?:ministres|membres du Gouvernement|(?:ministres délégué(?:e)?s)(?<delegation> auprès du Premier ministre)(?: et participent au conseil des ministres)?)" +
         @"(?:,? à compter du " + CalendarDatePattern + @")? *:\z", RegexOptions.CultureInvariant)]

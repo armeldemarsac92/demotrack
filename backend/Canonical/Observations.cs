@@ -55,13 +55,15 @@ internal sealed record RelationshipObservation(
 internal sealed record NominalDecisionObservation(
     ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,
     string Title, string Excerpt, DateOnly PublishedOn, DateOnly? SignedOn, DateOnly? EffectiveOn,
-    string? ContextLocator = null, string? ContextExcerpt = null) : Observation(Evidence);
+    string? ContextLocator = null, string? ContextExcerpt = null, bool GovernmentActSilent = false) : Observation(Evidence);
 internal sealed record LobbyingExerciseObservation(
     ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, DateOnly StartsOn, DateOnly EndsOn,
-    DateTime? PublishedAt, string? PublicationValue) : Observation(Evidence);
+    DateTime? PublishedAt, string? PublicationValue, string? ExpenseBandEuro) : Observation(Evidence);
 internal sealed record LobbyingActivityObservation(
     ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, string ActivityId, string Subject,
-    string[] Domains, DateTime? PublishedAt, string? PublicationValue) : Observation(Evidence);
+    string[] Domains, DateTime? PublishedAt, string? PublicationValue, LobbyingActionDetails[] Actions) : Observation(Evidence);
+internal sealed record LobbyingActionDetails(
+    string[] Types, string[] PublicOfficialCategories, string[] DecisionTypes, string Locator);
 internal sealed record LobbyingClientObservation(
     ObservationEvidence Evidence, string OrganizationKey, string IdentifierType, string Identifier,
     string Name, bool? IsFormer) : Observation(Evidence);

@@ -226,9 +226,10 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
             ReadArray(item, "actionsRepresentationInteret", locator, ReadAction), locator);
     }
 
+    // The export spells the structured category field "reponsablesPublics".
     private static LobbyingAction ReadAction(JsonElement item, string locator) => new(
         ReadLabels(item, "actionsMenees", locator), ReadLabels(item, "reponsablesPublics", locator),
-        ReadLabels(item, "decisionsConcernees", locator), ReadLabels(item, "tiers", locator), locator);
+        ReadLabels(item, "decisionsConcernees", locator), locator);
 
     private static string[] ReadLabels(JsonElement parent, string name, string locator) =>
         ReadArray(parent, name, locator, static (item, path) => item.GetString() ??
@@ -310,4 +311,4 @@ internal sealed record LobbyingActivity(
     IReadOnlyList<LobbyingAction> Actions, string Locator);
 
 internal sealed record LobbyingAction(
-    string[] Types, string[] PublicOfficialCategories, string[] DecisionTypes, string[] Beneficiaries, string Locator);
+    string[] Types, string[] PublicOfficialCategories, string[] DecisionTypes, string Locator);

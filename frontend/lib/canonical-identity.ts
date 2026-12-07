@@ -6,9 +6,24 @@ type IdentityDocument = {
   locator?: string;
 };
 
+type DocumentaryProof = {
+  kind: keyof typeof proofLabels;
+  observationId: number;
+  key: string;
+  producer: string;
+  document: string;
+  license: string;
+  version: string;
+  collectedAt: string;
+  locator: string;
+  url: string;
+  documentUrl: string;
+  contextLocator: string | null;
+};
+
 type IdentityLink = {
   aliasId: string;
-  method: "nominal_document" | "exact_provider_id" | "exact_hatvp_parliament_declaration";
+  method: keyof typeof labels;
   ruleVersion: number;
   referenceId: string | null;
   canonicalEvidenceId: number;
@@ -27,12 +42,26 @@ type IdentityLink = {
     filing: IdentityDocument;
     actor: IdentityDocument;
   } | null;
+  documentaryProofs?: DocumentaryProof[] | null;
 };
 
 const labels = {
   nominal_document: "Voir le rapprochement avec l’acte de nomination",
   exact_provider_id: "Voir le rapprochement par identifiant parlementaire",
   exact_hatvp_parliament_declaration: "Voir le rapprochement avec la déclaration HATVP",
+  government_appointment: "Voir les pièces du rapprochement gouvernemental",
+  senate_biography_mandates: "Voir la notice et les mandats du Sénat",
+};
+
+const proofLabels = {
+  directory_affiliation: ["Affectation dans l’annuaire de l’État", "administrative"],
+  appointment: ["Acte de nomination au Journal officiel", "official-act"],
+  declaration: ["Identité dans la déclaration HATVP", "declaration"],
+  declared_mandate: ["Début du mandat déclaré à la HATVP", "declaration"],
+  senate_member: ["Fiche parlementaire de référence", "parliamentary-record"],
+  official_biography: ["Notice biographique officielle", "institutional-biography"],
+  first_senate_mandate: ["Premier mandat attesté par le Sénat", "parliamentary-record"],
+  last_senate_mandate: ["Dernier mandat attesté par le Sénat", "parliamentary-record"],
 };
 
 const producers: Record<string, string> = {
@@ -63,6 +92,27 @@ function identityEvidence(
 
 function identitySources(link: IdentityLink): Evidence[] {
   const { hatvpProof, method } = link;
+  if (method === "government_appointment" || method === "senate_biography_mandates") {
+    return (link.documentaryProofs ?? []).map((proof) => {
+      const [title, nature] = proofLabels[proof.kind];
+      return {
+        id: String(proof.observationId),
+        title,
+        nature,
+        producer: proof.producer,
+        dataset: proof.document,
+        externalId: proof.key,
+        version: proof.version,
+        license: proof.license,
+        collectedAt: proof.collectedAt,
+        locator: proof.locator,
+        locators: proof.contextLocator ? [proof.locator, proof.contextLocator] : undefined,
+        url: proof.documentUrl,
+        recordUrl: proof.url,
+      };
+    });
+  }
+
   if (method === "exact_hatvp_parliament_declaration" && hatvpProof) {
     const { index, xml, filing, actor } = hatvpProof;
     return [

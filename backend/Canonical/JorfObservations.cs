@@ -59,7 +59,7 @@ internal sealed class JorfObservations(JorfConnector connector)
                 observations.Add(new PersonObservation(evidence with { ExternalId = personId }, personId, "", fact.PersonName));
                 observations.Add(new NominalDecisionObservation(evidence, personId, fact.Kind, act.JorfText,
                     fact.ArticleId, act.Title, fact.Excerpt, publishedOn, signedOn, ReadOptionalDate(fact.EffectiveAt),
-                    fact.ContextLocator, fact.ContextExcerpt));
+                    fact.ContextLocator, fact.ContextExcerpt, fact.GovernmentActSilent));
             }
         }
 
