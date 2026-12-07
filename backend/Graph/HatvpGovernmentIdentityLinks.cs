@@ -55,16 +55,19 @@ internal sealed partial class GraphStore
                 AND all(fact IN revision.facts WHERE fact IN original))
             RETURN true AS coherentArticle
         }
-        MATCH (declarant:Person)-[:DECLARED]->(declaration:Declaration)-[declarationProof:SUPPORTED_BY]->(hatvp)
+        CALL (hatvp, fullName) {
+            MATCH (declarant:Person)-[:DECLARED]->(declaration:Declaration)-[declarationProof:SUPPORTED_BY]->(hatvp)
+            WHERE fullName = {{DilaJorfName("declarant.name")}}
+                AND declaration.externalId IS NOT NULL AND declaration.version IS NOT NULL
+                AND declarationProof.publicTitleLocator = declarationProof.locator + '/general/qualiteDeclarantForPDF'
+            RETURN declarant, declaration, declarationProof
+        }
         MATCH (declarant)-[:HELD]->(mandate:Position {kind: 'public_mandate'})
             -[:DECLARED_IN]->(declaration)
         MATCH (mandate)-[mandateProof:SUPPORTED_BY]->(hatvp)
         MATCH (mandate)-[:AT]->(ministry:Organization)
             -[:DESCRIBED_BY]->(ministryRecord:OrganizationRecord {documentId: hatvp.id})
-        WHERE fullName = {{DilaJorfName("declarant.name")}}
-            AND declaration.externalId IS NOT NULL AND declaration.version IS NOT NULL
-            AND declarationProof.publicTitleLocator = declarationProof.locator + '/general/qualiteDeclarantForPDF'
-            AND mandateProof.locator = declarationProof.locator + '/general/organe/labelOrgane'
+        WHERE mandateProof.locator = declarationProof.locator + '/general/organe/labelOrgane'
             AND {{GovernmentPortfolio("declarationProof.publicTitle")}} = portfolio
             AND {{GovernmentOffice("ministryRecord.name")}} =
                 'ministère' + substring(replace(replace(portfolio, 'ministre déléguée ', 'ministre délégué '),
