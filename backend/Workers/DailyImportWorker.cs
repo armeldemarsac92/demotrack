@@ -460,15 +460,24 @@ internal sealed class DailyImportWorker(
 
         var connector = services.GetRequiredService<EntrepriseConnector>();
         var employerBatch = Math.Clamp(configuration.GetValue("Sync:EmployerCandidateBatchSize", 96), 1, 96);
-        var stageId = Guid.NewGuid().ToString("N");
+        var maxBatches = Math.Clamp(configuration.GetValue("Sync:EmployerCandidateBatchesPerRun", 2), 1, 4);
         using var candidateSearch = Telemetry.Activities.StartActivity("organization.resolve");
-        var dueNames = await graph.EmployerNamesToCheckAsync(employerBatch, stageId, token);
-        candidateSearch?.SetTag("organization.candidate.searches", dueNames.Length);
-        foreach (var (key, name) in dueNames)
+        var checkedNames = 0;
+        for (var batch = 0; batch < maxBatches; batch++)
         {
-            var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
-            await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token);
+            var stageId = Guid.NewGuid().ToString("N");
+            var dueNames = await graph.EmployerNamesToCheckAsync(employerBatch, stageId, clock.GetUtcNow().ToString("O"), token);
+            foreach (var (key, name) in dueNames)
+            {
+                var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
+                await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token);
+                checkedNames++;
+            }
+
+            if (dueNames.Length < employerBatch)
+                break;
         }
+        candidateSearch?.SetTag("organization.candidate.searches", checkedNames);
 
         return success;
     }

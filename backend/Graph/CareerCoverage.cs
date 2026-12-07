@@ -12,6 +12,17 @@ internal sealed partial class GraphStore
                     sum(CASE WHEN mentions > 1 THEN mentions ELSE 0 END) AS sameNameMentions
             }
             CALL () {
+                CALL () {
+                    {{DocumentaryEmployerMatches(uniqueRole: false)}}
+                    RETURN candidateOrganization AS employer, corroboration.siren AS siren
+                }
+                WITH employer, collect(DISTINCT siren) AS units
+                WHERE size(units) = 1
+                WITH employer, head(units) AS documentedSiren
+                {{ProjectedDocumentaryEmployer("employer", "documentedSiren")}}
+                RETURN collect(employer) AS documentedEmployers
+            }
+            CALL () {
                 {{ActiveSnapshot}}
                 {{PersonCareerMatch}}
                 WHERE {{VisiblePosition}} AND trim(proof.locator) <> ''
@@ -60,14 +71,14 @@ internal sealed partial class GraphStore
                     reduce(ids = [], entry IN collect(CASE WHEN size(sources) > 1 THEN dilaIds END) | ids + entry)
                         AS coveredDilaIds
             }
-            CALL () {
+            CALL (documentedEmployers) {
                 {{ActiveSnapshot}}
                 MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
                 WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}} AND NOT coalesce(record.isDirectory, false)
                 WITH organization, collect(DISTINCT CASE WHEN {{AttestedOrganizationSiren}} IS NOT NULL AND {{DocumentedSirenProof}}
                     THEN {{AttestedOrganizationSiren}} END) AS attestedSirens
                 RETURN count(organization) AS organizations,
-                    count(CASE WHEN EXISTS {
+                    count(CASE WHEN organization IN documentedEmployers OR EXISTS {
                         MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                         WHERE identity.siren IN attestedSirens AND {{VisibleLegalDocument("registry")}}
                             AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
@@ -98,6 +109,22 @@ internal sealed partial class GraphStore
                     } THEN organization END) AS legallyResolvedPrivateEmployers,
                     count(DISTINCT CASE WHEN source = 'hatvp' AND sector IS NULL THEN organization END)
                         AS hatvpOrganizationsUnknownSector
+            }
+            CALL () {
+                {{EmployerRecords}}
+                WITH DISTINCT key, mention ORDER BY mention
+                WITH key, collect(mention) AS inputs
+                OPTIONAL MATCH (search:EmployerCandidateSearch {id: key})
+                WITH CASE
+                    WHEN search.checkedAt IS NULL THEN 'pending'
+                    WHEN search.checkedInputs <> inputs THEN 'recheck-source-changed'
+                    WHEN size(coalesce(search.sirens, [])) = 0 AND coalesce(search.emptyAttempts, 1) >= $maxEmptyAttempts
+                        THEN 'no-match-exhausted'
+                    WHEN size(coalesce(search.sirens, [])) = 0 THEN 'no-match'
+                    WHEN size(search.sirens) = 1 THEN 'awaiting-evidence'
+                    ELSE 'ambiguous' END AS status
+                WITH status, count(*) AS names ORDER BY status
+                RETURN collect({status: status, names: names}) AS employerCandidates
             }
             CALL () {
                 MATCH (person:Person)-[:SUBJECT_OF]->(decision:Decision)-[proof:SUPPORTED_BY]->
@@ -170,6 +197,7 @@ internal sealed partial class GraphStore
                 biographyIdentities: biographyIdentities, organizations: organizations,
                 legallyResolvedOrganizations: legallyResolvedOrganizations, knownPrivateEmployers: knownPrivateEmployers,
                 legallyResolvedPrivateEmployers: legallyResolvedPrivateEmployers, hatvpOrganizationsUnknownSector: hatvpOrganizationsUnknownSector,
+                employerCandidates: employerCandidates,
                 jorfMeasures: jorfMeasures, firstJorfMeasure: firstJorfMeasure, lastJorfMeasure: lastJorfMeasure, jorfArchives: jorfArchives,
                 coverageBySource: coverageBySource, votes: voteCoverage,
                 dilaCoverageByAdministrationAndRole: dilaCoverageByAdministrationAndRole,
@@ -183,5 +211,5 @@ internal sealed partial class GraphStore
                     WHERE NOT EXISTS { MATCH (decision)-[:SUPPORTED_BY]->(:SourceDocument) }
                 }
             } AS data
-            """, new { now, id = (string?)null }, token);
+            """, new { now, id = (string?)null, sources = EmployerCandidateSources, maxEmptyAttempts = EmployerCandidateMaxEmptyAttempts }, token);
 }

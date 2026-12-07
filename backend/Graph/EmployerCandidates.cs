@@ -7,80 +7,154 @@ internal sealed partial class GraphStore
     private const int EmployerCandidateRetryDays = 30;
     private const int EmployerCandidateMaxEmptyAttempts = 3;
 
+    // Both sources place the same person in the same foundation presidency when the legal unit was observed.
+    // The common dated observation corroborates the organization while preserving each source's dates.
+    private static string DocumentaryEmployerMatches(bool uniqueRole = true) => $$"""
+        MATCH (biographies:SourceState)
+        WHERE biographies.id IN ['biographies', 'ecologie-biographies'] AND NOT coalesce(biographies.internalOnly, false)
+        UNWIND biographies.currentDocumentIds AS noticeId
+        MATCH (notice:SourceDocument {id: noticeId, imported: true})
+            <-[noticeRecordProof:SUPPORTED_BY]-(noticeRecord:OrganizationRecord)<-[:DESCRIBED_BY]-(noticeOrganization:Organization)
+        MATCH (noticeRecord)-[datedReference:IDENTIFIER_SUPPORTED_BY {positionId: noticeRecordProof.positionId}]
+            ->(datedDocument:SourceDocument)
+        WHERE notice.connector = biographies.id AND noticeRecord.documentId = notice.id AND noticeRecord.type = 'Fondation'
+            AND noticeRecordProof.attestedSiren IS NOT NULL
+            AND noticeRecord.siret IS NULL AND (noticeRecord.siren IS NULL OR noticeRecord.siren = noticeRecordProof.attestedSiren)
+            AND datedReference.nature = 'administrative' AND datedReference.observedOrganizationOn IS NOT NULL
+            AND trim(datedReference.locator) <> '' AND {{VisibleIdentifierDocument("datedDocument")}}
+            AND {{BiographyOrganizationProofVisibility("noticeRecord", "noticeRecordProof", "notice")}}
+        MATCH (biographyPerson:Person)-[:HELD]->(biographyPosition:Position {id: noticeRecordProof.positionId, kind: 'management'})
+            -[biographyRelation:AT]->(noticeOrganization)
+        MATCH (biographyPosition)-[biographyRole:SUPPORTED_BY]->(notice)
+        MATCH (biographyPerson)-[biographyNameProof:SUPPORTED_BY]->(notice)
+        WITH *, datedReference.observedOrganizationOn AS observedOn,
+            biographyRole.startDate AS roleStart, biographyRole.endDate AS roleEnd,
+            toLower(trim(biographyRole.title)) AS office
+        WHERE {{PositionVisibility("biographyPerson", "biographyPosition", "biographyRelation", "noticeOrganization", "notice")}}
+            AND biographyRole.sector = 'private' AND trim(biographyRole.locator) <> ''
+            AND office IN ['présidente', 'président'] AND NOT coalesce(biographyPosition.dateConflict, false)
+            AND NOT coalesce(biographyRole.dateConflict, false)
+            AND roleStart < left(observedOn, size(roleStart)) AND left(observedOn, size(roleEnd)) < roleEnd
+            AND trim(biographyNameProof.name) <> ''
+            AND NOT EXISTS {
+                MATCH (biographyPerson)-[otherNameProof:SUPPORTED_BY]->(notice)
+                WHERE toLower(trim(otherNameProof.name)) <> toLower(trim(biographyNameProof.name))
+            }
+        MATCH (hatvp:SourceState {id: 'hatvp'})
+        MATCH (candidateDocument:SourceDocument {id: hatvp.currentDocumentId, connector: 'hatvp', imported: true})
+            <-[candidateProof:SUPPORTED_BY]-(candidateRecord:OrganizationRecord)
+            <-[:DESCRIBED_BY]-(candidateOrganization:Organization)
+        WHERE NOT coalesce(hatvp.internalOnly, false) AND candidateRecord.documentId = candidateDocument.id
+            AND candidateRecord.name IN noticeRecordProof.documentaryDesignations
+            AND candidateRecord.siret IS NULL AND candidateRecord.siren IS NULL
+            AND trim(candidateProof.locator) <> '' AND candidateProof.nature = 'declaration'
+            AND NOT EXISTS { MATCH (:Withdrawal {id: candidateRecord.id}) }
+            AND NOT EXISTS { MATCH (:Withdrawal {id: candidateDocument.id}) }
+        MATCH (declarant:Person)-[:HELD]->(candidatePosition:Position {id: candidateProof.positionId, kind: 'management'})
+            -[candidateRelation:AT]->(candidateOrganization)
+        MATCH (candidatePosition)-[declarationRole:SUPPORTED_BY]->(candidateDocument)
+        WHERE {{PositionVisibility("declarant", "candidatePosition", "candidateRelation", "candidateOrganization", "candidateDocument")}}
+            AND candidatePosition.status = 'declared' AND candidatePosition.sector IS NULL
+            AND NOT coalesce(candidatePosition.dateConflict, false) AND NOT coalesce(declarationRole.dateConflict, false)
+            AND candidateProof.externalId = declarationRole.externalId AND candidateProof.version = declarationRole.version
+            AND candidateProof.locator = declarationRole.locator
+            AND toLower(trim(declarant.name)) = toLower(trim(biographyNameProof.name))
+            AND toLower(trim(candidatePosition.title)) = office
+            AND candidatePosition.startDate < left(observedOn, size(candidatePosition.startDate))
+            AND left(observedOn, size(candidatePosition.endDate)) < candidatePosition.endDate
+        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof,
+            collect(DISTINCT {siren: noticeRecordProof.attestedSiren, observedOn: observedOn,
+                sources: [notice {.*, locator: biographyRole.locator, nature: biographyRole.nature}]
+                    + {{BiographyIdentifierEvidenceFrom("noticeRecord", "noticeRecordProof")}}}) AS matches
+        {{(uniqueRole ? "WHERE size(matches) = 1" : "")}}
+        UNWIND matches AS corroboration
+        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof, corroboration
+        """;
+
     private static string EmployerRecords => $$"""
+        CALL () {
+            {{DocumentaryEmployerMatches()}}
+            RETURN collect(candidatePosition.id) AS documentedRoles
+        }
         MATCH (state:SourceState)
         WHERE state.id IN $sources
+            AND NOT coalesce(state.internalOnly, false)
         UNWIND coalesce(state.currentDocumentIds, [state.currentDocumentId]) AS activeDocumentId
         MATCH (document:SourceDocument {id: activeDocumentId}),
             (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
         WHERE document.connector = state.id AND record.siren IS NULL
-            AND NOT EXISTS {
-                MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
-                WHERE recordProof.attestedSiren IS NOT NULL AND {{DocumentedSirenProof}}
-            }
+            AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+            AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
         MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
-        WITH document, organization, record, recordProof, trim(record.name) AS name
-        WHERE size(name) >= 3 AND size(name) <= 180
-        WITH document, organization, record, recordProof, toLower(name) AS key, name
-
-        """;
-
-    private static string VisibleEmployerRecord => $$"""
-        EXISTS {
-            MATCH (person:Person)-[:HELD]->(position:Position {id: recordProof.positionId})-[relation:AT]->(organization)
-            MATCH (position)-[proof:SUPPORTED_BY]->(document)
-            WHERE {{VisiblePosition}} AND (
-                document.connector <> 'hatvp' AND coalesce(proof.sector, position.sector) = 'private'
+        MATCH (person:Person)-[:HELD]->(position:Position {id: recordProof.positionId})-[relation:AT]->(organization)
+        MATCH (position)-[proof:SUPPORTED_BY]->(document)
+        WHERE {{VisiblePosition}} AND (recordProof.attestedSiren IS NULL OR NOT ({{DocumentedSirenProof}}))
+            AND NOT position.id IN documentedRoles
+            AND (document.connector <> 'hatvp' AND coalesce(proof.sector, position.sector) = 'private'
                 OR document.connector = 'hatvp' AND coalesce(proof.sector, position.sector) IS NULL
-                    AND position.kind IN ['professional', 'consulting', 'management']
-            )
-        }
+                    AND position.kind IN ['professional', 'consulting', 'management'])
+        WITH document, organization, record, trim(record.name) AS name,
+            CASE WHEN document.connector = 'hatvp' THEN position.id ELSE record.id + '|' + position.id END AS mention
+        WHERE size(name) >= 3 AND size(name) <= 180
+        WITH document, organization, record, toLower(name) AS key, name, mention
         """;
 
     public async Task<(string Key, string Name)[]> EmployerNamesToCheckAsync(
-        int batchSize, string stageId, CancellationToken token)
+        int batchSize, string stageId, string now, CancellationToken token)
     {
         var rows = await ExecuteAsync(
-            EmployerRecords +
             $$"""
-            WHERE {{VisibleEmployerRecord}}
-            WITH DISTINCT key, name, organization, record, document
+            {{EmployerRecords}}
+            WITH DISTINCT key, name, organization, record, document, mention ORDER BY mention
             WITH key, min(name) AS name, count(DISTINCT organization) AS mentions,
-                collect({record: record, document: document}) AS evidence
+                collect(DISTINCT {record: record, document: document}) AS evidence,
+                collect(DISTINCT mention) AS inputs
             OPTIONAL MATCH (candidate:EmployerCandidateSearch {id: key})
-            CALL (candidate, evidence) {
+            CALL (candidate, evidence, inputs) {
                 WITH candidate, evidence WHERE candidate.checkedAt IS NOT NULL
+                FOREACH (_ IN CASE WHEN candidate.checkedInputs IS NULL THEN [1] ELSE [] END |
+                    SET candidate.checkedInputs = inputs,
+                        candidate.status = CASE size(coalesce(candidate.sirens, []))
+                            WHEN 0 THEN 'no-match' WHEN 1 THEN 'awaiting-evidence' ELSE 'ambiguous' END,
+                        candidate.statusReason = CASE size(coalesce(candidate.sirens, []))
+                            WHEN 0 THEN 'no-diffusible-candidate' WHEN 1 THEN 'missing-documentary-proof'
+                            ELSE 'multiple-unproven-candidates' END
+                )
+                WITH candidate, evidence
                 UNWIND evidence AS item
                 WITH candidate, item.record AS record, item.document AS evidenceDocument
                 WHERE NOT EXISTS { MATCH (record)-[:HAS_IDENTIFIER_CANDIDATES]->(candidate) }
                 MERGE (record)-[:HAS_IDENTIFIER_CANDIDATES]->(candidate)
                 MERGE (candidate)-[:BASED_ON]->(evidenceDocument)
             }
-            WITH key, name, mentions, evidence, candidate, datetime(candidate.checkedAt) AS checkedAt
-            WHERE checkedAt IS NULL OR (
+            WITH key, name, mentions, evidence, inputs, candidate, datetime(candidate.checkedAt) AS checkedAt,
+                candidate.checkedInputs <> inputs AS inputsChanged
+            WHERE checkedAt IS NULL OR inputsChanged OR (
                 size(coalesce(candidate.sirens, [])) = 0
                 AND coalesce(candidate.emptyAttempts, 1) < $maxEmptyAttempts
                 AND checkedAt <= datetime() - duration({days: $retryDays})
             )
-            WITH key, name, mentions, evidence, checkedAt
-            ORDER BY checkedAt IS NULL, checkedAt, mentions DESC, key LIMIT $limit
+            WITH key, name, mentions, evidence, inputs, checkedAt, inputsChanged
+            ORDER BY coalesce(inputsChanged, false) DESC, checkedAt IS NULL, checkedAt, mentions DESC, key LIMIT $limit
             MERGE (search:EmployerCandidateSearch {id: key})
             ON CREATE SET search.status = 'pending'
-            SET search.pendingStageId = $stageId
-            WITH search, key, name, mentions, evidence, checkedAt
+            SET search.pendingStageId = $stageId, search.pendingInputs = inputs,
+                search.queuedAt = $now
+            WITH search, key, name, mentions, evidence, checkedAt, inputsChanged
             UNWIND evidence AS item
-            WITH search, key, name, mentions, checkedAt, item.record AS record, item.document AS document
+            WITH search, key, name, mentions, checkedAt, inputsChanged, item.record AS record, item.document AS document
             MERGE (record)-[:HAS_IDENTIFIER_CANDIDATES]->(search)
             MERGE (search)-[:BASED_ON]->(document)
-            WITH DISTINCT key, name, mentions, checkedAt
-            RETURN key, name ORDER BY checkedAt IS NULL, checkedAt, mentions DESC, key
+            WITH DISTINCT key, name, mentions, checkedAt, inputsChanged
+            RETURN key, name ORDER BY coalesce(inputsChanged, false) DESC, checkedAt IS NULL, checkedAt, mentions DESC, key
             """, new
             {
                 sources = EmployerCandidateSources,
                 maxEmptyAttempts = EmployerCandidateMaxEmptyAttempts,
                 retryDays = EmployerCandidateRetryDays,
                 limit = Math.Clamp(batchSize, 1, EmployerCandidateMaxBatchSize),
-                stageId
+                stageId,
+                now
             }, write: true, token);
         return rows.Select(row => ((string)row["key"], (string)row["name"])).ToArray();
     }
@@ -96,11 +170,17 @@ internal sealed partial class GraphStore
             WITH search WHERE search.pendingStageId = $stageId
             SET search.emptyAttempts = CASE
                     WHEN size($sirens) > 0 THEN 0
+                    WHEN search.checkedInputs <> search.pendingInputs THEN 1
                     ELSE coalesce(search.emptyAttempts, CASE WHEN search.checkedAt IS NULL THEN 0 ELSE 1 END) + 1
                 END,
                 search.checkedAt = $now, search.providerUrl = $url, search.sirens = $sirens,
-                search.status = CASE WHEN size($sirens) = 0 THEN 'no-match' ELSE 'unresolved' END
-            REMOVE search.pendingStageId
+                search.checkedInputs = search.pendingInputs,
+                search.status = CASE size($sirens)
+                    WHEN 0 THEN 'no-match' WHEN 1 THEN 'awaiting-evidence' ELSE 'ambiguous' END,
+                search.statusReason = CASE size($sirens)
+                    WHEN 0 THEN 'no-diffusible-candidate' WHEN 1 THEN 'missing-documentary-proof'
+                    ELSE 'multiple-unproven-candidates' END
+            REMOVE search.pendingStageId, search.pendingInputs
             """, new { key, stageId, url, sirens, now }, write: true, token);
     }
 }

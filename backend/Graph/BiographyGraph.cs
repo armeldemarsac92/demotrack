@@ -36,14 +36,14 @@ internal sealed partial class GraphStore
             MERGE (organization)-[:DESCRIBED_BY]->(record)
             MERGE (record)-[recordProof:SUPPORTED_BY {positionId: row.id}]->(document)
             SET recordProof.locator = row.locator, recordProof.nature = 'institutional-biography'
-            SET recordProof.attestedSiren = row.attestedSiren
+            SET recordProof.attestedSiren = row.attestedSiren, recordProof.documentaryDesignations = row.documentaryDesignations
             FOREACH (reference IN row.organizationProofs |
                 MERGE (evidence:SourceDocument {id: reference.id})
                 ON CREATE SET evidence += reference.properties
                 ON MATCH SET evidence.title = reference.properties.title
                 MERGE (record)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: row.id}]->(evidence)
                 SET identifier.locator = reference.locator, identifier.nature = reference.nature,
-                    identifier.recordUrl = reference.recordUrl
+                    identifier.recordUrl = reference.recordUrl, identifier.observedOrganizationOn = reference.observedOrganizationOn
             )
             MERGE (position:Position {id: row.id})
             ON CREATE SET position.status = 'documented', position.sector = row.sector, position.kind = row.kind,
@@ -71,11 +71,13 @@ internal sealed partial class GraphStore
                     ["endDate"] = position.EndsAt, ["locator"] = position.Locator,
                     ["excerpt"] = position.Excerpt, ["kind"] = position.Kind,
                     ["attestedSiren"] = position.OrganizationAttestation?.Siren,
+                    ["documentaryDesignations"] = position.OrganizationAttestation?.DocumentaryDesignations,
                     ["organizationProofs"] = position.OrganizationAttestation?.Sources.Select(evidence =>
                         new Dictionary<string, object?>
                         {
                             ["id"] = evidence.Document.Id, ["properties"] = SourceDocumentProperties(evidence.Document),
-                            ["locator"] = evidence.Locator, ["nature"] = evidence.Nature, ["recordUrl"] = evidence.RecordUrl
+                            ["locator"] = evidence.Locator, ["nature"] = evidence.Nature, ["recordUrl"] = evidence.RecordUrl,
+                            ["observedOrganizationOn"] = evidence.ObservedOrganizationOn
                         }).ToArray() ?? [],
                 }).ToArray()
             }, token, source, allowEmpty: true);

@@ -9,6 +9,15 @@ internal sealed partial class GraphStore
 {
     private const string AttestedOrganizationSiren = "coalesce(record.siren, recordProof.attestedSiren)";
 
+    private const string MissingCurrentLegalRegistration = """
+        NOT all(organizationId IN attestedOrganizations WHERE
+            (legal.projectedOrganizations IS NULL OR organizationId IN legal.projectedOrganizations)
+            AND EXISTS {
+                MATCH (:Organization {id: organizationId})-[:REGISTERED_AS {siren: legal.siren}]
+                    ->(:SourceDocument {id: legal.currentDocumentId})
+            })
+        """;
+
     private static string IdentifierDocumentKey(string document) => $$"""
         CASE
             WHEN toLower({{document}}.id) STARTS WITH 'bodacc:'
@@ -33,12 +42,12 @@ internal sealed partial class GraphStore
         }
         """;
 
-    private static string VisibleBiographyOrganizationProof => $$"""
-        NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
-        AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
-        AND NOT EXISTS { MATCH (:Withdrawal {id: recordProof.attestedSiren}) }
+    private static string BiographyOrganizationProofVisibility(string record, string recordProof, string document) => $$"""
+        NOT EXISTS { MATCH (:Withdrawal {id: {{record}}.id}) }
+        AND NOT EXISTS { MATCH (:Withdrawal {id: {{document}}.id}) }
+        AND NOT EXISTS { MATCH (:Withdrawal {id: {{recordProof}}.attestedSiren}) }
         AND COUNT {
-            MATCH (record)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: recordProof.positionId}]->(evidence:SourceDocument)
+            MATCH ({{record}})-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: {{recordProof}}.positionId}]->(evidence:SourceDocument)
             WHERE identifier.nature IN ['official-act', 'administrative'] AND trim(identifier.locator) <> ''
                 AND {{VisibleIdentifierDocument("evidence")}}
             RETURN DISTINCT identifier.nature
@@ -48,18 +57,20 @@ internal sealed partial class GraphStore
     private static string DocumentedSirenProof => $$"""
         {{VisibleOrganization}} AND {{VisibleRecordProof}}
         AND (coalesce(document.connector, '') <> 'decp' OR document.decpIdentifiersValidated = true)
-        AND (recordProof.attestedSiren IS NULL OR ({{VisibleBiographyOrganizationProof}}))
+        AND (recordProof.attestedSiren IS NULL OR ({{BiographyOrganizationProofVisibility("record", "recordProof", "document")}}))
         """;
 
-    private static string BiographyIdentifierEvidence => $$"""
+    private static string BiographyIdentifierEvidenceFrom(string record, string recordProof) => $$"""
         COLLECT {
-            MATCH (record)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: recordProof.positionId}]->(evidence:SourceDocument)
+            MATCH ({{record}})-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: {{recordProof}}.positionId}]->(evidence:SourceDocument)
             WHERE {{VisibleIdentifierDocument("evidence")}}
             RETURN evidence {.*, locator: identifier.locator, nature: identifier.nature,
-                recordUrl: identifier.recordUrl, publicReference: false} AS source
-            ORDER BY source.nature, source.id
+                recordUrl: identifier.recordUrl, publicReference: false} AS identifierSource
+            ORDER BY identifierSource.nature, identifierSource.id
         }
         """;
+
+    private static string BiographyIdentifierEvidence => BiographyIdentifierEvidenceFrom("record", "recordProof");
 
     private static string BiographyLegalIdentity => $$"""
         MATCH (organization)-[identity:REGISTERED_AS {siren: recordProof.attestedSiren}]->
@@ -72,6 +83,36 @@ internal sealed partial class GraphStore
             AND {{DocumentedSirenProof}}
         RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'},
             {{OrganizationEvidence}}] + {{BiographyIdentifierEvidence}}} AS entry
+        """;
+
+    private static string DocumentaryEmployerLegalIdentity(string roleCondition) => $$"""
+        WITH * WHERE organization.id STARTS WITH 'hatvp:org:'
+        CALL () {
+            {{DocumentaryEmployerMatches(uniqueRole: roleCondition.Length > 0)}}
+            RETURN candidateOrganization, candidateDocument, candidatePosition, candidateProof, corroboration
+        }
+        WITH * WHERE candidateOrganization = organization {{roleCondition}}
+        ORDER BY candidatePosition.id, corroboration.observedOn
+        WITH organization, collect(DISTINCT corroboration.siren) AS units,
+            head(collect({document: candidateDocument, declaration: candidateProof, evidence: corroboration})) AS chosen
+        WHERE size(units) = 1
+        WITH organization, chosen, head(units) AS documentarySiren, chosen.document AS declaredDocument
+        {{ProjectedDocumentaryEmployer("organization", "documentarySiren")}}
+        RETURN identity {.*, corroboratedOn: chosen.evidence.observedOn,
+            sources: [registry {.*, locator: identity.locator, nature: 'legal-register'},
+                declaredDocument {.*, externalId: chosen.declaration.externalId, version: chosen.declaration.version,
+                    filedAt: chosen.declaration.filedAt, locator: chosen.declaration.locator, nature: chosen.declaration.nature}]
+                + chosen.evidence.sources} AS entry
+        """;
+
+    private static string ProjectedDocumentaryEmployer(string organization, string siren) => $$"""
+        MATCH ({{organization}})-[identity:REGISTERED_AS {siren: {{siren}}}]->(registry:SourceDocument {connector: 'entreprises', imported: true})
+        MATCH (legal:LegalIdentityState {siren: {{siren}}, currentDocumentId: registry.id})-[:AUTHORIZES_LEGAL_DOCUMENT]->(registry)
+        WHERE registry.externalId = {{siren}} AND trim(identity.locator) <> ''
+            AND (legal.projectedOrganizations IS NULL OR {{organization}}.id IN legal.projectedOrganizations)
+            AND NOT coalesce(legal.diffusionRestricted, false) AND {{VisibleLegalDocument("registry")}}
+            AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
+            AND NOT EXISTS { MATCH (:Withdrawal {id: {{siren}}}) }
         """;
 
     private static string DocumentedSiren => $$"""
@@ -88,6 +129,10 @@ internal sealed partial class GraphStore
                 -[recordProof:SUPPORTED_BY {attestedSiren: siren}]->(document:SourceDocument {id: noticeId})
             WHERE document.connector = state.id AND {{DocumentedSirenProof}}
             RETURN organization
+            UNION
+            {{DocumentaryEmployerMatches()}}
+            WHERE corroboration.siren = siren
+            RETURN candidateOrganization AS organization
         }
         """;
 
@@ -126,7 +171,9 @@ internal sealed partial class GraphStore
             OPTIONAL MATCH (unattested:ProcessedMessage {id: legal.acceptedEventId, outcome: 'unattested'})
             WITH importState, run, legal, attestedOrganizations,
                 coalesce(legal.acceptedDocumentId = $documentId AND legal.acceptedOrganizations = attestedOrganizations
-                    AND (unattested IS NULL OR legal.acceptedSequence = legal.projectedSequence), false) AS unchanged
+                    AND (unattested IS NULL OR legal.acceptedSequence = legal.projectedSequence)
+                    AND ($restricted OR coalesce(legal.projectedSequence, 0) <> legal.acceptedSequence
+                        OR NOT ({{MissingCurrentLegalRegistration}})), false) AS unchanged
             MERGE (document:SourceDocument {id: $documentId})
             ON CREATE SET document += $properties, document.connector = $source
             MERGE (document)<-[:SUPPORTED_BY]-(snapshot:LegalIdentitySnapshot)
@@ -223,14 +270,15 @@ internal sealed partial class GraphStore
                 WITH DISTINCT organization, event, registry, snapshot
                 MERGE (organization)-[identity:REGISTERED_AS]->(registry)
                 SET identity = properties(snapshot), identity.lastObservedAt = event.observedAt
-                RETURN count(*) AS attached
+                WITH organization.id AS organizationId ORDER BY organizationId
+                RETURN collect(organizationId) AS attachedOrganizations
             }
-            WITH importState, event, registry, legal, run,
+            WITH importState, event, registry, legal, run, attachedOrganizations,
                 CASE WHEN outcome IN ['projected', 'rebuilt'] AND NOT coalesce(event.diffusionRestricted, false)
-                    AND attached = 0 THEN 'unattested' ELSE outcome END AS outcome
+                    AND size(attachedOrganizations) = 0 THEN 'unattested' ELSE outcome END AS outcome
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET legal.projectedSequence = event.aggregateSequence, importState.lastSuccessfulAt = $now,
-                    run.projectedAt = $now, run.status = 'succeeded'
+                    legal.projectedOrganizations = attachedOrganizations, run.projectedAt = $now, run.status = 'succeeded'
             )
             FOREACH (_ IN CASE WHEN outcome IN ['projected', 'rebuilt'] AND event.diffusionRestricted THEN [1] ELSE [] END |
                 REMOVE legal.currentDocumentId

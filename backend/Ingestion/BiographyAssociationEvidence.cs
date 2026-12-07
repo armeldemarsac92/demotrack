@@ -6,9 +6,11 @@ using System.Text.Json.Serialization;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record BiographyOrganizationEvidence(SourceDocument Document, string Locator, string Nature, string? RecordUrl = null);
+internal sealed record BiographyOrganizationEvidence(SourceDocument Document, string Locator, string Nature,
+    string? RecordUrl = null, string? ObservedOrganizationOn = null);
 
-internal sealed record BiographyOrganizationAttestation(string Siren, BiographyOrganizationEvidence[] Sources);
+internal sealed record BiographyOrganizationAttestation(string Siren, BiographyOrganizationEvidence[] Sources,
+    string[]? DocumentaryDesignations = null);
 
 internal sealed record AssociationAct(string Id, string Producer, string Dataset, Uri Url, string Title,
     DateOnly PublishedAt, string Filename, string Locator, Uri RecordUrl);
@@ -114,8 +116,9 @@ internal static class BiographyAssociationEvidence
         return new BiographyOrganizationAttestation(evidence.Siren,
         [
             new(bulletin, act.Locator, "official-act", act.RecordUrl.AbsoluteUri),
-            new(deposit, "$.record.fields (titre, dca_siren, dca_datecloture)", "administrative")
-        ]);
+            new(deposit, "$.record.fields (titre, dca_siren, dca_datecloture)", "administrative",
+                ObservedOrganizationOn: evidence.ClosingDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+        ], evidence.Designation.Split(" ou ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
     }
 
     private static bool WithinPosition(BiographyPosition position, DateOnly date)

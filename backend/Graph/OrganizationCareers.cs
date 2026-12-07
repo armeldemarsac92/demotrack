@@ -66,11 +66,16 @@ internal sealed partial class GraphStore
         """;
 
     private static string CareerRoleLegalIdentity => $$"""
-        head(COLLECT {
-            MATCH (record)-[recordProof:SUPPORTED_BY {positionId: position.id}]->(document)
-            WHERE recordProof.attestedSiren IS NOT NULL
-            {{BiographyLegalIdentity}}
-        })
+        CALL (organization, record, document, position) {
+            CALL (organization, record, document, position) {
+                MATCH (record)-[recordProof:SUPPORTED_BY {positionId: position.id}]->(document)
+                WHERE recordProof.attestedSiren IS NOT NULL
+                {{BiographyLegalIdentity}}
+                UNION ALL
+                {{DocumentaryEmployerLegalIdentity("AND candidateDocument = document AND candidatePosition = position")}}
+            }
+            RETURN head(collect(entry)) AS roleLegalIdentity
+        }
         """;
 
     public Task<Dictionary<string, object?>[]> OrganizationCareersAsync(
@@ -89,8 +94,9 @@ internal sealed partial class GraphStore
                 AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
                 AND (legalIdentity IS NULL OR {{CareerRoleSiren("legalIdentity.siren")}})
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
+            {{CareerRoleLegalIdentity}}
             WITH person, position, organization,
-                coalesce({{CareerRoleLegalIdentity}}, legalIdentity) AS legalIdentity,
+                coalesce(roleLegalIdentity, legalIdentity) AS legalIdentity,
                 {{PersonEntity}} AS personEntity,
                 {{OrganizationEntity}} AS organizationEntity, document.publishedAt AS observedAt,
                 coalesce(proof.title, position.title) AS title, coalesce(proof.sector, position.sector) AS sector,

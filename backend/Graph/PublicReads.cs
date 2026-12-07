@@ -25,31 +25,34 @@ internal sealed partial class GraphStore
         "NOT EXISTS { MATCH (:Withdrawal {id: organization.id}) }";
 
     // Older biographies identify the organization through the record proof for that position and document.
-    private static string PositionOrganization(string position, string relation, string organization) => $$"""
-        ({{relation}}.documentId = document.id OR ({{relation}}.documentId IS NULL AND (
+    private static string PositionOrganization(string position, string relation, string organization, string document = "document") => $$"""
+        ({{relation}}.documentId = {{document}}.id OR ({{relation}}.documentId IS NULL AND (
             NOT {{position}}.id STARTS WITH 'biographies:position:' OR (
-                NOT EXISTS { MATCH ({{position}})-[:AT {documentId: document.id}]->(:Organization) }
+                NOT EXISTS { MATCH ({{position}})-[:AT {documentId: {{document}}.id}]->(:Organization) }
                 AND EXISTS {
                     MATCH ({{organization}})-[:DESCRIBED_BY]->(:OrganizationRecord)
-                        -[:SUPPORTED_BY {positionId: {{position}}.id}]->(document)
+                        -[:SUPPORTED_BY {positionId: {{position}}.id}]->({{document}})
                 }
             )
         )))
         AND NOT EXISTS {
-            MATCH ({{position}})-[legacyMandateProof:SUPPORTED_BY]->(document)
-            WHERE document.connector = 'hatvp' AND {{position}}.kind = 'public_mandate'
+            MATCH ({{position}})-[legacyMandateProof:SUPPORTED_BY]->({{document}})
+            WHERE {{document}}.connector = 'hatvp' AND {{position}}.kind = 'public_mandate'
                 AND legacyMandateProof.locator ENDS WITH '/general'
         }
         """;
 
-    private static readonly string VisiblePosition =
-        "NOT EXISTS { MATCH (:Withdrawal {id: position.id}) } AND " +
-        "NOT EXISTS { MATCH (:Withdrawal {id: position.legacyId}) } AND " +
-        "NOT EXISTS { MATCH (:Withdrawal {id: position.previousId}) } AND " +
-        "NOT EXISTS { MATCH (:Withdrawal {id: person.id}) } AND " +
-        "NOT EXISTS { MATCH (position)-[:DECLARED_IN]->(declaration:Declaration) " +
-        "MATCH (:Withdrawal {id: declaration.id}) } AND " + VisibleOrganization +
-        " AND " + PositionOrganization("position", "relation", "organization");
+    private static readonly string VisiblePosition = PositionVisibility("person", "position", "relation", "organization", "document");
+
+    private static string PositionVisibility(string person, string position, string relation, string organization, string document) => $$"""
+        none(id IN [{{position}}.id, {{position}}.legacyId, {{position}}.previousId, {{person}}.id, {{organization}}.id]
+            WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+        AND NOT EXISTS {
+            MATCH ({{position}})-[:DECLARED_IN]->(declaration:Declaration)
+            MATCH (:Withdrawal {id: declaration.id})
+        }
+        AND {{PositionOrganization(position, relation, organization, document)}}
+        """;
 
     private static readonly string VisibleRecordProof = $$"""
         (recordProof.positionId IS NULL OR EXISTS {
@@ -160,17 +163,19 @@ internal sealed partial class GraphStore
             WITH organization, record, document, collect(recordProof)[0] AS mentionProof
             ORDER BY coalesce(document.publishedAt, document.collectedAt) DESC, document.id DESC LIMIT 1
             WITH organization, record, document, mentionProof,
-                head(COLLECT {
+                coalesce(head(COLLECT {
                     MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
                     WHERE recordProof.attestedSiren IS NOT NULL
                     {{BiographyLegalIdentity}}
-                }) AS biographyIdentity
-            WITH organization, record, document, mentionProof AS recordProof, biographyIdentity
+                }), head(COLLECT {
+                    {{DocumentaryEmployerLegalIdentity("")}}
+                })) AS documentedIdentity
+            WITH organization, record, document, mentionProof AS recordProof, documentedIdentity
             RETURN organization {
                 .id, name: coalesce(record.name, record.externalId), kind: 'organization',
                 subtitle: CASE WHEN record.isDirectory THEN 'Rubrique de l’annuaire' ELSE record.type END,
                 isDirectory: coalesce(record.isDirectory, false), acronym: record.acronym,
-                mission: record.mission, website: record.website, siren: coalesce(record.siren, biographyIdentity.siren), siret: record.siret,
+                mission: record.mission, website: record.website, siren: coalesce(record.siren, documentedIdentity.siren), siret: record.siret,
                 formerNames: record.formerNames, sectors: record.sectors, lobbyingCategories: record.lobbyingCategories,
                 lobbyingOrganization: head(COLLECT {
                     MATCH (registry:SourceState {id: 'lobbying'})
@@ -181,7 +186,7 @@ internal sealed partial class GraphStore
                     ORDER BY declarant.id LIMIT 1
                 }),
                 sources: [{{OrganizationEvidence}}],
-                legalIdentity: coalesce(biographyIdentity, head(COLLECT {
+                legalIdentity: coalesce(documentedIdentity, head(COLLECT {
                     MATCH (organization)-[identity:REGISTERED_AS]->(registry:SourceDocument {imported: true})
                     WHERE identity.siren = record.siren
                         AND {{VisibleLegalDocument("registry")}}

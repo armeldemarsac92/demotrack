@@ -61,11 +61,17 @@ internal sealed partial class GraphStore
     public async Task<string[]> SirensToRefreshAsync(int limit, CancellationToken token)
     {
         var rows = await ExecuteAsync(
-            ActiveSnapshot +
             $$"""
-            MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
-            WHERE {{AttestedOrganizationSiren}} =~ '^[0-9]{9}$' AND {{DocumentedSirenProof}}
-            WITH DISTINCT {{AttestedOrganizationSiren}} AS siren, organization.id AS organizationId ORDER BY organizationId
+            CALL () {
+                {{ActiveSnapshot}}
+                MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
+                WHERE {{AttestedOrganizationSiren}} =~ '^[0-9]{9}$' AND {{DocumentedSirenProof}}
+                RETURN {{AttestedOrganizationSiren}} AS siren, organization.id AS organizationId
+                UNION
+                {{DocumentaryEmployerMatches()}}
+                RETURN corroboration.siren AS siren, candidateOrganization.id AS organizationId
+            }
+            WITH siren, organizationId ORDER BY organizationId
             WITH siren, collect(organizationId) AS attestedOrganizations
             OPTIONAL MATCH (check:SyncCheck {source: 'entreprises:' + siren})
             OPTIONAL MATCH (legal:LegalIdentityState {siren: siren})
@@ -73,6 +79,8 @@ internal sealed partial class GraphStore
                 date(datetime(coalesce(legal.lastObservedAt, check.checkedAt))) AS observedDate
             WHERE check.status = 'failed' OR observedDate IS NULL OR observedDate < date.realtime('+00:00')
                 OR coalesce(legal.acceptedOrganizations, []) <> attestedOrganizations
+                OR (legal.acceptedSequence = legal.projectedSequence AND NOT coalesce(legal.diffusionRestricted, false)
+                    AND {{MissingCurrentLegalRegistration}})
                 OR (coalesce(legal.projectedSequence, 0) < legal.acceptedSequence AND EXISTS {
                     MATCH (:ProcessedMessage {id: legal.acceptedEventId, outcome: 'unattested'})
                 })

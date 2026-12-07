@@ -161,9 +161,10 @@ internal sealed partial class GraphStore
             WITH hit.id AS careerId, hit.name AS name, role.document AS document, role.position AS position,
                 role.proof AS proof, role.organization AS organization, role.kind AS kind
             OPTIONAL MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+            {{CareerRoleLegalIdentity}}
             WITH careerId, name, coalesce(proof.startDate, position.startDate) AS startDate,
                 coalesce(proof.endDate, position.endDate) AS endDate, position, proof, organization, document, record, kind,
-                {{CareerRoleLegalIdentity}} AS legalIdentity
+                roleLegalIdentity AS legalIdentity
             WITH careerId, name, position { .id, .status, kind: kind, sector: coalesce(proof.sector, position.sector),
                 title: coalesce(proof.title, position.title), startDate: startDate, endDate: endDate,
                 startPrecision: CASE size(startDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' END,
