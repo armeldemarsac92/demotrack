@@ -63,6 +63,7 @@ internal sealed partial class GraphStore
         MapsAsync(
             """
             MATCH (state:SourceState {id: $source})
+            WHERE NOT coalesce(state.internalOnly, false)
             MATCH (document:SourceDocument {id: state.currentDocumentId, connector: $source, imported: true})
                 <-[proof:SUPPORTED_BY]-(observation:ParliamentaryCollaboration)<-[:HAS_COLLABORATION]-(deputy:Person)
             MATCH (deputy)-[nameProof:SUPPORTED_BY]->(document)
