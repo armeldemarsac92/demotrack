@@ -13,6 +13,7 @@ internal static class BodaccNotices
     private const string ProofFields = EntityFields + ModificationFields + ",typeavis";
     private const int MaxResponseBytes = 32 * 1024;
     private const int MaxDiscoveryNotices = 24;
+    private const int MaxCorrectionNotices = 100;
     private static readonly JsonSerializerOptions SourceJson = new() { AllowDuplicateProperties = false, MaxDepth = 16 };
 
     public static async Task<BodaccNotice[]?> ReadAsync(HttpClient client, string firstId, string secondId,
@@ -46,25 +47,24 @@ internal static class BodaccNotices
         CancellationToken token)
     {
         // The published ID concatenates the bulletin series, eight-digit issue and announcement number.
-        if (ids.Any(id => id.Length < 10))
+        if (ids.Length == 0 || ids.Any(id => id.Length < 10) || last < first)
             return false;
 
         var references = ids.Select(id => (Publication: $"BODACC {id[0]}", Issue: id[1..9], Notice: id[9..].TrimStart('0')))
             .ToHashSet();
-        var issues = string.Join(" or ", references.Select(reference => reference.Issue).Distinct(StringComparer.Ordinal)
-            .Select(issue => $"search(parutionavisprecedent,'{issue}')"));
         var start = first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var end = last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var filter = $"typeavis in ('annulation','rectificatif') and ({issues}) and "
-            + $"dateparution >= date'{start}' and dateparution <= date'{end}'";
-        var page = await ReadPageAsync<BodaccCorrection>(client, filter, "parutionavisprecedent", MaxDiscoveryNotices,
-            MaxResponseBytes, token);
-        return page is { Results: { } corrections } && corrections.Length == page.TotalCount &&
-            corrections.Length <= MaxDiscoveryNotices && corrections.All(correction =>
+        var pages = await Task.WhenAll(references.Select(reference => reference.Issue).Distinct(StringComparer.Ordinal)
+            .Select(issue => ReadPageAsync<BodaccCorrection>(client,
+                $"typeavis in ('annulation','rectificatif') and search(parutionavisprecedent,'{issue}') and "
+                + $"dateparution >= date'{start}' and dateparution <= date'{end}'",
+                "parutionavisprecedent", MaxCorrectionNotices, MaxResponseBytes, token)));
+        return pages.All(page => page is { Results: { } corrections } && corrections.Length == page.TotalCount &&
+            corrections.Length <= MaxCorrectionNotices && corrections.All(correction =>
                 ReadEmbedded<BodaccPreviousNotice>(correction?.Previous) is
                     { Publication: "BODACC A" or "BODACC B" or "BODACC C", Issue: { Length: 8 } issue, Notice: { Length: > 0 } number }
                 previous && issue.All(char.IsAsciiDigit) && number.All(char.IsAsciiDigit)
-                && !references.Contains((previous.Publication, issue, number.TrimStart('0'))));
+                && !references.Contains((previous.Publication, issue, number.TrimStart('0')))));
     }
 
     private static async Task<BodaccNoticePage<T>?> ReadPageAsync<T>(HttpClient client, string filter, string fields,
@@ -102,7 +102,7 @@ internal static class BodaccNotices
         $"{Records}?where={Uri.EscapeDataString(filter)}&select={fields}&limit={limit.ToString(CultureInfo.InvariantCulture)}";
 
     private sealed record BodaccNoticePage<T>(
-        [property: JsonPropertyName("total_count")] int TotalCount,
+        [property: JsonPropertyName("total_count")] int? TotalCount,
         [property: JsonPropertyName("results")] T[]? Results);
 
     private sealed record BodaccCorrection([property: JsonPropertyName("parutionavisprecedent")] string? Previous);
