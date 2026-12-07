@@ -126,6 +126,30 @@ internal sealed partial class GraphStore
                 + {{corroboration}}.sources}
         """;
 
+    private static string DocumentedOrganizationIdentity => $$"""
+        CALL (organization, record, document) {
+            CALL (organization) {
+                {{CurrentOrganizationIdentifierRecords}}
+                RETURN collect(DISTINCT {{AttestedOrganizationSiren}}) AS sirens, count(record.siret) AS establishments
+            }
+            WITH * WHERE size(sirens) < 2 AND establishments = 0 AND EXISTS {
+                MATCH (provider:SourceState {id: 'entreprises'})
+                WHERE NOT coalesce(provider.internalOnly, false)
+            }
+            CALL (organization, record, document) {
+                MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
+                WHERE recordProof.attestedSiren IS NOT NULL
+                {{BiographyLegalIdentity}}
+                UNION ALL
+                {{DocumentaryEmployerLegalIdentity()}}
+            }
+            WITH entry, sirens WHERE size(sirens) = 0 OR sirens = [entry.siren]
+            ORDER BY entry.siren, entry.sources[1].locator
+            WITH count(DISTINCT entry.siren) AS units, head(collect(entry)) AS identity
+            RETURN CASE WHEN units = 1 THEN identity END AS documentedIdentity
+        }
+        """;
+
     private static string ProjectedDocumentaryEmployer(string organization, string siren) => $$"""
         MATCH ({{organization}})-[identity:REGISTERED_AS {siren: {{siren}}}]->(registry:SourceDocument {connector: 'entreprises', imported: true})
         MATCH (legal:LegalIdentityState {siren: {{siren}}, currentDocumentId: registry.id})-[:AUTHORIZES_LEGAL_DOCUMENT]->(registry)

@@ -168,26 +168,27 @@ internal sealed partial class GraphStore
             WITH state, organization, record, document, recordProof ORDER BY recordProof.positionId
             WITH state, organization, record, document, collect(recordProof)[0] AS mentionProof
             ORDER BY coalesce(document.publishedAt, document.collectedAt) DESC, document.id DESC LIMIT 1
-            WITH state, organization, record, document, mentionProof,
-                coalesce(head(COLLECT {
-                    MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
-                    WHERE recordProof.attestedSiren IS NOT NULL
-                    {{BiographyLegalIdentity}}
-                }), head(COLLECT {
-                    {{DocumentaryEmployerLegalIdentity()}}
-                })) AS documentedIdentity
-            WITH state, organization, record, document, mentionProof AS recordProof, documentedIdentity
+            {{DocumentedOrganizationIdentity}}
+            WITH state, organization, record, document, mentionProof AS recordProof, documentedIdentity,
+                coalesce(record.siren, documentedIdentity.siren) AS siren
             RETURN organization {
                 .id, name: coalesce(record.name, record.externalId), kind: 'organization',
                 subtitle: CASE WHEN record.isDirectory THEN 'Rubrique de l’annuaire' ELSE record.type END,
                 isDirectory: coalesce(record.isDirectory, false), acronym: record.acronym,
-                mission: record.mission, website: record.website, siren: coalesce(record.siren, documentedIdentity.siren), siret: record.siret,
+                mission: record.mission, website: record.website, siren: siren, siret: record.siret,
                 formerNames: record.formerNames, sectors: record.sectors, lobbyingCategories: record.lobbyingCategories,
                 lobbyingOrganization: head(COLLECT {
                     MATCH (registry:SourceState {id: 'lobbying'})
-                    MATCH (declarant:Organization)-[:DESCRIBED_BY]->(declaration:OrganizationRecord {siren: record.siren})
-                    WHERE declaration.documentId = registry.currentDocumentId AND declarant <> organization
+                    MATCH (publication:SourceDocument {id: registry.currentDocumentId, connector: 'lobbying', imported: true})
+                        <-[proof:SUPPORTED_BY]-(declaration:OrganizationRecord {siren: siren})<-[:DESCRIBED_BY]-(declarant:Organization)
+                    WHERE declaration.documentId = publication.id AND declarant <> organization AND trim(proof.locator) <> ''
+                        AND NOT coalesce(state.internalOnly, false) AND NOT coalesce(registry.internalOnly, false)
                         AND NOT EXISTS { MATCH (:Withdrawal {id: declarant.id}) }
+                        AND NOT EXISTS { MATCH (:Withdrawal {id: declaration.id}) }
+                        AND NOT EXISTS { MATCH (:Withdrawal {id: publication.id}) }
+                        AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+                        AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
+                        AND NOT EXISTS { MATCH (:Withdrawal {id: siren}) }
                     RETURN declarant {.id, name: declaration.name, kind: 'organization'} AS entry
                     ORDER BY declarant.id LIMIT 1
                 }),

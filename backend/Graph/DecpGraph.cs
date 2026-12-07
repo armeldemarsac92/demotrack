@@ -283,7 +283,7 @@ internal sealed partial class GraphStore
         MapsAsync(
             ActiveSnapshot +
             $$"""
-            WHERE NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+            WHERE NOT coalesce(state.internalOnly, false) AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
             WITH collect(DISTINCT document) AS activeDocuments
             MATCH (organization:Organization {id: $organizationId})
             WHERE {{VisibleOrganization}} AND EXISTS {
@@ -294,12 +294,23 @@ internal sealed partial class GraphStore
                 RETURN organization AS actor
                 UNION
                 MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
-                WHERE document IN activeDocuments AND record.siren IS NOT NULL AND {{VisibleRecordProof}}
+                WHERE document IN activeDocuments AND {{VisibleRecordProof}}
                     AND (document.connector <> 'decp' OR document.decpIdentifiersValidated = true)
-                WITH DISTINCT record.siren AS siren, record.siret AS siret
+                    AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
+                OPTIONAL CALL (organization, record, document) {
+                    WITH * WHERE record.siren IS NULL AND record.siret IS NULL
+                    {{DocumentedOrganizationIdentity}}
+                    RETURN documentedIdentity.siren AS documentarySiren
+                }
+                WITH collect(DISTINCT CASE WHEN record.siren IS NOT NULL THEN {siren: record.siren, siret: record.siret} END) AS identifiers,
+                    collect(DISTINCT documentarySiren) AS corroborated
+                UNWIND CASE WHEN size(identifiers) > 0 THEN identifiers WHEN size(corroborated) = 1
+                    THEN [{siren: head(corroborated), siret: null}] ELSE [] END AS identifier
+                WITH identifier.siren AS siren, identifier.siret AS siret
                 MATCH (actor:Organization {decpSiren: siren, decpIdentifierValidated: true})
                 WHERE (siret IS NULL OR actor.id = 'decp:organization:siret:' + siret)
                     AND NOT EXISTS { MATCH (:Withdrawal {id: actor.id}) }
+                    AND NOT EXISTS { MATCH (:Withdrawal {id: siren}) }
                 RETURN actor
             }
             CALL (actor) {
