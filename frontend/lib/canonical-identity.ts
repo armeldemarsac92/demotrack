@@ -53,6 +53,7 @@ const labels = {
   senate_biography_mandates: "Voir la notice et les mandats du Sénat",
   lobbying_documented_management: "Voir les pièces du rapprochement avec le répertoire HATVP",
   documented_parliamentary_career: "Voir les pièces du parcours après l’Assemblée",
+  lobbying_documented_cabinet: "Voir les preuves du passage du cabinet à la représentation d’intérêts",
 };
 
 const proofLabels = {
@@ -71,6 +72,10 @@ const proofLabels = {
   publisher_siren: ["SIREN dans la déclaration publiée par l’association", "declaration"],
   publisher_biography: ["Biographie jointe au communiqué", "institutional-biography"],
   former_ministerial_office: ["Fonction ministérielle aux Archives nationales", "administrative"],
+  former_ministerial_cabinet: ["Période en cabinet documentée par la HATVP", "administrative"],
+  cabinet_mobility_opinion: ["Avis de mobilité de la HATVP", "official-act"],
+  cabinet_report_role: ["Fonction attestée par l’Assemblée nationale", "parliamentary-record"],
+  cabinet_registry_siren: ["SIREN vérifié dans l’Annuaire des entreprises", "administrative"],
   assembly_archive_mandate: ["Mandat dans la fiche de l’Assemblée nationale", "parliamentary-record"],
   assembly_actor: ["Identité dans l’export de l’Assemblée nationale", "parliamentary-record"],
   assembly_export_mandate: ["Mandat dans l’export de l’Assemblée nationale", "parliamentary-record"],
@@ -105,7 +110,8 @@ function identityEvidence(
 function identitySources(link: IdentityLink): Evidence[] {
   const { hatvpProof, method } = link;
   if (method === "government_appointment" || method === "senate_biography_mandates" ||
-      method === "lobbying_documented_management" || method === "documented_parliamentary_career") {
+      method === "lobbying_documented_management" || method === "documented_parliamentary_career" ||
+      method === "lobbying_documented_cabinet") {
     return (link.documentaryProofs ?? []).map((proof) => {
       const [title, nature] = proofLabels[proof.kind];
       return {

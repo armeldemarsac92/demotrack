@@ -145,7 +145,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                         'url', CASE
                             WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
                                 THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
-                            WHEN link.method = 'lobbying_documented_management' AND document.source = 'lobbying'
+                            WHEN link.method IN ('lobbying_documented_management', 'lobbying_documented_cabinet')
+                                 AND document.source = 'lobbying'
                                 THEN 'https://www.hatvp.fr/fiche-organisation/?organisation=' || substr(link.reference_id, 7)
                             ELSE document.url END) ORDER BY entry.ordinal)::text AS proofs_json
                     FROM read_model.identity_link_documentary_observation AS entry
@@ -158,7 +159,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                     LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = observation.id
                     WHERE (entry.canonical_id, entry.alias_id, entry.method) = (link.canonical_id, link.alias_id, link.method)
                 ) AS pieces ON link.method IN ('government_appointment', 'senate_biography_mandates',
-                    'lobbying_documented_management', 'documented_parliamentary_career')
+                    'lobbying_documented_management', 'documented_parliamentary_career', 'lobbying_documented_cabinet')
                 WHERE link.canonical_id = @id OR link.alias_id = @id
             ) AS proof ON true
             WHERE requested.entity_id = @id

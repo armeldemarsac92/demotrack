@@ -10,7 +10,8 @@ using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
 namespace Demotrack.Canonical;
 
-internal sealed partial class DocumentedTransitionObservations(IHttpClientFactory clients, TimeProvider clock) : ISourceConnector
+internal sealed partial class DocumentedTransitionObservations(
+    IHttpClientFactory clients, TimeProvider clock, EntrepriseConnector enterprises) : ISourceConnector
 {
     public const string Source = "documented-transitions";
     private const int MaxDocumentBytes = 2 * 1024 * 1024;
@@ -42,6 +43,9 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
                 dependencies.Add((publisher.Url, publisher.Sha256));
         }
 
+        foreach (var transition in CabinetTransitions)
+            await AddCabinetTransitionAsync(client, transition, collectedAt, observations, dependencies, token);
+
         var sourceHash = Digest(JsonSerializer.SerializeToUtf8Bytes(dependencies.Select(entry => new { entry.Url, entry.Hash })));
         var observationHash = Digest(JsonSerializer.SerializeToUtf8Bytes(observations.Select(observation => (object)(observation with
         {
@@ -49,8 +53,9 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
         }))));
         var document = new ObservationDocument($"{Source}:collection", $"documented-transitions-v2:{observationHash}",
             "Demotrack", "Collection des changements de fonction documentés", "", "", collectedAt, null, sourceHash);
-        return new ObservationSnapshot(Source, document, observations, Transitions.Length, Rejected: 0,
-            new Dictionary<string, int> { ["person"] = Transitions.Length, ["position"] = Transitions.Length * 2 });
+        var transitionCount = Transitions.Length + CabinetTransitions.Length;
+        return new ObservationSnapshot(Source, document, observations, transitionCount, Rejected: 0,
+            new Dictionary<string, int> { ["person"] = transitionCount, ["position"] = transitionCount * 2 });
     }
 
     private static void AddRole(List<Observation> observations, Transition transition, Role role,
@@ -165,8 +170,11 @@ internal sealed partial class DocumentedTransitionObservations(IHttpClientFactor
         if (url is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0, Fragment.Length: 0 } ||
             !(url.Host switch
             {
-                "www.assemblee-nationale.fr" => mediaType == "text/html" && url.Query == "?archive=oui" &&
-                    AssemblyArchivePath().IsMatch(url.AbsolutePath),
+                "www.assemblee-nationale.fr" => (mediaType == "text/html" && url.Query == "?archive=oui" &&
+                    AssemblyArchivePath().IsMatch(url.AbsolutePath)) || (mediaType == "application/pdf" &&
+                    url.Query.Length == 0 && AssemblyReportPath().IsMatch(url.AbsolutePath)),
+                "www.hatvp.fr" => mediaType == "application/pdf" && url.Query.Length == 0 &&
+                    HatvpOpinionPath().IsMatch(url.AbsolutePath),
                 "www.france-terre-asile.org" or "rdf.archives-nationales.culture.gouv.fr" or "www.oxfamfrance.org"
                     => url.Query.Length == 0,
                 _ => false

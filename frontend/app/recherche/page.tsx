@@ -42,7 +42,7 @@ const careerDescriptions: Record<Career, string> = {
   "private-to-public": transitionDescription,
   "public-to-private": transitionDescription,
   institutional: "La recherche retient les personnes qui ont au moins deux fonctions institutionnelles distinctes documentées par des sources officielles. Chaque fonction affichée répond aux filtres choisis.",
-  "cabinet-to-lobbying": "La fin connue d’une fonction en cabinet précède le début connu d’une activité de représentation d’intérêts.",
+  "cabinet-to-lobbying": "La fin d’une fonction en cabinet précède soit un début attesté dans la représentation d’intérêts, soit une fonction ultérieure corroborée par le registre HATVP. La date de début peut rester inconnue.",
   "collaboration-to-lobbying": "La fin connue d’une collaboration parlementaire précède le début connu d’une activité de représentation d’intérêts.",
 };
 

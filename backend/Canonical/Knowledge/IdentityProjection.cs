@@ -77,14 +77,17 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 if (message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
                     await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
                 await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);
-                if (message.Source is LobbyingConnector.Source or DocumentedTransitionObservations.Source
-                    or AssembleeConnector.Source or AssembleeConnector.ArchiveSource)
+                var refreshAllLobbying = message.Source is LobbyingConnector.Source or DocumentedTransitionObservations.Source
+                    or AssembleeConnector.Source or AssembleeConnector.ArchiveSource;
+                if (refreshAllLobbying || message.Source is JorfConnector.Source or DilaConnector.Source or HatvpConnector.Source)
                 {
                     await connection.ExecuteAsync(new CommandDefinition(
                         "SELECT pg_advisory_xact_lock(hashtextextended('demotrack.lobbying_documented_identity_link', 0))",
                         transaction: transaction, cancellationToken: token));
-                    await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.refresh_lobbying_documented_identity_links()",
-                        transaction: transaction, cancellationToken: token));
+                    var refreshLobbying = refreshAllLobbying
+                        ? "SELECT knowledge.refresh_lobbying_documented_identity_links()"
+                        : "SELECT knowledge.refresh_lobbying_documented_cabinet_links()";
+                    await connection.ExecuteAsync(new CommandDefinition(refreshLobbying, transaction: transaction, cancellationToken: token));
                 }
             }
             // The original consumer committed these durable requests with its receipt.
