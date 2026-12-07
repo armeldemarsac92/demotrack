@@ -5,8 +5,8 @@ namespace Demotrack.Ingestion;
 internal sealed class AssembleeImport(
     AssembleeConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<AssembleeImport> logger)
 {
-    internal const string MandateDocumentSuffix = ":mandates-v4";
-    private const string PreviousMandateDocumentSuffix = ":mandates-v3";
+    internal const string MandateDocumentSuffix = ":mandates-v5";
+    private static readonly string[] MandateDocumentSuffixes = [MandateDocumentSuffix, ":mandates-v4", ":mandates-v3"];
     private const string Source = AssembleeConnector.Source;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
@@ -14,7 +14,8 @@ internal sealed class AssembleeImport(
         {
             var raw = await connector.ReadAsync(token);
             var snapshot = new ParliamentaryMandates(raw.Document with { Id = raw.Document.Id + MandateDocumentSuffix },
-                raw.Actors.Select(actor => new ParliamentaryActor(actor.ExternalId, $"{actor.GivenName} {actor.FamilyName}", actor.Locator)).ToArray(),
+                raw.Actors.Select(actor => new ParliamentaryActor(actor.ExternalId, $"{actor.GivenName} {actor.FamilyName}",
+                    actor.Locator, actor.DeclaredProfession, actor.ProfessionLocator)).ToArray(),
                 raw.Bodies.Select(body => new ParliamentaryBody(body.ExternalId, body.Name, body.Type, body.Locator)).ToArray(),
                 raw.Mandates.Select(mandate => new ParliamentaryMandate(mandate.ExternalId, mandate.ActorId, mandate.BodyId,
                     mandate.Title, mandate.StartsAt, mandate.EndsAt, mandate.PublishedAt, null, null, mandate.Locator)).ToArray(),
@@ -23,11 +24,12 @@ internal sealed class AssembleeImport(
             {
                 // AMO40 and AMO20 publish independently. Compare dates within the AMO20 series.
                 var previousDocumentId = lease.AcceptedDocumentId ?? lease.CurrentDocumentId;
-                if (previousDocumentId?.EndsWith(MandateDocumentSuffix, StringComparison.Ordinal) == true ||
-                    previousDocumentId?.EndsWith(PreviousMandateDocumentSuffix, StringComparison.Ordinal) == true)
+                var previousSuffix = MandateDocumentSuffixes.FirstOrDefault(suffix =>
+                    previousDocumentId?.EndsWith(suffix, StringComparison.Ordinal) == true);
+                if (previousSuffix is not null)
                 {
                     ParliamentarySnapshot.ValidateDates(snapshot.Document, lease, snapshot.ExportLastModified,
-                        knownPayload: previousDocumentId == raw.Document.Id + PreviousMandateDocumentSuffix);
+                        knownPayload: previousSuffix != MandateDocumentSuffix && previousDocumentId == raw.Document.Id + previousSuffix);
                 }
 
                 if (snapshot.Mandates.Count < Math.Max(1_000, lease.Records * 0.8))

@@ -224,6 +224,15 @@ internal sealed partial class GraphStore
             } AS data
             """, new { id }, cancellationToken);
 
+    private const string HasDeclaredProfession = """
+        document.connector = 'assemblee' AND nameProof.declaredProfession IS NOT NULL
+        AND nameProof.professionLocator IS NOT NULL AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+        """;
+
+    private const string DeclaredProfession = """
+        {label: nameProof.declaredProfession, evidence: document {.*, locator: nameProof.professionLocator, nature: 'declaration'}}
+        """;
+
     public Task<Dictionary<string, object?>?> PersonAsync(string id, CancellationToken cancellationToken) =>
         id.StartsWith("canonical:person:", StringComparison.Ordinal) ? ReadCanonicalPersonAsync(id, cancellationToken) :
         id.StartsWith("jorf:", StringComparison.Ordinal) ? JorfPersonAsync(id, cancellationToken) :
@@ -232,7 +241,7 @@ internal sealed partial class GraphStore
             $$"""
             MATCH (person:Person {id: $id})
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
-            WITH person, document, coalesce(nameProof.name, person.name) AS name, COLLECT {
+            WITH person, document, nameProof, coalesce(nameProof.name, person.name) AS name, COLLECT {
                 MATCH (person)-[:HELD]->(position:Position)-[proof:SUPPORTED_BY]->(document)
                 MATCH (position)-[relation:AT]->(organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
                 WHERE {{VisiblePosition}}
@@ -248,7 +257,8 @@ internal sealed partial class GraphStore
                     MATCH (person)-[:DECLARED]->(declaration:Declaration)-[:SUPPORTED_BY]->(document)
                     WHERE NOT EXISTS { MATCH (:Withdrawal {id: declaration.id}) }
                 }))
-            RETURN person { .id, name: name, kind: 'person', .resolutionStatus, positions: positions } AS data
+            RETURN person { .id, name: name, kind: 'person', .resolutionStatus, positions: positions,
+                declaredProfessions: CASE WHEN {{HasDeclaredProfession}} THEN [{{DeclaredProfession}}] ELSE [] END } AS data
             """, new { id }, cancellationToken);
 
     public Task<Dictionary<string, object?>?> StatisticsAsync(CancellationToken cancellationToken) =>

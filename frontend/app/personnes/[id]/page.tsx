@@ -74,6 +74,12 @@ export default async function PersonPage({ params }: Props) {
           <h2>Identité professionnelle</h2>
           <dl className="metadata">
             <div className="metadata-full"><dt>État du rapprochement</dt><dd>{displayStatus(person.resolutionStatus, resolutionLabels)}</dd></div>
+            {person.declaredProfessions?.map(({ label, evidence }) => (
+              <div className="metadata-full" key={`${evidence.id}:${evidence.locator}`}>
+                <dt>Profession déclarée</dt>
+                <dd>{label}<EvidenceList sources={[evidence]} label="Source de la profession déclarée" /></dd>
+              </div>
+            ))}
           </dl>
           {identity && identity.id !== person.id && (
             <p><Link className="text-link" href={entityPath(identity)}>Voir le parcours consolidé</Link></p>

@@ -171,6 +171,7 @@ export type Person = Entity & {
   resolutionStatus: string;
   positions: Position[];
   decisions?: Decision[];
+  declaredProfessions?: { label: string; evidence: Evidence }[];
 };
 
 export type VerifiedIdentity = Entity & {

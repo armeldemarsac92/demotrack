@@ -475,7 +475,13 @@ internal sealed partial class GraphStore
                 RETURN collect(data) AS positions
             }
             RETURN canonical { {{CanonicalIdentityFields}}, resolutionStatus: 'documented-identity',
-                positions: positions, decisions: decisions
+                positions: positions, decisions: decisions, declaredProfessions: COLLECT {
+                    UNWIND members AS member
+                    WITH member.person AS person, member.document AS document WHERE document.connector = 'assemblee'
+                    MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
+                    WHERE {{HasDeclaredProfession}}
+                    RETURN DISTINCT {{DeclaredProfession}} AS profession ORDER BY profession.label
+                }
             } AS data
             """, new { id, skip = 0, limit = 100 }, token);
 }

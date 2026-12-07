@@ -12,6 +12,12 @@ Les commandes `withdraw <id-observation> <motif>` et `purge-withdrawn <id-observ
 
 La publication en production publique est soumise à la vérification juridique du traitement.
 
+## Profession déclarée dans AMO20
+
+Les fiches de l’Assemblée et les fiches consolidées avec une identité de l’Assemblée corroborée affichent `profession.libelleCourant` dans l’identité professionnelle. La preuve donne le fichier acteur et le localisateur du champ. Ce libellé reste distinct des fonctions de la chronologie. Il ne renseigne ni un employeur, ni un secteur, ni une période. Une valeur vide ou `xsi:nil` n’affiche aucun libellé. [Archive AMO20](https://data.assemblee-nationale.fr/acteurs/deputes-senateurs-ministres-de-la-legislature)
+
+La projection `mandates-v5` reprend les archives AMO20 v3 et v4 en conservant les mandats et les règles de contrôle des dates de l’export. L’archive qualifiée le 7 décembre fournit 656 professions renseignées sur 657 acteurs retenus. Les fiches source, la fiche consolidée et la valeur absente ont été contrôlées dans l’API sur Neo4j et RabbitMQ. Le rendu Next.js affiche le localisateur à la demande.
+
 ## Qualification locale
 
 Sur Neo4j 5.26 et RabbitMQ 4.4.1, le passage de `mandates-v3` à `mandates-v4` avec la même archive officielle conserve les 657 acteurs et 19 396 mandats. La projection rend visibles les 2 101 observations et leurs localisateurs. La fiche de consultation testée restitue les cinq observations du PA840773 et leur provenance. Un second import de la même archive conserve le même événement et le même nombre de lignes.

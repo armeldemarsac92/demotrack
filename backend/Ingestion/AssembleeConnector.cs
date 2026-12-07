@@ -57,8 +57,12 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             }
 
             var identity = actor.GetProperty("etatCivil").GetProperty("ident");
+            var occupation = actor.TryGetProperty("profession", out var profession) && profession.ValueKind == JsonValueKind.Object &&
+                profession.TryGetProperty("libelleCourant", out var label) && label.ValueKind == JsonValueKind.String
+                    ? Text(profession, "libelleCourant") : null;
             actors.Add(new AssembleeActor(actorId, RequiredText(identity, "prenom"), RequiredText(identity, "nom"),
-                $"{actorLocator}.etatCivil.ident"));
+                $"{actorLocator}.etatCivil.ident", occupation,
+                occupation is null ? null : $"{actorLocator}.profession.libelleCourant"));
 
             foreach (var (mandate, locator) in actorMandates)
             {
@@ -403,7 +407,8 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 internal sealed record AssembleeSnapshot(SourceDocument Document, IReadOnlyList<AssembleeActor> Actors,
     IReadOnlyList<AssembleeBody> Bodies, IReadOnlyList<AssembleeMandate> Mandates,
     IReadOnlyList<ParliamentaryCollaboration> Collaborations, int Received, int Excluded, int Rejected, string? VersionUpdatedAt);
-internal sealed record AssembleeActor(string ExternalId, string GivenName, string FamilyName, string Locator);
+internal sealed record AssembleeActor(string ExternalId, string GivenName, string FamilyName, string Locator,
+    string? DeclaredProfession, string? ProfessionLocator);
 internal sealed record AssembleeBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record AssembleeMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
     DateOnly? StartsAt, DateOnly? EndsAt, DateOnly? PublishedAt, string Locator);
