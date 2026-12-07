@@ -18,6 +18,10 @@ Le premier import DILA télécharge et valide l’archive officielle. Le worker 
 
 L’import HATVP publie des fonctions déclarées et leurs références. Pour vérifier l’identité juridique d’un organisme dont une source active fournit le SIREN, lancer `docker compose exec backend dotnet Demotrack.dll import entreprises <SIREN>`. Le SIREN doit être attesté par une source active.
 
+### Préparer le schéma PostgreSQL
+
+Configurer `ConnectionStrings__Demotrack` pour une base PostgreSQL de qualification, puis exécuter `dotnet run --project backend -- canonical migrate` depuis la racine. La commande applique les migrations d’ingestion, de messagerie et de connaissances. Elle peut être relancée sur la même base. Le démarrage habituel du site et du worker utilise encore la configuration ci-dessus.
+
 ## Synchronisation quotidienne
 
 Compose lance le service `worker` avec la même image que l’API. Les échéances Neo4j permettent de rattraper les contrôles manqués au redémarrage. Deux groupes de sources peuvent être traités en parallèle. Les contrôles quotidiens démarrent à 05 h UTC par défaut. Le rattrapage des stocks JORF et les contrôles Wikidata ont une échéance hebdomadaire. La projection d’organisations déclenche des vérifications de SIREN attestés. Les notices biographiques font l’objet d’un contrôle périodique et sont aussi recherchées après la publication d’un nouveau référentiel sénatorial. Les pièces CADA sont importées à réception. Le RNE requiert un accès INPI.

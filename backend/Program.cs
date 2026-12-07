@@ -1,17 +1,28 @@
 using System.Threading.RateLimiting;
 using Demotrack;
+using Demotrack.Canonical;
 using Demotrack.Events;
 using Demotrack.Graph;
 using Demotrack.Ingestion;
 using Demotrack.Workers;
 using MassTransit.Logging;
 using Neo4j.Driver;
+using Npgsql;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder();
+if (args is ["canonical", "migrate"])
+{
+    var postgres = builder.Configuration.GetConnectionString("Demotrack")
+        ?? throw new InvalidOperationException("Configurer ConnectionStrings__Demotrack.");
+    await using var dataSource = NpgsqlDataSource.Create(postgres);
+    await new PostgreSqlMigrator(dataSource).ApplyAsync(CancellationToken.None);
+    return 0;
+}
+
 var consoleTelemetry = builder.Configuration.GetValue<bool>("Telemetry:Console");
 var otlpTelemetry = !string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
