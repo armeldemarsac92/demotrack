@@ -80,6 +80,39 @@ internal static class PublicApi
         });
         api.MapGet("/persons/{id}/votes", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.VotesAsync, token));
+        api.MapGet("/persons/{id}/collaborations", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            ParliamentPageAsync(graph, id, page, pageSize, graph.ParliamentaryCollaborationsAsync, token));
+        api.MapGet("/collaborations", async (GraphStore graph, string? q, int? page, int? pageSize, CancellationToken token) =>
+        {
+            var query = SearchTerm(q);
+            if (query.Length is < 2 or > 120)
+                return Results.BadRequest(new { message = "Indiquez un nom de 2 à 120 caractères." });
+
+            if (!TryPage(page, pageSize, out var number, out var size))
+                return InvalidPage();
+
+            return Page(await graph.SearchParliamentaryCollaborationsAsync(query, (number - 1) * size, size + 1, token), number, size);
+        });
+        api.MapGet("/collaborations/export", async (GraphStore graph, string? q, string? format, CancellationToken token) =>
+        {
+            var query = SearchTerm(q);
+            if (query.Length is < 2 or > 120)
+                return Results.BadRequest(new { message = "Indiquez un nom de 2 à 120 caractères." });
+
+            if (format is not (null or "json" or "csv"))
+                return Results.BadRequest(new { message = "Format d’export invalide." });
+
+            const int resultLimit = 100;
+            const string scope = "assemblee-collaboration-search";
+            var criteria = new { q = query };
+            var matches = await graph.SearchParliamentaryCollaborationsAsync(query, 0, resultLimit + 1, token);
+            var items = matches.Take(resultLimit).ToArray();
+            var truncated = matches.Length > resultLimit;
+            var generatedAt = DateTimeOffset.UtcNow;
+            return format == "csv"
+                ? SearchExport.CollaborationsCsv(items, criteria, generatedAt, scope, resultLimit, truncated)
+                : Results.Ok(new { items, truncated, criteria, generatedAt, scope, resultLimit });
+        });
         api.MapGet("/persons/{id}/amendments", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.AmendmentsAsync, token));
         api.MapGet("/statistics", async (GraphStore graph, CancellationToken token) =>

@@ -11,7 +11,8 @@ internal sealed partial class GraphStore
         // Serialize deletion with the source writes managed by WriteOwnedAsync.
         var rows = await ExecuteAsync(
             $$$"""
-            MATCH (withdrawal:Withdrawal {id: $id})
+            OPTIONAL MATCH (collaboration:ParliamentaryCollaboration {id: $id})
+            MATCH (withdrawal:Withdrawal {id: coalesce(collaboration.withdrawalId, $id)})
             CALL () {
                 MATCH (state:SourceState)
                 WITH state ORDER BY state.id
@@ -59,6 +60,23 @@ internal sealed partial class GraphStore
                     AND (target IS NULL OR EXISTS { MATCH (person)-[:HELD]->(target) })
                 RETURN DISTINCT successor
             } AS correctedPositions, COLLECT {
+                MATCH (observation:ParliamentaryCollaboration {withdrawalId: withdrawal.id})
+                RETURN observation
+                UNION
+                MATCH (guard:ParliamentaryCollaborationGuard {id: withdrawal.collaborationDeputyId})
+                MATCH (:Person {id: guard.id})-[:HAS_COLLABORATION]->(observation:ParliamentaryCollaboration)
+                    -[:SUPPORTED_BY]->(document:SourceDocument)
+                WHERE NOT observation.withdrawalId IN guard.approvedKeys AND NOT EXISTS {
+                    MATCH (event:DomainEvent {source: document.connector})-[:BASED_ON]->(document)
+                    WHERE event.aggregateSequence < guard.baselineSequence
+                    MATCH (:ProcessedMessage {id: event.id, outcome: 'projected'})
+                }
+                RETURN observation
+                UNION
+                WITH target
+                MATCH (target)-[:HAS_COLLABORATION|DURING_MANDATE]-(observation:ParliamentaryCollaboration)
+                RETURN observation
+            } AS collaborations, COLLECT {
                 MATCH (target)-[link:HELD|DECLARED|SUBJECT_OF|HAS_CANDIDATE]->(fact)
                 WHERE target:Person AND fact.id IS NOT NULL
                     AND NOT (fact:Organization OR fact:SourceDocument)
@@ -107,11 +125,12 @@ internal sealed partial class GraphStore
                 MATCH (vote:UnresolvedVote {personId: $id}) RETURN vote
             } AS unresolvedVotes
             WITH withdrawal, CASE
-                    WHEN target IS NOT NULL OR size(correctedPositions) > 0 OR size(unresolvedVotes) > 0 THEN 'purged'
+                    WHEN target IS NOT NULL OR size(correctedPositions) > 0 OR size(unresolvedVotes) > 0
+                        OR size(collaborations) > 0 THEN 'purged'
                     WHEN withdrawal.purgedAt IS NOT NULL THEN 'already_purged'
                     ELSE 'unsupported_or_missing_target'
                 END AS status,
-                correctedPositions + CASE WHEN target IS NULL THEN [] ELSE [target] + personalFacts
+                collaborations + correctedPositions + CASE WHEN target IS NULL THEN [] ELSE [target] + personalFacts
                     + [entry IN declarationPositions WHERE entry.exclusive | entry.position] END AS facts,
                 [entry IN declarationPositions WHERE NOT entry.exclusive | entry.position.id] AS preservedPositionIds,
                 emptyReviews, unresolvedVotes

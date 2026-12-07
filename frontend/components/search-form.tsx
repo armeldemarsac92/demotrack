@@ -17,17 +17,20 @@ const careerChoices = [
   ] },
 ] as const;
 
-export function SearchForm({ q = "", kind, career, organizationId, careerFilters, hero = false }: {
-  q?: string; kind?: Kind; career?: Career; organizationId?: string; careerFilters?: CareerFilters; hero?: boolean;
+export function SearchForm({ q = "", kind, career, organizationId, careerFilters, hero = false, collaborations = false }: {
+  q?: string; kind?: Kind; career?: Career; organizationId?: string; careerFilters?: CareerFilters; hero?: boolean; collaborations?: boolean;
 }) {
   return (
     <form className={hero ? "search-form search-hero" : careerFilters ? "search-form search-with-career-filters" : "search-form"}
-      action="/recherche" method="get" role="search">
-      <label className="visually-hidden" htmlFor="search-query">{career ? "Rechercher une personne" : "Rechercher une personne ou une organisation"}</label>
+      action={collaborations ? "/recherche/collaborations" : "/recherche"} method="get" role="search">
+      <label className="visually-hidden" htmlFor="search-query">{collaborations ? "Rechercher un nom dans les collaborations" :
+        career ? "Rechercher une personne" : "Rechercher une personne ou une organisation"}</label>
       <div className="search-field">
         <Search size={20} aria-hidden="true" />
         <input id="search-query" type="search" name="q" defaultValue={q} maxLength={MAX_SEARCH_LENGTH}
-          placeholder={career ? "Un nom de personne…" : "Un nom, une administration, un sigle…"} />
+          minLength={collaborations ? 2 : undefined} required={collaborations}
+          placeholder={collaborations ? "Un nom de collaborateur ou de député…" :
+            career ? "Un nom de personne…" : "Un nom, une administration, un sigle…"} />
       </div>
       {kind && <input type="hidden" name="kind" value={kind} />}
       {career && <input type="hidden" name="career" value={career} />}
