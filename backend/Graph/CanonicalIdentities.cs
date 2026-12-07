@@ -217,7 +217,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectCanonicalIdentityAsync(Guid eventId, string canonicalId, long sequence, string now,
-        CancellationToken token, bool rebuild = false)
+        CancellationToken token, bool rebuild = false, TimeSpan? timeout = null)
     {
         var rows = await ExecuteAsync(
             """
@@ -285,7 +285,7 @@ internal sealed partial class GraphStore
             {
                 eventId = eventId.ToString("D"), canonicalId, sequence, now, rebuild,
                 referenceRules = new[] { DilaJorfRule, HatvpParliamentRule, HatvpGovernmentRule }
-            }, write: true, token);
+            }, write: true, token, timeout);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le rapprochement n’a pas d’événement accepté.");
     }

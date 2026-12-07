@@ -170,7 +170,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectEntrepriseSnapshotAsync(
-        SourceSnapshotValidated message, string now, CancellationToken token, bool rebuild = false)
+        SourceSnapshotValidated message, string now, CancellationToken token, bool rebuild = false, TimeSpan? timeout = null)
     {
         var rows = await ExecuteAsync(
             $$"""
@@ -228,7 +228,7 @@ internal sealed partial class GraphStore
             {
                 eventId = message.EventId.ToString("D"), source = message.Source, documentId = message.SourceDocumentId,
                 sequence = message.AggregateSequence, now, rebuild
-            }, write: true, token);
+            }, write: true, token, timeout);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le message d’identité juridique ne correspond à aucun événement validé.");
     }

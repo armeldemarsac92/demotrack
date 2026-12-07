@@ -5,7 +5,8 @@ using MassTransit;
 
 namespace Demotrack.Workers;
 
-internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider clock, ILogger<SnapshotProjectionConsumer> logger)
+internal sealed class SnapshotProjectionConsumer(GraphStore graph, ProjectionDelivery delivery, TimeProvider clock,
+    ILogger<SnapshotProjectionConsumer> logger)
     : IConsumer<SourceSnapshotValidated>
 {
     public async Task Consume(ConsumeContext<SourceSnapshotValidated> context)
@@ -16,20 +17,20 @@ internal sealed class SnapshotProjectionConsumer(GraphStore graph, TimeProvider 
         activity?.SetTag("event.id", message.EventId);
         activity?.SetTag("source.document.id", message.SourceDocumentId);
         var now = clock.GetUtcNow().ToString("O");
-        var outcome = message.Source switch
+        var outcome = await delivery.RunAsync(message.EventId, (timeout, token) => message.Source switch
         {
-            JorfConnector.Source => await graph.ProjectJorfArchiveAsync(message, now, context.CancellationToken),
-            DecpConnector.Source => await graph.ProjectDecpSnapshotAsync(message, now, context.CancellationToken),
-            EntrepriseConnector.Source => await graph.ProjectEntrepriseSnapshotAsync(message, now, context.CancellationToken),
-            WikidataConnector.Source or CadaConnector.Source => await graph.ProjectInternalEvidenceAsync(message, now, context.CancellationToken),
+            JorfConnector.Source => graph.ProjectJorfArchiveAsync(message, now, token, timeout: timeout),
+            DecpConnector.Source => graph.ProjectDecpSnapshotAsync(message, now, token, timeout: timeout),
+            EntrepriseConnector.Source => graph.ProjectEntrepriseSnapshotAsync(message, now, token, timeout: timeout),
+            WikidataConnector.Source or CadaConnector.Source => graph.ProjectInternalEvidenceAsync(message, now, token, timeout: timeout),
             EthicsConnector.Source or RecusalConnector.Source or PreventionImport.ArchiveSource =>
-                await graph.ProjectPreventionAsync(message, now, context.CancellationToken),
+                graph.ProjectPreventionAsync(message, now, token, timeout: timeout),
             DilaConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or BiographyConnector.Source or EcologieBiographyConnector.Source
                 or AssembleeConnector.Source or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source
                 or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource =>
-                await graph.ProjectSnapshotAsync(message, now, context.CancellationToken),
+                graph.ProjectSnapshotAsync(message, now, token, timeout: timeout),
             _ => throw new InvalidDataException("La projection de photographies ne reconnaît pas cette source.")
-        };
+        }, context.CancellationToken);
         activity?.SetTag("outcome", outcome);
         logger.LogInformation("Projection {Source} de l’événement {EventId}, séquence {Sequence}, résultat {Outcome}",
             message.Source.ToUpperInvariant(), message.EventId, message.AggregateSequence, outcome);

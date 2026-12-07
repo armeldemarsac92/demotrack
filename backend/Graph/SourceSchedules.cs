@@ -40,7 +40,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string[]> ReadySourceSchedulesAsync(
-        string[] sources, string? forceSince, int limit, CancellationToken token)
+        string[] sources, string? forceSince, int limit, CancellationToken token, int? overdueSeconds = null)
     {
         var rows = await ExecuteAsync(
             """
@@ -52,11 +52,13 @@ internal sealed partial class GraphStore
                      (schedule.consecutiveFailures = 0 AND schedule.requestedAt IS NOT NULL AND
                         (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < schedule.requestedAt)) OR
                      ($forceSince IS NOT NULL AND (schedule.lastAttemptAt IS NULL OR schedule.lastAttemptAt < datetime($forceSince))))
+                AND ($overdueSeconds IS NULL
+                    OR coalesce(schedule.leaseUntil, schedule.nextDueAt) <= now - duration({seconds: $overdueSeconds}))
             RETURN schedule.id AS source
             ORDER BY coalesce(schedule.leaseUntil, schedule.nextDueAt), priority
             LIMIT $limit
             """,
-            new { sources, forceSince, limit }, write: false, token);
+            new { sources, forceSince, limit, overdueSeconds }, write: false, token);
         return rows.Select(row => (string)row["source"]).ToArray();
     }
 

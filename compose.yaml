@@ -64,6 +64,8 @@ services:
       RabbitMq__Host: rabbitmq
       RabbitMq__Username: demotrack
       RabbitMq__Password: ${RABBITMQ_PASSWORD:?Définir RABBITMQ_PASSWORD dans .env}
+      ProjectionRecovery__GraceSeconds: ${DEMOTRACK_PROJECTION_GRACE_SECONDS:-900}
+      ProjectionRecovery__TimeoutSeconds: ${DEMOTRACK_PROJECTION_TIMEOUT_SECONDS:-1800}
       ASPNETCORE_URLS: http://127.0.0.1:8080
       Sync__Enabled: ${DEMOTRACK_SYNC_ENABLED:-true}
       Sync__HourUtc: ${DEMOTRACK_SYNC_HOUR_UTC:-5}

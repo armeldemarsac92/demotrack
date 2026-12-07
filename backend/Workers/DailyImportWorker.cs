@@ -14,6 +14,7 @@ internal sealed class DailyImportWorker(
     private const int Concurrency = 2;
     private const int BacklogCountThreshold = 50;
     private const int BacklogAgeThresholdSeconds = 300;
+    private const int MaximumEnrichmentDeferralSeconds = 1800;
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan LeaseRenewal = TimeSpan.FromSeconds(30);
@@ -69,13 +70,22 @@ internal sealed class DailyImportWorker(
                     var backlog = await graph.GetOutboxBacklogAsync(stoppingToken);
                     var underPressure = backlog.Count >= BacklogCountThreshold ||
                         backlog.AgeSeconds >= BacklogAgeThresholdSeconds;
+                    if (underPressure && !running.Keys.Any(source => jobs[source].CanWait))
+                    {
+                        var deferred = jobs.Values.Where(job => job.CanWait).Select(job => job.Name).ToArray();
+                        var oldest = await graph.ReadySourceSchedulesAsync(deferred, forceSince, 1, stoppingToken,
+                            overdueSeconds: MaximumEnrichmentDeferralSeconds);
+                        foreach (var source in oldest)
+                            running.Add(source, RunJobAsync(jobs[source], forceSince, stoppingToken));
+                    }
                     var available = jobs.Values.Where(job => !running.ContainsKey(job.Name) && (!underPressure || !job.CanWait))
                         .Select(job => job.Name).ToArray();
-                    var ready = await graph.ReadySourceSchedulesAsync(available,
-                        forceSince, Concurrency - running.Count, stoppingToken);
-                    foreach (var source in ready)
+                    if (running.Count < Concurrency)
                     {
-                        running.Add(source, RunJobAsync(jobs[source], forceSince, stoppingToken));
+                        var ready = await graph.ReadySourceSchedulesAsync(available,
+                            forceSince, Concurrency - running.Count, stoppingToken);
+                        foreach (var source in ready)
+                            running.Add(source, RunJobAsync(jobs[source], forceSince, stoppingToken));
                     }
 
                     if (recordAges && running.Count == 0)

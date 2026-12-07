@@ -96,7 +96,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectSnapshotAsync(SourceSnapshotValidated snapshot, string now,
-        CancellationToken token, bool rebuild = false)
+        CancellationToken token, bool rebuild = false, TimeSpan? timeout = null)
     {
         var rows = await ExecuteAsync(
             """
@@ -202,7 +202,7 @@ internal sealed partial class GraphStore
                 sequence = snapshot.AggregateSequence, now, rebuild, biographySources = BiographySources,
                 ecologieSource = EcologieBiographyConnector.Source,
                 voteSources = new[] { AssembleeVotes.Source, SenatVotes.Source }
-            }, write: true, token);
+            }, write: true, token, timeout);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException($"Le message de la source {snapshot.Source} ne correspond à aucun événement validé.");
     }

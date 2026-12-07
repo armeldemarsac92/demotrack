@@ -36,7 +36,13 @@ docker compose exec backend dotnet Demotrack.dll projection rebuild jorf
 docker compose exec backend dotnet Demotrack.dll projection rebuild entreprises <SIREN>
 ```
 
-`retry` remet en file un événement dont la livraison a épuisé ses tentatives. `replay` peut aussi republier une livraison déjà confirmée. Le consommateur utilise son registre Neo4j pour rendre ce rejeu idempotent. `projection rebuild` restaure la projection de la dernière photographie validée à partir des preuves présentes. Ces opérations passent par la CLI.
+Le relais vérifie toutes les 30 secondes les confirmations RabbitMQ dépourvues de reçu Neo4j. Une projection en cours renouvelle son bail de deux minutes toutes les 30 secondes. Chaque projection du worker dispose d’un délai maximal. `DEMOTRACK_PROJECTION_TIMEOUT_SECONDS` vaut 1 800 par défaut et borne également les transactions Neo4j de la projection.
+
+Une fois le délai de grâce écoulé et le bail absent ou expiré, le relais remet en file le même événement. `DEMOTRACK_PROJECTION_GRACE_SECONDS` vaut 900 par défaut. Les délais suivant chaque confirmation sont de 15, 30, 60 puis 120 minutes avec ce réglage. Le relais tente au plus trois récupérations automatiques. Si la projection a démarré et que la dernière confirmation reste sans reçu, il conserve l’échec définitif. Si le consommateur n’a reçu aucune livraison, une livraison tardive peut encore produire le reçu. Un arrêt du worker préserve les délais et compteurs dans Neo4j.
+
+Les reprises de publication RabbitMQ ont leur propre budget. Une exception du consommateur est enregistrée dans Neo4j avec son type et remonte dans la file d’erreurs MassTransit. La récupération repart de l’événement durable. Le contrôle qualité expose `confirmedWithoutProjection`, `projectionsInProgress`, `failedProjections` et `projectionsAwaitingDelivery`. Le résultat OpenTelemetry `projection_requeued` compte les remises en file. `projection_dead_letter` et `projection_awaiting_delivery` signalent la décision du relais à l’épuisement du budget.
+
+Après résolution de la cause, `retry` réactive un échec définitif de publication ou de projection. `replay` peut aussi republier une livraison déjà confirmée. Le consommateur utilise son registre Neo4j pour rendre ce rejeu idempotent. `projection rebuild` restaure la projection de la dernière photographie validée à partir des preuves présentes.
 
 Au premier contrôle après mise à niveau, les archives JORF et les éditions DECP déjà publiées entrent dans le journal à partir de leurs imports réussis. Une reconstruction manuelle déclenche aussi cette reprise. Elle s’appuie sur les empreintes et les versions conservées en base. Dans l’environnement de qualification, cette opération a repris 56 archives et deux éditions existantes. La propagation des incréments JORF reprend à l’archive suivante. Si une lecture du stock compressé est interrompue en cours de fichier, le worker reprend cette archive entière.
 
@@ -55,13 +61,15 @@ Avec un RabbitMQ neuf, lancer la récupération ci-dessous et la répéter jusqu
 docker compose -p demotrack-restauration exec backend dotnet Demotrack.dll outbox recover
 ```
 
-La commande réactive les envois confirmés dont la projection n’est pas enregistrée dans Neo4j, par lots de 100. Les entrées en attente reprennent directement. Après vérification des retraits applicables, démarrer le worker sur le même projet.
+La commande réactive jusqu’à 100 envois confirmés sans reçu, hors projections sous bail ou en échec définitif. Les entrées en attente reprennent directement. Après vérification des retraits applicables, démarrer le worker sur le même projet.
 
 ```sh
 docker compose -p demotrack-restauration up -d worker
 ```
 
 Une restauration locale sur un volume Neo4j et un broker neufs a rejoué une entrée sauvegardée en attente et conservé la purge.
+
+Quand le seuil de backlog est dépassé, un créneau reste accessible à l’enrichissement dû le plus ancien après 30 minutes de retard. Les imports prioritaires gardent au moins un créneau disponible.
 
 Les traces distinguent la réconciliation, l’envoi à RabbitMQ et la projection. Une référence de trace relie l’envoi différé à l’import initial. Sur les mises à jour de requêtes Cypher, vérifier les transitions entre clauses en exécutant la transaction sur Neo4j 5.26. La compilation C# ne valide pas les requêtes incorporées.
 
@@ -72,3 +80,21 @@ L’archive DILA du 6 décembre 2026 a fourni 7 803 organisations, 108 rubriqu
 Dans cette base de qualification, la purge d’une affectation et de sa fiche a été suivie du rejeu RabbitMQ et de la reconstruction du pointeur public après simulation de sa perte. La seconde livraison a été reconnue comme doublon. Le graphe reconstruit proposait 11 085 affectations et l’ancienne fiche répondait HTTP 404. [Archive DILA vérifiée](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_20261206.zip)
 
 Les volumes, périodes et limites des sources vérifiées figurent dans le [rapport de qualification](qualite.md).
+
+### Reprise automatique qualifiée le 7 décembre 2026
+
+Qualification locale sur Neo4j 5.26.34 et RabbitMQ 4.4.1 avec une copie dédiée. Le point de départ `d994e735` a importé l’archive DILA du 6 décembre, soit 11 086 affectations. Le test a temporairement rendu l’`ImportRun` indisponible après validation. RabbitMQ a confirmé l’envoi, MassTransit a enregistré l’échec et Neo4j comptait zéro reçu. Avec la réconciliation automatique, l’événement d’origine a été republié deux fois. La première reprise a encore échoué. Après rétablissement de l’`ImportRun`, la seconde reprise a produit un unique reçu `projected`. Aucune commande de reprise n’a été exécutée dans ce scénario. [Archive DILA vérifiée](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_20261206.zip)
+
+Les autres scénarios utilisent des événements de qualification sur la même installation. Les délais de grâce ont été ramenés à une ou quatre secondes selon le scénario.
+
+| Scénario | Résultat observé |
+|---|---|
+| Source inconnue | Une publication initiale et trois republications confirmées, aucun reçu, erreur conservée en état définitif. |
+| Broker arrêté | Entrée conservée en attente après expiration de la publication. Le redémarrage du broker a permis sa confirmation et son traitement. |
+| Verrou Neo4j retenu pendant un traitement | Le bail est passé de 120 à 150 secondes après la confirmation sans republication concurrente. Le délai configuré à 42 secondes a terminé la transaction bloquée. Après libération du verrou, le même événement a obtenu un reçu automatiquement. |
+| Livraison en file après épuisement du budget | Entrée préparée avec trois récupérations déjà consommées et livrée derrière la projection bloquée. Le relais a signalé l’attente de livraison. Le consommateur a ensuite produit l’unique reçu sur l’envoi initial. |
+| Séquence ancienne | Reçu `superseded`. Le pointeur de la photographie courante est resté à 1. |
+| Rejeu après retrait | Une entrée du parcours avant retrait, HTTP 404 après retrait et rejeu. Le nombre de reçus de l’événement est resté à un. |
+| Enrichissement différé | Le contrôle `identity` en retard de 31 minutes a terminé pendant qu’un événement restait en attente depuis plus de 10 minutes. |
+
+Le relevé OpenTelemetry contient le span `projection.reconcile` et les résultats des reprises. Le `PROFILE` de la sélection des confirmations anciennes a utilisé l’index composite `(status, publishedAt)` et l’index unique du reçu. Le test de contention porte sur un verrou de source. Le débit sous charge et le redémarrage brutal au milieu d’une projection restent à mesurer.

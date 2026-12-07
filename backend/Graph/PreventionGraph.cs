@@ -99,7 +99,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectPreventionAsync(SourceSnapshotValidated snapshot, string now, CancellationToken token,
-        bool rebuild = false)
+        bool rebuild = false, TimeSpan? timeout = null)
     {
         var rows = await ExecuteAsync(
             """
@@ -142,7 +142,7 @@ internal sealed partial class GraphStore
             {
                 eventId = snapshot.EventId.ToString("D"), source = snapshot.Source, documentId = snapshot.SourceDocumentId,
                 sequence = snapshot.AggregateSequence, now, rebuild
-            }, write: true, token);
+            }, write: true, token, timeout);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException($"Le message de la source {snapshot.Source} ne correspond à aucune collection validée.");
     }

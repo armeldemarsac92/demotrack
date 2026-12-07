@@ -59,6 +59,21 @@ internal sealed partial class GraphStore
                     MATCH (message:OutboxMessage {status: 'published'})
                     WHERE NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
                 },
+                projectionsInProgress: COUNT {
+                    MATCH (message:OutboxMessage)
+                    WHERE message.projectionLeaseUntil > datetime.realtime()
+                        AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+                },
+                failedProjections: COUNT {
+                    MATCH (message:OutboxMessage)
+                    WHERE message.projectionDeadLetteredAt IS NOT NULL
+                        AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+                },
+                projectionsAwaitingDelivery: COUNT {
+                    MATCH (message:OutboxMessage)
+                    WHERE message.projectionRecoveryExhaustedAt IS NOT NULL
+                        AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+                },
                 failedOutbox: COUNT { MATCH (:OutboxMessage {status: 'dead_letter'}) },
                 expiredOutboxClaims: COUNT {
                     MATCH (message:OutboxMessage {status: 'publishing'})

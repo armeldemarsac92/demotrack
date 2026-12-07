@@ -46,6 +46,7 @@ internal sealed partial class GraphStore(IDriver driver)
             "CREATE CONSTRAINT outbox_message_id IF NOT EXISTS FOR (n:OutboxMessage) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT processed_message_id IF NOT EXISTS FOR (n:ProcessedMessage) REQUIRE n.id IS UNIQUE",
             "CREATE INDEX outbox_ready IF NOT EXISTS FOR (n:OutboxMessage) ON (n.status, n.availableAt)",
+            "CREATE INDEX outbox_published IF NOT EXISTS FOR (n:OutboxMessage) ON (n.status, n.publishedAt)",
             "CREATE CONSTRAINT source_schedule_id IF NOT EXISTS FOR (n:SourceSchedule) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT identity_link_id IF NOT EXISTS FOR (n:IdentityLink) REQUIRE n.id IS UNIQUE",
             "CREATE CONSTRAINT canonical_identity_review_id IF NOT EXISTS FOR (n:CanonicalIdentityReview) REQUIRE n.id IS UNIQUE",
@@ -77,7 +78,7 @@ internal sealed partial class GraphStore(IDriver driver)
     }
 
     private async Task<List<IRecord>> ExecuteAsync(
-        string cypher, object? parameters, bool write, CancellationToken cancellationToken)
+        string cypher, object? parameters, bool write, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var operation = write ? "write" : "read";
@@ -96,9 +97,10 @@ internal sealed partial class GraphStore(IDriver driver)
                 return (rows, summary.Counters);
             }
 
+            Action<TransactionConfigBuilder>? configure = timeout.HasValue ? options => options.WithTimeout(timeout) : null;
             var result = write
-                ? await session.ExecuteWriteAsync(RunAsync)
-                : await session.ExecuteReadAsync(RunAsync);
+                ? await session.ExecuteWriteAsync(RunAsync, configure)
+                : await session.ExecuteReadAsync(RunAsync, configure);
             activity?.SetTag("graph.result.count", result.Rows.Count);
             if (write)
             {

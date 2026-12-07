@@ -156,7 +156,7 @@ internal sealed partial class GraphStore
     }
 
     public async Task<string> ProjectJorfArchiveAsync(
-        SourceSnapshotValidated snapshot, string now, CancellationToken cancellationToken, bool rebuild = false)
+        SourceSnapshotValidated snapshot, string now, CancellationToken cancellationToken, bool rebuild = false, TimeSpan? timeout = null)
     {
         // Every archive contributes its own proofs, regardless of the order of delivery.
         var rows = await ExecuteAsync(
@@ -221,7 +221,7 @@ internal sealed partial class GraphStore
             {
                 eventId = snapshot.EventId.ToString("D"), documentId = snapshot.SourceDocumentId,
                 sequence = snapshot.AggregateSequence, now, rebuild
-            }, write: true, cancellationToken);
+            }, write: true, cancellationToken, timeout);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException("Le message JORF ne correspond à aucune archive validée.");
     }
