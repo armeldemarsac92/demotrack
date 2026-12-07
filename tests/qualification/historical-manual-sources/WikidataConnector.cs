@@ -310,9 +310,3 @@ internal sealed record WikidataSnapshot(string BiographyId, string Qid, string B
 internal sealed record WikidataStatement(string Id, string Property, string ValueQid, string Rank, string Locator,
     IReadOnlyList<WikidataDate> StartsAt, IReadOnlyList<WikidataDate> EndsAt, IReadOnlyList<string> Degrees,
     IReadOnlyList<WikidataReference> References);
-
-internal sealed record WikidataDate(string Value, string Precision, string Calendar);
-
-internal sealed record WikidataReference(string Hash, IReadOnlyList<WikidataReferenceValue> Values);
-
-internal sealed record WikidataReferenceValue(string Property, string Value);

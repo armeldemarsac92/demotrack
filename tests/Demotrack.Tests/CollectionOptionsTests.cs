@@ -20,4 +20,31 @@ public sealed class CollectionOptionsTests
         Assert.True(CanonicalImports.IsSupported(EntrepriseConnector.Source, siren));
         Assert.Throws<InvalidOperationException>(() => CanonicalCollectionOptions.Read(configuration));
     }
+
+    [Theory]
+    [InlineData("biographies")]
+    [InlineData("documented-transitions")]
+    [InlineData("wikidata")]
+    public async Task HistoricallySelectedSourcesCannotBeImportedOrScheduled(string source)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:Collection:Jobs:0:Source"] = source
+        }).Build();
+
+        Assert.False(CanonicalImports.IsSupported(source, ""));
+        Assert.Throws<InvalidOperationException>(() => CanonicalCollectionOptions.Read(configuration));
+        Assert.Equal(2, await CanonicalHost.RunAsync(["import", source]));
+    }
+
+    [Fact]
+    public void DefaultSchedulesKeepBiographicalSourceFamilies()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        var schedules = CanonicalCollectionOptions.Read(configuration).Schedules;
+
+        Assert.DoesNotContain(schedules, job => HistoricalManualSources.Contains(job.Source));
+        Assert.Contains(schedules, job => job.Source == EcologieBiographyConnector.Source);
+        Assert.Contains(schedules, job => job.Source == BercyBiographyConnector.Source);
+    }
 }

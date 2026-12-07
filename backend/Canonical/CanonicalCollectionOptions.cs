@@ -27,6 +27,8 @@ internal sealed record CanonicalCollectionOptions(
     {
         var source = entry["Source"] ?? "";
         var selector = entry["Selector"] ?? "";
+        if (HistoricalManualSources.Contains(source))
+            throw new InvalidOperationException($"La collecte configurée sous {entry.Path} vise la source historique {source}.");
         if (source == EntrepriseConnector.Source)
             throw new InvalidOperationException("La collecte automatique des entreprises utilise la file d’enrichissement.");
         if (!CanonicalImports.IsSupported(source, selector))
@@ -77,14 +79,11 @@ internal sealed record CanonicalCollectionOptions(
         Recurring(AmendmentsConnector.AssembleeSource, 12),
         Recurring(AmendmentsConnector.SenatSource, 12),
         Recurring(DecpConnector.Source, 24),
-        Recurring(BiographyConnector.Source, 720),
-        Recurring(DocumentedTransitionObservations.Source, 168),
         Recurring(EcologieBiographyConnector.Source, 168),
         Recurring(BercyBiographyConnector.Source, 24),
         Recurring(EthicsConnector.Source, 24),
         Recurring(RecusalConnector.Source, 24),
         Recurring(RecusalArchiveObservations.Source, 168),
-        Recurring(WikidataConnector.Source, 168),
         Recurring(AssembleeConnector.ArchiveSource, 168),
         Recurring(JorfConnector.Source, 24, "auto")
     ];

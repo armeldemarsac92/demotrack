@@ -9,7 +9,7 @@ internal static class SenateBiographyIdentityProjection
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
         CancellationToken token)
     {
-        if (source is not (SenatConnector.Source or BiographyConnector.Source))
+        if (source is not (SenatConnector.Source or HistoricalManualSources.Biographies))
             return;
 
         // A separate statement sees both the caller's new projection and the other source's last committed projection.

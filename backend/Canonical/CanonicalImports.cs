@@ -14,7 +14,6 @@ internal sealed class CanonicalImports(
     ParliamentVoteObservations ballots, ParliamentAmendmentObservations amendments,
     JorfObservations jorf, JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
     CanonicalHatvpParliamentIdentity hatvpParliament, CanonicalHatvpMunicipalRegistry municipalRegistry,
-    CanonicalWikidataObservations wikidata,
     CanonicalRneObservations rne, ILogger<CanonicalImports> logger)
 {
     private const int DefaultHatvpProofCount = 24;
@@ -35,10 +34,9 @@ internal sealed class CanonicalImports(
             TryAmendmentYear(source, selector, out _),
         SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source or
         DilaConnector.Source or SenatConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or
-        AssembleeConnector.Source or AssembleeConnector.ArchiveSource or BiographyConnector.Source or
+        AssembleeConnector.Source or AssembleeConnector.ArchiveSource or
         EcologieBiographyConnector.Source or BercyBiographyConnector.Source or EthicsConnector.Source or
-        RecusalConnector.Source or RecusalArchiveObservations.Source or WikidataConnector.Source
-        or CanonicalHatvpMunicipalRegistry.Source or DocumentedTransitionObservations.Source => selector == "",
+        RecusalConnector.Source or RecusalArchiveObservations.Source or CanonicalHatvpMunicipalRegistry.Source => selector == "",
         _ => false
     };
 
@@ -79,8 +77,6 @@ internal sealed class CanonicalImports(
                 return new SnapshotResult(null, 0, "checked", checkedProofs);
             case CanonicalHatvpMunicipalRegistry.Source:
                 return new SnapshotResult(null, 0, "checked", await municipalRegistry.CollectAsync(token, lease));
-            case WikidataConnector.Source:
-                return await ImportWikidataAsync(token, lease);
             case InpiConnector.Source:
                 return await store.AcceptAsync(await rne.ReadAsync(selector, token), token, lease);
             default:
@@ -91,36 +87,6 @@ internal sealed class CanonicalImports(
 
     public async Task<SnapshotResult> ImportCadaAsync(string manifestPath, string documentPath, CancellationToken token) =>
         await store.AcceptAsync(await CanonicalCadaObservations.ReadAsync(manifestPath, documentPath, token), token);
-
-    private async Task<SnapshotResult> ImportWikidataAsync(CancellationToken token, CollectionLease? lease)
-    {
-        var (snapshots, errors) = await wikidata.ReadAsync(token);
-        var failure = errors.FirstOrDefault();
-        foreach (var error in errors)
-            logger.LogWarning("Réponse Wikidata écartée. {Reason}", error.Message);
-
-        var result = new SnapshotResult(null, 0, "no-result", 0);
-        foreach (var snapshot in snapshots)
-        {
-            try
-            {
-                var imported = await store.AcceptAsync(snapshot, token, lease);
-                var preferred = imported.Outcome == "accepted" || (result.Outcome != "accepted" && imported.Revision >= result.Revision)
-                    ? imported : result;
-                result = preferred with { Observations = result.Observations + imported.Observations };
-            }
-            catch (InvalidDataException error)
-            {
-                failure ??= error;
-                logger.LogWarning("Collecte Wikidata écartée pour {Qid}. {Reason}", snapshot.PublicationScope, error.Message);
-            }
-        }
-
-        if (failure is not null && result.Outcome == "no-result")
-            throw new InvalidDataException("Aucune réponse Wikidata sélectionnée n’est admissible.", failure);
-
-        return failure is null ? result : result with { Outcome = "partial" };
-    }
 
     private static bool TryAmendmentYear(string source, string selector, out int year) =>
         int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture, out year) &&

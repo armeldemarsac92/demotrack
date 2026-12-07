@@ -9,7 +9,7 @@ internal static class DocumentaryReviewStaging
 {
     private static readonly JsonSerializerOptions RecordsJson = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
-    public static bool IsSource(string source) => source is WikidataConnector.Source or CadaConnector.Source or InpiConnector.Source;
+    public static bool IsSource(string source) => source is HistoricalManualSources.Wikidata or CadaConnector.Source or InpiConnector.Source;
 
     public static async Task PersistAsync(ObservationSnapshot snapshot, NpgsqlConnection connection,
         NpgsqlTransaction transaction, Guid batchId, CancellationToken token)
@@ -19,13 +19,6 @@ internal static class DocumentaryReviewStaging
 
         switch (snapshot.Source)
         {
-            case WikidataConnector.Source:
-                await WriteAsync(Wikidata, snapshot.Observations.Cast<WikidataClaimObservation>().Select(claim => new
-                {
-                    claim.Evidence.ExternalId, claim.Qid, claim.Property, claim.ValueQid, claim.Rank, claim.BiographyId,
-                    claim.BiographyUrl, claim.StartsAt, claim.EndsAt, claim.Degrees, claim.ClaimReferences
-                }));
-                break;
             case CadaConnector.Source:
                 await WriteAsync(AdministrativeDocument, snapshot.Observations.OfType<AdministrativeDocumentObservation>()
                     .Select(document => new
@@ -53,17 +46,6 @@ internal static class DocumentaryReviewStaging
                 break;
         }
     }
-
-    private const string Wikidata = """
-        INSERT INTO ingestion.wikidata_claim_observation (
-            observation_id, qid, property, value_qid, rank, biography_id, biography_url, starts_at, ends_at, degrees, claim_references)
-        SELECT proof.id, input.qid, input.property, input.value_qid, input.rank, input.biography_id, input.biography_url,
-               input.starts_at, input.ends_at, input.degrees, input.claim_references
-        FROM jsonb_to_recordset(@rows::jsonb) AS input(
-            external_id text, qid text, property text, value_qid text, rank text, biography_id text, biography_url text,
-            starts_at jsonb, ends_at jsonb, degrees text[], claim_references jsonb)
-        JOIN ingestion.observation AS proof ON (proof.batch_id, proof.external_id) = (@batchId, input.external_id)
-        """;
 
     private const string AdministrativeDocument = """
         INSERT INTO ingestion.administrative_document_observation

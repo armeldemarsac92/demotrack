@@ -1,19 +1,21 @@
 using System.Net;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
 
-internal sealed partial class BiographyConnector
+internal sealed partial class SenateBiographyConnector(IHttpClientFactory clients, TimeProvider clock)
 {
+    private const int MaxPageBytes = 2 * 1024 * 1024;
     internal static readonly Uri SenateIndex = new("https://www.senat.fr/senateurs/senatl.html");
     private const int SenateTargetLimit = 10;
 
     public async IAsyncEnumerable<SenateBiographyResult> ReadSenateTargetsAsync(IReadOnlyList<SenateBiographyActor> actors,
         [EnumeratorCancellation] CancellationToken token)
     {
-        using var client = clients.CreateClient(Source);
+        using var client = clients.CreateClient(SenatConnector.Source);
         var (indexHash, links) = await ReadSenateIndexAsync(client, token);
         var selected = actors.Where(actor => links.ContainsKey(actor.ExternalId)).Take(SenateTargetLimit);
         foreach (var actor in selected)
@@ -91,15 +93,48 @@ internal sealed partial class BiographyConnector
         }
 
         var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
-        var document = new SourceDocument($"{Source}:senat:{actor.ExternalId}:{hash}", "Sénat",
+        var document = new SourceDocument($"biographies:senat:{actor.ExternalId}:{hash}", "Sénat",
             "Notices biographiques du Sénat", actor.ExternalId, url.AbsoluteUri, "Notice biographique du Sénat",
             clock.GetUtcNow().ToString("O"), null, url.Segments[^1], "Réutilisation à vérifier", hash);
         return new SenateBiographyResult(actor, url, indexHash, "profile-field-observed", document, profession);
     }
 
-    internal static bool IsDiscoveryFailure(Exception exception, CancellationToken token) =>
+    private static bool IsDiscoveryFailure(Exception exception, CancellationToken token) =>
         exception is HttpRequestException or InvalidDataException or RegexMatchTimeoutException ||
         exception is OperationCanceledException && !token.IsCancellationRequested;
+
+    private static async Task<(byte[] Payload, string Html)> ReadOfficialHtmlAsync(HttpResponseMessage response, Uri url,
+        CancellationToken token)
+    {
+        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != url ||
+            response.Content.Headers.ContentType?.MediaType != "text/html")
+        {
+            throw new InvalidDataException("La requête officielle n’a pas renvoyé directement une page HTML complète.");
+        }
+
+        await response.Content.LoadIntoBufferAsync(MaxPageBytes, token);
+        return (await response.Content.ReadAsByteArrayAsync(token), await response.Content.ReadAsStringAsync(token));
+    }
+
+    private static string Normalize(string text) => NormalizeText(WebUtility.HtmlDecode(Tags().Replace(text, "")));
+
+    private static string NormalizeText(string text) => Whitespace().Replace(
+        text.Replace('’', '\'').Normalize(NormalizationForm.FormC), " ").Trim();
+
+    [GeneratedRegex(@"<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?</\1\s*>", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex NonContent();
+
+    [GeneratedRegex(@"<h1\b[^>]*>([\s\S]*?)</h1\s*>", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex Headings();
+
+    [GeneratedRegex(@"<main\b[^>]*>([\s\S]*?)</main\s*>", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex MainContent();
+
+    [GeneratedRegex(@"<[^>]+>", RegexOptions.None, 1000)]
+    private static partial Regex Tags();
+
+    [GeneratedRegex(@"\s+", RegexOptions.None, 1000)]
+    private static partial Regex Whitespace();
 
     [GeneratedRegex(@"<a\b[^>]*\s+href\s*=\s*""(/senateur/[a-z_0-9]+?([0-9]{5}[a-z])\.html)""", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex SenateProfileLinks();

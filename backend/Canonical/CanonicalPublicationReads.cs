@@ -13,8 +13,8 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         AssembleeConnector.Source, AssembleeConnector.ArchiveSource, SenatConnector.Source,
         AssembleeVotes.Source, SenatVotes.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
         DecpConnector.Source, EntrepriseConnector.Source, CanonicalBodaccMandates.Source,
-        BiographyConnector.Source, EcologieBiographyConnector.Source, BercyBiographyConnector.Source,
-        DocumentedTransitionObservations.Source,
+        HistoricalManualSources.Biographies, EcologieBiographyConnector.Source, BercyBiographyConnector.Source,
+        HistoricalManualSources.DocumentedTransitions,
         EthicsConnector.Source, RecusalConnector.Source, RecusalArchiveObservations.Source, CanonicalHatvpParliamentIdentity.Source
     ];
 
@@ -31,7 +31,9 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         await using var connection = await dataSource.OpenConnectionAsync(token);
         using var rows = await connection.QueryMultipleAsync(new CommandDefinition(PublicationSql, new
         {
-            PublicSources, ObservationBatchAccepted.EventType
+            PublicSources,
+            HistoricalSources = new[] { HistoricalManualSources.Biographies, HistoricalManualSources.DocumentedTransitions },
+            ObservationBatchAccepted.EventType
         }, commandTimeout: 5, cancellationToken: token));
         var imports = (await rows.ReadAsync<Publication>()).AsList();
         var checks = (await rows.ReadAsync<SourceCheck>()).AsList();
@@ -227,7 +229,7 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
                     ELSE 'checked' END AS Status
         FROM ingestion.collection_schedule AS schedule
         JOIN ingestion.collection_provider AS provider ON provider.provider = schedule.provider
-        WHERE schedule.source = ANY (@PublicSources)
+        WHERE schedule.source = ANY (@PublicSources) AND schedule.source <> ALL (@HistoricalSources)
         ORDER BY schedule.source, schedule.selector;
 
         WITH stock AS (

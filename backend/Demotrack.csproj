@@ -21,6 +21,5 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Demotrack.Tests" />
     <EmbeddedResource Include="Canonical/Migrations/*.sql" LogicalName="Canonical.Migrations.%(Filename)%(Extension)" />
-    <Content Update="Data/biographies.json;Data/biographies-bodacc.json;Data/biographies-associations.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -85,6 +85,12 @@ internal static class CanonicalHost
             return 2;
         }
 
+        if (args is ["import", var retiredSource] && HistoricalManualSources.Contains(retiredSource))
+        {
+            Console.Error.WriteLine($"La source historique {retiredSource} conserve ses lots existants. Sa collecte est arrêtée.");
+            return 2;
+        }
+
         var retryEventId = Guid.Empty;
         if (args is ["retry-outbox", var eventId] && (!Guid.TryParse(eventId, out retryEventId) || retryEventId == Guid.Empty))
         {
@@ -213,7 +219,7 @@ internal static class CanonicalHost
                     Console.Error.WriteLine("Le paramètre de collecte est hors limites.");
                     return 2;
                 }
-                catch (Exception error) when ((source is InpiConnector.Source or WikidataConnector.Source)
+                catch (Exception error) when (source == InpiConnector.Source
                     && error is InvalidOperationException or InvalidDataException)
                 {
                     Console.Error.WriteLine(error.Message);
@@ -223,8 +229,6 @@ internal static class CanonicalHost
                 LogImport(source, result);
                 if (source == JorfConnector.Source && selector == "auto" &&
                     result.Outcome is "partial" or "invalid-edition")
-                    return 1;
-                if (source == WikidataConnector.Source && result.Outcome == "partial")
                     return 1;
                 return source == EntrepriseConnector.Source && result.Revision == 0 &&
                     result.Outcome is not ("no-result" or "withdrawn" or "superseded") ? 1 : 0;
@@ -333,8 +337,8 @@ internal static class CanonicalHost
             HatvpConnector.Source, HatvpParliamentReferences.ClientName, LobbyingConnector.Source, AssembleeConnector.Source,
             AssembleeConnector.ArchiveSource,
             DecpConnector.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
-            BiographyConnector.Source, EcologieBiographyConnector.Source, BercyBiographyConnector.Source,
-            DocumentedTransitionObservations.Source, EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source, CanonicalHatvpMunicipalRegistry.Source })
+            EcologieBiographyConnector.Source, BercyBiographyConnector.Source, EthicsConnector.Source,
+            RecusalConnector.Source, CanonicalHatvpMunicipalRegistry.Source })
             RegisterProviderClient(services, source, scheduled);
 
         services.AddSingleton<DilaConnector>();
@@ -357,13 +361,10 @@ internal static class CanonicalHost
         services.AddSingleton<AmendmentsConnector>();
         services.AddSingleton<ParliamentAmendmentObservations>();
         services.AddSingleton<JorfObservations>();
-        services.AddSingleton<BiographyConnector>();
         services.AddSingleton<EcologieBiographyConnector>();
         services.AddSingleton<BercyBiographyConnector>();
         services.AddSingleton<EthicsConnector>();
         services.AddSingleton<RecusalConnector>();
-        services.AddSingleton<WikidataConnector>();
-        services.AddSingleton<CanonicalWikidataObservations>();
         InpiConnector.AddClient(services);
         services.AddSingleton<InpiConnector>();
         services.AddSingleton<CanonicalRneObservations>();
@@ -373,10 +374,8 @@ internal static class CanonicalHost
         services.AddSingleton<ISourceConnector, LobbyingPeopleObservations>();
         services.AddSingleton<ISourceConnector, AssembleeObservations>();
         services.AddSingleton<ISourceConnector, AssembleeArchiveObservations>();
-        services.AddSingleton<ISourceConnector, BiographyObservations>();
         services.AddSingleton<ISourceConnector, EcologieBiographyObservations>();
         services.AddSingleton<ISourceConnector, BercyBiographyObservations>();
-        services.AddSingleton<ISourceConnector, DocumentedTransitionObservations>();
         services.AddSingleton<ISourceConnector, EthicsObservations>();
         services.AddSingleton<ISourceConnector, RecusalObservations>();
         services.AddSingleton<ISourceConnector, RecusalArchiveObservations>();

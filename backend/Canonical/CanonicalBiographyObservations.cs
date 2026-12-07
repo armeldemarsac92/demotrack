@@ -7,22 +7,6 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class BiographyObservations(BiographyConnector connector, TimeProvider clock) : ISourceConnector
-{
-    public string SourceKey => BiographyConnector.Source;
-
-    public Task<ObservationSnapshot> ReadAsync(CancellationToken token) =>
-        ReadAsync(Path.Combine(AppContext.BaseDirectory, BiographyConnector.DefaultManifestPath), token);
-
-    public async Task<ObservationSnapshot> ReadAsync(string manifestPath, CancellationToken token)
-    {
-        var collectedAt = clock.GetUtcNow();
-        var collection = await connector.ReadAsync(manifestPath, token, includeOrganizationAttestations: false);
-        return CanonicalBiographyObservations.Build(SourceKey, collection, collectedAt, "Demotrack",
-            "Collection des notices biographiques sélectionnées dans le manifeste", url: "", license: "", token);
-    }
-}
-
 internal sealed class EcologieBiographyObservations(EcologieBiographyConnector connector, TimeProvider clock) : ISourceConnector
 {
     public string SourceKey => EcologieBiographyConnector.Source;
@@ -30,7 +14,7 @@ internal sealed class EcologieBiographyObservations(EcologieBiographyConnector c
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken token)
     {
         var collectedAt = clock.GetUtcNow();
-        var collection = await connector.ReadAsync(token, includeOrganizationAttestations: false);
+        var collection = await connector.ReadAsync(token);
         return CanonicalBiographyObservations.Build(SourceKey, collection, collectedAt, EcologieBiographyConnector.Producer,
             "Collection des notices vérifiées dans l’index des ministres", EcologieBiographyConnector.Index.AbsoluteUri,
             EcologieBiographyConnector.License, token);
@@ -54,7 +38,7 @@ internal sealed class BercyBiographyObservations(BercyBiographyConnector connect
 internal static class CanonicalBiographyObservations
 {
     public static bool IsSource(string source) =>
-        source is BiographyConnector.Source or EcologieBiographyConnector.Source or BercyBiographyConnector.Source;
+        source is EcologieBiographyConnector.Source or BercyBiographyConnector.Source;
 
     public static ObservationSnapshot Build(string source, BiographyCollection collection, DateTimeOffset collectedAt,
         string producer, string title, string url, string license, CancellationToken token)

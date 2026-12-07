@@ -10,7 +10,7 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outcome, int Observations);
 
-internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
+internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 {
     public Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken,
         CollectionLease? collectionLease = null) =>
@@ -181,6 +181,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
         CollectionLease? collectionLease = null)
     {
+        if (HistoricalManualSources.Contains(snapshot.Source))
+            throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
+
         if (collectionLease is not null && collectionLease.Source != snapshot.Source)
             throw new ArgumentException("La source du bail diffère de celle de l’observation.", nameof(collectionLease));
 
@@ -190,10 +193,6 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         if (documentaryReview && (scope.Length == 0 || snapshot.Observations.Any(observation =>
             observation.Evidence.IsPublic || observation is not DocumentaryReviewObservation)))
             throw new InvalidDataException("Le lot documentaire doit être restreint et rattaché à un périmètre de source.");
-        if (snapshot.Source == WikidataConnector.Source && snapshot.ProviderRevision is not > 0 &&
-            !(snapshot.ProviderRevision is null && snapshot.Document.Version == "missing" &&
-              snapshot.Observations.Count == 0 && snapshot.Received == 0 && snapshot.Rejected == 0))
-            throw new InvalidDataException("La révision Wikidata est absente et le retrait n’est pas attesté.");
 
         using var activity = Telemetry.Activities.StartActivity("canonical.import");
         activity?.SetTag("source", snapshot.Source);
@@ -210,14 +209,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             await transaction.CommitAsync(cancellationToken);
         }
 
-        var supportingSource = snapshot.Source switch
-        {
-            SenatAgasConnector.Source => SenatConnector.Source,
-            WikidataConnector.Source => BiographyConnector.Source,
-            _ => null
-        };
-        if (supportingSource is not null)
-            await ExecuteAsync("SELECT revision FROM ingestion.source WHERE key = @supportingSource FOR SHARE", new { supportingSource });
+        if (snapshot.Source == SenatAgasConnector.Source)
+            await ExecuteAsync("SELECT revision FROM ingestion.source WHERE key = @supportingSource FOR SHARE",
+                new { supportingSource = SenatConnector.Source });
         await ExecuteAsync("INSERT INTO ingestion.source (key) VALUES (@Source) ON CONFLICT DO NOTHING", snapshot);
         var revision = await connection.QuerySingleAsync<long>(new CommandDefinition(
             "SELECT revision FROM ingestion.source WHERE key = @Source FOR NO KEY UPDATE",
@@ -228,9 +222,6 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
 
-        if (snapshot.Source == WikidataConnector.Source && !await CanonicalWikidataObservations
-            .HasPublicBiographyAsync(connection, transaction, scope, cancellationToken))
-            return new SnapshotResult(null, revision, "superseded", 0);
         if (rne)
         {
             var prepared = await CanonicalRneObservations.PrepareAcceptanceAsync(
@@ -248,12 +239,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         var registry = snapshot.Source == EntrepriseConnector.Source;
         var capturedCatalogue = IsCapturedCatalogue(snapshot.Source);
 
-        var additionalWithdrawalKeys = snapshot.Source switch
-        {
-            WikidataConnector.Source => new[] { document.Url, scope, $"wikidata:{scope}" },
-            CadaConnector.Source => new[] { document.Url, scope },
-            _ => []
-        };
+        string[] additionalWithdrawalKeys = snapshot.Source == CadaConnector.Source ? [document.Url, scope] : [];
         Task<bool> DocumentWithdrawnAsync() => rne
             ? CanonicalRneObservations.DocumentWithdrawnAsync(connection, transaction, snapshot, cancellationToken)
             : connection.QuerySingleAsync<bool>(new CommandDefinition(
@@ -352,9 +338,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                         }
                         return new SnapshotResult(catalogue.BatchId, catalogue.Revision, "unchanged", 0);
                     }
-                    var usesCaptureOrder = snapshot.Source != WikidataConnector.Source ||
-                        snapshot.ProviderRevision is null || catalogue.ProviderRevision is null;
-                    if (usesCaptureOrder && document.CollectedAt.UtcDateTime <= catalogue.CollectedAt)
+                    if (document.CollectedAt.UtcDateTime <= catalogue.CollectedAt)
                         return new SnapshotResult(catalogue.BatchId, catalogue.Revision, "superseded", 0);
                 }
 
@@ -407,12 +391,6 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         var count = await write(connection, transaction, id, previous, cancellationToken);
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision - 1, "withdrawn", 0);
-        if (snapshot.Source == WikidataConnector.Source && previous.FirstOrDefault() is { } lastWiki &&
-            lastWiki.CollectedAt > document.CollectedAt.UtcDateTime)
-        {
-            await ExecuteAsync("UPDATE ingestion.batch SET last_confirmed_at = @confirmedAt WHERE id = @id",
-                new { id, confirmedAt = new DateTimeOffset(lastWiki.CollectedAt, TimeSpan.Zero) });
-        }
         if (registry)
             await RecordRegistryObservationAsync();
         if (rne)
@@ -622,7 +600,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         var previous = (await connection.QueryAsync<Coverage>(new CommandDefinition(
             """
             WITH previous AS (
-                SELECT id, revision, document_id, coverage_start, coverage_end, edition_order, last_confirmed_at, provider_revision
+                SELECT id, revision, document_id, coverage_start, coverage_end, edition_order, last_confirmed_at
                 FROM ingestion.batch
                 WHERE source = @Source AND publication_mode = 'snapshot' AND publication_scope = @scope
                 ORDER BY revision DESC LIMIT 1
@@ -633,7 +611,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                    document.provider_updated_at AT TIME ZONE 'UTC' AS ProviderUpdatedAt,
                    document.sha256, document.external_id AS ExternalId, document.version,
                    batch.coverage_start AS CoverageStart, batch.coverage_end AS CoverageEnd,
-                   batch.edition_order AS EditionOrder, batch.provider_revision AS ProviderRevision,
+                   batch.edition_order AS EditionOrder,
                    coverage.kind, coalesce(coverage.observed, 0) AS observed
             FROM previous AS batch
             JOIN ingestion.document AS document ON document.id = batch.document_id
@@ -643,26 +621,6 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         if (previous.FirstOrDefault() is { } current)
         {
             var incoming = snapshot.Document;
-            if (snapshot.Source == WikidataConnector.Source)
-            {
-                if (snapshot.ProviderRevision is { } providerRevision)
-                {
-                    var lastPresent = current.ProviderRevision is { } currentNumber
-                        ? new WikidataRevision(currentNumber, current.Sha256)
-                        : await connection.QuerySingleOrDefaultAsync<WikidataRevision>(new CommandDefinition("""
-                            SELECT batch.provider_revision AS Number, document.sha256
-                            FROM ingestion.batch AS batch
-                            JOIN ingestion.document AS document ON document.id = batch.document_id
-                            WHERE batch.source = @Source AND batch.publication_scope = @scope
-                              AND batch.provider_revision IS NOT NULL
-                            ORDER BY batch.revision DESC LIMIT 1
-                            """, new { snapshot.Source, scope }, transaction, cancellationToken: cancellationToken));
-                    if (lastPresent is not null && (providerRevision < lastPresent.Number ||
-                        (providerRevision == lastPresent.Number && incoming.Sha256 != lastPresent.Sha256)))
-                        throw new InvalidDataException("La révision Wikidata est antérieure ou contredit le document déjà validé.");
-                }
-                return previous;
-            }
             if (snapshot.Source == CadaConnector.Source)
             {
                 await ValidateAdministrativeDocumentAsync(snapshot, scope, connection, transaction, cancellationToken);
@@ -770,8 +728,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     }
 
     private static bool IsCapturedCatalogue(string source) =>
-        source is EthicsConnector.Source or CadaConnector.Source or WikidataConnector.Source or
-            DocumentedTransitionObservations.Source ||
+        source is EthicsConnector.Source or CadaConnector.Source ||
         CanonicalBiographyObservations.IsSource(source);
 
     private static void ValidateCoverage(ObservationSnapshot snapshot, IReadOnlyList<Coverage> previous,
@@ -790,9 +747,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     private sealed record ExistingBatch(Guid Id, long Revision);
     private sealed record RegistryWatermark(bool Superseded, bool Conflicting);
     private sealed record IncrementalStatus(DateTime? StockOrder, bool EditionConflict, int? AcceptedMappingRevision);
-    private sealed record WikidataRevision(long Number, string Sha256);
     private sealed record Coverage(Guid BatchId, long Revision, DateTime CollectedAt, DateOnly? PublishedOn,
         DateTime? ProviderUpdatedAt, string Sha256, string ExternalId,
-        string Version, DateOnly? CoverageStart, DateOnly? CoverageEnd, DateTime? EditionOrder, long? ProviderRevision,
+        string Version, DateOnly? CoverageStart, DateOnly? CoverageEnd, DateTime? EditionOrder,
         string? Kind, int Observed);
 }

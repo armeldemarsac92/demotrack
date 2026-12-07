@@ -2,13 +2,12 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
 
 internal sealed partial class EcologieBiographyConnector(
-    IHttpClientFactory clients, TimeProvider clock, ILogger<EcologieBiographyConnector> logger)
+    IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "ecologie-biographies";
     internal static readonly Uri Index = new("https://www.ecologie.gouv.fr/ministres");
@@ -55,10 +54,7 @@ internal sealed partial class EcologieBiographyConnector(
         .SelectMany(organization => organization.Aliases.Select(name => (Name: name, Organization: organization)))
         .OrderByDescending(alias => alias.Name.Length).ToArray();
 
-    public Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken) =>
-        ReadAsync(cancellationToken, includeOrganizationAttestations: true);
-
-    public async Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken, bool includeOrganizationAttestations)
+    public async Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken)
     {
         using var client = clients.CreateClient(Source);
         Page index;
@@ -71,9 +67,6 @@ internal sealed partial class EcologieBiographyConnector(
             activity?.SetTag("source", Source);
             activity?.SetTag("biography.notices", links.Length);
         }
-        var associations = includeOrganizationAttestations
-            ? await BiographyAssociationEvidence.ReadManifestAsync(cancellationToken)
-            : null;
         var profiles = new List<BiographyProfile>(links.Length);
         foreach (var link in links)
         {
@@ -81,38 +74,11 @@ internal sealed partial class EcologieBiographyConnector(
             var page = await ReadPageAsync(client, link.Url, cancellationToken);
             if (page is not null)
             {
-                var profile = ReadNotice(link, page);
-                foreach (var evidence in associations?[profile.Document.Url] ?? [])
-                {
-                    var positions = profile.Positions.Where(position => BiographyAssociationEvidence.Matches(evidence, position)).ToArray();
-                    if (positions.Length != 1 || await ReadAssociationEvidenceAsync(client, evidence, cancellationToken) is not { } attestation)
-                        continue;
-
-                    profile = profile with { Positions = profile.Positions.Select(position => ReferenceEquals(position, positions[0])
-                        ? position with { OrganizationAttestation = attestation }
-                        : position).ToArray() };
-                }
-                profiles.Add(profile);
+                profiles.Add(ReadNotice(link, page));
             }
         }
 
         return new BiographyCollection(profiles, links.Length, index.Hash);
-    }
-
-    private async Task<BiographyOrganizationAttestation?> ReadAssociationEvidenceAsync(
-        HttpClient client, AssociationCorroboration evidence, CancellationToken token)
-    {
-        try
-        {
-            return await BiographyAssociationEvidence.ObserveAsync(client, clock, evidence, token);
-        }
-        catch (Exception exception) when (BiographyConnector.IsDiscoveryFailure(exception, token) ||
-            exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-        {
-            logger.LogWarning("Attestation du dépôt de comptes DILA indisponible ({ErrorType}).",
-                exception.GetType().Name);
-            return null;
-        }
     }
 
     private static MinisterLink[] ReadIndex(string main)
