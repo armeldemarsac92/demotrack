@@ -234,7 +234,8 @@ internal sealed partial class GraphStore
             )
             FOREACH (target IN (CASE
                 WHEN outcome = 'projected' AND $source = 'senat' THEN ['identity', 'biographies', 'hatvp-parliament-proofs']
-                WHEN outcome = 'projected' AND $source = 'hatvp' THEN ['identity', 'hatvp-parliament-proofs', '{{HatvpBodaccSource}}']
+                WHEN outcome = 'projected' AND $source = 'hatvp' THEN ['identity', 'hatvp-parliament-proofs',
+                    '{{HatvpBodaccSource}}', '{{HatvpMunicipalRegistryConnector.Source}}']
                 WHEN outcome = 'projected' AND $source = 'assemblee' THEN ['identity', 'hatvp-parliament-proofs']
                 WHEN outcome = 'projected' AND $source IN ['biographies', 'dila'] THEN ['identity']
                 ELSE [] END) + (CASE WHEN newEcologieRole THEN [$ecologieSource] ELSE [] END) |

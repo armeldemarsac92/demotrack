@@ -65,7 +65,7 @@ internal sealed partial class GraphStore
             CALL () {
                 {{ActiveSnapshot}}
                 MATCH (organization:Organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
-                WHERE {{AttestedOrganizationSiren}} =~ '^[0-9]{9}$' AND {{DocumentedSirenProof}}
+                WHERE {{AttestedOrganizationSiren}} =~ '^[0-9]{9}$' AND {{DocumentedSirenCandidateProof}}
                 RETURN {{AttestedOrganizationSiren}} AS siren, organization.id AS organizationId,
                     CASE WHEN document.connector = 'hatvp' AND recordProof.attestedSiren IS NOT NULL THEN 1 ELSE 0 END AS priority
                 UNION
@@ -119,6 +119,7 @@ internal sealed partial class GraphStore
                 MATCH (schedule:SourceSchedule) RETURN schedule.id AS source
             }
             WITH source WHERE NOT source STARTS WITH 'entreprises:' AND NOT source STARTS WITH '{{HatvpBodaccSource}}:'
+                AND NOT source STARTS WITH '{{HatvpMunicipalRegistryConnector.Source}}:'
                 AND NOT source IN ['recusals-stock', 'wikidata', 'identity', 'quality', 'cada', 'inpi',
                     'hatvp-parliament-proofs', '{{SenatAgasConnector.Source}}']
             OPTIONAL MATCH (check:SyncCheck {source: source})
