@@ -5,9 +5,10 @@ internal sealed partial class GraphStore
     private static string CurrentOrganizationSirens => $$"""
         MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document:SourceDocument)
         WITH DISTINCT organization, record, recordProof, document
-        WHERE {{DocumentedSirenProof}}
+        WHERE ({{AttestedOrganizationSiren}} IS NOT NULL OR record.siret IS NOT NULL)
+            AND record.documentId = document.id AND {{DocumentedSirenProof}}
             AND EXISTS {
-                MATCH (state:SourceState)
+                MATCH (state:SourceState {id: document.connector})
                 WHERE NOT coalesce(state.internalOnly, false)
                     AND document.id IN coalesce(state.currentDocumentIds, [state.currentDocumentId])
             }
@@ -20,10 +21,39 @@ internal sealed partial class GraphStore
                 THEN [{{OrganizationEvidence}}] + {{BiographyIdentifierEvidence}} END) | sources + evidence) AS sirenEvidence
         """;
 
+    // Check every corroborated SIREN for the organization before selecting its unambiguous roles.
+    private static string CareerOrganizationAttestation => $$"""
+        CALL (organization) {
+            {{CurrentOrganizationSirens}}
+        }
+        WITH * WHERE size(sirets) = 0 AND (size(sirens) = 0 OR sirens = [siren])
+        CALL (organization, siren, registry, legal, identity) {
+            WITH *, organization AS candidateOrganization
+            WHERE organization.id STARTS WITH 'hatvp:org:'
+                AND (legal.projectedOrganizations IS NULL OR organization.id IN legal.projectedOrganizations)
+                AND trim(identity.locator) <> ''
+            {{DocumentaryEmployerMatches(uniqueRole: false, scoped: true)}}
+            WITH candidatePosition, candidateDocument, candidateProof, corroboration, uniqueCorroboration, identity, registry, siren
+            ORDER BY candidatePosition.id, candidateDocument.id
+            WITH collect(DISTINCT corroboration.siren) AS units,
+                collect(CASE WHEN uniqueCorroboration THEN {
+                    position: candidatePosition, document: candidateDocument,
+                    legalIdentity: {{DocumentaryEmployerIdentity("candidateDocument", "candidateProof", "corroboration")}}
+                } END) AS roles
+            WHERE size(units) = 0 OR units = [siren]
+            RETURN roles
+        }
+        WITH sirenEvidence, roles
+        WHERE size(sirenEvidence) > 0 OR size(roles) > 0
+        RETURN {sources: CASE WHEN size(sirenEvidence) > 0 THEN sirenEvidence
+            ELSE head(roles).legalIdentity.sources[1..] END,
+            roles: roles} AS attestation
+        """;
+
     private static string CareerOrganizationEquivalents => $$"""
         WHERE NOT EXISTS { MATCH (:Withdrawal {id: target.id}) }
         CALL (target) {
-            RETURN target AS organization, null AS legalIdentity
+            RETURN target AS organization, null AS legalIdentity, [] AS documentaryRoles
             UNION ALL
             MATCH (target)-[registration:REGISTERED_AS]->
                 (registry:SourceDocument {connector: 'entreprises', imported: true})
@@ -35,24 +65,21 @@ internal sealed partial class GraphStore
                 AND {{VisibleLegalDocument("registry")}}
                 AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
                 AND NOT EXISTS { MATCH (:Withdrawal {id: siren}) }
-            WITH DISTINCT target, registry, siren
-            MATCH (equivalent:Organization)-[identity:REGISTERED_AS {siren: siren}]->(registry)
-            WHERE equivalent <> target AND trim(identity.locator) <> ''
-            CALL (target, equivalent, siren) {
-                UNWIND [target, equivalent] AS organization
-                CALL (organization) {
-                    {{CurrentOrganizationSirens}}
-                }
-                WITH organization, sirens, sirets, sirenEvidence
-                WHERE sirens = [siren] AND size(sirets) = 0 AND size(sirenEvidence) > 0
-                WITH sirenEvidence ORDER BY organization <> target
-                RETURN collect(sirenEvidence) AS attestation
+            MATCH (member:Organization)-[identity:REGISTERED_AS {siren: siren}]->(registry)
+            WHERE member = target OR trim(identity.locator) <> ''
+            CALL (member, siren, registry, legal, identity) {
+                WITH member AS organization, siren, registry, legal, identity
+                {{CareerOrganizationAttestation}}
             }
-            WITH equivalent AS organization, registry, siren, identity, attestation
-            WHERE size(attestation) = 2
-            RETURN DISTINCT organization, {siren: siren,
-                sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}] +
-                    attestation[0] + attestation[1]} AS legalIdentity
+            WITH target, registry, siren, collect({organization: member, attestation: attestation,
+                locator: identity.locator}) AS members
+            WITH *, head([member IN members WHERE member.organization = target]) AS original
+            WHERE original IS NOT NULL
+            UNWIND [member IN members WHERE member.organization <> target] AS equivalent
+            RETURN DISTINCT equivalent.organization AS organization, {siren: siren,
+                sources: [registry {.*, locator: equivalent.locator, nature: 'legal-register'}] +
+                    original.attestation.sources + equivalent.attestation.sources} AS legalIdentity,
+                equivalent.attestation.roles AS documentaryRoles
         }
         """;
 
@@ -65,14 +92,15 @@ internal sealed partial class GraphStore
         }
         """;
 
-    private static string CareerRoleLegalIdentity => $$"""
-        CALL (organization, record, document, position) {
+    private static string CareerRoleLegalIdentity(bool documentaryAlreadyRead = false) => $$"""
+        CALL (organization, record, document, position{{(documentaryAlreadyRead ? ", documentaryIdentity" : "")}}) {
+            {{(documentaryAlreadyRead ? "WITH * WHERE documentaryIdentity IS NULL" : "")}}
             CALL (organization, record, document, position) {
                 MATCH (record)-[recordProof:SUPPORTED_BY {positionId: position.id}]->(document)
                 WHERE recordProof.attestedSiren IS NOT NULL
                 {{BiographyLegalIdentity}}
                 UNION ALL
-                {{DocumentaryEmployerLegalIdentity("AND candidateDocument = document AND candidatePosition = position")}}
+                {{DocumentaryEmployerLegalIdentity(forRole: true)}}
             }
             RETURN head(collect(entry)) AS roleLegalIdentity
         }
@@ -84,19 +112,25 @@ internal sealed partial class GraphStore
             $$"""
             MATCH (target:Organization {id: $id})
             {{CareerOrganizationEquivalents}}
-            {{ActiveSnapshot}}
-            MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})-[:SUPPORTED_BY]->(document)
+            MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord)-[:SUPPORTED_BY]->(document:SourceDocument)
+            WHERE record.documentId = document.id AND EXISTS {
+                MATCH (state:SourceState {id: document.connector})
+                WHERE NOT coalesce(state.internalOnly, false)
+                    AND document.id IN coalesce(state.currentDocumentIds, [state.currentDocumentId])
+            }
+            WITH DISTINCT organization, legalIdentity, documentaryRoles, record, document
             MATCH (person:Person)-[:HELD]->(position:Position)-[relation:AT]->(organization)
             MATCH (position)-[proof:SUPPORTED_BY]->(document)
             WHERE {{VisiblePosition}} AND trim(proof.locator) <> ''
-                AND NOT coalesce(state.internalOnly, false)
                 AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
                 AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
-                AND (legalIdentity IS NULL OR {{CareerRoleSiren("legalIdentity.siren")}})
+            WITH *, head([role IN documentaryRoles WHERE role.position = position AND role.document = document |
+                role.legalIdentity]) AS documentaryIdentity
+            WHERE legalIdentity IS NULL OR documentaryIdentity IS NOT NULL OR {{CareerRoleSiren("legalIdentity.siren")}}
             OPTIONAL MATCH (person)-[nameProof:SUPPORTED_BY]->(document)
-            {{CareerRoleLegalIdentity}}
+            {{CareerRoleLegalIdentity(documentaryAlreadyRead: true)}}
             WITH person, position, organization,
-                coalesce(roleLegalIdentity, legalIdentity) AS legalIdentity,
+                coalesce(documentaryIdentity, roleLegalIdentity, legalIdentity) AS legalIdentity,
                 {{PersonEntity}} AS personEntity,
                 {{OrganizationEntity}} AS organizationEntity, document.publishedAt AS observedAt,
                 coalesce(proof.title, position.title) AS title, coalesce(proof.sector, position.sector) AS sector,

@@ -41,7 +41,8 @@ internal sealed partial class GraphStore
         CALL () {
             MATCH (target:Organization {id: $organizationId})
             {{CareerOrganizationEquivalents}}
-            RETURN collect(DISTINCT {organization: organization, siren: legalIdentity.siren}) AS organizations
+            RETURN collect(DISTINCT {organization: organization, siren: legalIdentity.siren,
+                documentaryRoles: documentaryRoles}) AS organizations
         }
         """;
 
@@ -125,7 +126,8 @@ internal sealed partial class GraphStore
                 AND NOT coalesce(privateRole.proof.dateConflict, false) AND NOT coalesce(publicRole.proof.dateConflict, false)
                 AND any(role IN [privateRole, publicRole] WHERE
                     ($organizationId IS NULL OR any(entry IN organizations WHERE entry.organization = role.organization
-                        AND (entry.siren IS NULL OR EXISTS {
+                        AND (entry.siren IS NULL OR any(proved IN entry.documentaryRoles WHERE
+                            proved.position = role.position AND proved.document = role.document) OR EXISTS {
                             WITH role.organization AS organization, role.document AS document, role.position AS position
                             WHERE {{CareerRoleSiren("entry.siren")}}
                             RETURN 1 AS attested
@@ -161,7 +163,7 @@ internal sealed partial class GraphStore
             WITH hit.id AS careerId, hit.name AS name, role.document AS document, role.position AS position,
                 role.proof AS proof, role.organization AS organization, role.kind AS kind
             OPTIONAL MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
-            {{CareerRoleLegalIdentity}}
+            {{CareerRoleLegalIdentity()}}
             WITH careerId, name, coalesce(proof.startDate, position.startDate) AS startDate,
                 coalesce(proof.endDate, position.endDate) AS endDate, position, proof, organization, document, record, kind,
                 roleLegalIdentity AS legalIdentity

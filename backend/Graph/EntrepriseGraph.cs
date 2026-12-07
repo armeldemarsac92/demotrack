@@ -85,24 +85,28 @@ internal sealed partial class GraphStore
             {{OrganizationEvidence}}] + {{BiographyIdentifierEvidence}}} AS entry
         """;
 
-    private static string DocumentaryEmployerLegalIdentity(string roleCondition) => $$"""
-        WITH * WHERE organization.id STARTS WITH 'hatvp:org:'
-        CALL () {
-            {{DocumentaryEmployerMatches(uniqueRole: roleCondition.Length > 0)}}
-            RETURN candidateOrganization, candidateDocument, candidatePosition, candidateProof, corroboration
+    private static string DocumentaryEmployerLegalIdentity(bool forRole = false) => $$"""
+        WITH *, organization AS candidateOrganization WHERE organization.id STARTS WITH 'hatvp:org:'
+        CALL (candidateOrganization) {
+            {{DocumentaryEmployerMatches(uniqueRole: forRole, scoped: true)}}
+            RETURN candidateDocument, candidatePosition, candidateProof, corroboration
         }
-        WITH * WHERE candidateOrganization = organization {{roleCondition}}
+        WITH * {{(forRole ? "WHERE candidateDocument = document AND candidatePosition = position" : "")}}
         ORDER BY candidatePosition.id, corroboration.observedOn
         WITH organization, collect(DISTINCT corroboration.siren) AS units,
             head(collect({document: candidateDocument, declaration: candidateProof, evidence: corroboration})) AS chosen
         WHERE size(units) = 1
         WITH organization, chosen, head(units) AS documentarySiren, chosen.document AS declaredDocument
         {{ProjectedDocumentaryEmployer("organization", "documentarySiren")}}
-        RETURN identity {.*, corroboratedOn: chosen.evidence.observedOn,
+        RETURN {{DocumentaryEmployerIdentity("declaredDocument", "chosen.declaration", "chosen.evidence")}} AS entry
+        """;
+
+    private static string DocumentaryEmployerIdentity(string document, string proof, string corroboration) => $$"""
+        identity {.*, corroboratedOn: {{corroboration}}.observedOn,
             sources: [registry {.*, locator: identity.locator, nature: 'legal-register'},
-                declaredDocument {.*, externalId: chosen.declaration.externalId, version: chosen.declaration.version,
-                    filedAt: chosen.declaration.filedAt, locator: chosen.declaration.locator, nature: chosen.declaration.nature}]
-                + chosen.evidence.sources} AS entry
+                {{document}} {.*, externalId: {{proof}}.externalId, version: {{proof}}.version,
+                    filedAt: {{proof}}.filedAt, locator: {{proof}}.locator, nature: {{proof}}.nature}]
+                + {{corroboration}}.sources}
         """;
 
     private static string ProjectedDocumentaryEmployer(string organization, string siren) => $$"""

@@ -7,9 +7,7 @@ internal sealed partial class GraphStore
     private const int EmployerCandidateRetryDays = 30;
     private const int EmployerCandidateMaxEmptyAttempts = 3;
 
-    // Both sources place the same person in the same foundation presidency when the legal unit was observed.
-    // The common dated observation corroborates the organization while preserving each source's dates.
-    private static string DocumentaryEmployerMatches(bool uniqueRole = true) => $$"""
+    private static string DocumentaryBiographyPresidencies => $$"""
         MATCH (biographies:SourceState)
         WHERE biographies.id IN ['biographies', 'ecologie-biographies'] AND NOT coalesce(biographies.internalOnly, false)
         UNWIND biographies.currentDocumentIds AS noticeId
@@ -40,16 +38,26 @@ internal sealed partial class GraphStore
                 MATCH (biographyPerson)-[otherNameProof:SUPPORTED_BY]->(notice)
                 WHERE toLower(trim(otherNameProof.name)) <> toLower(trim(biographyNameProof.name))
             }
+        """;
+
+    private static string DocumentaryHatvpEmployers(bool scoped) => $$"""
         MATCH (hatvp:SourceState {id: 'hatvp'})
-        MATCH (candidateDocument:SourceDocument {id: hatvp.currentDocumentId, connector: 'hatvp', imported: true})
-            <-[candidateProof:SUPPORTED_BY]-(candidateRecord:OrganizationRecord)
-            <-[:DESCRIBED_BY]-(candidateOrganization:Organization)
+        MATCH (candidateOrganization{{(scoped ? "" : ":Organization")}})-[:DESCRIBED_BY]->(candidateRecord:OrganizationRecord)
+            -[candidateProof:SUPPORTED_BY]->(candidateDocument:SourceDocument {
+                id: hatvp.currentDocumentId, connector: 'hatvp', imported: true})
         WHERE NOT coalesce(hatvp.internalOnly, false) AND candidateRecord.documentId = candidateDocument.id
-            AND candidateRecord.name IN noticeRecordProof.documentaryDesignations
             AND candidateRecord.siret IS NULL AND candidateRecord.siren IS NULL
             AND trim(candidateProof.locator) <> '' AND candidateProof.nature = 'declaration'
             AND NOT EXISTS { MATCH (:Withdrawal {id: candidateRecord.id}) }
             AND NOT EXISTS { MATCH (:Withdrawal {id: candidateDocument.id}) }
+        WITH *
+        """;
+
+    // Both sources document the same foundation presidency on the date the legal unit was observed.
+    private static string DocumentaryEmployerMatches(bool uniqueRole = true, bool scoped = false) => $$"""
+        {{(scoped ? DocumentaryHatvpEmployers(true) : DocumentaryBiographyPresidencies)}}
+        {{(scoped ? DocumentaryBiographyPresidencies : DocumentaryHatvpEmployers(false))}}
+        WITH * WHERE candidateRecord.name IN noticeRecordProof.documentaryDesignations
         MATCH (declarant:Person)-[:HELD]->(candidatePosition:Position {id: candidateProof.positionId, kind: 'management'})
             -[candidateRelation:AT]->(candidateOrganization)
         MATCH (candidatePosition)-[declarationRole:SUPPORTED_BY]->(candidateDocument)
@@ -68,7 +76,8 @@ internal sealed partial class GraphStore
                     + {{BiographyIdentifierEvidenceFrom("noticeRecord", "noticeRecordProof")}}}) AS matches
         {{(uniqueRole ? "WHERE size(matches) = 1" : "")}}
         UNWIND matches AS corroboration
-        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof, corroboration
+        WITH candidateOrganization, candidateRecord, candidateDocument, candidatePosition, candidateProof, corroboration,
+            size(matches) = 1 AS uniqueCorroboration
         """;
 
     private static string EmployerRecords => $$"""

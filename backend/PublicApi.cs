@@ -229,7 +229,7 @@ internal static class PublicApi
             return InvalidPage();
         }
 
-        if (await graph.OrganizationAsync(id, token) is null)
+        if (!await graph.OrganizationExistsAsync(id, token))
         {
             return Results.NotFound();
         }

@@ -12,15 +12,15 @@ internal sealed partial class GraphStore
                     sum(CASE WHEN mentions > 1 THEN mentions ELSE 0 END) AS sameNameMentions
             }
             CALL () {
-                CALL () {
-                    {{DocumentaryEmployerMatches(uniqueRole: false)}}
-                    RETURN candidateOrganization AS employer, corroboration.siren AS siren
-                }
-                WITH employer, collect(DISTINCT siren) AS units
-                WHERE size(units) = 1
-                WITH employer, head(units) AS documentedSiren
+                {{DocumentaryEmployerMatches(uniqueRole: false)}}
+                WITH candidateOrganization AS employer, collect(DISTINCT corroboration.siren) AS units,
+                    collect(DISTINCT CASE WHEN uniqueCorroboration THEN {
+                        siren: corroboration.siren, positionId: candidatePosition.id} END) AS roles
+                UNWIND units AS documentedSiren
                 {{ProjectedDocumentaryEmployer("employer", "documentedSiren")}}
-                RETURN collect(employer) AS documentedEmployers
+                WITH DISTINCT employer, documentedSiren, units, roles
+                RETURN collect(CASE WHEN size(units) = 1 THEN employer END) AS documentedEmployers,
+                    sum(size([role IN roles WHERE role.siren = documentedSiren])) AS documentaryEmployerRoles
             }
             CALL () {
                 {{ActiveSnapshot}}
@@ -197,6 +197,7 @@ internal sealed partial class GraphStore
                 biographyIdentities: biographyIdentities, organizations: organizations,
                 legallyResolvedOrganizations: legallyResolvedOrganizations, knownPrivateEmployers: knownPrivateEmployers,
                 legallyResolvedPrivateEmployers: legallyResolvedPrivateEmployers, hatvpOrganizationsUnknownSector: hatvpOrganizationsUnknownSector,
+                documentaryEmployerOrganizations: size(documentedEmployers), documentaryEmployerRoles: documentaryEmployerRoles,
                 employerCandidates: employerCandidates,
                 jorfMeasures: jorfMeasures, firstJorfMeasure: firstJorfMeasure, lastJorfMeasure: lastJorfMeasure, jorfArchives: jorfArchives,
                 coverageBySource: coverageBySource, votes: voteCoverage,

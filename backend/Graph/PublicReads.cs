@@ -153,12 +153,18 @@ internal sealed partial class GraphStore
             new { query, kind, roots, skip, limit, source }, cancellationToken)
         : kind == "organization" ? [] : await SearchCareersAsync(query, career, skip, limit, cancellationToken, organizationId, careerFilters);
 
+    private static string VisibleOrganizationRecords => ActiveSnapshot + $$"""
+        MATCH (organization:Organization {id: $id})-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
+        WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
+        """;
+
+    public async Task<bool> OrganizationExistsAsync(string id, CancellationToken token) =>
+        (await ExecuteAsync(VisibleOrganizationRecords + "\nRETURN organization.id LIMIT 1",
+            new { id }, write: false, token)).Count > 0;
+
     public Task<Dictionary<string, object?>?> OrganizationAsync(string id, CancellationToken cancellationToken) =>
-        SingleMapAsync(
-            ActiveSnapshot +
+        SingleMapAsync(VisibleOrganizationRecords + "\n" +
             $$"""
-            MATCH (organization:Organization {id: $id})-[:DESCRIBED_BY]->(record:OrganizationRecord)-[recordProof:SUPPORTED_BY]->(document)
-            WHERE {{VisibleOrganization}} AND {{VisibleRecordProof}}
             WITH organization, record, document, recordProof ORDER BY recordProof.positionId
             WITH organization, record, document, collect(recordProof)[0] AS mentionProof
             ORDER BY coalesce(document.publishedAt, document.collectedAt) DESC, document.id DESC LIMIT 1
@@ -168,7 +174,7 @@ internal sealed partial class GraphStore
                     WHERE recordProof.attestedSiren IS NOT NULL
                     {{BiographyLegalIdentity}}
                 }), head(COLLECT {
-                    {{DocumentaryEmployerLegalIdentity("")}}
+                    {{DocumentaryEmployerLegalIdentity()}}
                 })) AS documentedIdentity
             WITH organization, record, document, mentionProof AS recordProof, documentedIdentity
             RETURN organization {
