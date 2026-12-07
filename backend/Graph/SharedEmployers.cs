@@ -2,12 +2,13 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    private const string SharedEmployerGroupPage = """
+    private static string SharedEmployerGroupPage => $$"""
         ORDER BY employer.id, role.startDate IS NULL, role.startDate DESC, role.id, role.person.id
         WITH key, head(collect(employer)) AS employer, collect(DISTINCT role) AS positions,
             count(DISTINCT role.person.id) AS personCount
         WITH *, toLower(normalize(employer.name)) AS sortName
         WHERE personCount >= 2 AND ($term = '' OR sortName CONTAINS $term OR employer.siren = $term
+            OR (employer.kind = 'person' AND {{ParliamentaryPersonNameKey("employer.name")}} CONTAINS {{ParliamentaryPersonNameKey("$term")}})
             OR any(role IN positions WHERE toLower(normalize(role.person.name)) CONTAINS $term))
         RETURN {id: key, employer: employer, personCount: personCount, positions: positions, sortName: sortName} AS data
         ORDER BY data.sortName, data.id LIMIT $limit
@@ -33,12 +34,10 @@ internal sealed partial class GraphStore
     // This preliminary list only determines which declarations to verify with the normal employer proof rules.
     private static string PossibleSharedParliamentaryEmployers => $$"""
         CALL () {
-            MATCH (state:SourceState)
-            WHERE state.id IN ['assemblee', 'senat'] AND NOT coalesce(state.internalOnly, false)
-            MATCH (document:SourceDocument {id: state.currentDocumentId, connector: state.id, imported: true})
-                <-[identity:SUPPORTED_BY]-(:Person)
+            {{CurrentParliamentaryMandateDocuments}}
+            MATCH (person:Person)-[identity:SUPPORTED_BY]->(export)
             WHERE trim(identity.name) <> ''
-            RETURN collect(DISTINCT toLower(normalize(trim(identity.name)))) AS names
+            RETURN collect(DISTINCT {id: person.id, name: {{ParliamentaryPersonNameKey("identity.name")}}}) AS identities
         }
         MATCH (hatvp:SourceState {id: 'hatvp'})
         WHERE NOT coalesce(hatvp.internalOnly, false)
@@ -49,9 +48,9 @@ internal sealed partial class GraphStore
             AND EXISTS {
                 MATCH (declarant)<-[:OBSERVED_IDENTITY]-(:IdentityLink {active: true})
             }
-        WITH toLower(normalize(trim(record.name))) AS name, names, declarant.id AS declarantId
-        WHERE name IN names
-        WITH name, collect(DISTINCT declarantId) AS declarants
+        WITH {{DeclaredParliamentaryEmployerNameKey("record.name")}} AS name, identities, declarant.id AS declarantId
+        UNWIND [identity IN identities WHERE identity.name = name | identity.id] AS employerId
+        WITH employerId, collect(DISTINCT declarantId) AS declarants
         WHERE size(declarants) >= 2
         UNWIND declarants AS declarantId
         RETURN collect(DISTINCT declarantId) AS candidates

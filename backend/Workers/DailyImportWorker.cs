@@ -144,6 +144,11 @@ internal sealed class DailyImportWorker(
             new("lobbying", (_, ct) => RefreshSnapshotAsync(LobbyingConnector.Source, LobbyingConnector.ExportUrl,
                 services.GetRequiredService<LobbyingImport>().RunAsync, ct)),
             new("assemblee", RefreshAssemblyAsync),
+            new(AssembleeConnector.ArchiveSource, async (_, ct) => await ProbeAsync(
+                AssembleeConnector.ArchiveSource, AssembleeConnector.ArchiveUrl,
+                services.GetRequiredService<AssembleeImport>().RunArchiveAsync, ct,
+                force: !await graph.HasAcceptedSnapshotAsync(AssembleeConnector.ArchiveSource, ct, AssembleeImport.ArchiveDocumentSuffix)),
+                CadenceDays: 7, CanWait: true),
             new("senat", RefreshSenateAsync),
             new(SenatAgasConnector.Source, async (_, ct) =>
             {
@@ -204,6 +209,7 @@ internal sealed class DailyImportWorker(
             "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
                 (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
             "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
+            AssembleeConnector.ArchiveSource => configuration.GetValue("Sync:Sources:assemblee", true),
             PreventionImport.ArchiveSource => configuration.GetValue("Sync:Sources:recusals", true),
             _ => true
         })).ToArray();

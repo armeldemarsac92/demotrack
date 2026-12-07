@@ -9,6 +9,7 @@ internal sealed partial class GraphStore
         string source, string runId, ParliamentaryMandates snapshot, CancellationToken token)
     {
         var document = snapshot.Document;
+        var identitySource = source == AssembleeConnector.ArchiveSource ? AssembleeConnector.Source : source;
         await WriteDocumentAsync(source, runId, document, token);
         foreach (var actors in snapshot.Actors.Chunk(500))
         {
@@ -16,7 +17,7 @@ internal sealed partial class GraphStore
                 """
                 MATCH (document:SourceDocument {id: $documentId})
                 UNWIND $rows AS row
-                WITH document, row, $source + ':person:' + row.externalId AS personId
+                WITH document, row, $identitySource + ':person:' + row.externalId AS personId
                 WHERE NOT EXISTS { MATCH (tombstone:Withdrawal {id: personId}) WHERE tombstone.purgedAt IS NOT NULL }
                 MERGE (person:Person {id: personId})
                 ON CREATE SET person.name = row.name, person.searchName = row.name, person.resolutionStatus = 'source-scoped',
@@ -27,6 +28,7 @@ internal sealed partial class GraphStore
                 """,
                 new Dictionary<string, object?>
                 {
+                    ["identitySource"] = identitySource,
                     ["rows"] = actors.Select(actor => new Dictionary<string, object?>
                     {
                         ["externalId"] = actor.ExternalId, ["name"] = actor.Name,
@@ -42,7 +44,7 @@ internal sealed partial class GraphStore
                 """
                 MATCH (document:SourceDocument {id: $documentId})
                 UNWIND $rows AS row
-                MERGE (organization:Organization {id: $source + ':org:' + row.externalId})
+                MERGE (organization:Organization {id: $identitySource + ':org:' + row.externalId})
                 MERGE (record:OrganizationRecord {id: organization.id + ':' + document.id})
                 SET record.organizationId = organization.id, record.documentId = document.id, record.name = row.name,
                     record.searchName = row.name, record.type = row.type, record.externalId = row.externalId
@@ -52,6 +54,7 @@ internal sealed partial class GraphStore
                 """,
                 new Dictionary<string, object?>
                 {
+                    ["identitySource"] = identitySource,
                     ["rows"] = bodies.Select(body => new Dictionary<string, object?>
                     {
                         ["externalId"] = body.ExternalId, ["name"] = body.Name, ["type"] = body.Type,
@@ -66,10 +69,10 @@ internal sealed partial class GraphStore
                 """
                 MATCH (document:SourceDocument {id: $documentId})
                 UNWIND $rows AS row
-                MATCH (person:Person {id: $source + ':person:' + row.actorId})
-                MATCH (organization:Organization {id: $source + ':org:' + row.bodyId})
+                MATCH (person:Person {id: $identitySource + ':person:' + row.actorId})
+                MATCH (organization:Organization {id: $identitySource + ':org:' + row.bodyId})
                 WITH document, row, person, organization,
-                    $source + ':position:' + row.externalId + ':' + row.bodyId AS legacyId
+                    $identitySource + ':position:' + row.externalId + ':' + row.bodyId AS legacyId
                 WITH document, row, person, organization, legacyId, legacyId + ':' + row.actorId AS positionId
                 WHERE none(id IN [positionId, legacyId] WHERE EXISTS {
                     MATCH (tombstone:Withdrawal {id: id}) WHERE tombstone.purgedAt IS NOT NULL
@@ -86,6 +89,7 @@ internal sealed partial class GraphStore
                 """,
                 new Dictionary<string, object?>
                 {
+                    ["identitySource"] = identitySource,
                     ["rows"] = mandates.Select(mandate => new Dictionary<string, object?>
                     {
                         ["externalId"] = mandate.ExternalId, ["actorId"] = mandate.ActorId, ["bodyId"] = mandate.BodyId,

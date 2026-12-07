@@ -6,14 +6,22 @@ internal sealed class AssembleeImport(
     AssembleeConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<AssembleeImport> logger)
 {
     internal const string MandateDocumentSuffix = ":mandates-v5";
+    internal const string ArchiveDocumentSuffix = ":mandates-v1";
     private static readonly string[] MandateDocumentSuffixes = [MandateDocumentSuffix, ":mandates-v4", ":mandates-v3"];
-    private const string Source = AssembleeConnector.Source;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
-        runner.RunAsync(Source, async (runId, lease, token) =>
+        RunAsync(AssembleeConnector.Source, cancellationToken);
+
+    public Task<bool> RunArchiveAsync(CancellationToken cancellationToken) =>
+        RunAsync(AssembleeConnector.ArchiveSource, cancellationToken);
+
+    private Task<bool> RunAsync(string source, CancellationToken cancellationToken) =>
+        runner.RunAsync(source, async (runId, lease, token) =>
         {
-            var raw = await connector.ReadAsync(token);
-            var snapshot = new ParliamentaryMandates(raw.Document with { Id = raw.Document.Id + MandateDocumentSuffix },
+            var historical = source == AssembleeConnector.ArchiveSource;
+            var suffix = historical ? ArchiveDocumentSuffix : MandateDocumentSuffix;
+            var raw = historical ? await connector.ReadArchiveAsync(token) : await connector.ReadAsync(token);
+            var snapshot = new ParliamentaryMandates(raw.Document with { Id = raw.Document.Id + suffix },
                 raw.Actors.Select(actor => new ParliamentaryActor(actor.ExternalId, $"{actor.GivenName} {actor.FamilyName}",
                     actor.Locator, actor.DeclaredProfession, actor.ProfessionLocator)).ToArray(),
                 raw.Bodies.Select(body => new ParliamentaryBody(body.ExternalId, body.Name, body.Type, body.Locator)).ToArray(),
@@ -26,10 +34,11 @@ internal sealed class AssembleeImport(
                 var previousDocumentId = lease.AcceptedDocumentId ?? lease.CurrentDocumentId;
                 var previousSuffix = MandateDocumentSuffixes.FirstOrDefault(suffix =>
                     previousDocumentId?.EndsWith(suffix, StringComparison.Ordinal) == true);
-                if (previousSuffix is not null)
+                if (historical || previousSuffix is not null)
                 {
                     ParliamentarySnapshot.ValidateDates(snapshot.Document, lease, snapshot.ExportLastModified,
-                        knownPayload: previousSuffix != MandateDocumentSuffix && previousDocumentId == raw.Document.Id + previousSuffix);
+                        knownPayload: previousSuffix is not null && previousSuffix != suffix &&
+                            previousDocumentId == raw.Document.Id + previousSuffix);
                 }
 
                 if (snapshot.Mandates.Count < Math.Max(1_000, lease.Records * 0.8))
@@ -41,15 +50,18 @@ internal sealed class AssembleeImport(
             var unchanged = snapshot.Document.Id == lease.AcceptedDocumentId;
             if (!unchanged)
             {
-                await graph.WriteParliamentaryMandatesAsync(Source, runId, snapshot, token);
-                await graph.WriteParliamentaryCollaborationsAsync(Source, runId, snapshot.Document, raw.Collaborations, token);
+                await graph.WriteParliamentaryMandatesAsync(source, runId, snapshot, token);
+                if (!historical)
+                {
+                    await graph.WriteParliamentaryCollaborationsAsync(source, runId, snapshot.Document, raw.Collaborations, token);
+                }
             }
 
-            await graph.AcceptParliamentaryMandatesAsync(Source, runId, snapshot, unchanged, clock.GetUtcNow().ToString("O"), token);
-            ImportRunner.Count(Source, "received", snapshot.Received);
-            ImportRunner.Count(Source, "rejected", snapshot.Rejected);
+            await graph.AcceptParliamentaryMandatesAsync(source, runId, snapshot, unchanged, clock.GetUtcNow().ToString("O"), token);
+            ImportRunner.Count(source, "received", snapshot.Received);
+            ImportRunner.Count(source, "rejected", snapshot.Rejected);
             logger.LogInformation("Import {Source} {ImportId}. {Actors} acteurs, {Bodies} organes, {Mandates} mandats et {Collaborations} collaborations observées",
-                Source, runId, snapshot.Actors.Count, snapshot.Bodies.Count, snapshot.Mandates.Count, raw.Collaborations.Count);
+                source, runId, snapshot.Actors.Count, snapshot.Bodies.Count, snapshot.Mandates.Count, raw.Collaborations.Count);
             return unchanged;
         }, cancellationToken, changedOutcome: "accepted");
 }
