@@ -82,11 +82,11 @@ internal sealed class AssembleeObservations(AssembleeConnector connector) : ISou
                 status, mandate.StartsAt, mandate.EndsAt, SourcePublishedOn: mandate.PublishedAt));
         }
 
-        var mappingVersion = "mandates-v1";
+        var mappingVersion = "mandates-v2";
         if (current)
         {
             var editionTimestamp = updated.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
-            mappingVersion = $"mandates-v3:{editionTimestamp}";
+            mappingVersion = $"mandates-v4:{editionTimestamp}";
             AppendCollaborations(snapshot, edition, editionTimestamp, observations);
         }
 

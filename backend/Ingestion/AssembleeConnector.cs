@@ -94,9 +94,11 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                     throw new InvalidDataException("La rubrique des collaborateurs manque dans un mandat de député.");
                 }
 
-                var startsAt = ReadDate(mandate, "dateDebut");
+                var declaredStart = ReadDate(mandate, "dateDebut");
+                var takingOffice = type == "ASSEMBLEE" ? ReadTakingOffice(mandate) : null;
+                var startsAt = takingOffice ?? declaredStart;
                 var endsAt = ReadDate(mandate, "dateFin");
-                if (endsAt < startsAt || (historical && (startsAt is null || endsAt is null)))
+                if (takingOffice < declaredStart || endsAt < startsAt || (historical && (startsAt is null || endsAt is null)))
                 {
                     rejected++;
                     continue;
@@ -407,6 +409,21 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 
         var text = value.GetString();
         return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+    }
+
+    private static DateOnly? ReadTakingOffice(JsonElement mandate)
+    {
+        if (!mandate.TryGetProperty("mandature", out var term) || term.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (term.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException("La rubrique mandature de l’Assemblée a un format inattendu.");
+        }
+
+        return ReadDate(term, "datePriseFonction");
     }
 
     private static DateOnly? ReadDate(JsonElement source, string field)
