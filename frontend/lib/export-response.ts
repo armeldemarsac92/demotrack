@@ -1,8 +1,8 @@
 import { fetchApi } from "@/lib/api";
 
-export async function exportResponse(path: string, format: "csv" | "json", filename: string) {
+export async function exportResponse(path: string, format: "csv" | "json", filename: string, timeoutMs?: number) {
   try {
-    const upstream = await fetchApi(path);
+    const upstream = await fetchApi(path, timeoutMs);
     if (!upstream.ok) {
       await upstream.body?.cancel();
       const status = upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502;

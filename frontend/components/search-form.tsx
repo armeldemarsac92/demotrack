@@ -17,8 +17,9 @@ const careerChoices = [
   ] },
 ] as const;
 
-export function SearchForm({ q = "", kind, career, organizationId, careerFilters, hero = false, collaborations = false }: {
+export function SearchForm({ q = "", kind, career, organizationId, careerFilters, hero = false, collaborations = false, collaborationMode }: {
   q?: string; kind?: Kind; career?: Career; organizationId?: string; careerFilters?: CareerFilters; hero?: boolean; collaborations?: boolean;
+  collaborationMode?: "declared";
 }) {
   return (
     <form className={hero ? "search-form search-hero" : careerFilters ? "search-form search-with-career-filters" : "search-form"}
@@ -35,6 +36,7 @@ export function SearchForm({ q = "", kind, career, organizationId, careerFilters
       {kind && <input type="hidden" name="kind" value={kind} />}
       {career && <input type="hidden" name="career" value={career} />}
       {organizationId && <input type="hidden" name="organizationId" value={organizationId} />}
+      {collaborations && collaborationMode && <input type="hidden" name="mode" value={collaborationMode} />}
       <button className="button button-primary" type="submit">Rechercher <ArrowRight size={17} aria-hidden="true" /></button>
       {careerFilters && (
         <fieldset className="career-filters">

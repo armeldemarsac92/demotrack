@@ -82,36 +82,46 @@ internal static class PublicApi
             ParliamentPageAsync(graph, id, page, pageSize, graph.VotesAsync, token));
         api.MapGet("/persons/{id}/collaborations", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.ParliamentaryCollaborationsAsync, token));
-        api.MapGet("/collaborations", async (GraphStore graph, string? q, int? page, int? pageSize, CancellationToken token) =>
+        api.MapGet("/collaborations", async (GraphStore graph, string? q, string? mode, int? page, int? pageSize, CancellationToken token) =>
         {
             var query = SearchTerm(q);
             if (query.Length is < 2 or > 120)
                 return Results.BadRequest(new { message = "Indiquez un nom de 2 à 120 caractères." });
+
+            if (mode is not (null or "declared"))
+                return InvalidCollaborationMode();
 
             if (!TryPage(page, pageSize, out var number, out var size))
                 return InvalidPage();
 
-            return Page(await graph.SearchParliamentaryCollaborationsAsync(query, (number - 1) * size, size + 1, token), number, size);
+            return Page(await SearchCollaborationsAsync(graph, query, mode, (number - 1) * size, size + 1, token), number, size);
         });
-        api.MapGet("/collaborations/export", async (GraphStore graph, string? q, string? format, CancellationToken token) =>
+        api.MapGet("/collaborations/export", async (GraphStore graph, string? q, string? mode, string? format, CancellationToken token) =>
         {
             var query = SearchTerm(q);
             if (query.Length is < 2 or > 120)
                 return Results.BadRequest(new { message = "Indiquez un nom de 2 à 120 caractères." });
+
+            if (mode is not (null or "declared"))
+                return InvalidCollaborationMode();
 
             if (format is not (null or "json" or "csv"))
                 return Results.BadRequest(new { message = "Format d’export invalide." });
 
             const int resultLimit = 100;
-            const string scope = "assemblee-collaboration-search";
-            var criteria = new { q = query };
-            var matches = await graph.SearchParliamentaryCollaborationsAsync(query, 0, resultLimit + 1, token);
+            var declared = mode == "declared";
+            var scope = declared ? "declared-parliamentary-collaboration-search" : "assemblee-collaboration-search";
+            object criteria = declared ? new { q = query, mode } : new { q = query };
+            var matches = await SearchCollaborationsAsync(graph, query, mode, 0, resultLimit + 1, token);
             var items = matches.Take(resultLimit).ToArray();
             var truncated = matches.Length > resultLimit;
             var generatedAt = DateTimeOffset.UtcNow;
-            return format == "csv"
-                ? SearchExport.CollaborationsCsv(items, criteria, generatedAt, scope, resultLimit, truncated)
-                : Results.Ok(new { items, truncated, criteria, generatedAt, scope, resultLimit });
+            if (format != "csv")
+                return Results.Ok(new { items, truncated, criteria, generatedAt, scope, resultLimit });
+
+            return declared
+                ? SearchExport.DeclaredCollaborationsCsv(items, criteria, generatedAt, scope, resultLimit, truncated)
+                : SearchExport.CollaborationsCsv(items, criteria, generatedAt, scope, resultLimit, truncated);
         });
         api.MapGet("/persons/{id}/amendments", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.AmendmentsAsync, token));
@@ -257,6 +267,15 @@ internal static class PublicApi
 
     private static string HierarchyLabel(IDictionary<string, object?> related) =>
         related["directoryGrouping"] is true ? "Classé dans l’annuaire sous" : "Relève de";
+
+    private static Task<Dictionary<string, object?>[]> SearchCollaborationsAsync(GraphStore graph,
+        string query, string? mode, int skip, int limit, CancellationToken token) =>
+        mode == "declared"
+            ? graph.SearchDeclaredCollaborationsAsync(query, skip, limit, token)
+            : graph.SearchParliamentaryCollaborationsAsync(query, skip, limit, token);
+
+    private static IResult InvalidCollaborationMode() =>
+        Results.BadRequest(new { message = "Mode de recherche des collaborations invalide." });
 
     private static async Task<IResult> OrganizationPageAsync(
         GraphStore graph, string id, int? page, int? pageSize,

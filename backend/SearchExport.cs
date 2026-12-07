@@ -20,6 +20,12 @@ internal static class SearchExport
         "observation_id", "relation_type", "given_name", "family_name", "deputy_id", "deputy_name", "mandate_id",
         "start_date", "end_date", "observed_at", "source_id", "source_url", "source_locator", "source_nature"
     ];
+    private static readonly string[] DeclaredCollaborationColumns =
+    [
+        "position_id", "relation_type", "collaborator_id", "collaborator_name", "employer_id", "employer_name", "position_title",
+        "start_date", "start_precision", "end_date", "end_precision", "observed_at", "source_id", "source_url",
+        "source_record_url", "source_external_id", "source_locator", "source_nature"
+    ];
 
     public static IResult Csv(
         Dictionary<string, object?>[] items, object criteria, DateTimeOffset generatedAt,
@@ -84,6 +90,34 @@ internal static class SearchExport
         }
 
         return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "demotrack-collaborations.csv");
+    }
+
+    public static IResult DeclaredCollaborationsCsv(Dictionary<string, object?>[] items, object criteria, DateTimeOffset generatedAt,
+        string scope, int resultLimit, bool truncated)
+    {
+        var csv = CreateCsv(DeclaredCollaborationColumns);
+        var metadata = ExportMetadata(criteria, generatedAt, scope, resultLimit, truncated);
+        if (items.Length == 0)
+            WriteRow(csv, "metadata", metadata, new string?[DeclaredCollaborationColumns.Length]);
+
+        foreach (var item in items)
+        {
+            var collaborator = Value(item, "person") as IDictionary<string, object?>;
+            var employer = Value(item, "employer") as IDictionary<string, object?>;
+            foreach (var source in Entries(item, "sources"))
+            {
+                WriteRow(csv, "result", metadata,
+                [
+                    Field(item, "id"), Field(item, "relationType"), Field(collaborator, "id"), Field(collaborator, "name"),
+                    Field(employer, "id"), Field(employer, "name"), Field(item, "title"),
+                    Field(item, "startDate"), Field(item, "startPrecision"), Field(item, "endDate"), Field(item, "endPrecision"),
+                    Field(item, "observedAt"), Field(source, "id"), Field(source, "url"), Field(source, "recordUrl"),
+                    Field(source, "externalId"), Field(source, "locator"), Field(source, "nature")
+                ]);
+            }
+        }
+
+        return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "demotrack-collaborations-declarees.csv");
     }
 
     private static StringBuilder CreateCsv(string[] columns) =>

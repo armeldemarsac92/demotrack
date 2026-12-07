@@ -11,15 +11,22 @@ internal sealed partial class GraphStore
     private const string PersonCareerOrder = "ORDER BY data.startDate IS NULL, data.startDate DESC, data.observedAt DESC, data.id";
 
     private static string PersonCareerData(string sources, string sector = "position.sector",
-        bool resolveEmployer = false, string? occupant = null) => $$"""
+        bool resolveEmployer = false, string? occupant = null)
+    {
+        var observedAt = resolveEmployer
+            ? "CASE WHEN employer IS NOT NULL THEN document.collectedAt ELSE document.publishedAt END"
+            : "document.publishedAt";
+
+        return $$"""
         WITH position { .id, title: coalesce(proof.title, position.title), .status, sector: {{sector}}, .kind,
             startDate: coalesce(proof.startDate, position.startDate), .startPrecision,
             endDate: coalesce(proof.endDate, position.endDate), .endPrecision, .dateConflict,
-            observedAt: document.publishedAt, sources: {{sources}}{{(occupant is null ? "" : ", person: " + occupant)}} } AS role,
+            observedAt: {{observedAt}}, sources: {{sources}}{{(occupant is null ? "" : ", person: " + occupant)}} } AS role,
             {{OrganizationEntity}} AS organization{{(resolveEmployer ? ", employer" : "")}}
         WITH {{(resolveEmployer ? "CASE WHEN employer IS NOT NULL THEN role {.*, employer: employer, organization: null} ELSE role {.*, organization: organization} END"
             : "role {.*, organization: organization}")}} AS data
         """;
+    }
 
     private static string PersonCareerPage => $$"""
         RETURN data

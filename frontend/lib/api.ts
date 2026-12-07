@@ -239,6 +239,7 @@ export type Query = Record<string, string | string[] | undefined>;
 
 export const MAX_SEARCH_LENGTH = 120;
 export const MAX_PAGE = 2000;
+export const DECLARED_COLLABORATIONS_TIMEOUT_MS = 30_000;
 
 export function readParam(query: Query, key: string) {
   const value = query[key];
@@ -312,8 +313,8 @@ export async function getApi<T>(path: string, timeoutMs?: number): Promise<T | n
   return response.json();
 }
 
-export async function readApi<T>(path: string): Promise<T> {
-  const result = await getApi<T>(path);
+export async function readApi<T>(path: string, timeoutMs?: number): Promise<T> {
+  const result = await getApi<T>(path, timeoutMs);
   if (result === null) throw new Error("Ressource API indisponible");
   return result;
 }

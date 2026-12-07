@@ -5,27 +5,50 @@ namespace Demotrack.Graph;
 internal sealed partial class GraphStore
 {
     public Task<Dictionary<string, object?>[]> DeclaredCollaborationsAsync(string id, int skip, int limit, CancellationToken token) =>
+        ReadDeclaredCollaborationsAsync(id, null, skip, limit, token);
+
+    public Task<Dictionary<string, object?>[]> SearchDeclaredCollaborationsAsync(string query, int skip, int limit, CancellationToken token) =>
+        ReadDeclaredCollaborationsAsync(null, query.Normalize(), skip, limit, token);
+
+    private static string DeclaredCollaborationCandidates => $$"""
+        MATCH (hatvp:SourceState {id: 'hatvp'})
+        WHERE NOT coalesce(hatvp.internalOnly, false)
+        MATCH (:SourceDocument {id: hatvp.currentDocumentId, connector: 'hatvp', imported: true})
+            <-[:SUPPORTED_BY]-(role:Position {kind: 'professional'})<-[:HELD]-(declarant:Person)
+        WHERE {{HatvpParliamentaryEmploymentTitle("role.title")}}
+        WITH DISTINCT declarant
+        """;
+
+    private static string DeputyDeclaredCollaborationCandidates => $$"""
+        MATCH (assembly:SourceState {id: 'assemblee'}), (hatvp:SourceState {id: 'hatvp'})
+        WITH assembly, hatvp WHERE NOT coalesce(assembly.internalOnly, false) AND NOT coalesce(hatvp.internalOnly, false)
+        MATCH (:Person {id: $deputyId})-[identity:SUPPORTED_BY]->(:SourceDocument {id: assembly.currentDocumentId})
+        MATCH (record:OrganizationRecord {documentId: hatvp.currentDocumentId})<-[:DESCRIBED_BY]-(organization:Organization)
+        WHERE record.type = 'Organisme déclaré'
+            AND toLower(normalize(trim(record.name))) = toLower(normalize(trim(identity.name)))
+        MATCH (organization)<-[:AT]-(role:Position {kind: 'professional'})<-[:HELD]-(declarant:Person)
+        WHERE {{HatvpParliamentaryEmploymentTitle("role.title")}}
+        WITH DISTINCT declarant
+        """;
+
+    private Task<Dictionary<string, object?>[]> ReadDeclaredCollaborationsAsync(string? deputyId, string? query,
+        int skip, int limit, CancellationToken token) =>
         MapsAsync($$"""
-            MATCH (assembly:SourceState {id: 'assemblee'}), (hatvp:SourceState {id: 'hatvp'})
-            WITH assembly, hatvp WHERE NOT coalesce(assembly.internalOnly, false) AND NOT coalesce(hatvp.internalOnly, false)
-            MATCH (deputy:Person {id: $deputyId})-[identity:SUPPORTED_BY]->(:SourceDocument {id: assembly.currentDocumentId})
-            MATCH (record:OrganizationRecord {documentId: hatvp.currentDocumentId})<-[:DESCRIBED_BY]-(organization:Organization)
-            WHERE record.type = 'Organisme déclaré'
-                AND toLower(normalize(trim(record.name))) = toLower(normalize(trim(identity.name)))
-            MATCH (organization)<-[:AT]-(role:Position {kind: 'professional'})<-[:HELD]-(declarant:Person)
-            WHERE {{HatvpParliamentaryEmploymentTitle("role.title")}}
+            {{(deputyId is null ? DeclaredCollaborationCandidates : DeputyDeclaredCollaborationCandidates)}}
             MATCH (declarant)<-[:OBSERVED_IDENTITY]-(:IdentityLink {active: true})<-[:RESOLVED_FROM]-(target:CanonicalPerson)
             WITH DISTINCT target
             {{CanonicalIdentityForTargets}}
             WITH members, excludedPositions, corroboratedMandates, canonical {.id, name: name, kind: 'person'} AS collaborator
             CALL (members, excludedPositions, corroboratedMandates, collaborator) {
                 {{CanonicalCareerRoles}}
-                WITH * WHERE employer.id = $deputyId
+                WITH * WHERE employer IS NOT NULL AND ($deputyId IS NULL OR employer.id = $deputyId)
+                    AND ($query IS NULL OR toLower(normalize(collaborator.name)) CONTAINS $query
+                        OR toLower(normalize(employer.name)) CONTAINS $query)
                 {{PersonCareerData("careerSources", "sector", resolveEmployer: true, occupant: "collaborator")}}
-                RETURN data
+                RETURN data {.*, relationType: 'declared-parliamentary-collaboration'} AS data
             }
             {{PersonCareerPage}}
-            """, new { deputyId = id, id = (string?)null, skip, limit }, token);
+            """, new { deputyId, query, id = (string?)null, skip, limit }, token);
 
     private static string EmploymentDatePrecision(string value) => $$"""
         CASE size({{value}}) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' WHEN 19 THEN 'second' END
