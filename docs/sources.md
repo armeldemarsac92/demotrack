@@ -22,7 +22,7 @@ La première intégration commence par un stock officiel couvrant au moins les t
 
 ## Sources étudiées
 
-Les lignes suivantes documentent l’accès et les limites observées. Les volumes effectivement publiés sont fournis par `/api/statistics` et la fraîcheur par `/api/data-freshness`.
+Les lignes suivantes documentent l’accès et les limites observées. Les volumes effectivement publiés sont fournis par `/api/canonical/statistics` et le suivi des collectes et des publications par `/api/canonical/publication-status`.
 
 | Source | Données et conditions |
 |---|---|

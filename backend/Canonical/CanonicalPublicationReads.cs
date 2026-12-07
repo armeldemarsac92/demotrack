@@ -218,6 +218,10 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
                     WHEN schedule.lease_expires_at IS NOT NULL OR schedule.last_outcome = 'interrupted' THEN 'interrupted'
                     WHEN provider.blocked_until > statement_timestamp() THEN 'rate-limited'
                     WHEN schedule.last_finished_at IS NULL THEN 'pending'
+                    WHEN schedule.source = 'jorf' AND schedule.selector = 'auto' AND schedule.last_outcome = 'catch-up'
+                         THEN 'catch-up'
+                    WHEN schedule.source = 'jorf' AND schedule.selector = 'auto'
+                         AND schedule.last_outcome IN ('partial', 'invalid-edition') THEN 'incomplete'
                     WHEN schedule.last_finished_at IS DISTINCT FROM schedule.last_succeeded_at THEN 'failed'
                     WHEN schedule.next_due_at < statement_timestamp() THEN 'late'
                     ELSE 'checked' END AS Status

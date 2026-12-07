@@ -86,6 +86,8 @@ const checkStatuses: Record<SourceCheck["status"], string> = {
   interrupted: "Contrôle interrompu",
   "rate-limited": "Collecte différée par le producteur",
   pending: "Premier contrôle attendu",
+  "catch-up": "Éditions en cours de rattrapage",
+  incomplete: "Couverture incomplète",
   failed: "Contrôle en échec",
   late: "Contrôle en retard",
   checked: "Vérifiée",
@@ -102,7 +104,7 @@ export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
           <dd>
             {check.checkedAt && <><time dateTime={check.checkedAt}>{formatDate(check.checkedAt)}</time> · </>}
             {checkStatuses[check.status]}
-            {check.status === "failed" && check.lastSuccessAt && (
+            {(check.status === "failed" || check.status === "incomplete" || check.status === "catch-up") && check.lastSuccessAt && (
               <> · Dernier contrôle réussi le <time dateTime={check.lastSuccessAt}>{formatDate(check.lastSuccessAt)}</time></>
             )}
             {check.nextDueAt && Number.isFinite(Date.parse(check.nextDueAt)) && (
