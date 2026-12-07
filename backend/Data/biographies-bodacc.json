@@ -1,0 +1,65 @@
+[
+  {
+    "noticeId": "lescure-roland",
+    "noticeUrl": "https://presse.economie.gouv.fr/roland-lescure-114396/",
+    "givenName": "Roland",
+    "familyName": "Lescure",
+    "positionId": "direction-groupama-asset-management",
+    "organizationId": "groupama-asset-management",
+    "organizationName": "Groupama Asset Management",
+    "positionTitle": "Directeur général adjoint et directeur des gestions",
+    "representationRole": "modification de l'Administrateur",
+    "primary": {
+      "id": "B200801102803",
+      "publishedAt": "2008-06-25",
+      "siren": "389522152",
+      "name": "GROUPAMA ASSET MANAGEMENT",
+      "title": "Avis de modification de Groupama Asset Management",
+      "locator": "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, $.personne.adresseSiegeSocial"
+    },
+    "supporting": {
+      "id": "B200801121165",
+      "publishedAt": "2008-06-27",
+      "siren": "324755966",
+      "name": "SECURI - GAN ( SICAV COURT TERME )",
+      "legalForm": "Société d'investissements à capital variable",
+      "title": "Avis de modification de la SICAV SECURI-GAN",
+      "locator": "registre et listepersonnes $.personne.administration (représentation de Groupama Asset Management), $.personne.adresseSiegeSocial"
+    }
+  },
+  {
+    "noticeId": "papin-serge",
+    "noticeUrl": "https://agriculture.gouv.fr/egalim-rendre-les-prix-dachat-des-produits-agricoles-plus-remunerateurs-pour-les-agriculteurs",
+    "givenName": "Serge",
+    "familyName": "Papin",
+    "positionId": "direction-systeme-u",
+    "organizationId": "systeme-u",
+    "organizationName": "Système U",
+    "positionTitle": "Président-directeur général",
+    "mandateTitle": "Président du conseil d'administration Directeur général",
+    "employerAlias": {
+      "designation": "Système U",
+      "registeredName": "SYSTEME U CENTRALE NATIONALE",
+      "referenceUrl": "https://www.legifrance.gouv.fr/juri/id/JURITEXT000041490472",
+      "locator": "Cour de cassation, 15 janvier 2020, pourvoi 18-15.431, premier attendu sur la société et ses dénominations"
+    },
+    "primary": {
+      "id": "B201701461424",
+      "publishedAt": "2017-08-02",
+      "siren": "304602956",
+      "name": "SYSTEME U CENTRALE NATIONALE",
+      "legalForm": "Société coopérative à forme anonyme à capital variable",
+      "title": "Avis de modification de Système U Centrale Nationale",
+      "locator": "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, $.personne.formeJuridique, $.personne.administration (président du conseil d’administration et directeur général : Serge Papin)"
+    },
+    "supporting": {
+      "id": "B201701461446",
+      "publishedAt": "2017-08-02",
+      "siren": "304602956",
+      "name": "COOPERATIVE U ENSEIGNE",
+      "legalForm": "Société coopérative à forme anonyme à capital variable",
+      "title": "Avis de changement de dénomination en Coopérative U Enseigne",
+      "locator": "registre et listepersonnes $.personne.numeroImmatriculation.numeroIdentification, $.personne.denomination, $.personne.formeJuridique, $.personne.administration (président du conseil d’administration et directeur général : Serge Papin) ; modificationsgenerales $.descriptif (changement de dénomination)"
+    }
+  }
+]

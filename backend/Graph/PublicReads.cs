@@ -86,6 +86,7 @@ internal sealed partial class GraphStore
                 AND {{VisiblePosition}}
         })
         AND (coalesce(document.connector, '') <> 'entreprises' OR {{VisibleLegalDocument("document")}})
+        AND (NOT toLower(document.id) STARTS WITH 'bodacc:' OR ({{VisibleIdentifierDocument("document")}}))
         """;
 
     public async Task<Dictionary<string, object?>[]> SearchAsync(
@@ -362,8 +363,10 @@ internal sealed partial class GraphStore
             return;
         }
 
+        var bodaccId = id.Split(':') is [var source, var notice] && source.Equals("bodacc", StringComparison.OrdinalIgnoreCase)
+            ? "bodacc:" + notice.ToUpperInvariant() : null;
         var result = await ExecuteAsync(
-            """
+            $$"""
             CALL () {
                 MATCH (target {id: $id})
                 WHERE target:Person OR target:Position OR target:Organization OR target:Declaration OR
@@ -373,7 +376,11 @@ internal sealed partial class GraphStore
                     OR (target:SourceDocument AND EXISTS {
                         MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target)
                     })
-                RETURN coalesce(target.stableId, target.id) AS targetId
+                RETURN coalesce({{BodaccNoticeKey("target")}}, target.stableId, target.id) AS targetId
+                UNION
+                MATCH (:OrganizationRecord)-[:IDENTIFIER_SUPPORTED_BY]->(target:SourceDocument)
+                WHERE target.id STARTS WITH ($bodaccId + ':')
+                RETURN DISTINCT $bodaccId AS targetId
                 UNION
                 MATCH (amendment:Amendment {stableId: $id}) RETURN amendment.stableId AS targetId
                 UNION
@@ -383,7 +390,7 @@ internal sealed partial class GraphStore
             ON CREATE SET withdrawal.createdAt = $now, withdrawal.reason = $reason
             RETURN withdrawal.id AS id
             """,
-            new { id, reason, now }, write: true, cancellationToken);
+            new { id, bodaccId, reason, now }, write: true, cancellationToken);
         if (result.Count == 0)
         {
             throw new ArgumentException("Identifiant de fait ou de fiche inconnu.");

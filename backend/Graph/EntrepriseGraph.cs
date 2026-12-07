@@ -9,14 +9,30 @@ internal sealed partial class GraphStore
 {
     private const string AttestedOrganizationSiren = "coalesce(record.siren, recordProof.attestedSiren)";
 
-    private const string VisibleBiographyOrganizationProof = """
+    private static string BodaccNoticeKey(string document) => $$"""
+        CASE WHEN toLower({{document}}.id) STARTS WITH 'bodacc:'
+            THEN 'bodacc:' + toUpper(split({{document}}.id, ':')[1]) END
+        """;
+
+    private static string VisibleIdentifierDocument(string document) => $$"""
+        NOT EXISTS { MATCH (:Withdrawal {id: {{document}}.id}) }
+        AND NOT EXISTS {
+            WITH {{BodaccNoticeKey(document)}} AS stableBodaccNoticeId
+            WHERE stableBodaccNoticeId IS NOT NULL
+            MATCH (identifierWithdrawal:Withdrawal)
+            WHERE identifierWithdrawal.id = stableBodaccNoticeId
+                OR identifierWithdrawal.id STARTS WITH (stableBodaccNoticeId + ':')
+        }
+        """;
+
+    private static string VisibleBiographyOrganizationProof => $$"""
         NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
         AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
         AND NOT EXISTS { MATCH (:Withdrawal {id: recordProof.attestedSiren}) }
         AND COUNT {
             MATCH (record)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: recordProof.positionId}]->(evidence:SourceDocument)
             WHERE identifier.nature IN ['official-act', 'administrative'] AND trim(identifier.locator) <> ''
-                AND NOT EXISTS { MATCH (:Withdrawal {id: evidence.id}) }
+                AND {{VisibleIdentifierDocument("evidence")}}
             RETURN DISTINCT identifier.nature
         } = 2
         """;
@@ -27,9 +43,10 @@ internal sealed partial class GraphStore
         AND (recordProof.attestedSiren IS NULL OR ({{VisibleBiographyOrganizationProof}}))
         """;
 
-    private const string BiographyIdentifierEvidence = """
+    private static string BiographyIdentifierEvidence => $$"""
         COLLECT {
             MATCH (record)-[identifier:IDENTIFIER_SUPPORTED_BY {positionId: recordProof.positionId}]->(evidence:SourceDocument)
+            WHERE {{VisibleIdentifierDocument("evidence")}}
             RETURN evidence {.*, locator: identifier.locator, nature: identifier.nature,
                 recordUrl: identifier.recordUrl, publicReference: false} AS source
             ORDER BY source.nature, source.id
