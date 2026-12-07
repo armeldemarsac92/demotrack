@@ -17,6 +17,9 @@ internal sealed partial class GraphStore
     private const string HatvpParliamentXmlPrefix = "hatvp:parliament-xml:";
     private const string HatvpParliamentTuplePrefix = "hatvp:parliament-tuple:";
 
+    private static string HatvpParliamentaryEmploymentTitle(string expression) =>
+        $"toLower(trim({expression})) =~ '(collaborateur|collaboratrice|assistant|assistante) parlementaire( local| locale)?'";
+
     // The former XML filename was present in the document ID as well as in its properties.
     // Repoint both staged references and published proof links to the content-addressed document.
     private const string NormalizeHatvpParliamentXml = $$"""
@@ -180,35 +183,93 @@ internal sealed partial class GraphStore
         return rows.Count == 1;
     }
 
-    public async Task<HatvpParliamentProofCheck[]> PendingHatvpParliamentProofsAsync(HatvpParliamentReferenceList index, int limit,
-        CancellationToken token)
-    {
-        var rows = await ExecuteAsync(
-            $$"""
+    private static string DueHatvpParliamentProofs => $$"""
             MATCH (:SourceState {id: '{{HatvpParliamentProofSource}}', currentDocumentId: $indexId})
             MATCH (index:SourceDocument {id: $indexId})-[:INDEXES_HATVP_DECLARATION]->(reference:HatvpParliamentReference)
             MATCH (hatvp:SourceState {id: 'hatvp'})
             MATCH (export:SourceDocument {id: hatvp.currentDocumentId, connector: 'hatvp', imported: true})
             WHERE reference.purgedAt IS NULL
                 AND none(id IN [index.id, export.id, reference.id] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
-                AND (reference.nextCheckAt IS NULL OR reference.checkedAt < reference.activeSince OR
-                    reference.nextCheckAt <= datetime.realtime() OR (
-                        reference.exportMatched AND reference.exportId <> export.id AND reference.status = 'checked' AND NOT EXISTS {
-                            MATCH (export)<-[:SUPPORTED_BY]-(:Declaration {externalId: reference.externalId, version: reference.version})
-                        }
-                    ))
+            WITH index, reference, export, hatvp, datetime.realtime() AS now,
+                reference.nextCheckAt IS NULL OR reference.checkedAt < reference.activeSince AS newlyReady,
+                reference.exportMatched AND reference.exportId <> export.id AND reference.status = 'checked' AND NOT EXISTS {
+                    MATCH (export)<-[:SUPPORTED_BY]-(:Declaration {externalId: reference.externalId, version: reference.version})
+                } AS exportInvalidated
+            WHERE newlyReady OR reference.nextCheckAt <= now OR exportInvalidated
             CALL (reference) {
                 {{HatvpParliamentActorMatch}}
                 RETURN DISTINCT actor
             }
-            WITH actor, reference, export
+            """;
+
+    public async Task<HatvpParliamentProofCheck[]> PendingHatvpParliamentProofsAsync(HatvpParliamentReferenceList index, int limit,
+        CancellationToken token)
+    {
+        // A declared staffing role only prioritizes unchecked references until an active link proves the role.
+        var rows = await ExecuteAsync(
+            $$"""
+            MATCH (:SourceState {id: '{{HatvpParliamentProofSource}}', currentDocumentId: $indexId})
+            MATCH (index:SourceDocument {id: $indexId})
+            MATCH (hatvp:SourceState {id: 'hatvp'})
+            MATCH (export:SourceDocument {id: hatvp.currentDocumentId, connector: 'hatvp', imported: true})
+            WHERE none(id IN [index.id, export.id] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+            CALL (export) {
+                MATCH (person:Person)-[:HELD]->(position:Position {kind: 'professional'})
+                    -[roleProof:SUPPORTED_BY]->(export)
+                MATCH (person)-[:DECLARED]->(declaration:Declaration)<-[:DECLARED_IN]-(position)
+                MATCH (declaration)-[declarationProof:SUPPORTED_BY]->(export)
+                MATCH (position)-[relation:AT]->(organization:Organization)
+                    -[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: export.id})
+                WHERE person.id STARTS WITH 'hatvp:person:' AND declaration.id STARTS WITH 'hatvp:declaration:'
+                    AND trim(person.name) <> '' AND trim(declarationProof.locator) <> ''
+                    AND roleProof.locator STARTS WITH declarationProof.locator + '/activProfCinqDerniereDto/items['
+                    AND roleProof.externalId = declaration.externalId AND roleProof.version = declaration.version
+                    AND {{HatvpParliamentaryEmploymentTitle("position.title")}}
+                    AND {{PositionVisibility("person", "position", "relation", "organization", "export")}}
+                    AND none(id IN [record.id, '{{HatvpParliamentTuplePrefix}}' + declaration.externalId + ':' + declaration.version]
+                        WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+                RETURN collect(DISTINCT toLower(normalize(trim(person.name)))) AS employmentNames,
+                    collect(DISTINCT declaration) AS employmentDeclarations
+            }
+            CALL (employmentNames) {
+                MATCH (assembly:SourceState {id: 'assemblee'})
+                MATCH (actor:Person)-[actorName:SUPPORTED_BY]->(actorDocument:SourceDocument
+                    {id: assembly.currentDocumentId, connector: assembly.id, imported: true})
+                WHERE actor.id = 'assemblee:person:' + actor.externalId AND trim(actorName.locator) <> ''
+                    AND toLower(normalize(trim(actorName.name))) IN employmentNames
+                    AND none(id IN [actor.id, actorDocument.id, 'canonical:person:' + actor.id]
+                        WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+                    AND EXISTS {
+                        MATCH (actor)-[:HELD]->(mandate:Position:Mandate)-[mandateProof:SUPPORTED_BY]->(actorDocument)
+                        MATCH (mandate)-[:AT]->(chamber:Organization)-[:DESCRIBED_BY]->(chamberRecord:OrganizationRecord
+                            {documentId: actorDocument.id, type: 'ASSEMBLEE'})-[:SUPPORTED_BY]->(actorDocument)
+                        WHERE trim(mandateProof.locator) <> ''
+                            AND none(id IN [mandate.id, mandate.legacyId, chamber.id, chamberRecord.id]
+                                WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
+                    }
+                RETURN collect(DISTINCT actor.id) AS employmentActors
+            }
+            CALL (employmentActors, employmentDeclarations) {
+                UNWIND employmentActors AS candidateId
+                MATCH (canonical:CanonicalPerson {id: 'canonical:person:' + candidateId})
+                {{HatvpParliamentIdentityMatch}}
+                WITH actor, declaration WHERE declaration IN employmentDeclarations
+                RETURN collect(DISTINCT actor.id) AS coveredEmploymentActors
+            }
+            WITH [actorId IN employmentActors WHERE NOT actorId IN coveredEmploymentActors] AS employmentActors
+            CALL () {
+                {{DueHatvpParliamentProofs}}
+                RETURN actor, reference, export
+            }
+            WITH actor, reference, export, actor.id IN employmentActors AS prioritizeEmployment
             ORDER BY reference.checkedAt IS NOT NULL, reference.checkedAt, reference.id
-            WITH actor, collect(reference) AS candidates, export
+            WITH actor, collect(reference) AS candidates, export, prioritizeEmployment
             UNWIND range(0, size(candidates) - 1) AS rank
-            WITH candidates[rank] AS reference, export, rank
+            WITH candidates[rank] AS reference, export, rank, prioritizeEmployment
+            WITH reference, export, rank, reference.checkedAt IS NULL AND prioritizeEmployment AS employmentPriority
             RETURN reference.id AS id, export.id AS exportId,
                 coalesce(reference.checkId, '') AS checkId, toString(reference.activeSince) AS activeSince
-            ORDER BY rank, reference.checkedAt IS NOT NULL, reference.checkedAt, reference.id
+            ORDER BY rank, reference.checkedAt IS NOT NULL, employmentPriority DESC, reference.checkedAt, reference.id
             LIMIT $limit
             """, new { indexId = index.Document.Id, limit }, write: false, token);
         var references = index.References.ToDictionary(reference => reference.Id, StringComparer.Ordinal);
@@ -218,6 +279,25 @@ internal sealed partial class GraphStore
             return new HatvpParliamentProofCheck(id, row["exportId"].As<string>(), row["checkId"].As<string>(),
                 row["activeSince"].As<string>(), references[id]);
         }).ToArray();
+    }
+
+    public async Task<(long Ready, long OldestSeconds)> HatvpParliamentProofBacklogAsync(string indexId, CancellationToken token)
+    {
+        var rows = await ExecuteAsync(
+            DueHatvpParliamentProofs + """
+
+            WITH DISTINCT reference, now, CASE
+                WHEN newlyReady THEN coalesce(reference.activeSince, datetime(index.collectedAt))
+                WHEN reference.nextCheckAt <= now THEN reference.nextCheckAt END AS individualDueAt,
+                CASE WHEN exportInvalidated THEN coalesce(datetime(hatvp.lastSuccessfulAt), datetime(export.collectedAt))
+                END AS exportDueAt
+            WITH reference, now, CASE WHEN exportDueAt < individualDueAt OR individualDueAt IS NULL
+                THEN exportDueAt ELSE individualDueAt END AS dueAt
+            RETURN count(reference) AS ready,
+                coalesce(max(duration.inSeconds(dueAt, now).seconds), 0) AS oldestSeconds
+            """, new { indexId }, write: false, token);
+        var row = rows.Single();
+        return (row["ready"].As<long>(), Math.Max(0, row["oldestSeconds"].As<long>()));
     }
 
     public async Task<bool> StoreHatvpParliamentProofAsync(string indexId, HatvpParliamentProofCheck check,

@@ -129,6 +129,7 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
         var serviceIndex = -1;
         var rejected = 0;
         var duplicates = 0;
+        var contradictoryIdentifiers = 0;
 
         foreach (var service in services.EnumerateArray())
         {
@@ -152,9 +153,27 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
                 .Select(value => value.GetString()?.Trim())
                 .OfType<string>().Where(value => value.Length > 0).Distinct().ToArray();
             var siren = Field(service, "siren");
+            var suppliedSiret = Field(service, "siret");
+            siren = EntrepriseConnector.IsSiren(siren) ? siren : null;
+            var siret = EntrepriseConnector.IsSiret(suppliedSiret) ? suppliedSiret : null;
+            var invalidSiret = suppliedSiret is not null && siret is null;
+            if (siret is not null)
+            {
+                var legalUnit = siret[..9];
+                if (siren is not null && siren != legalUnit)
+                {
+                    siren = null;
+                    siret = null;
+                    contradictoryIdentifiers++;
+                }
+                else
+                {
+                    siren = legalUnit;
+                }
+            }
             var organization = new DilaOrganization(
                 organizationId, externalId, name, Field(service, "type_organisme"), Field(service, "sigle"),
-                Field(service, "mission"), website, IsSiren(siren) ? siren : null, formerNames, recordUrl, locator,
+                Field(service, "mission"), website, siren, siret, invalidSiret, formerNames, recordUrl, locator,
                 Field(service, "type_repertoire") == "Répertoire");
             if (!organizations.TryAdd(organizationId, organization))
             {
@@ -224,7 +243,7 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
             }).ToArray();
         rejected += hierarchy.Count - linked.Length;
         return new DilaSnapshot(document, organizations.Values.ToArray(), positions.Values.OfType<DilaPosition>().ToArray(),
-            linked, received, rejected, duplicates);
+            linked, received, rejected, duplicates, contradictoryIdentifiers);
     }
 
     private static string? Field(JsonElement element, string property) =>
@@ -247,9 +266,6 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
         return host is "www.legifrance.gouv.fr" or "legifrance.gouv.fr" or "www.journal-officiel.gouv.fr"
             ? url : null;
     }
-
-    private static bool IsSiren(string? value) =>
-        value is { Length: 9 } && value.All(char.IsAsciiDigit);
 
     private static string StableKey(params string[] parts)
     {

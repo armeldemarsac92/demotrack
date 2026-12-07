@@ -20,7 +20,7 @@ internal sealed partial class GraphStore
         CASE size({value})
             WHEN 4 THEN date({value} + '-01-01')
             WHEN 7 THEN date({value} + '-01')
-            ELSE date({value})
+            ELSE date(left({value}, 10))
         END
         """;
 
@@ -28,7 +28,7 @@ internal sealed partial class GraphStore
         CASE size({value})
             WHEN 4 THEN date({value} + '-12-31')
             WHEN 7 THEN date({value} + '-01') + duration('P1M') - duration('P1D')
-            ELSE date({value})
+            ELSE date(left({value}, 10))
         END
         """;
 
@@ -41,7 +41,8 @@ internal sealed partial class GraphStore
         CALL () {
             MATCH (target:Organization {id: $organizationId})
             {{CareerOrganizationEquivalents}}
-            RETURN collect(DISTINCT {organization: organization, siren: legalIdentity.siren}) AS organizations
+            RETURN collect(DISTINCT {organization: organization, siren: legalIdentity.siren,
+                documentaryRoles: documentaryRoles}) AS organizations
         }
         """;
 
@@ -72,11 +73,12 @@ internal sealed partial class GraphStore
                 WHERE coalesce(publicProof.sector, publicRole.sector) = 'public' AND trim(publicProof.locator) <> ''
                 WITH DISTINCT person, document, name, privateRole, privateProof, publicRole, publicProof
                 MATCH (privateRole)-[privateRelation:AT]->(privateOrg:Organization)
-                MATCH (publicRole)-[publicRelation:AT]->(publicOrg:Organization)
+                OPTIONAL MATCH (publicRole)-[publicRelation:AT]->(publicOrg:Organization)
+                WITH *
                 WHERE {{PositionOrganization("privateRole", "privateRelation", "privateOrg")}}
                     AND {{PositionOrganization("publicRole", "publicRelation", "publicOrg")}}
-                    AND none(id IN [person.id, privateRole.id, publicRole.id, privateOrg.id, publicOrg.id,
-                        privateRole.legacyId, publicRole.legacyId, privateRole.previousId, publicRole.previousId]
+                    AND {{PositionNotWithdrawn("privateRole")}} AND {{PositionNotWithdrawn("publicRole")}}
+                    AND none(id IN [person.id, privateOrg.id, publicOrg.id]
                         WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
                     AND NOT EXISTS { MATCH (privateRole)-[:DECLARED_IN]->(decl:Declaration) MATCH (:Withdrawal {id: decl.id}) }
                     AND NOT EXISTS { MATCH (publicRole)-[:DECLARED_IN]->(decl:Declaration) MATCH (:Withdrawal {id: decl.id}) }
@@ -102,11 +104,9 @@ internal sealed partial class GraphStore
                     WHERE NOT position.id IN excludedPositions
                     CALL (person, position, document) {
                         MATCH (position)-[proof:SUPPORTED_BY]->(document)
-                        MATCH (position)-[relation:AT]->(organization:Organization)
-                        WHERE {{VisiblePosition}} AND EXISTS {
-                            MATCH (organization)-[:DESCRIBED_BY]->(:OrganizationRecord {documentId: document.id})
-                        }
-                        RETURN proof, organization
+                        {{PersonPositionOrganizationMatch}}
+                        WHERE {{VisiblePosition}}
+                        RETURN DISTINCT proof, organization
                     }
                     WITH DISTINCT position, proof, organization, document, coalesce(proof.sector, position.sector) AS sector
                     WHERE sector IN ['public', 'private'] AND trim(proof.locator) <> ''
@@ -125,13 +125,14 @@ internal sealed partial class GraphStore
                 AND NOT coalesce(privateRole.proof.dateConflict, false) AND NOT coalesce(publicRole.proof.dateConflict, false)
                 AND any(role IN [privateRole, publicRole] WHERE
                     ($organizationId IS NULL OR any(entry IN organizations WHERE entry.organization = role.organization
-                        AND (entry.siren IS NULL OR EXISTS {
+                        AND (entry.siren IS NULL OR any(proved IN entry.documentaryRoles WHERE
+                            proved.position = role.position AND proved.document = role.document) OR EXISTS {
                             WITH role.organization AS organization, role.document AS document, role.position AS position
                             WHERE {{CareerRoleSiren("entry.siren")}}
                             RETURN 1 AS attested
                         })))
                     AND ($source IS NULL OR role.document.connector = $source
-                        OR ($source = 'biographies' AND role.document.connector = 'ecologie-biographies'))
+                        OR ($source = 'biographies' AND role.document.connector IN $biographySources))
                     AND ($sector IS NULL OR coalesce(role.proof.sector, role.position.sector) = $sector)
                     AND ($roleKind IS NULL OR role.kind = $roleKind)
                     AND ($proofNature IS NULL OR role.proof.nature = $proofNature)
@@ -161,13 +162,14 @@ internal sealed partial class GraphStore
             WITH hit.id AS careerId, hit.name AS name, role.document AS document, role.position AS position,
                 role.proof AS proof, role.organization AS organization, role.kind AS kind
             OPTIONAL MATCH (organization)-[:DESCRIBED_BY]->(record:OrganizationRecord {documentId: document.id})
+            {{CareerRoleLegalIdentity()}}
             WITH careerId, name, coalesce(proof.startDate, position.startDate) AS startDate,
                 coalesce(proof.endDate, position.endDate) AS endDate, position, proof, organization, document, record, kind,
-                {{CareerRoleLegalIdentity}} AS legalIdentity
+                roleLegalIdentity AS legalIdentity
             WITH careerId, name, position { .id, .status, kind: kind, sector: coalesce(proof.sector, position.sector),
                 title: coalesce(proof.title, position.title), startDate: startDate, endDate: endDate,
-                startPrecision: CASE size(startDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' END,
-                endPrecision: CASE size(endDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' END,
+                startPrecision: CASE size(startDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' WHEN 19 THEN 'second' END,
+                endPrecision: CASE size(endDate) WHEN 4 THEN 'year' WHEN 7 THEN 'month' WHEN 10 THEN 'day' WHEN 19 THEN 'second' END,
                 observedAt: document.publishedAt, legalIdentity: legalIdentity,
                 organization: organization { .id, name: coalesce(record.name, organization.id),
                     kind: 'organization', subtitle: record.type } } AS role,
@@ -182,7 +184,7 @@ internal sealed partial class GraphStore
             {
                 query, career, skip, limit, organizationId, id = (string?)null, source = filters?.Source,
                 sector = filters?.Sector, roleKind = filters?.RoleKind, proofNature = filters?.ProofNature,
-                fromYear = filters?.FromYear, toYear = filters?.ToYear
+                fromYear = filters?.FromYear, toYear = filters?.ToYear, biographySources = BiographySources
             }, token);
     }
 }

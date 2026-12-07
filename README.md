@@ -45,6 +45,7 @@ Le stock du 8 novembre 2026 représente 1,75 Go. `stock` sélectionne les trente
 ```sh
 docker compose exec backend dotnet Demotrack.dll import biographies
 docker compose exec backend dotnet Demotrack.dll import ecologie-biographies
+docker compose exec backend dotnet Demotrack.dll import bercy-biographies
 docker compose exec backend dotnet Demotrack.dll import assemblee
 docker compose exec backend dotnet Demotrack.dll import assemblee-votes
 docker compose exec backend dotnet Demotrack.dll import assemblee-amendments
@@ -60,11 +61,13 @@ docker compose exec backend dotnet Demotrack.dll import recusals-stock
 docker compose exec backend dotnet Demotrack.dll verify recusals-archives
 ```
 
-Importer les acteurs avant leurs votes et amendements. Les contrôles par SIREN portent sur des identifiants déjà attestés dans les sources. Les documents de revue CADA, Wikidata et RNE sont traités par les commandes décrites dans les [procédures d’exploitation](docs/exploitation.md).
+Importer les acteurs avant leurs votes et amendements. Les contrôles par SIREN portent sur des identifiants déjà attestés dans les sources. Les documents de revue CADA, Wikidata et RNE sont traités par les commandes décrites dans les [procédures d’exploitation](docs/exploitation.md). Les mentions AGAS du Sénat ont une [procédure de qualification interne](docs/senat-agas.md).
 
 L’import des déports lit l’export XML du Premier ministre. L’import du stock joint les articles originaux du JORF aux décrets recensés dans le registre. La commande `verify recusals-archives` vérifie les articles sélectionnés et affiche leurs références.
 
 Le connecteur de biographies du ministère de la Transition écologique découvre les notices depuis l’index des ministres. Il publie les fonctions et périodes étayées par les notices. [Périmètre des sources et qualification](docs/qualite-carrieres.md)
+
+La salle de presse de Bercy fournit un flux RSS de nominations. L’import extrait les prises de fonctions publiques confirmées par le titre et le communiqué. [Périmètre du flux et qualification](docs/qualite-carrieres.md#communiqués-de-nomination-de-bercy)
 
 ```sh
 docker compose logs backend

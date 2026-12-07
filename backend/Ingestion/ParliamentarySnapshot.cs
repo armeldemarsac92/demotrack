@@ -5,9 +5,9 @@ namespace Demotrack.Ingestion;
 
 internal static class ParliamentarySnapshot
 {
-    internal static void ValidateDates(SourceDocument document, SourceLease lease, string? exportLastModified = null)
+    internal static void ValidateDates(SourceDocument document, SourceLease lease, string? exportLastModified = null, bool knownPayload = false)
     {
-        var knownDocument = document.Id == (lease.AcceptedDocumentId ?? lease.CurrentDocumentId);
+        var knownDocument = knownPayload || document.Id == (lease.AcceptedDocumentId ?? lease.CurrentDocumentId);
         if (HasStaleDate(document.PublishedAt, lease.LatestObservedPublishedAt, knownDocument) ||
             HasStaleDate(exportLastModified, lease.LatestObservedExportLastModified, knownDocument))
         {

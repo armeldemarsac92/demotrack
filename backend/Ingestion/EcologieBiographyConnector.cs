@@ -40,7 +40,7 @@ internal sealed partial class EcologieBiographyConnector(
         new("cabinet-action-comptes-publics", "Cabinet du ministre de l’Action et des Comptes publics", "Cabinet ministériel", "public"),
         new("cabinet-interieur", "Cabinet du ministre de l’Intérieur", "Cabinet ministériel", "public"),
         new("pnue", "Programme des Nations unies pour l’environnement", "Organisation intergouvernementale", "public"),
-        new("wwf-france", "WWF France", "Fondation", "private", BiographyAssociationEvidence.WwfDualDesignation),
+        new("wwf-france", "WWF France", "Fondation", "private", "WWF France ou Fonds mondial pour la nature France"),
         new("commune-chateaugiron", "Châteaugiron", "Commune", "public", "Châteaugiron (Ille-et-Vilaine)"),
         new("commune-hay-les-roses", "L’Haÿ-les-Roses", "Commune", "public", "L’Haÿ-les-Roses (Val-de-Marne)"),
         new("departement-val-de-marne", "Département du Val-de-Marne", "Collectivité territoriale", "public",
@@ -66,6 +66,7 @@ internal sealed partial class EcologieBiographyConnector(
             activity?.SetTag("source", Source);
             activity?.SetTag("biography.notices", links.Length);
         }
+        var associations = await BiographyAssociationEvidence.ReadManifestAsync(cancellationToken);
         var profiles = new List<BiographyProfile>(links.Length);
         foreach (var link in links)
         {
@@ -74,16 +75,15 @@ internal sealed partial class EcologieBiographyConnector(
             if (page is not null)
             {
                 var profile = ReadNotice(link, page);
-                var presidency = profile.Positions.Where(position =>
-                    BiographyAssociationEvidence.IsWwfPresidency(profile, position)).ToArray();
-                if (presidency.Length == 1 && await ReadWwfEvidenceAsync(client, cancellationToken) is { } attestation)
+                foreach (var evidence in associations[profile.Document.Url])
                 {
-                    profile = profile with
-                    {
-                        Positions = profile.Positions.Select(position => ReferenceEquals(position, presidency[0])
-                            ? position with { OrganizationAttestation = attestation }
-                            : position).ToArray()
-                    };
+                    var positions = profile.Positions.Where(position => BiographyAssociationEvidence.Matches(evidence, position)).ToArray();
+                    if (positions.Length != 1 || await ReadAssociationEvidenceAsync(client, evidence, cancellationToken) is not { } attestation)
+                        continue;
+
+                    profile = profile with { Positions = profile.Positions.Select(position => ReferenceEquals(position, positions[0])
+                        ? position with { OrganizationAttestation = attestation }
+                        : position).ToArray() };
                 }
                 profiles.Add(profile);
             }
@@ -92,16 +92,17 @@ internal sealed partial class EcologieBiographyConnector(
         return new BiographyCollection(profiles, links.Length);
     }
 
-    private async Task<BiographyOrganizationAttestation?> ReadWwfEvidenceAsync(HttpClient client, CancellationToken token)
+    private async Task<BiographyOrganizationAttestation?> ReadAssociationEvidenceAsync(
+        HttpClient client, AssociationCorroboration evidence, CancellationToken token)
     {
         try
         {
-            return await BiographyAssociationEvidence.ObserveWwfAsync(client, clock, token);
+            return await BiographyAssociationEvidence.ObserveAsync(client, clock, evidence, token);
         }
         catch (Exception exception) when (BiographyConnector.IsDiscoveryFailure(exception, token) ||
             exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
-            logger.LogWarning("Attestation du dépôt DILA indisponible pour le rattachement de la fondation ({ErrorType}).",
+            logger.LogWarning("Attestation du dépôt de comptes DILA indisponible ({ErrorType}).",
                 exception.GetType().Name);
             return null;
         }
@@ -180,33 +181,8 @@ internal sealed partial class EcologieBiographyConnector(
             publishedAt, slug, License, page.Hash);
         var space = link.Name.IndexOf(' ');
         return new BiographyProfile(id, link.Name[..space], link.Name[(space + 1)..], document, updatedAt,
-            positions.GroupBy(position => position.Id, StringComparer.Ordinal).SelectMany(IdentifyPeriods).ToArray());
+            positions.DistinctBy(position => position.Id).ToArray());
     }
-
-    private static IEnumerable<BiographyPosition> IdentifyPeriods(IGrouping<string, BiographyPosition> group)
-    {
-        var periods = group.DistinctBy(position => (position.StartsAt, position.EndsAt)).ToArray();
-        if (periods.Length == 1)
-        {
-            return periods;
-        }
-
-        var years = periods.ToLookup(position => PeriodKey(position, 4), StringComparer.Ordinal);
-        var months = periods.ToLookup(position => PeriodKey(position, 7), StringComparer.Ordinal);
-        return periods.Select(position =>
-        {
-            // Use the least precise bounds that distinguish the terms. A correction at that precision can change the ID.
-            var year = PeriodKey(position, 4);
-            var month = PeriodKey(position, 7);
-            var period = years[year].Count() == 1 ? year : months[month].Count() == 1 ? month : PeriodKey(position, 10);
-            return position with { Id = Fingerprint($"{group.Key}|{period}")[..32], PreviousId = group.Key };
-        });
-    }
-
-    private static string PeriodKey(BiographyPosition position, int precision) =>
-        $"{DatePrefix(position.StartsAt, precision)}|{DatePrefix(position.EndsAt, precision)}";
-
-    private static string? DatePrefix(string? date, int precision) => date is null ? null : date[..Math.Min(precision, date.Length)];
 
     private static async Task<Page?> ReadPageAsync(HttpClient client, Uri url, CancellationToken token)
     {
@@ -354,12 +330,14 @@ internal sealed partial class EcologieBiographyConnector(
         var title = string.Concat(relationship.Title[..1].ToUpper(French), relationship.Title.AsSpan(1));
         var kind = ElectiveRole().IsMatch(title) ? "mandate"
             : LeadershipRole().IsMatch(title) ? "management" : null;
-        var id = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}")[..32];
-        var legacyId = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}|{start}")[..32];
+        var groupId = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}")[..32];
+        var id = Fingerprint($"{groupId}|term|{start}|{end}")[..32];
+        var legacyId = LegacyStartId(organization.Id, title, start);
         return new BiographyPosition(id, organization.Id, organization.Name, organization.Type, title,
             relationship.Sector, start, end, locator)
         {
-            Excerpt = excerpt.Trim(), Kind = kind, LegacyId = legacyId, OrganizationDesignation = relationship.Designation
+            Excerpt = excerpt.Trim(), Kind = kind, LegacyId = legacyId, GroupId = groupId,
+            OrganizationDesignation = relationship.Designation
         };
     }
 
@@ -405,6 +383,22 @@ internal sealed partial class EcologieBiographyConnector(
     }
 
     private static string Fingerprint(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    internal static IEnumerable<string> LegacyPeriodIds(BiographyPosition position, string? start, string? end)
+    {
+        yield return position.GroupId!;
+        yield return LegacyStartId(position.OrganizationId, position.Title, start);
+        foreach (var precision in new[] { 4, 7, 10 })
+        {
+            yield return Fingerprint($"{position.GroupId}|{DatePrefix(start, precision)}|{DatePrefix(end, precision)}")[..32];
+        }
+    }
+
+    private static string LegacyStartId(string organizationId, string title, string? start) =>
+        Fingerprint($"{organizationId}|{CompareText(title).ToLowerInvariant()}|{start}")[..32];
+
+    private static string? DatePrefix(string? date, int precision) =>
+        date is null ? null : date[..Math.Min(precision, date.Length)];
 
     private static string CompareText(string value) => value.Replace('’', '\'');
 

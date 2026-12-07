@@ -26,7 +26,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 7;
+    internal const int ExtractionVersion = 8;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -277,7 +277,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                     article.PublishedAt == version.PublishedAt && article.SignedAt == version.SignedAt &&
                     article.Nature == version.Nature &&
                     article.Nor == version.Nor &&
-                    (version.GovernmentComposition ? article.GovernmentTitle == version.Title : article.GovernmentTitle is null) &&
+                    (version.GovernmentAppointment ? article.GovernmentTitle == version.Title : article.GovernmentTitle is null) &&
                     (version.AdditionalMeasure ? article.AdditionalMeasureTitle == version.Title : article.AdditionalMeasureTitle is null))
                 {
                     facts.AddRange(article.Facts);
@@ -332,19 +332,27 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         var title = Field(details, "TITREFULL") ?? Field(details, "TITRE");
         var nature = Field(common, "NATURE");
         var publishedAt = ParsePublication(Field(chronicle, "DATE_PUBLI"), window);
-        var governmentComposition = IsGovernmentComposition(nature, title);
+        var governmentAct = ReadGovernmentAct(nature, title);
         var additionalMeasure = ReadAdditionalMeasureKind(title) is not null;
         if (nature is not ("ARRETE" or "DECRET" or "DECISION") || publishedAt is null ||
             Field(chronicle, "CID") != Field(common, "ID") ||
             title is null || title.Length > 700 || ExcludedScope().IsMatch(title) ||
-            (!governmentComposition && !additionalMeasure && !ActTitle().IsMatch(title)))
+            (governmentAct is null && !additionalMeasure && !ActTitle().IsMatch(title)))
+        {
+            return null;
+        }
+
+        var metadataDate = Field(chronicle, "DATE_TEXTE");
+        var signedAt = governmentAct == GovernmentAct.PrimeMinisterAppointment
+            ? ReadPrimeMinisterSignature(title, metadataDate, publishedAt.Value)
+            : ParseDate(metadataDate);
+        if (governmentAct == GovernmentAct.PrimeMinisterAppointment && signedAt is null)
         {
             return null;
         }
 
         return new TextVersion(title, nature, Field(chronicle, "NOR"), publishedAt.Value,
-            ParseDate(Field(chronicle, "DATE_TEXTE")), Field(details, "AUTORITE"), Field(details, "MINISTERE"),
-            governmentComposition, additionalMeasure);
+            signedAt, Field(details, "AUTORITE"), Field(details, "MINISTERE"), governmentAct is not null, additionalMeasure);
     }
 
     private static ArticleStatements? ReadArticle(XElement article, string id, string path, PublicationWindow window)
@@ -360,21 +368,32 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             return null;
         }
 
-        var governmentTitle = ReadGovernmentTitle(context, textId, nature);
         var title = context?.Elements("TITRE_TXT")
             .FirstOrDefault(element => Attribute(element, "id_txt") == textId)?.Value.Trim();
+        var governmentAct = ReadGovernmentAct(nature, title);
+        var metadataDate = Attribute(context, "date_signature");
+        var signedAt = governmentAct == GovernmentAct.PrimeMinisterAppointment
+            ? ReadPrimeMinisterSignature(title!, metadataDate, publishedAt.Value, allowMissing: true)
+            : ParseDate(metadataDate);
+        if (governmentAct == GovernmentAct.PrimeMinisterAppointment && signedAt is null)
+        {
+            return null;
+        }
+
         var additionalMeasure = ReadAdditionalMeasureKind(title);
         var excerpts = ArticleLines(content);
-        var facts = governmentTitle is not null
-            ? ReadGovernmentFacts(id, path, excerpts)
-            : additionalMeasure is not null
-                ? ReadAdditionalMeasureFacts(id, path, excerpts, additionalMeasure)
-                : ReadInstitutionalFacts(id, path, excerpts);
+        var facts = governmentAct switch
+        {
+            GovernmentAct.Composition => ReadGovernmentFacts(id, path, excerpts),
+            GovernmentAct.PrimeMinisterAppointment => ReadPrimeMinisterAppointment(id, path, excerpts),
+            _ when additionalMeasure is not null => ReadAdditionalMeasureFacts(id, path, excerpts, additionalMeasure),
+            _ => ReadInstitutionalFacts(id, path, excerpts)
+        };
         return facts.Count == 0
             ? null
             : new ArticleStatements(textId, nature, Attribute(context, "nor"), publishedAt.Value,
-                ParseDate(Attribute(context, "date_signature")),
-                facts.DistinctBy(fact => fact.Id).ToArray(), governmentTitle, additionalMeasure is null ? null : title);
+                signedAt, facts.DistinctBy(fact => fact.Id).ToArray(),
+                governmentAct is null ? null : title, additionalMeasure is null ? null : title);
     }
 
     private static List<JorfFact> ReadInstitutionalFacts(string id, string path, string[] excerpts)
@@ -472,9 +491,12 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             return null;
         }
 
-        return DateOnly.TryParseExact(dates[0].Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal),
-            "d MMMM yyyy", French, DateTimeStyles.None, out var effectiveAt) ? IsoDate(effectiveAt) : null;
+        return ParseFrenchDate(dates[0].Groups["date"].Value) is { } effectiveAt ? IsoDate(effectiveAt) : null;
     }
+
+    private static DateOnly? ParseFrenchDate(string value) =>
+        DateOnly.TryParseExact(value.Replace("1er ", "1 ", StringComparison.Ordinal), "d MMMM yyyy", French,
+            DateTimeStyles.None, out var date) ? date : null;
 
     private static string? ReadCabinetEffectiveDate(string excerpt, string? headingEffectiveAt = null) =>
         CabinetDateMention().Count(excerpt) switch
@@ -507,7 +529,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     private sealed record TextVersion(
         string Title, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, string? Authority, string? Ministry,
-        bool GovernmentComposition, bool AdditionalMeasure)
+        bool GovernmentAppointment, bool AdditionalMeasure)
     {
         public long RetainedBytes => 384 + 2L *
             (Title.Length + Nature.Length + (Nor?.Length ?? 0) + (Authority?.Length ?? 0) + (Ministry?.Length ?? 0));

@@ -1,4 +1,5 @@
-import { MAX_SEARCH_LENGTH, careerFilterKeys, fetchApi, isEntityId, readCareer, readKind, withQuery } from "@/lib/api";
+import { INSTITUTIONAL_SEARCH_TIMEOUT_MS, MAX_SEARCH_LENGTH, careerFilterKeys, isEntityId, readCareer, readKind, withQuery } from "@/lib/api";
+import { exportResponse } from "@/lib/export-response";
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -17,22 +18,6 @@ export async function GET(request: Request) {
   if ((!q && !career) || q.length > MAX_SEARCH_LENGTH) {
     return Response.json({ error: "Indiquez un terme de recherche ou un filtre de parcours." }, { status: 400 });
   }
-  try {
-    const upstream = await fetchApi(withQuery("/api/search/export", { q, kind, career, organizationId, format, ...filters }));
-    if (!upstream.ok) {
-      await upstream.body?.cancel();
-      const status = upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502;
-      return Response.json({ error: "L’export demandé est indisponible." }, { status });
-    }
-    return new Response(upstream.body, {
-      headers: {
-        "Content-Type": format === "csv" ? "text/csv; charset=utf-8" : "application/json",
-        "Content-Disposition": `attachment; filename="demotrack-recherche.${format}"`,
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
-  } catch {
-    return Response.json({ error: "Le service d’export est indisponible." }, { status: 502 });
-  }
+  return exportResponse(withQuery("/api/search/export", { q, kind, career, organizationId, format, ...filters }),
+    format, "demotrack-recherche", career === "institutional" ? INSTITUTIONAL_SEARCH_TIMEOUT_MS : undefined);
 }

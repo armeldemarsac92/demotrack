@@ -13,19 +13,20 @@ internal sealed partial class GraphStore
             {
                 ["received"] = snapshot.Received, ["rejected"] = snapshot.Rejected, ["duplicates"] = snapshot.Duplicates,
                 ["valid"] = snapshot.Organizations.Count + snapshot.Positions.Count + snapshot.Hierarchy.Count,
-                ["unresolved"] = snapshot.Positions.Count
+                ["unresolved"] = snapshot.Positions.Count, ["contradictoryIdentifiers"] = snapshot.ContradictoryIdentifiers
             }, token, organizations: snapshot.Organizations.Count, hierarchyLinks: snapshot.Hierarchy.Count);
 
-    private async Task AcceptSnapshotAsync(string source, string runId, SourceDocument sourceDocument, bool unchanged,
+    private async Task<int> AcceptSnapshotAsync(string source, string runId, SourceDocument sourceDocument, bool unchanged,
         string now, string? sourcePublishedAt, int? positions, Dictionary<string, object?> counts,
         CancellationToken token, int? organizations = null, int? hierarchyLinks = null, long? records = null,
         string? exportLastModified = null, string? collectionVersion = null,
-        (string Source, string DocumentId)? parliamentaryActors = null)
+        (string Source, string DocumentId)? parliamentaryActors = null, object? agas = null)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.reconcile");
         var eventId = Guid.ParseExact(runId, "N").ToString("D");
         var rows = await ExecuteAsync(
-            """
+            $$"""
+            {{(agas is null ? "" : LockSenatForAgas)}}
             MATCH (state:SourceState {id: $source})
             SET state.lockVersion = coalesce(state.lockVersion, 0) + 1
             WITH state WHERE state.owner = $runId AND state.leaseUntil >= datetime()
@@ -74,7 +75,8 @@ internal sealed partial class GraphStore
             MERGE (run)-[:USED]->(document)
             FOREACH (_ IN CASE WHEN actors IS NULL THEN [] ELSE [1] END |
                 MERGE (run)-[:USED]->(actors))
-            RETURN run.id AS id
+            {{(agas is null ? "" : AgasStage)}}
+            RETURN run.id AS id, run.valid AS valid
             """,
             new
             {
@@ -82,7 +84,7 @@ internal sealed partial class GraphStore
                 observedAt = sourceDocument.CollectedAt,
                 traceParent = Activity.Current?.Id, traceState = Activity.Current?.TraceStateString,
                 counts, organizations, positions, hierarchyLinks, records, exportLastModified, collectionVersion,
-                actorSource = parliamentaryActors?.Source, actorDocumentId = parliamentaryActors?.DocumentId
+                actorSource = parliamentaryActors?.Source, actorDocumentId = parliamentaryActors?.DocumentId, agas
             }, write: true, token);
         if (rows.Count == 0)
         {
@@ -93,13 +95,15 @@ internal sealed partial class GraphStore
         activity?.SetTag("source", source);
         activity?.SetTag("event.id", unchanged ? null : eventId);
         activity?.SetTag("source.document.id", sourceDocument.Id);
+        return Convert.ToInt32(rows.Single()["valid"]);
     }
 
     public async Task<string> ProjectSnapshotAsync(SourceSnapshotValidated snapshot, string now,
-        CancellationToken token, bool rebuild = false)
+        CancellationToken token, bool rebuild = false, TimeSpan? timeout = null)
     {
         var rows = await ExecuteAsync(
-            """
+            $$"""
+            {{(snapshot.Source == SenatAgasConnector.Source ? LockSenatForAgas : "")}}
             MATCH (event:DomainEvent {id: $eventId, source: $source, eventType: 'SourceSnapshotValidated', schemaVersion: 1})
                 -[:BASED_ON]->(document:SourceDocument {id: $documentId, connector: $source})
             WHERE event.sourceDocumentId = document.id AND event.aggregateSequence = $sequence
@@ -109,12 +113,13 @@ internal sealed partial class GraphStore
             OPTIONAL MATCH (processed:ProcessedMessage {id: event.id})
             WITH event, document, run, state,
                 CASE WHEN $rebuild AND state.acceptedSequence <> event.aggregateSequence THEN 'superseded'
-                    WHEN $rebuild THEN 'rebuilt'
-                    WHEN processed IS NOT NULL THEN 'duplicate'
-                    WHEN coalesce(state.projectedSequence, 0) >= event.aggregateSequence THEN 'superseded'
+                    WHEN NOT $rebuild AND processed IS NOT NULL THEN 'duplicate'
+                    WHEN NOT $rebuild AND coalesce(state.projectedSequence, 0) >= event.aggregateSequence THEN 'superseded'
                     // A more recent collection can already have removed a declaration or biography.
-                    WHEN ($source = 'hatvp' OR $source IN $biographySources)
+                    WHEN ($source IN ['hatvp', '{{SenatAgasConnector.Source}}'] OR $source IN $biographySources)
                         AND state.acceptedSequence > event.aggregateSequence THEN 'superseded'
+                    {{(snapshot.Source == SenatAgasConnector.Source ? AgasAwaitingReference : "")}}
+                    WHEN $rebuild THEN 'rebuilt'
                     ELSE 'projected' END AS outcome
             CALL (document, outcome) {
                 WITH document, outcome
@@ -143,6 +148,53 @@ internal sealed partial class GraphStore
                     AND NOT EXISTS { MATCH (:Withdrawal {id: position.id}) }
                     AND NOT EXISTS { MATCH (position)-[:SUPPORTED_BY]->(:SourceDocument {id: state.currentDocumentId}) }
                 RETURN count(*) > 0 AS newEcologieRole
+            }
+            CALL (outcome) {
+                WITH outcome WHERE outcome = 'projected' AND $source = 'senat'
+                MATCH (schedule:SourceSchedule {id: '{{SenatAgasConnector.Source}}'})
+                SET schedule.requestedAt = datetime.realtime('+00:00'),
+                    schedule.consecutiveFailures = CASE WHEN schedule.lastFailure = 'awaiting_reference'
+                        THEN 0 ELSE schedule.consecutiveFailures END
+            }
+            {{(snapshot.Source == SenatAgasConnector.Source ? AgasProject : "")}}
+            CALL (document, state, outcome, biographyNotices) {
+                WITH document, state, outcome, biographyNotices
+                WHERE outcome IN ['projected', 'rebuilt'] AND NOT $source IN $voteSources AND NOT coalesce(state.internalOnly, false)
+                WITH CASE WHEN $source IN $biographySources THEN [notice IN biographyNotices | notice.id]
+                    ELSE [document.id] END AS incoming,
+                    CASE WHEN $source IN $biographySources THEN state.currentDocumentIds
+                        WHEN state.currentDocumentId IS NOT NULL THEN [state.currentDocumentId] END AS current
+                WITH incoming, CASE WHEN size(current) > 0 AND all(id IN current WHERE EXISTS {
+                    MATCH (:SourceDocument {id: id, connector: $source, imported: true})
+                }) THEN current END AS knownOutgoing
+                CALL (state, knownOutgoing) {
+                    WITH state, knownOutgoing
+                    WHERE ($rebuild OR knownOutgoing IS NULL) AND state.projectedSequence > 0
+                    MATCH (prior:DomainEvent {
+                        idempotencyKey: $source + ':' + toString(state.projectedSequence),
+                        source: $source, eventType: 'SourceSnapshotValidated', schemaVersion: 1,
+                        aggregateSequence: state.projectedSequence
+                    })-[:BASED_ON]->(previous:SourceDocument {connector: $source, imported: true})
+                    MATCH (:ImportRun {id: prior.importRunId, source: $source, status: 'succeeded'})
+                    WHERE prior.sourceDocumentId = previous.id
+                    WITH prior, CASE WHEN $source IN $biographySources THEN COLLECT {
+                        MATCH (previous)-[:HAS_BIOGRAPHY_NOTICE]->(notice:SourceDocument {connector: $source, imported: true})
+                        RETURN DISTINCT notice.id
+                    } ELSE [previous.id] END AS recovered
+                    WHERE NOT $source IN $biographySources OR size(recovered) = prior.records
+                    RETURN collect(recovered) AS priorScopes
+                }
+                WITH incoming, coalesce(CASE WHEN size(priorScopes) = 1 THEN head(priorScopes) END, knownOutgoing) AS outgoing
+                CALL (state, outcome, outgoing) {
+                    WITH state, outcome, outgoing
+                    WHERE outgoing IS NULL AND (outcome = 'rebuilt' OR state.projectedSequence > 0)
+                    {{RestartIdentityCandidateBootstrap}}
+                }
+                WITH incoming, coalesce(outgoing, []) AS outgoing
+                WITH CASE WHEN $source IN $biographySources AND NOT $rebuild THEN
+                    [id IN incoming WHERE NOT id IN outgoing] + [id IN outgoing WHERE NOT id IN incoming]
+                    ELSE incoming + outgoing END AS documents
+                {{QueueIdentityCandidateDocuments}}
             }
             FOREACH (_ IN CASE WHEN $source IN $biographySources AND outcome IN ['projected', 'rebuilt'] THEN [1] ELSE [] END |
                 SET state.currentDocumentIds = [notice IN biographyNotices | notice.id]
@@ -173,7 +225,8 @@ internal sealed partial class GraphStore
                 SET run.status = 'superseded'
             )
             FOREACH (_ IN CASE WHEN outcome = 'projected' AND
-                ($source IN ['dila', 'hatvp', 'lobbying'] OR $source IN $biographySources) THEN [1] ELSE [] END |
+                ($source IN ['dila', 'hatvp', 'lobbying'] OR
+                    ($source IN $biographySources AND $source <> '{{BercyBiographyConnector.Source}}')) THEN [1] ELSE [] END |
                 MERGE (schedule:SourceSchedule {id: 'entreprises'})
                 ON CREATE SET schedule.hourUtc = 5, schedule.cadenceDays = 1, schedule.consecutiveFailures = 0,
                     schedule.nextDueAt = datetime.realtime('+00:00')
@@ -190,7 +243,7 @@ internal sealed partial class GraphStore
                     schedule.consecutiveFailures = 0, schedule.nextDueAt = datetime.realtime('+00:00')
                 SET schedule.requestedAt = datetime.realtime('+00:00')
             )
-            FOREACH (_ IN CASE WHEN outcome = 'duplicate' OR ($rebuild AND outcome = 'superseded') THEN [] ELSE [1] END |
+            FOREACH (_ IN CASE WHEN outcome IN ['duplicate', 'awaiting-reference'] OR ($rebuild AND outcome = 'superseded') THEN [] ELSE [1] END |
                 MERGE (processed:ProcessedMessage {id: event.id})
                 ON CREATE SET processed.projection = $source, processed.processedAt = $now, processed.outcome = outcome
             )
@@ -202,7 +255,7 @@ internal sealed partial class GraphStore
                 sequence = snapshot.AggregateSequence, now, rebuild, biographySources = BiographySources,
                 ecologieSource = EcologieBiographyConnector.Source,
                 voteSources = new[] { AssembleeVotes.Source, SenatVotes.Source }
-            }, write: true, token);
+            }, write: true, token, timeout);
         return rows.SingleOrDefault()?["outcome"] as string
             ?? throw new InvalidDataException($"Le message de la source {snapshot.Source} ne correspond à aucun événement validé.");
     }

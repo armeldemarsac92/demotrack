@@ -3,6 +3,15 @@ namespace Demotrack.Graph;
 internal sealed partial class GraphStore
 {
     private const string HatvpGovernmentRule = "hatvp-dila-government-appointment-1";
+    private const int HatvpGovernmentReviewVersion = 3;
+    private const string PrimeMinisterTitles = "['premier ministre', 'première ministre']";
+
+    private static string MinisterTitle(string title) => $"({title} = 'Ministre' OR {title} STARTS WITH 'Ministre délégué')";
+
+    private static string NameWithoutDiacritics(string name) => $$"""
+        reduce(normalized = '', character IN split(normalize({{name}}, NFD), '') |
+            normalized + CASE WHEN character =~ '\\p{M}' THEN '' ELSE character END)
+        """;
 
     private static string GovernmentOffice(string expression) =>
         $$"""replace({{DilaJorfName(expression)}}, ',', '')""";
@@ -21,7 +30,8 @@ internal sealed partial class GraphStore
         MATCH (person:Person)-[:HELD]->(assignment:Position)-[directoryProof:SUPPORTED_BY]->(directory)
         MATCH (assignment)-[:AT]->(office:Organization)
             -[:DESCRIBED_BY]->(service:OrganizationRecord {documentId: directory.id})-[:SUPPORTED_BY]->(directory)
-        WHERE (assignment.title = 'Ministre' OR assignment.title STARTS WITH 'Ministre délégué')
+        WITH *, coalesce(toLower(assignment.title) IN {{PrimeMinisterTitles}}, false) AS primeMinister
+        WHERE (primeMinister OR {{MinisterTitle("assignment.title")}})
             AND person.givenName IS NOT NULL AND person.familyName IS NOT NULL AND directoryProof.locator IS NOT NULL
         UNWIND directoryProof.references AS reference
         WITH * WHERE reference =~ 'https://www[.]legifrance[.]gouv[.]fr/jorf/id/JORFTEXT[0-9]{12}'
@@ -29,18 +39,28 @@ internal sealed partial class GraphStore
             <-[:ESTABLISHED_BY]-(decision:Decision {kind: 'nomination'})<-[:SUBJECT_OF]-(jorf:Person)
         MATCH (decision)-[proof:SUPPORTED_BY]->(archive:SourceDocument {connector: 'jorf', imported: true})
         WITH *, {{DilaJorfName("person.givenName + ' ' + person.familyName")}} AS fullName,
-            {{GovernmentPortfolio("proof.governmentRole")}} AS portfolio
-        WHERE {{DirectoryGovernmentOffice("service.name")}} = {{GovernmentOffice("proof.governmentRole")}}
-            AND portfolio =~ "^ministre( déléguée?)? (chargé[e]? |de |d'|du |des |aux |à |au ).+"
-            AND fullName = {{DilaJorfName("jorf.name")}}
-            AND proof.locator IS NOT NULL AND proof.contextLocator IS NOT NULL AND proof.articleId IS NOT NULL
+            {{GovernmentPortfolio("proof.governmentRole")}} AS portfolio,
+            coalesce(proof.effectiveAt, proof.signedAt) AS officialStart
+        WHERE fullName = {{DilaJorfName("jorf.name")}}
+            AND proof.locator IS NOT NULL AND proof.articleId IS NOT NULL
             AND proof.signedAt IS NOT NULL AND proof.publishedAt <= directory.publishedAt
+            AND CASE WHEN primeMinister THEN
+                toLower(service.name) IN {{PrimeMinisterTitles}} AND toLower(proof.governmentRole) IN {{PrimeMinisterTitles}}
+                AND trim(directoryProof.locator) <> '' AND trim(proof.locator) <> ''
+                AND proof.nature = 'DECRET' AND trim(proof.excerpt) <> ''
+                AND officialStart =~ '[0-9]{4}-[0-9]{2}-[0-9]{2}' AND officialStart <= directory.publishedAt
+            ELSE
+                {{DirectoryGovernmentOffice("service.name")}} = {{GovernmentOffice("proof.governmentRole")}}
+                AND portfolio =~ "^ministre( déléguée?)? (chargé[e]? |de |d'|du |des |aux |à |au ).+"
+                AND proof.contextLocator IS NOT NULL
+            END
             AND NOT EXISTS {
                 MATCH (otherPerson:Person)-[:HELD]->(otherAssignment:Position)-[otherProof:SUPPORTED_BY]->(directory)
                 MATCH (otherAssignment)-[:AT]->(:Organization)
                     -[:DESCRIBED_BY]->(otherService:OrganizationRecord {documentId: directory.id})
                 WHERE otherAssignment <> assignment AND reference IN otherProof.references
-                    AND {{DirectoryGovernmentOffice("otherService.name")}} = {{DirectoryGovernmentOffice("service.name")}}
+                    AND CASE WHEN primeMinister THEN toLower(otherService.name) IN {{PrimeMinisterTitles}}
+                        ELSE {{DirectoryGovernmentOffice("otherService.name")}} = {{DirectoryGovernmentOffice("service.name")}} END
                     AND {{DilaJorfName("otherPerson.givenName + ' ' + otherPerson.familyName")}} = fullName
             }
         CALL (text, proof, archive) {
@@ -55,24 +75,52 @@ internal sealed partial class GraphStore
                 AND all(fact IN revision.facts WHERE fact IN original))
             RETURN true AS coherentArticle
         }
-        MATCH (declarant:Person)-[:DECLARED]->(declaration:Declaration)-[declarationProof:SUPPORTED_BY]->(hatvp)
-        MATCH (declarant)-[:HELD]->(mandate:Position {kind: 'public_mandate'})
+        CALL (hatvp, fullName, primeMinister) {
+            MATCH (declarant:Person)-[:DECLARED]->(declaration:Declaration)-[declarationProof:SUPPORTED_BY]->(hatvp)
+            WITH *, {{DilaJorfName("declarant.name")}} AS filingName
+            WHERE (filingName = fullName OR (primeMinister AND filingName = {{NameWithoutDiacritics("fullName")}}))
+                AND declaration.externalId IS NOT NULL AND declaration.version IS NOT NULL
+                AND (primeMinister OR declarationProof.publicTitleLocator = declarationProof.locator + '/general/qualiteDeclarantForPDF')
+            RETURN declarant, declaration, declarationProof
+        }
+        MATCH (declarant)-[:HELD]->(mandate:Position {kind: CASE WHEN primeMinister THEN 'professional' ELSE 'public_mandate' END})
             -[:DECLARED_IN]->(declaration)
         MATCH (mandate)-[mandateProof:SUPPORTED_BY]->(hatvp)
         MATCH (mandate)-[:AT]->(ministry:Organization)
             -[:DESCRIBED_BY]->(ministryRecord:OrganizationRecord {documentId: hatvp.id})
-        WHERE fullName = {{DilaJorfName("declarant.name")}}
-            AND declaration.externalId IS NOT NULL AND declaration.version IS NOT NULL
-            AND declarationProof.publicTitleLocator = declarationProof.locator + '/general/qualiteDeclarantForPDF'
-            AND mandateProof.locator = declarationProof.locator + '/general/organe/labelOrgane'
-            AND {{GovernmentPortfolio("declarationProof.publicTitle")}} = portfolio
-            AND {{GovernmentOffice("ministryRecord.name")}} =
-                'ministère' + substring(replace(replace(portfolio, 'ministre déléguée ', 'ministre délégué '),
-                    'ministre délégué chargée ', 'ministre délégué chargé '), size('ministre'))
-            AND mandate.startPrecision = 'day' AND NOT coalesce(mandate.dateConflict, false)
-            AND mandate.startDate = coalesce(proof.effectiveAt, proof.signedAt)
+        WHERE CASE WHEN primeMinister THEN
+                toLower(mandate.title) IN {{PrimeMinisterTitles}} AND toLower(ministryRecord.name) IN {{PrimeMinisterTitles}}
+                AND trim(declarationProof.locator) <> ''
+                AND mandateProof.locator STARTS WITH declarationProof.locator + '/activProfCinqDerniereDto/items['
+                AND mandateProof.externalId = declaration.externalId AND mandateProof.version = declaration.version
+                AND NOT coalesce(mandate.dateConflict, false) AND NOT coalesce(mandateProof.dateConflict, false)
+                AND (mandate.endDate IS NULL OR officialStart <= mandate.endDate OR officialStart STARTS WITH mandate.endDate)
+                AND CASE mandate.startPrecision WHEN 'day' THEN mandate.startDate = officialStart
+                    WHEN 'month' THEN mandate.startDate = left(officialStart, 7) ELSE false END
+                AND EXISTS {
+                    MATCH (ministryRecord)-[recordProof:SUPPORTED_BY {positionId: mandate.id}]->(hatvp)
+                    WHERE recordProof.locator = mandateProof.locator AND recordProof.externalId = declaration.externalId
+                        AND recordProof.version = declaration.version
+                }
+                AND NOT EXISTS {
+                    MATCH (:Withdrawal {id: '{{HatvpParliamentTuplePrefix}}' + declaration.externalId + ':' + declaration.version})
+                }
+                AND NOT EXISTS {
+                    MATCH (otherDeclarant:Person)-[:DECLARED]->(otherDeclaration:Declaration
+                        {externalId: declaration.externalId, version: declaration.version})-[:SUPPORTED_BY]->(hatvp)
+                    WHERE otherDeclaration <> declaration OR otherDeclarant <> declarant
+                }
+            ELSE
+                mandateProof.locator = declarationProof.locator + '/general/organe/labelOrgane'
+                AND {{GovernmentPortfolio("declarationProof.publicTitle")}} = portfolio
+                AND {{GovernmentOffice("ministryRecord.name")}} =
+                    'ministère' + substring(replace(replace(portfolio, 'ministre déléguée ', 'ministre délégué '),
+                        'ministre délégué chargée ', 'ministre délégué chargé '), size('ministre'))
+                AND mandate.startPrecision = 'day' AND NOT coalesce(mandateProof.dateConflict, mandate.dateConflict, false)
+                AND mandate.startDate = officialStart
+            END
             AND none(id IN [person.id, assignment.id, office.id, service.id, directory.id, jorf.id, decision.id, text.id,
-                proof.articleId, archive.id, declarant.id, declaration.id, mandate.id, mandate.legacyId,
+                proof.articleId, archive.id, declarant.id, declaration.id, mandate.id, mandate.legacyId, mandate.previousId,
                 ministry.id, ministryRecord.id, hatvp.id,
                 'canonical:person:' + person.id] WHERE EXISTS { MATCH (:Withdrawal {id: id}) })
         """;
@@ -91,18 +139,33 @@ internal sealed partial class GraphStore
             (hatvp:SourceDocument {id: hatvpState.currentDocumentId, connector: 'hatvp', imported: true})
         """;
 
-    private static string GovernmentIdentityCandidates(string personScope = "") => $$"""
-        CALL (directory, hatvp{{personScope}}) {
+    private static string GovernmentIdentityReadScope => $$"""
+        CALL (directory, linkedPerson, linkedPrimeMinister) {
+            WITH * WHERE NOT linkedPrimeMinister
+            RETURN linkedPerson AS person
+            UNION
+            WITH *, {{NameWithoutDiacritics(DilaJorfName("linkedPerson.givenName + ' ' + linkedPerson.familyName"))}} AS linkedName
+            MATCH (directory)<-[:SUPPORTED_BY]-(position:Position)<-[:HELD]-(otherPerson:Person)
+            WHERE (toLower(position.title) IN {{PrimeMinisterTitles}} OR (linkedPrimeMinister AND {{MinisterTitle("position.title")}}))
+                AND {{NameWithoutDiacritics(DilaJorfName("otherPerson.givenName + ' ' + otherPerson.familyName"))}} = linkedName
+            RETURN DISTINCT otherPerson AS person
+        }
+        """;
+
+    private static string GovernmentIdentityCandidates(bool publicRead = false) => $$"""
+        CALL (directory, hatvp{{(publicRead ? ", linkedPerson, linkedPrimeMinister" : "")}}) {
+            {{(publicRead ? GovernmentIdentityReadScope : "")}}
             {{GovernmentIdentityProof}}
             WITH DISTINCT person, assignment, decision, jorf, declarant, declaration, mandate,
-                archive, directoryProof, proof, text, declarationProof, mandateProof, reference
+                archive, directoryProof, proof, text, declarationProof, mandateProof, reference, primeMinister
             ORDER BY archive.id, reference
             WITH declarant, collect({person: person, assignment: assignment, jorf: jorf, decision: decision,
                 declaration: declaration, mandate: mandate, archive: archive, dilaLocator: directoryProof.locator,
                 jorfLocator: proof.locator, reference: reference, declarationProof: declarationProof,
                 mandateProof: mandateProof, act: {decision: decision, proof: proof, evidence: {{JorfEvidenceFrom("archive")}}} }) AS options,
                 count(DISTINCT [person.id, assignment.id, decision.id, declaration.id, mandate.id, proof.governmentRole,
-                    proof.excerpt, proof.contextExcerpt, proof.effectiveAt, proof.signedAt, proof.publishedAt]) AS alternatives
+                    proof.excerpt, proof.contextExcerpt, proof.effectiveAt, proof.signedAt, proof.publishedAt] +
+                    CASE WHEN primeMinister THEN [jorf.id, text.id, proof.articleId, mandateProof.locator] ELSE [] END) AS alternatives
             WITH declarant, head(options) AS candidate WHERE alternatives = 1
             WITH collect(candidate {.*, declarant: declarant}) AS options
             RETURN [candidate IN options WHERE NOT EXISTS {
@@ -124,6 +187,7 @@ internal sealed partial class GraphStore
             $$"""
             {{GovernmentIdentitySourceLocks}}
             WITH * WHERE $restoreId IS NOT NULL
+                OR coalesce(jorfState.governmentIdentityReviewVersion, 0) <> $reviewVersion
                 OR coalesce(jorfState.governmentIdentityReviewedRevision, -1) <> coalesce(jorfState.identityEvidenceRevision, 0)
                 OR coalesce(jorfState.governmentIdentityDilaDocumentId, '') <> directory.id
                 OR coalesce(jorfState.governmentIdentityHatvpDocumentId, '') <> hatvp.id
@@ -209,11 +273,12 @@ internal sealed partial class GraphStore
                 RETURN count(event) AS accepted
             }
             FOREACH (_ IN CASE WHEN $restoreId IS NULL THEN [1] ELSE [] END |
-                SET jorfState.governmentIdentityReviewedRevision = coalesce(jorfState.identityEvidenceRevision, 0),
+                SET jorfState.governmentIdentityReviewVersion = $reviewVersion,
+                    jorfState.governmentIdentityReviewedRevision = coalesce(jorfState.identityEvidenceRevision, 0),
                     jorfState.governmentIdentityDilaDocumentId = directory.id,
                     jorfState.governmentIdentityHatvpDocumentId = hatvp.id)
             RETURN size(candidates) AS candidates, accepted
-            """, new { now, restoreId, rule = HatvpGovernmentRule }, write: true, token);
+            """, new { now, restoreId, rule = HatvpGovernmentRule, reviewVersion = HatvpGovernmentReviewVersion }, write: true, token);
         var result = rows.SingleOrDefault();
         return result is null ? (0, 0) : (checked((int)(long)result["candidates"]), checked((int)(long)result["accepted"]));
     }
@@ -223,20 +288,23 @@ internal sealed partial class GraphStore
         WHERE NOT coalesce(link.reconciliationDisabled, false) AND link.reviewSequence = link.projectedSequence
         MATCH (link)-[:BASED_ON {role: 'dila'}]->(directory:SourceDocument {imported: true, connector: 'dila'}),
             (link)-[:BASED_ON {role: 'hatvp'}]->(hatvp:SourceDocument {imported: true, connector: 'hatvp'}),
-            (link)-[:BASED_ON {role: 'jorf'}]->(archive:SourceDocument {imported: true, connector: 'jorf'}),
-            (link)-[:OBSERVED_IDENTITY {role: 'dila'}]->(person:Person),
+            (link)-[:BASED_ON {role: 'jorf'}]->(archive:SourceDocument {imported: true, connector: 'jorf'})
+        MATCH (:SourceState {id: 'dila', currentDocumentId: directory.id}),
+            (:SourceState {id: 'hatvp', currentDocumentId: hatvp.id})
+        WITH DISTINCT canonical, link, directory, hatvp, archive
+        MATCH (link)-[:OBSERVED_IDENTITY {role: 'dila'}]->(person:Person),
             (link)-[:OBSERVED_IDENTITY {role: 'declarant'}]->(declarant:Person),
-            (link)-[:OBSERVED_IDENTITY {role: 'jorf'}]->(jorf:Person),
-            (link)-[:USES_POSITION {role: 'dila-assignment'}]->(assignment:Position),
+            (link)-[:OBSERVED_IDENTITY {role: 'jorf'}]->(jorf:Person)
+        WHERE canonical.id = 'canonical:person:' + person.id
+        WITH DISTINCT canonical, link, directory, hatvp, archive, person, declarant, jorf
+        MATCH (link)-[:USES_POSITION {role: 'dila-assignment'}]->(assignment:Position),
             (link)-[:USES_POSITION {role: 'hatvp-mandate'}]->(mandate:Position),
             (link)-[:USES_DECLARATION {role: 'hatvp-declaration'}]->(declaration:Declaration),
             (link)-[:USES_DECISION {role: 'jorf-appointment'}]->(decision:Decision)
-        MATCH (:SourceState {id: 'dila', currentDocumentId: directory.id}),
-            (:SourceState {id: 'hatvp', currentDocumentId: hatvp.id})
-        WHERE canonical.id = 'canonical:person:' + person.id
-        {{GovernmentIdentityCandidates(", person")}}
+        WITH *, person AS linkedPerson, coalesce(toLower(assignment.title) IN {{PrimeMinisterTitles}}, false) AS linkedPrimeMinister
+        {{GovernmentIdentityCandidates(publicRead: true)}}
         UNWIND candidates AS candidate
-        WITH * WHERE candidate.declarant = declarant AND candidate.jorf = jorf AND candidate.archive = archive
+        WITH * WHERE candidate.person = person AND candidate.declarant = declarant AND candidate.jorf = jorf AND candidate.archive = archive
             AND candidate.assignment = assignment AND candidate.mandate = mandate AND candidate.declaration = declaration
             AND candidate.decision = decision AND candidate.dilaLocator = link.dilaLocator
             AND candidate.jorfLocator = link.jorfLocator AND candidate.reference = link.officialReference

@@ -12,7 +12,6 @@ internal sealed class QualityChecks(GraphStore graph, TimeProvider clock, ILogge
     {
         using var activity = Telemetry.Activities.StartActivity("quality.graph.check");
         var now = clock.GetUtcNow().ToString("O");
-        await graph.RecordIdentityCandidatesAsync(now, token);
         var result = await graph.RecordGraphQualityAsync(now, token);
         foreach (var (check, count) in result)
         {

@@ -3,78 +3,93 @@ using Demotrack.Ingestion;
 
 namespace Demotrack.Workers;
 
-internal sealed record HatvpParliamentProofRun(int References, int Checked, int Parsed, int Missing, int Invalid, int Deferred);
+internal sealed record HatvpParliamentProofRun(long Ready, bool Deferred);
 
 internal sealed class HatvpParliamentProofWorker(
     GraphStore graph, HatvpParliamentReferences provider, TimeProvider clock, ILogger<HatvpParliamentProofWorker> logger)
 {
     internal const int BatchLimit = 96;
+    internal const int MaxBatches = 4;
+    private static readonly TimeSpan RequestInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan TransientProofDelay = TimeSpan.FromHours(12);
 
-    public async Task<HatvpParliamentProofRun> RunAsync(CancellationToken token, int limit = BatchLimit)
+    private sealed record ProofResult(string Status, TimeSpan Delay, HatvpParliamentDeclarationProof? Proof = null);
+
+    public async Task<HatvpParliamentProofRun> RunAsync(int batchSize, int maxBatches, CancellationToken token)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, BatchLimit);
+        ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(batchSize, BatchLimit);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBatches, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxBatches, MaxBatches);
         using var activity = Telemetry.Activities.StartActivity("identity.hatvp_parliament.check");
         var observedAt = clock.GetUtcNow().ToString("O");
         var index = await provider.ReadListAsync(token);
         if (!await graph.StoreHatvpParliamentIndexAsync(index, observedAt, token))
         {
-            return new HatvpParliamentProofRun(index.References.Count, 0, 0, 0, 0, 0);
+            return new HatvpParliamentProofRun(0, false);
         }
 
-        var pending = await graph.PendingHatvpParliamentProofsAsync(index, limit, token);
         var checkedCount = 0;
         var parsed = 0;
         var missing = 0;
         var invalid = 0;
-        var deferred = 0;
-        foreach (var check in pending)
+        var deferred = false;
+        var batches = 0;
+        while (batches < maxBatches && !deferred)
         {
-            HatvpParliamentDeclarationProof? proof = null;
-            var status = "checked";
-            var delay = TimeSpan.FromDays(30);
-            try
+            var pending = await graph.PendingHatvpParliamentProofsAsync(index, batchSize, token);
+            if (pending.Length == 0) break;
+            batches++;
+
+            foreach (var check in pending)
             {
-                proof = await provider.ReadProofAsync(check.Reference, token);
-                if (proof is null)
-                {
-                    status = "missing";
-                    delay = TimeSpan.FromDays(7);
-                    missing++;
-                }
-                else
-                {
-                    parsed++;
-                }
-            }
-            catch (InvalidDataException)
-            {
-                status = "invalid";
-                delay = TimeSpan.FromDays(7);
-                invalid++;
-            }
-            catch (Exception exception) when (exception is HttpRequestException or IOException or TimeoutException)
-            {
-                status = "transient";
-                delay = TimeSpan.FromHours(12);
-                deferred = pending.Length - checkedCount;
+                if (checkedCount > 0) await Task.Delay(RequestInterval, clock, token);
+                var result = await ReadProofAsync(check.Reference, token);
+                checkedCount++;
+                if (result.Proof is not null) parsed++;
+                if (result.Status == "missing") missing++;
+                if (result.Status == "invalid") invalid++;
+                var stored = await graph.StoreHatvpParliamentProofAsync(index.Document.Id, check, result.Proof,
+                    result.Status, result.Delay, token);
+                deferred = !stored || result.Status == "transient";
+                if (deferred) break;
             }
 
-            checkedCount++;
-            if (!await graph.StoreHatvpParliamentProofAsync(index.Document.Id, check, proof, status, delay, token)
-                || status == "transient")
-            {
-                break;
-            }
+            if (pending.Length < batchSize) break;
         }
 
+        var backlog = await graph.HatvpParliamentProofBacklogAsync(index.Document.Id, token);
         activity?.SetTag("identity.references", index.References.Count);
         activity?.SetTag("identity.checked", checkedCount);
         activity?.SetTag("identity.parsed", parsed);
         activity?.SetTag("identity.deferred", deferred);
+        activity?.SetTag("identity.batches", batches);
+        activity?.SetTag("identity.ready", backlog.Ready);
+        var source = new KeyValuePair<string, object?>("source", GraphStore.HatvpParliamentProofSource);
+        Telemetry.EnrichmentBacklog.Record(backlog.Ready, source);
+        Telemetry.EnrichmentBacklogAge.Record(backlog.OldestSeconds, source);
         logger.LogInformation(
-            "Preuves parlementaires HATVP. {References} références, {Checked} vérifications, {Parsed} XML lus, {Missing} absents, {Invalid} invalides, {Deferred} différés",
-            index.References.Count, checkedCount, parsed, missing, invalid, deferred);
-        return new HatvpParliamentProofRun(index.References.Count, checkedCount, parsed, missing, invalid, deferred);
+            "Preuves parlementaires HATVP. {References} références, {Checked} vérifications dans {Batches} lots, {Parsed} XML lus, "
+            + "{Missing} absents, {Invalid} invalides, {Ready} prêts, plus ancien {OldestSeconds} s, passage différé {Deferred}",
+            index.References.Count, checkedCount, batches, parsed, missing, invalid, backlog.Ready, backlog.OldestSeconds, deferred);
+        return new HatvpParliamentProofRun(backlog.Ready, deferred);
+    }
+
+    private async Task<ProofResult> ReadProofAsync(HatvpParliamentReference reference, CancellationToken token)
+    {
+        try
+        {
+            var proof = await provider.ReadProofAsync(reference, token);
+            return proof is null ? new("missing", TimeSpan.FromDays(7)) : new("checked", TimeSpan.FromDays(30), proof);
+        }
+        catch (InvalidDataException)
+        {
+            return new("invalid", TimeSpan.FromDays(7));
+        }
+        catch (Exception exception) when (exception is HttpRequestException and not HatvpRateLimitedException
+            or IOException or TimeoutException)
+        {
+            return new("transient", TransientProofDelay);
+        }
     }
 }

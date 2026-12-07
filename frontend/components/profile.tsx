@@ -47,9 +47,9 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
   return (
     <ol className="timeline">
       {chronology.map((position) => {
-        const counterpart = entity.kind === "person" ? position.organization : position.person;
+        const counterpart = entity.kind === "person" ? position.employer ?? position.organization : position.person;
         return (
-          <li key={`${position.id}:${position.organization?.id}:${position.startDate}:${position.endDate}:${position.title}`}>
+          <li key={`${position.id}:${position.employer?.id ?? position.organization?.id}:${position.startDate}:${position.endDate}:${position.title}`}>
             <div className="position-tags">
               <span className="tag">{displayStatus(position.status, statusLabels)}</span>
               {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}

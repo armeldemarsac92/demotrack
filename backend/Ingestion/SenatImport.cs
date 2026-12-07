@@ -5,13 +5,14 @@ namespace Demotrack.Ingestion;
 internal sealed class SenatImport(
     SenatConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<SenatImport> logger)
 {
+    internal const string MandateDocumentSuffix = ":mandates-v2";
     private const string Source = SenatConnector.Source;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
         runner.RunAsync(Source, async (runId, lease, token) =>
         {
             var raw = await connector.ReadAsync(token);
-            var snapshot = new ParliamentaryMandates(raw.Document with { Id = raw.Document.Id + ":mandates-v2" },
+            var snapshot = new ParliamentaryMandates(raw.Document with { Id = raw.Document.Id + MandateDocumentSuffix },
                 raw.Actors.Select(actor => new ParliamentaryActor(actor.ExternalId, $"{actor.GivenName} {actor.FamilyName}", actor.Locator)).ToArray(),
                 raw.Bodies.Select(body => new ParliamentaryBody(body.ExternalId, body.Name, body.Type, body.Locator)).ToArray(),
                 raw.Mandates.Select(mandate => new ParliamentaryMandate(mandate.ExternalId, mandate.ActorId, mandate.BodyId,

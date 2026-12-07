@@ -5,7 +5,8 @@ using MassTransit;
 
 namespace Demotrack.Events;
 
-internal sealed class OutboxRelay(GraphStore graph, IBus bus, ILogger<OutboxRelay> logger) : BackgroundService
+internal sealed class OutboxRelay(GraphStore graph, IBus bus, IConfiguration configuration, ILogger<OutboxRelay> logger)
+    : BackgroundService
 {
     private const int MaxAttempts = 8;
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
@@ -16,6 +17,7 @@ internal sealed class OutboxRelay(GraphStore graph, IBus bus, ILogger<OutboxRela
     private static readonly Counter<long> Results = Meter.CreateCounter<long>("demotrack.outbox.results");
     private static readonly Gauge<long> BacklogCount = Meter.CreateGauge<long>("demotrack.outbox.backlog", "{message}");
     private static readonly Gauge<long> BacklogAge = Meter.CreateGauge<long>("demotrack.outbox.backlog.age", "s");
+    private readonly int[] projectionGraceSeconds = GracePeriods(configuration);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -26,10 +28,11 @@ internal sealed class OutboxRelay(GraphStore graph, IBus bus, ILogger<OutboxRela
             {
                 if (sampledAt is null || Stopwatch.GetElapsedTime(sampledAt.Value) >= BacklogInterval)
                 {
+                    sampledAt = Stopwatch.GetTimestamp();
+                    await RecoverProjectionsAsync(stoppingToken);
                     var (count, age) = await graph.GetOutboxBacklogAsync(stoppingToken);
                     BacklogCount.Record(count);
                     BacklogAge.Record(Math.Max(0, age));
-                    sampledAt = Stopwatch.GetTimestamp();
                 }
 
                 var reservation = await graph.ClaimOutboxAsync(MaxAttempts, Lease, stoppingToken);
@@ -47,6 +50,38 @@ internal sealed class OutboxRelay(GraphStore graph, IBus bus, ILogger<OutboxRela
 
             await Task.Delay(PollInterval, stoppingToken);
         }
+    }
+
+    private async Task RecoverProjectionsAsync(CancellationToken token)
+    {
+        using var activity = Telemetry.Activities.StartActivity("projection.reconcile");
+        var recoveries = await graph.ReconcileUnprojectedOutboxAsync(projectionGraceSeconds, token);
+        foreach (var recovery in recoveries)
+        {
+            Count(recovery.Outcome);
+            if (recovery.Outcome == "projection_dead_letter")
+            {
+                logger.LogError("Projection de l’événement {EventId} en échec définitif sans reçu", recovery.EventId);
+            }
+            else if (recovery.Outcome == "projection_awaiting_delivery")
+            {
+                logger.LogWarning("Republications épuisées pour l’événement {EventId} en attente de livraison",
+                    recovery.EventId);
+            }
+            else
+            {
+                logger.LogWarning("Projection de l’événement {EventId} remise en file faute de reçu", recovery.EventId);
+            }
+        }
+        activity?.SetTag("projection.candidates", recoveries.Count);
+    }
+
+    private static int[] GracePeriods(IConfiguration configuration)
+    {
+        var initialGrace = configuration.GetValue("ProjectionRecovery:GraceSeconds", 900);
+        ArgumentOutOfRangeException.ThrowIfLessThan(initialGrace, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(initialGrace, 86400);
+        return [initialGrace, initialGrace * 2, initialGrace * 4, initialGrace * 8];
     }
 
     private async Task DeliverAsync(OutboxReservation reservation, CancellationToken token)

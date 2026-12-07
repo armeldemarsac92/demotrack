@@ -1,0 +1,164 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Demotrack.Ingestion;
+
+internal static class BodaccNotices
+{
+    private const string Records = "https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records";
+    private const string EntityFields = "id,dateparution,registre,listepersonnes";
+    private const string ModificationFields = ",familleavis,modificationsgenerales";
+    private const string ProofFields = EntityFields + ModificationFields + ",typeavis";
+    private const int MaxResponseBytes = 32 * 1024;
+    private const int MaxDiscoveryNotices = 24;
+    private const int MaxCorrectionNotices = 100;
+    private static readonly JsonSerializerOptions SourceJson = new() { AllowDuplicateProperties = false, MaxDepth = 16 };
+
+    public static async Task<BodaccNotice[]?> ReadAsync(HttpClient client, string firstId, string secondId,
+        CancellationToken token)
+    {
+        var page = await ReadPageAsync<BodaccNotice>(client, $"id in ('{firstId}','{secondId}')", ProofFields,
+            2, MaxResponseBytes, token);
+        return page is { TotalCount: 2, Results.Length: 2 } &&
+            page.Results.Count(result => result?.Id == firstId) == 1 &&
+            page.Results.Count(result => result?.Id == secondId) == 1 ? page.Results : null;
+    }
+
+    public static async Task<BodaccNotice[]> DiscoverBySirenAsync(HttpClient client, string siren, DateOnly first, DateOnly last,
+        CancellationToken token)
+    {
+        var spaced = $"{siren[..3]} {siren[3..6]} {siren[6..]}";
+        var start = first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var end = last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var filter = $"(registre = '{siren}' or registre = '{spaced}') and dateparution >= date'{start}' and dateparution <= date'{end}'"
+            + " and familleavis in ('creation','modification') and typeavis = 'annonce'";
+        var page = await ReadPageAsync<BodaccNotice>(client, filter, ProofFields, MaxDiscoveryNotices, 8 * MaxResponseBytes, token);
+        if (page is not { Results: { } notices } || notices.Length != page.TotalCount ||
+            notices.Length > MaxDiscoveryNotices || notices.Any(notice => notice is not { Type: "annonce" }) ||
+            notices.Select(notice => notice.Id).Distinct(StringComparer.Ordinal).Count() != notices.Length)
+            return [];
+
+        return notices;
+    }
+
+    public static async Task<bool> NoCorrectionAsync(HttpClient client, string[] ids, DateOnly first, DateOnly last,
+        CancellationToken token)
+    {
+        // The published ID concatenates the bulletin series, eight-digit issue and announcement number.
+        if (ids.Length == 0 || ids.Any(id => id.Length < 10) || last < first)
+            return false;
+
+        var references = ids.Select(id => (Publication: $"BODACC {id[0]}", Issue: id[1..9], Notice: id[9..].TrimStart('0')))
+            .ToHashSet();
+        var start = first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var end = last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var pages = await Task.WhenAll(references.Select(reference => reference.Issue).Distinct(StringComparer.Ordinal)
+            .Select(issue => ReadPageAsync<BodaccCorrection>(client,
+                $"typeavis in ('annulation','rectificatif') and search(parutionavisprecedent,'{issue}') and "
+                + $"dateparution >= date'{start}' and dateparution <= date'{end}'",
+                "parutionavisprecedent", MaxCorrectionNotices, MaxResponseBytes, token)));
+        return pages.All(page => page is { Results: { } corrections } && corrections.Length == page.TotalCount &&
+            corrections.Length <= MaxCorrectionNotices && corrections.All(correction =>
+                ReadEmbedded<BodaccPreviousNotice>(correction?.Previous) is
+                    { Publication: "BODACC A" or "BODACC B" or "BODACC C", Issue: { Length: 8 } issue, Notice: { Length: > 0 } number }
+                previous && issue.All(char.IsAsciiDigit) && number.All(char.IsAsciiDigit)
+                && !references.Contains((previous.Publication, issue, number.TrimStart('0')))));
+    }
+
+    private static async Task<BodaccNoticePage<T>?> ReadPageAsync<T>(HttpClient client, string filter, string fields,
+        int limit, int maximumBytes, CancellationToken token)
+    {
+        using var activity = Telemetry.Activities.StartActivity("organization.resolve");
+        activity?.SetTag("source", "bodacc");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var url = new Uri(RecordsUrl(filter, fields, limit));
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            return null;
+
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != url ||
+            response.Content.Headers.ContentType?.MediaType != "application/json")
+            return null;
+
+        await response.Content.LoadIntoBufferAsync(maximumBytes, timeout.Token);
+        var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+        return JsonSerializer.Deserialize<BodaccNoticePage<T>>(payload, SourceJson);
+    }
+
+    public static T? ReadEmbedded<T>(string? value) =>
+        value is null ? default : JsonSerializer.Deserialize<T>(value, SourceJson);
+
+    public static Dictionary<string, string?>? ReadOffice(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object ? value.Deserialize<Dictionary<string, string?>>(SourceJson) : null;
+
+    public static string EvidenceUrl(string id, bool includesModification) =>
+        RecordsUrl($"id = '{id}'", includesModification ? EntityFields + ModificationFields : EntityFields, 2);
+
+    private static string RecordsUrl(string filter, string fields, int limit) =>
+        $"{Records}?where={Uri.EscapeDataString(filter)}&select={fields}&limit={limit.ToString(CultureInfo.InvariantCulture)}";
+
+    private sealed record BodaccNoticePage<T>(
+        [property: JsonPropertyName("total_count")] int? TotalCount,
+        [property: JsonPropertyName("results")] T[]? Results);
+
+    private sealed record BodaccCorrection([property: JsonPropertyName("parutionavisprecedent")] string? Previous);
+
+    private sealed record BodaccPreviousNotice(
+        [property: JsonPropertyName("nomPublication")] string? Publication,
+        [property: JsonPropertyName("numeroParution")] string? Issue,
+        [property: JsonPropertyName("numeroAnnonce")] string? Notice);
+}
+
+internal sealed record BodaccNotice(
+    [property: JsonPropertyName("id")] string? Id,
+    [property: JsonPropertyName("dateparution")] DateOnly? PublishedAt,
+    [property: JsonPropertyName("typeavis")] string? Type,
+    [property: JsonPropertyName("familleavis")] string? Family,
+    [property: JsonPropertyName("registre")] string[]? Registry,
+    [property: JsonPropertyName("listepersonnes")] string? People,
+    [property: JsonPropertyName("modificationsgenerales")] string? Modifications);
+
+internal sealed record BodaccPeople([property: JsonPropertyName("personne")] BodaccCompany? Company);
+
+internal sealed record BodaccCompany(
+    [property: JsonPropertyName("typePersonne")] string? Type,
+    [property: JsonPropertyName("denomination")] string? Name,
+    [property: JsonPropertyName("nomCommercial")] string? CommercialName,
+    [property: JsonPropertyName("numeroImmatriculation")] BodaccRegistration? Registration,
+    [property: JsonPropertyName("formeJuridique")] string? LegalForm,
+    [property: JsonPropertyName("administration")] string? Administration,
+    [property: JsonPropertyName("adresseSiegeSocial")] JsonElement RegisteredOffice);
+
+internal sealed record BodaccRegistration([property: JsonPropertyName("numeroIdentification")] string? Identifier);
+
+internal sealed record BodaccModification(
+    [property: JsonPropertyName("descriptif")] string? Description,
+    [property: JsonPropertyName("dateEffet")] DateOnly? EffectiveAt,
+    [property: JsonPropertyName("dateCommencementActivite")] DateOnly? ActivityStartedAt)
+{
+    public bool Changes(string field)
+    {
+        const string changes = "Modification survenue sur ";
+        return (Description ?? "").Split('.', StringSplitOptions.TrimEntries).Any(clause =>
+            clause.Equals($"Modification de {field}", StringComparison.OrdinalIgnoreCase) ||
+            clause.StartsWith(changes, StringComparison.OrdinalIgnoreCase) &&
+            clause[changes.Length..].Split(',', StringSplitOptions.TrimEntries)
+                .SelectMany(item => item.Split(" et ", StringSplitOptions.TrimEntries))
+                .Contains(field, StringComparer.OrdinalIgnoreCase));
+    }
+
+    public bool TransformsTo(string legalForm) => Changes("la forme juridique") ||
+        NamesNewForm("Transformation en ", legalForm) || NamesNewForm("Transformation de la société en ", legalForm);
+
+    private bool NamesNewForm(string prefix, string legalForm)
+    {
+        var announced = prefix + legalForm;
+        var description = Description?.Trim().TrimEnd('.');
+        return string.Equals(description, announced, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(description, announced + " Augmentation de capital", StringComparison.OrdinalIgnoreCase);
+    }
+}

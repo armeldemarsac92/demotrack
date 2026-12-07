@@ -450,41 +450,12 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
     private static bool IsIdentifier(string? value, int length) => value?.Length == length &&
         value.All(char.IsAsciiDigit) && value.Any(character => character != '0');
 
-    // INSEE validates both the establishment and its legal unit, with a special rule for La Poste.
-    private static bool IsValidLegalIdentifier(string type, string identifier)
+    private static bool IsValidLegalIdentifier(string type, string identifier) => type switch
     {
-        if (type == "SIREN")
-        {
-            return IsIdentifier(identifier, 9) && IsLuhnValid(identifier);
-        }
-
-        if (type != "SIRET" || !IsIdentifier(identifier, 14))
-        {
-            return false;
-        }
-
-        var siren = identifier.AsSpan(0, 9);
-        if (siren.SequenceEqual("356000000") && identifier.Sum(digit => digit - '0') % 5 == 0)
-        {
-            return true;
-        }
-
-        return IsLuhnValid(identifier) && IsLuhnValid(siren) && !siren.SequenceEqual("000000000");
-    }
-
-    private static bool IsLuhnValid(ReadOnlySpan<char> digits)
-    {
-        var sum = 0;
-        for (var index = digits.Length - 1; index >= 0; index--)
-        {
-            var digit = digits[index] - '0';
-            var doubled = (digits.Length - 1 - index) % 2 == 1;
-            var value = doubled ? digit * 2 : digit;
-            sum += value > 9 ? value - 9 : value;
-        }
-
-        return sum % 10 == 0;
-    }
+        "SIREN" => EntrepriseConnector.IsSiren(identifier),
+        "SIRET" => EntrepriseConnector.IsSiret(identifier),
+        _ => false
+    };
 
     private static bool IsMissing(JsonElement value) => value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null;
 

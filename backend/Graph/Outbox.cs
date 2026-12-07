@@ -23,7 +23,7 @@ internal sealed partial class GraphStore
             REMOVE message._writeLock
             WITH message, datetime.realtime() AS now
             WHERE message.status IN ['pending', 'publishing'] AND message.availableAt <= now
-            WITH message, now, message.attempts >= $maxAttempts AS exhausted
+            WITH message, now, message.attempts - coalesce(message.confirmedAttempt, 0) >= $maxAttempts AS exhausted
             SET message.lastFailure = CASE WHEN message.status = 'publishing' OR exhausted
                                            THEN 'lease_expired' ELSE message.lastFailure END,
                 message.status = CASE WHEN exhausted THEN 'dead_letter' ELSE 'publishing' END,
@@ -33,7 +33,8 @@ internal sealed partial class GraphStore
                 message.deadLetteredAt = CASE WHEN exhausted THEN now END
             WITH message, exhausted
             OPTIONAL MATCH (event:DomainEvent {id: message.id, schemaVersion: 1})
-            RETURN message.id AS eventId, message.claimId AS claimId, message.attempts AS attempt, exhausted,
+            RETURN message.id AS eventId, message.claimId AS claimId,
+                   message.attempts - coalesce(message.confirmedAttempt, 0) AS attempt, exhausted,
                    event.eventType AS eventType, coalesce(event.canonicalId, event.aggregateId) AS canonicalId,
                    event.source AS source, event.sourceDocumentId AS sourceDocumentId,
                    event.aggregateSequence AS sequence, event.traceParent AS traceParent, event.traceState AS traceState
@@ -74,6 +75,8 @@ internal sealed partial class GraphStore
                 message.deadLetteredAt = CASE WHEN $status = 'dead_letter' THEN now END,
                 message.lastFailure = $failure
             REMOVE message.claimId
+            FOREACH (_ IN CASE WHEN $status = 'published' THEN [1] ELSE [] END |
+                SET message.confirmedAttempt = message.attempts)
             RETURN message.id AS id
             """,
             new
@@ -92,9 +95,15 @@ internal sealed partial class GraphStore
             SET message._writeLock = true
             REMOVE message._writeLock
             WITH message
-            WHERE message.status = 'dead_letter' OR ($includePublished AND message.status = 'published')
+            WHERE (message.status = 'dead_letter' OR message.projectionDeadLetteredAt IS NOT NULL
+                OR message.projectionRecoveryExhaustedAt IS NOT NULL
+                OR ($includePublished AND message.status = 'published'))
+                AND (message.projectionLeaseUntil IS NULL OR message.projectionLeaseUntil <= datetime.realtime())
             SET message.status = 'pending', message.attempts = 0, message.availableAt = datetime.realtime()
-            REMOVE message.claimId, message.publishedAt, message.deadLetteredAt, message.lastFailure
+            REMOVE message.claimId, message.publishedAt, message.deadLetteredAt, message.lastFailure,
+                message.confirmedAttempt, message.projectionClaimId, message.projectionLeaseUntil,
+                message.projectionRecoveries, message.projectionFailure, message.projectionDeadLetteredAt,
+                message.projectionStartedAt, message.projectionRecoveryExhaustedAt
             RETURN message.id AS id
             """, new { eventId = eventId.ToString("D"), includePublished }, write: true, token);
         return rows.Count != 0;
@@ -105,14 +114,20 @@ internal sealed partial class GraphStore
         var rows = await ExecuteAsync(
             """
             MATCH (message:OutboxMessage {status: 'published'})
-            WHERE NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+            WHERE message.projectionDeadLetteredAt IS NULL
+                AND (message.projectionLeaseUntil IS NULL OR message.projectionLeaseUntil <= datetime.realtime())
+                AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
             WITH message ORDER BY message.publishedAt, message.id LIMIT 100
             SET message._writeLock = true
             REMOVE message._writeLock
             WITH message
-            WHERE message.status = 'published' AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
+            WHERE message.status = 'published' AND message.projectionDeadLetteredAt IS NULL
+                AND (message.projectionLeaseUntil IS NULL OR message.projectionLeaseUntil <= datetime.realtime())
+                AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) }
             SET message.status = 'pending', message.attempts = 0, message.availableAt = datetime.realtime()
-            REMOVE message.publishedAt, message.lastFailure
+            REMOVE message.publishedAt, message.lastFailure, message.confirmedAttempt,
+                message.projectionClaimId, message.projectionLeaseUntil, message.projectionRecoveries, message.projectionFailure,
+                message.projectionStartedAt, message.projectionRecoveryExhaustedAt
             RETURN count(message) AS count
             """, null, write: true, token);
         return (long)rows.Single()["count"];
@@ -124,7 +139,8 @@ internal sealed partial class GraphStore
             """
             MATCH (message:OutboxMessage)
             WHERE message.status IN ['pending', 'publishing']
-                OR (message.status = 'published' AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) })
+                OR (message.status = 'published' AND message.projectionDeadLetteredAt IS NULL
+                    AND NOT EXISTS { MATCH (:ProcessedMessage {id: message.id}) })
             WITH count(message) AS count, min(message.createdAt) AS oldest
             RETURN count, coalesce(duration.inSeconds(oldest, datetime.realtime()).seconds, 0) AS ageSeconds
             """, null, write: false, token);

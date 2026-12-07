@@ -46,6 +46,8 @@ builder.Services.AddSingleton<AssembleeConnector>();
 builder.Services.AddSingleton<AssembleeImport>();
 builder.Services.AddSingleton<AssembleeVotes>();
 builder.Services.AddSingleton<SenatConnector>();
+builder.Services.AddSingleton<SenatAgasConnector>();
+builder.Services.AddSingleton<SenatAgasImport>();
 builder.Services.AddSingleton<SenatImport>();
 builder.Services.AddSingleton<SenatVotes>();
 builder.Services.AddSingleton<ParliamentVotesImport>();
@@ -66,6 +68,7 @@ builder.Services.AddSingleton<InternalDocumentImport>();
 InpiConnector.AddClient(builder.Services);
 builder.Services.AddSingleton<BiographyConnector>();
 builder.Services.AddSingleton<EcologieBiographyConnector>();
+builder.Services.AddSingleton<BercyBiographyConnector>();
 builder.Services.AddSingleton<BiographyImport>();
 builder.Services.AddSingleton<JorfCatalogueReader>();
 builder.Services.AddSingleton<DailyImportWorker>();
@@ -80,7 +83,7 @@ foreach (var source in new[]
 {
     DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, HatvpParliamentReferences.ClientName, EntrepriseConnector.Source,
     AssembleeConnector.Source, SenatConnector.Source, BiographyConnector.Source, EcologieBiographyConnector.Source,
-    DecpConnector.Source, LobbyingConnector.Source,
+    BercyBiographyConnector.Source, DecpConnector.Source, LobbyingConnector.Source,
     EthicsConnector.Source, RecusalConnector.Source, WikidataConnector.Source,
     AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource, "source-check"
 })
@@ -90,7 +93,7 @@ foreach (var source in new[]
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)");
     })
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-    if (source is HatvpParliamentReferences.ClientName or EcologieBiographyConnector.Source)
+    if (source is HatvpParliamentReferences.ClientName or EcologieBiographyConnector.Source or EntrepriseConnector.Source)
         sourceClient.RemoveAllLoggers();
 }
 builder.Services.AddOpenApi();
@@ -125,6 +128,41 @@ builder.Logging.AddOpenTelemetry(options =>
 });
 
 await using var app = builder.Build();
+
+if (args is ["verify" or "import", SenatAgasConnector.Source] or ["projection", "rebuild", SenatAgasConnector.Source]
+    && !builder.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey))
+{
+    Console.Error.WriteLine("Configurer SenatAgas__Enabled=true sur une instance de qualification interne.");
+    return 2;
+}
+
+if (args is ["verify", "senat-agas"])
+{
+    try
+    {
+        var snapshot = await app.Services.GetRequiredService<SenatAgasConnector>()
+            .ReadAsync(app.Lifetime.ApplicationStopping);
+        var corroborated = snapshot.Rows.Count(row => row.EmployerCandidate is not null);
+        var collaborators = snapshot.Rows.ToLookup(row => row.CollaboratorDisplayName, StringComparer.Ordinal);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            snapshot.Edition, snapshot.AcquiredAt, snapshot.Pages, Rows = snapshot.Rows.Count,
+            EmployerLabels = snapshot.Rows.Select(row => row.EmployerLabel).Distinct(StringComparer.Ordinal).Count(),
+            CollaboratorLabels = collaborators.Count,
+            LabelsSharedAcrossEmployers = collaborators.Count(group =>
+                group.Select(row => row.EmployerLabel).Distinct(StringComparer.Ordinal).Skip(1).Any()),
+            CorroboratedRows = corroborated, UnresolvedRows = snapshot.Rows.Count - corroborated,
+            snapshot.PdfSha256, snapshot.AlphabeticalSha256, snapshot.DirectorySha256, snapshot.SenateExportSha256
+        }));
+        return 0;
+    }
+    catch (Exception exception)
+    {
+        Console.Error.WriteLine($"Échec de la qualification AGAS ({exception.GetType().Name}).");
+        return 1;
+    }
+}
+
 var graph = app.Services.GetRequiredService<GraphStore>();
 
 if (args is ["worker"])
@@ -136,8 +174,8 @@ if (args is ["worker"])
 
 if (args.Length != 0)
 {
-    if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
-        or "biographies" or EcologieBiographyConnector.Source or "lobbying" or "ethics" or "recusals"
+    if (args is not (["import", "dila" or "hatvp" or "assemblee" or "senat" or SenatAgasConnector.Source or "assemblee-votes" or "senat-votes"
+        or "biographies" or EcologieBiographyConnector.Source or BercyBiographyConnector.Source or "lobbying" or "ethics" or "recusals"
         or PreventionImport.ArchiveSource or "wikidata"
         or "assemblee-amendments" or "senat-amendments"]
         or ["import", "jorf" or "entreprises" or "biographies" or "decp" or "inpi", _]
@@ -149,7 +187,8 @@ if (args.Length != 0)
         or ["projection", "rebuild", "entreprises", _]
         or ["projection", "rebuild", "wikidata" or "cada" or "identity"]
         or ["projection", "rebuild", "dila" or "hatvp" or "lobbying" or "ethics" or "recusals" or "biographies" or "jorf" or "decp"
-            or EcologieBiographyConnector.Source or PreventionImport.ArchiveSource or "assemblee" or "senat" or "assemblee-votes" or "senat-votes"
+            or EcologieBiographyConnector.Source or BercyBiographyConnector.Source or PreventionImport.ArchiveSource
+            or "assemblee" or "senat" or SenatAgasConnector.Source or "assemblee-votes" or "senat-votes"
             or "assemblee-amendments" or "senat-amendments"]))
     {
         Console.Error.WriteLine("Usage : Demotrack import <source> [paramètre] | withdraw <id> <motif>. Voir le README pour les sources et paramètres.");
@@ -259,8 +298,9 @@ if (args.Length != 0)
 
     if (args is ["identity", "audit"])
     {
-        var (groups, candidates) = await graph.RecordIdentityCandidatesAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);
-        Console.WriteLine($"{groups} groupes d’homonymes, {candidates} fiches à vérifier.");
+        var review = await graph.RecordIdentityCandidatesAsync(DateTimeOffset.UtcNow.ToString("O"), command.Token);
+        Console.WriteLine($"{review.People} fiches réexaminées, {review.Names} clés de nom recalculées.");
+        if (review.HasMore) Console.WriteLine("Des fiches restent à réexaminer.");
         traces.ForceFlush();
         return 0;
     }
@@ -304,6 +344,7 @@ if (args.Length != 0)
             "entreprises" => await app.Services.GetRequiredService<EntrepriseImport>().RunAsync(args[2], command.Token),
             "assemblee" => await app.Services.GetRequiredService<AssembleeImport>().RunAsync(command.Token),
             "senat" => await app.Services.GetRequiredService<SenatImport>().RunAsync(command.Token),
+            SenatAgasConnector.Source => await app.Services.GetRequiredService<SenatAgasImport>().RunAsync(command.Token),
             "assemblee-votes" => await app.Services.GetRequiredService<ParliamentVotesImport>().RunAsync(
                 AssembleeVotes.Source, AssembleeConnector.Source,
                 app.Services.GetRequiredService<AssembleeVotes>().ReadAsync(command.Token), command.Token),
@@ -317,6 +358,8 @@ if (args.Length != 0)
                 command.Token),
             EcologieBiographyConnector.Source =>
                 await app.Services.GetRequiredService<BiographyImport>().RunEcologieAsync(command.Token),
+            BercyBiographyConnector.Source =>
+                await app.Services.GetRequiredService<BiographyImport>().RunBercyAsync(command.Token),
             "decp" => await app.Services.GetRequiredService<DecpImport>().RunAsync(args[2], command.Token),
             "lobbying" => await app.Services.GetRequiredService<LobbyingImport>().RunAsync(command.Token),
             "ethics" or "recusals" or PreventionImport.ArchiveSource =>

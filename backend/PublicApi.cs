@@ -39,9 +39,14 @@ internal static class PublicApi
             var items = matches.Take(resultLimit).ToArray();
             var truncated = matches.Length > resultLimit;
             var generatedAt = DateTimeOffset.UtcNow;
-            var scope = career is null ? "public-entity-search" : "public-career-search";
+            var scope = career switch
+            {
+                null => "public-entity-search",
+                "institutional" => "institutional-functions-search",
+                _ => "public-career-search"
+            };
             return format == "csv"
-                ? SearchExport.Csv(items, criteria, generatedAt, scope, resultLimit, truncated)
+                ? SearchExport.Csv(items, criteria, generatedAt, scope, resultLimit, truncated, includeObservation: career == "institutional")
                 : Results.Ok(new { items, truncated, criteria, generatedAt, scope, resultLimit });
         });
         api.MapGet("/organizations/{id}", async (GraphStore graph, string id, CancellationToken token) =>
@@ -62,6 +67,10 @@ internal static class PublicApi
             ValidId(id) ? Found(await graph.ReadCanonicalIdentityAsync(id, token)) : InvalidId());
         api.MapGet("/persons/{id}/career", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.CareerAsync, token));
+        api.MapGet("/persons/{id}/declared-collaborations", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            ValidAssemblyPersonId(id)
+                ? ParliamentPageAsync(graph, id, page, pageSize, graph.DeclaredCollaborationsAsync, token)
+                : Task.FromResult(InvalidId()));
         api.MapGet("/persons/{id}/decisions", async (GraphStore graph, string id, CancellationToken token) =>
         {
             if (!ValidId(id))
@@ -76,6 +85,49 @@ internal static class PublicApi
         });
         api.MapGet("/persons/{id}/votes", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.VotesAsync, token));
+        api.MapGet("/persons/{id}/collaborations", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
+            ParliamentPageAsync(graph, id, page, pageSize, graph.ParliamentaryCollaborationsAsync, token));
+        api.MapGet("/collaborations", async (GraphStore graph, string? q, string? mode, int? page, int? pageSize, CancellationToken token) =>
+        {
+            var query = SearchTerm(q);
+            if (query.Length is < 2 or > 120)
+                return Results.BadRequest(new { message = "Indiquez un nom de 2 à 120 caractères." });
+
+            if (mode is not (null or "declared"))
+                return InvalidCollaborationMode();
+
+            if (!TryPage(page, pageSize, out var number, out var size))
+                return InvalidPage();
+
+            return Page(await SearchCollaborationsAsync(graph, query, mode, (number - 1) * size, size + 1, token), number, size);
+        });
+        api.MapGet("/collaborations/export", async (GraphStore graph, string? q, string? mode, string? format, CancellationToken token) =>
+        {
+            var query = SearchTerm(q);
+            if (query.Length is < 2 or > 120)
+                return Results.BadRequest(new { message = "Indiquez un nom de 2 à 120 caractères." });
+
+            if (mode is not (null or "declared"))
+                return InvalidCollaborationMode();
+
+            if (format is not (null or "json" or "csv"))
+                return Results.BadRequest(new { message = "Format d’export invalide." });
+
+            const int resultLimit = 100;
+            var declared = mode == "declared";
+            var scope = declared ? "declared-parliamentary-collaboration-search" : "assemblee-collaboration-search";
+            object criteria = declared ? new { q = query, mode } : new { q = query };
+            var matches = await SearchCollaborationsAsync(graph, query, mode, 0, resultLimit + 1, token);
+            var items = matches.Take(resultLimit).ToArray();
+            var truncated = matches.Length > resultLimit;
+            var generatedAt = DateTimeOffset.UtcNow;
+            if (format != "csv")
+                return Results.Ok(new { items, truncated, criteria, generatedAt, scope, resultLimit });
+
+            return declared
+                ? SearchExport.DeclaredCollaborationsCsv(items, criteria, generatedAt, scope, resultLimit, truncated)
+                : SearchExport.CollaborationsCsv(items, criteria, generatedAt, scope, resultLimit, truncated);
+        });
         api.MapGet("/persons/{id}/amendments", (GraphStore graph, string id, int? page, int? pageSize, CancellationToken token) =>
             ParliamentPageAsync(graph, id, page, pageSize, graph.AmendmentsAsync, token));
         api.MapGet("/statistics", async (GraphStore graph, CancellationToken token) =>
@@ -204,8 +256,15 @@ internal static class PublicApi
 
         foreach (var position in Entries(root, "positions"))
         {
-            var neighbor = (IDictionary<string, object?>)position[kind == "person" ? "organization" : "person"]!;
-            Link(neighbor, (string)position["title"]!, position["sources"], outgoing: kind == "person");
+            position.TryGetValue(kind == "person" ? "organization" : "person", out var neighbor);
+            if (kind == "person" && position.TryGetValue("employer", out var employer) && employer is not null)
+            {
+                neighbor = employer;
+            }
+            if (neighbor is IDictionary<string, object?> entity)
+            {
+                Link(entity, (string)position["title"]!, position["sources"], outgoing: kind == "person");
+            }
         }
 
         return Results.Ok(new { nodes = nodes.Values, edges, truncated });
@@ -213,6 +272,15 @@ internal static class PublicApi
 
     private static string HierarchyLabel(IDictionary<string, object?> related) =>
         related["directoryGrouping"] is true ? "Classé dans l’annuaire sous" : "Relève de";
+
+    private static Task<Dictionary<string, object?>[]> SearchCollaborationsAsync(GraphStore graph,
+        string query, string? mode, int skip, int limit, CancellationToken token) =>
+        mode == "declared"
+            ? graph.SearchDeclaredCollaborationsAsync(query, skip, limit, token)
+            : graph.SearchParliamentaryCollaborationsAsync(query, skip, limit, token);
+
+    private static IResult InvalidCollaborationMode() =>
+        Results.BadRequest(new { message = "Mode de recherche des collaborations invalide." });
 
     private static async Task<IResult> OrganizationPageAsync(
         GraphStore graph, string id, int? page, int? pageSize,
@@ -229,7 +297,7 @@ internal static class PublicApi
             return InvalidPage();
         }
 
-        if (await graph.OrganizationAsync(id, token) is null)
+        if (!await graph.OrganizationExistsAsync(id, token))
         {
             return Results.NotFound();
         }
@@ -266,9 +334,16 @@ internal static class PublicApi
     private static bool ValidId(string id) =>
         id.Length is > 0 and <= 128 && id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-' or '_' or ' ');
 
+    private static bool ValidAssemblyPersonId(string id)
+    {
+        const string prefix = "assemblee:person:PA";
+        return id.Length > prefix.Length && id.StartsWith(prefix, StringComparison.Ordinal)
+            && id.AsSpan(prefix.Length).IndexOfAnyExceptInRange('0', '9') < 0;
+    }
+
     private static bool ValidSearch(string? query, string? kind, string? career, string? organizationId) =>
         (query?.Length ?? 0) <= 120 && kind is null or "person" or "organization"
-        && career is null or "mixed" or "private-to-public" or "public-to-private"
+        && career is null or "mixed" or "private-to-public" or "public-to-private" or "institutional"
         && (organizationId is null || career is not null && ValidId(organizationId));
 
     private static string SearchTerm(string? query) => query?.Trim().ToLowerInvariant() ?? "";

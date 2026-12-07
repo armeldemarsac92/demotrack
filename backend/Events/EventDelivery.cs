@@ -40,18 +40,17 @@ public static class EventDelivery
                     endpoint.AutoDelete = false;
                     endpoint.PrefetchCount = 4;
                     endpoint.ConcurrentMessageLimit = 1;
-                    endpoint.UseMessageRetry(retry => retry.Interval(2, TimeSpan.FromSeconds(1)));
                     endpoint.ConfigureConsumer<TConsumer>(context);
                 });
                 bus.ReceiveEndpoint("demotrack.identity-projection.v1", endpoint =>
                 {
                     endpoint.PrefetchCount = 4;
                     endpoint.ConcurrentMessageLimit = 1;
-                    endpoint.UseMessageRetry(retry => retry.Interval(2, TimeSpan.FromSeconds(1)));
                     endpoint.ConfigureConsumer<IdentityProjectionConsumer>(context);
                 });
             });
         });
+        services.AddSingleton<ProjectionDelivery>();
         services.AddHostedService<OutboxRelay>();
         return services;
     }

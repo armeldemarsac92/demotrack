@@ -1,23 +1,55 @@
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 
 namespace Demotrack.Ingestion;
 
 internal sealed partial class JorfConnector
 {
-    private static bool IsGovernmentComposition(string? nature, string? title) =>
-        nature == "DECRET" && title is { Length: <= 700 } && GovernmentCompositionTitle().IsMatch(title);
-
-    private static string? ReadGovernmentTitle(XElement? context, string textId, string nature)
+    private static GovernmentAct? ReadGovernmentAct(string? nature, string? title)
     {
-        if (nature != "DECRET")
+        if (nature != "DECRET" || title is not { Length: <= 700 })
         {
             return null;
         }
 
-        var title = context?.Elements("TITRE_TXT")
-            .FirstOrDefault(element => Attribute(element, "id_txt") == textId)?.Value.Trim();
-        return IsGovernmentComposition(nature, title) ? title : null;
+        if (GovernmentCompositionTitle().IsMatch(title))
+        {
+            return GovernmentAct.Composition;
+        }
+
+        return PrimeMinisterAppointmentTitle().IsMatch(title) ? GovernmentAct.PrimeMinisterAppointment : null;
+    }
+
+    private static DateOnly? ReadPrimeMinisterSignature(
+        string title, string? metadataDate, DateOnly publication, bool allowMissing = false)
+    {
+        var titleDate = PrimeMinisterAppointmentTitle().Match(title).Groups["date"].Value.ToLowerInvariant();
+        if (ParseFrenchDate(titleDate) is not { Year: >= 1990 } signature || signature > publication)
+        {
+            return null;
+        }
+
+        // Some historical decrees retain the date only in the title shared by text and article.
+        return metadataDate switch
+        {
+            "2999-01-01" => signature,
+            null when allowMissing => signature,
+            _ => ParseDate(metadataDate) == signature ? signature : null
+        };
+    }
+
+    private static List<JorfFact> ReadPrimeMinisterAppointment(string id, string path, string[] excerpts)
+    {
+        if (excerpts is not [{ Length: <= 700 } clause])
+        {
+            return [];
+        }
+
+        var excerpt = Whitespace().Replace(clause, " ").Trim();
+        var appointment = PrimeMinisterAppointmentClause().Match(excerpt);
+        return appointment.Success
+            ? [CreateFact(id, path, 0, "nomination", appointment.Groups["name"].Value, excerpt,
+                effectiveAt: null, governmentRole: appointment.Groups["role"].Value)]
+            : [];
     }
 
     private static List<JorfFact> ReadGovernmentFacts(string id, string path, string[] excerpts)
@@ -85,6 +117,14 @@ internal sealed partial class JorfConnector
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex GovernmentCompositionTitle();
 
+    [GeneratedRegex(@"\AD[ée]cret du (?<date>" + CalendarDatePattern + @") +portant nomination (?:du Premier ministre|de la Première ministre)\z",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex PrimeMinisterAppointmentTitle();
+
+    [GeneratedRegex(@"\A(?:Art\. 1er\. - )?" + NamePattern + @" est (?:nommé (?<role>Premier ministre)|nommée (?<role>Première ministre))\.\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex PrimeMinisterAppointmentClause();
+
     [GeneratedRegex(@"\ASont nommé(?:e)?s (?:ministres|membres du Gouvernement|(?:ministres délégué(?:e)?s)(?<delegation> auprès du Premier ministre)(?: et participent au conseil des ministres)?)" +
         @"(?:,? à compter du " + CalendarDatePattern + @")? *:\z", RegexOptions.CultureInvariant)]
     private static partial Regex GovernmentAppointmentHeading();
@@ -100,4 +140,10 @@ internal sealed partial class JorfConnector
     [GeneratedRegex(@"\A(?:chargé(?:e)? (?:de |du |des |d['’])\S|porte-parole du Gouvernement\z)",
         RegexOptions.CultureInvariant)]
     private static partial Regex GovernmentDelegatedRemit();
+
+    private enum GovernmentAct
+    {
+        Composition,
+        PrimeMinisterAppointment
+    }
 }
