@@ -24,4 +24,4 @@ Les variantes de test de l’archive officielle vérifient qu’une rubrique man
 
 Un scénario à deux éditions vérifie un retrait dans l’édition récente suivi du retrait d’une autre mention sous sa graphie ancienne. La purge supprime les deux mentions retirées et la graphie corrigée. Seule la mention indépendante attestée dans les deux éditions subsiste.
 
-La recherche du député PA840773 restitue ses cinq mentions dans les deux exports. Chrome affiche 24 résultats pour une recherche large, avec les liens vers les députés et les preuves. Une mention de test retirée a disparu des deux exports.
+La recherche du député PA840773 restitue ses cinq mentions dans les deux exports. Chrome affiche 24 résultats pour une recherche large, avec les liens vers les députés et les preuves. Depuis les liens de cette page, le frontal Next.js télécharge les deux fichiers avec le nom attendu, sans mise en cache. Une mention de test retirée a disparu des deux exports.
