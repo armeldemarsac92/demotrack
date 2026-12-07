@@ -131,7 +131,7 @@ internal sealed partial class GraphStore
                             RETURN 1 AS attested
                         })))
                     AND ($source IS NULL OR role.document.connector = $source
-                        OR ($source = 'biographies' AND role.document.connector = 'ecologie-biographies'))
+                        OR ($source = 'biographies' AND role.document.connector IN $biographySources))
                     AND ($sector IS NULL OR coalesce(role.proof.sector, role.position.sector) = $sector)
                     AND ($roleKind IS NULL OR role.kind = $roleKind)
                     AND ($proofNature IS NULL OR role.proof.nature = $proofNature)
@@ -182,7 +182,7 @@ internal sealed partial class GraphStore
             {
                 query, career, skip, limit, organizationId, id = (string?)null, source = filters?.Source,
                 sector = filters?.Sector, roleKind = filters?.RoleKind, proofNature = filters?.ProofNature,
-                fromYear = filters?.FromYear, toYear = filters?.ToYear
+                fromYear = filters?.FromYear, toYear = filters?.ToYear, biographySources = BiographySources
             }, token);
     }
 }

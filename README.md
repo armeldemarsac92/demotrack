@@ -45,6 +45,7 @@ Le stock du 8 novembre 2026 représente 1,75 Go. `stock` sélectionne les trente
 ```sh
 docker compose exec backend dotnet Demotrack.dll import biographies
 docker compose exec backend dotnet Demotrack.dll import ecologie-biographies
+docker compose exec backend dotnet Demotrack.dll import bercy-biographies
 docker compose exec backend dotnet Demotrack.dll import assemblee
 docker compose exec backend dotnet Demotrack.dll import assemblee-votes
 docker compose exec backend dotnet Demotrack.dll import assemblee-amendments
@@ -65,6 +66,8 @@ Importer les acteurs avant leurs votes et amendements. Les contrôles par SIREN 
 L’import des déports lit l’export XML du Premier ministre. L’import du stock joint les articles originaux du JORF aux décrets recensés dans le registre. La commande `verify recusals-archives` vérifie les articles sélectionnés et affiche leurs références.
 
 Le connecteur de biographies du ministère de la Transition écologique découvre les notices depuis l’index des ministres. Il publie les fonctions et périodes étayées par les notices. [Périmètre des sources et qualification](docs/qualite-carrieres.md)
+
+La salle de presse de Bercy fournit un flux RSS de nominations. L’import extrait les prises de fonctions publiques confirmées par le titre et le communiqué. [Périmètre du flux et qualification](docs/qualite-carrieres.md#communiqués-de-nomination-de-bercy)
 
 ```sh
 docker compose logs backend

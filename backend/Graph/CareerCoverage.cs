@@ -37,7 +37,7 @@ internal sealed partial class GraphStore
                     count(CASE WHEN ('public' IN sectors OR 'dila' IN sources) AND firstEnd < date(left($now, 10))
                         THEN 1 END) AS sourcePublicResponsibilityCareersWithEndedExperience,
                     count(CASE WHEN 'dila' IN sources THEN 1 END) AS dilaIdentities,
-                    count(CASE WHEN any(source IN sources WHERE source IN ['biographies', 'ecologie-biographies'])
+                    count(CASE WHEN any(source IN sources WHERE source IN $biographySources)
                         THEN 1 END) AS biographyIdentities
             }
             CALL () {
@@ -183,5 +183,5 @@ internal sealed partial class GraphStore
                     WHERE NOT EXISTS { MATCH (decision)-[:SUPPORTED_BY]->(:SourceDocument) }
                 }
             } AS data
-            """, new { now, id = (string?)null }, token);
+            """, new { now, id = (string?)null, biographySources = BiographySources }, token);
 }

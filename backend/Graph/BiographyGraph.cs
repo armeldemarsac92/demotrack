@@ -4,7 +4,7 @@ namespace Demotrack.Graph;
 
 internal sealed partial class GraphStore
 {
-    private static readonly string[] BiographySources = [BiographyConnector.Source, EcologieBiographyConnector.Source];
+    private static readonly string[] BiographySources = [BiographyConnector.Source, EcologieBiographyConnector.Source, BercyBiographyConnector.Source];
 
     public async Task WriteBiographyAsync(string source, string runId, BiographyProfile profile, CancellationToken token)
     {
@@ -19,6 +19,7 @@ internal sealed partial class GraphStore
             } AS purged
             MERGE (document:SourceDocument {id: $documentId})
             ON CREATE SET document += CASE WHEN purged THEN {} ELSE $properties END, document.connector = $source
+            SET document += $discoveryKeys
             WITH document WHERE NOT purged
             SET document.updatedAt = $updatedAt
             WITH document
@@ -103,6 +104,11 @@ internal sealed partial class GraphStore
             {
                 ["personId"] = personId, ["name"] = $"{profile.GivenName} {profile.FamilyName}",
                 ["properties"] = SourceDocumentProperties(document),
+                ["discoveryKeys"] = source == BercyBiographyConnector.Source ? new Dictionary<string, object?>
+                {
+                    ["bercyPublicationKey"] = BercyBiographyConnector.PublicationKey(document.ExternalId),
+                    ["bercyPermalinkKey"] = BercyBiographyConnector.PermalinkKey(document.Url)
+                } : new Dictionary<string, object?>(),
                 ["updatedAt"] = profile.UpdatedAt,
                 ["rows"] = profile.Positions.Select(position =>
                 {
@@ -131,6 +137,50 @@ internal sealed partial class GraphStore
                     };
                 }).ToArray()
             }, token, source, allowEmpty: true);
+    }
+
+    public async Task ValidateBercySnapshotAsync(string? acceptedDocumentId, IReadOnlyList<BiographyProfile> profiles,
+        CancellationToken token)
+    {
+        var names = profiles.ToDictionary(profile => $"biographies:person:{profile.Id}",
+            profile => $"{profile.GivenName} {profile.FamilyName}");
+        var publications = profiles.ToDictionary(profile => BercyBiographyConnector.PermalinkKey(profile.Document.Url),
+            profile => BercyBiographyConnector.PublicationKey(profile.Document.ExternalId));
+        var urls = profiles.SelectMany(profile => new[] { profile.Document.Url.TrimEnd('/'),
+            profile.Document.Url.TrimEnd('/') + "/" }).ToArray();
+        var rows = await ExecuteAsync(
+            """
+            MATCH (collection:SourceDocument {id: $acceptedDocumentId})-[:HAS_BIOGRAPHY_NOTICE]->(notice:SourceDocument)
+            RETURN 'previous' AS kind, notice.bercyPublicationKey AS publicationKey, notice.externalId AS externalId,
+                null AS permalinkKey, null AS name, null AS personId, null AS url
+            UNION ALL
+            MATCH (notice:SourceDocument {connector: $source})
+            WHERE notice.bercyPermalinkKey IN $permalinkKeys OR notice.url IN $urls
+            RETURN 'permalink' AS kind, notice.bercyPublicationKey AS publicationKey, notice.externalId AS externalId,
+                notice.bercyPermalinkKey AS permalinkKey, null AS name, null AS personId, notice.url AS url
+            UNION ALL
+            UNWIND $personIds AS personId
+            MATCH (person:Person {id: personId})
+            RETURN 'subject' AS kind, null AS publicationKey, null AS externalId, null AS permalinkKey,
+                person.name AS name, personId, null AS url
+            """, new { acceptedDocumentId, source = BercyBiographyConnector.Source, permalinkKeys = publications.Keys.ToArray(),
+                urls, personIds = names.Keys.ToArray() }, write: false, token);
+        var received = publications.Values.ToHashSet(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            var publicationKey = row["publicationKey"] as string ?? (row["externalId"] is string externalId
+                ? BercyBiographyConnector.PublicationKey(externalId) : null);
+            switch ((string)row["kind"])
+            {
+                case "previous" when publicationKey is null || !received.Contains(publicationKey):
+                    throw new InvalidDataException("Le flux de Bercy ne permet plus de vérifier une nomination de la photographie acceptée.");
+                case "permalink" when publications[row["permalinkKey"] as string ??
+                    BercyBiographyConnector.PermalinkKey((string)row["url"])] != publicationKey:
+                    throw new InvalidDataException("Un lien de nomination de Bercy a changé d’identifiant de publication.");
+                case "subject" when !JorfAppointmentEvidence.SameName((string)row["name"], names[(string)row["personId"]]):
+                    throw new InvalidDataException("Le sujet d’un communiqué de nomination a changé sous le même identifiant.");
+            }
+        }
     }
 
     public async Task<bool> WouldLoseBiographyPositionsAsync(string source, string[] emptyProfiles, CancellationToken token)

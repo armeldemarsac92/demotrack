@@ -84,7 +84,7 @@ internal sealed partial class GraphStore
         """;
 
     private static readonly string VisibleSourceDocument = $$"""
-        (document.connector IS NULL OR NOT document.connector IN ['biographies', '{{Ingestion.EcologieBiographyConnector.Source}}'] OR EXISTS {
+        (document.connector IS NULL OR NOT document.connector IN ['biographies', '{{Ingestion.EcologieBiographyConnector.Source}}', '{{Ingestion.BercyBiographyConnector.Source}}'] OR EXISTS {
             MATCH (state:SourceState {id: document.connector})
             MATCH (person:Person)-[:HELD]->(position:Position)-[:SUPPORTED_BY]->(document)
             MATCH (position)-[relation:AT]->(organization:Organization)
