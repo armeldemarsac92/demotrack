@@ -67,7 +67,7 @@ export type Organization = Entity & {
     name: string;
     activityCode?: string | null;
     legalForm: string;
-    organizationSector?: "associative" | "international" | "mixed" | null;
+    organizationSector?: "public" | "associative" | "international" | "mixed" | null;
     administrativeStatus: string;
     createdAt?: string | null;
     closedAt?: string | null;
