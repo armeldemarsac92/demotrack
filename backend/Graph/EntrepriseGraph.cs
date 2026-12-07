@@ -9,6 +9,14 @@ internal sealed partial class GraphStore
 {
     private const string AttestedOrganizationSiren = "coalesce(record.siren, recordProof.attestedSiren)";
 
+    private static string RegisteredOrganizationSector(string legalForm) => $$"""
+        CASE
+            WHEN {{legalForm}} IN ['9220', '9230', '9260'] THEN 'associative'
+            WHEN {{legalForm}} = '3205' THEN 'international'
+            WHEN {{legalForm}} IN ['5415', '5515', '5615'] THEN 'mixed'
+        END
+        """;
+
     private const string MissingCurrentLegalRegistration = """
         NOT all(organizationId IN attestedOrganizations WHERE
             (legal.projectedOrganizations IS NULL OR organizationId IN legal.projectedOrganizations)
@@ -80,8 +88,16 @@ internal sealed partial class GraphStore
         WHERE registry.externalId = identity.siren AND trim(identity.locator) <> ''
             AND NOT coalesce(legal.diffusionRestricted, false) AND {{VisibleLegalDocument("registry")}}
             AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
+            AND EXISTS {
+                MATCH (noticeSource:SourceState {id: document.connector})
+                WHERE NOT coalesce(noticeSource.internalOnly, false)
+                    AND document.id IN coalesce(noticeSource.currentDocumentIds, [noticeSource.currentDocumentId])
+            }
             AND {{DocumentedSirenProof}}
-        RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'},
+        RETURN identity {.*, organizationSector: CASE
+            WHEN legal.projectedOrganizations IS NULL OR organization.id IN legal.projectedOrganizations
+            THEN {{RegisteredOrganizationSector("identity.legalForm")}} END,
+            sources: [registry {.*, locator: identity.locator, nature: 'legal-register'},
             {{OrganizationEvidence}}] + {{BiographyIdentifierEvidence}}} AS entry
         """;
 
@@ -102,7 +118,8 @@ internal sealed partial class GraphStore
         """;
 
     private static string DocumentaryEmployerIdentity(string document, string proof, string corroboration) => $$"""
-        identity {.*, corroboratedOn: {{corroboration}}.observedOn,
+        identity {.*, organizationSector: {{RegisteredOrganizationSector("identity.legalForm")}},
+            corroboratedOn: {{corroboration}}.observedOn,
             sources: [registry {.*, locator: identity.locator, nature: 'legal-register'},
                 {{document}} {.*, externalId: {{proof}}.externalId, version: {{proof}}.version,
                     filedAt: {{proof}}.filedAt, locator: {{proof}}.locator, nature: {{proof}}.nature}]

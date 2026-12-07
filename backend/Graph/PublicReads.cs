@@ -165,10 +165,10 @@ internal sealed partial class GraphStore
     public Task<Dictionary<string, object?>?> OrganizationAsync(string id, CancellationToken cancellationToken) =>
         SingleMapAsync(VisibleOrganizationRecords + "\n" +
             $$"""
-            WITH organization, record, document, recordProof ORDER BY recordProof.positionId
-            WITH organization, record, document, collect(recordProof)[0] AS mentionProof
+            WITH state, organization, record, document, recordProof ORDER BY recordProof.positionId
+            WITH state, organization, record, document, collect(recordProof)[0] AS mentionProof
             ORDER BY coalesce(document.publishedAt, document.collectedAt) DESC, document.id DESC LIMIT 1
-            WITH organization, record, document, mentionProof,
+            WITH state, organization, record, document, mentionProof,
                 coalesce(head(COLLECT {
                     MATCH (record)-[recordProof:SUPPORTED_BY]->(document)
                     WHERE recordProof.attestedSiren IS NOT NULL
@@ -176,7 +176,7 @@ internal sealed partial class GraphStore
                 }), head(COLLECT {
                     {{DocumentaryEmployerLegalIdentity()}}
                 })) AS documentedIdentity
-            WITH organization, record, document, mentionProof AS recordProof, documentedIdentity
+            WITH state, organization, record, document, mentionProof AS recordProof, documentedIdentity
             RETURN organization {
                 .id, name: coalesce(record.name, record.externalId), kind: 'organization',
                 subtitle: CASE WHEN record.isDirectory THEN 'Rubrique de l’annuaire' ELSE record.type END,
@@ -200,7 +200,21 @@ internal sealed partial class GraphStore
                             MATCH (legal:LegalIdentityState {siren: record.siren})
                             WHERE legal.currentDocumentId <> registry.id
                         }
-                    RETURN identity {.*, sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}]} AS entry
+                    RETURN identity {.*, organizationSector: CASE WHEN EXISTS {
+                        MATCH (legal:LegalIdentityState {siren: record.siren, currentDocumentId: registry.id})
+                            -[:AUTHORIZES_LEGAL_DOCUMENT]->(registry)
+                        WHERE NOT coalesce(state.internalOnly, false) AND document.connector = state.id
+                            AND registry.connector = 'entreprises' AND registry.externalId = record.siren
+                            AND NOT coalesce(legal.diffusionRestricted, false)
+                            AND (legal.projectedOrganizations IS NULL OR organization.id IN legal.projectedOrganizations)
+                            AND trim(identity.locator) <> ''
+                            AND {{DocumentedSirenProof}}
+                            AND NOT EXISTS { MATCH (:Withdrawal {id: registry.id}) }
+                            AND NOT EXISTS { MATCH (:Withdrawal {id: record.siren}) }
+                            AND NOT EXISTS { MATCH (:Withdrawal {id: document.id}) }
+                            AND NOT EXISTS { MATCH (:Withdrawal {id: record.id}) }
+                        } THEN {{RegisteredOrganizationSector("identity.legalForm")}} END,
+                        sources: [registry {.*, locator: identity.locator, nature: 'legal-register'}]} AS entry
                     ORDER BY coalesce(identity.lastObservedAt, registry.collectedAt) DESC, registry.id LIMIT 1
                 })),
                 parents: COLLECT {

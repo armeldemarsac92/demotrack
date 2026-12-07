@@ -18,9 +18,12 @@ internal sealed partial class GraphStore
                         siren: corroboration.siren, positionId: candidatePosition.id} END) AS roles
                 UNWIND units AS documentedSiren
                 {{ProjectedDocumentaryEmployer("employer", "documentedSiren")}}
-                WITH DISTINCT employer, documentedSiren, units, roles
+                WITH DISTINCT employer, documentedSiren, units, roles,
+                    {{RegisteredOrganizationSector("identity.legalForm")}} AS organizationSector
                 RETURN collect(CASE WHEN size(units) = 1 THEN employer END) AS documentedEmployers,
-                    sum(size([role IN roles WHERE role.siren = documentedSiren])) AS documentaryEmployerRoles
+                    sum(size([role IN roles WHERE role.siren = documentedSiren])) AS documentaryEmployerRoles,
+                    count(DISTINCT CASE WHEN size(units) = 1 AND organizationSector IS NOT NULL THEN employer END)
+                        AS documentaryEmployersWithOrganizationSector
             }
             CALL () {
                 {{ActiveSnapshot}}
@@ -198,6 +201,7 @@ internal sealed partial class GraphStore
                 legallyResolvedOrganizations: legallyResolvedOrganizations, knownPrivateEmployers: knownPrivateEmployers,
                 legallyResolvedPrivateEmployers: legallyResolvedPrivateEmployers, hatvpOrganizationsUnknownSector: hatvpOrganizationsUnknownSector,
                 documentaryEmployerOrganizations: size(documentedEmployers), documentaryEmployerRoles: documentaryEmployerRoles,
+                documentaryEmployersWithOrganizationSector: documentaryEmployersWithOrganizationSector,
                 employerCandidates: employerCandidates,
                 jorfMeasures: jorfMeasures, firstJorfMeasure: firstJorfMeasure, lastJorfMeasure: lastJorfMeasure, jorfArchives: jorfArchives,
                 coverageBySource: coverageBySource, votes: voteCoverage,
