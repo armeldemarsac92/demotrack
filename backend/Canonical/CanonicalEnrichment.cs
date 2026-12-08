@@ -9,6 +9,12 @@ namespace Demotrack.Canonical;
 
 internal sealed record EnrichmentResult(string Outcome, TimeSpan? RecheckAfter = null, bool Retryable = false);
 
+internal enum EnrichmentExecution
+{
+    Worker = 1,
+    CommandLine
+}
+
 internal interface IEnrichmentProvider
 {
     string Kind { get; }
@@ -73,12 +79,13 @@ internal sealed class CanonicalEnrichment(EnrichmentQueue queue, TimeProvider cl
 {
     private static readonly TimeSpan ObservationTimeout = TimeSpan.FromSeconds(90);
 
-    public async Task<string?> RunOneAsync(IEnrichmentProvider provider, CancellationToken token)
+    public async Task<string?> RunOneAsync(IEnrichmentProvider provider, EnrichmentExecution execution, CancellationToken token)
     {
         var providerKey = provider.Kind == SenateAffiliationEnrichment.Source ? SenatConnector.Source : provider.Kind;
         var claim = await queue.ClaimAsync(provider.Kind, providerKey, token);
         if (claim is null)
             return null;
+        claim = claim with { Execution = execution };
 
         using var activity = Telemetry.Activities.StartActivity("canonical.enrich");
         activity?.SetTag("source", provider.Kind);
@@ -146,7 +153,7 @@ internal sealed class CanonicalEnrichmentWorker(
             {
                 try
                 {
-                    if (await enrichment.RunOneAsync(provider, stoppingToken) is not null)
+                    if (await enrichment.RunOneAsync(provider, EnrichmentExecution.Worker, stoppingToken) is not null)
                         processed = true;
                 }
                 catch (NpgsqlException error) when (error.IsTransient && !stoppingToken.IsCancellationRequested)

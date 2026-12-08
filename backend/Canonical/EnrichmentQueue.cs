@@ -120,4 +120,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 }
 
 internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,
-    string Provider, long DocumentaryGeneration);
+    string Provider, long DocumentaryGeneration)
+{
+    public EnrichmentExecution Execution { get; init; }
+}

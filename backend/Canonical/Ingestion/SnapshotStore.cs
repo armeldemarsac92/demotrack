@@ -57,7 +57,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, token);
             await CanonicalLegalUnits.PersistAsync(connection, transaction, id, details, token);
             return count;
-        }, cancellationToken, claim);
+        }, cancellationToken, claim, checkUnchangedSupport: (connection, transaction, id, token) =>
+            CanonicalLegalUnits.HasAcceptanceSupportAsync(connection, transaction, id, details, token));
 
     public Task<SnapshotResult> AcceptBodaccMandateAsync(EnrichmentClaim claim, BodaccMandateCollection result,
         CancellationToken cancellationToken)
@@ -83,7 +84,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         CollectionLease? collectionLease = null) =>
         AcceptAsync(collected.Snapshot, (connection, transaction, id, previous, token) =>
             CanonicalSenatAgas.PersistAsync(connection, transaction, id, collected.Details, token), cancellationToken,
-            collectionLease: collectionLease);
+            collectionLease: collectionLease, checkUnchangedSupport: (connection, transaction, _, token) =>
+                CanonicalSenatAgas.HasCurrentReferenceAsync(connection, transaction, collected.Details, token));
 
     public async Task RecordBodaccCorrectionsAsync(IReadOnlyList<string> noticeIds, CancellationToken token)
     {
@@ -209,10 +211,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     private delegate Task<int> WriteSnapshot(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
         IReadOnlyList<Coverage> previous, CancellationToken token);
 
+    private delegate Task<bool> CheckBatchSupport(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid batchId, CancellationToken token);
+
     private async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, WriteSnapshot write,
         CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
         CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null,
-        SenateHearingCollection? senateHearing = null)
+        SenateHearingCollection? senateHearing = null, CheckBatchSupport? checkUnchangedSupport = null)
     {
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
@@ -220,6 +225,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (collectionLease is not null && collectionLease.Source != snapshot.Source)
             throw new ArgumentException("La source du bail diffère de celle de l’observation.", nameof(collectionLease));
 
+        var executionOrigin = claim?.Execution switch
+        {
+            EnrichmentExecution.Worker => "worker_enrichment",
+            EnrichmentExecution.CommandLine => "cli_enrichment",
+            null => collectionLease is null ? "manual_import" : "scheduled_collection",
+            _ => throw new ArgumentException("L’origine de la demande d’enrichissement est absente.", nameof(claim))
+        };
         var scope = snapshot.PublicationScope ?? "";
         var documentaryReview = DocumentaryReviewStaging.IsSource(snapshot.Source);
         var rne = snapshot.Source == InpiConnector.Source;
@@ -248,13 +260,6 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 """, new { batchId, hearing.Mode, hearing.Selector, snapshot.Document.CollectedAt })
             : Task.CompletedTask;
 
-        async Task CommitAsync()
-        {
-            if (collectionLease is not null)
-                await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-
         var supportingSource = supportingEvidence is not null ? EthicsConnector.Source
             : snapshot.Source == SenatAgasConnector.Source ? SenatConnector.Source : null;
         if (supportingSource is not null)
@@ -270,6 +275,28 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var revision = await connection.QuerySingleAsync<long>(new CommandDefinition(
             "SELECT revision FROM ingestion.source WHERE key = @Source FOR NO KEY UPDATE",
             new { snapshot.Source }, transaction, cancellationToken: cancellationToken));
+
+        Task<bool> HasUnchangedSupportAsync(Guid batchId) => checkUnchangedSupport is null ? Task.FromResult(true)
+            : checkUnchangedSupport(connection, transaction, batchId, cancellationToken);
+
+        async Task<SnapshotResult> CommitResultAsync(SnapshotResult result, bool recordOrigin = true)
+        {
+            if (recordOrigin && result.BatchId is { } batchId)
+            {
+                await ExecuteAsync("""
+                    INSERT INTO ingestion.batch_origin (batch_id, execution_origin, introduced)
+                    VALUES (@batchId, @executionOrigin, @introduced)
+                    ON CONFLICT (batch_id, execution_origin) DO NOTHING
+                    """, new { batchId, executionOrigin, introduced = result.Outcome == "accepted" });
+            }
+            if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
+                return new SnapshotResult(null, revision, "superseded", 0);
+            if (collectionLease is not null)
+                await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return result;
+        }
+
         if (senateHearing is not null && snapshot.Observations.Count == 0 &&
             !await connection.QuerySingleAsync<bool>(new CommandDefinition(HasCurrentSenateHearing,
                 new { snapshot.Source, scope }, transaction, cancellationToken: cancellationToken)))
@@ -298,11 +325,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             var prepared = await CanonicalRneObservations.PrepareAcceptanceAsync(
                 connection, transaction, snapshot, revision, cancellationToken);
             if (prepared.Result is { } result)
-            {
-                if (prepared.Commit)
-                    await CommitAsync();
-                return result;
-            }
+                return prepared.Commit ? await CommitResultAsync(result) : result;
             snapshot = prepared.Snapshot;
         }
 
@@ -333,17 +356,47 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         var existing = capturedCatalogue || rne ? null : await connection.QuerySingleOrDefaultAsync<ExistingBatch>(new CommandDefinition(
             """
-            SELECT batch.id, batch.revision
+            SELECT batch.id, batch.revision,
+                   (CASE
+                       WHEN batch.publication_scope <> @scope THEN false
+                       WHEN batch.publication_mode = 'incremental' THEN
+                           coalesce(batch.edition_order > (
+                               SELECT stock.edition_order FROM ingestion.batch AS stock
+                               WHERE stock.source = batch.source AND stock.publication_mode = 'snapshot'
+                               ORDER BY stock.revision DESC LIMIT 1
+                           ), false)
+                           AND NOT EXISTS (
+                               SELECT FROM ingestion.batch AS remapped
+                               WHERE remapped.source = batch.source AND remapped.publication_mode = 'incremental'
+                                 AND remapped.edition_order = batch.edition_order AND remapped.revision > batch.revision
+                           )
+                       WHEN @scope <> '' THEN EXISTS (
+                           SELECT FROM ingestion.source_scope AS current
+                           WHERE (current.source, current.scope, current.revision) = (batch.source, @scope, batch.revision)
+                       )
+                       ELSE NOT EXISTS (
+                           SELECT FROM ingestion.batch AS newer
+                           WHERE newer.source = batch.source AND newer.publication_mode = 'snapshot'
+                             AND newer.publication_scope = '' AND newer.revision > batch.revision
+                       )
+                   END AND (NOT @registry OR NOT EXISTS (
+                       SELECT FROM ingestion.legal_unit_watermark
+                       WHERE siren = @scope AND observed_at > @CollectedAt
+                   ))) AS CanRecordOrigin
             FROM ingestion.batch AS batch
             JOIN ingestion.document AS document ON document.id = batch.document_id
             WHERE document.source = @Source AND document.external_id = @ExternalId AND document.version = @Version
               AND document.sha256 = @Sha256 AND batch.contract_version = @ContractVersion
             """,
-            new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, ObservationSnapshot.ContractVersion },
+            new { snapshot.Source, scope, registry, document.CollectedAt, document.ExternalId, document.Version,
+                document.Sha256, ObservationSnapshot.ContractVersion },
             transaction, cancellationToken: cancellationToken));
         if (existing is not null)
         {
-            return new SnapshotResult(existing.Id, existing.Revision, "unchanged", 0);
+            // Keep the legacy result when an exact match no longer qualifies for origin attribution.
+            var unchanged = new SnapshotResult(existing.Id, existing.Revision, "unchanged", 0);
+            return existing.CanRecordOrigin && await HasUnchangedSupportAsync(existing.Id)
+                ? await CommitResultAsync(unchanged) : unchanged;
         }
 
         var incremental = snapshot.ReplacedArticles is not null;
@@ -409,12 +462,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 current.Sha256 == document.Sha256 && !await RegistryAcronymNeedsPublicationAsync(current.BatchId))
             {
                 await RecordRegistryObservationAsync();
-                await CommitAsync();
-                return new SnapshotResult(current.BatchId, current.Revision, "unchanged", 0);
+                return await CommitResultAsync(new SnapshotResult(current.BatchId, current.Revision, "unchanged", 0),
+                    recordOrigin: await HasUnchangedSupportAsync(current.BatchId));
             }
             if (snapshot.Source == CanonicalBodaccMandates.Source && previous.FirstOrDefault() is { } former &&
                 former.Sha256 == document.Sha256)
-                return new SnapshotResult(former.BatchId, former.Revision, "unchanged", 0);
+                return await CommitResultAsync(new SnapshotResult(former.BatchId, former.Revision, "unchanged", 0));
             if (capturedCatalogue)
             {
                 var previousCatalogue = previous.FirstOrDefault();
@@ -431,11 +484,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                         }
                         if (senateHearing is not null)
                             await RecordSenateHearingCollectionAsync(catalogue.BatchId);
-                        if (document.CollectedAt.UtcDateTime > catalogue.CollectedAt || senateHearing is not null)
-                        {
-                            await CommitAsync();
-                        }
-                        return new SnapshotResult(catalogue.BatchId, catalogue.Revision, "unchanged", 0);
+                        var unchanged = new SnapshotResult(catalogue.BatchId, catalogue.Revision, "unchanged", 0);
+                        var currentCapture = document.CollectedAt.UtcDateTime >= catalogue.CollectedAt;
+                        return currentCapture || senateHearing is not null
+                            ? await CommitResultAsync(unchanged, recordOrigin: currentCapture) : unchanged;
                     }
                     if (document.CollectedAt.UtcDateTime <= catalogue.CollectedAt)
                         return new SnapshotResult(catalogue.BatchId, catalogue.Revision, "superseded", 0);
@@ -462,15 +514,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 document.License, document.CollectedAt, document.PublishedOn, document.Sha256, document.ProviderUpdatedAt },
             transaction, cancellationToken: cancellationToken));
         var id = Guid.NewGuid();
-        revision++;
+        var acceptedRevision = revision + 1;
         await ExecuteAsync(
             """
             INSERT INTO ingestion.batch (
                 id, source, revision, document_id, contract_version, received, rejected, coverage_start, coverage_end,
                 publication_mode, edition_order, publication_scope, provider_revision, nominal_text_scope_complete)
-            VALUES (@id, @Source, @revision, @documentId, @ContractVersion, @Received, @Rejected, @CoverageStart, @CoverageEnd,
+            VALUES (@id, @Source, @acceptedRevision, @documentId, @ContractVersion, @Received, @Rejected, @CoverageStart, @CoverageEnd,
                     @mode, @EditionOrder, @scope, @ProviderRevision, @nominalTextScopeComplete)
-            """, new { id, snapshot.Source, revision, documentId, ObservationSnapshot.ContractVersion,
+            """, new { id, snapshot.Source, acceptedRevision, documentId, ObservationSnapshot.ContractVersion,
                 snapshot.Received, snapshot.Rejected, snapshot.CoverageStart, snapshot.CoverageEnd,
                 mode = incremental ? "incremental" : "snapshot", snapshot.EditionOrder, scope, snapshot.ProviderRevision,
                 nominalTextScopeComplete = snapshot.ReplacedNominalTexts is not null });
@@ -502,7 +554,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         var count = await write(connection, transaction, id, previous, cancellationToken);
         if (await DocumentWithdrawnAsync())
-            return new SnapshotResult(null, revision - 1, "withdrawn", 0);
+            return new SnapshotResult(null, revision, "withdrawn", 0);
         if (registry)
             await RecordRegistryObservationAsync();
         if (rne)
@@ -511,24 +563,26 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         {
             await ExecuteAsync(
                 """
-                INSERT INTO ingestion.source_scope (source, scope, revision) VALUES (@Source, @scope, @revision)
+                INSERT INTO ingestion.source_scope (source, scope, revision) VALUES (@Source, @scope, @acceptedRevision)
                 ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
                 SELECT read_model.refresh_scoped_identity_projection(@Source, @scope);
-                """, new { snapshot.Source, scope, revision });
+                """, new { snapshot.Source, scope, acceptedRevision });
         }
-        await ExecuteAsync("UPDATE ingestion.source SET revision = @revision WHERE key = @Source",
-            new { snapshot.Source, revision });
+        await ExecuteAsync("UPDATE ingestion.source SET revision = @acceptedRevision WHERE key = @Source",
+            new { snapshot.Source, acceptedRevision });
 
         await PostgreSqlOutbox.RecordAsync(connection, transaction,
-            ObservationBatchAccepted.Create(id, snapshot.Source, revision), cancellationToken);
+            ObservationBatchAccepted.Create(id, snapshot.Source, acceptedRevision), cancellationToken);
         if (senateHearing is not null)
             await RecordSenateHearingCollectionAsync(id);
-        await CommitAsync();
+        var accepted = await CommitResultAsync(new SnapshotResult(id, acceptedRevision, "accepted", count));
+        if (accepted.Outcome == "superseded")
+            return accepted;
         Telemetry.Records.Add(count, new KeyValuePair<string, object?>("source", snapshot.Source),
             new KeyValuePair<string, object?>("outcome", "accepted"));
         Telemetry.Records.Add(snapshot.Rejected, new KeyValuePair<string, object?>("source", snapshot.Source),
             new KeyValuePair<string, object?>("outcome", "rejected"));
-        return new SnapshotResult(id, revision, "accepted", count);
+        return accepted;
     }
 
     private static async Task<int> WriteObservationsAsync(ObservationSnapshot snapshot, NpgsqlConnection connection,
@@ -863,7 +917,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         }
     }
 
-    private sealed record ExistingBatch(Guid Id, long Revision);
+    private sealed record ExistingBatch(Guid Id, long Revision, bool CanRecordOrigin);
     private sealed record RegistryWatermark(bool Superseded, bool Conflicting);
     private sealed record IncrementalStatus(DateTime? StockOrder, bool EditionConflict, int? AcceptedMappingRevision);
     private sealed record Coverage(Guid BatchId, long Revision, DateTime CollectedAt, DateOnly? PublishedOn,

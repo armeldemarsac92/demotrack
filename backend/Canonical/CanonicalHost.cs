@@ -294,7 +294,8 @@ internal static class CanonicalHost
             if (args is ["enrich", var kind])
             {
                 var provider = app.Services.GetServices<IEnrichmentProvider>().Single(candidate => candidate.Kind == kind);
-                var outcome = await app.Services.GetRequiredService<CanonicalEnrichment>().RunOneAsync(provider, stopping.Token);
+                var outcome = await app.Services.GetRequiredService<CanonicalEnrichment>()
+                    .RunOneAsync(provider, EnrichmentExecution.CommandLine, stopping.Token);
                 app.Logger.LogInformation("Enrichissement {Source} {Outcome}.", kind, outcome ?? "empty");
                 return 0;
             }

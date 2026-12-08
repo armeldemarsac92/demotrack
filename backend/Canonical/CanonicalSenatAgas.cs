@@ -25,10 +25,9 @@ internal sealed class CanonicalSenatAgas(SenatAgasConnector connector)
     }
 
     // SnapshotStore holds the Senate source lock before the AGAS source lock for this transaction.
-    internal static async Task<int> PersistAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid batchId, SenatAgasSnapshot snapshot, CancellationToken token)
-    {
-        var reference = await connection.QuerySingleOrDefaultAsync<SenateReference>(new CommandDefinition(
+    private static Task<SenateReference?> FindCurrentReferenceAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, SenatAgasSnapshot snapshot, CancellationToken token) =>
+        connection.QuerySingleOrDefaultAsync<SenateReference>(new CommandDefinition(
             """
             SELECT batch.id AS BatchId, batch.revision, document.id AS DocumentId
             FROM ingestion.source AS active
@@ -41,6 +40,15 @@ internal sealed class CanonicalSenatAgas(SenatAgasConnector connector)
                 WHERE (withdrawal.source, withdrawal.scope, withdrawal.external_id) = ('senat', 'document', document.external_id)
               )
             """, new { url = SenatConnector.ExportUrl, snapshot.SenateExportSha256 }, transaction, cancellationToken: token));
+
+    internal static async Task<bool> HasCurrentReferenceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        SenatAgasSnapshot snapshot, CancellationToken token) =>
+        await FindCurrentReferenceAsync(connection, transaction, snapshot, token) is not null;
+
+    internal static async Task<int> PersistAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid batchId, SenatAgasSnapshot snapshot, CancellationToken token)
+    {
+        var reference = await FindCurrentReferenceAsync(connection, transaction, snapshot, token);
         if (reference is null)
             throw new InvalidDataException("L’export SQL de référence de l’AGAS n’est pas l’archive active et projetée du Sénat.");
 

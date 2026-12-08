@@ -65,6 +65,18 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
             commandTimeout: 2, cancellationToken: token));
     }
 
+    // A trusted restriction still takes effect if its original attestation disappeared during the request.
+    private const string AcceptanceSupport = """
+        batch.id = @batchId AND batch.source = 'entreprises' AND batch.publication_scope = @Siren
+        AND (@Outcome <> 'checked' OR ingestion.legal_unit_has_attestation(@Siren))
+        """;
+
+    internal static async Task<bool> HasAcceptanceSupportAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid batchId, LegalUnitDetails details, CancellationToken token) =>
+        EntrepriseConnector.IsSiren(details.Siren) && await connection.QuerySingleAsync<bool>(new CommandDefinition(
+            $"SELECT EXISTS (SELECT FROM ingestion.batch AS batch WHERE {AcceptanceSupport})",
+            new { batchId, details.Siren, details.Outcome }, transaction, cancellationToken: token));
+
     public static async Task PersistAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
         LegalUnitDetails details, CancellationToken token)
     {
@@ -73,15 +85,13 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
             throw new InvalidDataException("Le SIREN de l’unité légale est invalide.");
         }
 
-        // A trusted restriction still takes effect if its original attestation disappeared during the request.
-        var inserted = await connection.ExecuteAsync(new CommandDefinition("""
+        var inserted = await connection.ExecuteAsync(new CommandDefinition($"""
             INSERT INTO ingestion.legal_unit_observation (batch_id, siren, outcome, legal_form, activity_code,
                                                          administrative_state, created_on, closed_on, headquarters_siret)
             SELECT batch.id, @Siren, @Outcome, @LegalForm, @ActivityCode,
                    @AdministrativeState, @CreatedOn, @ClosedOn, @HeadquartersSiret
             FROM ingestion.batch AS batch
-            WHERE batch.id = @batchId AND batch.source = 'entreprises' AND batch.publication_scope = @Siren
-              AND (@Outcome <> 'checked' OR ingestion.legal_unit_has_attestation(@Siren))
+            WHERE {AcceptanceSupport}
             """, new { batchId, details.Siren, details.Outcome, details.LegalForm, details.ActivityCode,
                 details.AdministrativeState, details.CreatedOn, details.ClosedOn, details.HeadquartersSiret },
             transaction, cancellationToken: token));
