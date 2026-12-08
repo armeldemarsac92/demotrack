@@ -162,6 +162,16 @@ internal sealed class CanonicalCollectionWorker(
                         NextRecentThrough: defer ? recent?.Through : null, DeferredArchiveSelector: defer ? selector : null,
                         DeferredRecent: defer && recent is not null);
                 }
+                catch (HttpRequestException error) when (!stoppingToken.IsCancellationRequested
+                    && lease.Attempts >= options.MaxAttempts && (archive is not null || recent is not null)
+                    && error.StatusCode is null or HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError)
+                {
+                    logger.LogWarning("Collecte {Source} incomplète pour {Window}. Réponse fournisseur {Status}.",
+                        lease.Source, selector, error.StatusCode);
+                    return new CollectionCompletion(IncompletePublicationOutcome(archive), null, null, null,
+                        NextArchiveEnd: archive?.NextArchiveEnd, NextRecentThrough: recent?.Through,
+                        DeferredArchiveSelector: selector, DeferredRecent: recent is not null);
+                }
 
                 var retryable = (lease.Source, result.Outcome) switch
                 {
