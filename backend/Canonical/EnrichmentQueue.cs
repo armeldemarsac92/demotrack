@@ -9,7 +9,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     private const int LeaseSeconds = 120;
     private const int MaxAttempts = 6;
     private static bool UsesCollectionCooldown(string provider) =>
-        provider is SenatConnector.Source or GroupeSosNewsConnector.Source;
+        provider is SenatConnector.Source or AssembleeConnector.Source or GroupeSosNewsConnector.Source;
 
     private const string LockClaimLease = """
         SELECT lease_expires_at,

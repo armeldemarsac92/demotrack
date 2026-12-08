@@ -37,17 +37,27 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
     private sealed record SenateHearingCollection(string Mode, string Selector);
 
-    private const string HasCurrentSenateHearing = """
+    public Task<SnapshotResult> AcceptAssembleeSearchResultAsync(ObservationSnapshot snapshot,
+        EnrichmentClaim claim, CancellationToken token)
+    {
+        if (snapshot.Source != AssembleeHearingConnector.Source || claim.Kind != AssembleeAffiliationEnrichment.Source)
+            throw new ArgumentException("Le rapport ne correspond pas à la recherche d’affiliation de l’Assemblée.", nameof(snapshot));
+
+        return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
+            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token, claim);
+    }
+
+    private const string HasCurrentScope = """
         SELECT EXISTS (
-            SELECT FROM ingestion.source_scope WHERE source = @Source AND scope = @scope
+            SELECT FROM ingestion.source_scope WHERE (source, scope) = (@source, @scope)
         )
         """;
 
-    public async Task<bool> HasCurrentSenateHearingAsync(string scope, CancellationToken token)
+    public async Task<bool> HasCurrentScopeAsync(string source, string scope, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        return await connection.QuerySingleAsync<bool>(new CommandDefinition(HasCurrentSenateHearing,
-            new { Source = SenatHearingObservations.Source, scope }, cancellationToken: token));
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition(HasCurrentScope,
+            new { source, scope }, cancellationToken: token));
     }
 
     public Task<SnapshotResult> AcceptLegalUnitAsync(ObservationSnapshot snapshot, LegalUnitDetails details,
@@ -299,8 +309,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         }
 
         if (senateHearing is not null && snapshot.Observations.Count == 0 &&
-            !await connection.QuerySingleAsync<bool>(new CommandDefinition(HasCurrentSenateHearing,
-                new { snapshot.Source, scope }, transaction, cancellationToken: cancellationToken)))
+            !await connection.QuerySingleAsync<bool>(new CommandDefinition(HasCurrentScope,
+                new { source = snapshot.Source, scope }, transaction, cancellationToken: cancellationToken)))
             return new SnapshotResult(null, 0, "no-result", 0);
         if (bodaccPositionId is { } positionId &&
             !await BodaccMandateStaging.IsCurrentAsync(connection, transaction, positionId, cancellationToken))

@@ -31,6 +31,17 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
         (await ReadCatalogueAsync(from, to, byPublication: false, cancellationToken)).Reports;
 
+    public async Task<AssembleeHearingReport?> ReadDepositedReportAsync(
+        DateOnly depositedOn, string reportKey, CancellationToken cancellationToken)
+    {
+        if (!IsReportKey(reportKey))
+            throw new ArgumentException("La clé du rapport de l’Assemblée est invalide.", nameof(reportKey));
+
+        var edition = await ReadCatalogueArchiveAsync(depositedOn, depositedOn, byPublication: false,
+            cancellationToken, new HashSet<string>(StringComparer.Ordinal) { reportKey });
+        return edition.Reports.SingleOrDefault();
+    }
+
     public Task<AssembleeHearingCatalogueRead> ReadPublishedCatalogueAsync(
         DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
         ReadCatalogueAsync(from, to, byPublication: true, cancellationToken);
@@ -46,6 +57,13 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             throw new ArgumentOutOfRangeException(nameof(to), $"La fenêtre du catalogue doit couvrir de 1 à {MaxWindowDays} jours.");
         }
 
+        return await ReadCatalogueArchiveAsync(from, to, byPublication, cancellationToken);
+    }
+
+    private async Task<AssembleeHearingCatalogueRead> ReadCatalogueArchiveAsync(
+        DateOnly from, DateOnly to, bool byPublication, CancellationToken cancellationToken,
+        IReadOnlySet<string>? selectedReports = null)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(1));
         var archiveBytes = await DownloadAsync(CatalogueUrl, MaxCatalogueBytes, timeout.Token);
@@ -67,9 +85,14 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
 
         var reports = new Dictionary<string, AssembleeHearingReport>(StringComparer.Ordinal);
         var invalidPublications = new List<string>();
+        var selectedFiles = selectedReports?.Select(key => $"{DocumentDirectory}{key.Split('-', 2)[0]}.json")
+            .ToHashSet(StringComparer.Ordinal);
         foreach (var entry in entries)
         {
             timeout.Token.ThrowIfCancellationRequested();
+            if (selectedFiles is not null && !selectedFiles.Contains(entry.FullName))
+                continue;
+
             await using var stream = entry.Open();
             var bytes = new byte[checked((int)entry.Length)];
             await stream.ReadExactlyAsync(bytes, timeout.Token);
@@ -86,7 +109,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 throw new InvalidDataException("Un identifiant de l’Assemblée ne correspond pas à son fichier dans l’archive.");
             }
 
-            CollectReports(document, rootKey, from, to, byPublication, reports, invalidPublications);
+            CollectReports(document, rootKey, from, to, byPublication, reports, invalidPublications, selectedReports);
         }
 
         var ordered = byPublication ? reports.Values.OrderBy(report => report.PublishedAt)
@@ -107,8 +130,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         var url = observed.HtmlUrl;
         var bytes = await DownloadAsync(url, MaxReportBytes, timeout.Token, "text/html");
-        var ending = Encoding.UTF8.GetString(bytes.AsSpan(Math.Max(0, bytes.Length - 256)));
-        if (!ReportEnding().IsMatch(ending))
+        if (!HasCompleteHtml(bytes))
         {
             throw new InvalidDataException("Le document HTML de l’Assemblée est incomplet.");
         }
@@ -121,6 +143,8 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             reportKey, url.AbsoluteUri, observed.Title, clock.GetUtcNow().ToString("O"), observed.PublishedAt?.ToString("O"),
             $"{reportKey}.html", "Licence ouverte Etalab", hash);
         var affiliations = ReadAffiliations(html, reportKey, timeout.Token);
+        if (ReportKey().Match(reportKey).Groups["kind"].Value == "RINF")
+            affiliations = [.. affiliations, .. ReadExplicitGroupAffiliations(html, reportKey, timeout.Token)];
         return new AssembleeHearingReportRead(observed, source, affiliations);
     }
 
@@ -131,7 +155,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         : throw new ArgumentException("La clé du rapport de l’Assemblée est invalide.", nameof(key));
 
     private static void CollectReports(JsonElement document, string rootKey, DateOnly from, DateOnly to, bool byPublication,
-        Dictionary<string, AssembleeHearingReport> reports, List<string> invalidPublications)
+        Dictionary<string, AssembleeHearingReport> reports, List<string> invalidPublications, IReadOnlySet<string>? selectedReports)
     {
         var family = ReadDocumentFamily(document).ToArray();
         var repeatedAnnexes = family.Select(item => AnnexSuffix().Match(String(item.Document, "uid") ?? ""))
@@ -144,8 +168,12 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             var key = String(notice, "uid");
             var type = String(Property(Property(notice, "classification"), "type"), "code");
             if (key is null || ReportKey().Match(key) is not { Success: true } keyMatch ||
-                (key != rootKey && !key.StartsWith(rootKey + "-", StringComparison.Ordinal)) ||
-                (type is not null && !(type is "AVIS" or "RAPP" && key.StartsWith(type, StringComparison.Ordinal))))
+                (selectedReports is not null && !selectedReports.Contains(key)) ||
+                (key != rootKey && !key.StartsWith(rootKey + "-", StringComparison.Ordinal)))
+                continue;
+
+            var kind = keyMatch.Groups["kind"].Value;
+            if (kind == "RINF" ? selectedReports is null || type != kind : type is not null && type != kind)
                 continue;
 
             var divisions = keyMatch.Groups["division"].Captures;
@@ -203,7 +231,12 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             .Select(paragraph => NormalizeText(CoverText(paragraph))).ToArray();
         var key = ReportKey().Match(report.Key);
         var number = key.Groups["number"].Value.TrimStart('0');
-        var kind = key.Groups["kind"].Value == "AVIS" ? "AVIS" : "RAPPORT";
+        var kind = key.Groups["kind"].Value switch
+        {
+            "AVIS" => "AVIS",
+            "RINF" => "RAPPORT D’INFORMATION",
+            _ => "RAPPORT"
+        };
         if (!cover.Any(line => CoverNumber().Match(line) is { Success: true } match &&
                 match.Groups["number"].Value.TrimStart('0') == number) ||
             !cover.Contains("ASSEMBLÉE NATIONALE", StringComparer.OrdinalIgnoreCase) ||
@@ -355,7 +388,13 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 if (person.Success)
                 {
                     var role = person.Groups["role"].Value;
-                    if (budgetLayout && BudgetGroupSuffix().Match(role) is { Success: true } group)
+                    if (reportKey.StartsWith("RINF", StringComparison.Ordinal) && IsGroupLabel(organization))
+                    {
+                        if (ReadExplicitGroupRole(organization, role) is not { } explicitRole)
+                            continue;
+                        role = explicitRole;
+                    }
+                    else if (budgetLayout && BudgetGroupSuffix().Match(role) is { Success: true } group)
                     {
                         const string groupPrefix = "Groupe ";
                         var namedGroup = group.Groups["organization"].Value;
@@ -425,11 +464,12 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     }
 
     private async Task<byte[]> DownloadAsync(Uri url, int byteLimit, CancellationToken cancellationToken,
-        string? expectedMediaType = null)
+        string? expectedMediaType = null, HttpContent? form = null)
     {
         using var client = clients.CreateClient(Source);
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (response.RequestMessage?.RequestUri != url)
+        using var request = new HttpRequestMessage(form is null ? HttpMethod.Get : HttpMethod.Post, url) { Content = form };
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.RequestMessage?.RequestUri is not { IsAbsoluteUri: true } responseUri || responseUri.AbsoluteUri != url.AbsoluteUri)
         {
             throw new InvalidDataException("L’Assemblée nationale n’a pas répondu directement à l’URL officielle.");
         }
@@ -448,6 +488,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         await response.Content.LoadIntoBufferAsync(byteLimit, cancellationToken);
         return await response.Content.ReadAsByteArrayAsync(cancellationToken);
     }
+
+    private static bool HasCompleteHtml(byte[] bytes) =>
+        ReportEnding().IsMatch(Encoding.UTF8.GetString(bytes.AsSpan(Math.Max(0, bytes.Length - 256))));
 
     private static JsonElement Property(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
@@ -474,7 +517,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     private static string NormalizeText(string value) =>
         Whitespace().Replace(value, " ").Trim().Normalize(NormalizationForm.FormC);
 
-    [GeneratedRegex(@"\A(?<kind>AVIS|RAPP)ANR5L17B(?<number>[0-9]{4,6})(?:-(?<division>[a-zA-Z0-9]{1,16})){0,3}\z",
+    [GeneratedRegex(@"\A(?<kind>AVIS|RAPP|RINF)ANR5L17B(?<number>[0-9]{4,6})(?:-(?<division>[a-zA-Z0-9]{1,16})){0,3}\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex ReportKey();
 

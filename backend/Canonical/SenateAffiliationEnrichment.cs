@@ -1,5 +1,4 @@
 using System.Net;
-using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Npgsql;
 
@@ -14,17 +13,7 @@ internal sealed class SenateAffiliationEnrichment(NpgsqlDataSource dataSource, S
 
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
-        SearchLead? lead;
-        await using (var connection = await dataSource.OpenConnectionAsync(token))
-        {
-            lead = await connection.QuerySingleOrDefaultAsync<SearchLead>(new CommandDefinition("""
-                SELECT given_name AS GivenName, family_name AS FamilyName, min(after_on) OVER () AS AfterOn
-                FROM knowledge.senate_affiliation_search_lead
-                WHERE request_key = @RequestKey
-                ORDER BY given_name, family_name LIMIT 1
-                """, new { claim.RequestKey }, cancellationToken: token));
-        }
-
+        var lead = await ProfessionalAffiliationSearchLead.ReadAsync(dataSource, claim.RequestKey, token);
         if (lead is null)
             return new EnrichmentResult("lead-unavailable");
 
@@ -56,8 +45,8 @@ internal sealed class SenateAffiliationEnrichment(NpgsqlDataSource dataSource, S
                 continue;
             }
 
-            var mentionsLead = MentionsLead(snapshot, lead);
-            if (!mentionsLead && !await snapshots.HasCurrentSenateHearingAsync(edition.Scope, token))
+            var mentionsLead = lead.IsMentionedIn(snapshot);
+            if (!mentionsLead && !await snapshots.HasCurrentScopeAsync(snapshot.Source, edition.Scope, token))
                 continue;
 
             var stored = await snapshots.AcceptSenateSearchResultAsync(snapshot, result.Url, claim, token);
@@ -71,18 +60,4 @@ internal sealed class SenateAffiliationEnrichment(NpgsqlDataSource dataSource, S
             : incomplete ? new EnrichmentResult("incomplete-search", TimeSpan.FromDays(30))
             : new EnrichmentResult("no-documentary-claim", TimeSpan.FromDays(90));
     }
-
-    private static bool MentionsLead(ObservationSnapshot snapshot, SearchLead lead)
-    {
-        var fullName = ObservationNames.Normalize($"{lead.GivenName} {lead.FamilyName}");
-        var people = snapshot.Observations.OfType<PersonObservation>().Where(person => person.Evidence.IsPublic
-            && ObservationNames.Normalize($"{person.GivenName} {person.FamilyName}") == fullName)
-            .Select(person => person.SourceEntityId)
-            .ToHashSet(StringComparer.Ordinal);
-        return snapshot.Observations.OfType<PositionObservation>().Any(position => position.Evidence.IsPublic
-            && people.Contains(position.PersonKey) && position.AffiliationIdentityRole == AffiliationIdentityRole.Mention
-            && (position.AffiliationHearingOn ?? position.SourcePublishedOn ?? position.Evidence.ObservedOn) > lead.AfterOn);
-    }
-
-    private sealed record SearchLead(string GivenName, string FamilyName, DateOnly AfterOn);
 }

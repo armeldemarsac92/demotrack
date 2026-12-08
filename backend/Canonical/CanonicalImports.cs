@@ -164,12 +164,18 @@ internal sealed partial class CanonicalImports(
         }
 
         var (depositedOn, reportKey) = ParseHearingSelector(selector)!.Value;
+        if (reportKey is not null)
+        {
+            var report = await hearings.ReadDepositedReportAsync(depositedOn, reportKey, token);
+            if (report is not { PublishedAt: not null })
+                throw new InvalidDataException(
+                    $"Le catalogue n’indique aucune publication web pour le rapport {reportKey} à la date de dépôt {depositedOn:yyyy-MM-dd}.");
+
+            return await ImportHearingReportsAsync([report], token, lease);
+        }
+
         var catalogue = await hearings.ReadCatalogueAsync(depositedOn, depositedOn, token);
-        var published = catalogue.Where(report => report.PublishedAt.HasValue &&
-            (reportKey is null || report.Key == reportKey)).ToArray();
-        if (reportKey is not null && published.Length == 0)
-            throw new InvalidDataException(
-                $"Le catalogue n’indique aucune publication web pour le rapport {reportKey} à la date de dépôt {depositedOn:yyyy-MM-dd}.");
+        var published = catalogue.Where(report => report.PublishedAt.HasValue).ToArray();
         if (published.Length > HearingReportLimit)
             throw new InvalidDataException(
                 $"Le catalogue indique {published.Length} rapports publiés pour le {depositedOn:yyyy-MM-dd}, au-delà de la limite de {HearingReportLimit}. Fournir un rapport avec YYYY-MM-DD/<clé du rapport>.");
@@ -241,7 +247,7 @@ internal sealed partial class CanonicalImports(
 
             if (edition.Snapshot is not { } snapshot)
             {
-                if (await store.HasCurrentSenateHearingAsync(edition.Scope, token))
+                if (await store.HasCurrentScopeAsync(SenatHearingObservations.Source, edition.Scope, token))
                 {
                     failed = true;
                     logger.LogWarning("La nouvelle édition du rapport du Sénat {Report} ne permet pas de vérifier les affiliations déjà importées.",

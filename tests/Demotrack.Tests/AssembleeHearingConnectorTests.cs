@@ -248,6 +248,54 @@ public sealed class AssembleeHearingConnectorTests
         Assert.Empty(result.Affiliations);
     }
 
+    [Fact]
+    public async Task InformationReport_RequiresTheWitnessToNameTheGroupInTheirRole()
+    {
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">Liste des personnes auditionnées<br />par le rapporteur spécial</a></p>
+            <p class="assnatANTexte"><strong>– Groupe Boréal&nbsp;*</strong></p>
+            <p class="assnatANTexte">M. Paul Martin, directeur général de Studio Boréal</p>
+            <p class="assnatANTexte">Mme Sarah Dubois, responsable des affaires publiques du groupe Boréal</p>
+            <p class="assnatANTexte">Mme Anne Bernard, conseillère juridique</p>
+            <p class="assnatANTexte">Mme Jeanne Lambert, directrice des affaires publiques du groupe Azur</p>
+            <p class="assnatANTexte">Mme Alice Leroy, directrice générale d’une filiale du groupe Boréal</p>
+            <p class="assnatAN1PARTIE"><a id="contributions">Contributions écrites</a></p>
+            <p class="assnatANTexte">M. Jean Dupont, conseiller juridique du groupe Boréal</p>
+            """, kind: "RAPPORT D’INFORMATION");
+        var connector = new AssembleeHearingConnector(
+            new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+        const string key = "RINFANR5L17B0101";
+        var report = new AssembleeHearingReport(key, "Rapport d’information fictif", new DateOnly(2024, 10, 16), null);
+
+        var affiliation = Assert.Single((await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations);
+
+        Assert.Equal("Groupe Boréal", affiliation.Organization);
+        Assert.Equal("Sarah Dubois", affiliation.RawName);
+        Assert.Equal("responsable des affaires publiques", affiliation.Role);
+        Assert.Equal($"{key}#hearing / annexe / paragraphe 3", affiliation.Locator);
+    }
+
+    [Fact]
+    public async Task InformationReport_AGroupHeadingAloneDoesNotEstablishEmployment()
+    {
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">Liste des personnes auditionnées</a></p>
+            <p><strong>Groupe Boréal</strong></p>
+            <p>Mme Anne Bernard, conseillère juridique</p>
+            <p>M. Paul Martin, responsable des affaires publiques du groupe Boréal</p>
+            """, kind: "RAPPORT D’INFORMATION");
+        var connector = new AssembleeHearingConnector(
+            new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+        const string key = "RINFANR5L17B0101";
+        var report = new AssembleeHearingReport(key, "Rapport d’information fictif", new DateOnly(2024, 10, 16), null);
+
+        var affiliation = Assert.Single((await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations);
+
+        Assert.Equal("Groupe Boréal", affiliation.Organization);
+        Assert.Equal("Paul Martin", affiliation.RawName);
+        Assert.Equal("responsable des affaires publiques", affiliation.Role);
+    }
+
     [Theory]
     [InlineData("matching-annex")]
     [InlineData("wrong-subject")]

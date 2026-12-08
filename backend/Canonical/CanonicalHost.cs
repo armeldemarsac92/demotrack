@@ -81,10 +81,11 @@ internal static class CanonicalHost
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
             or ["identity", "revoke" or "restore"]
             or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source or HatvpMobilityOpinionObservations.Source
-                or EmployerAffiliationConnector.Source or SenateAffiliationEnrichment.Source or GroupeSosNewsConnector.Source]
+                or EmployerAffiliationConnector.Source or SenateAffiliationEnrichment.Source
+                or AssembleeAffiliationEnrichment.Source or GroupeSosNewsConnector.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation|senate-affiliation-search|groupe-sos-news>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation|senate-affiliation-search|assemblee-affiliation-search|groupe-sos-news>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -450,6 +451,7 @@ internal static class CanonicalHost
         services.AddSingleton<IEnrichmentProvider, HatvpMobilityOpinionEnrichment>();
         services.AddSingleton<IEnrichmentProvider, EmployerAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider, SenateAffiliationEnrichment>();
+        services.AddSingleton<IEnrichmentProvider, AssembleeAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider, GroupeSosAffiliationEnrichment>();
         services.AddSingleton<CanonicalEnrichment>();
     }
