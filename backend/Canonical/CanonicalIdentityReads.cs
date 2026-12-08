@@ -140,12 +140,18 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                 ) AS documentary ON true
                 LEFT JOIN LATERAL (
                     SELECT jsonb_agg(jsonb_build_object(
-                        'kind', entry.kind, 'observationId', observation.id, 'locator', observation.locator,
+                        'kind', entry.kind, 'observationId', observation.id,
+                        'locator', CASE WHEN entry.kind = 'appointment_issuer' THEN issuer.cabinet_issuer->>'authorityLocator'
+                            ELSE observation.locator END,
                         'key', document.external_id, 'producer', document.producer,
                         'document', document.title, 'source', document.source, 'license', document.license,
                         'version', document.version, 'sha256', document.sha256, 'collectedAt', document.collected_at,
-                        'documentUrl', document.url, 'contextLocator', decision.context_locator,
+                        'documentUrl', document.url,
+                        'contextLocator', CASE WHEN entry.kind = 'appointment_issuer' THEN issuer.cabinet_issuer->>'signatureLocator'
+                            ELSE decision.context_locator END,
                         'url', CASE
+                            WHEN entry.kind = 'appointment_issuer'
+                                THEN 'https://www.legifrance.gouv.fr/jorf/id/' || decision.text_id
                             WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
                                 THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
                             WHEN link.method IN ('lobbying_documented_management', 'lobbying_documented_cabinet')
@@ -159,7 +165,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                         UNION ALL
                         SELECT piece.* FROM (VALUES
                             (1, 'former_office', link.claim_observation_id),
-                            (2, 'appointment', link.decision_observation_id)
+                            (2, 'appointment', link.decision_observation_id),
+                            (3, 'appointment_issuer', link.decision_observation_id)
                         ) AS piece(ordinal, kind, observation_id)
                         WHERE link.method = 'nominal_document' AND link.reference_id IS NULL
                     ) AS entry
@@ -170,6 +177,9 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                     LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
                     JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
                     LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = observation.id
+                    LEFT JOIN read_model.cabinet_appointment_issuer AS issuer
+                        ON entry.kind = 'appointment_issuer' AND issuer.observation_id = observation.id
+                    WHERE entry.kind <> 'appointment_issuer' OR issuer.observation_id IS NOT NULL
                 ) AS pieces ON link.method IN ('government_appointment', 'senate_biography_mandates',
                     'lobbying_documented_management', 'documented_parliamentary_career', 'lobbying_documented_cabinet')
                     OR (link.method = 'nominal_document' AND link.reference_id IS NULL)

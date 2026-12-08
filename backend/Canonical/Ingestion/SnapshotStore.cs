@@ -281,6 +281,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         }
 
         var incremental = snapshot.ReplacedArticles is not null;
+        if (snapshot.ReplacedNominalTexts is not null && (!incremental || snapshot.Source != JorfConnector.Source))
+            throw new InvalidDataException("Seule une archive quotidienne JORF peut modifier le périmètre des versions d’acte.");
         if (registry)
         {
             var latest = await connection.QuerySingleOrDefaultAsync<RegistryWatermark>(new CommandDefinition(
@@ -376,12 +378,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             """
             INSERT INTO ingestion.batch (
                 id, source, revision, document_id, contract_version, received, rejected, coverage_start, coverage_end,
-                publication_mode, edition_order, publication_scope, provider_revision)
+                publication_mode, edition_order, publication_scope, provider_revision, nominal_text_scope_complete)
             VALUES (@id, @Source, @revision, @documentId, @ContractVersion, @Received, @Rejected, @CoverageStart, @CoverageEnd,
-                    @mode, @EditionOrder, @scope, @ProviderRevision)
+                    @mode, @EditionOrder, @scope, @ProviderRevision, @nominalTextScopeComplete)
             """, new { id, snapshot.Source, revision, documentId, ObservationSnapshot.ContractVersion,
                 snapshot.Received, snapshot.Rejected, snapshot.CoverageStart, snapshot.CoverageEnd,
-                mode = incremental ? "incremental" : "snapshot", snapshot.EditionOrder, scope, snapshot.ProviderRevision });
+                mode = incremental ? "incremental" : "snapshot", snapshot.EditionOrder, scope, snapshot.ProviderRevision,
+                nominalTextScopeComplete = snapshot.ReplacedNominalTexts is not null });
 
         if (snapshot.ReplacedArticles is { Length: > 0 } articles)
         {
@@ -394,6 +397,18 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 """, new { id, texts = scopes.Select(item => item.TextId).ToArray(),
                     articles = scopes.Select(item => item.ArticleId).ToArray(),
                     dates = scopes.Select(item => item.PublishedOn.ToDateTime(TimeOnly.MinValue)).ToArray() });
+        }
+
+        if (snapshot.ReplacedNominalTexts is { Count: > 0 } nominalTexts)
+        {
+            var texts = nominalTexts.Distinct().ToArray();
+            await ExecuteAsync(
+                """
+                INSERT INTO ingestion.nominal_text_scope (batch_id, text_id, published_on)
+                SELECT @id, scope.text_id, scope.published_on
+                FROM unnest(@texts, @dates::date[]) AS scope(text_id, published_on)
+                """, new { id, texts = texts.Select(item => item.TextId).ToArray(),
+                    dates = texts.Select(item => item.PublishedOn.ToDateTime(TimeOnly.MinValue)).ToArray() });
         }
 
         var count = await write(connection, transaction, id, previous, cancellationToken);

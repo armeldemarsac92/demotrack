@@ -17,7 +17,7 @@ internal static class ObservationStaging
             sector text, original_type text, former_names text[], identifiers text[], invalid_siret boolean,
             subject_key text, object_key text, temporal_status text, effective_from date, effective_to date,
             text_id text, article_id text, excerpt text, published_on date, signed_on date,
-            context_locator text, context_excerpt text, government_act_silent boolean, government_act_article_ids text[],
+            context_locator text, context_excerpt text, government_act_silent boolean, government_act_article_ids text[], cabinet_issuer jsonb,
             withdrawal_scopes text[], withdrawal_ids text[], carry_withdrawals boolean[], withdrawal_group text,
             withdrawal_group_member text,
             effective_from_precision text, effective_to_precision text, effective_from_raw text, effective_to_raw text,
@@ -182,11 +182,11 @@ internal static class ObservationStaging
 
         INSERT INTO ingestion.nominal_decision_observation (
             observation_id, batch_id, person_key, decision_kind, text_id, article_id, title, excerpt, published_on,
-            signed_on, effective_on, context_locator, context_excerpt, government_act_silent, government_act_article_ids)
+            signed_on, effective_on, context_locator, context_excerpt, government_act_silent, government_act_article_ids, cabinet_issuer)
         SELECT stage.observation_id, @id, stage.subject_key, stage.business_kind, stage.text_id, stage.article_id,
                stage.first_label, stage.excerpt, stage.published_on, stage.signed_on, stage.effective_from,
                stage.context_locator, stage.context_excerpt, coalesce(stage.government_act_silent, false),
-               coalesce(stage.government_act_article_ids, '{}'::text[])
+               coalesce(stage.government_act_article_ids, '{}'::text[]), stage.cabinet_issuer
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'nominal_decision';
 
@@ -297,7 +297,7 @@ internal static class ObservationStaging
                 entity_key, first_label, second_label, normalized_label, business_kind, sector, original_type,
                 former_names, identifiers, invalid_siret, subject_key, object_key, temporal_status,
                 effective_from, effective_to, text_id, article_id, excerpt, published_on, signed_on,
-                context_locator, context_excerpt, government_act_silent, government_act_article_ids,
+                context_locator, context_excerpt, government_act_silent, government_act_article_ids, cabinet_issuer,
                 withdrawal_scopes, withdrawal_ids, carry_withdrawals, withdrawal_group, withdrawal_group_member,
                 effective_from_precision, effective_to_precision, effective_from_raw, effective_to_raw,
                 temporal_conflict, declared_retained, source_published_on, provider_id, provider_version, filed_value, filed_precision,
@@ -356,6 +356,11 @@ internal static class ObservationStaging
                 throw new InvalidDataException("La preuve JORF du silence du décret ne correspond pas à ses articles.");
             }
             await WriteListAsync(governmentActArticleIds);
+            if (decision?.CabinetIssuer is { } cabinetIssuer)
+                await import.WriteAsync(JsonSerializer.Serialize(cabinetIssuer, JsonSerializerOptions.Web),
+                    NpgsqlDbType.Jsonb, cancellationToken);
+            else
+                await import.WriteNullAsync(cancellationToken);
             var withdrawalKeys = evidence.WithdrawalKeys?.GroupBy(key => (key.Scope, key.Key))
                 .Select(group => group.MaxBy(key => key.CarryForward)!).ToArray();
             await WriteListAsync(withdrawalKeys?.Select(key => key.Scope).ToArray());

@@ -10,7 +10,8 @@ internal sealed record DatedAppointmentCandidate(
     string PositionKind, DateOnly ClaimedStart, DateOnly ClaimedEnd, DateOnly ObservedOn,
     string DecisionKind, string ArticleId, string Title, string Excerpt, string Locator,
     string? ContextExcerpt, string? ContextLocator, DateOnly PublishedOn, DateOnly? SignedOn,
-    DateOnly? EffectiveOn, bool GovernmentActSilent);
+    DateOnly? EffectiveOn, bool GovernmentActSilent, string? TextId = null, string? AuthorityExcerpt = null,
+    string? AuthorityLocator = null, string? SignatureExcerpt = null, string? SignatureLocator = null);
 
 internal static partial class DatedAppointmentRule
 {
@@ -18,6 +19,7 @@ internal static partial class DatedAppointmentRule
     private const string NamedPerson = @"(?:M\.|Mme) (?<name>[^,.;:!?\r\n]+?)";
     private const string OfficeWithDate = @"(?<role>[^,.;:!?\r\n]+?(?:, délégué(?:e)? auprès [^,.;:!?\r\n]+?)?),? " +
         @"à compter du (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\.?\z";
+    private const string JorfArchivePath = @"(?<archive>(?:[0-9]{8}-[0-9]{6}/)?jorf/global)";
 
     internal static bool Corroborates(DatedAppointmentCandidate candidate)
     {
@@ -25,6 +27,12 @@ internal static partial class DatedAppointmentRule
             return false;
 
         var claimedRole = ObservationNames.Normalize(candidate.ClaimedRole);
+        if (candidate.PositionKind == "ministerial_cabinet"
+            && (candidate.ContextExcerpt is not null || candidate.ContextLocator is not null))
+        {
+            return CollectiveCabinetAppointmentMatches(candidate, claimedRole);
+        }
+
         return IsHighCommissioner(claimedRole)
             ? GovernmentAppointmentMatches(candidate, claimedRole)
             : candidate.EffectiveOn == candidate.ClaimedStart && ReadDatedClause(candidate) == candidate.ClaimedStart;
@@ -72,7 +80,7 @@ internal static partial class DatedAppointmentRule
     private static bool GovernmentAppointmentMatches(DatedAppointmentCandidate candidate, string claimedRole)
     {
         if (candidate.PositionKind != "administrative_assignment" || candidate.SignedOn is not { } signedOn
-            || signedOn > candidate.PublishedOn || !HasGovernmentArticleLocators(candidate)
+            || signedOn > candidate.PublishedOn || ReadSameArticleLocators(candidate) is null
             || JorfConnector.ReadGovernmentAppointmentProof(candidate.Title, candidate.ArticleId,
                 candidate.Excerpt, candidate.ContextExcerpt, signedOn) is not { GovernmentRole: { } governmentRole } fact
             || !JorfAppointmentEvidence.SameName(candidate.SubjectName, fact.PersonName)
@@ -88,12 +96,64 @@ internal static partial class DatedAppointmentRule
             : candidate.GovernmentActSilent && fact.EffectiveAt is null && signedOn == candidate.ClaimedStart;
     }
 
-    private static bool HasGovernmentArticleLocators(DatedAppointmentCandidate candidate)
+    private static bool CollectiveCabinetAppointmentMatches(DatedAppointmentCandidate candidate, string claimedRole)
+    {
+        if (candidate.EffectiveOn != candidate.ClaimedStart || candidate.SignedOn is not { } signedOn
+            || signedOn > candidate.PublishedOn || candidate.ContextExcerpt is not { } heading
+            || candidate.AuthorityExcerpt is not { } authority || candidate.SignatureExcerpt is not { } signature
+            || !HasCabinetLocators(candidate)
+            || JorfConnector.ReadCollectiveCabinetAppointment(heading, candidate.Excerpt) is not { } appointment
+            || JorfConnector.ReadCabinetAppointmentTitle(candidate.Title, signedOn) is not { } titleAuthority
+            || !JorfConnector.SameCabinetAuthorityRole(appointment.AuthorityRole, titleAuthority)
+            || appointment.EffectiveOn != candidate.ClaimedStart
+            || !JorfAppointmentEvidence.SameName(candidate.SubjectName, appointment.PersonName)
+            || JorfConnector.ReadCabinetSignatory(authority, signature) is not { } signatory
+            || signatory.SignedOn != signedOn
+            || !JorfConnector.SameCabinetAuthorityRole(appointment.AuthorityRole, signatory.AuthorityRole))
+        {
+            return false;
+        }
+
+        var cabinet = NamedCabinet().Match(candidate.ClaimedOrganization.Trim());
+        if (!cabinet.Success || !JorfAppointmentEvidence.SameName(cabinet.Groups["name"].Value, signatory.Name)
+            || ObservationNames.Normalize(cabinet.Groups["office"].Value) != ObservationNames.Normalize(signatory.Portfolio))
+        {
+            return false;
+        }
+
+        var officialRole = ObservationNames.Normalize(appointment.Role);
+        return claimedRole == officialRole
+            || claimedRole == officialRole + " au sein du " + ObservationNames.Normalize(candidate.ClaimedOrganization);
+    }
+
+    private static bool HasCabinetLocators(DatedAppointmentCandidate candidate)
+    {
+        if (candidate.TextId is not { } textId || candidate.AuthorityLocator is not { } authority
+            || candidate.SignatureLocator is not { } signature || ReadSameArticleLocators(candidate) is not { } article)
+        {
+            return false;
+        }
+
+        var (line, heading) = article;
+        var visa = CabinetVisaLocator().Match(authority);
+        var articleFile = CabinetArticlePath().Match(line.Groups["path"].Value);
+        var versionPath = visa.Groups["path"].Value;
+        return !heading.Groups["plural"].Success && !line.Groups["plural"].Success
+            && !heading.Groups["lastSegment"].Success && !line.Groups["lastSegment"].Success
+            && int.TryParse(heading.Groups["firstSegment"].ValueSpan, out var headingSegment)
+            && int.TryParse(line.Groups["firstSegment"].ValueSpan, out var lineSegment) && headingSegment < lineSegment
+            && articleFile.Success && articleFile.Groups["id"].Value == candidate.ArticleId
+            && visa.Success && visa.Groups["text"].Value == textId && visa.Groups["id"].Value == textId
+            && articleFile.Groups["archive"].Value == visa.Groups["archive"].Value
+            && signature == $"{versionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({textId})";
+    }
+
+    private static (Match Clause, Match Context)? ReadSameArticleLocators(DatedAppointmentCandidate candidate)
     {
         if (candidate.ContextExcerpt is null || candidate.ContextLocator is null
             || candidate.ContextLocator == candidate.Locator)
         {
-            return false;
+            return null;
         }
 
         var clause = ArticleLocator().Match(candidate.Locator);
@@ -101,7 +161,8 @@ internal static partial class DatedAppointmentRule
         return clause.Success && context.Success
             && clause.Groups["article"].Value == candidate.ArticleId
             && context.Groups["article"].Value == candidate.ArticleId
-            && clause.Groups["path"].Value == context.Groups["path"].Value;
+            && clause.Groups["path"].Value == context.Groups["path"].Value
+            ? (clause, context) : null;
     }
 
     private static bool MatchesDelegatedOffice(string claimedRole, string organization, string officialRole)
@@ -140,7 +201,20 @@ internal static partial class DatedAppointmentRule
         @"(?:du|au|au sein du) (?<organization>ministere .+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex MinistryRole();
 
-    [GeneratedRegex(@"\A(?<path>.+) :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segments? [1-9][0-9]*(?:–[1-9][0-9]*)? \((?<article>JORFARTI[0-9]{12})\)\z",
+    [GeneratedRegex(@"\Acabinet de (?:Monsieur|Madame) (?<name>[^,;]+), alors (?<office>[^;]+)\z",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex NamedCabinet();
+
+    [GeneratedRegex(@"\A(?<path>" + JorfArchivePath + @"/texte/version/JORF/TEXT/(?:[0-9]{2}/){5}(?<id>JORFTEXT[0-9]{12})\.xml)" +
+        @" :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 \((?<text>JORFTEXT[0-9]{12})\)\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex CabinetVisaLocator();
+
+    [GeneratedRegex(@"\A" + JorfArchivePath + @"/article/JORF/ARTI/(?:[0-9]{2}/){5}(?<id>JORFARTI[0-9]{12})\.xml\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex CabinetArticlePath();
+
+    [GeneratedRegex(@"\A(?<path>.+) :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment(?<plural>s)? (?<firstSegment>[1-9][0-9]*)(?:–(?<lastSegment>[1-9][0-9]*))? \((?<article>JORFARTI[0-9]{12})\)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ArticleLocator();
 }

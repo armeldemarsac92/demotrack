@@ -13,7 +13,8 @@ internal static class NominalDecisionProjection
         if (incremental)
         {
             await connection.ExecuteAsync(new CommandDefinition(
-                SelectTouchedArticles + CaptureTouchedReferences + CaptureTouchedDecisionNames + RemoveTouchedDecisions +
+                SelectTouchedArticles + AdvanceTextVersions + CaptureCabinetCoverageChanges +
+                CaptureTouchedReferences + CaptureTouchedDecisionNames + RemoveTouchedDecisions +
                 WriteDecisions + PublishTouchedPeople + CaptureTouchedDecisionNames,
                 parameters, transaction, cancellationToken: token));
             return;
@@ -346,6 +347,59 @@ internal static class NominalDecisionProjection
         SELECT text_id, article_id FROM advanced;
         """;
 
+    private const string AdvanceTextVersions = """
+        WITH advanced AS (
+            INSERT INTO knowledge.nominal_text_revision AS current (source, text_id, edition_order, batch_id)
+            SELECT @source, version.text_id, batch.edition_order, batch.id
+            FROM ingestion.nominal_text_scope AS version
+            JOIN ingestion.batch AS batch ON batch.id = version.batch_id
+            JOIN ingestion.batch AS baseline ON baseline.id = @baselineId
+            WHERE version.batch_id = @importId AND (
+                batch.edition_order > baseline.edition_order
+                OR version.published_on NOT BETWEEN baseline.coverage_start AND baseline.coverage_end
+            )
+            ON CONFLICT (source, text_id) DO UPDATE
+            SET edition_order = EXCLUDED.edition_order, batch_id = EXCLUDED.batch_id
+            WHERE EXCLUDED.edition_order > current.edition_order OR (
+                EXCLUDED.edition_order = current.edition_order AND EXISTS (
+                    SELECT FROM ingestion.batch AS previous WHERE previous.id = current.batch_id AND previous.revision < @revision
+                )
+            )
+            RETURNING text_id
+        )
+        INSERT INTO nominal_changed_name (name)
+        SELECT DISTINCT decision.normalized_name
+        FROM advanced
+        JOIN read_model.projected_nominal_decision AS decision ON decision.source = @source AND decision.text_id = advanced.text_id
+        JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
+        WHERE detail.cabinet_issuer IS NOT NULL AND EXISTS (
+            SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
+        )
+        ON CONFLICT DO NOTHING;
+        """;
+
+    // A legacy daily archive may have revised only a version file. Revisit earlier
+    // issuer proofs when such an archive arrives or is remapped with complete scope.
+    private const string CaptureCabinetCoverageChanges = """
+        INSERT INTO nominal_changed_name (name)
+        SELECT DISTINCT decision.normalized_name
+        FROM ingestion.batch AS edition
+        JOIN read_model.projected_nominal_decision AS decision ON decision.source = edition.source
+        JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
+        JOIN ingestion.batch AS proof ON proof.id = detail.batch_id
+        WHERE edition.id = @importId AND edition.source = 'jorf' AND detail.cabinet_issuer IS NOT NULL
+          AND (edition.edition_order, edition.revision) > (proof.edition_order, proof.revision)
+          AND (NOT edition.nominal_text_scope_complete OR EXISTS (
+              SELECT FROM ingestion.batch AS legacy
+              WHERE legacy.source = edition.source AND legacy.edition_order = edition.edition_order
+                AND legacy.publication_mode = 'incremental' AND NOT legacy.nominal_text_scope_complete
+          ))
+          AND EXISTS (
+              SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
+          )
+        ON CONFLICT DO NOTHING;
+        """;
+
     private const string CaptureTouchedReferences = """
         INSERT INTO nominal_changed_reference (id)
         SELECT DISTINCT reference.id
@@ -382,6 +436,7 @@ internal static class NominalDecisionProjection
     private const string RemoveSnapshot = ReplaceScopeClaims + """
         DELETE FROM read_model.projected_nominal_decision WHERE source = @source;
         DELETE FROM knowledge.nominal_article_revision WHERE source = @source;
+        DELETE FROM knowledge.nominal_text_revision WHERE source = @source;
         """;
 
     private const string WriteDecisions = """

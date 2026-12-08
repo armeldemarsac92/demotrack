@@ -8,6 +8,12 @@ public sealed class DatedAppointmentRuleTests
 {
     private const string ArticleId = "JORFARTI000000000001";
     private const string ArticleLocator = "jorf/global/" + ArticleId + ".xml :: /ARTICLE/BLOC_TEXTUEL/CONTENU, ";
+    private const string CabinetTextId = "JORFTEXT000000000001";
+    private const string CabinetVersionPath = "jorf/global/texte/version/JORF/TEXT/00/00/00/00/00/" + CabinetTextId + ".xml";
+    private const string CabinetArticleLocator = "jorf/global/article/JORF/ARTI/00/00/00/00/00/" + ArticleId +
+        ".xml :: /ARTICLE/BLOC_TEXTUEL/CONTENU, ";
+    private const string CabinetAuthority = "ministre délégué auprès du ministre de la cohésion, chargé de l’aménagement";
+    private const string CabinetRole = "Conseillère affaires européennes et prévention des inondations";
     private const string Heading = "Sont nommés membres du Gouvernement et participent au conseil des ministres pour les affaires relevant de leurs attributions :";
     private const string Delegation = "Elle est déléguée auprès de la ministre de la transition écologique ;";
     private static readonly DateOnly Signature = new(2019, 9, 3);
@@ -90,6 +96,96 @@ public sealed class DatedAppointmentRuleTests
             Excerpt = "Mme Camille Robin est nommée directrice générale des études."
         }));
         Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedStart = nomination.ClaimedEnd }));
+    }
+
+    [Fact]
+    public void CorroboratesACollectiveAppointmentFromTheNamedCabinetAndExplicitDate()
+    {
+        var nomination = CabinetNomination();
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.True(DatedAppointmentRule.Corroborates(nomination with { ClaimedRole = CabinetRole }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedRole = "Conseillère affaires européennes au sein du " + nomination.ClaimedOrganization
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimantName = "Camille Perrin", SubjectName = "Camille Perrin"
+        }));
+    }
+
+    [Fact]
+    public void RequiresTheSameNamedSignatoryAndFullPortfolioInTheIndependentClaim()
+    {
+        var nomination = CabinetNomination() with { ClaimedRole = CabinetRole };
+
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            SignatureExcerpt = nomination.SignatureExcerpt!.Replace("Jules Perrin", "Julien Perrin", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = "cabinet du ministre délégué chargé de l’aménagement"
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = nomination.ClaimedOrganization + " et des transports"
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            AuthorityExcerpt = nomination.AuthorityExcerpt!.Replace("de la cohésion", "des transports", StringComparison.Ordinal)
+        }));
+    }
+
+    [Fact]
+    public void RequiresCollectiveAppointmentExcerptsFromTheSameArticleAndTextVersion()
+    {
+        var nomination = CabinetNomination();
+
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ContextLocator = nomination.ContextLocator!.Replace("/global/", "/other/", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ContextLocator = nomination.ContextLocator!.Replace("segment 1", "segment 4", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            AuthorityLocator = nomination.AuthorityLocator!.Replace("segment 1", "segment 2", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            SignatureLocator = nomination.SignatureLocator!.Replace("/global/", "/other/", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            AuthorityLocator = "20250102-120000/" + nomination.AuthorityLocator,
+            SignatureLocator = "20250102-120000/" + nomination.SignatureLocator
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { TextId = "JORFTEXT000000000002" }));
+    }
+
+    [Fact]
+    public void RequiresTheSignatureDateAndExplicitCollectiveEffectiveDate()
+    {
+        var nomination = CabinetNomination();
+
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignedOn = nomination.SignedOn!.Value.AddDays(-1) }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Title = nomination.Title.Replace("de la cohésion", "des transports", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { EffectiveOn = null }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = nomination.Excerpt.Replace(", à compter du 8 janvier 2025", "", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedStart = nomination.ClaimedStart.AddDays(1), EffectiveOn = nomination.ClaimedStart.AddDays(1)
+        }));
     }
 
     [Fact]
@@ -190,4 +286,36 @@ public sealed class DatedAppointmentRuleTests
         "Mme Camille Robin est nommée directrice générale des études, à compter du 8 janvier 2025.",
         ArticleLocator + $"segment 1 ({ArticleId})", null, null, new DateOnly(2025, 1, 2), new DateOnly(2025, 1, 1),
         new DateOnly(2025, 1, 8), false);
+
+    private static DatedAppointmentCandidate CabinetNomination()
+    {
+        const string page = """
+            Avis n° 2025-203 du 20 janvier 2025 relatif à la mobilité professionnelle de Madame Camille Robin
+            LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+            Rend l’avis suivant :
+            1. Le ministre des solidarités a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+            de Madame Camille Robin, conseillère affaires européennes et prévention des inondations au sein du cabinet de
+            Monsieur Jules Perrin, alors ministre délégué chargé de l’aménagement du 8 janvier 2025 au 16 janvier 2025.
+            2. Cette activité est envisagée.
+            """;
+        var subject = Assert.IsType<HatvpMobilitySubject>(
+            HatvpMobilityOpinionConnector.Extract(page, "2025-A-203", new(2025, 1, 20)));
+        var office = Assert.Single(subject.Offices);
+        return InstitutionalNomination() with
+        {
+            ClaimedRole = office.Title,
+            ClaimedOrganization = office.Organization,
+            PositionKind = office.Kind,
+            Title = "Arrêté du 1er janvier 2025 portant nomination au cabinet du " + CabinetAuthority,
+            Excerpt = "Mme Camille ROBIN, conseillère affaires européennes et prévention des inondations, à compter du 8 janvier 2025.",
+            Locator = CabinetArticleLocator + $"segment 3 ({ArticleId})",
+            ContextExcerpt = $"Sont nommés au cabinet du {CabinetAuthority} :",
+            ContextLocator = CabinetArticleLocator + $"segment 1 ({ArticleId})",
+            TextId = CabinetTextId,
+            AuthorityExcerpt = $"Le {CabinetAuthority},",
+            AuthorityLocator = $"{CabinetVersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({CabinetTextId})",
+            SignatureExcerpt = "Fait le 1er janvier 2025.\nJules Perrin",
+            SignatureLocator = $"{CabinetVersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({CabinetTextId})"
+        };
+    }
 }

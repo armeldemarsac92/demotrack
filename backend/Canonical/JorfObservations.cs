@@ -60,7 +60,7 @@ internal sealed class JorfObservations(JorfConnector connector)
                 observations.Add(new NominalDecisionObservation(evidence, personId, fact.Kind, act.JorfText,
                     fact.ArticleId, act.Title, fact.Excerpt, publishedOn, signedOn, ReadOptionalDate(fact.EffectiveAt),
                     fact.ContextLocator, fact.ContextExcerpt, fact.GovernmentActSilent,
-                    fact.GovernmentActSilent ? act.GovernmentActArticleIds : null));
+                    fact.GovernmentActSilent ? act.GovernmentActArticleIds : null, fact.CabinetIssuer));
             }
         }
 
@@ -70,7 +70,9 @@ internal sealed class JorfObservations(JorfConnector connector)
             observations, received, Rejected: 0, MinimumCoverage: snapshot.Stock is null ? DailyCoverage : StockCoverage,
             CoverageStart: snapshot.Stock?.Start, CoverageEnd: snapshot.Stock?.End, EditionOrder: snapshot.EditionOrder,
             ReplacedArticles: snapshot.ReplacedArticles?.Select(scope =>
-                new NominalArticleScope(scope.TextId, scope.ArticleId, scope.PublishedOn)).ToArray());
+                new NominalArticleScope(scope.TextId, scope.ArticleId, scope.PublishedOn)).ToArray(),
+            ReplacedNominalTexts: snapshot.ReplacedTexts?.Select(scope =>
+                new NominalTextScope(scope.TextId, scope.PublishedOn)).ToArray());
     }
 
     private static DateOnly ReadDate(string value) => DateOnly.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture);

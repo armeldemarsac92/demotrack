@@ -61,6 +61,7 @@ const proofLabels = {
   directory_affiliation: ["Affectation dans l’annuaire de l’État", "administrative"],
   former_office: ["Fonction antérieure documentée par la HATVP", "administrative"],
   appointment: ["Acte de nomination au Journal officiel", "official-act"],
+  appointment_issuer: ["Autorité et signature de l’acte", "official-act"],
   declaration: ["Identité dans la déclaration HATVP", "declaration"],
   declared_mandate: ["Début du mandat déclaré à la HATVP", "declaration"],
   senate_member: ["Fiche parlementaire de référence", "parliamentary-record"],

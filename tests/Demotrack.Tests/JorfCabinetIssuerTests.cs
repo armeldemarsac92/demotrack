@@ -1,0 +1,168 @@
+using System.Formats.Tar;
+using System.IO.Compression;
+using System.Text;
+using Demotrack.Canonical;
+using Demotrack.Ingestion;
+using Xunit;
+
+namespace Demotrack.Tests;
+
+public sealed class JorfCabinetIssuerTests
+{
+    private const string Archive = "JORF_20250109-000000.tar.gz";
+    private const string Prefix = "20250109-000000/jorf/global/";
+    private const string TextId = "JORFTEXT000000000001";
+    private const string ArticleId = "JORFARTI000000000001";
+    private const string VersionPath = "texte/version/JORF/TEXT/" + TextId + ".xml";
+    private const string Office = "ministre déléguée auprès de la ministre de l’aménagement, du logement et de la nature, chargée des littoraux";
+    private const string Authority = "La " + Office + ",";
+    private const string Heading = "Sont nommés au cabinet de la " + Office + " :";
+    private const string VersionTitle = "Arrêté du 1er janvier 2025 portant nomination au cabinet de la " + Office;
+    private const string Nominee = "Mme Camille ROBIN, conseillère aménagement, logement et environnement, à compter du 8 janvier 2025 ;";
+
+    [Theory]
+    [InlineData("Fait le 1er janvier 2025.", Heading, VersionTitle, true)]
+    [InlineData("Fait le 1er janvier 2025.", Heading, null, true)]
+    [InlineData("Fait le 2 janvier 2025.", Heading, VersionTitle, false)]
+    [InlineData("Fait le 1er janvier 2025.", "Sont nommés au cabinet de la ministre déléguée auprès de la ministre de l’aménagement, chargée de la forêt :", VersionTitle, false)]
+    public async Task MapsPublisherProofForMatchedOfficeAndDate(string dateLine, string heading, string? articleTitle, bool hasIssuer)
+    {
+        var snapshot = await ReadDailyArchive(dateLine, heading, articleTitle: articleTitle);
+        var decisions = snapshot.Observations.OfType<NominalDecisionObservation>();
+        var decision = Assert.Single(decisions, decision => decision.Excerpt == Nominee);
+        var undated = Assert.Single(decisions, decision => decision.Excerpt.StartsWith("M. Noé", StringComparison.Ordinal));
+        Assert.Null(undated.CabinetIssuer);
+        Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
+        Assert.Equal(heading, decision.ContextExcerpt);
+
+        if (hasIssuer)
+        {
+            const string signature = "Fait le 1er janvier 2025.\nAlix Blanc";
+            Assert.Equal(new JorfCabinetSignatory("Alix Blanc", Office, "ministre déléguée chargée des littoraux",
+                new DateOnly(2025, 1, 1)), JorfConnector.ReadCabinetSignatory(Authority, signature));
+            Assert.Equal(new JorfCollectiveCabinetAppointment("Camille ROBIN", "conseillère aménagement, logement et environnement",
+                Office, new DateOnly(2025, 1, 8)), JorfConnector.ReadCollectiveCabinetAppointment(heading, Nominee));
+            Assert.Equal(new JorfCabinetIssuer(Authority,
+                $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
+                signature,
+                $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
+        }
+        else
+        {
+            Assert.Null(decision.CabinetIssuer);
+        }
+    }
+
+    [Theory]
+    [InlineData("Fait le 1er janvier 2025.\nPour la ministre et par délégation :\nAlix Blanc")]
+    [InlineData("Fait le 1er janvier 2025.\nAlix Blanc\nJean Fleury")]
+    [InlineData("Fait le 31 février 2025.\nAlix Blanc")]
+    [InlineData("Fait le 1er janvier 2025.\nAlix Blanc et Jean Fleury")]
+    public void RejectsAnInvalidSingleMinisterSignature(string signature)
+    {
+        Assert.Null(JorfConnector.ReadCabinetSignatory(Authority, signature));
+    }
+
+    [Fact]
+    public void PreservesTheMasculineMinisterialGradeInThePortfolio()
+    {
+        const string office = "ministre délégué auprès du ministre de l’aménagement, chargé des littoraux";
+        Assert.Equal(new JorfCabinetSignatory("Quentin Dupont", office, "ministre délégué chargé des littoraux",
+            new DateOnly(2025, 1, 1)),
+            JorfConnector.ReadCabinetSignatory($"Le {office},", "Fait le 1er janvier 2025.\nQuentin Dupont"));
+    }
+
+    [Theory]
+    [InlineData("Arrêté du 1er janvier 2025 portant nomination au cabinet du ministre délégué auprès du ministre de l’aménagement, chargé de la forêt", null, null)]
+    [InlineData("Arrêté du 2 janvier 2025 portant nomination au cabinet de la " + Office, null, null)]
+    [InlineData("Arrêté du 1er janvier 2025 portant cessation de fonctions au cabinet de la " + Office, null, null)]
+    [InlineData(VersionTitle, "Arrêté du 2 janvier 2025 portant nomination au cabinet de la " + Office, null)]
+    [InlineData(VersionTitle, null, "Le ministre délégué auprès du ministre de l’aménagement, chargé de la forêt,")]
+    public async Task KeepsTheNominationWhenTheDocumentsDisagree(
+        string versionTitle, string? articleTitle, string? extraAuthority)
+    {
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", Heading, versionTitle, articleTitle, extraAuthority);
+        var nomination = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>(), decision => decision.Excerpt == Nominee);
+        Assert.Null(nomination.CabinetIssuer);
+    }
+
+    [Theory]
+    [InlineData(VersionTitle)]
+    [InlineData(null)]
+    [InlineData("Version révisée")]
+    public async Task KeepsTextReplacementFromAVersionOnlyDailyArchive(string? versionTitle)
+    {
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, versionTitle);
+        Assert.Empty(snapshot.Observations);
+        Assert.Empty(snapshot.ReplacedArticles!);
+        Assert.Equal(new NominalTextScope(TextId, new DateOnly(2025, 1, 9)), Assert.Single(snapshot.ReplacedNominalTexts!));
+    }
+
+    [Fact]
+    public async Task IgnoresInconsistentVersionIdentityForTextReplacement()
+    {
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, versionCid: "JORFTEXT000000000002");
+        Assert.Empty(snapshot.ReplacedNominalTexts!);
+    }
+
+    private static async Task<ObservationSnapshot> ReadDailyArchive(string dateLine, string? heading,
+        string? versionTitle = VersionTitle, string? articleTitle = VersionTitle, string? extraAuthority = null,
+        string versionCid = TextId)
+    {
+        const string structurePath = "texte/struct/JORF/TEXT/" + TextId + ".xml";
+        const string articlePath = "article/JORF/ARTI/" + ArticleId + ".xml";
+        using var buffer = new MemoryStream();
+        using (var compression = new GZipStream(buffer, CompressionMode.Compress, leaveOpen: true))
+        using (var tar = new TarWriter(compression))
+        {
+            WriteXml(tar, VersionPath, $"""
+                <TEXTE_VERSION>
+                  <META>{Common(TextId, VersionPath)}<META_SPEC>
+                    <META_TEXTE_CHRONICLE><CID>{versionCid}</CID><DATE_PUBLI>2025-01-09</DATE_PUBLI><DATE_TEXTE>2025-01-01</DATE_TEXTE></META_TEXTE_CHRONICLE>
+                    <META_TEXTE_VERSION>{(versionTitle is null ? "" : $"<TITREFULL>{versionTitle}</TITREFULL>")}</META_TEXTE_VERSION>
+                  </META_SPEC></META>
+                  <VISAS><CONTENU><p><br/>{Authority}<br/>{(extraAuthority is null ? "" : $"{extraAuthority}<br/>")}Vu les textes applicables,<br/>Arrête :</p></CONTENU></VISAS>
+                  <SIGNATAIRES><CONTENU><div><p>{dateLine}</p></div><div><p>Alix Blanc</p></div></CONTENU></SIGNATAIRES>
+                </TEXTE_VERSION>
+                """);
+
+            if (heading is not null)
+            {
+                WriteXml(tar, structurePath, $"""
+                    <TEXTELR><META>{Common(TextId, structurePath)}</META><STRUCT><LIEN_ART id="{ArticleId}"/></STRUCT></TEXTELR>
+                    """);
+                WriteXml(tar, articlePath, $"""
+                    <ARTICLE><META>{Common(ArticleId, articlePath)}</META>
+                      <CONTEXTE><TEXTE cid="{TextId}" nature="ARRETE" date_publi="2025-01-09" date_signature="2025-01-01">
+                        {(articleTitle is null ? "" : $"<TITRE_TXT id_txt=\"{TextId}\">{articleTitle}</TITRE_TXT>")}
+                      </TEXTE></CONTEXTE>
+                      <BLOC_TEXTUEL><CONTENU><p>{heading}<br/>{Nominee}<br/>M. Noé VERT, chef de cabinet.</p></CONTENU></BLOC_TEXTUEL>
+                    </ARTICLE>
+                    """);
+            }
+        }
+
+        var connector = new JorfConnector(new ArchiveClientFactory(buffer.ToArray()), TimeProvider.System);
+        return await new JorfObservations(connector).ReadAsync(Archive, CancellationToken.None);
+    }
+
+    private static string Common(string id, string path) =>
+        $"<META_COMMUN><ID>{id}</ID><ORIGINE>JORF</ORIGINE><URL>{path}</URL><NATURE>ARRETE</NATURE></META_COMMUN>";
+
+    private static void WriteXml(TarWriter tar, string path, string xml)
+    {
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, Prefix + path) { DataStream = content });
+    }
+
+    private sealed class ArchiveClientFactory(byte[] archive) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new ArchiveHandler(archive));
+    }
+
+    private sealed class ArchiveHandler(byte[] archive) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(archive) });
+    }
+}

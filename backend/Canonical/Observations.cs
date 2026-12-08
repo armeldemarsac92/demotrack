@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
@@ -18,11 +19,13 @@ internal sealed record ObservationSnapshot(
     int Received, int Rejected, IReadOnlyDictionary<string, int> MinimumCoverage,
     DateOnly? CoverageStart = null, DateOnly? CoverageEnd = null,
     DateTime? EditionOrder = null, NominalArticleScope[]? ReplacedArticles = null, string? PublicationScope = null,
-    long? ProviderRevision = null, RneEdition? RegistryEdition = null)
+    long? ProviderRevision = null, RneEdition? RegistryEdition = null,
+    IReadOnlyList<NominalTextScope>? ReplacedNominalTexts = null)
 {
     public const int ContractVersion = 1;
 }
 internal sealed record NominalArticleScope(string TextId, string ArticleId, DateOnly PublishedOn);
+internal sealed record NominalTextScope(string TextId, DateOnly PublishedOn);
 
 internal sealed record ObservationEvidence(
     string ExternalId, string Locator, string AssertionKind, DateOnly? ObservedOn,
@@ -59,7 +62,7 @@ internal sealed record NominalDecisionObservation(
     ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,
     string Title, string Excerpt, DateOnly PublishedOn, DateOnly? SignedOn, DateOnly? EffectiveOn,
     string? ContextLocator = null, string? ContextExcerpt = null, bool GovernmentActSilent = false,
-    IReadOnlyList<string>? GovernmentActArticleIds = null) : Observation(Evidence);
+    IReadOnlyList<string>? GovernmentActArticleIds = null, JorfCabinetIssuer? CabinetIssuer = null) : Observation(Evidence);
 internal sealed record LobbyingExerciseObservation(
     ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, DateOnly StartsOn, DateOnly EndsOn,
     DateTime? PublishedAt, string? PublicationValue, string? ExpenseBandEuro) : Observation(Evidence);

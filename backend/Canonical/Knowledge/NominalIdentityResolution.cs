@@ -200,7 +200,11 @@ internal static class NominalIdentityResolution
                decision.effective_on AS EffectiveOn, candidate.government_act_silent AND EXISTS (
                    SELECT FROM read_model.dated_appointment_signature AS signature
                    WHERE signature.observation_id = candidate.decision_id
-               ) AS GovernmentActSilent
+               ) AS GovernmentActSilent, decision.text_id AS TextId,
+               issuer.cabinet_issuer->>'authorityExcerpt' AS AuthorityExcerpt,
+               issuer.cabinet_issuer->>'authorityLocator' AS AuthorityLocator,
+               issuer.cabinet_issuer->>'signatureExcerpt' AS SignatureExcerpt,
+               issuer.cabinet_issuer->>'signatureLocator' AS SignatureLocator
         FROM candidates AS candidate
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.nominal_decision AS decision
@@ -209,6 +213,10 @@ internal static class NominalIdentityResolution
             )
             LIMIT 1
         ) AS decision
+        LEFT JOIN LATERAL (
+            SELECT cabinet_issuer FROM read_model.cabinet_appointment_issuer
+            WHERE observation_id = candidate.decision_id LIMIT 1
+        ) AS issuer ON true
         """;
 
 }
