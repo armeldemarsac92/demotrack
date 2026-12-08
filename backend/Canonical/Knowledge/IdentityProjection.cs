@@ -95,7 +95,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 await DeclaredParliamentaryEmployment.RefreshPublicationAsync(connection, transaction,
                     message.Source, message.Revision, current.Revision, rebuild, token);
                 var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
-                    connection, transaction, message.Source, token);
+                    connection, transaction, message.Source, token, rebuild);
                 if (nominalAffected || parliamentAffected || message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
                     await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
                 await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);

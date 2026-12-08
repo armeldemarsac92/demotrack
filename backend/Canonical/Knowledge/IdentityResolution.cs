@@ -25,9 +25,10 @@ internal static class IdentityResolution
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string method, int version, Guid[] affectedClaimants, IReadOnlyList<EvaluatedIdentityCandidate> candidates,
         CancellationToken token,
-        IReadOnlyDictionary<(long ClaimId, long DecisionId), IdentityProofEvaluation>? proofEvaluations = null)
+        IReadOnlyDictionary<(long ClaimId, long DecisionId), IdentityProofEvaluation>? proofEvaluations = null,
+        Guid[]? affectedSubjects = null)
     {
-        if (affectedClaimants.Length == 0)
+        if (affectedClaimants.Length == 0 || affectedSubjects is { Length: 0 })
             return;
 
         var started = Stopwatch.GetTimestamp();
@@ -42,6 +43,8 @@ internal static class IdentityResolution
             new
             {
                 method, version, affectedClaimants,
+                SubjectScoped = affectedSubjects is not null,
+                AffectedSubjects = affectedSubjects ?? [],
                 AllowMultipleSubjects = method is HatvpParliamentDeclaration or GovernmentAppointment or DocumentedLobbyingCareer
                     or OfficialPositionAffiliation,
                 Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
@@ -82,12 +85,12 @@ internal static class IdentityResolution
         CREATE UNIQUE INDEX ON resolution_evaluated (claim_observation_id, decision_observation_id);
 
         CREATE TEMP TABLE resolution_affected ON COMMIT DROP AS
-        SELECT unnest(@affectedClaimants) AS id
-        UNION SELECT subject_id FROM resolution_evaluated
+        SELECT unnest(@affectedClaimants) AS id WHERE NOT @SubjectScoped
+        UNION SELECT subject_id FROM resolution_evaluated WHERE NOT @SubjectScoped
         UNION
         SELECT candidate.subject_id
         FROM knowledge.identity_candidate AS candidate
-        WHERE (candidate.method, candidate.rule_version) = (@method, @version)
+        WHERE NOT @SubjectScoped AND (candidate.method, candidate.rule_version) = (@method, @version)
           AND candidate.claimant_id = ANY(@affectedClaimants) AND candidate.state <> 'superseded';
 
         CREATE TEMP TABLE resolution_previous ON COMMIT DROP AS
@@ -96,10 +99,12 @@ internal static class IdentityResolution
         WHERE candidate.method = @method AND candidate.state <> 'superseded'
           AND (
               (candidate.rule_version = @version AND (
-                  candidate.claimant_id IN (SELECT id FROM resolution_affected)
+                  candidate.subject_id = ANY(@AffectedSubjects)
+                  OR candidate.claimant_id IN (SELECT id FROM resolution_affected)
                   OR candidate.subject_id IN (SELECT id FROM resolution_affected)
               ))
-              OR (candidate.rule_version < @version AND candidate.claimant_id = ANY(@affectedClaimants))
+              OR (candidate.rule_version < @version AND candidate.claimant_id = ANY(@affectedClaimants)
+                  AND (NOT @SubjectScoped OR candidate.subject_id = ANY(@AffectedSubjects)))
           )
         UNION ALL
         SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.rule_version,
@@ -114,6 +119,7 @@ internal static class IdentityResolution
         SET state = 'superseded', contradiction_observation_id = NULL, evaluated_at = clock_timestamp()
         WHERE candidate.method = @method AND candidate.rule_version <= @version
           AND candidate.claimant_id = ANY(@affectedClaimants) AND candidate.state <> 'superseded'
+          AND (NOT @SubjectScoped OR candidate.subject_id = ANY(@AffectedSubjects))
           AND (candidate.rule_version < @version OR NOT EXISTS (
               SELECT FROM resolution_evaluated AS evidence
               WHERE (evidence.claim_observation_id, evidence.decision_observation_id) =
@@ -155,7 +161,8 @@ internal static class IdentityResolution
             FROM knowledge.identity_candidate AS candidate
             WHERE (candidate.method, candidate.rule_version) = (@method, @version)
               AND candidate.state IN ('eligible', 'confirmed', 'ambiguous')
-              AND (candidate.claimant_id IN (SELECT id FROM resolution_affected)
+              AND (candidate.subject_id = ANY(@AffectedSubjects)
+                   OR candidate.claimant_id IN (SELECT id FROM resolution_affected)
                    OR candidate.subject_id IN (SELECT id FROM resolution_affected))
         )
         UPDATE knowledge.identity_candidate AS candidate
