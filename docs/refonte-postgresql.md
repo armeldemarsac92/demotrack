@@ -555,6 +555,29 @@ La lecture des employeurs communs sélectionne aussi les identifiants de fonctio
 
 La migration 126 limite la recherche du statut de corroboration de chaque fiche aux identités qui ont un voisin documentaire. Les quatre réponses HTTP complètes sont identiques pour une personne sans alias, une organisation sans alias, une personne corroborée et une fiche provisoire. Dans la comparaison SQL, les deux fiches sans alias ont pris environ 12 à 13 ms après la correction, contre 432 à 507 ms avant. La lecture d’un alias corroboré conserve la vérification publique complète.
 
+Les trois paliers avec cette révision et `DEMOTRACK_LOAD_CAREER=cabinet-to-lobbying` ont donné les résultats suivants sur la même installation. Les percentiles excluent les refus d’admission. Le palier à 10 a fourni 10 à 12 mesures par route.
+
+| Utilisateurs | HTTP 200 | HTTP 429 | HTTP 500 | HTTP 200/s |
+|---:|---:|---:|---:|---:|
+| 10 | 112 | 0 | 0 | 1,86 |
+| 100 | 1 101 | 12 | 0 | 18,00 |
+| 500 | 2 092 | 3 646 | 0 | 34,35 |
+
+| Lecture | 10 utilisateurs, p50 / p95 / p99 en ms | 100 utilisateurs, p50 / p95 / p99 en ms | 500 utilisateurs, p50 / p95 / p99 en ms |
+|---|---:|---:|---:|
+| Fiche personne | 13 / 24 / 32 | 6 / 19 / 315 | 85 / 291 / 526 |
+| Fiche organisation | 12 / 68 / 72 | 5 / 39 / 205 | 88 / 264 / 373 |
+| Chronologie | 173 / 199 / 212 | 175 / 298 / 440 | 136 / 571 / 709 |
+| Recherche textuelle | 22 / 42 / 46 | 24 / 89 / 211 | 133 / 363 / 493 |
+| Recherche multicritère | 895 / 1 356 / 1 387 | 813 / 1 907 / 2 284 | 1 105 / 2 162 / 2 790 |
+| Employeurs communs | 1 354 / 1 812 / 2 008 | 1 419 / 3 050 / 3 253 | 1 590 / 2 922 / 3 680 |
+| Transition professionnelle | 899 / 1 635 / 1 641 | 833 / 2 339 / 2 861 | 1 010 / 2 270 / 2 855 |
+| Relations directes | 29 / 61 / 73 | 27 / 57 / 310 | 101 / 312 / 470 |
+| Expansion du graphe | 136 / 459 / 482 | 149 / 467 / 654 | 367 / 601 / 761 |
+| Chemin borné | 33 / 309 / 357 | 33 / 291 / 458 | 155 / 358 / 546 |
+
+Pendant le palier à 100, l’import du conseil régional d’Île-de-France a produit 464 observations et 254 arêtes. Son lot a été acquitté en 1,80 seconde. Deux enrichissements d’avis HATVP ont abouti sans projet documenté pendant le palier à 500 et leurs lots ont été acquittés en 2,79 et 3,69 secondes. Les 58 lots avaient leur reçu après les essais. À 500, le CPU a atteint 100 % d’activité et l’instantané PostgreSQL a compté 16 sessions actives et deux inactives. Les deux fiches satisfont leur seuil de 100 ms au palier à 100 sur les exemples testés. Les seuils de la chronologie, du multicritère et de l’expansion restent dépassés à ce palier. Le limiteur refuse encore près des deux tiers des requêtes à 500 utilisateurs.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
