@@ -769,7 +769,13 @@ Après l’essai, `canonical quality` a contrôlé 55 preuves de faits de carri�
 
 ## Reconstruction du corpus de référence
 
-La copie de qualification restaure les 85 lots acceptés du corpus local de référence. Elle réunit 20 sources, 79 éditions actives et six éditions remplacées. Les retraits déjà présents dans le corpus sont conservés. Une base PostgreSQL 18 vierge a également reçu les 142 scripts de migration, jusqu’à la migration 143. L’API a répondu avec l’état `ready` et l’annuaire a renvoyé une liste vide.
+La copie de qualification restaure les 85 lots acceptés du corpus local de référence. Elle réunit 20 sources, 79 éditions actives et six éditions remplacées. La copie contient 745 946 observations dans `ingestion.observation`, 15 367 scrutins et 3 251 449 votes dans les tables typées, ainsi que les 11 retraits déjà présents. La première mise à niveau de la copie restaurée a expiré pendant la réconciliation des immatriculations de la migration 140. Après `ANALYZE`, la commande native a appliqué les migrations de la 138 à la 143 avec le délai prévu par le migrateur.
+
+Une base PostgreSQL 18 vierge a reçu les 143 scripts de migration, jusqu’à la migration 144. L’API a répondu avec l’état `ready` et l’annuaire a renvoyé une liste vide. Sur la copie complète, la lecture du scrutin témoin du Sénat a répondu HTTP 200. La liste nominative de ses votes a répondu HTTP 500 avant et après la reconstruction, à la suite du dépassement de son délai SQL de deux secondes.
+
+La première reconstruction des auditions a expiré pendant la sélection d’une preuve d’identité sur le dixième dossier. Le journal PostgreSQL signalait un contrôle de retrait dans le stock JORF. La migration 144 fait partir cette sélection de l’identifiant exact de l’observation rattachée à l’identité. Le contrôle de publication garde la priorité à une preuve publique, le départage entre éditions et les retraits des documents attachés. Les 43 dossiers d’audition ont été reconstruits avec le délai existant. Les sept sources publiées par périmètre ont repassé la reconstruction après la correction. Au total, la qualification a reconstruit les 79 éditions actives des 20 sources.
+
+RabbitMQ a remis les 85 événements d’origine. Les files se sont vidées sans erreur. Les reçus, curseurs de projection et transitions d’identité ont été conservés. Les onze réponses positives de l’API sont identiques avant et après la reconstruction. Elles couvrent notamment les marchés, les preuves HATVP et DILA–JORF, les mandats BODACC, les employeurs communs, le graphe et l’export de carrière, dont la comparaison retire l’horodatage de génération. `canonical quality` a retrouvé les 55 preuves de carrière et zéro écart entre les preuves attendues et projetées. Chaque décision d’identité confirmée disposait d’une preuve courante.
 
 ## Suites de la livraison
 
