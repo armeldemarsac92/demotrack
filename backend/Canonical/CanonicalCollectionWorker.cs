@@ -117,7 +117,7 @@ internal sealed class CanonicalCollectionWorker(
             {
                 var through = lease.Source == AssembleeHearingConnector.Source
                     ? CanonicalImports.ParseHearingPublicationWindow(scheduledSelector)?.Through
-                    : CanonicalImports.ParseStudyWindow(scheduledSelector)?.Through;
+                    : CanonicalImports.ParsePublicationDateWindow(scheduledSelector)?.Through;
                 if (oldest is not { } firstOpinion || !(through > firstOpinion))
                     return new CollectionCompletion("no-affiliation-lead", null, null, null);
             }
@@ -175,7 +175,7 @@ internal sealed class CanonicalCollectionWorker(
 
                 var retryable = (lease.Source, result.Outcome) switch
                 {
-                    (SenatHearingObservations.Source or FranceInvestStudiesConnector.Source, "partial") => true,
+                    (SenatHearingObservations.Source or FranceInvestStudiesConnector.Source or GroupeSosNewsConnector.Source, "partial") => true,
                     (AssembleeHearingConnector.Source, "partial" or "invalid-edition") =>
                         CanonicalImports.ParseHearingPublicationWindow(selector).HasValue,
                     _ => false
@@ -197,7 +197,8 @@ internal sealed class CanonicalCollectionWorker(
         {
             return null;
         }
-        catch (InvalidDataException) when (lease.Source is SenatHearingObservations.Source or FranceInvestStudiesConnector.Source)
+        catch (InvalidDataException) when (lease.Source is SenatHearingObservations.Source or FranceInvestStudiesConnector.Source
+            or GroupeSosNewsConnector.Source)
         {
             return new CollectionCompletion("invalid-edition", null, RetryDelay(lease.Attempts), null);
         }

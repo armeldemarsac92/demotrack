@@ -10,16 +10,16 @@ namespace Demotrack.Canonical;
 
 internal sealed partial class CanonicalImports
 {
-    private const int StudyWindowDays = 31;
+    private const int PublicationDateWindowDays = 31;
     private static readonly TimeZoneInfo StudyPublicationTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris");
 
-    internal static (DateOnly From, DateOnly Through)? ParseStudyWindow(string selector)
+    internal static (DateOnly From, DateOnly Through)? ParsePublicationDateWindow(string selector)
     {
         var dates = selector.Split("..", 2);
         if (dates.Length != 2 ||
             !DateOnly.TryParseExact(dates[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var from) ||
             !DateOnly.TryParseExact(dates[1], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var through) ||
-            through.DayNumber - from.DayNumber is < 0 or >= StudyWindowDays)
+            through.DayNumber - from.DayNumber is < 0 or >= PublicationDateWindowDays)
             return null;
 
         return (from, through);
@@ -28,7 +28,7 @@ internal sealed partial class CanonicalImports
     private async Task<SnapshotResult> ImportFranceInvestStudiesAsync(string selector, CancellationToken token, CollectionLease? lease)
     {
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), StudyPublicationTimeZone).DateTime);
-        var (from, through) = ParseStudyWindow(selector) ?? (today.AddDays(-StudyWindowDays + 1), today);
+        var (from, through) = ParsePublicationDateWindow(selector) ?? (today.AddDays(-PublicationDateWindowDays + 1), today);
         if (through > today)
             throw new ArgumentOutOfRangeException(nameof(selector));
 

@@ -79,6 +79,8 @@ internal sealed record CanonicalCollectionOptions(
         Recurring(SenatHearingObservations.Source, 24, "auto"),
         Recurring(FranceInvestStudiesConnector.Source, 168, "auto"),
         Recurring(FranceInvestStudiesConnector.Source, 24, ArchivedPublicationWindow.ScheduleSelector),
+        Recurring(GroupeSosNewsConnector.Source, 168, "auto"),
+        Recurring(GroupeSosNewsConnector.Source, 24, ArchivedPublicationWindow.ScheduleSelector),
         Recurring(HatvpConnector.Source, 24),
         Recurring(CanonicalHatvpParliamentIdentity.Source, 1),
         new(CanonicalHatvpMunicipalRegistry.Source, "", CanonicalHatvpMunicipalRegistry.Source, TimeSpan.FromMinutes(15)),

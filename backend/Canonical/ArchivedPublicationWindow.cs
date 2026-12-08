@@ -11,7 +11,7 @@ internal sealed record ArchivedPublicationWindow(string Selector, DateOnly NextA
 
     internal static int DaysFor(string source) => source switch
     {
-        FranceInvestStudiesConnector.Source => 31,
+        FranceInvestStudiesConnector.Source or GroupeSosNewsConnector.Source => 31,
         AssembleeHearingConnector.Source => 7,
         _ => 0
     };
