@@ -649,6 +649,8 @@ Sur la route des employeurs communs, le résultat, le filtre par employeur et le
 
 Les 1 151 requêtes du palier local à 100 utilisateurs ont abouti. Dans le même scénario sans import simultané, le p95 des employeurs communs passe de 1 913 à 852 ms. La recherche multicritère atteint 608 ms pour un objectif de 500 ms. L’expansion du graphe atteint 133 ms et la chronologie 54 ms.
 
+Au palier à 500 utilisateurs, l’API a renvoyé 3 572 réponses HTTP 200 et 2 176 réponses HTTP 429 sur 5 748 requêtes. Le débit atteint 59,03 réponses réussies par seconde entre la première et la dernière réponse. Le p95 des réussites est de 1 552 ms pour les employeurs communs, 1 023 ms pour le multicritère et 365 ms pour l’expansion du graphe. La vérification d’entreprise sélectionnée par la file a publié une observation et reçu un acquittement en 2,62 secondes. Deux échantillons d’une seconde sur trois ont relevé un CPU sans temps inactif. L’instantané PostgreSQL comptait 13 sessions actives, six inactives et trois en attente du client dans une transaction.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
