@@ -18,21 +18,24 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     public async Task<EnrichmentClaim?> ClaimAsync(string kind, string provider, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        // A current nominal reference affects the order of PDF checks, without changing queue state.
-        var priority = kind == HatvpMobilityOpinionObservations.Source
-            ? "priority::bigint + CASE WHEN request_key IN (SELECT request_key FROM knowledge.mobility_opinion_registry_leads()) THEN 10 ELSE 0 END"
-            : "priority";
+        var mobility = kind == HatvpMobilityOpinionObservations.Source;
+        var documentaryPriority = mobility
+            ? "evidence_priority AS MATERIALIZED (SELECT * FROM knowledge.mobility_opinion_career_priorities()), "
+            : "";
+        var priority = mobility
+            ? "request.priority::bigint + coalesce((SELECT lead.bonus FROM evidence_priority AS lead WHERE lead.request_key = request.request_key), 0)"
+            : "request.priority";
         return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition($"""
-            WITH candidate AS (
-                SELECT kind, request_key FROM knowledge.enrichment_request
-                WHERE kind = @Kind AND next_attempt_at <= statement_timestamp()
-                  AND (lease_expires_at IS NULL OR lease_expires_at <= statement_timestamp())
+            WITH {documentaryPriority}candidate AS (
+                SELECT request.kind, request.request_key FROM knowledge.enrichment_request AS request
+                WHERE request.kind = @Kind AND request.next_attempt_at <= statement_timestamp()
+                  AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
                   AND NOT EXISTS (
                       SELECT 1 FROM knowledge.enrichment_provider_cooldown
                       WHERE provider = @Provider AND blocked_until > statement_timestamp())
-                ORDER BY {priority} DESC, next_attempt_at, request_key
+                ORDER BY {priority} DESC, request.next_attempt_at, request.request_key
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
+                FOR UPDATE OF request SKIP LOCKED
             ), claimed AS (
                 UPDATE knowledge.enrichment_request AS request
                 SET lease_token = CASE WHEN attempts < @MaxAttempts THEN @LeaseToken END,
