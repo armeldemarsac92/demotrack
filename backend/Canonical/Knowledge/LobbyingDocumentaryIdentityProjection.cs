@@ -123,9 +123,20 @@ internal static class LobbyingDocumentaryIdentityProjection
             SELECT FROM lobbying_documentary_evidence AS evidence
             JOIN ingestion.observation AS publisher ON publisher.id = (evidence.proof).publisher_position_observation_id
             JOIN ingestion.batch AS publication ON publication.id = publisher.batch_id
-            WHERE (evidence.planned_position_observation_id, evidence.siren) = (lead.planned_role, lead.siren)
-              AND publication.source <> @Source
+            WHERE ((evidence.planned_position_observation_id, evidence.siren) = (lead.planned_role, lead.siren)
+                   AND publication.source <> @Source)
+               OR (publication.source = 'hatvp-mobility-opinions' AND
+                   (evidence.canonical_id, evidence.alias_id, (evidence.proof).cabinet_decision_observation_id,
+                    (evidence.proof).registry_position_observation_id) =
+                   (lead.canonical_id, lead.registry_person, lead.appointment_proof, lead.registry_position_proof))
         );
+
+        CREATE TEMP TABLE attested_employment_missing_legal_unit ON COMMIT DROP AS
+        SELECT (lead.proof).siren, lead.registry_document_id,
+               ARRAY[(lead.proof).publisher_position_observation_id, (lead.proof).registry_organization_observation_id,
+                     (lead.proof).registry_position_observation_id] AS proofs
+        FROM knowledge.lobbying_attested_employment_leads() AS lead
+        WHERE (lead.proof).publisher_organization_observation_id IS NULL;
 
         WITH missing_legal_units AS (
             SELECT candidate.siren, batch.document_id,
@@ -140,6 +151,8 @@ internal static class LobbyingDocumentaryIdentityProjection
             SELECT siren, registry_document_id, ARRAY[planned_role, registry_organization_proof, registry_position_proof]
             FROM employer_affiliation_to_check
             WHERE legal_organization_observation_id IS NULL
+            UNION ALL
+            SELECT siren, registry_document_id, proofs FROM attested_employment_missing_legal_unit
         ), inputs AS MATERIALIZED (
             SELECT 'entreprises' AS kind, siren AS request_key, document_id, proofs FROM missing_legal_units
             UNION ALL
@@ -181,7 +194,8 @@ internal static class LobbyingDocumentaryIdentityProjection
             RETURNING 1
         )
         SELECT (SELECT count(*) FROM lobbying_documentary_evidence) AS StagedCandidates,
-               (SELECT count(*) FROM missing_proofs) AS MissingLegalProofs,
+               (SELECT count(*) FROM missing_proofs) +
+               (SELECT count(*) FROM attested_employment_missing_legal_unit) AS MissingLegalProofs,
                (SELECT count(*) FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL) AS EmployerLeads;
         """;
 

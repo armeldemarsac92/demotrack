@@ -837,6 +837,20 @@ La migration 155 conserve en interne le nom explicitement structuré de 708 avis
 
 Le premier passage a identifié 128 avis prioritaires à traiter. Les douze demandes choisies par la file ont toutes reçu un acquittement. Cinq PDF ont livré quatre fonctions de cabinet et une fonction administrative publiques, ainsi qu’un projet privé. Sept sont restés sans affirmation exploitable. Le corpus contient toujours deux parcours reliant une fonction publique à la représentation d’intérêts.
 
+La file a ensuite relu seize avis prioritaires et reçu leurs seize acquittements. Un a livré une fonction de cabinet. Les quinze autres sont restés sans affirmation exploitable.
+
+### Emploi attesté dans un avis de mobilité
+
+Le lecteur reconnaît la présidence par intérim et le passage dans lequel l’avis situe une prise de fonction déjà réalisée à la suite d’un avis antérieur. L’emploi est observé à la date de l’avis, avec la précision donnée par le texte. Le projet qui suit reste soumis aux règles de diffusion des projets. L’avis n° 2025-167 situe ainsi une prise de poste en décembre 2023, sans jour d’effet. [Avis HATVP n° 2025-167](https://www.hatvp.fr/wordpress/wp-content/uploads/2025/06/2025-A-167-Justine-Soussan.pdf)
+
+Le stock JORF a livré 80 808 observations. Le lecteur vérifie l’autorité et la signature des arrêtés concernant les cabinets des ministres délégués auprès du Premier ministre ou de la Première ministre. Deux avis officiels décrivent ici le même début au 6 juillet 2022 et donnent des fins déclarées au 7 et au 8 novembre 2023. La réconciliation conserve chacune de ces fins et attache la nomination signée au début de la fonction. Les deux candidatures de fusion d’identité restent ambiguës. [Article JORF](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000046049967)
+
+Le rapprochement de l’emploi déclaré exige le nom complet, l’intitulé du poste, le même employeur dans l’avis et le registre, et un SIREN confirmé dans l’Annuaire. Le projecteur a placé la demande pour le SIREN 320050859 en tête de la file habituelle et le fournisseur a vérifié l’unité légale. L’API de qualification restitue ce troisième parcours, les justificatifs de l’emploi et de la nomination, et la date d’emploi à la précision du mois. [Registre HATVP](https://www.hatvp.fr/fiche-organisation/?organisation=320050859) · [Vérification du SIREN](https://recherche-entreprises.api.gouv.fr/search?q=320050859)
+
+Les contrôles ont vérifié que le retrait de l’article suspend sa corroboration, que le retrait de la preuve du SIREN masque le lien avec le registre et que les exclusions croisées empêchent toute publication du rapprochement concerné. Dans l’essai sur le SIREN, l’emploi attesté et les deux parcours antérieurs restent consultables. La lecture des relations entre avis conserve les dates telles que chaque source les donne.
+
+Le contrôle d’intégrité a retrouvé 64 preuves de fonction, cinq liens de carrière confirmés pour trois parcours et les deux candidatures nominales ambiguës. La lecture d’identité a atteint son délai de deux secondes pendant des contrôles simultanés. Le contrôle isolé a restitué tous les justificatifs attendus.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

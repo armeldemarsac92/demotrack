@@ -57,6 +57,50 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData("Madame Durand", "a rejoint", "", "", true)]
+    [InlineData("Madame Durand", "souhaite rejoindre", "", "", false)]
+    [InlineData("Madame Martin", "a rejoint", "", "", false)]
+    [InlineData("Madame Durand", "a rejoint", ", mais elle a renoncé à y travailler", "", false)]
+    [InlineData("Madame Durand", "a rejoint", ", sans jamais y prendre ses fonctions", "", false)]
+    [InlineData("Madame Durand", "a rejoint", "", "Elle a quitté la société en février 2024. ", false)]
+    public void ReadsACompletedMoveDeclaredByTheActingChair(
+        string subjectName, string verb, string qualification, string continuation, bool accepted)
+    {
+        var page = $"""
+            Avis n° 2026-203 du 22 septembre 2026
+            relatif à la mobilité professionnelle de Madame Jeanne Durand
+            LE PRESIDENT PAR INTERIM DE LA HAUTE AUTORITE,
+            Rend l’avis suivant :
+            1. La secrétaire générale du Gouvernement a saisi la Haute Autorité d’une demande d’avis sur la mobilité
+            professionnelle de Madame Jeanne Durand, conseillère parlementaire au sein du cabinet du ministre délégué
+            auprès de la Première ministre, chargé des relations avec le Parlement, du 6 juillet 2022 au 8 novembre 2023.
+            2. Depuis décembre 2023, {subjectName} {verb}, en qualité de directrice des affaires publiques et réglementaires,
+            le Groupe Atelier Nord, société anonyme spécialisée dans la restauration{qualification}, après un avis de compatibilité
+            avec réserve de la Haute Autorité en date du 23 novembre 2023.
+            {continuation}L’intéressée souhaite désormais exercer les fonctions de directrice de la communication au sein de la même société.
+            I. La saisine
+            """;
+
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Single(subject.Offices);
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(), new("hash", DateTimeOffset.UtcNow, subject));
+        var moves = snapshot.Observations.OfType<PositionObservation>()
+            .Where(role => role.PositionKind == "professional_affiliation").ToArray();
+        if (!accepted)
+        {
+            Assert.Empty(moves);
+            return;
+        }
+
+        var role = Assert.Single(moves);
+        Assert.Equal("directrice des affaires publiques et réglementaires", role.Title);
+        Assert.Equal("observed_current", role.TemporalStatus);
+        Assert.Equal((new DateOnly(2023, 12, 1), "month", "décembre 2023"),
+            (role.EffectiveFrom, role.EffectiveFromPrecision, role.EffectiveFromRaw));
+        Assert.True(role.Evidence.IsPublic);
+    }
+
+    [Theory]
     [InlineData("4 février", "", true)]
     [InlineData("31 février", "", false)]
     [InlineData("4 février", ", auprès de Monsieur Martin", false)]
@@ -504,8 +548,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:14:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:14:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:16:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:16:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

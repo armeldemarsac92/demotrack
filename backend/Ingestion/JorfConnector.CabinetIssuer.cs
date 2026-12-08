@@ -380,7 +380,8 @@ internal sealed partial class JorfConnector
     [GeneratedRegex(@"\AVu (?:le\s|la\s|les\s|l['’])\S.*[;,]\z", RegexOptions.CultureInvariant)]
     private static partial Regex CabinetVisaCitation();
 
-    [GeneratedRegex(@"\A(?<grade>ministre délégué(?<gender>e?)) auprès (?:du|de la) ministre [^.;:!?]+?, " +
+    [GeneratedRegex(@"\A(?<grade>ministre délégué(?<gender>e?)) auprès " +
+        @"(?:(?:du|de la) ministre [^.;:!?]+?|du Premier ministre|de la Première ministre), " +
         @"(?<portfolio>chargé\k<gender> (?:de |du |des |d['’])\p{L}[^.;:!?]*)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex DelegatedCabinetOffice();

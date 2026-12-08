@@ -13,11 +13,13 @@ namespace Demotrack.Ingestion;
 internal sealed record HatvpMobilityOpinion(string Sha256, DateTimeOffset CollectedAt, HatvpMobilitySubject? Subject,
     bool IsAvailable = true);
 internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName, HatvpFormerOffice[] Offices,
-    HatvpPlannedMove? PlannedMove = null);
+    HatvpPlannedMove? PlannedMove = null, HatvpDocumentedEmployment? Employment = null);
 internal sealed record HatvpFormerOffice(string Title, string Organization, string Kind, string Locator,
     HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References, bool HadCommaBeforePeriod = false);
 internal sealed record HatvpOfficeDate(DateOnly Value, string Precision, string Raw);
 internal sealed record HatvpPlannedMove(string Title, string Organization, string Locator, string? OrganizationType = null);
+internal sealed record HatvpDocumentedEmployment(string Title, string Organization, string OrganizationType,
+    HatvpOfficeDate StartsOn, string Locator);
 
 internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -215,10 +217,22 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             return null;
 
         HatvpPlannedMove? move = null;
+        HatvpDocumentedEmployment? employment = null;
         if (!QuotedSpeech().IsMatch(introductionText))
         {
             var hasSecondParagraph = introduction.Groups["second"].Success;
             var secondStart = introduction.Index + introduction.Length;
+            if (hasSecondParagraph && SecondParagraphEmployment().Match(text, secondStart) is { Success: true } employmentSentence)
+            {
+                var name = employmentSentence.Groups["subject"].Value;
+                var continuation = EmploymentContinuation().Match(text, secondStart + employmentSentence.Length);
+                var continuationSubject = continuation.Groups["subject"];
+                if (continuation.Success && (!continuationSubject.Success || exactApplicant.IsMatch(continuationSubject.Value)
+                        || continuationSubject.Value.Equals(interestedParty, StringComparison.OrdinalIgnoreCase))
+                    && (fullApplicant.IsMatch(name) || (applicantRemainsSubject && exactApplicant.IsMatch(name))))
+                    employment = ReadDocumentedEmployment(employmentSentence, opinionOn);
+            }
+
             var secondParagraph = hasSecondParagraph ? SecondParagraph().Match(text, secondStart).Value : "";
             var secondProject = PlannedSentence().Match(secondParagraph);
             var secondSubject = secondProject.Groups["subject"].Value;
@@ -241,7 +255,26 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                     move = ReadPlannedMove(planned, $"Page 1, paragraphe 1, phrase {sentences.Length}");
             }
         }
-        return new HatvpMobilitySubject(given, family, offices.ToArray(), move);
+        return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment);
+    }
+
+    private static HatvpDocumentedEmployment? ReadDocumentedEmployment(Match match, DateOnly opinionOn)
+    {
+        var title = match.Groups["title"].Value;
+        var scopedTitle = title + match.Groups["scope"].Value;
+        var employer = match.Groups["company"].Value;
+        if (GenericPlannedTitle().IsMatch(title) || OtherMove().IsMatch(scopedTitle) || MoveIntent().IsMatch(scopedTitle)
+            || AmbiguousCompany().IsMatch(employer) || QuotedSpeech().IsMatch(match.Value)
+            || EmploymentQualification().IsMatch(match.Groups["sector"].Value)
+            || ReadDate(match.Groups["start"].Value) is not { Precision: "month" } startsOn
+            || ReadDate(match.Groups["prior"].Value) is not { Precision: "day" } priorOpinion
+            || startsOn.Value > opinionOn || priorOpinion.Value >= opinionOn || priorOpinion.Value > LatestPossibleDate(startsOn))
+        {
+            return null;
+        }
+
+        return new HatvpDocumentedEmployment(scopedTitle, employer,
+            match.Groups["type"].Value.ToLowerInvariant(), startsOn, "Page 1, paragraphe 2, phrase 1");
     }
 
     private static bool NamesApplicantInEarlierOffice(string sentence, string applicantPattern)
@@ -385,7 +418,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private static Regex CaseInsensitive(string pattern) =>
         new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) {HeadingPurpose} de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>{NamePart}) (?=(?:LE PR[ÉE]SIDENT DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) {HeadingPurpose} de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>{NamePart}) (?=(?:LE PR[ÉE]SIDENT(?: PAR INT[ÉE]RIM)? DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Heading();
 
     [GeneratedRegex(@"\bRend l'avis suivant\s*:\s*1\. (?<body>.+?) (?:(?<second>2\. )|I\. La saisine\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
@@ -393,6 +426,21 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex(@"\G[^.]{1,500}\.(?= I\. La saisine\b|(?: 1)?\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SecondParagraph();
+
+    [GeneratedRegex($@"\GDepuis (?<start>{Month} {Year}), (?<subject>(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) " +
+        $@"a rejoint, en qualité de {PlannedTitle}, (?:le|la) {PlannedOrganization}, {PlannedOrganizationType}" +
+        $@"(?: spécialisée (?:dans|en) (?<sector>[^.;!?]{{1,220}}))?, après un avis de compatibilité(?: avec réserves?)? de la Haute Autorité en date du (?<prior>{FullDate})\.(?= |\z)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex SecondParagraphEmployment();
+
+    [GeneratedRegex($@"\G(?: (?<subject>l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) " +
+        @"souhaite désormais exercer les fonctions de [\p{L}\p{M}' &,–-]{2,170} au sein de la même société\.)?" +
+        @"(?= I\. La saisine\b|(?: 1)?\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex EmploymentContinuation();
+
+    [GeneratedRegex(@"\b(?:mais|puis|sauf|sans|finalement|condition|renonc\w*|souhait\w*|envisag\w*)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex EmploymentQualification();
 
     [GeneratedRegex($@"\G(?:l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) (?:souhaite(?:rait)?|envisage(?:rait)?|projette(?:rait)?) (?:de |d')?(?:rejoindre|intégrer|occuper|exercer|devenir)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SecondParagraphProjectOpening();

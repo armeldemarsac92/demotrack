@@ -227,6 +227,54 @@ public sealed class DatedAppointmentRuleTests
     }
 
     [Fact]
+    public void CorroboratesTheCompleteUnnamedCabinetOfAMinisterDelegatedToThePrimeMinister()
+    {
+        const string office = "ministre délégué auprès de la Première ministre, chargé des relations avec le Parlement";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = "Conseillère parlementaire",
+            ClaimedOrganization = $"cabinet du {office}",
+            Title = $"Arrêté du 1er janvier 2025 portant nomination au cabinet du {office}",
+            ContextExcerpt = $"Sont nommés au cabinet du {office} :",
+            AuthorityExcerpt = $"Le {office},",
+            Excerpt = "Mme Camille ROBIN, conseillère parlementaire, à compter du 8 janvier 2025 ;"
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedOrganization = "cabinet ministériel" }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = "cabinet du ministre délégué chargé des relations avec le Parlement"
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = nomination.ClaimedOrganization.Replace("Première ministre", "ministre de la cohésion", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedRole = "Conseillère politique" }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignatureLocator = null }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ContextLocator = nomination.ContextLocator!.Replace("/global/", "/other/", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = $"cabinet de Monsieur Julien Perrin, alors {office}"
+        }));
+
+        var individual = nomination with
+        {
+            Excerpt = $"Mme Camille ROBIN est nommée conseillère parlementaire au cabinet du {office}, à compter du 8 janvier 2025.",
+            ContextExcerpt = null,
+            ContextLocator = null
+        };
+        Assert.True(DatedAppointmentRule.Corroborates(individual));
+        Assert.False(DatedAppointmentRule.Corroborates(individual with
+        {
+            AuthorityExcerpt = null, AuthorityLocator = null, SignatureExcerpt = null, SignatureLocator = null
+        }));
+    }
+
+    [Fact]
     public void CorroboratesADatedRoleInThePrimeMinistersCabinetComposition()
     {
         var nomination = CabinetNomination() with

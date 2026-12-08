@@ -29,7 +29,7 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
         var documentKey = $"{Source}:{scope}";
         var catalogue = opinion.Evidence.Document!;
         var version = result.IsAvailable
-            ? "rules:14:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ? "rules:16:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : "unavailable";
         var document = new ObservationDocument(documentKey, version, catalogue.Producer,
             $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License,
@@ -73,6 +73,21 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
                         office.Kind, "ended", office.StartsOn?.Value, office.EndsOn?.Value, office.StartsOn?.Precision,
                         office.EndsOn?.Precision, office.StartsOn?.Raw, office.EndsOn?.Raw));
                 }
+            }
+
+            if (subject.Employment is { } employment)
+            {
+                var organizationHash = Hash(ObservationNames.Normalize(employment.Organization));
+                var organizationKey = $"{documentKey}:employment-organization:{organizationHash}";
+                var positionKey = $"{documentKey}:employment:{organizationHash}:" +
+                    Hash($"{ObservationNames.Normalize(employment.Title)}|{DateKey(employment.StartsOn)}");
+                var evidence = new ObservationEvidence(positionKey, employment.Locator, "official_record", opinion.OpinionOn,
+                    [], WithdrawalKeys: officeKeys);
+                observations.Add(new OrganizationObservation(evidence with { ExternalId = organizationKey },
+                    organizationKey, employment.Organization, "documented_organization", "unknown", employment.OrganizationType, [], []));
+                observations.Add(new PositionObservation(evidence, personKey, organizationKey, employment.Title,
+                    "professional_affiliation", "observed_current", employment.StartsOn.Value,
+                    EffectiveFromPrecision: employment.StartsOn.Precision, EffectiveFromRaw: employment.StartsOn.Raw));
             }
 
             if (subject.PlannedMove is { } move)

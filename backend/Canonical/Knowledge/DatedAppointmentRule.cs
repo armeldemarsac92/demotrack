@@ -29,10 +29,12 @@ internal static partial class DatedAppointmentRule
         var claimedRole = ObservationNames.Normalize(candidate.ClaimedRole);
         if (candidate.PositionKind == "ministerial_cabinet")
         {
-            var hasHeading = candidate.ContextExcerpt is not null || candidate.ContextLocator is not null;
-            var hasIssuer = candidate.AuthorityExcerpt is not null || candidate.AuthorityLocator is not null
-                || candidate.SignatureExcerpt is not null || candidate.SignatureLocator is not null;
-            if (hasHeading || (hasIssuer && NamedCabinet().IsMatch(candidate.ClaimedOrganization.Trim())))
+            var organization = ObservationNames.Normalize(candidate.ClaimedOrganization);
+            if (organization is "cabinet" or "cabinet ministeriel" or "cabinet du ministre" or "cabinet de la ministre")
+                return false;
+
+            if (candidate.ContextExcerpt is not null || candidate.ContextLocator is not null
+                || CabinetRequiringIssuer().IsMatch(organization))
                 return SignedCabinetAppointmentMatches(candidate, claimedRole);
         }
 
@@ -123,12 +125,7 @@ internal static partial class DatedAppointmentRule
             return false;
         }
 
-        var cabinet = NamedCabinet().Match(candidate.ClaimedOrganization.Trim());
-        var claimedOffice = ObservationNames.Normalize(cabinet.Groups["office"].Value);
-        var signedOffice = signatory.AuthorityRole[(signatory.AuthorityRole.IndexOf(' ') + 1)..];
-        if (!cabinet.Success || !JorfAppointmentEvidence.SameName(cabinet.Groups["name"].Value, signatory.Name)
-            || (claimedOffice != ObservationNames.Normalize(signatory.Portfolio)
-                && claimedOffice != ObservationNames.Normalize(signedOffice)))
+        if (!MatchesCabinetOffice(candidate.ClaimedOrganization, signatory))
         {
             return false;
         }
@@ -146,6 +143,22 @@ internal static partial class DatedAppointmentRule
                 claimedRole is "directrice de cabinet" or "directrice du cabinet" || claimedRole == "directrice du " + organization,
             _ => false
         };
+    }
+
+    private static bool MatchesCabinetOffice(string organization, JorfCabinetSignatory signatory)
+    {
+        var namedCabinet = NamedCabinet().Match(organization.Trim());
+        var signedOffice = signatory.AuthorityRole[(signatory.AuthorityRole.IndexOf(' ') + 1)..];
+        if (namedCabinet.Success)
+        {
+            var claimedOffice = ObservationNames.Normalize(namedCabinet.Groups["office"].Value);
+            return JorfAppointmentEvidence.SameName(namedCabinet.Groups["name"].Value, signatory.Name)
+                && (claimedOffice == ObservationNames.Normalize(signatory.Portfolio)
+                    || claimedOffice == ObservationNames.Normalize(signedOffice));
+        }
+
+        var article = signatory.AuthorityRole.StartsWith("Le ", StringComparison.Ordinal) ? "du" : "de la";
+        return JorfConnector.SameCabinetAuthorityRole(organization, $"cabinet {article} {signedOffice}");
     }
 
     private static bool HasCabinetLocators(DatedAppointmentCandidate candidate)
@@ -237,6 +250,10 @@ internal static partial class DatedAppointmentRule
     [GeneratedRegex(@"\A(?:chargee? de mission|chef(?:fe)?(?: adjoint(?:e)?)? de service|direct(?:eur|rice)(?: adjoint(?:e)?| general(?:e)?)?) " +
         @"(?:du|au|au sein du) (?<organization>ministere .+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex MinistryRole();
+
+    [GeneratedRegex(@"\Acabinet (?:de (?:madame|monsieur)\b|(?:du ministre delegue|de la ministre deleguee) " +
+        @"aupres (?:du premier ministre|de la premiere ministre)\b)", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex CabinetRequiringIssuer();
 
     [GeneratedRegex(@"\Acabinet de (?:Monsieur|Madame) (?<name>[^,;]+), alors (?<office>[^;]+)\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]

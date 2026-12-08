@@ -79,6 +79,7 @@ const proofLabels = {
   former_ministerial_office: ["Fonction ministérielle aux Archives nationales", "administrative"],
   former_ministerial_cabinet: ["Période en cabinet documentée par la HATVP", "administrative"],
   cabinet_mobility_opinion: ["Avis de mobilité de la HATVP", "official-act"],
+  cabinet_mobility_employment: ["Emploi attesté dans l’avis de la HATVP", "official-act"],
   cabinet_report_role: ["Fonction attestée par l’Assemblée nationale", "parliamentary-record"],
   cabinet_report_organization: ["Organisation citée dans le rapport de l’Assemblée nationale", "parliamentary-record"],
   cabinet_report_actor: ["Personne entendue par l’Assemblée nationale", "parliamentary-record"],

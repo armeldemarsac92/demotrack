@@ -81,6 +81,25 @@ public sealed class JorfCabinetIssuerTests
     }
 
     [Theory]
+    [InlineData("du", "Le", "ministre délégué auprès de la Première ministre, chargé des relations avec le Parlement")]
+    [InlineData("de la", "La", "ministre déléguée auprès du Premier ministre, chargée des relations avec le Parlement")]
+    public async Task MapsTheSignatureOfAMinisterDelegatedToThePrimeMinister(string article, string signatoryArticle, string office)
+    {
+        var title = $"Arrêté du 1er janvier 2025 portant nomination au cabinet {article} {office}";
+        var heading = $"Sont nommés au cabinet {article} {office} :";
+        var authority = $"{signatoryArticle} {office},";
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading, title, title, authority: authority);
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>(), decision => decision.Excerpt == Nominee);
+
+        Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
+        Assert.Equal(heading, decision.ContextExcerpt);
+        Assert.Equal(new JorfCabinetIssuer(authority,
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
+            "Fait le 1er janvier 2025.\nAlix Blanc",
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
+    }
+
+    [Theory]
     [InlineData("M. Anaël MARTIN, directeur du cabinet ;", true)]
     [InlineData("M. Anaël MARTIN, directeur du cabinet, à compter du 9 janvier 2025 ;", false)]
     [InlineData("M. Anaël MARTIN, directeur du cabinet, à compter du 31 février 2025 ;", false)]
