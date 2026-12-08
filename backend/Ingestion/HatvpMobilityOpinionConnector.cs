@@ -4,7 +4,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
+using UglyToad.PdfPig.Exceptions;
 
 namespace Demotrack.Ingestion;
 
@@ -65,13 +67,20 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         await response.Content.LoadIntoBufferAsync(MaxPdfBytes, timeout.Token);
         var payload = await response.Content.ReadAsByteArrayAsync(timeout.Token);
         Telemetry.DownloadBytes.Add(payload.Length, new KeyValuePair<string, object?>("source", Source));
-        using var pdf = PdfDocument.Open(payload, new ParsingOptions { UseLenientParsing = false });
-        if (pdf.NumberOfPages is < 1 or > 32)
-            throw new InvalidDataException("La pagination de l’avis HATVP dépasse les limites de lecture.");
+        try
+        {
+            using var pdf = PdfDocument.Open(payload, new ParsingOptions { UseLenientParsing = false });
+            if (pdf.NumberOfPages is < 1 or > 32)
+                throw new InvalidDataException("La pagination de l’avis HATVP dépasse les limites de lecture.");
 
-        var page = ContentOrderTextExtractor.GetText(pdf.GetPage(1), true);
-        timeout.Token.ThrowIfCancellationRequested();
-        return new HatvpMobilityOpinion(Hash(payload), collectedAt, Extract(page, number, opinionOn));
+            var page = ContentOrderTextExtractor.GetText(pdf.GetPage(1), true);
+            timeout.Token.ThrowIfCancellationRequested();
+            return new HatvpMobilityOpinion(Hash(payload), collectedAt, Extract(page, number, opinionOn));
+        }
+        catch (Exception error) when (error is PdfDocumentFormatException or PdfDocumentEncryptedException or RegexMatchTimeoutException)
+        {
+            throw new InvalidDataException("Le PDF de l’avis HATVP ne permet pas une lecture documentaire fiable.", error);
+        }
     }
 
     internal static HatvpMobilitySubject? Extract(string page, string number, DateOnly opinionOn)

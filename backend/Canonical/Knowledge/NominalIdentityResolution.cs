@@ -95,11 +95,14 @@ internal static class NominalIdentityResolution
         WITH claims AS MATERIALIZED (
             SELECT claim.observation_id, claim.reference_id, claim.claimant_id, claim.normalized_name, claim.source,
                    claimant.display_name AS claimant_name, organization.display_name AS organization_name,
-                   assignment.title, assignment.observed_on
+                   assignment.title, assignment.observed_on,
+                   CASE WHEN assignment.temporal_status = 'ended' THEN assignment.effective_from END AS claimed_start,
+                   CASE WHEN assignment.temporal_status = 'ended' THEN assignment.effective_to END AS claimed_end
             FROM nominal_affected_claimant AS affected
             JOIN knowledge.identity_reference_claim AS claim ON claim.claimant_id = affected.id
             CROSS JOIN LATERAL (
-                SELECT organization_id, title, observed_on FROM read_model.position
+                SELECT organization_id, title, observed_on, temporal_status, effective_from, effective_to
+                FROM read_model.position
                 WHERE observation_id = claim.observation_id LIMIT 1
             ) AS assignment
             CROSS JOIN LATERAL (
@@ -136,7 +139,7 @@ internal static class NominalIdentityResolution
                claim.citation AS ReferenceId, claim.claimant_name AS ClaimantName, decision.subject_name AS SubjectName,
                claim.title AS ClaimedRole, claim.organization_name AS ClaimedOrganization, claim.observed_on AS ObservedOn,
                decision.decision_kind AS DecisionKind, decision.excerpt, decision.published_on AS PublishedOn,
-               decision.effective_on AS EffectiveOn
+               decision.effective_on AS EffectiveOn, claim.claimed_start AS ClaimedStart, claim.claimed_end AS ClaimedEnd
         FROM claims_and_decisions AS claim
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.nominal_decision WHERE observation_id = claim.decision_id LIMIT 1

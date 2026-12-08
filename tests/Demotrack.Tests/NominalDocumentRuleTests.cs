@@ -69,6 +69,43 @@ public sealed class NominalDocumentRuleTests
     }
 
     [Fact]
+    public void HistoricalAssignmentRequiresTheCitedAppointmentToMatchItsStart()
+    {
+        var nomination = Nomination() with
+        {
+            ClaimedStart = new DateOnly(2025, 1, 8),
+            ClaimedEnd = new DateOnly(2025, 1, 15)
+        };
+        Assert.True(NominalDocumentRule.Corroborates(nomination));
+        Assert.False(NominalDocumentRule.Corroborates(nomination with { ClaimedStart = new DateOnly(2025, 1, 9) }));
+
+        var cessation = nomination with
+        {
+            DecisionKind = "fin_fonctions",
+            Excerpt = "Il est mis fin aux fonctions de Mme Camille Robin en qualité de directrice générale des études, à compter du 15 janvier 2025.",
+            EffectiveOn = new DateOnly(2025, 1, 15)
+        };
+        Assert.False(NominalDocumentRule.Contradicts(cessation, nomination.ClaimedStart!.Value));
+        Assert.True(NominalDocumentRule.Contradicts(cessation with { ClaimedEnd = new DateOnly(2025, 1, 16) },
+            nomination.ClaimedStart.Value));
+    }
+
+    [Fact]
+    public void CitedCabinetPositionCanContainItsOrganization()
+    {
+        var nomination = Nomination() with
+        {
+            ClaimedRole = "Conseillère technique au cabinet du ministre de l’Intérieur",
+            ClaimedOrganization = "Cabinet du ministre de l’Intérieur",
+            ClaimedStart = new DateOnly(2025, 1, 8),
+            ClaimedEnd = new DateOnly(2025, 1, 15),
+            Excerpt = "Mme Camille Robin est nommée conseillère technique au cabinet du ministre de l’Intérieur à compter du 8 janvier 2025."
+        };
+        Assert.True(NominalDocumentRule.Corroborates(nomination));
+        Assert.False(NominalDocumentRule.Corroborates(nomination with { ClaimedOrganization = "Cabinet du ministre des Armées" }));
+    }
+
+    [Fact]
     public void CessationMustApplyAtTheDateOfTheDirectoryObservation()
     {
         var nomination = Nomination();

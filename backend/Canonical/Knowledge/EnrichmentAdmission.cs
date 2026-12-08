@@ -15,6 +15,7 @@ internal static class EnrichmentAdmission
             DilaConnector.Source or LobbyingConnector.Source => DirectoryCandidates,
             DecpConnector.Source => ProcurementCandidates,
             CanonicalBodaccMandates.Source => ConfirmedMandateCandidate,
+            EthicsConnector.Source => MobilityOpinionCandidates,
             HatvpConnector.Source => $"""
                 SELECT 'bodacc', eligible.PositionKey, @Revision, 20
                 FROM ({CanonicalBodaccMandates.EligibleMandates}) AS eligible
@@ -94,5 +95,16 @@ internal static class EnrichmentAdmission
         FROM ingestion.verified_bodacc_mandate AS mandate
         JOIN ingestion.batch AS batch ON batch.id = mandate.batch_id
         WHERE batch.id = @ImportId
+        """;
+
+    private const string MobilityOpinionCandidates = """
+        SELECT 'hatvp-mobility-opinions', proof.external_id, batch.document_id, 10
+        FROM ingestion.ethics_opinion_observation AS opinion
+        JOIN ingestion.batch AS batch ON batch.id = opinion.batch_id
+        JOIN ingestion.source AS source ON (source.key, source.revision) = (batch.source, batch.revision)
+        JOIN ingestion.public_observation AS proof ON proof.id = opinion.observation_id
+        WHERE opinion.batch_id = @ImportId AND opinion.category IN (
+            'Reconversion professionnelle (agent)', 'Reconversion professionnelle (resp.)', 'Création / reprise d''entreprise')
+        ORDER BY 2
         """;
 }

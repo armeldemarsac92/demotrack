@@ -8,7 +8,7 @@ internal static class NominalDecisionProjection
     public static async Task ApplyBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid importId, string source, long revision, bool incremental, Guid baselineId, CancellationToken token)
     {
-        var parameters = new { importId, source, revision, incremental, baselineId };
+        var parameters = new { importId, source, revision, incremental, baselineId, scope = "" };
         if (incremental)
         {
             await connection.ExecuteAsync(new CommandDefinition(
@@ -20,9 +20,17 @@ internal static class NominalDecisionProjection
 
         await IndexReferencesAsync(connection, transaction, importId, token);
         await connection.ExecuteAsync(new CommandDefinition(
-            CaptureSourceReferences + CaptureCessationNames + RemoveSnapshot + WriteDecisions + WriteReferenceClaims +
-            CaptureSourceReferences + CaptureCessationNames,
+            CaptureScopeClaims + CaptureSourceReferences + CaptureCessationNames + RemoveSnapshot + WriteDecisions +
+            WriteReferenceClaims + CaptureScopeClaims + CaptureSourceReferences + CaptureCessationNames,
             parameters, transaction, cancellationToken: token));
+    }
+
+    public static async Task ApplyScopedClaimsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid importId, string source, string scope, CancellationToken token)
+    {
+        await IndexReferencesAsync(connection, transaction, importId, token);
+        await connection.ExecuteAsync(new CommandDefinition(CaptureScopeClaims + ReplaceScopeClaims +
+            WriteReferenceClaims + CaptureScopeClaims, new { importId, source, scope }, transaction, cancellationToken: token));
     }
 
     public static async Task RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -57,7 +65,12 @@ internal static class NominalDecisionProjection
             FROM ingestion.position_observation AS position
             JOIN ingestion.observation AS observation ON observation.id = position.observation_id
             WHERE position.batch_id = @importId AND observation.visibility = 'public'
-              AND observation.observed_on IS NOT NULL AND position.temporal_status = 'observed_current'
+              AND observation.observed_on IS NOT NULL AND NOT position.temporal_conflict
+              AND (position.temporal_status = 'observed_current' OR (
+                   position.temporal_status = 'ended' AND position.effective_from < position.effective_to
+                   AND position.effective_from_precision = 'day' AND position.effective_to_precision = 'day'
+                   AND position.effective_to <= observation.observed_on
+              ))
               AND observation.assertion_kind = 'official_record' AND cardinality(observation.document_references) > 0
             """, new { importId }, transaction, cancellationToken: token));
         var links = rows.SelectMany(row => row.References.Cast<string>().Select(NominalDocumentRule.ReferenceId)
@@ -77,8 +90,6 @@ internal static class NominalDecisionProjection
 
     private const string CaptureSourceReferences = """
         INSERT INTO nominal_changed_reference (id)
-        SELECT reference_id FROM knowledge.identity_reference_claim WHERE source = @source
-        UNION
         SELECT text_id FROM read_model.projected_nominal_decision WHERE source = @source
         UNION
         SELECT article_id FROM read_model.projected_nominal_decision WHERE source = @source AND article_id <> ''
@@ -86,6 +97,23 @@ internal static class NominalDecisionProjection
         SELECT text_id || '#' || article_id
         FROM read_model.projected_nominal_decision WHERE source = @source AND article_id <> ''
         ON CONFLICT DO NOTHING;
+        """;
+
+    private const string CaptureScopeClaims = """
+        INSERT INTO nominal_changed_reference (id)
+        SELECT claim.reference_id
+        FROM knowledge.identity_reference_claim AS claim
+        JOIN ingestion.observation AS observation ON observation.id = claim.observation_id
+        JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
+        WHERE claim.source = @source AND batch.publication_scope = @scope
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string ReplaceScopeClaims = """
+        DELETE FROM knowledge.identity_reference_claim AS claim
+        USING ingestion.observation AS observation, ingestion.batch AS batch
+        WHERE claim.source = @source AND claim.observation_id = observation.id
+          AND batch.id = observation.batch_id AND batch.publication_scope = @scope;
         """;
 
     private const string CaptureCessationNames = """
@@ -122,6 +150,11 @@ internal static class NominalDecisionProjection
             ))
             OR (@scope = 'observation' AND @key IN (assignment.external_id, assignment.source_record_id,
                 person.external_id, person.source_record_id, organization.external_id, organization.source_record_id))
+            OR EXISTS (
+                SELECT FROM ingestion.observation_withdrawal_key AS alias
+                WHERE alias.observation_id IN (assignment.observation_id, person.observation_id, organization.observation_id)
+                  AND (alias.scope, alias.external_id) = (@scope, @key)
+            )
         )
         ON CONFLICT DO NOTHING;
 
@@ -227,8 +260,7 @@ internal static class NominalDecisionProjection
           );
         """;
 
-    private const string RemoveSnapshot = """
-        DELETE FROM knowledge.identity_reference_claim WHERE source = @source;
+    private const string RemoveSnapshot = ReplaceScopeClaims + """
         DELETE FROM read_model.projected_nominal_decision WHERE source = @source;
         DELETE FROM knowledge.nominal_article_revision WHERE source = @source;
         """;
@@ -291,8 +323,6 @@ internal static class NominalDecisionProjection
         JOIN ingestion.observation_reference AS reference ON reference.observation_id = assignment.observation_id
         JOIN read_model.projected_identity AS claimant ON claimant.entity_id = assignment.person_id
         JOIN ingestion.position_observation AS detail ON detail.observation_id = assignment.observation_id
-        JOIN ingestion.observation AS observation ON observation.id = assignment.observation_id
-        WHERE assignment.source = @source AND detail.batch_id = @importId AND detail.temporal_status = 'observed_current'
-          AND observation.assertion_kind = 'official_record' AND observation.observed_on IS NOT NULL;
+        WHERE assignment.source = @source AND detail.batch_id = @importId;
         """;
 }

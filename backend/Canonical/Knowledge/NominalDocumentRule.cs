@@ -7,7 +7,8 @@ namespace Demotrack.Canonical.Knowledge;
 internal sealed record NominalDocumentCandidate(
     Guid ClaimantId, Guid SubjectId, long ClaimObservationId, long DecisionObservationId,
     string ReferenceId, string ClaimantName, string SubjectName, string ClaimedRole, string ClaimedOrganization,
-    DateOnly ObservedOn, string DecisionKind, string Excerpt, DateOnly PublishedOn, DateOnly? EffectiveOn);
+    DateOnly ObservedOn, string DecisionKind, string Excerpt, DateOnly PublishedOn, DateOnly? EffectiveOn,
+    DateOnly? ClaimedStart = null, DateOnly? ClaimedEnd = null);
 
 internal static partial class NominalDocumentRule
 {
@@ -45,6 +46,8 @@ internal static partial class NominalDocumentRule
         candidate.DecisionKind == "nomination"
         && candidate.ReferenceId.Length > 0
         && candidate.EffectiveOn is { } effective
+        && (candidate.ClaimedStart is null || candidate.ClaimedStart == effective)
+        && (candidate.ClaimedEnd is null || effective <= candidate.ClaimedEnd)
         && effective <= candidate.ObservedOn && candidate.PublishedOn <= candidate.ObservedOn
         && ReadClause(candidate)?.EffectiveDate == effective;
 
@@ -59,6 +62,7 @@ internal static partial class NominalDocumentRule
         // An undated cessation needs the claim's own citation before it can affect the appointment.
         return clause.EffectiveDate is { } ended
             ? ended >= appointmentStartsOn && ended <= candidate.ObservedOn
+                && (candidate.ClaimedEnd is null || ended < candidate.ClaimedEnd)
             : candidate.ReferenceId.Length > 0;
     }
 

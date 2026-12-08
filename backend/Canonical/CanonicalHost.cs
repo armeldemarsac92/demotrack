@@ -78,10 +78,10 @@ internal static class CanonicalHost
             or ["rebuild", _]
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
             or ["identity", "revoke" or "restore"]
-            or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source]
+            or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source or HatvpMobilityOpinionObservations.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import cada <manifeste> <pièce>|enrich <bodacc|entreprises>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -387,14 +387,19 @@ internal static class CanonicalHost
     {
         RegisterProviderClient(services, EntrepriseConnector.Source);
         RegisterProviderClient(services, CanonicalBodaccMandates.Source);
+        services.AddTransient<CollectionRateLimitHandler>();
+        RegisterProviderClient(services, HatvpMobilityOpinionObservations.Source, scheduled: true);
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton<EntrepriseConnector>();
         services.AddSingleton<CanonicalLegalUnits>();
         services.AddSingleton<CanonicalBodaccMandates>();
+        services.AddSingleton<HatvpMobilityOpinionConnector>();
+        services.AddSingleton<HatvpMobilityOpinionObservations>();
         services.AddSingleton<SnapshotStore>();
         services.AddSingleton<EnrichmentQueue>();
         services.AddSingleton<IEnrichmentProvider, LegalUnitEnrichment>();
         services.AddSingleton<IEnrichmentProvider, BodaccMandateEnrichment>();
+        services.AddSingleton<IEnrichmentProvider, HatvpMobilityOpinionEnrichment>();
         services.AddSingleton<CanonicalEnrichment>();
     }
 

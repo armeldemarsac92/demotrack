@@ -239,7 +239,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var registry = snapshot.Source == EntrepriseConnector.Source;
         var capturedCatalogue = IsCapturedCatalogue(snapshot.Source);
 
-        string[] additionalWithdrawalKeys = snapshot.Source == CadaConnector.Source ? [document.Url, scope] : [];
+        string[] additionalWithdrawalKeys = snapshot.Source is CadaConnector.Source or HatvpMobilityOpinionObservations.Source
+            ? [document.Url, scope] : [];
         Task<bool> DocumentWithdrawnAsync() => rne
             ? CanonicalRneObservations.DocumentWithdrawnAsync(connection, transaction, snapshot, cancellationToken)
             : connection.QuerySingleAsync<bool>(new CommandDefinition(
@@ -728,7 +729,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     }
 
     private static bool IsCapturedCatalogue(string source) =>
-        source is EthicsConnector.Source or CadaConnector.Source ||
+        source is EthicsConnector.Source or CadaConnector.Source or HatvpMobilityOpinionObservations.Source ||
         CanonicalBiographyObservations.IsSource(source);
 
     private static void ValidateCoverage(ObservationSnapshot snapshot, IReadOnlyList<Coverage> previous,

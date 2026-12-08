@@ -368,6 +368,26 @@ Pour Jean-Marie Rausch, les trois mandats de l’export du Sénat couvrent la p�
 
 Sur la même copie de qualification, le retrait de l’URL officielle de la notice a immédiatement masqué le rapprochement. Avec RabbitMQ arrêté, la reconstruction et le réimport de la collection officielle ont conservé ce résultat. Le nouveau lot a accepté les 25 observations des autres notices.
 
+## Poursuite de la résolution documentaire
+
+Cette étape part de la révision `7ed1ddd` de la PR #84. Elle conserve les contrats d’observation, la validation des lots, PostgreSQL, l’outbox et le traitement RabbitMQ.
+
+| Responsabilité | État de cette étape |
+|---|---|
+| Collecte | Les collectes fondées sur les catalogues nominatifs `biographies`, `documented-transitions` et `wikidata` sont arrêtées. Leurs lots historiques et clés de retrait restent disponibles. Les collectes génériques Bercy et Transition écologique restent actives. |
+| Pièces complémentaires | La publication du catalogue HATVP programme la vérification des avis de mobilité dans la file existante. Chaque avis a son propre périmètre de publication. Le lecteur exploite le premier paragraphe de la première page pour relever le nom, les fonctions passées explicites, la précision des dates et les références JORF attachées au passage. [Catalogue officiel des avis](https://www.hatvp.fr/consulter-les-deliberations-et-avis/) |
+| Identités | Le résolveur par référence documentaire accepte les fonctions achevées avec des bornes au jour et une nomination citée qui concorde avec le début attesté. Il conserve son registre de candidats et de transitions. L’Assemblée, les déclarations HATVP, les identités gouvernementales et le lobbying utilisent encore des rapprochements spécialisés. |
+| Réconciliation et lectures | Les profils consultent les observations projetées. La réconciliation des paires documentaires du graphe écrit uniquement les paires associées aux preuves insérées. Les rapprochements de lobbying qui alimentent ces preuves recalculent encore leurs ensembles. |
+| Retraits | Une preuve issue d’un avis reste conditionnée à sa référence courante dans le catalogue. Le remplacement d’un avis affecte uniquement son périmètre. La visibilité des pièces du catalogue est évaluée avant celle des observations qui en dépendent. |
+
+Un avis téléchargeable peut être anonyme ou décrire un projet de mobilité. Le lecteur limite les observations aux fonctions publiques passées que le document rattache explicitement à son sujet. Une date d’avis est une date d’observation. Les fonctions envisagées restent hors de ces observations.
+
+Sur PostgreSQL 18.7 et RabbitMQ 4.4.1, le worker a publié un lot de 842 références officielles et inscrit 815 demandes d’avis de mobilité. Les sept premiers avis de la file ont été sélectionnés par ordre d’apparition dans le catalogue. Leurs lots ont donné cinq mentions individuelles, huit organisations mentionnées et huit fonctions publiques passées consultables. Deux avis n’ont livré aucun passage exploitable. Ces compteurs concernent la collecte et la projection des avis.
+
+L’API a publié la fiche et ses fonctions avec la preuve PDF. Le retrait d’une ligne du catalogue a immédiatement masqué la fiche qui en dépendait. Après reconstruction de tous les périmètres d’avis, la fiche retirée restait inaccessible et les autres périmètres restaient consultables. Les 93 migrations du dépôt ont démarré sur une base vierge. La commande `quality` a relevé zéro anomalie pour les quatre compteurs qu’elle couvre sur ce corpus.
+
+Un scénario synthétique a injecté deux lots dans `SnapshotStore`. Le worker a confirmé le rapprochement de la fonction passée avec la nomination citée. Le remplacement du lot de la fonction par une édition vide a révoqué sa publication et produit la transition `confirmed → superseded`. Les sept avis réels sélectionnés n’ont fourni aucun rapprochement intersources confirmé. Les recherches documentaires ciblées à partir des candidats, la réconciliation générale des faits, l’intégration des avis aux recherches de carrière et au graphe, la démonstration de modularité sur une autre source et les essais à 10, 100 et 500 utilisateurs restent à qualifier.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

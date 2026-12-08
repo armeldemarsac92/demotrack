@@ -51,9 +51,12 @@ internal static partial class JorfAppointmentEvidence
         }
 
         // The organization has to qualify the appointed function, not a prior job or the signing authority.
-        var expectedPattern = organization.StartsWith("cabinet ", StringComparison.Ordinal)
+        var cabinet = organization.StartsWith("cabinet ", StringComparison.Ordinal);
+        var qualifiedRole = cabinet && (role.EndsWith(" au " + organization, StringComparison.Ordinal)
+            || role.EndsWith(" du " + organization, StringComparison.Ordinal));
+        var expectedPattern = cabinet && !qualifiedRole
             ? Regex.Escape(role) + @",? au " + Regex.Escape(organization)
-            : Regex.Escape(expected);
+            : Regex.Escape(qualifiedRole ? role : expected);
         // The dated nomination must end with the assignment and its administrative location.
         var assignmentEnd = requireDatedAppointment
             ? @"(?: \(groupe [ivx]+\))?(?:,? " + AssignmentLocation + @"(?:, " + AssignmentLocation + @")*)?\z"

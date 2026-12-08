@@ -100,6 +100,11 @@ internal sealed class CanonicalEnrichment(EnrichmentQueue queue, TimeProvider cl
             providerDelay = error.Delay;
             result = new EnrichmentResult("rate-limited", Retryable: true);
         }
+        catch (CollectionRateLimitedException error)
+        {
+            providerDelay = error.Delay;
+            result = new EnrichmentResult("rate-limited", Retryable: true);
+        }
         catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.TooManyRequests)
         {
             providerDelay = TimeSpan.FromMinutes(1);

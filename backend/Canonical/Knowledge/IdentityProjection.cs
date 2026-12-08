@@ -53,7 +53,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         {
             if (scope.Length != 0)
             {
-                await ProjectScopeAsync(connection, transaction, message, scope, token);
+                await ProjectScopeAsync(connection, transaction, message, scope, current.Revision, token);
             }
             else
             {
@@ -77,7 +77,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 if (message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
                     await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
                 await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);
-                var refreshAllLobbying = message.Source is LobbyingConnector.Source or DocumentedTransitionObservations.Source
+                var refreshAllLobbying = message.Source is LobbyingConnector.Source or HistoricalManualSources.DocumentedTransitions
                     or AssembleeConnector.Source or AssembleeConnector.ArchiveSource;
                 if (refreshAllLobbying || message.Source is JorfConnector.Source or DilaConnector.Source or HatvpConnector.Source)
                 {
@@ -112,20 +112,37 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
     }
 
     private static async Task ProjectScopeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationBatchAccepted message, string scope, CancellationToken token)
+        ObservationBatchAccepted message, string scope, long previousRevision, CancellationToken token)
     {
-        var parameters = new { message.ImportId, message.Source, message.Revision, scope };
-        if (message.Source == EntrepriseConnector.Source)
-        {
-            await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge, parameters, transaction, cancellationToken: token));
-            await connection.ExecuteAsync(new CommandDefinition(PublishSnapshot, parameters, transaction, cancellationToken: token));
-        }
+        var parameters = new { message.ImportId, message.Source, message.Revision, scope, previousRevision };
+        await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + RemoveScopedProjection + PublishObservations,
+            parameters, transaction, cancellationToken: token));
 
         await connection.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO knowledge.scope_projection (source, scope, revision) VALUES (@Source, @scope, @Revision)
             ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision
             """, parameters, transaction, cancellationToken: token));
+
+        var hasReferenceClaims = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM ingestion.position_observation AS position
+                JOIN ingestion.observation AS proof ON proof.id = position.observation_id
+                WHERE position.batch_id = @ImportId AND cardinality(proof.document_references) > 0
+                UNION ALL
+                SELECT FROM ingestion.batch AS batch
+                JOIN ingestion.position_observation AS position ON position.batch_id = batch.id
+                JOIN knowledge.identity_reference_claim AS claim ON claim.observation_id = position.observation_id
+                WHERE batch.source = @Source AND batch.publication_scope = @scope AND batch.revision = @previousRevision
+            )
+            """, parameters, transaction, cancellationToken: token));
+        if (hasReferenceClaims)
+        {
+            await NominalDecisionProjection.BeginAsync(connection, transaction, token);
+            await NominalDecisionProjection.ApplyScopedClaimsAsync(connection, transaction, message.ImportId,
+                message.Source, scope, token);
+            await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+        }
     }
 
     private static async Task ProjectIdentitiesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -148,7 +165,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 
             if (!batch.Incremental)
             {
-                await connection.ExecuteAsync(new CommandDefinition(PublishSnapshot, parameters, transaction, cancellationToken: token));
+                await connection.ExecuteAsync(new CommandDefinition(RemoveSourceProjection + PublishObservations,
+                    parameters, transaction, cancellationToken: token));
             }
             if (!nominalStarted)
             {
@@ -275,12 +293,28 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 
         """;
 
-    private const string PublishSnapshot = """
-        DELETE FROM read_model.projected_position WHERE source = @Source AND @scope = '';
-        DELETE FROM read_model.projected_relationship WHERE source = @Source AND @scope = '';
-        DELETE FROM read_model.projected_identity WHERE source = @Source
-          AND (@scope = '' OR source_entity_id = 'entreprises:siren:' || @scope);
+    private const string RemoveScopedProjection = """
+        DELETE FROM read_model.projected_position AS projection
+        USING ingestion.batch AS batch, ingestion.observation AS observation
+        WHERE batch.source = @Source AND batch.revision = @previousRevision AND batch.publication_scope = @scope
+          AND observation.batch_id = batch.id AND projection.observation_id = observation.id;
+        DELETE FROM read_model.projected_relationship AS projection
+        USING ingestion.batch AS batch, ingestion.observation AS observation
+        WHERE batch.source = @Source AND batch.revision = @previousRevision AND batch.publication_scope = @scope
+          AND observation.batch_id = batch.id AND projection.observation_id = observation.id;
+        DELETE FROM read_model.projected_identity AS projection
+        USING ingestion.batch AS batch, ingestion.observation AS observation
+        WHERE batch.source = @Source AND batch.revision = @previousRevision AND batch.publication_scope = @scope
+          AND observation.batch_id = batch.id AND projection.observation_id = observation.id;
+        """;
 
+    private const string RemoveSourceProjection = """
+        DELETE FROM read_model.projected_position WHERE source = @Source;
+        DELETE FROM read_model.projected_relationship WHERE source = @Source;
+        DELETE FROM read_model.projected_identity WHERE source = @Source;
+        """;
+
+    private const string PublishObservations = """
         INSERT INTO read_model.projected_identity (
             entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
             source, source_entity_id, revision, document_id, document_key)
