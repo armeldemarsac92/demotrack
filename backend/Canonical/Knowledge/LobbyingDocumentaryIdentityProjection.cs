@@ -24,7 +24,7 @@ internal static class LobbyingDocumentaryIdentityProjection
     {
         if (upstreamChanged || (scope.Length == 0 && UsesSource(message.Source)) ||
             await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasPublicationProofChanges,
-                new { message.ImportId, message.Source, scope, previousRevision, Method, Version, EmployerLookupPriority },
+                new { message.ImportId, message.Source, message.Revision, scope, previousRevision, Method, Version, EmployerLookupPriority },
                 transaction, cancellationToken: token)))
             await RefreshAsync(connection, transaction, token, rebuild);
     }
@@ -81,7 +81,23 @@ internal static class LobbyingDocumentaryIdentityProjection
             SELECT @ImportId::uuid AS id
             UNION
             SELECT batch.id FROM ingestion.batch AS batch
-            WHERE (batch.source, batch.publication_scope, batch.revision) = (@Source, @scope, @previousRevision)
+            WHERE (batch.source, batch.publication_scope) = (@Source, @scope)
+              AND (batch.revision = @previousRevision OR (@Source = 'entreprises'
+                   AND batch.revision > @previousRevision AND batch.revision < @Revision))
+        ), usage_name_changes AS MATERIALIZED (
+            SELECT registry.alias_observation_id, registry.canonical_observation_id, registry.siren,
+                   unit.normalized_name AS changed_legal_name,
+                   read_model.mobility_employer_label_key(registration.usage_name) AS label
+            FROM editions
+            JOIN ingestion.organization_observation AS unit ON unit.batch_id = editions.id
+                AND unit.organization_kind = 'legal_unit' AND unit.registry_identifiers = ARRAY['siren:' || @scope]
+            JOIN ingestion.organization_observation AS registration ON registration.organization_kind = 'registered_interest_organization'
+                AND registration.usage_name IS NOT NULL AND (
+                    registration.registry_identifiers = unit.registry_identifiers OR
+                    read_model.mobility_employer_label_key(registration.usage_name) = read_model.mobility_employer_label_key(unit.display_name)
+                )
+            JOIN read_model.lobbying_legal_unit_identity_evidence AS registry ON registry.alias_observation_id = registration.observation_id
+            WHERE @Source = 'entreprises'
         )
         SELECT EXISTS (
             SELECT FROM editions
@@ -110,6 +126,23 @@ internal static class LobbyingDocumentaryIdentityProjection
                 AND planned.organization_kind = 'documented_organization'
             JOIN ingestion.batch AS opinion ON opinion.id = planned.batch_id AND opinion.source = 'hatvp-mobility-opinions'
             WHERE read_model.graph_scope_is_current(opinion.source, opinion.publication_scope, opinion.revision)
+        ) OR EXISTS (
+            SELECT FROM usage_name_changes AS changed
+            CROSS JOIN LATERAL (
+                SELECT FROM knowledge.lobbying_mobility_leads() AS lead
+                JOIN knowledge.dated_institutional_affiliation AS report ON report.person_name = lead.normalized_name
+                JOIN ingestion.position_observation AS position ON position.observation_id = report.observation_id
+                JOIN ingestion.organization_observation AS employer ON employer.observation_id = report.organization_observation_id
+                    AND (employer.batch_id, employer.source_entity_id) = (position.batch_id, position.organization_key)
+                WHERE (lead.registry_organization_proof, lead.legal_organization_observation_id) =
+                      (changed.alias_observation_id, changed.canonical_observation_id)
+                  AND (changed.siren <> @scope OR changed.changed_legal_name = lead.company_name)
+                  AND employer.normalized_name <> lead.company_name
+                  AND report.attested_on > greatest(lead.opinion_date, lead.cabinet_end)
+                  AND knowledge.mobility_title_key(report.normalized_title) = lead.proposed_title
+                  AND read_model.mobility_employer_label_key(position.affiliation_organization_label) = changed.label
+                LIMIT 1
+            ) AS affected
         )));
         """;
 
