@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -33,6 +34,9 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                   AND NOT EXISTS (
                       SELECT 1 FROM knowledge.enrichment_provider_cooldown
                       WHERE provider = @Provider AND blocked_until > statement_timestamp())
+                  AND (NOT @UseCollectionCooldown OR NOT EXISTS (
+                      SELECT FROM ingestion.collection_provider
+                      WHERE provider = @Provider AND blocked_until > statement_timestamp()))
                 ORDER BY {priority} DESC, request.next_attempt_at, request.request_key
                 LIMIT 1
                 FOR UPDATE OF request SKIP LOCKED
@@ -53,7 +57,11 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 attempts AS "Attempts", lease_token AS "LeaseToken", CAST(@Provider AS text) AS "Provider",
                 documentary_generation AS "DocumentaryGeneration"
             FROM claimed WHERE lease_token IS NOT NULL
-            """, new { Kind = kind, Provider = provider, LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts },
+            """, new
+        {
+            Kind = kind, Provider = provider, UseCollectionCooldown = provider == SenatConnector.Source,
+            LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
+        },
             cancellationToken: cancellationToken));
     }
 
@@ -90,7 +98,13 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             ), cooldown AS (
                 INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
                 SELECT @Provider, statement_timestamp() + @ProviderRetrySeconds * interval '1 second'
-                WHERE @ProviderRetrySeconds IS NOT NULL
+                WHERE @ProviderRetrySeconds IS NOT NULL AND NOT @UseCollectionCooldown
+                ON CONFLICT (provider) DO UPDATE
+                SET blocked_until = GREATEST(provider.blocked_until, EXCLUDED.blocked_until)
+            ), collection_cooldown AS (
+                INSERT INTO ingestion.collection_provider AS provider (provider, blocked_until)
+                SELECT @Provider, statement_timestamp() + @ProviderRetrySeconds * interval '1 second'
+                WHERE @ProviderRetrySeconds IS NOT NULL AND @UseCollectionCooldown
                 ON CONFLICT (provider) DO UPDATE
                 SET blocked_until = GREATEST(provider.blocked_until, EXCLUDED.blocked_until)
             )
@@ -98,7 +112,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             """, new
             {
                 claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration,
-                claim.Provider, MaxAttempts,
+                claim.Provider, MaxAttempts, UseCollectionCooldown = claim.Provider == SenatConnector.Source,
                 Outcome = outcome, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
                 RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds
             }, cancellationToken: cancellationToken));

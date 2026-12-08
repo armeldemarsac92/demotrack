@@ -24,6 +24,17 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token,
             collectionLease: collectionLease, senateHearing: new(fromCatalogue ? "catalogue" : "manual", selector));
 
+    public Task<SnapshotResult> AcceptSenateSearchResultAsync(ObservationSnapshot snapshot, Uri report,
+        EnrichmentClaim claim, CancellationToken token)
+    {
+        if (snapshot.Source != SenatHearingObservations.Source || claim.Kind != SenateAffiliationEnrichment.Source)
+            throw new ArgumentException("Le rapport ne correspond pas à la recherche d’affiliation du Sénat.", nameof(snapshot));
+
+        return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
+            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token,
+            claim, senateHearing: new("search", report.AbsoluteUri));
+    }
+
     private sealed record SenateHearingCollection(string Mode, string Selector);
 
     private const string HasCurrentSenateHearing = """

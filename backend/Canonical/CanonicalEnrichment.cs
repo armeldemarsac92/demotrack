@@ -75,7 +75,8 @@ internal sealed class CanonicalEnrichment(EnrichmentQueue queue, TimeProvider cl
 
     public async Task<string?> RunOneAsync(IEnrichmentProvider provider, CancellationToken token)
     {
-        var claim = await queue.ClaimAsync(provider.Kind, provider.Kind, token);
+        var providerKey = provider.Kind == SenateAffiliationEnrichment.Source ? SenatConnector.Source : provider.Kind;
+        var claim = await queue.ClaimAsync(provider.Kind, providerKey, token);
         if (claim is null)
             return null;
 

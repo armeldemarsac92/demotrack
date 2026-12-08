@@ -80,10 +80,10 @@ internal static class CanonicalHost
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
             or ["identity", "revoke" or "restore"]
             or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source or HatvpMobilityOpinionObservations.Source
-                or EmployerAffiliationConnector.Source]
+                or EmployerAffiliationConnector.Source or SenateAffiliationEnrichment.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import france-invest-studies <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import france-invest-studies <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation|senate-affiliation-search>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -374,7 +374,7 @@ internal static class CanonicalHost
             DecpConnector.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
             EcologieBiographyConnector.Source, BercyBiographyConnector.Source, EthicsConnector.Source,
             RecusalConnector.Source, CanonicalHatvpMunicipalRegistry.Source, IleDeFranceCouncillorObservations.Source,
-            SenatHearingObservations.Source, FranceInvestStudiesConnector.Source })
+            FranceInvestStudiesConnector.Source })
             RegisterProviderClient(services, source, scheduled);
 
         services.AddSingleton<DilaConnector>();
@@ -393,7 +393,6 @@ internal static class CanonicalHost
         services.AddSingleton<AssembleeConnector>();
         RegisterProviderClient(services, AssembleeHearingConnector.Source, scheduled: true);
         services.AddSingleton<AssembleeHearingConnector>();
-        services.AddSingleton<SenatHearingObservations>();
         services.AddSingleton<FranceInvestStudiesConnector>();
         services.AddSingleton<AssembleeVotes>();
         services.AddSingleton<SenatVotes>();
@@ -430,6 +429,7 @@ internal static class CanonicalHost
         RegisterProviderClient(services, CanonicalBodaccMandates.Source);
         services.AddTransient<CollectionRateLimitHandler>();
         RegisterProviderClient(services, HatvpMobilityOpinionObservations.Source, scheduled: true);
+        RegisterProviderClient(services, SenatHearingObservations.Source, scheduled: true);
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton<EntrepriseConnector>();
         services.AddSingleton<CanonicalLegalUnits>();
@@ -437,12 +437,14 @@ internal static class CanonicalHost
         services.AddSingleton<HatvpMobilityOpinionConnector>();
         services.AddSingleton<HatvpMobilityOpinionObservations>();
         services.AddSingleton<EmployerAffiliationConnector>();
+        services.AddSingleton<SenatHearingObservations>();
         services.AddSingleton<SnapshotStore>();
         services.AddSingleton<EnrichmentQueue>();
         services.AddSingleton<IEnrichmentProvider, LegalUnitEnrichment>();
         services.AddSingleton<IEnrichmentProvider, BodaccMandateEnrichment>();
         services.AddSingleton<IEnrichmentProvider, HatvpMobilityOpinionEnrichment>();
         services.AddSingleton<IEnrichmentProvider, EmployerAffiliationEnrichment>();
+        services.AddSingleton<IEnrichmentProvider, SenateAffiliationEnrichment>();
         services.AddSingleton<CanonicalEnrichment>();
     }
 
