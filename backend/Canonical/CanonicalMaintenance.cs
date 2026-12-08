@@ -255,6 +255,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 ON CONFLICT DO NOTHING
                 """, new { source, key }, transaction, cancellationToken: cancellationToken));
         }
+        if (inserted > 0 && (scope != "observation" || withdrawalIsIndependent))
+            await RefreshScopedIdentityWithdrawalsAsync(connection, transaction, source, cancellationToken);
         if (source == SenatAgasConnector.Source)
         {
             await CanonicalSenatAgas.WithdrawAsync(connection, transaction, scope, key, cancellationToken);
@@ -281,6 +283,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 };
                 await connection.ExecuteAsync(new CommandDefinition(withdrawal, new { source, key },
                     transaction, cancellationToken: cancellationToken));
+                await RefreshScopedIdentityWithdrawalsAsync(connection, transaction, source, cancellationToken);
             }
             var nominalAffected = await NominalDecisionProjection.RefreshWithdrawalsAsync(
                 connection, transaction, source, scope, key, cancellationToken);
@@ -312,6 +315,19 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
         await transaction.CommitAsync(cancellationToken);
     }
+
+    private static Task RefreshScopedIdentityWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string source, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition("""
+        SELECT read_model.refresh_scoped_identity_representatives(ARRAY(
+            SELECT identity.entity_id
+            FROM read_model.projected_identity AS identity
+            JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (identity.source, identity.revision)
+            WHERE (batch.publication_scope <> '' OR (identity.source = @source AND EXISTS (
+                    SELECT FROM knowledge.scope_projection WHERE source = identity.source
+                  )))
+              AND NOT EXISTS (SELECT FROM ingestion.public_observation WHERE id = identity.observation_id)
+        ));
+        """, new { source }, transaction, cancellationToken: token));
 
     public sealed record DocumentaryReviewCount(string Source, string Kind, long Count);
 

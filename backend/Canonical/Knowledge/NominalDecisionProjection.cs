@@ -244,21 +244,37 @@ internal static class NominalDecisionProjection
             SELECT claim.reference_id, claim.claimant_id
             FROM claims AS claim
             JOIN read_model.projected_position AS assignment ON assignment.observation_id = claim.observation_id
-            JOIN read_model.projected_identity AS person ON person.entity_id = assignment.person_id
-            JOIN read_model.projected_identity AS organization ON organization.entity_id = assignment.organization_id
-            WHERE claim.source = @source AND (
-                (@scope = 'document' AND EXISTS (
-                    SELECT FROM ingestion.withdrawn_document AS withdrawal
-                    WHERE withdrawal.id IN (assignment.document_id, person.document_id, organization.document_id)
-                      AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
-                ))
-                OR (@scope = 'observation' AND @key IN (assignment.external_id, assignment.source_record_id,
-                    person.external_id, person.source_record_id, organization.external_id, organization.source_record_id))
-                OR EXISTS (
-                    SELECT FROM ingestion.observation_withdrawal_key AS alias
-                    WHERE alias.observation_id IN (assignment.observation_id, person.observation_id, organization.observation_id)
-                      AND (alias.scope, alias.external_id) = (@scope, @key)
-                )
+            JOIN ingestion.position_observation AS detail ON detail.observation_id = assignment.observation_id
+            JOIN ingestion.batch AS edition ON edition.id = detail.batch_id
+            WHERE claim.source = @source AND EXISTS (
+                SELECT FROM (
+                    SELECT assignment.observation_id
+                    UNION ALL
+                    SELECT local.observation_id
+                    FROM knowledge.identity_evidence AS local
+                    JOIN ingestion.observation AS endpoint ON (endpoint.id, endpoint.batch_id) = (local.observation_id, edition.id)
+                    WHERE local.entity_id IN (assignment.person_id, assignment.organization_id)
+                    UNION ALL
+                    SELECT representative.observation_id
+                    FROM read_model.projected_identity AS representative
+                    JOIN ingestion.batch AS represented ON (represented.source, represented.revision) =
+                        (representative.source, representative.revision) AND represented.publication_scope = ''
+                    WHERE edition.publication_scope = ''
+                      AND representative.entity_id IN (assignment.person_id, assignment.organization_id)
+                ) AS supporting
+                JOIN ingestion.observation AS proof ON proof.id = supporting.observation_id
+                JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
+                LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+                WHERE (@scope = 'document' AND EXISTS (
+                          SELECT FROM ingestion.withdrawn_document AS withdrawal
+                          WHERE withdrawal.id IN (batch.document_id, linked.document_id)
+                            AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
+                      ))
+                   OR (@scope = 'observation' AND @key IN (proof.external_id, proof.source_record_id))
+                   OR EXISTS (
+                       SELECT FROM ingestion.observation_withdrawal_key AS alias
+                       WHERE alias.observation_id = proof.id AND (alias.scope, alias.external_id) = (@scope, @key)
+                   )
             )
         ), captured_references AS (
             INSERT INTO nominal_changed_reference (id)
@@ -496,12 +512,12 @@ internal static class NominalDecisionProjection
     private const string WriteReferenceClaims = """
         INSERT INTO knowledge.identity_reference_claim (
             observation_id, reference_id, claimant_id, normalized_name, source, rule_version)
-        SELECT assignment.observation_id, reference.reference_id, assignment.person_id, claimant.normalized_name, @source, 2
+        SELECT assignment.observation_id, reference.reference_id, assignment.person_id, names.normalized_name, @source, 2
         FROM read_model.projected_position AS assignment
         JOIN ingestion.observation_reference AS reference ON reference.observation_id = assignment.observation_id
-        JOIN read_model.projected_identity AS claimant ON claimant.entity_id = assignment.person_id
+        JOIN read_model.position_documentary_names AS names ON names.observation_id = assignment.observation_id
         JOIN ingestion.position_observation AS detail ON detail.observation_id = assignment.observation_id
-        WHERE assignment.source = @source AND detail.batch_id = @importId;
+        WHERE assignment.source = @source AND detail.batch_id = @importId AND names.normalized_name IS NOT NULL;
         """;
 
     private const string WriteDatedClaims = """

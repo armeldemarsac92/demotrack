@@ -86,10 +86,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 }
                 if (projectsIdentities)
                     await connection.ExecuteAsync(new CommandDefinition("""
+                        SELECT read_model.refresh_scoped_identity_projection(@Source, '', @previousRevision)
+                        WHERE EXISTS (SELECT FROM knowledge.scope_projection WHERE source = @Source);
                         SELECT read_model.refresh_graph_edges(@Source);
                         SELECT read_model.refresh_career_facts(@Source);
                         """,
-                        parameters, transaction, cancellationToken: token));
+                        new { message.Source, previousRevision = current.Revision }, transaction, cancellationToken: token));
                 await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, message.Source, token);
                 var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
                     connection, transaction, message.Source, token);
@@ -132,13 +134,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ObservationBatchAccepted message, string scope, long previousRevision, CancellationToken token)
     {
         var parameters = new { message.ImportId, message.Source, message.Revision, scope, previousRevision };
-        await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + RemoveScopedProjection + PublishObservations,
+        await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + RemoveScopedProjection + PublishFacts,
             parameters, transaction, cancellationToken: token));
 
         await connection.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO knowledge.scope_projection (source, scope, revision) VALUES (@Source, @scope, @Revision)
-            ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision
+            ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
+            SELECT read_model.refresh_scoped_identity_projection(@Source, @scope, @previousRevision);
             """, parameters, transaction, cancellationToken: token));
         if (message.Source == EntrepriseConnector.Source)
             await LegalUnitIdentityResolution.RefreshAsync(connection, transaction, scope, token);
@@ -210,7 +213,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 
             if (!batch.Incremental)
             {
-                await connection.ExecuteAsync(new CommandDefinition(RemoveSourceProjection + PublishObservations,
+                await connection.ExecuteAsync(new CommandDefinition(RemoveSourceProjection + PublishSourceIdentities + PublishFacts,
                     parameters, transaction, cancellationToken: token));
             }
             if (!nominalStarted)
@@ -348,10 +351,6 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         USING ingestion.batch AS batch, ingestion.observation AS observation
         WHERE batch.source = @Source AND batch.revision = @previousRevision AND batch.publication_scope = @scope
           AND observation.batch_id = batch.id AND projection.observation_id = observation.id;
-        DELETE FROM read_model.projected_identity AS projection
-        USING ingestion.batch AS batch, ingestion.observation AS observation
-        WHERE batch.source = @Source AND batch.revision = @previousRevision AND batch.publication_scope = @scope
-          AND observation.batch_id = batch.id AND projection.observation_id = observation.id;
         """;
 
     private const string RemoveSourceProjection = """
@@ -369,8 +368,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
           AND projection.source = @Source AND batch.publication_scope = '';
         """;
 
-    private const string PublishObservations = """
-        INSERT INTO read_model.projected_identity (
+    private const string PublishSourceIdentities = """
+        INSERT INTO read_model.projected_identity AS present (
             entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
             source, source_entity_id, revision, document_id, document_key)
         SELECT evidence.entity_id, detail.kind, btrim(detail.display_name), detail.normalized_name, observation.id,
@@ -380,8 +379,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         JOIN ingestion.observation AS observation ON observation.id = detail.observation_id
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
-        WHERE detail.batch_id = @ImportId AND observation.visibility = 'public';
+        WHERE detail.batch_id = @ImportId AND observation.visibility = 'public'
+        ON CONFLICT (entity_id) DO UPDATE
+        SET display_name = EXCLUDED.display_name, normalized_name = EXCLUDED.normalized_name,
+            observation_id = EXCLUDED.observation_id, external_id = EXCLUDED.external_id,
+            source_record_id = EXCLUDED.source_record_id, revision = EXCLUDED.revision,
+            document_id = EXCLUDED.document_id, document_key = EXCLUDED.document_key
+        WHERE EXISTS (SELECT FROM ingestion.public_observation WHERE id = EXCLUDED.observation_id);
+        """;
 
+    private const string PublishFacts = """
         INSERT INTO read_model.projected_position (
             observation_id, person_id, organization_id, source, revision, document_id, document_key, external_id, source_record_id,
             employer_person_id, employer_position_observation_id)

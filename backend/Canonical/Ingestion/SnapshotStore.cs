@@ -438,7 +438,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             await ExecuteAsync(
                 """
                 INSERT INTO ingestion.source_scope (source, scope, revision) VALUES (@Source, @scope, @revision)
-                ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision
+                ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
+                SELECT read_model.refresh_scoped_identity_projection(@Source, @scope);
                 """, new { snapshot.Source, scope, revision });
         }
         await ExecuteAsync("UPDATE ingestion.source SET revision = @revision WHERE key = @Source",

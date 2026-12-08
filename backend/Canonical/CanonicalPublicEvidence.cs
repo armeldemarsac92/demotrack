@@ -138,9 +138,13 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
 
     private const string EntityPublication = """
         AND EXISTS (
-            SELECT FROM read_model.identity AS identity
-            WHERE (identity.observation_id, identity.source, identity.revision) =
-                (candidate.id, candidate.source, candidate.revision)
+            SELECT FROM knowledge.identity_evidence AS binding
+            JOIN read_model.identity AS identity ON identity.entity_id = binding.entity_id
+            WHERE binding.observation_id = candidate.id AND identity.source = candidate.source
+              AND CASE WHEN candidate.publication_scope = '' THEN
+                  (identity.observation_id, identity.revision) = (candidate.id, candidate.revision)
+                  ELSE read_model.graph_scope_is_current(candidate.source, candidate.publication_scope, candidate.revision)
+              END
               -- Those organization profiles use the founding position as their proof.
               AND (identity.kind <> 'organization'
                    OR identity.source NOT IN ('hatvp', 'biographies', 'ecologie-biographies', 'bercy-biographies'))
@@ -154,12 +158,7 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
               WHEN candidate.publication_scope = '' THEN EXISTS (
                   SELECT FROM knowledge.source_projection AS published
                   WHERE published.source = candidate.source AND published.revision >= candidate.revision
-              ) ELSE EXISTS (
-                  SELECT FROM knowledge.scope_projection AS projected
-                  JOIN ingestion.source_scope AS accepted USING (source, scope, revision)
-                  WHERE (projected.source, projected.scope, projected.revision) =
-                      (candidate.source, candidate.publication_scope, candidate.revision)
-              ) END
+              ) ELSE true END
         )
         """;
 

@@ -131,8 +131,8 @@ internal static class NominalIdentityResolution
         )
         SELECT DISTINCT claim.claimant_id AS ClaimantId, decision.subject_id AS SubjectId,
                claim.observation_id AS ClaimObservationId, decision.observation_id AS DecisionObservationId,
-               claim.citation AS ReferenceId, claimant.display_name AS ClaimantName, decision.subject_name AS SubjectName,
-               assignment.title AS ClaimedRole, organization.display_name AS ClaimedOrganization,
+               claim.citation AS ReferenceId, names.person_name AS ClaimantName, decision.subject_name AS SubjectName,
+               assignment.title AS ClaimedRole, names.organization_name AS ClaimedOrganization,
                assignment.observed_on AS ObservedOn, decision.decision_kind AS DecisionKind, decision.excerpt,
                decision.published_on AS PublishedOn, decision.effective_on AS EffectiveOn,
                CASE WHEN assignment.temporal_status = 'ended' THEN assignment.effective_from END AS ClaimedStart,
@@ -144,23 +144,19 @@ internal static class NominalIdentityResolution
             WHERE observation_id = claim.observation_id AND person_id = claim.claimant_id
             LIMIT 1
         ) AS assignment
-        CROSS JOIN LATERAL (
-            SELECT display_name FROM read_model.identity WHERE entity_id = claim.claimant_id LIMIT 1
-        ) AS claimant
-        CROSS JOIN LATERAL (
-            SELECT display_name FROM read_model.identity WHERE entity_id = assignment.organization_id LIMIT 1
-        ) AS organization
+        JOIN read_model.position_documentary_names AS names ON names.observation_id = claim.observation_id
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.nominal_decision WHERE observation_id = claim.decision_id LIMIT 1
         ) AS decision
-        WHERE claim.source <> decision.source AND claim.claimant_id <> decision.subject_id
+        WHERE names.person_name IS NOT NULL AND names.organization_name IS NOT NULL
+          AND claim.source <> decision.source AND claim.claimant_id <> decision.subject_id
           AND (claim.citation <> '' OR decision.effective_on <= assignment.observed_on)
         """;
 
     private const string ReadDatedCandidates = """
         WITH claims AS MATERIALIZED (
             SELECT claim.*, assignment.title, assignment.position_kind, assignment.effective_to, assignment.observed_on,
-                   claimant.display_name AS claimant_name, organization.display_name AS organization_name
+                   names.person_name AS claimant_name, names.organization_name
             FROM nominal_affected_claimant AS affected
             JOIN knowledge.dated_appointment_claim AS claim ON claim.claimant_id = affected.id
             CROSS JOIN LATERAL (
@@ -169,12 +165,8 @@ internal static class NominalIdentityResolution
                 WHERE position.observation_id = claim.observation_id AND position.person_id = claim.claimant_id
                 LIMIT 1
             ) AS assignment
-            CROSS JOIN LATERAL (
-                SELECT display_name FROM read_model.identity_document_proof WHERE entity_id = claim.claimant_id LIMIT 1
-            ) AS claimant
-            CROSS JOIN LATERAL (
-                SELECT display_name FROM read_model.identity_document_proof WHERE entity_id = assignment.organization_id LIMIT 1
-            ) AS organization
+            JOIN read_model.position_documentary_names AS names ON names.observation_id = claim.observation_id
+            WHERE names.person_name IS NOT NULL AND names.organization_name IS NOT NULL
         ), candidates AS MATERIALIZED (
             SELECT claim.*, nominal.subject_id, nominal.observation_id AS decision_id, detail.government_act_silent
             FROM claims AS claim
