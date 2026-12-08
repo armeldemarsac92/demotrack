@@ -169,6 +169,24 @@ public sealed class DatedAppointmentRuleTests
         }));
     }
 
+    [Theory]
+    [InlineData("chef adjoint", "M.")]
+    [InlineData("cheffe adjointe", "Mme")]
+    public void CorroboratesADeputyChiefOfCabinetWithTheSameSignatory(string role, string honorific)
+    {
+        const string organization = "cabinet de Monsieur Jules Perrin, alors " + CabinetAuthority;
+        var nomination = CabinetNomination() with
+        {
+            ClaimedOrganization = organization,
+            ClaimedRole = role + " du " + organization,
+            Excerpt = $"{honorific} Camille ROBIN, {role} de cabinet, à compter du 8 janvier 2025."
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedRole = "chef du " + organization }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignatureExcerpt = null }));
+    }
+
     [Fact]
     public void CorroboratesAnIndividualCabinetAppointmentUsingItsArticleAndSignatory()
     {

@@ -141,6 +141,10 @@ internal static partial class DatedAppointmentRule
                 claimedRole is "directeur de cabinet" or "directeur du cabinet" || claimedRole == "directeur du " + organization,
             "directrice de cabinet" or "directrice du cabinet" =>
                 claimedRole is "directrice de cabinet" or "directrice du cabinet" || claimedRole == "directrice du " + organization,
+            "chef adjoint de cabinet" or "chef adjoint du cabinet" =>
+                claimedRole is "chef adjoint de cabinet" or "chef adjoint du cabinet" || claimedRole == "chef adjoint du " + organization,
+            "cheffe adjointe de cabinet" or "cheffe adjointe du cabinet" =>
+                claimedRole is "cheffe adjointe de cabinet" or "cheffe adjointe du cabinet" || claimedRole == "cheffe adjointe du " + organization,
             _ => false
         };
     }
