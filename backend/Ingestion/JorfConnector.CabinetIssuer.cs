@@ -14,6 +14,8 @@ internal sealed record JorfCollectiveCabinetAppointment(
 
 internal sealed partial class JorfConnector
 {
+    private const string DirectCabinetDomain = @"(?:de |du |des |d['’])\p{L}[\p{L}\p{M}'’‐‑ -]*";
+
     private static CabinetSignature? ReadCabinetIssuer(XElement version, string path, string id, string title, DateOnly signedOn)
     {
         if (ReadCabinetAppointmentTitle(title, signedOn) is not { } titleOffice)
@@ -48,7 +50,7 @@ internal sealed partial class JorfConnector
             return null;
         }
 
-        var cabinet = DelegatedCabinetAppointmentTitle().Match(Whitespace().Replace(title, " ").Trim());
+        var cabinet = CabinetAppointmentTitle().Match(Whitespace().Replace(title, " ").Trim());
         return cabinet.Success && ParseFrenchDate(cabinet.Groups["date"].Value.ToLowerInvariant()) == signedOn
             ? ReadCabinetOfficeDeclaration(cabinet) : null;
     }
@@ -103,15 +105,14 @@ internal sealed partial class JorfConnector
         }
 
         var role = authority.Groups["role"].Value;
-        var office = ReadDelegatedCabinetOffice(role);
-        var feminine = authority.Groups["article"].Value == "La";
+        var article = authority.Groups["article"].Value;
+        var portfolio = ReadCabinetPortfolio(role, article == "La");
         var date = CabinetSignatureDate().Match(Whitespace().Replace(dateLine, " "));
         var name = CabinetSignatureName().Match(Whitespace().Replace(nameLine, " "));
-        return office is { } delegatedOffice && (delegatedOffice.Groups["gender"].Value == "e") == feminine
+        return portfolio is not null
             && name.Success && !CabinetInstitutionalName().IsMatch(name.Value)
             && date.Success && ParseFrenchDate(date.Groups["date"].Value) is { } signedOn
-            ? new JorfCabinetSignatory(name.Value, role,
-                $"{delegatedOffice.Groups["grade"].Value} {delegatedOffice.Groups["portfolio"].Value}", signedOn)
+            ? new JorfCabinetSignatory(name.Value, $"{article} {role}", portfolio, signedOn)
             : null;
     }
 
@@ -122,7 +123,7 @@ internal sealed partial class JorfConnector
             return null;
         }
 
-        var cabinet = DelegatedCabinetHeading().Match(Whitespace().Replace(heading, " ").Trim());
+        var cabinet = CabinetHeading().Match(Whitespace().Replace(heading, " ").Trim());
         if (ReadCabinetOfficeDeclaration(cabinet) is not { } authority)
         {
             return null;
@@ -154,17 +155,27 @@ internal sealed partial class JorfConnector
     {
         var authority = declaration.Groups["role"].Value;
         var feminine = declaration.Groups["article"].Value == "de la";
-        return declaration.Success && ReadDelegatedCabinetOffice(authority) is { } office
-            && (office.Groups["gender"].Value == "e") == feminine ? authority : null;
+        return declaration.Success && ReadCabinetPortfolio(authority, feminine) is not null
+            ? $"{(feminine ? "La" : "Le")} {authority}" : null;
     }
 
-    private static Match? ReadDelegatedCabinetOffice(string role)
+    private static string? ReadCabinetPortfolio(string role, bool feminine)
     {
+        if (OtherCabinetSubject().IsMatch(role) || CabinetDateMention().IsMatch(role)
+            || CabinetSignatureDelegation().IsMatch(role))
+        {
+            return null;
+        }
+
         var office = DelegatedCabinetOffice().Match(role);
-        return office.Success && CabinetCharge().Count(role) == 1 && CabinetMinister().Count(role) == 2
-            && !OtherCabinetSubject().IsMatch(role) && !CabinetDateMention().IsMatch(role)
-            && !CabinetSignatureDelegation().IsMatch(role)
-            ? office : null;
+        if (office.Success && (office.Groups["gender"].Value == "e") == feminine
+            && CabinetCharge().Count(role) == 1 && CabinetMinister().Count(role) == 2)
+        {
+            return $"{office.Groups["grade"].Value} {office.Groups["portfolio"].Value}";
+        }
+
+        return DirectCabinetOffice().IsMatch(role) && CabinetMinister().Count(role) == 1
+            && !CabinetCharge().IsMatch(role) && !OtherCabinetAuthority().IsMatch(role) ? role : null;
     }
 
     private sealed record CabinetSignature(JorfCabinetIssuer Issuer, string AuthorityRole)
@@ -192,11 +203,11 @@ internal sealed partial class JorfConnector
 
     [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet (?<article>du|de la) (?<role>ministre [^:]+?) *:\z",
         RegexOptions.CultureInvariant)]
-    private static partial Regex DelegatedCabinetHeading();
+    private static partial Regex CabinetHeading();
 
     [GeneratedRegex(@"\AArrêté du (?<date>" + CalendarDatePattern + @") portant nomination au cabinet " +
         @"(?<article>du|de la) (?<role>ministre [^:]+)\z", RegexOptions.CultureInvariant)]
-    private static partial Regex DelegatedCabinetAppointmentTitle();
+    private static partial Regex CabinetAppointmentTitle();
 
     [GeneratedRegex(@"\AVu (?:le\s|la\s|les\s|l['’])\S.*[;,]\z", RegexOptions.CultureInvariant)]
     private static partial Regex CabinetVisaCitation();
@@ -205,6 +216,14 @@ internal sealed partial class JorfConnector
         @"(?<portfolio>chargé\k<gender> (?:de |du |des |d['’])\p{L}[^.;:!?]*)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex DelegatedCabinetOffice();
+
+    [GeneratedRegex(@"\Aministre " + DirectCabinetDomain + @"(?:, " + DirectCabinetDomain + @")*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex DirectCabinetOffice();
+
+    [GeneratedRegex(@"\b(?:délégué(?:e)?|auprès|secrétaire d['’]état|garde des sceaux|porte[-‐‑]parole du gouvernement)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex OtherCabinetAuthority();
 
     [GeneratedRegex(@"\bchargé(?:e)?\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex CabinetCharge();

@@ -139,6 +139,32 @@ public sealed class DatedAppointmentRuleTests
     }
 
     [Fact]
+    public void RequiresOneDirectMinisterAndTheEntirePortfolioInTheNamedClaim()
+    {
+        const string office = "ministre des territoires, du logement et de la nature";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = CabinetRole,
+            ClaimedOrganization = $"cabinet de Monsieur Jules Perrin, alors {office}",
+            Title = $"Arrêté du 1er janvier 2025 portant nomination au cabinet du {office}",
+            ContextExcerpt = $"Sont nommés au cabinet du {office} :",
+            AuthorityExcerpt = $"Le {office},"
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { AuthorityExcerpt = $"La {office}," }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = "cabinet de Monsieur Jules Perrin, alors ministre des territoires"
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            SignatureExcerpt = "Fait le 1er janvier 2025.\nPour le ministre et par délégation :\nJules Perrin"
+        }));
+        Assert.Null(JorfConnector.ReadCabinetSignatory($"Le {office} et ministre des transports,", nomination.SignatureExcerpt!));
+    }
+
+    [Fact]
     public void RequiresCollectiveAppointmentExcerptsFromTheSameArticleAndTextVersion()
     {
         var nomination = CabinetNomination();

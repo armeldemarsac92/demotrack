@@ -38,10 +38,10 @@ public sealed class JorfCabinetIssuerTests
         if (hasIssuer)
         {
             const string signature = "Fait le 1er janvier 2025.\nAlix Blanc";
-            Assert.Equal(new JorfCabinetSignatory("Alix Blanc", Office, "ministre déléguée chargée des littoraux",
+            Assert.Equal(new JorfCabinetSignatory("Alix Blanc", "La " + Office, "ministre déléguée chargée des littoraux",
                 new DateOnly(2025, 1, 1)), JorfConnector.ReadCabinetSignatory(Authority, signature));
             Assert.Equal(new JorfCollectiveCabinetAppointment("Camille ROBIN", "conseillère aménagement, logement et environnement",
-                Office, new DateOnly(2025, 1, 8)), JorfConnector.ReadCollectiveCabinetAppointment(heading, Nominee));
+                "La " + Office, new DateOnly(2025, 1, 8)), JorfConnector.ReadCollectiveCabinetAppointment(heading, Nominee));
             Assert.Equal(new JorfCabinetIssuer(Authority,
                 $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
                 signature,
@@ -51,6 +51,22 @@ public sealed class JorfCabinetIssuerTests
         {
             Assert.Null(decision.CabinetIssuer);
         }
+    }
+
+    [Fact]
+    public async Task MapsPublisherProofForADirectMinister()
+    {
+        const string office = "ministre de l’enseignement supérieur et de la recherche";
+        const string title = "Arrêté du 1er janvier 2025 portant nomination au cabinet du " + office;
+        const string authority = "Le " + office + ",";
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", $"Sont nommés au cabinet du {office} :",
+            title, title, authority: authority);
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>(), decision => decision.Excerpt == Nominee);
+
+        Assert.Equal(new JorfCabinetIssuer(authority,
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
+            "Fait le 1er janvier 2025.\nAlix Blanc",
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
     }
 
     [Theory]
@@ -67,7 +83,7 @@ public sealed class JorfCabinetIssuerTests
     public void PreservesTheMasculineMinisterialGradeInThePortfolio()
     {
         const string office = "ministre délégué auprès du ministre de l’aménagement, chargé des littoraux";
-        Assert.Equal(new JorfCabinetSignatory("Quentin Dupont", office, "ministre délégué chargé des littoraux",
+        Assert.Equal(new JorfCabinetSignatory("Quentin Dupont", "Le " + office, "ministre délégué chargé des littoraux",
             new DateOnly(2025, 1, 1)),
             JorfConnector.ReadCabinetSignatory($"Le {office},", "Fait le 1er janvier 2025.\nQuentin Dupont"));
     }
@@ -107,7 +123,7 @@ public sealed class JorfCabinetIssuerTests
 
     private static async Task<ObservationSnapshot> ReadDailyArchive(string dateLine, string? heading,
         string? versionTitle = VersionTitle, string? articleTitle = VersionTitle, string? extraAuthority = null,
-        string versionCid = TextId)
+        string versionCid = TextId, string authority = Authority)
     {
         const string structurePath = "texte/struct/JORF/TEXT/" + TextId + ".xml";
         const string articlePath = "article/JORF/ARTI/" + ArticleId + ".xml";
@@ -121,7 +137,7 @@ public sealed class JorfCabinetIssuerTests
                     <META_TEXTE_CHRONICLE><CID>{versionCid}</CID><DATE_PUBLI>2025-01-09</DATE_PUBLI><DATE_TEXTE>2025-01-01</DATE_TEXTE></META_TEXTE_CHRONICLE>
                     <META_TEXTE_VERSION>{(versionTitle is null ? "" : $"<TITREFULL>{versionTitle}</TITREFULL>")}</META_TEXTE_VERSION>
                   </META_SPEC></META>
-                  <VISAS><CONTENU><p><br/>{Authority}<br/>{(extraAuthority is null ? "" : $"{extraAuthority}<br/>")}Vu les textes applicables,<br/>Arrête :</p></CONTENU></VISAS>
+                  <VISAS><CONTENU><p><br/>{authority}<br/>{(extraAuthority is null ? "" : $"{extraAuthority}<br/>")}Vu les textes applicables,<br/>Arrête :</p></CONTENU></VISAS>
                   <SIGNATAIRES><CONTENU><div><p>{dateLine}</p></div><div><p>Alix Blanc</p></div></CONTENU></SIGNATAIRES>
                 </TEXTE_VERSION>
                 """);
