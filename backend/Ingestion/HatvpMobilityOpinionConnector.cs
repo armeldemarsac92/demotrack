@@ -51,8 +51,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly Regex[] DatedOfficePatterns =
     [
-        CaseInsensitive($@"\A{OfficeVerb},? {Period},? {OfficeNoun} (?<role>.+)\z"),
-        CaseInsensitive($@"\A{Period},? {OfficeVerb} {OfficeNoun} (?<role>.+)\z"),
+        CaseInsensitive($@"\A(?<occupation>{OfficeVerb}),? {Period},? {OfficeNoun} (?<role>.+)\z"),
+        CaseInsensitive($@"\A{Period},? (?<occupation>{OfficeVerb}) {OfficeNoun} (?<role>.+)\z"),
         CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?) (?:{Period}|{BetweenPeriod})\z")
     ];
 
@@ -123,7 +123,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var applicant = $"{honorificText} {given} {family}, ";
         if (introductionText.StartsWith(applicant, StringComparison.Ordinal) &&
             ApplicantApposition().Match(introductionText[applicant.Length..]) is { Success: true } applicantOffice &&
-            ReadOffice(applicantOffice.Groups["role"].Value, opinionOn, "Page 1, paragraphe 1, phrase 1") is { } publicOffice)
+            ReadOffice(applicantOffice.Groups["role"].Value, opinionOn, "Page 1, paragraphe 1, phrase 1", out _) is { } publicOffice)
         {
             var requestedMove = RequestedMove().Match(introductionText[(applicant.Length + applicantOffice.Length)..]);
             var plannedMove = ReadPlannedMove(requestedMove, "Page 1, paragraphe 1, phrase 1");
@@ -180,7 +180,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 var locator = $"Page 1, paragraphe 1, phrase {index + 1}";
                 if (clauses.Length > 1)
                     locator += $", proposition {clause + 1}";
-                var office = ReadOffice(statement, opinionOn, locator);
+                var office = ReadOffice(statement, opinionOn, locator, out var datedOfficeRole);
                 if (office is not null)
                     offices.Add(office);
 
@@ -189,8 +189,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                     lastApplicantOfficeSentence = index;
 
                 // A dated office can establish continuity even if its title is outside the public office parser.
-                var role = office?.Title ?? (index == 0 ? IntroductoryOffice().Match(statement).Groups["role"].Value : "");
-                applicantRemainsSubject = role.Length > 0 && !OtherActivity().IsMatch(role) && !MoveIntent().IsMatch(role) &&
+                var role = office?.Title;
+                if (role is null && index == 0)
+                    role = datedOfficeRole ?? IntroductoryOffice().Match(statement).Groups["role"].Value;
+                applicantRemainsSubject = !string.IsNullOrEmpty(role) && !OtherActivity().IsMatch(role) && !MoveIntent().IsMatch(role) &&
                     !NamedPerson().IsMatch(CabinetMinisterAttribution().Replace(role, "", count: 1));
             }
         }
@@ -262,14 +264,16 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         (heading.Groups["kind"].Value == "Avis" && catalogueNumber.Contains("-A-", StringComparison.Ordinal) &&
          heading.Groups["number"].Value == catalogueNumber.Replace("-A-", "-", StringComparison.Ordinal));
 
-    private static HatvpFormerOffice? ReadOffice(string sentence, DateOnly opinionOn, string locator)
+    private static HatvpFormerOffice? ReadOffice(string sentence, DateOnly opinionOn, string locator, out string? datedOfficeRole)
     {
+        datedOfficeRole = null;
         var reference = AttachedReferences().Match(sentence);
         if (reference.Success)
             sentence = sentence[..reference.Index].TrimEnd();
 
         HatvpOfficeDate? start = null;
         HatvpOfficeDate? end = null;
+        var explicitlyOccupied = false;
         string? role = null;
         foreach (var pattern in DatedOfficePatterns)
         {
@@ -282,6 +286,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             if (start is null || end is null || start.Value > end.Value || LatestPossibleDate(end) > opinionOn)
                 return null;
             role = match.Groups["role"].Value;
+            explicitlyOccupied = match.Groups["occupation"].Success;
             break;
         }
 
@@ -289,6 +294,9 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             role = former.Groups["role"].Value;
         if (role is null || role.Length > 450 || OtherActivity().IsMatch(role))
             return null;
+
+        if (explicitlyOccupied)
+            datedOfficeRole = role;
 
         var cabinet = Cabinet().Match(role);
         var parliament = Parliamentary().Match(role);

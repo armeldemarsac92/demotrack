@@ -57,6 +57,62 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData("4 février", "", true)]
+    [InlineData("31 février", "", false)]
+    [InlineData("4 février", ", auprès de Monsieur Martin", false)]
+    public void FollowsTheApplicantAfterADatedRoleWithoutAnIdentifiedOrganization(
+        string startsOn, string otherPerson, bool continues)
+    {
+        var page = $"""
+            Avis n° 2026-203 du 22 septembre 2026
+            relatif à la mobilité professionnelle de Monsieur Jules Leclerc
+            LE PRESIDENT DE LA HAUTE AUTORITE,
+            Rend l’avis suivant :
+            1. La ministre des transports a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle de
+            Monsieur Jules Leclerc, qui a occupé, du {startsOn} au 9 septembre 2025,
+            le poste de conseiller diplomatique, jeunesse et sports au sein de son cabinet{otherPerson}.
+            Précédemment, l’intéressé a exercé, du 7 octobre au 23 décembre 2024, les fonctions de conseiller diplomatique
+            au sein du cabinet de Monsieur Louis Martin, alors ministre des territoires.
+            2. Monsieur Leclerc souhaite rejoindre la société par actions simplifiée Atelier Nord,
+            spécialisée en communication, en qualité de consultant.
+            I. La saisine
+            """;
+
+        var subject = HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn);
+        if (!continues)
+        {
+            Assert.Null(subject);
+            return;
+        }
+
+        var former = Assert.Single(Assert.IsType<HatvpMobilitySubject>(subject).Offices);
+        Assert.Equal("Page 1, paragraphe 1, phrase 2", former.Locator);
+        Assert.Equal(new DateOnly(2024, 10, 7), former.StartsOn?.Value);
+        Assert.Equal(new HatvpPlannedMove("consultant", "Atelier Nord", "Page 1, paragraphe 2, phrase 1",
+            "société par actions simplifiée"), subject.PlannedMove);
+    }
+
+    [Fact]
+    public void DoesNotFollowTheApplicantThroughADatedStatementAboutAnotherPerson()
+    {
+        const string page = """
+            Avis n° 2026-203 du 22 septembre 2026
+            relatif à la mobilité professionnelle de Monsieur Jules Leclerc
+            LE PRESIDENT DE LA HAUTE AUTORITE,
+            Rend l’avis suivant :
+            1. La ministre des transports a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle de
+            Monsieur Jules Leclerc, qui précise que son frère Paul Leclerc dirigeait le service de février 2020 à mars 2021.
+            Précédemment, Monsieur Leclerc a exercé, du 7 octobre au 23 décembre 2024, les fonctions de conseiller diplomatique
+            au sein du cabinet de Monsieur Louis Martin, alors ministre des territoires.
+            2. Monsieur Leclerc souhaite rejoindre la société par actions simplifiée Atelier Nord
+            en qualité de consultant.
+            I. La saisine
+            """;
+
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+    }
+
+    [Theory]
     [InlineData("L’intéressée", "société anonyme Atelier Nord, spécialisée dans la fabrication et la réparation de vélos,", "Atelier Nord", "société anonyme")]
     [InlineData("Madame Durand", "société anonyme Atelier Nord,", "Atelier Nord", "société anonyme")]
     [InlineData("Madame Durand", "société anonyme (SA) Atelier Nord", "Atelier Nord", "société anonyme")]
@@ -344,8 +400,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:9:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:9:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:10:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:10:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
