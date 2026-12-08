@@ -42,7 +42,7 @@ public sealed class SenatHearingObservationsTests
         Assert.Equal("l25-520:hearings", snapshot.PublicationScope);
         Assert.Equal([AppendixUrl, CoverUrl], Assert.IsType<string[]>(snapshot.DocumentWithdrawalAliases));
         Assert.True(snapshot.TrackDocumentCorrections);
-        Assert.Equal("rules:4:2026-03-05", snapshot.Document.Version);
+        Assert.Equal("rules:5:2026-03-05", snapshot.Document.Version);
         Assert.Null(snapshot.Document.PublishedOn);
         Assert.Equal(date, position.Evidence.ObservedOn);
         Assert.Null(position.SourcePublishedOn);
@@ -92,6 +92,35 @@ public sealed class SenatHearingObservationsTests
             Assert.Equal(new DateOnly(2026, 2, 17), position.AffiliationHearingOn);
             Assert.Equal(new DateOnly(2026, 3, 5), position.Evidence.ObservedOn);
             Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 3 / audition du 2026-02-17",
+                position.Evidence.Locator);
+        });
+    }
+
+    [Fact]
+    public async Task MapsInlineWitnessesSeparatedByAFormattedSpaceAndConjunction()
+    {
+        const string body = """
+            <p><u>Mardi 17 février 2026</u></p>
+            <p><em>- Agence des conventions&nbsp;:</em><strong>M. Paul LENOIR</strong>, président<strong> </strong>et
+            <strong>Mme Anne MARTIN</strong>, chargée des affaires publiques.</p>
+            <p><em>- Fédération des conventions&nbsp;:</em><strong>M. Hugo MAILLET</strong>, directeur<strong> </strong>a expliqué le projet à
+            <strong>Mme Alice ROBERT</strong>, présidente.</p>
+            <p><em>- Observatoire des conventions&nbsp;:</em><strong>M. Jules PERRIN</strong>, interrogé sur les relations entre sa filiale<strong> </strong>et
+            <strong>Mme Claire ROLAND</strong>, présidente.</p>
+            """;
+        var source = new SenatHearingObservations(new Pages(Heading, body), TimeProvider.System);
+
+        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+
+        Assert.Equal("Agence des conventions", Assert.Single(snapshot.Observations.OfType<OrganizationObservation>()).DisplayName);
+        Assert.Equal(["Paul LENOIR", "Anne MARTIN"],
+            snapshot.Observations.OfType<PersonObservation>().Select(person => person.FamilyName));
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
+        Assert.Equal(["président", "chargée des affaires publiques"], positions.Select(position => position.Title));
+        Assert.All(positions, position =>
+        {
+            Assert.Equal(new DateOnly(2026, 2, 17), position.AffiliationHearingOn);
+            Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 2 / audition du 2026-02-17",
                 position.Evidence.Locator);
         });
     }

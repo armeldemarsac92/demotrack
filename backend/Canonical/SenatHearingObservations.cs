@@ -11,7 +11,7 @@ namespace Demotrack.Canonical;
 internal sealed partial class SenatHearingObservations(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "senat-hearings";
-    private const string MappingVersion = "rules:4";
+    private const string MappingVersion = "rules:5";
     private const int MaxPageBytes = 2 * 1024 * 1024;
     private const string OfficialSite = "https://www.senat.fr";
     private const string License = "Conditions de reproduction du Sénat (https://www.senat.fr/mentions-legales.html)";
@@ -275,15 +275,21 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
                 return [];
             plural = salutation is "MM." or "Mmes" || (plural && salutation.Length == 0);
 
-            var last = roleNode.NextSibling is null;
+            next = roleNode.NextSibling;
             var roleText = Normalize(roleNode.TextContent);
             if (!roleText.StartsWith(", ", StringComparison.Ordinal))
                 return [];
             roleText = roleText[2..];
-            if (!last)
+            if (next is not null)
             {
                 if (roleText.EndsWith(" et", StringComparison.Ordinal))
                     roleText = roleText[..^3];
+                else if (next is IElement { LocalName: "strong" or "b", ChildElementCount: 0 } spacer &&
+                    string.IsNullOrWhiteSpace(spacer.TextContent) &&
+                    spacer.NextSibling is IText conjunction && Text(conjunction) == "et" &&
+                    conjunction.NextSibling is IElement { LocalName: "strong" or "b" } followingWitness &&
+                    ReadRole(roleText.TrimEnd(' ', ',')) is not null)
+                    next = followingWitness;
                 else if (!roleText.EndsWith(','))
                     return [];
                 roleText = roleText.TrimEnd(' ', ',');
@@ -291,7 +297,6 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
 
             if (ReadRole(roleText) is { } role)
                 affiliations.Add(new Affiliation(organization, name.Groups["name"].Value, role, paragraph, hearingOn));
-            next = roleNode.NextSibling;
         }
 
         return next is null ? affiliations : [];
