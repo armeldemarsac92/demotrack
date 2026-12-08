@@ -609,6 +609,8 @@ Les trois paliers suivants utilisent la migration 129 et le même scénario k6. 
 
 À 100 utilisateurs, le multicritère reste au-dessus de son objectif de 500 ms. À 500 utilisateurs, le limiteur refuse 47,2 % des requêtes. Le filtre de transition public vers privé renvoie toujours une page vide sur cet instantané. Le passage documenté du cabinet au lobbying a été vérifié séparément avec un résultat et ses preuves.
 
+La migration 130 sélectionne les candidats par extrémité de lien. Pour résoudre une identité, la recherche d’une autre ancre ne commence que si un lien entrant est possible. Le résolveur exige ensuite une ancre publique unique et applique les contrôles de preuve et d’exclusion existants. La comparaison transactionnelle sur 1 110 identités a retrouvé les mêmes ancres, voisins et groupes, y compris après une exclusion temporaire. Six réponses HTTP témoins sont identiques octet pour octet. La médiane SQL de cinq lectures de la même page institutionnelle après échauffement passe de 402 à 338 ms.
+
 ## Mesure de la résolution et de la publication
 
 Le worker exporte `demotrack.projection.duration` après confirmation de la transaction. Pour un lot reçu du journal, `demotrack.projection.queue.delay` mesure le délai entre la création de l’événement et le début de la requête qui verrouille sa source. Les deux métriques portent la source, la portée de publication et le mode de reconstruction. Une reconstruction contribue uniquement à la durée de projection.
