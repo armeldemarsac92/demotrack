@@ -79,7 +79,7 @@ public sealed class HatvpMobilityOpinionTests
         Assert.Equal(("conseillère technique", "cabinet de la ministre des transports", new DateOnly(2022, 8, 1), new DateOnly(2024, 9, 9)),
             (office.Title, office.Organization, office.StartsOn?.Value, office.EndsOn?.Value));
         Assert.Equal("Page 1, paragraphe 1, phrase 1", office.Locator);
-        Assert.Null(subject.PlannedMove);
+        Assert.Equal("Page 2, paragraphe 2, phrase 1", subject.PlannedMove?.Locator);
     }
 
     [Theory]
@@ -150,17 +150,20 @@ public sealed class HatvpMobilityOpinionTests
         relations institutionnelles et territoires au sein du cabinet de Monsieur Louis Martin, alors ministre des transports,
         puis, du 10 mars 2023 au 20 août 2024, celles de conseiller spécial, en charge de la politique de transport et qualité de l’accueil
         au sein du cabinet de Madame Louise Mercier, lorsqu’elle était ministre déléguée auprès du ministre des transports et du ministre
-        de l’économie, chargée du commerce et de l’artisanat.
+        de l’économie, chargée du commerce et de l’artisanat. Précédemment, du 10 septembre 2019 au 4 janvier 2022
+        et sur une demande des ministres des transports et de l’économie, l’intéressé a été chargé d’une mission interministérielle.
         """;
 
     private const string SuccessiveCabinetAppointmentPageTwo = """
         2
-        2. Monsieur Leclerc souhaite rejoindre la société anonyme Atelier Nord en qualité de directeur des opérations.
+        2. Monsieur Leclerc souhaite rejoindre la société par actions simplifiée Atelier Nord,
+        spécialisée dans la formation en ligne, en qualité de vice-président chargé des employeurs et
+        des programmes publics.
         I. La saisine
         """;
 
     [Fact]
-    public void ReadsBothDatedAppointmentsFromTheSameApplicantsFirstParagraph()
+    public void ReadsBothDatedAppointmentsAndTheSameApplicantsRestrictedProjectAcrossPages()
     {
         var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(SuccessiveCabinetAppointmentPage,
             Number, OpinionOn, page => page == 2 ? SuccessiveCabinetAppointmentPageTwo : throw new InvalidOperationException()));
@@ -179,7 +182,58 @@ public sealed class HatvpMobilityOpinionTests
             Assert.Equal((new DateOnly(2023, 3, 10), new DateOnly(2024, 8, 20)), (second.StartsOn?.Value, second.EndsOn?.Value));
             Assert.Equal("Page 1, paragraphe 1, phrase 2, proposition 2", second.Locator);
         });
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var project = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => position.TemporalStatus == "planned");
+        var employer = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(),
+            organization => organization.SourceEntityId == project.OrganizationKey);
+        Assert.Equal("vice-président chargé des employeurs et des programmes publics", project.Title);
+        Assert.Equal(("Atelier Nord", "société par actions simplifiée"), (employer.DisplayName, employer.OriginalType));
+        Assert.Equal("Page 2, paragraphe 2, phrase 1", project.Evidence.Locator);
+        Assert.Equal(project.Evidence.Locator, employer.Evidence.Locator);
+        Assert.False(project.Evidence.IsPublic);
+        Assert.False(employer.Evidence.IsPublic);
+        Assert.Null(project.EffectiveFrom);
+        Assert.Null(project.EffectiveTo);
+        Assert.Null(subject.Employment);
+    }
+
+    [Theory]
+    [InlineData("Atelier Nord", "Atelier Nord ou Atelier Sud")]
+    [InlineData("des programmes publics.", "des programmes publics. Il a déjà pris ses fonctions.")]
+    [InlineData("des programmes publics.", "des programmes publics puis de directeur général.")]
+    public void KeepsBothPublicAppointmentsWhenTheAdjacentProjectIsAmbiguous(string original, string replacement)
+    {
+        var secondPage = SuccessiveCabinetAppointmentPageTwo.Replace(original, replacement, StringComparison.Ordinal);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(SuccessiveCabinetAppointmentPage,
+            Number, OpinionOn, _ => secondPage));
+        Assert.Equal(2, subject.Offices.Length);
         Assert.Null(subject.PlannedMove);
+        Assert.Null(subject.Employment);
+    }
+
+    [Fact]
+    public void KeepsBothPublicAppointmentsWhenThePreviousParagraphIntroducesAnotherProject()
+    {
+        var firstPage = SuccessiveCabinetAppointmentPage +
+            "\nMonsieur Jules Leclerc a également présenté un projet de création d’entreprise.";
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(firstPage,
+            Number, OpinionOn, _ => SuccessiveCabinetAppointmentPageTwo));
+        Assert.Equal(2, subject.Offices.Length);
+        Assert.Null(subject.PlannedMove);
+    }
+
+    [Theory]
+    [InlineData("Monsieur Leclerc", false)]
+    [InlineData("Monsieur Jules Leclerc", true)]
+    public void RequiresTheFullNameInTheProjectWhenThePreviousParagraphNamesAnotherLeclerc(string name, bool expectsProject)
+    {
+        var firstPage = SuccessiveCabinetAppointmentPage.Replace("Monsieur Louis Martin", "Monsieur Louis Leclerc", StringComparison.Ordinal);
+        var secondPage = SuccessiveCabinetAppointmentPageTwo.Replace("Monsieur Leclerc", name, StringComparison.Ordinal);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(firstPage,
+            Number, OpinionOn, _ => secondPage));
+        Assert.Equal(2, subject.Offices.Length);
+        Assert.Equal(expectsProject ? "Atelier Nord" : null, subject.PlannedMove?.Organization);
     }
 
     [Theory]
@@ -1051,8 +1105,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:25:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:25:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:26:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:26:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

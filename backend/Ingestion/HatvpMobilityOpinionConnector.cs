@@ -152,13 +152,15 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var introduction = Introduction().Match(text, introductionStart);
         var usesNextPageBoundary = !introduction.Success;
         var introductionText = introduction.Groups["body"].Value;
+        string? paginatedSecondParagraph = null;
         if (usesNextPageBoundary)
         {
             var paginated = PaginatedIntroduction().Match(page);
-            if (!paginated.Success || !ConfirmsSecondParagraph(secondPage.Value, exactApplicant))
+            if (!paginated.Success || ReadPaginatedSecondParagraph(secondPage.Value, exactApplicant) is not { } paragraph)
                 return null;
 
             introductionText = NormalizePage(paginated.Groups["body"].Value);
+            paginatedSecondParagraph = paragraph;
         }
 
         var applicant = $"{honorificText} {given} {family}, ";
@@ -284,8 +286,17 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         HatvpPlannedMove? move = null;
         var project = Match.Empty;
         HatvpDocumentedEmployment? employment = null;
-        // A corroborating paragraph on page two already opens a competing project.
-        if (!quotedIntroduction && !usesNextPageBoundary)
+        if (!quotedIntroduction && paginatedSecondParagraph is not null &&
+            !MoveIntent().IsMatch(introductionText) && !NominalProject().IsMatch(introductionText))
+        {
+            var planned = MatchPlannedSentence(paginatedSecondParagraph, allowRoleBeforeCompany: true);
+            var plannedSubject = planned.Groups["subject"].Value;
+            if ((fullApplicant.IsMatch(plannedSubject) ||
+                 (exactApplicant.IsMatch(plannedSubject) && !NamesCompetingApplicant(introductionText, honorific, given, family))) &&
+                !SequentialProjectTitles().IsMatch(planned.Groups["title"].Value))
+                move = ReadPlannedMove(planned, "Page 2, paragraphe 2, phrase 1");
+        }
+        else if (!quotedIntroduction && !usesNextPageBoundary)
         {
             var hasSecondParagraph = introduction.Groups["second"].Success;
             var secondStart = introduction.Index + introduction.Length;
@@ -332,16 +343,23 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment, branch);
     }
 
-    private static bool ConfirmsSecondParagraph(string? page, Regex applicant)
+    private static string? ReadPaginatedSecondParagraph(string? page, Regex applicant)
     {
         if (page is not { Length: <= MaxPageCharacters })
-            return false;
+            return null;
 
         var text = NormalizePage(PageTwoNumberLine().Replace(page, "", count: 1));
         const string marker = "2. ";
         return text.StartsWith(marker, StringComparison.Ordinal) &&
             SecondParagraphProjectOpening().Match(text, marker.Length) is { Success: true } opening &&
-            applicant.IsMatch(opening.Groups["subject"].Value);
+            applicant.IsMatch(opening.Groups["subject"].Value) ? SecondParagraph().Match(text, marker.Length).Value : null;
+    }
+
+    private static bool NamesCompetingApplicant(string introduction, string honorific, string given, string family)
+    {
+        var surname = $@"{Regex.Escape(family)}(?![\p{{L}}\p{{M}}'-])";
+        return CaseInsensitive($@"\b{honorific} (?!{Regex.Escape(given)} {surname})(?-i:{NamePart}(?: {NamePart}){{0,2}}) {surname}")
+            .IsMatch(introduction);
     }
 
     private static HatvpFormerOffice? ReadConfirmedAdviser(string[] sentences, string interestedParty, string family,
@@ -859,6 +877,13 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex(@"\b(?:souhaite(?:nt|r|rait)?|envisage(?:nt|r|rait)?|projette(?:nt|r|rait)?|rejoindre)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex MoveIntent();
+
+    [GeneratedRegex(@"\bprojets? (?:de (?:création|reprise|reconversion|mobilité)|d'(?:activité|emploi|entreprise|exercice))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex NominalProject();
+
+    [GeneratedRegex(@"\bpuis\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex SequentialProjectTitles();
 
     [GeneratedRegex(@"\b(?:ou|alternativement|à défaut|ainsi que|chez|auprès|au sein|pour le compte|monsieur|madame|société|entreprise)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex OtherMove();
