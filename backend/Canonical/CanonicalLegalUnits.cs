@@ -146,9 +146,13 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
             JOIN ingestion.organization_observation AS detail ON detail.observation_id = proof.id
             JOIN ingestion.document AS document ON document.id = entry.document_id
             JOIN LATERAL (
+                SELECT link.siren
+                FROM read_model.lobbying_legal_unit_identity_evidence AS link
+                WHERE entry.source = 'lobbying' AND (link.alias_id, link.alias_observation_id) = (entry.entity_id, proof.id)
+                UNION ALL
                 SELECT min(substr(identifier, 7)) AS siren
                 FROM (SELECT DISTINCT unnest(detail.registry_identifiers) AS identifier) AS keys
-                WHERE starts_with(identifier, 'siren:')
+                WHERE entry.source <> 'lobbying' AND starts_with(identifier, 'siren:')
                 HAVING count(*) = 1
             ) AS registry ON NOT EXISTS (
                 SELECT FROM unnest(detail.registry_identifiers) AS keys(identifier)
@@ -156,11 +160,8 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
             )
             JOIN read_model.legal_unit AS unit ON unit.siren = registry.siren
             WHERE entry.entity_id = @id AND entry.kind = 'organization'
-              AND (entry.observation_id = unit.observation_id OR (
-                  entry.source IN ('dila', 'lobbying') AND EXISTS (
-                      SELECT FROM ingestion.source AS active WHERE active.key = entry.source AND active.revision = entry.revision
-                  )
-              ))
+              AND (entry.source = 'lobbying' OR entry.observation_id = unit.observation_id OR
+                (entry.source = 'dila' AND read_model.source_edition_is_current(entry.source, entry.revision)))
             LIMIT 2
             """, new { id }, commandTimeout: 2, cancellationToken: token),
             (unit, proof) => new OrganizationLegalUnit(unit.ToEntry(), proof), splitOn: "OrganizationId");
