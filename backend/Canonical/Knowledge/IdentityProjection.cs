@@ -102,7 +102,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 if (nominalAffected || parliamentAffected || LobbyingDocumentaryIdentityProjection.UsesSource(message.Source))
                     await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token, rebuild);
             }
-            await OfficialPositionAffiliationRule.RefreshPublicationAsync(connection, transaction, message.Source, scope, token);
+            await OfficialPositionAffiliationRule.RefreshPublicationAsync(connection, transaction, message, scope, token);
             if (message.Source is DilaConnector.Source or LobbyingConnector.Source or EntrepriseConnector.Source
                 or HatvpConnector.Source or CanonicalBodaccMandates.Source)
             {

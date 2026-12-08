@@ -171,8 +171,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                         WHERE link.method = 'nominal_document' AND link.reference_id IS NULL
                         UNION ALL
                         SELECT piece.* FROM (VALUES
-                            (1, 'directory_affiliation', link.canonical_observation_id),
-                            (2, 'hearing_affiliation', link.alias_observation_id)
+                            (1, 'official_affiliation_reference', link.canonical_observation_id),
+                            (2, 'official_affiliation_mention', link.alias_observation_id)
                         ) AS piece(ordinal, kind, observation_id)
                         WHERE link.method = 'official_position_affiliation'
                     ) AS entry

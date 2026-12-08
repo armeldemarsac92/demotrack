@@ -42,13 +42,20 @@ internal sealed record OrganizationObservation(
     ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
     string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null)
     : Observation(Evidence);
+internal enum AffiliationIdentityRole
+{
+    Reference,
+    Mention
+}
+
 internal sealed record PositionObservation(
     ObservationEvidence Evidence, string PersonKey, string? OrganizationKey, string Title,
     string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null,
     string? EffectiveFromPrecision = null, string? EffectiveToPrecision = null, string? EffectiveFromRaw = null,
     string? EffectiveToRaw = null, bool TemporalConflict = false, bool? DeclaredRetained = null,
     DateOnly? SourcePublishedOn = null, string? EmployerPersonKey = null, string? EmployerPositionKey = null,
-    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null)
+    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null,
+    AffiliationIdentityRole? AffiliationIdentityRole = null)
     : Observation(Evidence);
 internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,

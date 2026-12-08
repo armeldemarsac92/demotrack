@@ -24,7 +24,7 @@ internal static class ObservationStaging
             temporal_conflict boolean, declared_retained boolean, source_published_on date,
             provider_id text, provider_version text, filed_value text, filed_precision text,
             employer_person_key text, employer_position_key text, municipality_code text, municipality_code_locator text,
-            lobbying_exercise_id bigint, lobbying_published_at timestamp, lobbying_publication_value text,
+            affiliation_identity_role text, lobbying_exercise_id bigint, lobbying_published_at timestamp, lobbying_publication_value text,
             lobbying_domains text[], lobbying_former_client boolean, lobbying_expense_band_euro text, lobbying_actions jsonb,
             prevention_reference_url text, ethics_outcome text, recusal_scope text, recusal_transfer_to text,
             declaration_key text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
@@ -165,12 +165,13 @@ internal static class ObservationStaging
             observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind, temporal_status,
             effective_from, effective_to, effective_from_precision, effective_to_precision,
             effective_from_raw, effective_to_raw, temporal_conflict, declared_retained, source_published_on,
-            employer_person_key, employer_position_key, municipality_code, municipality_code_locator)
+            employer_person_key, employer_position_key, municipality_code, municipality_code_locator, affiliation_identity_role)
         SELECT stage.observation_id, @id, stage.subject_key, stage.object_key, stage.first_label, stage.normalized_label,
                stage.business_kind, stage.temporal_status, stage.effective_from, stage.effective_to,
                stage.effective_from_precision, stage.effective_to_precision, stage.effective_from_raw,
                stage.effective_to_raw, stage.temporal_conflict, stage.declared_retained, stage.source_published_on,
-               stage.employer_person_key, stage.employer_position_key, stage.municipality_code, stage.municipality_code_locator
+               stage.employer_person_key, stage.employer_position_key, stage.municipality_code, stage.municipality_code_locator,
+               stage.affiliation_identity_role
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'position';
 
@@ -302,7 +303,7 @@ internal static class ObservationStaging
                 effective_from_precision, effective_to_precision, effective_from_raw, effective_to_raw,
                 temporal_conflict, declared_retained, source_published_on, provider_id, provider_version, filed_value, filed_precision,
                 employer_person_key, employer_position_key, municipality_code, municipality_code_locator,
-                lobbying_exercise_id, lobbying_published_at,
+                affiliation_identity_role, lobbying_exercise_id, lobbying_published_at,
                 lobbying_publication_value, lobbying_domains, lobbying_former_client, lobbying_expense_band_euro, lobbying_actions,
                 prevention_reference_url, ethics_outcome, recusal_scope, recusal_transfer_to,
                 declaration_key, capital_percentage, share_count, valuation_euro)
@@ -393,6 +394,13 @@ internal static class ObservationStaging
             await WriteTextAsync(position?.EmployerPositionKey);
             await WriteTextAsync(position?.MunicipalityCode);
             await WriteTextAsync(position?.MunicipalityCodeLocator);
+            await WriteTextAsync(position?.AffiliationIdentityRole switch
+            {
+                AffiliationIdentityRole.Reference => "reference",
+                AffiliationIdentityRole.Mention => "mention",
+                null => null,
+                _ => throw new ArgumentOutOfRangeException(nameof(PositionObservation.AffiliationIdentityRole))
+            });
             var exercise = observation as LobbyingExerciseObservation;
             var lobbyingActivity = observation as LobbyingActivityObservation;
             if ((exercise?.ExerciseId ?? lobbyingActivity?.ExerciseId) is { } exerciseId)

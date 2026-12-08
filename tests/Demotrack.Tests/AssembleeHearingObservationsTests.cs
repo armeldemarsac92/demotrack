@@ -20,6 +20,7 @@ public sealed class AssembleeHearingObservationsTests
 
         Assert.Equal(before.Evidence.ExternalId, after.Evidence.ExternalId);
         Assert.Equal(moved.Locator, after.Evidence.Locator);
+        Assert.Equal(AffiliationIdentityRole.Mention, after.AffiliationIdentityRole);
         Assert.Equal("unknown", after.TemporalStatus);
         Assert.Null(after.EffectiveFrom);
         Assert.Null(after.EffectiveTo);

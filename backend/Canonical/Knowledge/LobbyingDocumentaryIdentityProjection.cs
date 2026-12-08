@@ -51,11 +51,11 @@ internal static class LobbyingDocumentaryIdentityProjection
             var proofEvaluations = (await evaluated.ReadAsync<(long ClaimId, long DecisionId, bool Changed, string? CompetitionScope)>())
                 .ToDictionary(row => (row.ClaimId, row.DecisionId), row => new IdentityProofEvaluation(row.Changed, row.CompetitionScope));
             await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, affected, candidates, token, proofEvaluations);
-            var hearingAliases = (await connection.QueryAsync<Guid>(new CommandDefinition(RecordProofs + PrepareProofs,
+            var affiliationAliases = (await connection.QueryAsync<Guid>(new CommandDefinition(RecordProofs + PrepareProofs,
                 parameters, transaction, cancellationToken: token))).ToArray();
             await connection.ExecuteAsync(new CommandDefinition(PublishProofs,
                 parameters, transaction, cancellationToken: token));
-            await OfficialPositionAffiliationRule.RefreshCompetingLinksAsync(connection, transaction, hearingAliases, token);
+            await OfficialPositionAffiliationRule.RefreshCompetingLinksAsync(connection, transaction, affiliationAliases, token);
         }
 
         if (rebuild)
@@ -282,7 +282,14 @@ internal static class LobbyingDocumentaryIdentityProjection
                   AND staged.proof = published
             )
         ) AS changed
-        JOIN knowledge.identity AS member ON member.id = changed.alias_id AND member.source = 'assemblee-hearings';
+        WHERE EXISTS (
+            SELECT FROM knowledge.official_public_position_input AS position
+            WHERE position.person_id = changed.alias_id AND position.affiliation_identity_role = 'mention'
+        ) OR EXISTS (
+            SELECT FROM knowledge.identity_candidate AS candidate
+            WHERE candidate.subject_id = changed.alias_id AND candidate.method = 'official_position_affiliation'
+              AND candidate.state <> 'superseded'
+        );
         """;
 
     private const string PublishProofs = """

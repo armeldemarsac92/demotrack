@@ -7,7 +7,7 @@ namespace Demotrack.Canonical;
 
 internal static class AssembleeHearingObservations
 {
-    private const string MappingVersion = "rules:4";
+    private const string MappingVersion = "rules:5";
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
     public static ObservationSnapshot BuildSnapshot(AssembleeHearingReportRead result)
@@ -55,7 +55,7 @@ internal static class AssembleeHearingObservations
                 || title.Contains(" relations institutionnelles ", StringComparison.Ordinal)
                 ? "institutional_relations" : "professional_affiliation";
             observations.Add(new PositionObservation(evidence, personKey, organizationKey, affiliation.Role,
-                kind, "unknown", SourcePublishedOn: publishedOn));
+                kind, "unknown", SourcePublishedOn: publishedOn, AffiliationIdentityRole: AffiliationIdentityRole.Mention));
         }
 
         return new ObservationSnapshot(AssembleeHearingConnector.Source, document, observations, affiliations.Count, 0,

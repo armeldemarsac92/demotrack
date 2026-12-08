@@ -5,6 +5,8 @@ namespace Demotrack.Canonical;
 
 internal sealed class DilaObservations(DilaConnector connector) : ISourceConnector
 {
+    private const string MappingVersion = "rules:1";
+
     public string SourceKey => DilaConnector.Source;
 
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
@@ -22,8 +24,12 @@ internal sealed class DilaObservations(DilaConnector connector) : ISourceConnect
         var observations = new List<Observation>(
             snapshot.Organizations.Count + snapshot.Positions.Count * 2 + snapshot.Hierarchy.Count);
 
+        var administrativeServiceIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var organization in snapshot.Organizations)
         {
+            if (!organization.IsDirectory)
+                administrativeServiceIds.Add(organization.Id);
+
             observations.Add(new OrganizationObservation(
                 new ObservationEvidence(organization.Id, organization.Locator, "official_record", edition,
                     organization.RecordUrl is { } url ? [url] : []),
@@ -41,7 +47,8 @@ internal sealed class DilaObservations(DilaConnector connector) : ISourceConnect
                 position.PersonId, position.GivenName, position.FamilyName));
             observations.Add(new PositionObservation(
                 evidence, position.PersonId, position.OrganizationId, position.Title, "administrative_assignment",
-                "observed_current"));
+                "observed_current", AffiliationIdentityRole: administrativeServiceIds.Contains(position.OrganizationId)
+                    ? AffiliationIdentityRole.Reference : null));
         }
 
         foreach (var link in snapshot.Hierarchy)
@@ -53,7 +60,7 @@ internal sealed class DilaObservations(DilaConnector connector) : ISourceConnect
         }
 
         return new ObservationSnapshot(SourceKey,
-            new ObservationDocument(document.ExternalId, document.Filename, document.Producer, document.Title,
+            new ObservationDocument(document.ExternalId, $"{MappingVersion}:{document.Filename}", document.Producer, document.Title,
                 document.Url, document.License, collected, edition, document.Sha256),
             observations, snapshot.Received, snapshot.Rejected,
             new Dictionary<string, int> { ["organization"] = 1_000, ["position"] = 1, ["relationship"] = 1 });

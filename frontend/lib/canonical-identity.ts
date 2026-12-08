@@ -55,12 +55,14 @@ const labels = {
   lobbying_documented_management: "Voir les pièces du rapprochement avec le répertoire HATVP",
   documented_parliamentary_career: "Voir les pièces du parcours après l’Assemblée",
   lobbying_documented_cabinet: "Voir les preuves du passage du cabinet à la représentation d’intérêts",
-  official_position_affiliation: "Voir les preuves du rapprochement avec l’annuaire de l’État",
+  official_position_affiliation: "Voir les deux preuves officielles de la fonction",
 };
 
 const proofLabels = {
   directory_affiliation: ["Affectation dans l’annuaire de l’État", "administrative"],
   hearing_affiliation: ["Fonction attestée en audition à l’Assemblée nationale", "parliamentary-record"],
+  official_affiliation_reference: ["Affectation officielle de référence", "administrative"],
+  official_affiliation_mention: ["Fonction citée dans le document officiel", "administrative"],
   former_office: ["Fonction antérieure documentée par la HATVP", "administrative"],
   appointment: ["Acte de nomination au Journal officiel", "official-act"],
   appointment_issuer: ["Autorité et signature de l’acte", "official-act"],
