@@ -18,8 +18,15 @@ internal static class EnrichmentAdmission
             EthicsConnector.Source => MobilityOpinionCandidates,
             HatvpConnector.Source => $"""
                 SELECT 'bodacc', eligible.PositionKey, @Revision, 20
-                FROM ({CanonicalBodaccMandates.EligibleMandates}) AS eligible
-                WHERE eligible.batch_id = @ImportId AND NOT EXISTS (
+                FROM ingestion.position_observation AS role
+                CROSS JOIN LATERAL (
+                    SELECT candidate.PositionKey, candidate.request_hash
+                    FROM ({CanonicalBodaccMandates.EligibleMandates}) AS candidate
+                    WHERE (candidate.PositionObservationId, candidate.batch_id) = (role.observation_id, role.batch_id)
+                    LIMIT 1
+                ) AS eligible
+                WHERE role.batch_id = @ImportId AND role.position_kind = 'management'
+                  AND lower(btrim(role.title)) = ANY(@titles) AND NOT EXISTS (
                     SELECT FROM ingestion.source_scope AS scope
                     JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
                         = (scope.source, scope.scope, scope.revision)

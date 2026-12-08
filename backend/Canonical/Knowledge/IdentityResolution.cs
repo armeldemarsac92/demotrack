@@ -11,6 +11,7 @@ internal static class IdentityResolution
 {
     public const string NominalDocument = "nominal_document";
     public const string ExactProviderId = "exact_provider_id";
+    public const string HatvpParliamentDeclaration = "exact_hatvp_parliament_declaration";
 
     // Callers acquire the lock before reading evidence from multiple editions.
     public const string Lock = "SELECT pg_advisory_xact_lock(501794120947239668);";
@@ -30,6 +31,7 @@ internal static class IdentityResolution
             new
             {
                 method, version, affectedClaimants,
+                AllowMultipleSubjects = method == HatvpParliamentDeclaration,
                 Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
                 Subjects = candidates.Select(candidate => candidate.SubjectId).ToArray(),
                 ClaimIds = candidates.Select(candidate => candidate.ClaimObservationId).ToArray(),
@@ -110,7 +112,8 @@ internal static class IdentityResolution
                        SELECT FROM knowledge.identity_candidate AS other
                        WHERE (other.method, other.rule_version) = (candidate.method, candidate.rule_version)
                          AND other.state IN ('eligible', 'confirmed', 'ambiguous') AND (
-                           (other.claimant_id = candidate.claimant_id AND other.subject_id <> candidate.subject_id)
+                           (NOT @AllowMultipleSubjects AND other.claimant_id = candidate.claimant_id
+                               AND other.subject_id <> candidate.subject_id)
                            OR (other.subject_id = candidate.subject_id AND other.claimant_id <> candidate.claimant_id)
                            OR other.claimant_id = candidate.subject_id OR other.subject_id = candidate.claimant_id)
                    ) THEN 'ambiguous' ELSE 'confirmed' END AS state

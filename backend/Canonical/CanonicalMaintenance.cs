@@ -43,6 +43,16 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                       WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
                             (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
                   )
+                UNION ALL
+                SELECT candidate.claim_observation_id
+                FROM knowledge.identity_candidate AS candidate
+                WHERE candidate.state = 'confirmed'
+                  AND (candidate.method, candidate.rule_version) = ('exact_hatvp_parliament_declaration', 1)
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.hatvp_parliament_identity_link_evidence AS proof
+                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
+                  )
             )
             SELECT clock_timestamp() AS CheckedAt,
                    (SELECT count(*) FROM unproved_relationships AS edge
@@ -189,6 +199,11 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await AssemblyIdentityRule.RefreshAsync(connection, transaction, source, cancellationToken, scope, key);
             await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, source, cancellationToken);
             await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, source, cancellationToken);
+        }
+        else if (inserted > 0 && scope == "observation" && source is AssembleeVotes.Source or SenatVotes.Source)
+        {
+            var actorSource = source == AssembleeVotes.Source ? AssembleeConnector.Source : SenatConnector.Source;
+            await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, actorSource, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
     }

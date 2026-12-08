@@ -237,7 +237,8 @@ internal static class GovernmentIdentityProjection
             JOIN ingestion.position_observation AS declared ON declared.observation_id = holder.observation_id
             CROSS JOIN LATERAL (
                 SELECT * FROM read_model.position AS position
-                WHERE position.observation_id = holder.observation_id AND position.assertion_kind = 'declaration'
+                WHERE position.observation_id = holder.observation_id AND position.person_id = person.entity_id
+                  AND position.assertion_kind = 'declaration'
                   AND position.effective_from IS NOT NULL AND declared.effective_from_precision = 'day'
                   AND NOT position.temporal_conflict
                   AND ((position.position_kind = 'public_mandate'
