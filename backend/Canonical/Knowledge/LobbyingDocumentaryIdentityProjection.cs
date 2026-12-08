@@ -102,6 +102,14 @@ internal static class LobbyingDocumentaryIdentityProjection
         ) OR EXISTS (
             SELECT FROM knowledge.identity_candidate
             WHERE (method, rule_version, reference_id) = (@Method, @Version, 'siren:' || @scope)
+        ) OR EXISTS (
+            SELECT FROM editions
+            JOIN ingestion.organization_observation AS unit ON unit.batch_id = editions.id
+                AND unit.organization_kind = 'legal_unit'
+            JOIN ingestion.organization_observation AS planned ON planned.acronym IN (unit.acronym, upper(unit.normalized_name))
+                AND planned.organization_kind = 'documented_organization'
+            JOIN ingestion.batch AS opinion ON opinion.id = planned.batch_id AND opinion.source = 'hatvp-mobility-opinions'
+            WHERE read_model.graph_scope_is_current(opinion.source, opinion.publication_scope, opinion.revision)
         )));
         """;
 
@@ -164,7 +172,15 @@ internal static class LobbyingDocumentaryIdentityProjection
         FROM knowledge.lobbying_attested_employment_leads() AS lead
         WHERE (lead.proof).publisher_organization_observation_id IS NULL;
 
-        WITH missing_legal_units AS (
+        WITH missing_legal_acronyms AS MATERIALIZED (
+            SELECT lead.siren, lead.registry_document_id,
+                   ARRAY[lead.planned_role, lead.registry_organization_proof, lead.registry_position_proof,
+                         lead.legal_organization_observation_id] AS proofs
+            FROM knowledge.lobbying_mobility_leads() AS lead
+            JOIN ingestion.organization_observation AS planned ON planned.observation_id = lead.planned_company
+            JOIN ingestion.organization_observation AS legal ON legal.observation_id = lead.legal_organization_observation_id
+            WHERE planned.acronym IS NOT NULL AND legal.acronym IS NULL
+        ), missing_legal_units AS (
             SELECT candidate.siren, batch.document_id,
                    array_remove(ARRAY[candidate.planned_position_observation_id, organization.observation_id,
                          (candidate.proof).registry_position_observation_id, candidate.branch_relationship_observation_id],
@@ -180,6 +196,8 @@ internal static class LobbyingDocumentaryIdentityProjection
             WHERE legal_organization_observation_id IS NULL
             UNION ALL
             SELECT siren, registry_document_id, proofs FROM attested_employment_missing_legal_unit
+            UNION ALL
+            SELECT siren, registry_document_id, proofs FROM missing_legal_acronyms
         ), inputs AS MATERIALIZED (
             SELECT 'entreprises' AS kind, siren AS request_key, document_id, proofs FROM missing_legal_units
             UNION ALL
@@ -198,8 +216,12 @@ internal static class LobbyingDocumentaryIdentityProjection
                        CASE WHEN restart THEN statement_timestamp() ELSE existing.next_attempt_at END,
                        CASE WHEN restart OR existing.lease_token IS NOT NULL THEN 0 ELSE existing.attempts END,
                        CASE WHEN restart THEN NULL ELSE existing.outcome END
-                FROM (VALUES (existing.lease_token IS NULL AND
-                            (existing.next_attempt_at IS NULL OR existing.outcome = 'unattested'))) AS admission(restart)
+                FROM (VALUES (existing.lease_token IS NULL AND (
+                    existing.next_attempt_at IS NULL OR existing.outcome = 'unattested' OR (
+                        existing.kind = 'entreprises' AND existing.outcome = 'checked'
+                        AND EXISTS (SELECT FROM missing_legal_acronyms AS pending WHERE pending.siren = existing.request_key)
+                    )
+                ))) AS admission(restart)
             )
             WHERE existing.documentary_input IS DISTINCT FROM EXCLUDED.documentary_input
               AND existing.outcome IS DISTINCT FROM 'withdrawn'

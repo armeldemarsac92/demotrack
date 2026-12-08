@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Dapper;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -34,14 +35,20 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
 
         var entityKey = $"entreprises:siren:{siren}";
         var observedAt = DateTimeOffset.Parse(proof.CollectedAt, CultureInfo.InvariantCulture).ToUniversalTime();
-        var document = new ObservationDocument($"annuaire:siren:{siren}", observedAt.ToString("O", CultureInfo.InvariantCulture),
-            proof.Producer, proof.Title, proof.Url, proof.License, observedAt, PublishedOn: null, proof.Sha256);
         var company = result.Company;
+        var acronym = company?.Sigle is { } sigle && Regex.IsMatch(sigle, @"\A[A-Z][A-Z0-9]{1,11}\z")
+            ? sigle : null;
+        var version = observedAt.ToString("O", CultureInfo.InvariantCulture);
+        // Keep the source fingerprint and distinguish the mapping even if both captures have the same timestamp.
+        if (acronym is not null)
+            version += ":acronym";
+        var document = new ObservationDocument($"annuaire:siren:{siren}", version,
+            proof.Producer, proof.Title, proof.Url, proof.License, observedAt, PublishedOn: null, proof.Sha256);
         Observation[] observations = company is null ? [] :
         [
             new OrganizationObservation(new ObservationEvidence(entityKey, EntrepriseRecord.Locator, "official_record",
                 DateOnly.FromDateTime(observedAt.UtcDateTime), [], SourceRecordId: entityKey),
-                entityKey, company.Denomination, "legal_unit", "unknown", null, [], [$"siren:{siren}"])
+                entityKey, company.Denomination, "legal_unit", "unknown", null, [], [$"siren:{siren}"], Acronym: acronym)
         ];
         var snapshot = new ObservationSnapshot(EntrepriseConnector.Source, document, observations, Received: 1,
             Rejected: 0, NoMinimumCoverage, PublicationScope: siren);

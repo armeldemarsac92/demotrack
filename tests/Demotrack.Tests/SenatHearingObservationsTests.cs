@@ -42,7 +42,7 @@ public sealed class SenatHearingObservationsTests
         Assert.Equal("l25-520:hearings", snapshot.PublicationScope);
         Assert.Equal([AppendixUrl, CoverUrl], Assert.IsType<string[]>(snapshot.DocumentWithdrawalAliases));
         Assert.True(snapshot.TrackDocumentCorrections);
-        Assert.Equal("rules:3:2026-03-05", snapshot.Document.Version);
+        Assert.Equal("rules:4:2026-03-05", snapshot.Document.Version);
         Assert.Null(snapshot.Document.PublishedOn);
         Assert.Equal(date, position.Evidence.ObservedOn);
         Assert.Null(position.SourcePublishedOn);

@@ -11,7 +11,7 @@ namespace Demotrack.Canonical;
 internal sealed partial class SenatHearingObservations(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "senat-hearings";
-    private const string MappingVersion = "rules:3";
+    private const string MappingVersion = "rules:4";
     private const int MaxPageBytes = 2 * 1024 * 1024;
     private const string OfficialSite = "https://www.senat.fr";
     private const string License = "Conditions de reproduction du Sénat (https://www.senat.fr/mentions-legales.html)";
@@ -349,7 +349,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             uniquePositions++;
             observations.Add(new PositionObservation(evidence, personKey, organizationKey, affiliation.Role,
                 HearingAffiliation.PositionKind(group.Key.Role), "unknown", AffiliationIdentityRole: AffiliationIdentityRole.Mention,
-                AffiliationHearingOn: affiliation.HearingOn));
+                AffiliationHearingOn: affiliation.HearingOn, AffiliationOrganizationLabel: affiliation.Organization));
         }
 
         return new ObservationSnapshot(Source, document, observations, uniquePositions, 0,

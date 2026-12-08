@@ -41,7 +41,8 @@ internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName) : Observation(Evidence);
 internal sealed record OrganizationObservation(
     ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
-    string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null)
+    string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null,
+    string? Acronym = null)
     : Observation(Evidence);
 internal enum AffiliationIdentityRole
 {
@@ -56,7 +57,8 @@ internal sealed record PositionObservation(
     string? EffectiveToRaw = null, bool TemporalConflict = false, bool? DeclaredRetained = null,
     DateOnly? SourcePublishedOn = null, string? EmployerPersonKey = null, string? EmployerPositionKey = null,
     string? MunicipalityCode = null, string? MunicipalityCodeLocator = null,
-    AffiliationIdentityRole? AffiliationIdentityRole = null, DateOnly? AffiliationHearingOn = null)
+    AffiliationIdentityRole? AffiliationIdentityRole = null, DateOnly? AffiliationHearingOn = null,
+    string? AffiliationOrganizationLabel = null)
     : Observation(Evidence);
 internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,

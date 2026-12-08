@@ -338,6 +338,7 @@ public sealed class HatvpMobilityOpinionTests
         var employer = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization =>
             organization.SourceEntityId == project.OrganizationKey);
         Assert.Equal("Atelier Nord 1", employer.DisplayName);
+        Assert.Equal(acronym.Length == 0 ? null : "AN1", employer.Acronym);
         Assert.Equal("société anonyme", employer.OriginalType);
         Assert.Equal("responsable des affaires publiques", project.Title);
         Assert.Null(project.EffectiveFrom);
@@ -366,12 +367,14 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
-    [InlineData("L’intéressée", "société anonyme Atelier Nord, spécialisée dans la fabrication et la réparation de vélos,", "Atelier Nord", "société anonyme")]
-    [InlineData("Madame Durand", "société anonyme Atelier Nord,", "Atelier Nord", "société anonyme")]
-    [InlineData("Madame Durand", "société anonyme (SA) Atelier Nord", "Atelier Nord", "société anonyme")]
-    [InlineData("L’intéressée", "Fédération nationale des métiers du cycle (FNMC), dont l’objet social est la représentation et la défense des entreprises du secteur,", "Fédération nationale des métiers du cycle (FNMC)", "fédération")]
+    [InlineData("L’intéressée", "société anonyme Atelier Nord, spécialisée dans la fabrication et la réparation de vélos,", "Atelier Nord", "société anonyme", null)]
+    [InlineData("Madame Durand", "société anonyme Atelier Nord,", "Atelier Nord", "société anonyme", null)]
+    [InlineData("Madame Durand", "société anonyme (SA) Atelier Nord", "Atelier Nord", "société anonyme", null)]
+    [InlineData("Madame Durand", "société anonyme (SA) Atelier Nord (AN1)", "Atelier Nord", "société anonyme", "AN1")]
+    [InlineData("Madame Durand", "société Atelier Nord (AN1)", "Atelier Nord (AN1)", "société", null)]
+    [InlineData("L’intéressée", "Fédération nationale des métiers du cycle (FNMC), dont l’objet social est la représentation et la défense des entreprises du secteur,", "Fédération nationale des métiers du cycle (FNMC)", "fédération", null)]
     public void RecordsTheNamedApplicantsProjectAsAPrivateDatedClue(string applicant, string organizationText,
-        string declaredName, string organizationType)
+        string declaredName, string organizationType, string? acronym)
     {
         var page = PreviousOfficePage(
             $"{applicant} souhaite rejoindre la {organizationText} en qualité de directrice des opérations.");
@@ -384,8 +387,13 @@ public sealed class HatvpMobilityOpinionTests
         Assert.Equal(("ministerial_cabinet", "ended"), (former.PositionKind, former.TemporalStatus));
         var planned = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => !position.Evidence.IsPublic);
         var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization => !organization.Evidence.IsPublic);
-        Assert.Equal((declaredName, "documented_organization", "private", organizationType),
-            (organization.DisplayName, organization.OrganizationKind, organization.Sector, organization.OriginalType));
+        Assert.Equal((declaredName, "documented_organization", "private", organizationType, acronym),
+            (organization.DisplayName, organization.OrganizationKind, organization.Sector, organization.OriginalType, organization.Acronym));
+        var formerLabel = acronym is null ? declaredName : $"{declaredName} ({acronym})";
+        var organizationHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ObservationNames.Normalize(formerLabel))));
+        var titleHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ObservationNames.Normalize(planned.Title))));
+        Assert.Equal($"{snapshot.Document.ExternalId}:planned-organization:{organizationHash}", organization.Evidence.ExternalId);
+        Assert.Equal($"{snapshot.Document.ExternalId}:planned-position:{organizationHash}:{titleHash}", planned.Evidence.ExternalId);
         Assert.Empty(organization.RegistryIdentifiers);
         Assert.Equal((person.SourceEntityId, organization.SourceEntityId), (planned.PersonKey, planned.OrganizationKey));
         Assert.Equal(("directrice des opérations", "professional_affiliation", "planned"), (planned.Title, planned.PositionKind, planned.TemporalStatus));
@@ -810,8 +818,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:21:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:21:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:22:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:22:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

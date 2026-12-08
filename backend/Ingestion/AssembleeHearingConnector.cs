@@ -234,8 +234,17 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             return false;
 
         var title = report.Title.Split(':', 2, StringSplitOptions.TrimEntries);
-        var headings = cover.Skip(printed[0].Index + 1).Where(line => line.Length > 0).Take(title.Length).ToArray();
-        if (title[0].Length == 0 || headings.Length != title.Length || !string.Equals(headings[0].TrimEnd(' ', ':'), NormalizeText(title[0]),
+        var headings = cover.Skip(printed[0].Index + 1).Where(line => line.Length > 0).ToArray();
+        var subjects = report.Title.Split(';', StringSplitOptions.TrimEntries);
+        if (title.Length == 1 && subjects.Length > 1 && subjects.All(subject => subject.Length > 0) &&
+            headings.Length > subjects.Length && CoverRapporteur().IsMatch(headings[subjects.Length]) &&
+            headings.Take(subjects.Length)
+                .Select(line => line.Replace('’', '\''))
+                .SequenceEqual(subjects.Select(subject => NormalizeText(subject).Replace('’', '\'')),
+                    StringComparer.OrdinalIgnoreCase))
+            return true;
+
+        if (title[0].Length == 0 || headings.Length < title.Length || !string.Equals(headings[0].TrimEnd(' ', ':'), NormalizeText(title[0]),
             StringComparison.OrdinalIgnoreCase))
             return false;
 
@@ -346,6 +355,18 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 if (person.Success)
                 {
                     var role = person.Groups["role"].Value;
+                    if (budgetLayout && BudgetGroupSuffix().Match(role) is { Success: true } group)
+                    {
+                        const string groupPrefix = "Groupe ";
+                        var namedGroup = group.Groups["organization"].Value;
+                        if (!string.Equals(namedGroup, organization, StringComparison.Ordinal) &&
+                            !(organization?.StartsWith(groupPrefix, StringComparison.OrdinalIgnoreCase) == true &&
+                                string.Equals(namedGroup, organization[groupPrefix.Length..], StringComparison.Ordinal)))
+                            continue;
+
+                        role = role[..group.Index];
+                    }
+
                     if (organization is not null && (!budgetLayout || BudgetHearingRole().IsMatch(role)) &&
                         !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role) &&
                         (!(symbolLayout || dashedLayout) || !CapitalizedRoleEnding().IsMatch(role)))
@@ -477,6 +498,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CoverRegistration();
 
+    [GeneratedRegex(@"\A(?:rapporteur spécial|rapporteure spéciale) *: *\S", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CoverRapporteur();
+
     [GeneratedRegex(@"\AassnatSection(?:[2-9]|[1-9][0-9]+)\z", RegexOptions.CultureInvariant)]
     private static partial Regex ReportBodySection();
 
@@ -514,6 +538,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     [GeneratedRegex(@"\A(?:(?:sous[‐‑-])?direct(?:eur|rice)|chef(?:fe)?|secrétaire|président(?:e)?|responsable|délégué(?:e)?|chargé(?:e)?|adjoint(?:e)?|conseill(?:er|ère)|administrat(?:eur|rice))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BudgetHearingRole();
+
+    [GeneratedRegex(@" (?i:du groupe) (?<organization>[\p{Lu}\p{N}][^.]*)\.?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex BudgetGroupSuffix();
 
     [GeneratedRegex(@"\b(?:chez|ancien(?:ne)?|exerçait)\b|\bM\. |\bMme |\A(?:a déclaré|a indiqué|s['’]est exprimé)\b|\bet (?:directeur|directrice|président|présidente|responsable|délégué|déléguée|chef|cheffe|membre)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

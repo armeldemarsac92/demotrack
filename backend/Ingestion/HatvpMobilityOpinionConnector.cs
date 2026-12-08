@@ -17,7 +17,8 @@ internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName,
 internal sealed record HatvpFormerOffice(string Title, string Organization, string Kind, string Locator,
     HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References, bool HadCommaBeforePeriod = false);
 internal sealed record HatvpOfficeDate(DateOnly Value, string Precision, string Raw);
-internal sealed record HatvpPlannedMove(string Title, string Organization, string Locator, string? OrganizationType = null);
+internal sealed record HatvpPlannedMove(string Title, string Organization, string Locator, string? OrganizationType = null,
+    string? OrganizationAcronym = null, string? FormerOrganizationLabel = null);
 internal sealed record HatvpDocumentedEmployment(string Title, string Organization, string OrganizationType,
     HatvpOfficeDate StartsOn, string Locator);
 internal sealed record HatvpDocumentedBranch(string Name, string Acronym, string ParentName, string Locator);
@@ -472,12 +473,19 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var scopedTitle = title + match.Groups["scope"].Value;
         var description = match.Groups["description"].Value;
         var type = match.Groups["type"];
+        var organizationType = type.Success ? type.Value.ToLowerInvariant() : null;
+        var legacySuffix = match.Groups["acronym"].Value;
+        var employerFirstAcronym = match.Groups["employerFirstAcronym"];
+        var typedEmployerFirstAcronym = employerFirstAcronym.Success &&
+            organizationType is "société anonyme" or "société par actions simplifiée";
+        var organizationAcronym = typedEmployerFirstAcronym ? employerFirstAcronym : match.Groups["organizationAcronym"];
         return AmbiguousCompany().IsMatch(company) || (name.Success && GenericOrganizationName().IsMatch(name.Value.Trim())) ||
             (match.Groups["associationDescription"].Success && type.Value != "Association") ||
             GenericPlannedTitle().IsMatch(title) ||
             MoveIntent().IsMatch($"{scopedTitle} {description}") || OtherMove().IsMatch($"{scopedTitle} {description}")
-            ? null : new HatvpPlannedMove(scopedTitle, company + match.Groups["acronym"].Value, locator,
-                type.Success ? type.Value.ToLowerInvariant() : null);
+            ? null : new HatvpPlannedMove(scopedTitle, typedEmployerFirstAcronym ? company : company + legacySuffix,
+                locator, organizationType, organizationAcronym.Success ? organizationAcronym.Value : null,
+                typedEmployerFirstAcronym ? company + legacySuffix : null);
     }
 
     private static Match MatchPlannedSentence(string sentence, bool allowRoleBeforeCompany = false)
@@ -713,12 +721,15 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"\.(?= (?:[A-ZÀ-Ü]|l'intéress)) ", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SentenceBoundary();
 
-    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} {PlannedOrganization}|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization})(?<acronym> \((?-i:[A-Z][A-Z0-9]{{1,11}})\))?(?:, (?<description>(?:spécialisée (?:dans|en)|dont l'objet social est|(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}), |,? )en qualité de {PlannedTitle}\.\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} {PlannedOrganization}|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization})" +
+        $@"(?<acronym> \((?<employerFirstAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))?(?:, (?<description>(?:spécialisée (?:dans|en)|dont l'objet social est|" +
+        $@"(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}), |,? )en qualité de {PlannedTitle}\.\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedSentence();
 
     [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre, en qualité de {PlannedTitle}, la {PlannedOrganizationType} " +
         $@"(?<company>(?-i:\p{{Lu}})(?:(?! (?:à (?:compter|partir) (?:du|de)|avec effet (?:au|à)|au plus tard|sous réserve|pour une durée|en cas de)\b){OrganizationNameCharacters}){{1,119}})" +
-        $@"(?: \((?-i:[A-Z][A-Z0-9]{{1,11}})\))?(?:, (?<description>spécialisée (?:dans|en) {OrganizationNameCharacters}{{1,180}}))?\.\z",
+        $@"(?: \((?<organizationAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))?(?:, (?<description>spécialisée (?:dans|en) {OrganizationNameCharacters}{{1,180}}))?\.\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedRoleBeforeCompany();
 

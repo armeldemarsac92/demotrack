@@ -361,6 +361,24 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             ON CONFLICT (siren) DO UPDATE SET observed_at = EXCLUDED.observed_at, sha256 = EXCLUDED.sha256
             """, new { scope, document.CollectedAt, document.Sha256 });
 
+        async Task<bool> RegistryAcronymNeedsPublicationAsync(Guid batchId)
+        {
+            if (snapshot.Observations.OfType<OrganizationObservation>()
+                .FirstOrDefault(observation => observation.Acronym is not null) is not { } organization)
+                return false;
+
+            return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.legal_unit_observation AS unit
+                    JOIN ingestion.organization_observation AS previous ON previous.batch_id = unit.batch_id
+                    JOIN ingestion.public_observation AS proof ON proof.id = previous.observation_id
+                    WHERE unit.batch_id = @batchId AND unit.siren = @scope AND unit.outcome = 'checked'
+                      AND previous.source_entity_id = @SourceEntityId AND previous.organization_kind = 'legal_unit'
+                      AND previous.acronym IS NULL
+                )
+                """, new { batchId, scope, organization.SourceEntityId }, transaction, cancellationToken: cancellationToken));
+        }
+
         IReadOnlyList<Coverage> previous = [];
         if (incremental)
         {
@@ -377,7 +395,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 document = document with { ProviderUpdatedAt = new DateTimeOffset(knownUpdate, TimeSpan.Zero) };
             }
             if (registry && previous.FirstOrDefault() is { } current &&
-                current.Sha256 == document.Sha256)
+                current.Sha256 == document.Sha256 && !await RegistryAcronymNeedsPublicationAsync(current.BatchId))
             {
                 await RecordRegistryObservationAsync();
                 await CommitAsync();

@@ -14,7 +14,7 @@ internal static class ObservationStaging
             assertion_kind text NOT NULL,
             visibility text NOT NULL, observed_on date, document_references text[] NOT NULL,
             entity_key text, first_label text, second_label text, normalized_label text, business_kind text,
-            sector text, original_type text, former_names text[], identifiers text[], invalid_siret boolean,
+            sector text, original_type text, former_names text[], identifiers text[], invalid_siret boolean, acronym text,
             subject_key text, object_key text, temporal_status text, effective_from date, effective_to date,
             text_id text, article_id text, excerpt text, published_on date, signed_on date,
             context_locator text, context_excerpt text, government_act_silent boolean, government_act_article_ids text[], cabinet_issuer jsonb,
@@ -24,7 +24,7 @@ internal static class ObservationStaging
             temporal_conflict boolean, declared_retained boolean, source_published_on date,
             provider_id text, provider_version text, filed_value text, filed_precision text,
             employer_person_key text, employer_position_key text, municipality_code text, municipality_code_locator text,
-            affiliation_identity_role text, affiliation_hearing_on date,
+            affiliation_identity_role text, affiliation_hearing_on date, affiliation_organization_label text,
             lobbying_exercise_id bigint, lobbying_published_at timestamp, lobbying_publication_value text,
             lobbying_domains text[], lobbying_former_client boolean, lobbying_expense_band_euro text, lobbying_actions jsonb,
             prevention_reference_url text, ethics_outcome text, recusal_scope text, recusal_transfer_to text,
@@ -156,9 +156,9 @@ internal static class ObservationStaging
 
         INSERT INTO ingestion.organization_observation (
             observation_id, batch_id, source_entity_id, display_name, normalized_name, organization_kind,
-            sector, original_type, former_names, registry_identifiers, invalid_siret)
+            sector, original_type, former_names, registry_identifiers, invalid_siret, acronym)
         SELECT stage.observation_id, @id, stage.entity_key, stage.first_label, stage.normalized_label, stage.business_kind,
-               stage.sector, stage.original_type, stage.former_names, stage.identifiers, stage.invalid_siret
+               stage.sector, stage.original_type, stage.former_names, stage.identifiers, stage.invalid_siret, stage.acronym
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'organization';
 
@@ -167,13 +167,13 @@ internal static class ObservationStaging
             effective_from, effective_to, effective_from_precision, effective_to_precision,
             effective_from_raw, effective_to_raw, temporal_conflict, declared_retained, source_published_on,
             employer_person_key, employer_position_key, municipality_code, municipality_code_locator,
-            affiliation_identity_role, affiliation_hearing_on)
+            affiliation_identity_role, affiliation_hearing_on, affiliation_organization_label)
         SELECT stage.observation_id, @id, stage.subject_key, stage.object_key, stage.first_label, stage.normalized_label,
                stage.business_kind, stage.temporal_status, stage.effective_from, stage.effective_to,
                stage.effective_from_precision, stage.effective_to_precision, stage.effective_from_raw,
                stage.effective_to_raw, stage.temporal_conflict, stage.declared_retained, stage.source_published_on,
                stage.employer_person_key, stage.employer_position_key, stage.municipality_code, stage.municipality_code_locator,
-               stage.affiliation_identity_role, stage.affiliation_hearing_on
+               stage.affiliation_identity_role, stage.affiliation_hearing_on, stage.affiliation_organization_label
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'position';
 
@@ -298,14 +298,15 @@ internal static class ObservationStaging
             COPY observation_stage (
                 external_id, source_record_id, kind, locator, assertion_kind, visibility, observed_on, document_references,
                 entity_key, first_label, second_label, normalized_label, business_kind, sector, original_type,
-                former_names, identifiers, invalid_siret, subject_key, object_key, temporal_status,
+                former_names, identifiers, invalid_siret, acronym, subject_key, object_key, temporal_status,
                 effective_from, effective_to, text_id, article_id, excerpt, published_on, signed_on,
                 context_locator, context_excerpt, government_act_silent, government_act_article_ids, cabinet_issuer,
                 withdrawal_scopes, withdrawal_ids, carry_withdrawals, withdrawal_group, withdrawal_group_member,
                 effective_from_precision, effective_to_precision, effective_from_raw, effective_to_raw,
                 temporal_conflict, declared_retained, source_published_on, provider_id, provider_version, filed_value, filed_precision,
                 employer_person_key, employer_position_key, municipality_code, municipality_code_locator,
-                affiliation_identity_role, affiliation_hearing_on, lobbying_exercise_id, lobbying_published_at,
+                affiliation_identity_role, affiliation_hearing_on, affiliation_organization_label,
+                lobbying_exercise_id, lobbying_published_at,
                 lobbying_publication_value, lobbying_domains, lobbying_former_client, lobbying_expense_band_euro, lobbying_actions,
                 prevention_reference_url, ethics_outcome, recusal_scope, recusal_transfer_to,
                 declaration_key, capital_percentage, share_count, valuation_euro)
@@ -337,6 +338,7 @@ internal static class ObservationStaging
             await WriteListAsync(attributes.FormerNames);
             await WriteListAsync(attributes.Identifiers);
             await WriteBooleanAsync(attributes.InvalidSiret);
+            await WriteTextAsync((observation as OrganizationObservation)?.Acronym);
             await WriteTextAsync(attributes.SubjectKey);
             await WriteTextAsync(attributes.ObjectKey);
             await WriteTextAsync(attributes.TemporalStatus);
@@ -404,6 +406,7 @@ internal static class ObservationStaging
                 _ => throw new ArgumentOutOfRangeException(nameof(PositionObservation.AffiliationIdentityRole))
             });
             await WriteDateAsync(position?.AffiliationHearingOn);
+            await WriteTextAsync(position?.AffiliationOrganizationLabel);
             var exercise = observation as LobbyingExerciseObservation;
             var lobbyingActivity = observation as LobbyingActivityObservation;
             if ((exercise?.ExerciseId ?? lobbyingActivity?.ExerciseId) is { } exerciseId)

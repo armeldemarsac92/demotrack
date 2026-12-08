@@ -309,6 +309,64 @@ public sealed class AssembleeHearingConnectorTests
     }
 
     [Theory]
+    [InlineData("Avances à l’audiovisuel public", "Rapporteur spécial", true)]
+    [InlineData("Avances à l’audiovisuel public", "Rapporteure spéciale", true)]
+    [InlineData("Avances aux médias", "Rapporteur spécial", false)]
+    [InlineData(null, "Rapporteur spécial", false)]
+    [InlineData("Avances à l’audiovisuel public</p><p>Autre sujet", "Rapporteur spécial", false)]
+    public async Task BudgetAnnexMatchesAllCatalogueSubjectsAndReadsAnExplicitSameGroup(
+        string? finalSubject, string rapporteur, bool matching)
+    {
+        const string root = "RAPPANR5L17B0468";
+        const string key = root + "-tIII-a31";
+        const string deposit = "2024-10-19T00:00:00.000+02:00";
+        const string publication = "2025-01-17T15:30:00.000+01:00";
+        const string title = "Médias, livre et industries culturelles ; Audiovisuel public ; Avances à l'audiovisuel public";
+        var annex = Document(key, "RAPP", deposit, publication, title: title);
+        var archive = Archive((root, Document(root, "RAPP", deposit, null,
+            Document(root + "-tIII", "RAPP", deposit, null, annex))));
+        var cover = $"""
+            <p>ANNEXE N° 31<br>&nbsp;</p>
+            <p>Médias, livre et industries culturelles</p><p>&nbsp;</p>
+            <p>AUDIOVISUEL PUBLIC</p>
+            <p>{finalSubject}</p>
+            <p>{rapporteur} : Denis Masséglia</p>
+            """;
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">LISTE DES PERSONNES AUDITIONNÉES PAR LE RAPPORTEUR SPÉCIAL</a></p>
+            <p><strong>TF1 :</strong></p>
+            <p>– M. Maxime Cermack, responsable des affaires publiques du groupe TF1.</p>
+            <p>– Mme Claire Martin, directrice juridique du groupe M6.</p>
+            <p>– Mme Alice Mercier, directrice juridique du groupe TF1 Studio.</p>
+            <p>– M. Louis Legrand, directeur chez Société extérieure du groupe TF1.</p>
+            <p><strong>Groupe M6 :</strong></p>
+            <p>– Mme Claire Martin, directrice juridique du groupe M6.</p>
+            <p>– Mme Agathe Morel, responsable juridique du groupe TF1.</p>
+            """, number: 468, kind: "RAPPORT", date: "19 octobre 2024", division: cover);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(request =>
+            request.RequestUri == AssembleeHearingConnector.CatalogueUrl
+                ? new ByteArrayContent(archive) : HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+        var date = new DateOnly(2025, 1, 17);
+        var report = Assert.Single((await connector.ReadPublishedCatalogueAsync(date, date, CancellationToken.None)).Reports);
+
+        if (!matching)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadReportAsync(key, report, CancellationToken.None));
+            return;
+        }
+
+        var affiliations = (await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations;
+
+        Assert.Collection(affiliations,
+            affiliation => Assert.Equal(new AssembleeHearingAffiliation("TF1", "Maxime Cermack", "responsable des affaires publiques",
+                $"{key}#hearing / annexe 1 / paragraphe 2",
+                "– M. Maxime Cermack, responsable des affaires publiques du groupe TF1."), affiliation),
+            affiliation => Assert.Equal(new AssembleeHearingAffiliation("Groupe M6", "Claire Martin", "directrice juridique",
+                $"{key}#hearing / annexe 1 / paragraphe 7",
+                "– Mme Claire Martin, directrice juridique du groupe M6."), affiliation));
+    }
+
+    [Theory]
     [InlineData("html-fallback")]
     [InlineData("binary-pdf")]
     [InlineData("truncated")]
