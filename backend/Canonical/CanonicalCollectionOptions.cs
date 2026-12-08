@@ -31,10 +31,11 @@ internal sealed record CanonicalCollectionOptions(
         var selector = entry["Selector"] ?? "";
         if (source == EntrepriseConnector.Source)
             throw new InvalidOperationException("La collecte automatique des entreprises utilise la file d’enrichissement.");
-        if (source == AssembleeHearingConnector.Source && selector != "auto"
+        var archive = selector == ArchivedPublicationWindow.ScheduleSelector && ArchivedPublicationWindow.DaysFor(source) > 0;
+        if (source == AssembleeHearingConnector.Source && selector != "auto" && !archive
             && !CanonicalImports.ParseHearingPublicationWindow(selector).HasValue)
-            throw new InvalidOperationException("La collecte planifiée des auditions de l’Assemblée utilise auto ou une fenêtre de publication web.");
-        if (!CanonicalImports.IsSupported(source, selector))
+            throw new InvalidOperationException("La collecte planifiée des auditions de l’Assemblée utilise auto, archive ou une fenêtre de publication web.");
+        if (!archive && !CanonicalImports.IsSupported(source, selector))
             throw new InvalidOperationException($"La collecte configurée sous {entry.Path} est invalide.");
 
         var intervalSeconds = entry.GetValue<int?>("IntervalSeconds");
@@ -73,9 +74,11 @@ internal sealed record CanonicalCollectionOptions(
         Recurring(DilaConnector.Source, 24),
         Recurring(AssembleeConnector.Source, 12),
         Recurring(AssembleeHearingConnector.Source, 24, "auto"),
+        Recurring(AssembleeHearingConnector.Source, 24, ArchivedPublicationWindow.ScheduleSelector),
         Recurring(SenatConnector.Source, 12),
         Recurring(SenatHearingObservations.Source, 24, "auto"),
         Recurring(FranceInvestStudiesConnector.Source, 168, "auto"),
+        Recurring(FranceInvestStudiesConnector.Source, 24, ArchivedPublicationWindow.ScheduleSelector),
         Recurring(HatvpConnector.Source, 24),
         Recurring(CanonicalHatvpParliamentIdentity.Source, 1),
         new(CanonicalHatvpMunicipalRegistry.Source, "", CanonicalHatvpMunicipalRegistry.Source, TimeSpan.FromMinutes(15)),

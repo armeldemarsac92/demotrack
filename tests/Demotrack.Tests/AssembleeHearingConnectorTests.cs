@@ -73,8 +73,10 @@ public sealed class AssembleeHearingConnectorTests
         Assert.Equal(["RAPPANR5L17B0104"], catalogue.InvalidPublications);
     }
 
-    [Fact]
-    public async Task NumberedHearingAppendixProvesDashedRolesUnderABoldOrganization()
+    [Theory]
+    [InlineData("16 octobre 2024")]
+    [InlineData("16octobre 2024")]
+    public async Task NumberedHearingAppendixProvesDashedRolesUnderABoldOrganization(string registrationDate)
     {
         var html = ReportHtml("""
             <p><a id="hearing"></a><strong>Annexe n° 2 :liste des personnes auditionnées par le rapporteur</strong></p>
@@ -85,7 +87,7 @@ public sealed class AssembleeHearingConnectorTests
             <p class="assnatANTexte"><strong>Contributions écrites</strong></p>
             <p class="assnatANTexte"><strong>Organisation extérieure :</strong></p>
             <p class="assnatANTexte">– Mme Marie Gérard, présidente.</p>
-            """);
+            """, date: registrationDate);
         var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))),
             TimeProvider.System);
         const string key = "AVISANR5L17B0101";

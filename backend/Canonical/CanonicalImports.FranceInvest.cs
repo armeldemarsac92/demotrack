@@ -13,7 +13,7 @@ internal sealed partial class CanonicalImports
     private const int StudyWindowDays = 31;
     private static readonly TimeZoneInfo StudyPublicationTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris");
 
-    private static (DateOnly From, DateOnly Through)? ParseStudyWindow(string selector)
+    internal static (DateOnly From, DateOnly Through)? ParseStudyWindow(string selector)
     {
         var dates = selector.Split("..", 2);
         if (dates.Length != 2 ||

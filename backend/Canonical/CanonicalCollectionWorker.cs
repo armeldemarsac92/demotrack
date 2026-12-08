@@ -1,4 +1,5 @@
 using System.Net;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -107,17 +108,76 @@ internal sealed class CanonicalCollectionWorker(
             stoppingToken.ThrowIfCancellationRequested();
             if (lease.Attempts > options.MaxAttempts)
                 return new CollectionCompletion("attempts-exhausted", null, null, null);
-            var result = await imports.ImportAsync(lease.Source, lease.Selector, token, lease);
-            var retryableCatalogueResult = (lease.Source, result.Outcome) switch
+
+            var oldest = lease.ArchiveEnd.HasValue || lease.NeedsArchiveLead
+                ? await store.OldestPendingAffiliationOpinionAsync(token) : null;
+            var scheduledSelector = lease.Selector.StartsWith(ArchivedPublicationWindow.RetryPrefix, StringComparison.Ordinal)
+                ? lease.Selector[ArchivedPublicationWindow.RetryPrefix.Length..] : lease.Selector;
+            if (lease.NeedsArchiveLead)
             {
-                (SenatHearingObservations.Source, "partial") => true,
-                (FranceInvestStudiesConnector.Source, "partial") => true,
-                (AssembleeHearingConnector.Source, "partial" or "invalid-edition") =>
-                    CanonicalImports.ParseHearingPublicationWindow(lease.Selector).HasValue,
-                _ => false
-            };
-            var retry = retryableCatalogueResult ? RetryDelay(lease.Attempts) : null;
-            return new CollectionCompletion(result.Outcome, result.Revision > 0 ? result.Revision : null, retry, null);
+                var through = lease.Source == AssembleeHearingConnector.Source
+                    ? CanonicalImports.ParseHearingPublicationWindow(scheduledSelector)?.Through
+                    : CanonicalImports.ParseStudyWindow(scheduledSelector)?.Through;
+                if (oldest is not { } firstOpinion || !(through > firstOpinion))
+                    return new CollectionCompletion("no-affiliation-lead", null, null, null);
+            }
+
+            var today = AssembleeHearingConnector.CivilDate(clock.GetUtcNow());
+            int? limit = null;
+            while (true)
+            {
+                var archive = lease.ArchiveEnd is { } archiveEnd
+                    ? ArchivedPublicationWindow.Create(lease.Source, archiveEnd, oldest, limit) : null;
+                if (lease.Selector == ArchivedPublicationWindow.ScheduleSelector && archive is null)
+                {
+                    var outcome = lease.ArchiveEnd is not { } lastDay ? "invalid-archive-cursor"
+                        : oldest is not { } firstOpinion ? "no-affiliation-lead"
+                        : lastDay > firstOpinion && ArchivedPublicationWindow.PrecedesCatalogue(lease.Source, lastDay)
+                            ? "catalogue-boundary" : "archive-covered";
+                    return new CollectionCompletion(outcome, null, null, null);
+                }
+
+                var recent = lease.Selector == "auto"
+                    ? ArchivedPublicationWindow.Resume(lease.Source, today,
+                        lease.RecentThrough ?? lease.RecentStart?.AddDays(-1), limit) : null;
+                var selector = archive?.Selector ?? recent?.Selector ?? scheduledSelector;
+                var days = archive?.Days ?? recent?.Days ?? 0;
+                SnapshotResult result;
+                try
+                {
+                    result = await imports.ImportAsync(lease.Source, selector, token, lease);
+                }
+                catch (HearingPublicationCapacityException) when (days > 1)
+                {
+                    limit = days / 2;
+                    continue;
+                }
+                catch (HearingPublicationCapacityException error)
+                {
+                    logger.LogWarning("Collecte {Source} incomplète. {Reason}", lease.Source, error.Message);
+                    var capacityRetry = RetryDelay(lease.Attempts);
+                    var defer = (archive is not null || recent is not null) && capacityRetry is null;
+                    return new CollectionCompletion(defer ? IncompletePublicationOutcome(archive) : "catalogue-capacity",
+                        null, capacityRetry, null, NextArchiveEnd: defer ? archive?.NextArchiveEnd : null,
+                        NextRecentThrough: defer ? recent?.Through : null, DeferredArchiveSelector: defer ? selector : null,
+                        DeferredRecent: defer && recent is not null);
+                }
+
+                var retryable = (lease.Source, result.Outcome) switch
+                {
+                    (SenatHearingObservations.Source or FranceInvestStudiesConnector.Source, "partial") => true,
+                    (AssembleeHearingConnector.Source, "partial" or "invalid-edition") =>
+                        CanonicalImports.ParseHearingPublicationWindow(selector).HasValue,
+                    _ => false
+                };
+                var retry = retryable ? RetryDelay(lease.Attempts) : null;
+                var verified = result.Outcome is "accepted" or "unchanged" or "no-result" or "withdrawn" or "superseded";
+                var deferred = retryable && retry is null && (archive is not null || recent is not null);
+                return new CollectionCompletion(deferred ? IncompletePublicationOutcome(archive) : result.Outcome,
+                    result.Revision > 0 ? result.Revision : null, retry, null,
+                    verified || deferred ? archive?.NextArchiveEnd : null, verified || deferred ? recent?.Through : null,
+                    deferred ? selector : null, deferred && recent is not null);
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -136,6 +196,9 @@ internal sealed class CanonicalCollectionWorker(
             return ClassifyFailure(error, lease.Attempts);
         }
     }
+
+    private static string IncompletePublicationOutcome(ArchivedPublicationWindow? archive) =>
+        archive is null ? "publication-incomplete" : "archive-incomplete";
 
     private CollectionCompletion ClassifyFailure(Exception error, int attempts)
     {

@@ -8,6 +8,9 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
+internal sealed class HearingPublicationCapacityException(int reports, int limit)
+    : IOException($"Le catalogue indique {reports} rapports pour cette fenêtre, au-delà de la limite de {limit}. Réduisez la fenêtre de publication.");
+
 internal sealed partial class CanonicalImports(
     SnapshotStore store, IEnumerable<ISourceConnector> connectors, CanonicalSenatAgas agas,
     DecpConnector decp, DecpObservations contracts, CanonicalLegalUnits legalUnits,
@@ -150,7 +153,7 @@ internal sealed partial class CanonicalImports(
 
             var editions = await hearings.ReadPublishedCatalogueAsync(publication.From, publication.Through, token);
             if (!recent && editions.Reports.Count > HearingReportLimit)
-                throw new InvalidDataException($"Le catalogue indique {editions.Reports.Count} rapports pour cette fenêtre, au-delà de la limite de {HearingReportLimit}. Réduisez la fenêtre de publication.");
+                throw new HearingPublicationCapacityException(editions.Reports.Count, HearingReportLimit);
 
             foreach (var key in editions.InvalidPublications)
                 logger.LogWarning("Rapport d’audition {Report} non importé. La date de publication web est invalide.", key);

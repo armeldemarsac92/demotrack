@@ -53,7 +53,7 @@ public sealed class CollectionOptionsTests
     public void AssemblyHearingsAreScheduledByPublicationAndCanBeBackfilledManually()
     {
         var defaults = CanonicalCollectionOptions.Read(new ConfigurationBuilder().Build()).Schedules;
-        var schedule = Assert.Single(defaults, job => job.Source == AssembleeHearingConnector.Source);
+        var schedule = Assert.Single(defaults, job => job.Source == AssembleeHearingConnector.Source && job.Selector == "auto");
 
         Assert.Equal("auto", schedule.Selector);
         Assert.Equal(TimeSpan.FromDays(1), schedule.Interval);

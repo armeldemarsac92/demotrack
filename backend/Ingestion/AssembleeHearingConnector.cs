@@ -208,7 +208,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 match.Groups["number"].Value.TrimStart('0') == number) ||
             !cover.Contains("ASSEMBLÉE NATIONALE", StringComparer.OrdinalIgnoreCase) ||
             !cover.Any(line => CoverRegistration().Match(line) is { Success: true } registration &&
-                DateOnly.TryParseExact(registration.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.OrdinalIgnoreCase),
+                DateOnly.TryParseExact($"{registration.Groups["day"].Value} {registration.Groups["month"].Value} {registration.Groups["year"].Value}",
                     "d MMMM yyyy", French, DateTimeStyles.None, out var date) && date == report.DepositDate) ||
             !cover.Contains(kind, StringComparer.OrdinalIgnoreCase) ||
             !MatchesCoverDivisions(cover, key.Groups["division"].Captures, report) ||
@@ -494,7 +494,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     [GeneratedRegex(@"-a(?<number>[0-9]{1,6})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AnnexSuffix();
 
-    [GeneratedRegex(@"\AEnregistré à la Présidence de l[’']Assemblée nationale le (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\.?\z",
+    [GeneratedRegex(@"\AEnregistré à la Présidence de l[’']Assemblée nationale le (?:(?<day>1)er|(?<day>[0-9]{1,2})) ?(?<month>\p{L}+) (?<year>[0-9]{4})\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CoverRegistration();
 
