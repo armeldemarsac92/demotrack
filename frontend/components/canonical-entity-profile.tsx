@@ -3,10 +3,11 @@ import { notFound } from "next/navigation";
 import { Empty } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
 import { ProfileHeader, Timeline } from "@/components/profile";
-import { entityPath, type Kind, withQuery } from "@/lib/api";
-import { canonicalEvidence, canonicalPosition, type CanonicalEntity, readCanonicalChronology, readCanonicalEntity, readCanonicalPositions } from "@/lib/canonical-graph";
+import { entityPath, type Kind, sourcePath, withQuery } from "@/lib/api";
+import { canonicalEvidence, canonicalPosition, canonicalReference, type CanonicalEntity, readCanonicalChronology, readCanonicalEntity, readCanonicalPositions } from "@/lib/canonical-graph";
 import { readCanonicalIdentity } from "@/lib/canonical-identity";
 import { formatInterestQuantity, interestEvidence, readCanonicalInterests, type CanonicalInterest } from "@/lib/canonical-interests";
+import { readOrganizationLegalUnit } from "@/lib/canonical-legal-units";
 import { formatCivilDate } from "@/lib/format";
 
 export const declaredInterestsTitle = "Participations financières déclarées";
@@ -58,15 +59,22 @@ export async function CanonicalPositionsPage({ id, kind, after }: { id: string; 
 
 export async function CanonicalEntityProfile({ entity, after }: { entity: CanonicalEntity; after?: string }) {
   const identityState = entity.kind === "person" ? entity.identityState : null;
-  const [page, identity, interests] = await Promise.all([
+  const [page, identity, interests, registration] = await Promise.all([
     readCanonicalPositions(entity.id, after).catch(() => null),
     identityState === "corroborated" ? readCanonicalIdentity(entity.id).catch(() => null) : null,
     entity.kind === "person" ? readCanonicalInterests(entity.id, undefined, 3).catch(() => null) : null,
+    entity.kind === "organization" && (entity.source === "dila" || entity.source === "entreprises")
+      ? readOrganizationLegalUnit(entity).catch(() => null) : null,
   ]);
   const interestItems = interests?.items ?? [];
   const showIdentity = identityState === "corroborated" || identityState === "provisional";
   const url = entityPath(entity);
   const positions = page?.items.map(canonicalPosition) ?? [];
+  const legalUnit = registration?.legalUnit;
+  const serviceSirets = registration?.identifierProof.registryIdentifiers.filter((key) => key.startsWith("siret:")) ?? [];
+  const serviceSiret = serviceSirets.length === 1 ? serviceSirets[0].slice(6) : null;
+  const registryReference = legalUnit && legalUnit.entityId !== entity.id
+    ? canonicalReference(legalUnit.proof, "entity") : undefined;
 
   return (
     <div className="frame standard-page">
@@ -116,6 +124,16 @@ export async function CanonicalEntityProfile({ entity, after }: { entity: Canoni
           {identity?.map((link) => <EvidenceList key={link.key} sources={link.sources} label={link.label} />)}
           {identityState === "corroborated" && !identity?.length && <p className="muted note">Pièces du rapprochement indisponibles.</p>}
           {showIdentity && <p className="note"><Link className="text-link" href="/methode#identites">Règles de rapprochement</Link></p>}
+          {legalUnit && <>
+            <h3>Unité légale</h3>
+            {legalUnit.entityId !== entity.id && <Link className="text-link" href={entityPath({ kind: "organization", id: legalUnit.entityId })}>{legalUnit.name}</Link>}
+            <dl className="metadata">
+              <div><dt>SIREN</dt><dd>{legalUnit.siren}</dd></div>
+              {serviceSiret && <div><dt>SIRET du service</dt><dd>{serviceSiret}</dd></div>}
+              {legalUnit.entityId === entity.id && legalUnit.headquartersSiret && <div><dt>SIRET du siège</dt><dd>{legalUnit.headquartersSiret}</dd></div>}
+            </dl>
+            {registryReference && <Link className="text-link" href={sourcePath(registryReference)}>Vérification dans l’Annuaire des entreprises</Link>}
+          </>}
         </aside>
       </div>
     </div>

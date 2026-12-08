@@ -138,7 +138,7 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
                    proof.document_references AS OtherReferences
             FROM read_model.identity AS entry
             CROSS JOIN LATERAL (
-                SELECT id, external_id, locator, document_references
+                SELECT id, external_id, locator, document_references, assertion_kind
                 FROM ingestion.public_observation
                 WHERE id = entry.observation_id
                 LIMIT 1
@@ -161,7 +161,9 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
             JOIN read_model.legal_unit AS unit ON unit.siren = registry.siren
             WHERE entry.entity_id = @id AND entry.kind = 'organization'
               AND (entry.source = 'lobbying' OR entry.observation_id = unit.observation_id OR
-                (entry.source = 'dila' AND read_model.source_edition_is_current(entry.source, entry.revision)))
+                (entry.source = 'dila' AND detail.organization_kind = 'administrative_service'
+                 AND detail.invalid_siret IS NOT TRUE AND proof.assertion_kind = 'official_record'
+                 AND read_model.source_edition_is_current(entry.source, entry.revision)))
             LIMIT 2
             """, new { id }, commandTimeout: 2, cancellationToken: token),
             (unit, proof) => new OrganizationLegalUnit(unit.ToEntry(), proof), splitOn: "OrganizationId");

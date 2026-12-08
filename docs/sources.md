@@ -8,6 +8,8 @@ Le connecteur lit le dernier export JSON complet du Référentiel de l’organis
 
 Les liens hiérarchiques publiés proviennent de `type_hierarchie = "Service Fils"`. Les rubriques sont identifiées avec `type_repertoire` et leurs liens sont affichés comme classement dans l’annuaire. `Autre hiérarchie` ne suffit pas à établir une relation parent–enfant. Les affectations sans identité et fonction explicites ne donnent pas de fiche. La date de modification d’un service ne date pas la prise de poste d’une personne. Les annuaires locaux et l’historique des versions sont hors de la photographie courante. [Référentiel DILA](https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat)
 
+La fiche d’un service administratif donne accès à son unité légale lorsque l’édition courante de la DILA et l’Annuaire des entreprises attestent le même SIREN, avec des identifiants compatibles. La fiche du service indique son SIRET lorsqu’il est renseigné. La fiche de l’unité légale indique le SIRET du siège. Plusieurs services peuvent partager le même SIREN et conservent leurs propres fiches et affectations. Le lien dépend de la disponibilité des deux preuves publiques. [API Recherche d’entreprises](https://www.data.gouv.fr/dataservices/api-recherche-dentreprises)
+
 ## Déclarations HATVP
 
 Le connecteur lit le XML global en flux. Les activités professionnelles, les fonctions dirigeantes, le conseil et les participations financières directes sont extraits des rubriques d’intérêts publiées. Les relations à un employeur sont publiées lorsque son libellé est renseigné. Une fonction HATVP demeure déclarative. Les couples UUID et version désignent des déclarations et ne servent pas à fusionner des personnes.
