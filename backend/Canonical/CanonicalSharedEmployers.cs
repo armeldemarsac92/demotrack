@@ -140,14 +140,26 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
 
     private const string EmployerPageSql = """
         WITH possible_employments AS MATERIALIZED (
-            SELECT * FROM read_model.shared_employment_candidate
-        ), candidates AS MATERIALIZED (
-            SELECT employment.*
-            FROM possible_employments AS employment
+            SELECT observation_id, person_id FROM read_model.projected_declared_parliamentary_employment
+            UNION ALL
+            SELECT position.observation_id, position.person_id
+            FROM read_model.projected_position AS position
+            JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
+            WHERE detail.position_kind IN ('employment', 'parliamentary_collaboration')
+        ), eligible_workers AS MATERIALIZED (
+            SELECT worker.person_id
+            FROM (SELECT DISTINCT person_id FROM possible_employments) AS worker
             WHERE EXISTS (
                 SELECT FROM read_model.career_fact AS fact
-                WHERE fact.person_id = employment.person_id AND fact.institutional
-            ) OR EXISTS (SELECT FROM read_model.identity_link_neighbors(employment.person_id))
+                WHERE fact.person_id = worker.person_id AND fact.institutional
+            ) OR EXISTS (SELECT FROM read_model.identity_link_neighbors(worker.person_id))
+        ), candidates AS MATERIALIZED (
+            -- Verify public employment proofs only for the selected observation keys.
+            SELECT employment.* FROM read_model.shared_employment_candidate AS employment
+            WHERE employment.observation_id = ANY(ARRAY(
+                SELECT DISTINCT possible.observation_id FROM possible_employments AS possible
+                JOIN eligible_workers AS worker USING (person_id)
+            ))
         ), identity_seeds AS (
             SELECT person_id AS id FROM candidates
             UNION

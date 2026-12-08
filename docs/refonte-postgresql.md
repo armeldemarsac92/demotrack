@@ -551,6 +551,8 @@ Les mesures séparées de la projection d’Eramet situent le délai après la c
 
 La migration 125 vérifie désormais la publication à partir de chaque identifiant de preuve. Dans une même transaction, la vue des candidats a renvoyé exactement les deux mêmes lignes en 49,89 puis 0,99 seconde. Le test séparé sur Image 7 a conservé les deux lignes lorsque les mentions légales sont disponibles, et zéro lorsque leur retrait est actif. La commande native `rebuild entreprises` a ensuite rejoué les quatre périmètres du corpus restauré en 4,51 secondes. L’API a conservé le même parcours et ses justificatifs. Les 55 lots ont un reçu de projection et `quality` a trouvé zéro rapprochement confirmé sans preuve courante.
 
+La lecture des employeurs communs sélectionne aussi les identifiants de fonctions avant de vérifier leurs preuves publiques. Les quatre réponses témoins sont identiques pour la liste, le filtre par employeur, le filtre par nom et la pagination des fonctions. Une fois les plans chargés, la liste est passée de 2,18 à 1,42 seconde sur ce corpus. Le plan de la nouvelle requête vérifie les 18 mêmes candidats d’emploi.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
