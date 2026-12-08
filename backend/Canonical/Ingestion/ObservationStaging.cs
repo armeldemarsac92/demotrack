@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Demotrack.Ingestion;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -16,7 +17,7 @@ internal static class ObservationStaging
             sector text, original_type text, former_names text[], identifiers text[], invalid_siret boolean,
             subject_key text, object_key text, temporal_status text, effective_from date, effective_to date,
             text_id text, article_id text, excerpt text, published_on date, signed_on date,
-            context_locator text, context_excerpt text, government_act_silent boolean,
+            context_locator text, context_excerpt text, government_act_silent boolean, government_act_article_ids text[],
             withdrawal_scopes text[], withdrawal_ids text[], carry_withdrawals boolean[], withdrawal_group text,
             withdrawal_group_member text,
             effective_from_precision text, effective_to_precision text, effective_from_raw text, effective_to_raw text,
@@ -181,10 +182,11 @@ internal static class ObservationStaging
 
         INSERT INTO ingestion.nominal_decision_observation (
             observation_id, batch_id, person_key, decision_kind, text_id, article_id, title, excerpt, published_on,
-            signed_on, effective_on, context_locator, context_excerpt, government_act_silent)
+            signed_on, effective_on, context_locator, context_excerpt, government_act_silent, government_act_article_ids)
         SELECT stage.observation_id, @id, stage.subject_key, stage.business_kind, stage.text_id, stage.article_id,
                stage.first_label, stage.excerpt, stage.published_on, stage.signed_on, stage.effective_from,
-               stage.context_locator, stage.context_excerpt, coalesce(stage.government_act_silent, false)
+               stage.context_locator, stage.context_excerpt, coalesce(stage.government_act_silent, false),
+               coalesce(stage.government_act_article_ids, '{}'::text[])
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'nominal_decision';
 
@@ -295,8 +297,8 @@ internal static class ObservationStaging
                 entity_key, first_label, second_label, normalized_label, business_kind, sector, original_type,
                 former_names, identifiers, invalid_siret, subject_key, object_key, temporal_status,
                 effective_from, effective_to, text_id, article_id, excerpt, published_on, signed_on,
-                context_locator, context_excerpt, government_act_silent, withdrawal_scopes, withdrawal_ids, carry_withdrawals, withdrawal_group,
-                withdrawal_group_member,
+                context_locator, context_excerpt, government_act_silent, government_act_article_ids,
+                withdrawal_scopes, withdrawal_ids, carry_withdrawals, withdrawal_group, withdrawal_group_member,
                 effective_from_precision, effective_to_precision, effective_from_raw, effective_to_raw,
                 temporal_conflict, declared_retained, source_published_on, provider_id, provider_version, filed_value, filed_precision,
                 employer_person_key, employer_position_key, municipality_code, municipality_code_locator,
@@ -346,6 +348,14 @@ internal static class ObservationStaging
             await WriteTextAsync(decision?.ContextLocator);
             await WriteTextAsync(decision?.ContextExcerpt);
             await WriteBooleanAsync(decision?.GovernmentActSilent);
+            var governmentActArticleIds = decision?.GovernmentActArticleIds;
+            if (decision is not null && governmentActArticleIds is { Count: > 0 } &&
+                (!decision.GovernmentActSilent || !governmentActArticleIds.Contains(decision.ArticleId, StringComparer.Ordinal) ||
+                    governmentActArticleIds.Any(id => !JorfConnector.IsArticleId(id))))
+            {
+                throw new InvalidDataException("La preuve JORF du silence du décret ne correspond pas à ses articles.");
+            }
+            await WriteListAsync(governmentActArticleIds);
             var withdrawalKeys = evidence.WithdrawalKeys?.GroupBy(key => (key.Scope, key.Key))
                 .Select(group => group.MaxBy(key => key.CarryForward)!).ToArray();
             await WriteListAsync(withdrawalKeys?.Select(key => key.Scope).ToArray());

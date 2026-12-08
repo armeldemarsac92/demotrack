@@ -13,16 +13,17 @@ internal static class NominalDecisionProjection
         if (incremental)
         {
             await connection.ExecuteAsync(new CommandDefinition(
-                SelectTouchedArticles + CaptureTouchedReferences + CaptureTouchedCessationNames + RemoveTouchedDecisions +
-                WriteDecisions + PublishTouchedPeople + CaptureTouchedCessationNames,
+                SelectTouchedArticles + CaptureTouchedReferences + CaptureTouchedDecisionNames + RemoveTouchedDecisions +
+                WriteDecisions + PublishTouchedPeople + CaptureTouchedDecisionNames,
                 parameters, transaction, cancellationToken: token));
             return;
         }
 
         await IndexReferencesAsync(connection, transaction, importId, token);
         await connection.ExecuteAsync(new CommandDefinition(
-            CaptureScopeClaims + CaptureSourceReferences + CaptureCessationNames + RemoveSnapshot + WriteDecisions +
-            WriteReferenceClaims + CaptureScopeClaims + CaptureSourceReferences + CaptureCessationNames,
+            CaptureScopeClaims + CaptureScopeDatedClaimants + CaptureSourceReferences + CaptureDecisionNames +
+            RemoveSnapshot + WriteDecisions + WriteReferenceClaims + WriteDatedClaims +
+            CaptureScopeClaims + CaptureSourceReferences + CaptureDecisionNames,
             parameters, transaction, cancellationToken: token));
     }
 
@@ -30,8 +31,8 @@ internal static class NominalDecisionProjection
         Guid importId, string source, string scope, CancellationToken token)
     {
         await IndexReferencesAsync(connection, transaction, importId, token);
-        await connection.ExecuteAsync(new CommandDefinition(CaptureScopeClaims + ReplaceScopeClaims +
-            WriteReferenceClaims + CaptureScopeClaims, new { importId, source, scope }, transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(CaptureScopeClaims + CaptureScopeDatedClaimants + ReplaceScopeClaims +
+            WriteReferenceClaims + WriteDatedClaims + CaptureScopeClaims, new { importId, source, scope }, transaction, cancellationToken: token));
     }
 
     public static async Task<bool> RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -48,7 +49,7 @@ internal static class NominalDecisionProjection
 
     public static Task CaptureCatalogueEditionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         long previousRevision, long revision, CancellationToken token) =>
-        connection.ExecuteAsync(new CommandDefinition(CatalogueEdition + CaptureDependentClaims,
+        connection.ExecuteAsync(new CommandDefinition(CatalogueEdition + CaptureDependentClaims + CaptureMobilityPublication,
             new { previousRevision, revision }, transaction, cancellationToken: token));
 
     public static async Task BeginAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -61,6 +62,7 @@ internal static class NominalDecisionProjection
 
             CREATE TEMP TABLE nominal_changed_reference (id text PRIMARY KEY) ON COMMIT DROP;
             CREATE TEMP TABLE nominal_changed_name (name text PRIMARY KEY) ON COMMIT DROP;
+            CREATE TEMP TABLE nominal_changed_claimant (id uuid PRIMARY KEY) ON COMMIT DROP;
             CREATE TEMP TABLE nominal_touched_article (text_id text, article_id text, PRIMARY KEY (text_id, article_id)) ON COMMIT DROP;
             """, transaction: transaction, cancellationToken: token));
     }
@@ -118,6 +120,16 @@ internal static class NominalDecisionProjection
         ON CONFLICT DO NOTHING;
         """;
 
+    private const string CaptureScopeDatedClaimants = """
+        INSERT INTO nominal_changed_claimant (id)
+        SELECT claim.claimant_id
+        FROM knowledge.dated_appointment_claim AS claim
+        JOIN ingestion.observation AS observation ON observation.id = claim.observation_id
+        JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
+        WHERE claim.source = @source AND batch.publication_scope = @scope
+        ON CONFLICT DO NOTHING;
+        """;
+
     private const string CatalogueEdition = """
         WITH entries AS MATERIALIZED (
             SELECT batch.revision, proof.external_id, opinion.reference_url, opinion.opinion_on, opinion.category
@@ -158,14 +170,31 @@ internal static class NominalDecisionProjection
         """;
 
     private const string CaptureDependentClaims = """
-        INSERT INTO nominal_changed_reference (id)
-        SELECT DISTINCT claim.reference_id
-        FROM changed
-        JOIN knowledge.scope_projection AS projection ON projection.scope = changed.external_id
-            AND projection.source = 'hatvp-mobility-opinions'
-        JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (projection.source, projection.revision)
-        JOIN ingestion.observation AS entry ON entry.batch_id = batch.id
-        JOIN knowledge.identity_reference_claim AS claim ON claim.observation_id = entry.id
+        , dependent_entries AS MATERIALIZED (
+            SELECT entry.id
+            FROM changed
+            JOIN knowledge.scope_projection AS projection ON projection.scope = changed.external_id
+                AND projection.source = 'hatvp-mobility-opinions'
+            JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (projection.source, projection.revision)
+            JOIN ingestion.observation AS entry ON entry.batch_id = batch.id
+        ), captured_references AS (
+            INSERT INTO nominal_changed_reference (id)
+            SELECT DISTINCT claim.reference_id
+            FROM dependent_entries AS entry
+            JOIN knowledge.identity_reference_claim AS claim ON claim.observation_id = entry.id
+            ON CONFLICT DO NOTHING
+        )
+        INSERT INTO nominal_changed_claimant (id)
+        SELECT DISTINCT claim.claimant_id
+        FROM dependent_entries AS entry
+        JOIN knowledge.dated_appointment_claim AS claim ON claim.observation_id = entry.id
+        ON CONFLICT DO NOTHING;
+        """;
+
+    // Accepting a catalogue edition temporarily hides the scoped observations, even for entry rows that are unchanged.
+    private const string CaptureMobilityPublication = """
+        INSERT INTO nominal_changed_claimant (id)
+        SELECT DISTINCT claimant_id FROM knowledge.dated_appointment_claim WHERE source = 'hatvp-mobility-opinions'
         ON CONFLICT DO NOTHING;
         """;
 
@@ -174,48 +203,69 @@ internal static class NominalDecisionProjection
         USING ingestion.observation AS observation, ingestion.batch AS batch
         WHERE claim.source = @source AND claim.observation_id = observation.id
           AND batch.id = observation.batch_id AND batch.publication_scope = @scope;
+
+        DELETE FROM knowledge.dated_appointment_claim AS claim
+        USING ingestion.observation AS observation, ingestion.batch AS batch
+        WHERE claim.source = @source AND claim.observation_id = observation.id
+          AND batch.id = observation.batch_id AND batch.publication_scope = @scope;
         """;
 
-    private const string CaptureCessationNames = """
+    private const string CaptureDecisionNames = """
         INSERT INTO nominal_changed_name (name)
         SELECT DISTINCT decision.normalized_name
         FROM read_model.projected_nominal_decision AS decision
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
-        WHERE decision.source = @source AND detail.decision_kind = 'fin_fonctions'
+        WHERE decision.source = @source AND (detail.decision_kind = 'fin_fonctions' OR EXISTS (
+            SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
+        ))
         ON CONFLICT DO NOTHING;
         """;
 
-    private const string CaptureTouchedCessationNames = """
+    private const string CaptureTouchedDecisionNames = """
         INSERT INTO nominal_changed_name (name)
         SELECT DISTINCT decision.normalized_name
         FROM nominal_touched_article AS article
-        JOIN read_model.projected_nominal_decision AS decision USING (text_id, article_id)
+        JOIN read_model.projected_nominal_decision AS decision ON decision.text_id = article.text_id
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
-        WHERE decision.source = @source AND detail.decision_kind = 'fin_fonctions'
+        WHERE decision.source = @source AND ((detail.decision_kind = 'fin_fonctions' AND decision.article_id = article.article_id)
+            OR ((decision.article_id = article.article_id OR detail.government_act_silent) AND EXISTS (
+                SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
+            )))
         ON CONFLICT DO NOTHING;
         """;
 
     private const string CaptureWithdrawal = """
-        INSERT INTO nominal_changed_reference (id)
-        SELECT claim.reference_id
-        FROM knowledge.identity_reference_claim AS claim
-        JOIN read_model.projected_position AS assignment ON assignment.observation_id = claim.observation_id
-        JOIN read_model.projected_identity AS person ON person.entity_id = assignment.person_id
-        JOIN read_model.projected_identity AS organization ON organization.entity_id = assignment.organization_id
-        WHERE claim.source = @source AND (
-            (@scope = 'document' AND EXISTS (
-                SELECT FROM ingestion.withdrawn_document AS withdrawal
-                WHERE withdrawal.id IN (assignment.document_id, person.document_id, organization.document_id)
-                  AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
-            ))
-            OR (@scope = 'observation' AND @key IN (assignment.external_id, assignment.source_record_id,
-                person.external_id, person.source_record_id, organization.external_id, organization.source_record_id))
-            OR EXISTS (
-                SELECT FROM ingestion.observation_withdrawal_key AS alias
-                WHERE alias.observation_id IN (assignment.observation_id, person.observation_id, organization.observation_id)
-                  AND (alias.scope, alias.external_id) = (@scope, @key)
+        WITH claims AS (
+            SELECT observation_id, source, reference_id, NULL::uuid AS claimant_id FROM knowledge.identity_reference_claim
+            UNION ALL
+            SELECT observation_id, source, NULL::text, claimant_id FROM knowledge.dated_appointment_claim
+        ), affected AS MATERIALIZED (
+            SELECT claim.reference_id, claim.claimant_id
+            FROM claims AS claim
+            JOIN read_model.projected_position AS assignment ON assignment.observation_id = claim.observation_id
+            JOIN read_model.projected_identity AS person ON person.entity_id = assignment.person_id
+            JOIN read_model.projected_identity AS organization ON organization.entity_id = assignment.organization_id
+            WHERE claim.source = @source AND (
+                (@scope = 'document' AND EXISTS (
+                    SELECT FROM ingestion.withdrawn_document AS withdrawal
+                    WHERE withdrawal.id IN (assignment.document_id, person.document_id, organization.document_id)
+                      AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
+                ))
+                OR (@scope = 'observation' AND @key IN (assignment.external_id, assignment.source_record_id,
+                    person.external_id, person.source_record_id, organization.external_id, organization.source_record_id))
+                OR EXISTS (
+                    SELECT FROM ingestion.observation_withdrawal_key AS alias
+                    WHERE alias.observation_id IN (assignment.observation_id, person.observation_id, organization.observation_id)
+                      AND (alias.scope, alias.external_id) = (@scope, @key)
+                )
             )
+        ), captured_references AS (
+            INSERT INTO nominal_changed_reference (id)
+            SELECT reference_id FROM affected WHERE reference_id IS NOT NULL
+            ON CONFLICT DO NOTHING
         )
+        INSERT INTO nominal_changed_claimant (id)
+        SELECT claimant_id FROM affected WHERE claimant_id IS NOT NULL
         ON CONFLICT DO NOTHING;
 
         CREATE TEMP TABLE nominal_withdrawn_decision ON COMMIT DROP AS
@@ -224,7 +274,8 @@ internal static class NominalDecisionProjection
         JOIN read_model.projected_identity AS subject ON subject.entity_id = decision.subject_id
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
         WHERE decision.source = @source AND (
-            (@scope = 'document' AND (@key IN (decision.text_id, decision.article_id) OR EXISTS (
+            (@scope = 'document' AND (@key IN (decision.text_id, decision.article_id)
+            OR @key = ANY(detail.government_act_article_ids) OR EXISTS (
                 SELECT FROM ingestion.withdrawn_document AS withdrawal
                 WHERE withdrawal.id IN (decision.document_id, subject.document_id)
                   AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
@@ -235,6 +286,11 @@ internal static class NominalDecisionProjection
             )))
             OR (@scope = 'observation' AND @key IN (
                 decision.external_id, decision.source_record_id, subject.external_id, subject.source_record_id))
+            OR EXISTS (
+                SELECT FROM ingestion.observation_withdrawal_key AS alias
+                WHERE alias.observation_id IN (decision.observation_id, subject.observation_id)
+                  AND (alias.scope, alias.external_id) = (@scope, @key)
+            )
         );
 
         INSERT INTO nominal_changed_reference (id)
@@ -246,7 +302,10 @@ internal static class NominalDecisionProjection
         ON CONFLICT DO NOTHING;
 
         INSERT INTO nominal_changed_name (name)
-        SELECT normalized_name FROM nominal_withdrawn_decision WHERE decision_kind = 'fin_fonctions'
+        SELECT decision.normalized_name FROM nominal_withdrawn_decision AS decision
+        WHERE decision_kind = 'fin_fonctions' OR EXISTS (
+            SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
+        )
         ON CONFLICT DO NOTHING;
         """;
 
@@ -388,5 +447,18 @@ internal static class NominalDecisionProjection
         JOIN read_model.projected_identity AS claimant ON claimant.entity_id = assignment.person_id
         JOIN ingestion.position_observation AS detail ON detail.observation_id = assignment.observation_id
         WHERE assignment.source = @source AND detail.batch_id = @importId;
+        """;
+
+    private const string WriteDatedClaims = """
+        INSERT INTO knowledge.dated_appointment_claim (observation_id, claimant_id, normalized_name, source, starts_on)
+        SELECT claim.observation_id, claim.claimant_id, claim.normalized_name, claim.source, claim.starts_on
+        FROM ingestion.position_observation AS detail
+        CROSS JOIN LATERAL (
+            SELECT * FROM knowledge.dated_appointment_claim_input AS input
+            WHERE input.observation_id = detail.observation_id LIMIT 1
+        ) AS claim
+        WHERE detail.batch_id = @importId AND claim.source = @source
+          AND detail.position_kind IN ('administrative_assignment', 'ministerial_cabinet')
+          AND detail.temporal_status = 'ended';
         """;
 }

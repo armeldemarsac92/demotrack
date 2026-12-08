@@ -1,0 +1,193 @@
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Ingestion;
+using Xunit;
+
+namespace Demotrack.Tests;
+
+public sealed class DatedAppointmentRuleTests
+{
+    private const string ArticleId = "JORFARTI000000000001";
+    private const string ArticleLocator = "jorf/global/" + ArticleId + ".xml :: /ARTICLE/BLOC_TEXTUEL/CONTENU, ";
+    private const string Heading = "Sont nommés membres du Gouvernement et participent au conseil des ministres pour les affaires relevant de leurs attributions :";
+    private const string Delegation = "Elle est déléguée auprès de la ministre de la transition écologique ;";
+    private static readonly DateOnly Signature = new(2019, 9, 3);
+
+    [Fact]
+    public void CorroboratesTheFullDelegatedOfficeAtTheSignatureOfASilentAct()
+    {
+        var nomination = GovernmentNomination();
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.Null(nomination.EffectiveOn);
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { GovernmentActSilent = false }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedStart = Signature.AddDays(1) }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { EffectiveOn = Signature }));
+    }
+
+    [Fact]
+    public void UsesTheExplicitEffectiveDateInsteadOfTheSignature()
+    {
+        var effective = Signature.AddDays(2);
+        var nomination = GovernmentNomination() with
+        {
+            Excerpt = "Mme Camille ROBIN, haute-commissaire à la prévention des inondations, à compter du 5 septembre 2019. " + Delegation,
+            ClaimedStart = effective,
+            EffectiveOn = effective,
+            GovernmentActSilent = false
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedStart = Signature }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { EffectiveOn = effective.AddDays(1) }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedStart = Signature, EffectiveOn = null, GovernmentActSilent = true
+        }));
+    }
+
+    [Fact]
+    public void RequiresTheFullOfficeIndependentMinistryAndExactName()
+    {
+        var nomination = GovernmentNomination();
+
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedOrganization = "ministre des armées" }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedRole = nomination.ClaimedRole + " et des transports"
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimantName = "Camille ROBINNE" }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimantName = "Camille PERRIN", SubjectName = "Camille PERRIN"
+        }));
+    }
+
+    [Fact]
+    public void RequiresTheOriginalGovernmentTitleAndSameArticleContext()
+    {
+        var nomination = GovernmentNomination();
+
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Title = "Décret du 2 septembre 2019 relatif à la composition du Gouvernement"
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ContextLocator = nomination.ContextLocator!.Replace(ArticleId, "JORFARTI000000000002", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ContextExcerpt = null }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ObservedOn = nomination.ClaimedEnd.AddDays(-1) }));
+    }
+
+    [Fact]
+    public void RequiresAnExplicitEffectiveDateForOtherOffices()
+    {
+        var nomination = InstitutionalNomination();
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = "Mme Camille Robin est nommée directrice générale des études."
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedStart = nomination.ClaimedEnd }));
+    }
+
+    [Fact]
+    public void CorroboratesTheFullAdministrativeTitleAndMinistryFromTheOpinion()
+    {
+        const string page = """
+            Avis n° 2025-203 du 20 janvier 2025 relatif à la mobilité professionnelle de Madame Camille Robin
+            LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+            Rend l’avis suivant :
+            1. Le ministre des solidarités a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+            de Madame Camille Robin, chargée de mission au sein du ministère de l’intérieur du 8 janvier 2025 au 16 janvier 2025.
+            2. Cette activité est envisagée.
+            """;
+        var subject = Assert.IsType<HatvpMobilitySubject>(
+            HatvpMobilityOpinionConnector.Extract(page, "2025-A-203", new(2025, 1, 20)));
+        var office = Assert.Single(subject.Offices);
+        var nomination = InstitutionalNomination() with
+        {
+            ClaimedRole = office.Title,
+            ClaimedOrganization = office.Organization,
+            PositionKind = office.Kind,
+            Excerpt = "Mme Camille Robin est nommée chargée de mission au sein du ministère de l’intérieur, à compter du 8 janvier 2025."
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedOrganization = "ministère des armées" }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = nomination.Excerpt.Replace("de l’intérieur", "des armées", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = "Mme Camille Robin est nommée chargée de mission, précédemment au sein du ministère de l’intérieur, à compter du 8 janvier 2025."
+        }));
+    }
+
+    [Fact]
+    public void ChecksTheNameDelegationAndExplicitDateInTheSameCessation()
+    {
+        var cessation = GovernmentNomination() with
+        {
+            DecisionKind = "fin_fonctions",
+            Excerpt = "Il est mis fin aux fonctions de Mme Camille Robin en qualité de haute-commissaire à la prévention des inondations, déléguée auprès de la ministre de la transition écologique, à compter du 15 décembre 2020.",
+            EffectiveOn = new DateOnly(2020, 12, 15),
+            PublishedOn = new DateOnly(2020, 12, 14),
+            GovernmentActSilent = false
+        };
+
+        Assert.True(DatedAppointmentRule.Contradicts(cessation));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            Excerpt = cessation.Excerpt.Replace("Camille Robin", "Camille Perrin", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            Excerpt = cessation.Excerpt.Replace("de la transition écologique", "des armées", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            Excerpt = cessation.Excerpt.Replace(", à compter", ". Mme Louise Perrin est nommée à compter", StringComparison.Ordinal)
+        }));
+    }
+
+    [Fact]
+    public void ContradictsOnlyAnExplicitCessationDuringTheClaimedTenure()
+    {
+        var cessation = InstitutionalNomination() with
+        {
+            DecisionKind = "fin_fonctions",
+            Excerpt = "Il est mis fin aux fonctions de Mme Camille Robin en qualité de directrice générale des études, à compter du 15 janvier 2025.",
+            EffectiveOn = new DateOnly(2025, 1, 15),
+            PublishedOn = new DateOnly(2025, 1, 14)
+        };
+
+        Assert.True(DatedAppointmentRule.Contradicts(cessation));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with { ClaimedEnd = cessation.EffectiveOn!.Value }));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with { ClaimedStart = cessation.EffectiveOn!.Value.AddDays(1) }));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            Excerpt = "Il est mis fin aux fonctions de Mme Camille Robin en qualité de directrice générale des études."
+        }));
+    }
+
+    private static DatedAppointmentCandidate GovernmentNomination() => new(
+        Guid.Empty, Guid.Empty, 1, 2, "Camille Robin", "Camille ROBIN",
+        "Haute-commissaire à la prévention des inondations, déléguée auprès de la ministre de la transition écologique",
+        "ministre de la transition écologique", "administrative_assignment", Signature, new DateOnly(2021, 1, 1),
+        new DateOnly(2022, 1, 1), "nomination", ArticleId,
+        "Décret du 3 septembre 2019 relatif à la composition du Gouvernement",
+        "Mme Camille ROBIN, haute-commissaire à la prévention des inondations. " + Delegation,
+        ArticleLocator + $"segments 2–3 ({ArticleId})", Heading, ArticleLocator + $"segment 1 ({ArticleId})",
+        Signature.AddDays(1), Signature, null, true);
+
+    private static DatedAppointmentCandidate InstitutionalNomination() => new(
+        Guid.Empty, Guid.Empty, 1, 2, "Camille ROBIN", "Camille Robin", "Directrice générale",
+        "Direction générale des études", "administrative_assignment", new DateOnly(2025, 1, 8), new DateOnly(2025, 1, 16),
+        new DateOnly(2025, 1, 20), "nomination", ArticleId, "Décret du 1er janvier 2025 portant nomination",
+        "Mme Camille Robin est nommée directrice générale des études, à compter du 8 janvier 2025.",
+        ArticleLocator + $"segment 1 ({ArticleId})", null, null, new DateOnly(2025, 1, 2), new DateOnly(2025, 1, 1),
+        new DateOnly(2025, 1, 8), false);
+}

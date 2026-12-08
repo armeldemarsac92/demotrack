@@ -70,7 +70,7 @@ internal static class IdentityResolution
           AND candidate.claimant_id = ANY(@affectedClaimants) AND candidate.state <> 'superseded';
 
         CREATE TEMP TABLE resolution_previous ON COMMIT DROP AS
-        SELECT claim_observation_id, decision_observation_id, rule_version, state, contradiction_observation_id
+        SELECT claim_observation_id, decision_observation_id, rule_version, state, contradiction_observation_id, reference_id
         FROM knowledge.identity_candidate AS candidate
         WHERE candidate.method = @method AND candidate.state <> 'superseded'
           AND (
@@ -82,7 +82,7 @@ internal static class IdentityResolution
           )
         UNION ALL
         SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.rule_version,
-               candidate.state, candidate.contradiction_observation_id
+               candidate.state, candidate.contradiction_observation_id, candidate.reference_id
         FROM resolution_evaluated AS evidence
         JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
         WHERE (candidate.method, candidate.rule_version) = (@method, @version) AND candidate.state = 'superseded';
@@ -154,9 +154,12 @@ internal static class IdentityResolution
         )
         INSERT INTO knowledge.identity_resolution_transition (
             claim_observation_id, decision_observation_id, method, rule_version, previous_state, current_state,
-            contradiction_observation_id)
+            contradiction_observation_id, evidence_basis)
         SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.method,
-               candidate.rule_version, previous.state, candidate.state, candidate.contradiction_observation_id
+               candidate.rule_version, previous.state, candidate.state, candidate.contradiction_observation_id,
+               CASE WHEN candidate.method = 'nominal_document' THEN
+                   CASE WHEN candidate.reference_id = '' THEN 'independent_appointment' ELSE 'document_reference' END
+               END
         FROM tracked
         JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id, rule_version)
         LEFT JOIN resolution_previous AS previous USING (claim_observation_id, decision_observation_id, rule_version)
@@ -164,6 +167,7 @@ internal static class IdentityResolution
         WHERE candidate.method = @method
           AND (candidate.state IS DISTINCT FROM previous.state
                OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id
+               OR (candidate.method = 'nominal_document' AND candidate.reference_id IS DISTINCT FROM previous.reference_id)
                OR (candidate.rule_version = @version AND evidence.proof_changed));
 
         DROP TABLE resolution_evaluated, resolution_affected, resolution_previous;

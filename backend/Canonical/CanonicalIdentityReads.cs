@@ -25,6 +25,9 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                 {
                     row.AliasId, row.ClaimEvidenceId, row.DecisionEvidenceId, row.ClaimLocator,
                     row.DecisionLocator, row.ReferenceId, row.RuleVersion, row.Method, row.ProviderEntityId,
+                    evidenceBasis = row.Method == "nominal_document"
+                        ? row.ReferenceId is null ? "independent_appointment" : "document_reference"
+                        : null,
                     row.CanonicalEvidenceId, row.CanonicalLocator, row.CanonicalDocumentId, row.CanonicalDocumentKey,
                     row.CanonicalSource, row.AliasEvidenceId, row.AliasLocator, row.AliasDocumentId,
                     row.AliasDocumentKey, row.AliasSource,
@@ -149,7 +152,17 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                                  AND document.source = 'lobbying'
                                 THEN 'https://www.hatvp.fr/fiche-organisation/?organisation=' || substr(link.reference_id, 7)
                             ELSE document.url END) ORDER BY entry.ordinal)::text AS proofs_json
-                    FROM read_model.identity_link_documentary_observation AS entry
+                    FROM (
+                        SELECT entry.ordinal, entry.kind, entry.observation_id
+                        FROM read_model.identity_link_documentary_observation AS entry
+                        WHERE (entry.canonical_id, entry.alias_id, entry.method) = (link.canonical_id, link.alias_id, link.method)
+                        UNION ALL
+                        SELECT piece.* FROM (VALUES
+                            (1, 'former_office', link.claim_observation_id),
+                            (2, 'appointment', link.decision_observation_id)
+                        ) AS piece(ordinal, kind, observation_id)
+                        WHERE link.method = 'nominal_document' AND link.reference_id IS NULL
+                    ) AS entry
                     JOIN LATERAL (
                         SELECT * FROM ingestion.public_observation WHERE id = entry.observation_id LIMIT 1
                     ) AS observation ON true
@@ -157,9 +170,9 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                     LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
                     JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
                     LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = observation.id
-                    WHERE (entry.canonical_id, entry.alias_id, entry.method) = (link.canonical_id, link.alias_id, link.method)
                 ) AS pieces ON link.method IN ('government_appointment', 'senate_biography_mandates',
                     'lobbying_documented_management', 'documented_parliamentary_career', 'lobbying_documented_cabinet')
+                    OR (link.method = 'nominal_document' AND link.reference_id IS NULL)
                 WHERE link.canonical_id = @id OR link.alias_id = @id
             ) AS proof ON true
             WHERE requested.entity_id = @id

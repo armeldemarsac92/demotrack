@@ -20,7 +20,8 @@ internal sealed record JorfStockWindow(string Selector, DateOnly Start, DateOnly
 
 internal sealed record JorfAct(
     string Id, string JorfText, string? Nor, string Title, string Nature, string Url,
-    string PublishedAt, string? SignedAt, string? Authority, string? Ministry, IReadOnlyList<JorfFact> Facts);
+    string PublishedAt, string? SignedAt, string? Authority, string? Ministry, IReadOnlyList<JorfFact> Facts,
+    IReadOnlyList<string>? GovernmentActArticleIds = null);
 
 internal sealed record JorfFact(
     string Id, string Kind, string PersonName, string? EffectiveAt, string ArticleId, string Locator, string Excerpt,
@@ -31,7 +32,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 11;
+    internal const int ExtractionVersion = 12;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -102,6 +103,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     internal static bool IsArchiveSelector(string selector) => selector == "stock" ||
         TryStockYears(selector, out _, out _) || TryDailyEditionOrder(selector, out _);
+
+    internal static bool IsArticleId(string? value) => value is not null && ArticleId().IsMatch(value);
 
     internal static bool TryDailyEditionOrder(string archiveName, out DateTime order)
     {
@@ -305,8 +308,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                 if (replacedArticles is not null && (article.PublisherSignedAt == version.PublisherSignedAt ||
                     (article.SignedAt is not null && article.SignedAt == version.SignedAt)))
                 {
-                    replacedArticles.Add(new JorfArticleScope(id, FormattableString.Invariant($"JORFARTI{articleId:D12}"),
-                        version.PublishedAt));
+                    replacedArticles.Add(new JorfArticleScope(id, FormatArticleId(articleId), version.PublishedAt));
                 }
 
                 if (version.ExtractsFacts && article.SignedAt == version.SignedAt &&
@@ -319,8 +321,11 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
             if (facts.Count > 0)
             {
+                string[]? governmentActArticleIds = null;
                 if (governmentActSilent)
                 {
+                    governmentActArticleIds = structure.ArticleIds.Select(FormatArticleId).ToArray();
+                    retention?.Add(24 + 72L * governmentActArticleIds.Length);
                     for (var index = 0; index < facts.Count; index++)
                     {
                         facts[index] = facts[index] with { GovernmentActSilent = facts[index].EffectiveAt is null };
@@ -331,12 +336,14 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                 acts.Add(new JorfAct($"jorf:act:{id}", id, version.Nor, version.Title, version.Nature,
                     $"https://www.legifrance.gouv.fr/jorf/id/{id}", IsoDate(version.PublishedAt),
                     version.SignedAt is { } signedAt ? IsoDate(signedAt) : null,
-                    version.Authority, version.Ministry, facts));
+                    version.Authority, version.Ministry, facts, governmentActArticleIds));
             }
         }
 
         return new ParsedArchive(acts, textCount, articleCount, replacedArticles);
     }
+
+    private static string FormatArticleId(long id) => FormattableString.Invariant($"JORFARTI{id:D12}");
 
     private static async Task<XElement> ReadXmlAsync(
         Stream entryData, int length, XmlReaderSettings settings, byte[]? stockBuffer, CancellationToken cancellationToken)

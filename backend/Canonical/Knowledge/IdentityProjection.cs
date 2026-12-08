@@ -146,19 +146,23 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             );
             """, parameters, transaction, cancellationToken: token));
 
-        var hasReferenceClaims = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+        var hasNominalClaims = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT EXISTS (
                 SELECT FROM ingestion.position_observation AS position
                 JOIN ingestion.observation AS proof ON proof.id = position.observation_id
-                WHERE position.batch_id = @ImportId AND cardinality(proof.document_references) > 0
+                WHERE position.batch_id = @ImportId AND (cardinality(proof.document_references) > 0 OR EXISTS (
+                    SELECT FROM knowledge.dated_appointment_claim_input AS claim
+                    WHERE claim.observation_id = position.observation_id
+                ))
                 UNION ALL
                 SELECT FROM ingestion.batch AS batch
                 JOIN ingestion.position_observation AS position ON position.batch_id = batch.id
-                JOIN knowledge.identity_reference_claim AS claim ON claim.observation_id = position.observation_id
                 WHERE batch.source = @Source AND batch.publication_scope = @scope AND batch.revision = @previousRevision
+                  AND (EXISTS (SELECT FROM knowledge.identity_reference_claim AS claim WHERE claim.observation_id = position.observation_id)
+                    OR EXISTS (SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.observation_id = position.observation_id))
             )
             """, parameters, transaction, cancellationToken: token));
-        if (hasReferenceClaims)
+        if (hasNominalClaims)
         {
             await NominalDecisionProjection.BeginAsync(connection, transaction, token);
             await NominalDecisionProjection.ApplyScopedClaimsAsync(connection, transaction, message.ImportId,

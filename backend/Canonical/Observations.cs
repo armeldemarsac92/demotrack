@@ -58,7 +58,8 @@ internal sealed record RelationshipObservation(
 internal sealed record NominalDecisionObservation(
     ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,
     string Title, string Excerpt, DateOnly PublishedOn, DateOnly? SignedOn, DateOnly? EffectiveOn,
-    string? ContextLocator = null, string? ContextExcerpt = null, bool GovernmentActSilent = false) : Observation(Evidence);
+    string? ContextLocator = null, string? ContextExcerpt = null, bool GovernmentActSilent = false,
+    IReadOnlyList<string>? GovernmentActArticleIds = null) : Observation(Evidence);
 internal sealed record LobbyingExerciseObservation(
     ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, DateOnly StartsOn, DateOnly EndsOn,
     DateTime? PublishedAt, string? PublicationValue, string? ExpenseBandEuro) : Observation(Evidence);

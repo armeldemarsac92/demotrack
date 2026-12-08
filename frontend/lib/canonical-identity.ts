@@ -24,6 +24,7 @@ type DocumentaryProof = {
 type IdentityLink = {
   aliasId: string;
   method: keyof typeof labels;
+  evidenceBasis?: "document_reference" | "independent_appointment" | null;
   ruleVersion: number;
   referenceId: string | null;
   canonicalEvidenceId: number;
@@ -58,6 +59,7 @@ const labels = {
 
 const proofLabels = {
   directory_affiliation: ["Affectation dans l’annuaire de l’État", "administrative"],
+  former_office: ["Fonction antérieure documentée par la HATVP", "administrative"],
   appointment: ["Acte de nomination au Journal officiel", "official-act"],
   declaration: ["Identité dans la déclaration HATVP", "declaration"],
   declared_mandate: ["Début du mandat déclaré à la HATVP", "declaration"],
@@ -109,7 +111,8 @@ function identityEvidence(
 
 function identitySources(link: IdentityLink): Evidence[] {
   const { hatvpProof, method } = link;
-  if (method === "government_appointment" || method === "senate_biography_mandates" ||
+  if ((method === "nominal_document" && link.evidenceBasis === "independent_appointment") ||
+      method === "government_appointment" || method === "senate_biography_mandates" ||
       method === "lobbying_documented_management" || method === "documented_parliamentary_career" ||
       method === "lobbying_documented_cabinet") {
     return (link.documentaryProofs ?? []).map((proof) => {
