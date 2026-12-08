@@ -186,8 +186,16 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
             : null;
         return new LobbyingOrganization(RequireText(item, "typeIdentifiantNational"),
             RequireText(item, "identifiantNational"), RequireText(item, "denomination"),
-            ReadText(category, "label"), sectors, clients, exercises, locator, namedRoles);
+            ReadText(category, "label"), sectors, clients, exercises, locator, namedRoles,
+            ReadWebsiteOrigin(item));
     }
+
+    private static string? ReadWebsiteOrigin(JsonElement item) =>
+        Uri.TryCreate(ReadText(item, "lienSiteWeb"), UriKind.Absolute, out var website)
+        && website.Scheme is "http" or "https" && website.IsDefaultPort && website.UserInfo.Length == 0
+        && website.HostNameType == UriHostNameType.Dns && website.IdnHost.Contains('.')
+            ? website.GetLeftPart(UriPartial.Authority)
+            : null;
 
     private static LobbyingNamedRole ReadNamedRole(JsonElement row, string locator, LobbyingRoleKind kind)
     {
@@ -293,7 +301,7 @@ internal sealed record LobbyingSnapshot(
 internal sealed record LobbyingOrganization(
     string IdentifierType, string Identifier, string Name, string? Category, string[] Sectors,
     IReadOnlyList<LobbyingClient> Clients, IReadOnlyList<LobbyingExercise> Exercises, string Locator,
-    IReadOnlyList<LobbyingNamedRole>? NamedRoles = null);
+    IReadOnlyList<LobbyingNamedRole>? NamedRoles = null, string? WebsiteOrigin = null);
 
 internal enum LobbyingRoleKind { Management, Representation }
 

@@ -30,8 +30,11 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
             var organizationId = OrganizationId(organization.IdentifierType, organization.Identifier);
             if (organizations.Add(organizationId))
             {
+                var evidence = Evidence(organizationId, organization.Locator, organizationId);
+                if (organization.WebsiteOrigin is { } website)
+                    evidence = evidence with { References = [website] };
                 observations.Add(new OrganizationObservation(
-                    Evidence(organizationId, organization.Locator, organizationId), organizationId, organization.Name,
+                    evidence, organizationId, organization.Name,
                     "registered_interest_organization", "unknown", organization.Category, [], RegistryIdentifiers(organization)));
             }
 
@@ -140,7 +143,7 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
 
         var document = snapshot.Document;
         return new ObservationSnapshot(SourceKey,
-            new ObservationDocument(document.ExternalId, $"{document.Filename}:lobbying-facts-v2", document.Producer, document.Title,
+            new ObservationDocument(document.ExternalId, $"{document.Filename}:lobbying-facts-v3", document.Producer, document.Title,
                 document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
                 PublishedOn: null, document.Sha256, snapshot.ExportLastModified?.ToUniversalTime()),
             observations, received, rejected, new Dictionary<string, int>
