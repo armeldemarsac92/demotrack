@@ -1061,6 +1061,12 @@ Après reconstruction de la projection Groupe SOS, les deux alias du dossier Ope
 
 En transaction annulée, le retrait de l’article a masqué les deux liens publics. Le retrait de la dernière nomination a remplacé sa preuve par celle du cabinet précédent lors de la génération des candidats. L’essai a également écarté une publication reprenant l’empreinte du registre et une paire d’anciens postes arrivant à la même date. Un accès à froid à la route d’identité a atteint son délai SQL de deux secondes. Les lectures suivantes ont répondu et la route des fonctions a restitué les quatre rôles attendus.
 
+### Recherche ciblée dans un catalogue de partenaires
+
+La file peut rechercher une pièce du Groupe SOS pour un employeur dont l’unité légale est vérifiée et dont le dossier manque encore d’une attestation d’exercice. Elle télécharge le catalogue public et cherche localement la dénomination publique dans les titres et les extraits. Elle consulte jusqu’à trois articles par demande, après la date de l’avis et la fin du cabinet. La conservation d’une nouvelle pièce exige une attribution datée qui nomme ensemble la personne, sa fonction et l’employeur. Un dépassement de capacité ou une réponse incomplète produit un état distinct. Les collectes et la file respectent le même report demandé par le fournisseur.
+
+Le catalogue a retrouvé la publication connue sur OpenClassrooms à partir de son extrait et celle sur Nexity à partir de son titre et de son extrait. Le premier dossier avait déjà une preuve en base et la projection a écarté sa demande de recherche. Un retrait simulé a rouvert la demande et son annulation l’a de nouveau écartée. La commande ordinaire a traité une autre demande sans identifiant fourni et enregistré une absence de pièce exploitable. [Catalogue du Groupe SOS](https://www.groupe-sos.org/actus/)
+
 ### Recherche d’une preuve d’exercice après un avis de mobilité
 
 L’avis 2024-184 donne l’intitulé du projet avant la dénomination de la société. Le lecteur accepte cette formulation dans le projet restreint. Il reprend la dénomination juridique et conserve le repère du passage où figure le sigle. La migration 172 remet en file les éditions publiques dont une nomination de cabinet est corroborée, qui ont une piste au registre et dont la première lecture n’a pas extrait de projet. Le contrôle transactionnel a vérifié qu’un retrait limité à la fonction suffit à exclure le dossier lors de ce réexamen. [Avis HATVP n° 2024-184, page 1](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/07/2024-A-184-Maxime-Cermack.pdf#page=1)

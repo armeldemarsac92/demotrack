@@ -103,6 +103,45 @@ public sealed class GroupeSosNewsConnectorTests
     }
 
     [Fact]
+    public async Task SelectsWholeEmployersInPublicCardsAndConfirmsTheExactDatedAttribution()
+    {
+        var factory = new NewsSite(Article("""
+            <p>Pour Marie-Claire Guérin, Directrice générale d’Atelier Exemple : « Nous soutenons le projet. »</p>
+            """, ""));
+        var connector = new GroupeSosNewsConnector(factory, TimeProvider.System);
+        var catalogue = await connector.ReadAffiliationCatalogueAsync(Published, Published.AddDays(1), CancellationToken.None);
+        var lead = new GroupeSosAffiliationEnrichment.SearchLead("marie-claire guérin", "atelier exemple", Published.AddDays(-1));
+        var other = new GroupeSosAffiliationEnrichment.SearchLead("nina roy", "cooperative du nord", Published);
+
+        var candidate = Assert.Single(GroupeSosAffiliationEnrichment.SelectCandidates(catalogue, [lead]));
+        Assert.Equal(ArticlePath, candidate.ArticleUrl.AbsolutePath);
+        Assert.Single(GroupeSosAffiliationEnrichment.SelectCandidates(catalogue, [other]));
+        Assert.Empty(GroupeSosAffiliationEnrichment.SelectCandidates(catalogue, [lead with { AfterOn = Published }]));
+        Assert.Equal(["/actus/"], factory.Requests);
+
+        var article = await connector.ReadArticleAsync(candidate, CancellationToken.None);
+        Assert.True(GroupeSosAffiliationEnrichment.HasMatchingAttribution(article.Roles, Published, [other, lead]));
+        Assert.False(GroupeSosAffiliationEnrichment.HasMatchingAttribution(article.Roles, Published,
+            [lead with { Employer = other.Employer }, lead with { FullName = other.FullName }]));
+        Assert.False(GroupeSosAffiliationEnrichment.HasMatchingAttribution(article.Roles, Published,
+            [lead with { FullName = "marie claire guérin" }, lead with { FullName = "marie-claire guerin" }]));
+        Assert.False(GroupeSosAffiliationEnrichment.HasMatchingAttribution(article.Roles, Published,
+            [lead with { AfterOn = Published }]));
+        Assert.Equal(["/actus/", ArticlePath], factory.Requests);
+    }
+
+    [Fact]
+    public async Task MissingPublicTeaserMakesTheAffiliationCatalogueIncomplete()
+    {
+        var partial = NewsSite.Catalogue.Replace("item_actus_content px-1", "private-metadata");
+        var connector = new GroupeSosNewsConnector(new NewsSite("", catalogue: partial), TimeProvider.System);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            connector.ReadAffiliationCatalogueAsync(Published, Published, CancellationToken.None));
+        Assert.Single(await connector.ReadCatalogueAsync(Published, Published, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task FingerprintsEditorialContentAndAllowsACompleteArticleWithoutRoles()
     {
         var story = Article("<p>Une annonce.</p>", "<p>Suite de l’annonce.</p>");
@@ -163,11 +202,13 @@ public sealed class GroupeSosNewsConnectorTests
             <div class="block_categorygrid">
                 <div id="grid_example" class="flexible_section_content">
                     <div class="item elem-1"><div class="item_actus_content_outer">
-                        <p class="small">2 juin 2025</p><h3>Un autre sujet</h3>
+                        <p class="small">2 juin 2025</p><h3>Un partenariat avec la Coopérative du Nord</h3>
+                        <div class="item_actus_content px-1">Atelier Exemples annonce un autre projet.</div>
                         <a class="readmorebutton" href="/actualites/autre-pour-tou%c2%b7te%c2%b7s/">Lire la suite</a>
                     </div></div>
                     <div class="item elem-2"><div class="item_actus_content_outer">
                         <p class="small">1er juin 2025</p><h3>Un partenariat</h3>
+                        <div class="item_actus_content px-1">L’Atelier Exemple, une entreprise locale, soutient le projet.</div>
                         <a class="readmorebutton" href="/actualites/partenariat/">Lire la suite</a>
                     </div></div>
                 </div>
@@ -183,6 +224,7 @@ public sealed class GroupeSosNewsConnectorTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Assert.Empty(request.RequestUri!.Query);
             var path = request.RequestUri!.AbsolutePath;
             Requests.Add(path);
             var html = path == "/actus/" ? catalogue ?? Catalogue : article;

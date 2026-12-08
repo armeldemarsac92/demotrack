@@ -8,6 +8,9 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 {
     private const int LeaseSeconds = 120;
     private const int MaxAttempts = 6;
+    private static bool UsesCollectionCooldown(string provider) =>
+        provider is SenatConnector.Source or GroupeSosNewsConnector.Source;
+
     private const string LockClaimLease = """
         SELECT lease_expires_at,
                (input_revision, documentary_generation) = (@InputRevision, @DocumentaryGeneration) AS current_input
@@ -59,7 +62,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             FROM claimed WHERE lease_token IS NOT NULL
             """, new
         {
-            Kind = kind, Provider = provider, UseCollectionCooldown = provider == SenatConnector.Source,
+            Kind = kind, Provider = provider, UseCollectionCooldown = UsesCollectionCooldown(provider),
             LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
         },
             cancellationToken: cancellationToken));
@@ -112,7 +115,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             """, new
             {
                 claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration,
-                claim.Provider, MaxAttempts, UseCollectionCooldown = claim.Provider == SenatConnector.Source,
+                claim.Provider, MaxAttempts, UseCollectionCooldown = UsesCollectionCooldown(claim.Provider),
                 Outcome = outcome, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
                 RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds
             }, cancellationToken: cancellationToken));

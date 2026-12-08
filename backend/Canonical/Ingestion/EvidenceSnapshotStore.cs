@@ -1,3 +1,7 @@
+using Dapper;
+using Demotrack.Ingestion;
+using Npgsql;
+
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed partial class SnapshotStore
@@ -12,6 +16,32 @@ internal sealed partial class SnapshotStore
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken),
             token, claim);
     }
+
+    public Task<SnapshotResult> AcceptGroupeSosSearchResultAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
+        bool matchesLead, CancellationToken token)
+    {
+        if (snapshot.Source != GroupeSosNewsConnector.Source || claim.Kind != snapshot.Source ||
+            !snapshot.TrackDocumentCorrections || snapshot.PublicationScope != snapshot.Document.ExternalId)
+            throw new ArgumentException("L’actualité ne correspond pas à la vérification d’affiliation du Groupe SOS.", nameof(snapshot));
+
+        return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
+            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken),
+            token, claim, requireGroupeSosCorrection: !matchesLead);
+    }
+
+    private static Task<bool> IsGroupeSosCorrectionAsync(ObservationSnapshot snapshot, string publicationScope,
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
+        connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM ingestion.source_scope AS current
+                JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                    = (current.source, current.scope, current.revision)
+                JOIN ingestion.document AS document ON document.id = batch.document_id
+                WHERE current.source = @Source AND current.scope = @PublicationScope
+                  AND document.url = @Url AND document.sha256 <> @Sha256
+            )
+            """, new { snapshot.Source, PublicationScope = publicationScope, snapshot.Document.Url, snapshot.Document.Sha256 },
+            transaction, cancellationToken: token));
 
     public Task<SnapshotResult> AcceptEvidenceAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         long catalogueObservationId, DateOnly opinionOn, CancellationToken token)

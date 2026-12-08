@@ -8,7 +8,7 @@ using AngleSharp.Html.Parser;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record GroupeSosCatalogueEntry(DateOnly PublishedOn, string Title, Uri ArticleUrl);
+internal sealed record GroupeSosCatalogueEntry(DateOnly PublishedOn, string Title, Uri ArticleUrl, string Teaser = "");
 internal sealed record GroupeSosNewsArticle(SourceDocument Document, IReadOnlyList<GroupeSosNewsRole> Roles);
 internal sealed record GroupeSosNewsRole(string Name, string Title, string Organization, string Locator);
 
@@ -34,8 +34,14 @@ internal sealed partial class GroupeSosNewsConnector(IHttpClientFactory clients,
     private const string Attribution = Person + @", " + Role + @" (?:chez |du |des |de la |de l[’']|de |d[’'])" +
         Organization;
 
-    public async Task<IReadOnlyList<GroupeSosCatalogueEntry>> ReadCatalogueAsync(DateOnly from, DateOnly through,
-        CancellationToken token)
+    public Task<IReadOnlyList<GroupeSosCatalogueEntry>> ReadCatalogueAsync(DateOnly from, DateOnly through,
+        CancellationToken token) => ReadCatalogueAsync(from, through, includeTeasers: false, token);
+
+    public Task<IReadOnlyList<GroupeSosCatalogueEntry>> ReadAffiliationCatalogueAsync(DateOnly from, DateOnly through,
+        CancellationToken token) => ReadCatalogueAsync(from, through, includeTeasers: true, token);
+
+    private async Task<IReadOnlyList<GroupeSosCatalogueEntry>> ReadCatalogueAsync(DateOnly from, DateOnly through,
+        bool includeTeasers, CancellationToken token)
     {
         if (from > through)
             throw new ArgumentOutOfRangeException(nameof(from));
@@ -71,13 +77,14 @@ internal sealed partial class GroupeSosNewsConnector(IHttpClientFactory clients,
             var card = Unique(item, ".item_actus_content_outer");
             var date = ReadDate(Unique(card, "p.small").TextContent);
             var title = Normalize(Unique(card, "h3").TextContent);
+            var teaser = includeTeasers ? Normalize(Unique(card, ":scope > div.item_actus_content").TextContent) : "";
             var link = Unique(card, "a.readmorebutton[href]").GetAttribute("href");
             if (string.IsNullOrEmpty(title) || !Uri.TryCreate(CatalogueUrl, link, out var url) ||
                 !IsArticleUrl(url) || !urls.Add(url))
                 throw new InvalidDataException("Le catalogue Groupe SOS contient une référence d’actualité invalide ou dupliquée.");
 
             if (date >= from && date <= through)
-                entries.Add(new GroupeSosCatalogueEntry(date, title, url));
+                entries.Add(new GroupeSosCatalogueEntry(date, title, url, teaser));
         }
 
         return entries;

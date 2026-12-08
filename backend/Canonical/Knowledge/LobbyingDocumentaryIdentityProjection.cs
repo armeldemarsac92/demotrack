@@ -69,7 +69,7 @@ internal static class LobbyingDocumentaryIdentityProjection
             await OfficialPositionAffiliationRule.RefreshCompetingLinksAsync(connection, transaction, affiliationAliases, token);
         }
 
-        await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.refresh_senate_affiliation_search_requests()",
+        await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.refresh_professional_affiliation_search_requests()",
             transaction: transaction, cancellationToken: token));
 
         if (rebuild)

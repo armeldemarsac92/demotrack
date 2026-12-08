@@ -217,7 +217,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     private async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, WriteSnapshot write,
         CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
         CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null,
-        SenateHearingCollection? senateHearing = null, CheckBatchSupport? checkUnchangedSupport = null)
+        SenateHearingCollection? senateHearing = null, CheckBatchSupport? checkUnchangedSupport = null,
+        bool requireGroupeSosCorrection = false)
     {
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
@@ -306,6 +307,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             return new SnapshotResult(null, revision, "superseded", 0);
         if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
+
+        if (requireGroupeSosCorrection &&
+            !await IsGroupeSosCorrectionAsync(snapshot, scope, connection, transaction, cancellationToken))
+            return new SnapshotResult(null, revision, "no-result", 0);
 
         if (snapshot.Source == EmployerAffiliationConnector.Source && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT EXISTS (
