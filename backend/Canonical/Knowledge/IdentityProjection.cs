@@ -90,18 +90,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 if (nominalAffected || parliamentAffected || message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
                     await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
                 await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);
-                var refreshAllLobbying = message.Source is LobbyingConnector.Source or HistoricalManualSources.DocumentedTransitions
-                    or AssembleeConnector.Source or AssembleeConnector.ArchiveSource;
-                if (refreshAllLobbying || message.Source is JorfConnector.Source or DilaConnector.Source or HatvpConnector.Source)
-                {
-                    await connection.ExecuteAsync(new CommandDefinition(
-                        "SELECT pg_advisory_xact_lock(hashtextextended('demotrack.lobbying_documented_identity_link', 0))",
-                        transaction: transaction, cancellationToken: token));
-                    var refreshLobbying = refreshAllLobbying
-                        ? "SELECT knowledge.refresh_lobbying_documented_identity_links()"
-                        : "SELECT knowledge.refresh_lobbying_documented_cabinet_links()";
-                    await connection.ExecuteAsync(new CommandDefinition(refreshLobbying, transaction: transaction, cancellationToken: token));
-                }
+                if (nominalAffected || parliamentAffected || LobbyingDocumentaryIdentityProjection.UsesSource(message.Source))
+                    await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token, rebuild);
             }
             // The original consumer committed these durable requests with its receipt.
             if (!current.Received)
@@ -174,7 +164,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await NominalDecisionProjection.ApplyScopedClaimsAsync(connection, transaction, message.ImportId,
                 message.Source, scope, token);
             if (await NominalIdentityResolution.ResolveAsync(connection, transaction, token))
+            {
                 await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
+                await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
+            }
         }
     }
 

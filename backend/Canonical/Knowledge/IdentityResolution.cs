@@ -7,19 +7,23 @@ internal sealed record EvaluatedIdentityCandidate(
     Guid ClaimantId, Guid SubjectId, long ClaimObservationId, long DecisionObservationId, string ReferenceId,
     long? ContradictionObservationId = null);
 
+internal sealed record IdentityProofEvaluation(bool ProofChanged, string? CompetitionScope);
+
 internal static class IdentityResolution
 {
     public const string NominalDocument = "nominal_document";
     public const string ExactProviderId = "exact_provider_id";
     public const string HatvpParliamentDeclaration = "exact_hatvp_parliament_declaration";
     public const string GovernmentAppointment = "government_appointment";
+    public const string DocumentedLobbyingCareer = "documented_lobbying_career";
 
     // Callers acquire the lock before reading evidence from multiple editions.
     public const string Lock = "SELECT pg_advisory_xact_lock(501794120947239668);";
 
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string method, int version, Guid[] affectedClaimants, IReadOnlyList<EvaluatedIdentityCandidate> candidates,
-        CancellationToken token)
+        CancellationToken token,
+        IReadOnlyDictionary<(long ClaimId, long DecisionId), IdentityProofEvaluation>? proofEvaluations = null)
     {
         if (affectedClaimants.Length == 0)
             return;
@@ -28,26 +32,31 @@ internal static class IdentityResolution
         activity?.SetTag("demotrack.resolution.method", method);
         activity?.SetTag("demotrack.resolution.claimants", affectedClaimants.Length);
         activity?.SetTag("demotrack.resolution.candidates", candidates.Count);
+        var evaluated = candidates.Select(candidate => proofEvaluations?.GetValueOrDefault(
+            (candidate.ClaimObservationId, candidate.DecisionObservationId))).ToArray();
         await connection.ExecuteAsync(new CommandDefinition(Prepare + UpdateCandidates + DetermineState + RecordTransitions,
             new
             {
                 method, version, affectedClaimants,
-                AllowMultipleSubjects = method is HatvpParliamentDeclaration or GovernmentAppointment,
+                AllowMultipleSubjects = method is HatvpParliamentDeclaration or GovernmentAppointment or DocumentedLobbyingCareer,
                 Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
                 Subjects = candidates.Select(candidate => candidate.SubjectId).ToArray(),
                 ClaimIds = candidates.Select(candidate => candidate.ClaimObservationId).ToArray(),
                 DecisionIds = candidates.Select(candidate => candidate.DecisionObservationId).ToArray(),
                 References = candidates.Select(candidate => candidate.ReferenceId).ToArray(),
-                Contradictions = candidates.Select(candidate => candidate.ContradictionObservationId).ToArray()
+                Contradictions = candidates.Select(candidate => candidate.ContradictionObservationId).ToArray(),
+                ProofChanges = evaluated.Select(proof => proof?.ProofChanged == true).ToArray(),
+                CompetitionScopes = evaluated.Select(proof => proof?.CompetitionScope).ToArray()
             }, transaction, cancellationToken: token));
     }
 
     private const string Prepare = """
         CREATE TEMP TABLE resolution_evaluated ON COMMIT DROP AS
         SELECT evidence.*
-        FROM unnest(@Claimants, @Subjects, @ClaimIds, @DecisionIds, @References, @Contradictions::bigint[])
+        FROM unnest(@Claimants, @Subjects, @ClaimIds, @DecisionIds, @References, @Contradictions::bigint[], @ProofChanges,
+                    @CompetitionScopes::text[])
             AS evidence(claimant_id, subject_id, claim_observation_id, decision_observation_id,
-                        reference_id, contradiction_observation_id);
+                        reference_id, contradiction_observation_id, proof_changed, competition_scope);
 
         CREATE UNIQUE INDEX ON resolution_evaluated (claim_observation_id, decision_observation_id);
 
@@ -92,17 +101,20 @@ internal static class IdentityResolution
 
         INSERT INTO knowledge.identity_candidate AS candidate (
             claimant_id, subject_id, claim_observation_id, decision_observation_id, reference_id,
-            contradiction_observation_id, method, rule_version, state)
-        SELECT evidence.*, @method, @version,
+            contradiction_observation_id, competition_scope, method, rule_version, state)
+        SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id, reference_id,
+               contradiction_observation_id, competition_scope, @method, @version,
                CASE WHEN contradiction_observation_id IS NULL THEN 'eligible' ELSE 'contradicted' END
         FROM resolution_evaluated AS evidence
         ON CONFLICT (claim_observation_id, decision_observation_id, rule_version, method) DO UPDATE
         SET state = CASE WHEN EXCLUDED.state = 'eligible' AND candidate.state IN ('confirmed', 'ambiguous')
                          THEN candidate.state ELSE EXCLUDED.state END,
             reference_id = EXCLUDED.reference_id, contradiction_observation_id = EXCLUDED.contradiction_observation_id,
+            competition_scope = EXCLUDED.competition_scope,
             evaluated_at = clock_timestamp()
         WHERE candidate.reference_id IS DISTINCT FROM EXCLUDED.reference_id
            OR candidate.contradiction_observation_id IS DISTINCT FROM EXCLUDED.contradiction_observation_id
+           OR candidate.competition_scope IS DISTINCT FROM EXCLUDED.competition_scope
            OR candidate.state IN ('superseded', 'contradicted') AND candidate.state <> EXCLUDED.state;
         """;
 
@@ -113,7 +125,8 @@ internal static class IdentityResolution
                        SELECT FROM knowledge.identity_candidate AS other
                        WHERE (other.method, other.rule_version) = (candidate.method, candidate.rule_version)
                          AND other.state IN ('eligible', 'confirmed', 'ambiguous') AND (
-                           (NOT @AllowMultipleSubjects AND other.claimant_id = candidate.claimant_id
+                           ((NOT @AllowMultipleSubjects OR other.competition_scope = candidate.competition_scope)
+                               AND other.claimant_id = candidate.claimant_id
                                AND other.subject_id <> candidate.subject_id)
                            OR (other.subject_id = candidate.subject_id AND other.claimant_id <> candidate.claimant_id)
                            OR other.claimant_id = candidate.subject_id OR other.subject_id = candidate.claimant_id)
@@ -147,9 +160,11 @@ internal static class IdentityResolution
         FROM tracked
         JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id, rule_version)
         LEFT JOIN resolution_previous AS previous USING (claim_observation_id, decision_observation_id, rule_version)
+        LEFT JOIN resolution_evaluated AS evidence USING (claim_observation_id, decision_observation_id)
         WHERE candidate.method = @method
           AND (candidate.state IS DISTINCT FROM previous.state
-               OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id);
+               OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id
+               OR (candidate.rule_version = @version AND evidence.proof_changed));
 
         DROP TABLE resolution_evaluated, resolution_affected, resolution_previous;
         """;

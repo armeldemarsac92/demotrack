@@ -80,6 +80,16 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                       WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
                             (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
                   )
+                UNION ALL
+                SELECT candidate.claim_observation_id
+                FROM knowledge.identity_candidate AS candidate
+                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('documented_lobbying_career', 1)
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.identity_link AS proof
+                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
+                        AND proof.method IN ('documented_parliamentary_career', 'lobbying_documented_management', 'lobbying_documented_cabinet')
+                  )
             )
             SELECT clock_timestamp() AS CheckedAt,
                    (SELECT count(*) FROM unproved_relationships AS edge
@@ -161,6 +171,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             """
             INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING
             """, new { source, scope, key }, transaction, cancellationToken: cancellationToken));
+        var upstreamIdentityChanged = false;
         if (source == BercyBiographyConnector.Source && scope == "document" &&
             Uri.TryCreate(key, UriKind.Absolute, out var url) && url.Host == BercyBiographyConnector.Index.Host)
         {
@@ -228,13 +239,15 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, source, cancellationToken);
             var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
                 connection, transaction, source, cancellationToken);
-            if (nominalAffected || parliamentAffected || source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
+            upstreamIdentityChanged = nominalAffected || parliamentAffected;
+            if (upstreamIdentityChanged || source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
                 await GovernmentIdentityProjection.ResolveAsync(connection, transaction, cancellationToken);
         }
         else if (inserted > 0 && scope == "observation" && source is AssembleeVotes.Source or SenatVotes.Source)
         {
             var actorSource = source == AssembleeVotes.Source ? AssembleeConnector.Source : SenatConnector.Source;
-            if (await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, actorSource, cancellationToken))
+            upstreamIdentityChanged = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, actorSource, cancellationToken);
+            if (upstreamIdentityChanged)
                 await GovernmentIdentityProjection.ResolveAsync(connection, transaction, cancellationToken);
         }
         if (inserted > 0 && source is EntrepriseConnector.Source or LobbyingConnector.Source)
@@ -244,6 +257,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         {
             var biographySource = scope == "observation" && source == SenatVotes.Source ? SenatConnector.Source : source;
             await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, biographySource, cancellationToken);
+            if (upstreamIdentityChanged || LobbyingDocumentaryIdentityProjection.UsesSource(source))
+                await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);

@@ -51,10 +51,13 @@ internal sealed class CanonicalIdentityExclusions(NpgsqlDataSource dataSource)
             transaction: transaction, cancellationToken: token));
         var changed = await connection.ExecuteAsync(new CommandDefinition(InputPairs + (restore ? Restore : Revoke),
             parameters, transaction, cancellationToken: token));
-        if (changed > 0 && parameters.LeftSources.Concat(parameters.RightSources)
-                .Any(source => source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source))
+        if (changed > 0)
         {
-            await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
+            var sources = parameters.LeftSources.Concat(parameters.RightSources);
+            if (sources.Any(source => source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source))
+                await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
+            if (sources.Any(LobbyingDocumentaryIdentityProjection.UsesSource))
+                await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
         }
         await transaction.CommitAsync(token);
         return changed;
