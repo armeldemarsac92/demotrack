@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Dapper;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
@@ -16,6 +17,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             throw new InvalidOperationException("Version de l’événement d’import non prise en charge.");
         }
 
+        var started = Stopwatch.GetTimestamp();
         using var activity = Telemetry.Activities.StartActivity("canonical.project");
         activity?.SetTag("source", message.Source);
         activity?.SetTag("messaging.message.id", message.EventId);
@@ -33,13 +35,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             Consumer = ConsumerName,
         };
 
-        var scope = await connection.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
+        var batch = await connection.QuerySingleOrDefaultAsync<AcceptedBatch>(new CommandDefinition(
             LockBatchSource, parameters, transaction, cancellationToken: token));
-        if (scope is null)
+        if (batch is null)
         {
             throw new InvalidOperationException("Aucun lot accepté ne correspond à l’événement du journal.");
         }
 
+        var scope = batch.Scope;
+        var publication = scope.Length == 0 ? "source" : "scope";
+        activity?.SetTag("demotrack.projection.publication", publication);
         var stateSql = scope.Length == 0 ? """
             SELECT coalesce((SELECT revision FROM knowledge.source_projection WHERE source = @Source), 0) AS Revision,
                    EXISTS (SELECT FROM events.consumer_receipts WHERE consumer_name = @Consumer AND event_id = @EventId) AS Received
@@ -49,7 +54,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             """;
         var current = await connection.QuerySingleAsync<ProjectionState>(new CommandDefinition(
             stateSql, new { message.Source, message.EventId, Consumer = ConsumerName, scope }, transaction, cancellationToken: token));
-        if (rebuild ? current.Revision <= message.Revision : current.Revision < message.Revision && !current.Received)
+        var apply = rebuild ? current.Revision <= message.Revision : current.Revision < message.Revision && !current.Received;
+        if (apply)
         {
             if (scope.Length != 0)
             {
@@ -112,6 +118,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         }
 
         await transaction.CommitAsync(token);
+        activity?.SetTag("demotrack.projection.applied", apply);
+        if (apply)
+        {
+            TagList tags = new() { { "source", message.Source }, { "publication", publication }, { "rebuild", rebuild } };
+            Telemetry.ProjectionDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds, tags);
+            if (!rebuild)
+                Telemetry.ProjectionQueueDelay.Record(batch.QueueDelaySeconds, tags);
+        }
     }
 
     private static async Task ProjectScopeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -214,7 +228,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
     }
 
     private const string LockBatchSource = """
-        SELECT batch.publication_scope
+        SELECT batch.publication_scope AS Scope,
+               greatest(0, extract(epoch FROM statement_timestamp() - journal.occurred_at))::double precision AS QueueDelaySeconds
         FROM ingestion.source source
         JOIN ingestion.batch batch ON batch.source = source.key
         JOIN events.event_journal journal ON journal.import_id = batch.id
@@ -225,6 +240,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         FOR NO KEY UPDATE OF source
         """;
 
+    private sealed record AcceptedBatch(string Scope, double QueueDelaySeconds);
     private sealed record ProjectionState(long Revision, bool Received);
     private sealed record ProjectionBatch(Guid ImportId, long Revision, bool Incremental, Guid BaselineId);
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Dapper;
 using Npgsql;
 
@@ -28,13 +29,15 @@ internal static class IdentityResolution
         if (affectedClaimants.Length == 0)
             return;
 
+        var started = Stopwatch.GetTimestamp();
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.identity");
         activity?.SetTag("demotrack.resolution.method", method);
         activity?.SetTag("demotrack.resolution.claimants", affectedClaimants.Length);
         activity?.SetTag("demotrack.resolution.candidates", candidates.Count);
         var evaluated = candidates.Select(candidate => proofEvaluations?.GetValueOrDefault(
             (candidate.ClaimObservationId, candidate.DecisionObservationId))).ToArray();
-        await connection.ExecuteAsync(new CommandDefinition(Prepare + UpdateCandidates + DetermineState + RecordTransitions,
+        var transitions = await connection.QueryAsync<TransitionCount>(new CommandDefinition(
+            Prepare + UpdateCandidates + DetermineState + RecordTransitions,
             new
             {
                 method, version, affectedClaimants,
@@ -48,7 +51,23 @@ internal static class IdentityResolution
                 ProofChanges = evaluated.Select(proof => proof?.ProofChanged == true).ToArray(),
                 CompetitionScopes = evaluated.Select(proof => proof?.CompetitionScope).ToArray()
             }, transaction, cancellationToken: token));
+        if (activity is not null)
+        {
+            foreach (var transition in transitions)
+                activity.AddEvent(new ActivityEvent("canonical.resolve.transition", tags: new ActivityTagsCollection
+                {
+                    { "previous.state", transition.PreviousState ?? "new" },
+                    { "current.state", transition.CurrentState },
+                    { "count", transition.Count }
+                }));
+        }
+
+        var rule = new KeyValuePair<string, object?>("method", method);
+        Telemetry.ResolutionCandidates.Add(candidates.Count, rule);
+        Telemetry.ResolutionDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds, rule);
     }
+
+    private sealed record TransitionCount(string? PreviousState, string CurrentState, long Count);
 
     private const string Prepare = """
         CREATE TEMP TABLE resolution_evaluated ON COMMIT DROP AS
@@ -151,24 +170,29 @@ internal static class IdentityResolution
             SELECT claim_observation_id, decision_observation_id, rule_version FROM resolution_previous
             UNION
             SELECT claim_observation_id, decision_observation_id, @version AS rule_version FROM resolution_evaluated
+        ), recorded AS (
+            INSERT INTO knowledge.identity_resolution_transition (
+                claim_observation_id, decision_observation_id, method, rule_version, previous_state, current_state,
+                contradiction_observation_id, evidence_basis)
+            SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.method,
+                   candidate.rule_version, previous.state, candidate.state, candidate.contradiction_observation_id,
+                   CASE WHEN candidate.method = 'nominal_document' THEN
+                       CASE WHEN candidate.reference_id = '' THEN 'independent_appointment' ELSE 'document_reference' END
+                   END
+            FROM tracked
+            JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id, rule_version)
+            LEFT JOIN resolution_previous AS previous USING (claim_observation_id, decision_observation_id, rule_version)
+            LEFT JOIN resolution_evaluated AS evidence USING (claim_observation_id, decision_observation_id)
+            WHERE candidate.method = @method
+              AND (candidate.state IS DISTINCT FROM previous.state
+                   OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id
+                   OR (candidate.method = 'nominal_document' AND candidate.reference_id IS DISTINCT FROM previous.reference_id)
+                   OR (candidate.rule_version = @version AND evidence.proof_changed))
+            RETURNING previous_state, current_state
         )
-        INSERT INTO knowledge.identity_resolution_transition (
-            claim_observation_id, decision_observation_id, method, rule_version, previous_state, current_state,
-            contradiction_observation_id, evidence_basis)
-        SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.method,
-               candidate.rule_version, previous.state, candidate.state, candidate.contradiction_observation_id,
-               CASE WHEN candidate.method = 'nominal_document' THEN
-                   CASE WHEN candidate.reference_id = '' THEN 'independent_appointment' ELSE 'document_reference' END
-               END
-        FROM tracked
-        JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id, rule_version)
-        LEFT JOIN resolution_previous AS previous USING (claim_observation_id, decision_observation_id, rule_version)
-        LEFT JOIN resolution_evaluated AS evidence USING (claim_observation_id, decision_observation_id)
-        WHERE candidate.method = @method
-          AND (candidate.state IS DISTINCT FROM previous.state
-               OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id
-               OR (candidate.method = 'nominal_document' AND candidate.reference_id IS DISTINCT FROM previous.reference_id)
-               OR (candidate.rule_version = @version AND evidence.proof_changed));
+        SELECT previous_state AS PreviousState, current_state AS CurrentState, count(*) AS Count
+        FROM recorded
+        GROUP BY previous_state, current_state;
 
         DROP TABLE resolution_evaluated, resolution_affected, resolution_previous;
         """;

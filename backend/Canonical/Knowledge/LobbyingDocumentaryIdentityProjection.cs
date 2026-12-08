@@ -33,8 +33,16 @@ internal static class LobbyingDocumentaryIdentityProjection
         bool rebuild = false)
     {
         var parameters = new { Method, Version, EmployerLookupPriority, EmployerAffiliationConnector.Source };
-        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + StageProofs,
-            parameters, transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
+        using (var stage = Telemetry.Activities.StartActivity("canonical.resolve.documentary_candidates"))
+        {
+            var counts = await connection.QuerySingleAsync<StagedProofCounts>(new CommandDefinition(
+                StageProofs, parameters, transaction, cancellationToken: token));
+            stage?.SetTag("demotrack.resolution.method", Method);
+            stage?.SetTag("demotrack.resolution.staged_candidates", counts.StagedCandidates);
+            stage?.SetTag("demotrack.resolution.missing_legal_proofs", counts.MissingLegalProofs);
+            stage?.SetTag("demotrack.resolution.employer_leads", counts.EmployerLeads);
+        }
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
             parameters, transaction, cancellationToken: token))).ToArray();
         if (affected.Length > 0)
@@ -53,6 +61,8 @@ internal static class LobbyingDocumentaryIdentityProjection
             await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.repair_graph_documentary_position_pairs()",
                 transaction: transaction, cancellationToken: token));
     }
+
+    private sealed record StagedProofCounts(long StagedCandidates, long MissingLegalProofs, long EmployerLeads);
 
     private const string StageProofs = """
         CREATE TEMP TABLE lobbying_documentary_evidence ON COMMIT DROP AS
@@ -109,8 +119,14 @@ internal static class LobbyingDocumentaryIdentityProjection
         GROUP BY request_key
         ON CONFLICT (kind, request_key) DO NOTHING;
 
-        DELETE FROM lobbying_documentary_evidence
-        WHERE planned_position_observation_id IS NOT NULL AND legal_organization_observation_id IS NULL;
+        WITH missing_proofs AS (
+            DELETE FROM lobbying_documentary_evidence
+            WHERE planned_position_observation_id IS NOT NULL AND legal_organization_observation_id IS NULL
+            RETURNING 1
+        )
+        SELECT (SELECT count(*) FROM lobbying_documentary_evidence) AS StagedCandidates,
+               (SELECT count(*) FROM missing_proofs) AS MissingLegalProofs,
+               (SELECT count(*) FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL) AS EmployerLeads;
         """;
 
     private const string ReadAffected = """

@@ -580,6 +580,14 @@ Pendant le palier à 100, l’import du conseil régional d’Île-de-France a p
 
 La migration 127 compte les fonctions par identité avant de parcourir les liens de l’Assemblée. La sélection initiale retrouve les mêmes 1 581 identifiants en 41 ms contre 181 ms. Après contrôle des preuves, les réponses HTTP filtrée et nominative sont identiques à celles précédant la migration. Les paliers de charge ci-dessus précèdent cet ajustement.
 
+## Mesure de la résolution et de la publication
+
+Le worker exporte `demotrack.projection.duration` après confirmation de la transaction. Pour un lot reçu du journal, `demotrack.projection.queue.delay` mesure le délai entre la création de l’événement et le début de la requête qui verrouille sa source. Les deux métriques portent la source, la portée de publication et le mode de reconstruction. Une reconstruction contribue uniquement à la durée de projection.
+
+`demotrack.resolution.duration` et `demotrack.resolution.candidates.evaluated` mesurent le travail effectué par méthode dans la transaction. Une annulation ultérieure peut laisser ces mesures sans publication correspondante. La trace distingue les candidats préparés, les candidats privés de preuve d’unité légale et les pistes d’employeur disposant de cette preuve. Les transitions émettent uniquement l’état précédent, l’état courant et le nombre de décisions. L’identifiant d’événement permet de retrouver la projection dans la trace et le journal.
+
+Sur la base de qualification après la migration 127, 23 nouveaux lots d’auditions ont produit 23 traces de projection appliquée et 23 reçus. Un import ciblé dans l’Annuaire des entreprises a évalué un candidat au rapprochement avec le registre HATVP. La trace a enregistré une transition de `new` vers `confirmed` et la base a confirmé le lien et son reçu. Le worker a exporté 1,53 seconde d’attente, 362 ms de projection et 128 ms de résolution pour ce lot.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

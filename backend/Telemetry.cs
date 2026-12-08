@@ -9,8 +9,19 @@ internal static class Telemetry
     public const string Name = "Demotrack";
     public static readonly ActivitySource Activities = new(Name);
     private static readonly Meter Meter = new(Name);
+    private static readonly InstrumentAdvice<double> ProjectionLatencyBuckets = new()
+    {
+        HistogramBucketBoundaries = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 900]
+    };
     public static readonly Counter<long> Imports = Meter.CreateCounter<long>("demotrack.imports");
     public static readonly Histogram<double> ImportDuration = Meter.CreateHistogram<double>("demotrack.import.duration", "s");
+    public static readonly Histogram<double> ProjectionDuration =
+        Meter.CreateHistogram<double>("demotrack.projection.duration", "s", advice: ProjectionLatencyBuckets);
+    public static readonly Histogram<double> ProjectionQueueDelay =
+        Meter.CreateHistogram<double>("demotrack.projection.queue.delay", "s", advice: ProjectionLatencyBuckets);
+    public static readonly Histogram<double> ResolutionDuration =
+        Meter.CreateHistogram<double>("demotrack.resolution.duration", "s", advice: ProjectionLatencyBuckets);
+    public static readonly Counter<long> ResolutionCandidates = Meter.CreateCounter<long>("demotrack.resolution.candidates.evaluated");
     public static readonly Counter<long> Records = Meter.CreateCounter<long>("demotrack.import.records");
     public static readonly Counter<long> DownloadBytes = Meter.CreateCounter<long>("demotrack.download.bytes", "By");
     public static readonly Counter<long> ProviderErrors = Meter.CreateCounter<long>("demotrack.provider.errors");
