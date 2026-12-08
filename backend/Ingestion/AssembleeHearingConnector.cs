@@ -23,6 +23,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     private const long MaxExpandedDocumentBytes = 64 * 1024 * 1024;
     private const int MaxReportBytes = 12 * 1024 * 1024;
     private const char SymbolBullet = '\uF0BE';
+    private const string NamedRole = @"(?<name>\p{Lu}[\p{L}\p{M}’'‐‑-]*(?: (?:d['’]\p{Lu}[\p{L}\p{M}’'‐‑-]*|de|du|des|la|le|van|von|\p{Lu}[\p{L}\p{M}’'‐‑-]*)){1,7})\s*,\s*(?<role>\p{L}[^;.!?]{1,250}\.?)\z";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly TimeZoneInfo AssemblyTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris");
 
@@ -132,50 +133,68 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     private static void CollectReports(JsonElement document, string rootKey, DateOnly from, DateOnly to, bool byPublication,
         Dictionary<string, AssembleeHearingReport> reports, List<string> invalidPublications)
     {
+        var family = ReadDocumentFamily(document).ToArray();
+        var repeatedAnnexes = family.Select(item => AnnexSuffix().Match(String(item.Document, "uid") ?? ""))
+            .Where(suffix => suffix.Success)
+            .GroupBy(suffix => suffix.Groups["number"].Value.TrimStart('0'), StringComparer.Ordinal)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var (notice, parent) in family)
+        {
+            var key = String(notice, "uid");
+            var type = String(Property(Property(notice, "classification"), "type"), "code");
+            if (key is null || ReportKey().Match(key) is not { Success: true } keyMatch ||
+                (key != rootKey && !key.StartsWith(rootKey + "-", StringComparison.Ordinal)) ||
+                (type is not null && !(type is "AVIS" or "RAPP" && key.StartsWith(type, StringComparison.Ordinal))))
+                continue;
+
+            var divisions = keyMatch.Groups["division"].Captures;
+            if (byPublication && divisions.Any(division => !PrintableDivision().IsMatch(division.Value)))
+                continue;
+
+            var chrono = Property(Property(notice, "cycleDeVie"), "chrono");
+            var title = String(Property(notice, "titres"), "titrePrincipal")?.Trim();
+            if (!TryReadDepositDate(String(chrono, "dateDepot"), out var depositedOn) || string.IsNullOrWhiteSpace(title) ||
+                (!byPublication && (depositedOn < from || depositedOn > to)))
+                continue;
+
+            var publication = String(chrono, "datePublicationWeb");
+            var hasPublication = TryReadProviderTimestamp(publication, out var parsedPublication);
+            if (publication is not null && !hasPublication)
+            {
+                if (!byPublication)
+                    throw new InvalidDataException($"La date de publication web du rapport {key} est invalide.");
+                invalidPublications.Add(key);
+            }
+
+            var publishedOn = hasPublication ? CivilDate(parsedPublication) : (DateOnly?)null;
+            if (byPublication && !(publishedOn >= from && publishedOn <= to))
+                continue;
+
+            var annex = AnnexSuffix().Match(key);
+            var uniqueAnnexOfTome = divisions.Count == 2 && divisions[0].Value.StartsWith("t", StringComparison.OrdinalIgnoreCase) &&
+                PrintableDivision().IsMatch(divisions[0].Value) && annex.Success && parent == key[..annex.Index] &&
+                !repeatedAnnexes.Contains(annex.Groups["number"].Value.TrimStart('0'));
+            if (!reports.TryAdd(key, new AssembleeHearingReport(key, title, depositedOn,
+                hasPublication ? parsedPublication : null, uniqueAnnexOfTome)))
+                throw new InvalidDataException($"La clé du rapport {key} est dupliquée dans le catalogue.");
+        }
+    }
+
+    private static IEnumerable<(JsonElement Document, string? Parent)> ReadDocumentFamily(JsonElement document, string? parent = null)
+    {
+        yield return (document, parent);
         var key = String(document, "uid");
-        var type = String(Property(Property(document, "classification"), "type"), "code");
-        if (key is not null && ReportKey().Match(key) is { Success: true } keyMatch
-            && (key == rootKey || key.StartsWith(rootKey + "-", StringComparison.Ordinal))
-            && (!byPublication || keyMatch.Groups["division"].Captures.All(division => PrintableDivision().IsMatch(division.Value)))
-            && (type is null || (type is "AVIS" or "RAPP" && key.StartsWith(type, StringComparison.Ordinal))))
-        {
-            var chrono = Property(Property(document, "cycleDeVie"), "chrono");
-            var deposit = String(chrono, "dateDepot");
-            var title = String(Property(document, "titres"), "titrePrincipal")?.Trim();
-            if (TryReadDepositDate(deposit, out var depositedOn) && !string.IsNullOrWhiteSpace(title) &&
-                (byPublication || (depositedOn >= from && depositedOn <= to)))
-            {
-                var publication = String(chrono, "datePublicationWeb");
-                var hasPublication = TryReadProviderTimestamp(publication, out var parsedPublication);
-                if (publication is not null && !hasPublication)
-                {
-                    if (!byPublication)
-                        throw new InvalidDataException($"La date de publication web du rapport {key} est invalide.");
-                    invalidPublications.Add(key);
-                }
-
-                DateTimeOffset? publishedAt = hasPublication ? parsedPublication : null;
-                var publishedOn = hasPublication ? CivilDate(parsedPublication) : (DateOnly?)null;
-                if ((!byPublication || (publishedOn >= from && publishedOn <= to)) &&
-                    !reports.TryAdd(key, new AssembleeHearingReport(key, title, depositedOn, publishedAt)))
-                {
-                    throw new InvalidDataException($"La clé du rapport {key} est dupliquée dans le catalogue.");
-                }
-            }
-        }
-
         var divisions = Property(Property(document, "divisions"), "division");
-        if (divisions.ValueKind == JsonValueKind.Object)
+        var children = divisions.ValueKind switch
         {
-            CollectReports(divisions, rootKey, from, to, byPublication, reports, invalidPublications);
-        }
-        else if (divisions.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var division in divisions.EnumerateArray())
-            {
-                CollectReports(division, rootKey, from, to, byPublication, reports, invalidPublications);
-            }
-        }
+            JsonValueKind.Object => new[] { divisions },
+            JsonValueKind.Array => divisions.EnumerateArray().ToArray(),
+            _ => []
+        };
+        foreach (var child in children)
+            foreach (var notice in ReadDocumentFamily(child, key))
+                yield return notice;
     }
 
     private static void ValidateReportCover(IDocument html, AssembleeHearingReport report)
@@ -192,7 +211,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 DateOnly.TryParseExact(registration.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.OrdinalIgnoreCase),
                     "d MMMM yyyy", French, DateTimeStyles.None, out var date) && date == report.DepositDate) ||
             !cover.Contains(kind, StringComparer.OrdinalIgnoreCase) ||
-            !MatchesCoverDivisions(cover, key.Groups["division"].Captures) ||
+            !MatchesCoverDivisions(cover, key.Groups["division"].Captures, report) ||
             !html.QuerySelectorAll("body > div[class^='assnatSection']").Where(section => ReportBodySection().IsMatch(section.ClassName ?? ""))
                 .Any(section => section.QuerySelectorAll("p").Any(paragraph => Text(paragraph).Any(char.IsLetter))))
         {
@@ -200,12 +219,28 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         }
     }
 
-    private static bool MatchesCoverDivisions(string[] cover, CaptureCollection divisions)
+    private static bool MatchesCoverDivisions(string[] cover, CaptureCollection divisions, AssembleeHearingReport report)
     {
-        var printed = cover.Select(line => CoverDivision().Match(line)).Where(match => match.Success)
-            .Select(match => $"{match.Groups["kind"].Value[0]}{match.Groups["number"].Value.TrimStart('0')}");
-        var expected = divisions.Select(division => $"{division.Value[0]}{division.Value[1..].TrimStart('0')}");
-        return printed.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected);
+        var printed = cover.Select((line, index) => (Division: CoverDivision().Match(line), Index: index))
+            .Where(line => line.Division.Success).ToArray();
+        var labels = printed.Select(line => $"{line.Division.Groups["kind"].Value[0]}{line.Division.Groups["number"].Value.TrimStart('0')}")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var expected = divisions.Select(division => $"{division.Value[0]}{division.Value[1..].TrimStart('0')}").ToArray();
+        if (labels.SetEquals(expected))
+            return true;
+
+        // A standalone budget annex can print only its number and subject, with its tome recorded in the catalogue.
+        if (!report.UniqueAnnexOfTome || expected is not [_, var annex] || printed.Length != 1 || !labels.Contains(annex))
+            return false;
+
+        var title = report.Title.Split(':', 2, StringSplitOptions.TrimEntries);
+        var headings = cover.Skip(printed[0].Index + 1).Where(line => line.Length > 0).Take(title.Length).ToArray();
+        if (title[0].Length == 0 || headings.Length != title.Length || !string.Equals(headings[0].TrimEnd(' ', ':'), NormalizeText(title[0]),
+            StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return title.Length == 1 || string.Equals(headings[1], NormalizeText(title[1].Split(';', 2)[0]),
+            StringComparison.OrdinalIgnoreCase);
     }
 
     private static string CoverText(INode node) => node switch
@@ -227,7 +262,8 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             var title = Text(heading);
             var symbolLayout = SymbolAppendixLabel().IsMatch(title);
             var appendix = AppendixLabel().Match(title);
-            if ((!symbolLayout && !appendix.Success) || heading.QuerySelector("a[href]") is not null ||
+            var budgetLayout = BudgetAppendixLabel().IsMatch(title);
+            if ((!symbolLayout && !appendix.Success && !budgetLayout) || heading.QuerySelector("a[href]") is not null ||
                 !(IsSectionHeading(heading) || IsBold(heading)))
             {
                 continue;
@@ -243,7 +279,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             var anchoredBody = !string.IsNullOrWhiteSpace(anchor) &&
                 heading.ParentElement is { LocalName: "div", ParentElement.LocalName: "body" } bodySection &&
                 ReportBodySection().IsMatch(bodySection.ClassName ?? "");
-            if (symbolLayout && !anchoredBody)
+            if ((symbolLayout || budgetLayout) && !anchoredBody)
             {
                 continue;
             }
@@ -278,36 +314,41 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                     continue;
                 }
 
-                if (block.LocalName != "p" || IsSectionHeading(block) ||
-                    (symbolLayout && !string.IsNullOrWhiteSpace(block.Id)))
+                if (block.LocalName != "p" || ((symbolLayout || budgetLayout) && !string.IsNullOrWhiteSpace(block.Id)))
                 {
                     break;
                 }
+
+                var text = Text(block);
+                var startsWithDash = text.StartsWith("– ", StringComparison.Ordinal);
+                if (IsSectionHeading(block, ignoreBulletBookmarks: budgetLayout && startsWithDash))
+                    break;
 
                 paragraphNumber++;
-                var text = Text(block);
-                if (SectionBoundaryLabel().IsMatch(text) && (symbolLayout || IsBold(block)))
+                if (SectionBoundaryLabel().IsMatch(text) && (symbolLayout || budgetLayout || IsBold(block)))
                 {
                     break;
                 }
 
-                if (block.QuerySelector("a[href], br") is not null || (symbolLayout && HearingDate().IsMatch(text)))
+                if (block.QuerySelector("a[href], br") is not null || ((symbolLayout || budgetLayout) && HearingDate().IsMatch(text)))
                 {
                     organization = null;
                     continue;
                 }
 
                 var personText = symbolLayout ? ReadSymbolPersonText(block, text) : text;
-                var numberedParagraph = numberedLayout && block.ClassList.Contains("assnatANTexte");
-                if (numberedParagraph && text.StartsWith("– ", StringComparison.Ordinal))
+                var dashedLayout = budgetLayout || (numberedLayout && block.ClassList.Contains("assnatANTexte"));
+                var dashed = dashedLayout && startsWithDash;
+                if (dashed)
                     personText = text[2..].TrimEnd(' ', ';');
 
-                var person = PersonLine().Match(personText);
+                var person = budgetLayout ? (dashed ? BudgetPersonLine().Match(personText) : Match.Empty) : PersonLine().Match(personText);
                 if (person.Success)
                 {
                     var role = person.Groups["role"].Value;
-                    if (organization is not null && !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role) &&
-                        (!(symbolLayout || numberedParagraph) || !CapitalizedRoleEnding().IsMatch(role)))
+                    if (organization is not null && (!budgetLayout || BudgetHearingRole().IsMatch(role)) &&
+                        !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role) &&
+                        (!(symbolLayout || dashedLayout) || !CapitalizedRoleEnding().IsMatch(role)))
                     {
                         affiliations.Add(new AssembleeHearingAffiliation(organization, person.Groups["name"].Value, role,
                             $"{section} / paragraphe {paragraphNumber}", text));
@@ -315,7 +356,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                     continue;
                 }
 
-                organization = ReadOrganizationLabel(block, numberedParagraph ? text.TrimEnd(' ', ':') : text);
+                organization = dashed ? null : ReadOrganizationLabel(block, dashedLayout ? text.TrimEnd(' ', ':') : text);
             }
         }
 
@@ -346,9 +387,10 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             SymbolFont().IsMatch(marker.GetAttribute("style") ?? "") ? text[1..].TrimStart() : "";
     }
 
-    private static bool IsSectionHeading(IElement element) =>
+    private static bool IsSectionHeading(IElement element, bool ignoreBulletBookmarks = false) =>
         element.LocalName != "p" || SectionStyle().IsMatch(element.ClassName ?? "") ||
-        element.QuerySelector("a[id]:not([href]), a[name]:not([href])") is not null;
+        element.QuerySelectorAll("a[id]:not([href]), a[name]:not([href])")
+            .Any(anchor => !ignoreBulletBookmarks || Text(anchor) is not ("" or "–"));
 
     private static bool IsBold(IElement element)
     {
@@ -428,6 +470,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     [GeneratedRegex(@"\A[tva](?:[0-9]{1,6}|[IVXLCDM]+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PrintableDivision();
 
+    [GeneratedRegex(@"-a(?<number>[0-9]{1,6})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AnnexSuffix();
+
     [GeneratedRegex(@"\AEnregistré à la Présidence de l[’']Assemblée nationale le (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CoverRegistration();
@@ -443,6 +488,10 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SymbolAppendixLabel();
 
+    [GeneratedRegex(@"\A(?:annexe *[:–—-] *)?liste des (?:personnes|personnalités) (?:entendues|auditionnées) *par (?:le rapporteur spécial|la rapporteure spéciale|les rapporteur(?:e)?s spécia(?:ux|les)) *:?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BudgetAppendixLabel();
+
     [GeneratedRegex(@"(?:\A|\s)assnatAN(?:[1-9]PARTIE|Titre[1-9])(?:\s|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SectionStyle();
 
@@ -456,9 +505,15 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HearingDate();
 
-    [GeneratedRegex(@"\A(?:M\.|Mme) (?<name>\p{Lu}[\p{L}\p{M}’'‐‑-]*(?: (?:d['’]\p{Lu}[\p{L}\p{M}’'‐‑-]*|de|du|des|la|le|van|von|\p{Lu}[\p{L}\p{M}’'‐‑-]*)){1,7})\s*,\s*(?<role>\p{L}[^;.!?]{1,250}\.?)\z",
-        RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?:M\.|Mme) " + NamedRole, RegexOptions.CultureInvariant)]
     private static partial Regex PersonLine();
+
+    [GeneratedRegex(@"\A(?>(?:M\. |Mme |Monsieur |Madame )?)" + NamedRole, RegexOptions.CultureInvariant)]
+    private static partial Regex BudgetPersonLine();
+
+    [GeneratedRegex(@"\A(?:(?:sous[‐‑-])?direct(?:eur|rice)|chef(?:fe)?|secrétaire|président(?:e)?|responsable|délégué(?:e)?|chargé(?:e)?|adjoint(?:e)?|conseill(?:er|ère)|administrat(?:eur|rice))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BudgetHearingRole();
 
     [GeneratedRegex(@"\b(?:chez|ancien(?:ne)?|exerçait)\b|\bM\. |\bMme |\A(?:a déclaré|a indiqué|s['’]est exprimé)\b|\bet (?:directeur|directrice|président|présidente|responsable|délégué|déléguée|chef|cheffe|membre)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -490,7 +545,8 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     private static partial Regex Whitespace();
 }
 
-internal sealed record AssembleeHearingReport(string Key, string Title, DateOnly DepositDate, DateTimeOffset? PublishedAt)
+internal sealed record AssembleeHearingReport(string Key, string Title, DateOnly DepositDate, DateTimeOffset? PublishedAt,
+    bool UniqueAnnexOfTome = false)
 {
     public Uri HtmlUrl => AssembleeHearingConnector.OfficialReportUrl(Key);
 }

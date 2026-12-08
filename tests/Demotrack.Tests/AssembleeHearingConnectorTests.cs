@@ -247,6 +247,68 @@ public sealed class AssembleeHearingConnectorTests
     }
 
     [Theory]
+    [InlineData("matching-annex")]
+    [InlineData("wrong-subject")]
+    [InlineData("wrong-subtitle")]
+    [InlineData("wrong-parent")]
+    [InlineData("repeated-annex")]
+    [InlineData("printed-wrong-tome")]
+    public async Task BudgetAnnexOmittingItsTomeRequiresAnUnambiguousCatalogueAndMatchingCover(string scenario)
+    {
+        const string root = "RAPPANR5L17B0101";
+        const string key = root + "-tIII-a7";
+        const string deposit = "2024-10-16T00:00:00.000+02:00";
+        const string publication = "2024-11-04T20:00:00.000+01:00";
+        const string subject = "Politique fictive : orientations générales";
+        var annex = Document(key, "RAPP", deposit, publication, title: subject);
+        var divisions = new List<object>
+        {
+            scenario == "wrong-parent" ? annex : Document(root + "-tIII", "RAPP", deposit, null, annex)
+        };
+        if (scenario == "repeated-annex")
+            divisions.Add(Document(root + "-tII", "RAPP", deposit, null,
+                Document(root + "-tII-a07", "RAPP", deposit, "2024-10-18T20:00:00.000+02:00", title: subject)));
+        var archive = Archive((root, Document(root, "RAPP", deposit, null, divisions)));
+        var caption = scenario == "wrong-subject" ? "Autre politique" : "POLITIQUE FICTIVE :";
+        var subtitle = scenario == "wrong-subtitle" ? "Autre orientation" : "Orientations générales";
+        var tome = scenario == "printed-wrong-tome" ? "<p>TOME II</p>" : "";
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">LISTE DES PERSONNES AUDITIONNÉESPAR LE RAPPORTEUR SPÉCIAL</a></p>
+            <p><strong>Agence fictive</strong></p>
+            <p>– Alice Martin, directrice juridique.</p>
+            <p>– Alice Martin, observations sur le texte.</p>
+            <p>– Mme Alice Martin, excusée.</p>
+            <p><a id="bookmark"></a>– M. Paul Martin, chef de la mission ;</p>
+            <p><a id="bullet">–&nbsp;</a>M. Marc Vincent, secrétaire général.</p>
+            <p>– Madame Alice, directrice juridique.</p>
+            <p><strong>Mercredi 27 novembre 2024</strong></p>
+            <p>– Mme Marie Gérard, présidente.</p>
+            <p>Contributions écrites :</p>
+            <p><strong>Société extérieure</strong></p>
+            <p>– Mme Marie Gérard, présidente.</p>
+            """, kind: "RAPPORT", division: $"{tome}<p>ANNEXE N° 7</p><p>{caption}</p><p>{subtitle}</p>");
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(request =>
+            request.RequestUri == AssembleeHearingConnector.CatalogueUrl
+                ? new ByteArrayContent(archive) : HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+        var day = new DateOnly(2024, 11, 4);
+        var report = Assert.Single((await connector.ReadPublishedCatalogueAsync(day, day, CancellationToken.None)).Reports);
+
+        if (scenario == "matching-annex")
+        {
+            var result = await connector.ReadReportAsync(key, report, CancellationToken.None);
+            Assert.Collection(result.Affiliations,
+                affiliation => Assert.Equal(new AssembleeHearingAffiliation("Agence fictive", "Alice Martin", "directrice juridique.",
+                    $"{key}#hearing / annexe 1 / paragraphe 2", "– Alice Martin, directrice juridique."), affiliation),
+                affiliation => Assert.Equal("Paul Martin", affiliation.RawName),
+                affiliation => Assert.Equal("Marc Vincent", affiliation.RawName));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadReportAsync(key, report, CancellationToken.None));
+        }
+    }
+
+    [Theory]
     [InlineData("html-fallback")]
     [InlineData("binary-pdf")]
     [InlineData("truncated")]
@@ -308,12 +370,13 @@ public sealed class AssembleeHearingConnectorTests
         Headers = { ContentType = new MediaTypeHeaderValue("text/html") { CharSet = "utf-8" } }
     };
 
-    private static object Document(string uid, string? type, string deposit, string? publication, object? division = null) =>
+    private static object Document(string uid, string? type, string deposit, string? publication, object? division = null,
+        string? title = null) =>
         new
         {
             uid,
             classification = type is null ? null : new { type = new { code = type } },
-            titres = new { titrePrincipal = $"Rapport {uid}" },
+            titres = new { titrePrincipal = title ?? $"Rapport {uid}" },
             cycleDeVie = new
             {
                 chrono = new
