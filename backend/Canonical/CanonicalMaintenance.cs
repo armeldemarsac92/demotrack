@@ -354,8 +354,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         {
             var biographySource = scope == "observation" && source == SenatVotes.Source ? SenatConnector.Source : source;
             await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, biographySource, cancellationToken);
-            if (upstreamIdentityChanged || LobbyingDocumentaryIdentityProjection.UsesSource(source))
-                await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, cancellationToken);
+            await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
+                [source], upstreamIdentityChanged, cancellationToken);
             await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, cancellationToken);
         }
 

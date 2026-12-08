@@ -53,11 +53,12 @@ internal sealed class CanonicalIdentityExclusions(NpgsqlDataSource dataSource)
             parameters, transaction, cancellationToken: token));
         if (changed > 0)
         {
-            var sources = parameters.LeftSources.Concat(parameters.RightSources);
+            var sources = parameters.LeftSources.Concat(parameters.RightSources).OfType<string>()
+                .Distinct(StringComparer.Ordinal).ToArray();
             if (sources.Any(source => source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source))
                 await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
-            if (sources.Any(LobbyingDocumentaryIdentityProjection.UsesSource))
-                await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
+            await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
+                sources, upstreamChanged: false, token);
         }
         await transaction.CommitAsync(token);
         return changed;

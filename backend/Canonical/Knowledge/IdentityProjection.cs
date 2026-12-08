@@ -99,8 +99,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 var governmentAffected = await GovernmentIdentityProjection.RefreshPublicationAsync(connection, transaction,
                     message, scope, current.Revision, refreshReferences, parliamentAffected, token);
                 await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);
-                if (nominalAffected || parliamentAffected || governmentAffected || LobbyingDocumentaryIdentityProjection.UsesSource(message.Source))
-                    await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token, rebuild);
+                await LobbyingDocumentaryIdentityProjection.RefreshPublicationAsync(connection, transaction, message, scope,
+                    current.Revision, nominalAffected || parliamentAffected || governmentAffected, token, rebuild);
             }
             await OfficialPositionAffiliationRule.RefreshPublicationAsync(connection, transaction, message, scope, token);
             if (message.Source is DilaConnector.Source or LobbyingConnector.Source or EntrepriseConnector.Source
@@ -210,7 +210,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         }
         var governmentAffected = await GovernmentIdentityProjection.RefreshPublicationAsync(connection, transaction,
             message, scope, previousRevision, hasNominalClaims, parliamentaryLinksChanged: false, token);
-        await LobbyingDocumentaryIdentityProjection.RefreshScopedChangesAsync(connection, transaction,
+        await LobbyingDocumentaryIdentityProjection.RefreshPublicationAsync(connection, transaction,
             message, scope, previousRevision, nominalAffected || governmentAffected, token);
     }
 

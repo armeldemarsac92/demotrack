@@ -50,12 +50,9 @@ internal static class AssembleeHearingObservations
                     organizationKey, affiliation.Organization, "documented_organization", "unknown", null, [], []));
             }
 
-            var title = $" {normalizedRole} ";
-            var kind = title.Contains(" affaires publiques ", StringComparison.Ordinal)
-                || title.Contains(" relations institutionnelles ", StringComparison.Ordinal)
-                ? "institutional_relations" : "professional_affiliation";
             observations.Add(new PositionObservation(evidence, personKey, organizationKey, affiliation.Role,
-                kind, "unknown", SourcePublishedOn: publishedOn, AffiliationIdentityRole: AffiliationIdentityRole.Mention));
+                HearingAffiliation.PositionKind(normalizedRole), "unknown", SourcePublishedOn: publishedOn,
+                AffiliationIdentityRole: AffiliationIdentityRole.Mention));
         }
 
         return new ObservationSnapshot(AssembleeHearingConnector.Source, document, observations, affiliations.Count, 0,

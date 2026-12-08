@@ -11,19 +11,30 @@ internal static class LobbyingDocumentaryIdentityProjection
     private const int Version = 1;
     private const int EmployerLookupPriority = 90;
 
-    public static bool UsesSource(string? source) => source is
+    private static bool UsesSource(string source) => source is
         LobbyingConnector.Source or HistoricalManualSources.DocumentedTransitions or JorfConnector.Source
         or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or AssembleeVotes.Source
         or DilaConnector.Source or HatvpConnector.Source or SenatConnector.Source or SenatVotes.Source
         or EthicsConnector.Source or HatvpMobilityOpinionObservations.Source or AssembleeHearingConnector.Source
         or EntrepriseConnector.Source or EmployerAffiliationConnector.Source;
 
-    public static async Task RefreshScopedChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationBatchAccepted message, string scope, long previousRevision, bool nominalAffected, CancellationToken token)
+    public static async Task RefreshPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationBatchAccepted message, string scope, long previousRevision, bool upstreamChanged,
+        CancellationToken token, bool rebuild = false)
     {
-        if (nominalAffected || await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasScopedProofChanges,
-            new { message.ImportId, message.Source, scope, previousRevision, Method, Version, EmployerLookupPriority },
-            transaction, cancellationToken: token)))
+        if (upstreamChanged || (scope.Length == 0 && UsesSource(message.Source)) ||
+            await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasPublicationProofChanges,
+                new { message.ImportId, message.Source, scope, previousRevision, Method, Version, EmployerLookupPriority },
+                transaction, cancellationToken: token)))
+            await RefreshAsync(connection, transaction, token, rebuild);
+    }
+
+    public static async Task RefreshSourceChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string[] sources, bool upstreamChanged, CancellationToken token)
+    {
+        if (upstreamChanged || sources.Any(UsesSource) ||
+            await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasInstitutionalAffiliations,
+                new { sources }, transaction, cancellationToken: token)))
             await RefreshAsync(connection, transaction, token);
     }
 
@@ -65,7 +76,7 @@ internal static class LobbyingDocumentaryIdentityProjection
 
     private sealed record StagedProofCounts(long StagedCandidates, long MissingLegalProofs, long EmployerLeads);
 
-    private const string HasScopedProofChanges = """
+    private const string HasPublicationProofChanges = """
         WITH editions AS MATERIALIZED (
             SELECT @ImportId::uuid AS id
             UNION
@@ -89,6 +100,16 @@ internal static class LobbyingDocumentaryIdentityProjection
             SELECT FROM knowledge.identity_candidate
             WHERE (method, rule_version, reference_id) = (@Method, @Version, 'siren:' || @scope)
         )));
+        """;
+
+    private const string HasInstitutionalAffiliations = """
+        SELECT EXISTS (
+            SELECT FROM ingestion.batch AS batch
+            JOIN ingestion.position_observation AS role ON role.batch_id = batch.id
+            WHERE batch.source = ANY(@sources) AND role.affiliation_identity_role = 'mention'
+              AND role.position_kind = 'institutional_relations'
+              AND (role.affiliation_hearing_on IS NOT NULL OR role.source_published_on IS NOT NULL)
+        )
         """;
 
     private const string StageProofs = """

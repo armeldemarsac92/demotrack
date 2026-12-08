@@ -39,9 +39,11 @@ public sealed class SenatHearingObservationsTests
         Assert.Equal("l25-520:hearings", snapshot.PublicationScope);
         Assert.Equal([AppendixUrl, CoverUrl], Assert.IsType<string[]>(snapshot.DocumentWithdrawalAliases));
         Assert.True(snapshot.TrackDocumentCorrections);
+        Assert.Equal("rules:2:2026-03-05", snapshot.Document.Version);
         Assert.Null(snapshot.Document.PublishedOn);
         Assert.Equal(date, position.Evidence.ObservedOn);
         Assert.Null(position.SourcePublishedOn);
+        Assert.Null(position.AffiliationHearingOn);
         Assert.Equal(AffiliationIdentityRole.Mention, position.AffiliationIdentityRole);
         Assert.Equal("unknown", position.TemporalStatus);
         Assert.Null(position.EffectiveFrom);
@@ -77,8 +79,93 @@ public sealed class SenatHearingObservationsTests
         Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
         Assert.Equal(["Paul LENOIR", "Hugo MAILLET", "Anne MARTIN"],
             snapshot.Observations.OfType<PersonObservation>().Select(person => person.FamilyName));
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
         Assert.Equal(["directeur général", "responsable des affaires publiques", "juriste en droit de l'environnement"],
-            snapshot.Observations.OfType<PositionObservation>().Select(position => position.Title));
+            positions.Select(position => position.Title));
+        Assert.Equal(["professional_affiliation", "institutional_relations", "professional_affiliation"],
+            positions.Select(position => position.PositionKind));
+        Assert.All(positions, position =>
+        {
+            Assert.Equal(new DateOnly(2026, 2, 17), position.AffiliationHearingOn);
+            Assert.Equal(new DateOnly(2026, 3, 5), position.Evidence.ObservedOn);
+            Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 3 / audition du 2026-02-17",
+                position.Evidence.Locator);
+        });
+    }
+
+    [Fact]
+    public async Task RepeatedAffiliationUsesTheLatestExplicitHearingWithItsOwnLocator()
+    {
+        const string witness = """
+            <p><strong>Agence des conventions (ADC)</strong></p>
+            <p>- Mme Sarah D’ARCI, responsable des affaires publiques.</p>
+            """;
+        var source = new SenatHearingObservations(new Pages(Heading, witness +
+            "<p><u>5 mars 2026</u></p>" + witness + "<p><u>17 février 2026</u></p>" + witness), TimeProvider.System);
+        var undated = new SenatHearingObservations(new Pages(Heading, witness), TimeProvider.System);
+
+        var position = Assert.Single((await source.ReadAsync(Selector, CancellationToken.None)).Observations.OfType<PositionObservation>());
+        var original = Assert.Single((await undated.ReadAsync(Selector, CancellationToken.None)).Observations.OfType<PositionObservation>());
+
+        Assert.Equal(original.Evidence.ExternalId, position.Evidence.ExternalId);
+        Assert.Equal(new DateOnly(2026, 3, 5), position.AffiliationHearingOn);
+        Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 5 / audition du 2026-03-05",
+            position.Evidence.Locator);
+    }
+
+    [Fact]
+    public async Task MapsEachDateGroupAndKeepsTheAffiliationKeyWhenItsDateChanges()
+    {
+        const string firstBlock = """
+            <p><u>Mardi 17 février 2026</u></p>
+            <p><strong>Agence des conventions (ADC)</strong></p>
+            <p>- Mme Sarah D’ARCI, responsable des relations institutionnelles.</p>
+            """;
+        const string secondBlock = """
+            <p class="sh_justify"><u>5 mars 2026</u></p>
+            <p><strong>Fédération des conventions</strong></p>
+            <p>- M. Max MARTIN, responsable des affaires publiques locales.</p>
+            """;
+        var source = new SenatHearingObservations(new Pages(Heading, firstBlock + secondBlock), TimeProvider.System);
+        var corrected = new SenatHearingObservations(new Pages(Heading,
+            firstBlock.Replace("Mardi 17", "Mercredi 18", StringComparison.Ordinal)), TimeProvider.System);
+
+        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var correctedSnapshot = await corrected.ReadAsync(Selector, CancellationToken.None);
+
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
+        Assert.Equal([new DateOnly(2026, 2, 17), new DateOnly(2026, 3, 5)],
+            positions.Select(position => position.AffiliationHearingOn));
+        Assert.All(positions, position => Assert.Equal("institutional_relations", position.PositionKind));
+        var correctedPosition = Assert.Single(correctedSnapshot.Observations.OfType<PositionObservation>());
+        Assert.Equal(new DateOnly(2026, 2, 18), correctedPosition.AffiliationHearingOn);
+        Assert.Equal(positions[0].Evidence.ExternalId, correctedPosition.Evidence.ExternalId);
+    }
+
+    [Theory]
+    [InlineData("<p><u>Mardi 30 février 2026</u></p>")]
+    [InlineData("<p><u>Mardi 18 février 2026</u></p>")]
+    [InlineData("<p><u>Février 2026</u></p>")]
+    [InlineData("<p><em>10 janvier 2026</em></p>")]
+    [InlineData("<p><u>Mardi 10 mars 2026</u></p>")]
+    [InlineData("<p><strong>Table ronde des établissements</strong></p>")]
+    [InlineData("<p class=\"sh_center\">PERSONNES ENTENDUES</p>")]
+    public async Task DoesNotCarryAnEarlierDateAcrossAnInvalidMarkerOrSection(string followingMarker)
+    {
+        var source = new SenatHearingObservations(new Pages(Heading, $"""
+            <p><u>Mardi 17 février 2026</u></p>
+            <p><em>- Agence des conventions (ADC) : </em><strong>Mme Sarah D’ARCI</strong>, présidente.</p>
+            {followingMarker}
+            <p><em>- Fédération des conventions : </em><strong>M. Max MARTIN</strong>, directeur des affaires réglementaires.</p>
+            """), TimeProvider.System);
+
+        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
+        Assert.Equal(new DateOnly(2026, 2, 17), positions[0].AffiliationHearingOn);
+        Assert.Null(positions[1].AffiliationHearingOn);
+        Assert.Equal("professional_affiliation", positions[1].PositionKind);
+        Assert.DoesNotContain("audition du", positions[1].Evidence.Locator);
     }
 
     [Theory]

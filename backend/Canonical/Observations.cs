@@ -56,7 +56,7 @@ internal sealed record PositionObservation(
     string? EffectiveToRaw = null, bool TemporalConflict = false, bool? DeclaredRetained = null,
     DateOnly? SourcePublishedOn = null, string? EmployerPersonKey = null, string? EmployerPositionKey = null,
     string? MunicipalityCode = null, string? MunicipalityCodeLocator = null,
-    AffiliationIdentityRole? AffiliationIdentityRole = null)
+    AffiliationIdentityRole? AffiliationIdentityRole = null, DateOnly? AffiliationHearingOn = null)
     : Observation(Evidence);
 internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,
@@ -125,5 +125,16 @@ internal static class ObservationNames
         }
 
         return result.ToString();
+    }
+}
+
+internal static class HearingAffiliation
+{
+    public static string PositionKind(string normalizedRole)
+    {
+        var title = $" {normalizedRole} ";
+        return title.Contains(" affaires publiques ", StringComparison.Ordinal)
+            || title.Contains(" relations institutionnelles ", StringComparison.Ordinal)
+            ? "institutional_relations" : "professional_affiliation";
     }
 }

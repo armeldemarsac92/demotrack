@@ -11,6 +11,7 @@ namespace Demotrack.Canonical;
 internal sealed partial class SenatHearingObservations(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "senat-hearings";
+    private const string MappingVersion = "rules:2";
     private const int MaxPageBytes = 2 * 1024 * 1024;
     private const string License = "Conditions de reproduction du Sénat (https://www.senat.fr/mentions-legales.html)";
     private const string NameWord = @"(?:d['’])?\p{Lu}[\p{L}\p{M}'’‐‑-]*";
@@ -57,10 +58,10 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
 
         var scope = $"{report}:hearings";
         var depositedOn = edition.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var document = new ObservationDocument(scope, $"rules:1:{depositedOn}", "Sénat",
+        var document = new ObservationDocument(scope, $"{MappingVersion}:{depositedOn}", "Sénat",
             $"{edition.Title} — {Text(heading)}", appendixUrl.AbsoluteUri, License, clock.GetUtcNow(), PublishedOn: null,
             Convert.ToHexStringLower(SHA256.HashData(appendixBytes)));
-        var affiliations = ReadAffiliations(heading, timeout.Token);
+        var affiliations = ReadAffiliations(heading, edition.Date, timeout.Token);
         if (affiliations.Count == 0)
             throw new InvalidDataException("Aucune affiliation nominative n’est lisible dans cette annexe du Sénat.");
 
@@ -119,11 +120,12 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         return (Text(titles[0]), date);
     }
 
-    private static List<Affiliation> ReadAffiliations(IElement heading, CancellationToken token)
+    private static List<Affiliation> ReadAffiliations(IElement heading, DateOnly depositedOn, CancellationToken token)
     {
         var result = new List<Affiliation>();
         var reading = !Text(heading).EndsWith("CONTRIBUTIONS ÉCRITES", StringComparison.OrdinalIgnoreCase);
         string? organization = null;
+        DateOnly? hearingOn = null;
         var paragraph = 0;
         for (var block = heading.NextElementSibling; block is not null; block = block.NextElementSibling)
         {
@@ -137,23 +139,42 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             if (block.LocalName != "p" || block.QuerySelector("a[href], br") is not null)
             {
                 organization = null;
+                hearingOn = null;
                 continue;
             }
 
             paragraph++;
-            if (block.ClassList.Contains("sh_center") && text.Equals("PERSONNES ENTENDUES", StringComparison.OrdinalIgnoreCase))
+            if (block.ClassList.Contains("sh_center"))
             {
-                reading = true;
-                organization = null;
-                continue;
+                hearingOn = null;
+                if (text.Equals("PERSONNES ENTENDUES", StringComparison.OrdinalIgnoreCase))
+                {
+                    reading = true;
+                    organization = null;
+                    continue;
+                }
             }
 
             if (!reading)
                 continue;
+            if (HearingSectionLabel().IsMatch(text))
+                hearingOn = null;
+            if (block.FirstElementChild is { LocalName: "u" } dateMarker)
+            {
+                organization = null;
+                hearingOn = block.ChildElementCount == 1 && text == Text(dateMarker)
+                    ? ParseHearingDate(text, depositedOn)
+                    : null;
+                continue;
+            }
+
             if (block.FirstElementChild is { LocalName: "em" } emphasis && Text(emphasis).StartsWith("- ", StringComparison.Ordinal))
             {
                 organization = null;
-                result.AddRange(ReadInlineAffiliations(block, emphasis, paragraph));
+                var witnesses = ReadInlineAffiliations(block, emphasis, paragraph, hearingOn);
+                result.AddRange(witnesses);
+                if (witnesses.Count == 0)
+                    hearingOn = null;
                 continue;
             }
 
@@ -161,6 +182,8 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
                 block.ChildElementCount == 1 && text == Text(label))
             {
                 organization = ReadOrganization(text.TrimEnd(' ', ':'));
+                if (organization is null)
+                    hearingOn = null;
                 continue;
             }
 
@@ -169,18 +192,27 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             {
                 var role = ReadRole(witness.Groups["role"].Value);
                 if (role is not null)
-                    result.Add(new Affiliation(organization, witness.Groups["name"].Value, role, paragraph));
+                    result.Add(new Affiliation(organization, witness.Groups["name"].Value, role, paragraph, hearingOn));
             }
             else
             {
                 organization = null;
+                hearingOn = null;
             }
         }
 
         return result;
     }
 
-    private static List<Affiliation> ReadInlineAffiliations(IElement block, IElement emphasis, int paragraph)
+    private static DateOnly? ParseHearingDate(string text, DateOnly depositedOn)
+    {
+        var normalized = text.Replace("1er ", "1 ", StringComparison.OrdinalIgnoreCase);
+        return DateOnly.TryParseExact(normalized, ["dddd d MMMM yyyy", "d MMMM yyyy"], French,
+            DateTimeStyles.None, out var date) && date <= depositedOn ? date : null;
+    }
+
+    private static List<Affiliation> ReadInlineAffiliations(
+        IElement block, IElement emphasis, int paragraph, DateOnly? hearingOn)
     {
         var heading = Text(emphasis);
         if (!heading.EndsWith(':') || ReadOrganization(heading[2..].TrimEnd(' ', ':')) is not { } organization ||
@@ -215,7 +247,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             }
 
             if (ReadRole(roleText) is { } role)
-                affiliations.Add(new Affiliation(organization, name.Groups["name"].Value, role, paragraph));
+                affiliations.Add(new Affiliation(organization, name.Groups["name"].Value, role, paragraph, hearingOn));
             next = roleNode.NextSibling;
         }
 
@@ -240,17 +272,23 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         var date = editionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         string[] withdrawalAliases = [document.Url, reportUrl.AbsoluteUri];
         var withdrawals = withdrawalAliases.Select(alias => new ObservationWithdrawalKey("document", alias)).ToArray();
-        foreach (var affiliation in affiliations)
+        var positions = affiliations.GroupBy(affiliation => (
+            Organization: ObservationNames.Normalize(affiliation.Organization),
+            Person: ObservationNames.Normalize(affiliation.Name),
+            Role: ObservationNames.Normalize(affiliation.Role)));
+        foreach (var group in positions)
         {
-            var organizationHash = HashNormalized(affiliation.Organization);
-            var personHash = HashNormalized(affiliation.Name);
+            var affiliation = group.MaxBy(item => item.HearingOn)!;
+            var organizationHash = Hash(group.Key.Organization);
+            var personHash = Hash(group.Key.Person);
             var organizationKey = $"{scope}:organization:{organizationHash}";
             var personKey = $"{scope}:person:{organizationHash}:{personHash}";
-            var positionKey = $"{scope}:affiliation:{organizationHash}:{personHash}:{HashNormalized(affiliation.Role)}";
-            if (!keys.Add(positionKey))
-                continue;
+            var positionKey = $"{scope}:affiliation:{organizationHash}:{personHash}:{Hash(group.Key.Role)}";
 
-            var evidence = new ObservationEvidence(positionKey, $"{anchor.AbsoluteUri} / dépôt du {date} / paragraphe {affiliation.Paragraph}",
+            var locator = $"{anchor.AbsoluteUri} / dépôt du {date} / paragraphe {affiliation.Paragraph}";
+            if (affiliation.HearingOn is { } hearingOn)
+                locator += $" / audition du {hearingOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
+            var evidence = new ObservationEvidence(positionKey, locator,
                 "official_record", editionDate, [], SourceRecordId: scope, WithdrawalKeys: withdrawals, Document: document);
             if (keys.Add(personKey))
             {
@@ -266,7 +304,8 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
 
             uniquePositions++;
             observations.Add(new PositionObservation(evidence, personKey, organizationKey, affiliation.Role,
-                "professional_affiliation", "unknown", AffiliationIdentityRole: AffiliationIdentityRole.Mention));
+                HearingAffiliation.PositionKind(group.Key.Role), "unknown", AffiliationIdentityRole: AffiliationIdentityRole.Mention,
+                AffiliationHearingOn: affiliation.HearingOn));
         }
 
         return new ObservationSnapshot(Source, document, observations, uniquePositions, 0,
@@ -274,8 +313,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             TrackDocumentCorrections: true);
     }
 
-    private static string HashNormalized(string value) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ObservationNames.Normalize(value))));
+    private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     private static string Text(INode node) => Normalize(InnerText(node));
 
@@ -307,6 +345,10 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ContributionLabel();
 
+    [GeneratedRegex(@"\A(?:[-–—] )?(?:auditions?|tables?[ \-‐‑]rondes?|personnes entendues)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HearingSectionLabel();
+
     [GeneratedRegex(@"\A[\p{Lu}\p{N}][^:;.!?–—/+&]{0,179}\z")]
     private static partial Regex OrganizationLabel();
 
@@ -336,5 +378,5 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
 
-    private sealed record Affiliation(string Organization, string Name, string Role, int Paragraph);
+    private sealed record Affiliation(string Organization, string Name, string Role, int Paragraph, DateOnly? HearingOn);
 }
