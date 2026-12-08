@@ -33,7 +33,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 14;
+    internal const int ExtractionVersion = 15;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -42,6 +42,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     internal const int RecentPublicationDays = 30;
     private const string PersonNamePattern = @"(?<name>\p{Lu}[\p{L}\p{M}'’\-]*(?:\s+(?:(?:de|du|des|d'|d’|la|van|von)\s+)*\p{Lu}[\p{L}\p{M}'’\-]*)+)";
     private const string NamePattern = @"(?:M\.|Mme)\s+" + PersonNamePattern;
+    private const string CabinetMemberRolePattern = @"(?:directeur|directrice|conseiller|conseillère|chef|cheffe|secrétaire|chargé de mission|chargée de mission|responsable|attaché|attachée|porte-parole)";
     private const string CalendarDatePattern = @"[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4}";
     private const string StateSecretaryPattern = @"(?:du|de la) secrétaire d['’][ÉE]tat";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
@@ -484,7 +485,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             : new ArticleStatements(textId, nature, Attribute(context, "nor"), publishedAt.Value,
                 publisherSignedAt, signedAt, facts?.DistinctBy(fact => fact.Id).ToArray() ?? [],
                 governmentAct is null ? null : title, additionalMeasure is null ? null : title, governmentArticleSilent,
-                nature == "ARRETE" && facts?.Any(fact => fact.ContextExcerpt is not null) == true
+                nature == "ARRETE" && facts?.Any(fact => fact.Kind == "nomination") == true
                     ? ReadCabinetArticleTitle(context!, textId) : null);
     }
 
@@ -695,7 +696,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CollectiveCabinetHeading();
 
-    [GeneratedRegex(@"\A" + NamePattern + @", (?:en qualité de )?(?<role>(?:directeur|directrice|conseiller|conseillère|chef|cheffe|secrétaire|chargé de mission|chargée de mission|responsable|attaché|attachée|porte-parole)\b[^;.!?]*?)[.;]?\z",
+    [GeneratedRegex(@"\A" + NamePattern + @", (?:en qualité de )?(?<role>" + CabinetMemberRolePattern + @"\b[^;.!?]*?)[.;]?\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CollectiveCabinetMember();
 

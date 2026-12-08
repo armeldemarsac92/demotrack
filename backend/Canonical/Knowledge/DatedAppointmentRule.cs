@@ -27,10 +27,13 @@ internal static partial class DatedAppointmentRule
             return false;
 
         var claimedRole = ObservationNames.Normalize(candidate.ClaimedRole);
-        if (candidate.PositionKind == "ministerial_cabinet"
-            && (candidate.ContextExcerpt is not null || candidate.ContextLocator is not null))
+        if (candidate.PositionKind == "ministerial_cabinet")
         {
-            return CollectiveCabinetAppointmentMatches(candidate, claimedRole);
+            var hasHeading = candidate.ContextExcerpt is not null || candidate.ContextLocator is not null;
+            var hasIssuer = candidate.AuthorityExcerpt is not null || candidate.AuthorityLocator is not null
+                || candidate.SignatureExcerpt is not null || candidate.SignatureLocator is not null;
+            if (hasHeading || (hasIssuer && NamedCabinet().IsMatch(candidate.ClaimedOrganization.Trim())))
+                return SignedCabinetAppointmentMatches(candidate, claimedRole);
         }
 
         return IsHighCommissioner(claimedRole)
@@ -96,13 +99,19 @@ internal static partial class DatedAppointmentRule
             : candidate.GovernmentActSilent && fact.EffectiveAt is null && signedOn == candidate.ClaimedStart;
     }
 
-    private static bool CollectiveCabinetAppointmentMatches(DatedAppointmentCandidate candidate, string claimedRole)
+    private static bool SignedCabinetAppointmentMatches(DatedAppointmentCandidate candidate, string claimedRole)
     {
         if (candidate.EffectiveOn != candidate.ClaimedStart || candidate.SignedOn is not { } signedOn
-            || signedOn > candidate.PublishedOn || candidate.ContextExcerpt is not { } heading
-            || candidate.AuthorityExcerpt is not { } authority || candidate.SignatureExcerpt is not { } signature
-            || !HasCabinetLocators(candidate)
-            || JorfConnector.ReadCollectiveCabinetAppointment(heading, candidate.Excerpt) is not { } appointment
+            || signedOn > candidate.PublishedOn || candidate.AuthorityExcerpt is not { } authority
+            || candidate.SignatureExcerpt is not { } signature || !HasCabinetLocators(candidate))
+        {
+            return false;
+        }
+
+        var parsed = candidate.ContextExcerpt is { } heading
+            ? JorfConnector.ReadCollectiveCabinetAppointment(heading, candidate.Excerpt)
+            : JorfConnector.ReadIndividualCabinetAppointment(candidate.Excerpt);
+        if (parsed is not { } appointment
             || JorfConnector.ReadCabinetAppointmentTitle(candidate.Title, signedOn) is not { } titleAuthority
             || !JorfConnector.SameCabinetAuthorityRole(appointment.AuthorityRole, titleAuthority)
             || appointment.EffectiveOn != candidate.ClaimedStart
@@ -129,23 +138,38 @@ internal static partial class DatedAppointmentRule
     private static bool HasCabinetLocators(DatedAppointmentCandidate candidate)
     {
         if (candidate.TextId is not { } textId || candidate.AuthorityLocator is not { } authority
-            || candidate.SignatureLocator is not { } signature || ReadSameArticleLocators(candidate) is not { } article)
+            || candidate.SignatureLocator is not { } signature)
         {
             return false;
         }
 
-        var (line, heading) = article;
+        var line = ArticleLocator().Match(candidate.Locator);
+        if (!IsSingleArticleSegment(line, candidate.ArticleId, out var lineSegment))
+            return false;
+
+        if ((candidate.ContextExcerpt is not null || candidate.ContextLocator is not null)
+            && (ReadSameArticleLocators(candidate) is not { } article
+                || !IsSingleArticleSegment(article.Context, candidate.ArticleId, out var headingSegment)
+                || headingSegment >= lineSegment))
+        {
+            return false;
+        }
+
         var visa = CabinetVisaLocator().Match(authority);
         var articleFile = CabinetArticlePath().Match(line.Groups["path"].Value);
         var versionPath = visa.Groups["path"].Value;
-        return !heading.Groups["plural"].Success && !line.Groups["plural"].Success
-            && !heading.Groups["lastSegment"].Success && !line.Groups["lastSegment"].Success
-            && int.TryParse(heading.Groups["firstSegment"].ValueSpan, out var headingSegment)
-            && int.TryParse(line.Groups["firstSegment"].ValueSpan, out var lineSegment) && headingSegment < lineSegment
-            && articleFile.Success && articleFile.Groups["id"].Value == candidate.ArticleId
+        return articleFile.Success && articleFile.Groups["id"].Value == candidate.ArticleId
             && visa.Success && visa.Groups["text"].Value == textId && visa.Groups["id"].Value == textId
             && articleFile.Groups["archive"].Value == visa.Groups["archive"].Value
             && signature == $"{versionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({textId})";
+    }
+
+    private static bool IsSingleArticleSegment(Match locator, string articleId, out int segment)
+    {
+        segment = 0;
+        return locator.Success && locator.Groups["article"].Value == articleId
+            && !locator.Groups["plural"].Success && !locator.Groups["lastSegment"].Success
+            && int.TryParse(locator.Groups["firstSegment"].ValueSpan, out segment);
     }
 
     private static (Match Clause, Match Context)? ReadSameArticleLocators(DatedAppointmentCandidate candidate)

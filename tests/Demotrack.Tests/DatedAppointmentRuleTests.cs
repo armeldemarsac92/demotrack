@@ -139,6 +139,52 @@ public sealed class DatedAppointmentRuleTests
     }
 
     [Fact]
+    public void CorroboratesAnIndividualCabinetAppointmentUsingItsArticleAndSignatory()
+    {
+        var nomination = CabinetNomination() with
+        {
+            Excerpt = $"Mme Camille ROBIN est nommée {CabinetRole.ToLowerInvariant()} au cabinet du {CabinetAuthority}, à compter du 8 janvier 2025.",
+            Locator = CabinetArticleLocator + $"segment 1 ({ArticleId})",
+            ContextExcerpt = null,
+            ContextLocator = null
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignatureExcerpt = null }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = nomination.Excerpt.Replace("de la cohésion", "des transports", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Locator = nomination.Locator.Replace("segment 1", "segments 1–2", StringComparison.Ordinal)
+        }));
+    }
+
+    [Fact]
+    public void PreservesAnIndividualAppointmentMatchingAnUnnamedCabinet()
+    {
+        const string office = "ministre des transports";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = "Conseillère presse",
+            ClaimedOrganization = "cabinet du " + office,
+            Title = "Arrêté du 1er janvier 2025 portant nomination au cabinet du " + office,
+            Excerpt = "Mme Camille ROBIN est nommée conseillère presse au cabinet du " + office + ", à compter du 8 janvier 2025.",
+            Locator = CabinetArticleLocator + $"segment 1 ({ArticleId})",
+            ContextExcerpt = null,
+            ContextLocator = null,
+            AuthorityExcerpt = $"Le {office},"
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.True(DatedAppointmentRule.Corroborates(nomination with
+        {
+            AuthorityExcerpt = null, AuthorityLocator = null, SignatureExcerpt = null, SignatureLocator = null
+        }));
+    }
+
+    [Fact]
     public void RequiresOneDirectMinisterAndTheEntirePortfolioInTheNamedClaim()
     {
         const string office = "ministre des territoires, du logement et de la nature";

@@ -19,6 +19,13 @@ public sealed class JorfCabinetIssuerTests
     private const string Heading = "Sont nommés au cabinet de la " + Office + " :";
     private const string VersionTitle = "Arrêté du 1er janvier 2025 portant nomination au cabinet de la " + Office;
     private const string Nominee = "Mme Camille ROBIN, conseillère aménagement, logement et environnement, à compter du 8 janvier 2025 ;";
+    private const string IndividualOffice = "ministre déléguée auprès du ministre de l’aménagement, chargée du littoral";
+    private const string IndividualTitle = "Arrêté du 1er janvier 2025 portant nomination au cabinet de la " + IndividualOffice;
+    private const string IndividualJob = "conseillère aménagement, logement et environnement";
+    private const string IndividualStart = "Mme Camille ROBIN est nommée " + IndividualJob;
+    private const string IndividualAssignment = " au cabinet de la " + IndividualOffice;
+    private const string IndividualEffectiveDate = ", à compter du 8 janvier 2025.";
+    private const string IndividualNominee = IndividualStart + IndividualAssignment + IndividualEffectiveDate;
 
     [Theory]
     [InlineData("Fait le 1er janvier 2025.", Heading, VersionTitle, true)]
@@ -40,7 +47,7 @@ public sealed class JorfCabinetIssuerTests
             const string signature = "Fait le 1er janvier 2025.\nAlix Blanc";
             Assert.Equal(new JorfCabinetSignatory("Alix Blanc", "La " + Office, "ministre déléguée chargée des littoraux",
                 new DateOnly(2025, 1, 1)), JorfConnector.ReadCabinetSignatory(Authority, signature));
-            Assert.Equal(new JorfCollectiveCabinetAppointment("Camille ROBIN", "conseillère aménagement, logement et environnement",
+            Assert.Equal(new JorfCabinetAppointment("Camille ROBIN", "conseillère aménagement, logement et environnement",
                 "La " + Office, new DateOnly(2025, 1, 8)), JorfConnector.ReadCollectiveCabinetAppointment(heading, Nominee));
             Assert.Equal(new JorfCabinetIssuer(Authority,
                 $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
@@ -67,6 +74,58 @@ public sealed class JorfCabinetIssuerTests
             $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
             "Fait le 1er janvier 2025.\nAlix Blanc",
             $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
+    }
+
+    [Fact]
+    public async Task MapsPublisherProofForAnIndividualCabinetAppointment()
+    {
+        const string authority = "La " + IndividualOffice + ",";
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, IndividualTitle, IndividualTitle,
+            authority: authority, articleBody: IndividualNominee);
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>());
+        var person = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
+
+        Assert.Equal(new JorfCabinetAppointment("Camille ROBIN", IndividualJob, "La " + IndividualOffice,
+            new DateOnly(2025, 1, 8)), JorfConnector.ReadIndividualCabinetAppointment(IndividualNominee));
+        Assert.Equal("Camille ROBIN", person.FamilyName);
+        Assert.Equal("nomination", decision.DecisionKind);
+        Assert.Equal(IndividualNominee, decision.Excerpt);
+        Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
+        Assert.Null(decision.ContextExcerpt);
+        Assert.Null(decision.ContextLocator);
+        Assert.Equal(new JorfCabinetIssuer(authority,
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
+            "Fait le 1er janvier 2025.\nAlix Blanc",
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
+    }
+
+    [Theory]
+    [InlineData(IndividualNominee, "Arrêté du 2 janvier 2025 portant nomination au cabinet de la " + IndividualOffice, "Fait le 1er janvier 2025.")]
+    [InlineData(IndividualNominee, IndividualTitle, "Fait le 1er janvier 2025.<br/>Pour la ministre et par délégation :")]
+    [InlineData(IndividualStart + " au cabinet de la ministre déléguée auprès du ministre de l’aménagement, chargée du logement" + IndividualEffectiveDate,
+        IndividualTitle, "Fait le 1er janvier 2025.")]
+    public async Task KeepsAnIndividualNominationWhenThePublisherProofDoesNotMatch(
+        string excerpt, string articleTitle, string signature)
+    {
+        var snapshot = await ReadDailyArchive(signature, heading: null, IndividualTitle, articleTitle,
+            authority: "La " + IndividualOffice + ",", articleBody: excerpt);
+
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>());
+        Assert.Equal(excerpt, decision.Excerpt);
+        Assert.Null(decision.CabinetIssuer);
+    }
+
+    [Theory]
+    [InlineData(IndividualStart + IndividualAssignment + ".")]
+    [InlineData(IndividualStart + IndividualAssignment + ", à compter du 31 février 2025.")]
+    [InlineData(IndividualStart + IndividualAssignment + ", à partir du 7 janvier 2025" + IndividualEffectiveDate)]
+    [InlineData(IndividualStart + " en remplacement de Mme Noémie VERT" + IndividualAssignment + IndividualEffectiveDate)]
+    [InlineData(IndividualStart + " et directrice" + IndividualAssignment + IndividualEffectiveDate)]
+    [InlineData(IndividualStart + ", également directrice de la communication" + IndividualAssignment + IndividualEffectiveDate)]
+    [InlineData(IndividualStart + IndividualAssignment + ", pour une durée de six mois" + IndividualEffectiveDate)]
+    public void RejectsAnIndividualClauseWithUncertainScope(string excerpt)
+    {
+        Assert.Null(JorfConnector.ReadIndividualCabinetAppointment(excerpt));
     }
 
     [Theory]
@@ -123,7 +182,7 @@ public sealed class JorfCabinetIssuerTests
 
     private static async Task<ObservationSnapshot> ReadDailyArchive(string dateLine, string? heading,
         string? versionTitle = VersionTitle, string? articleTitle = VersionTitle, string? extraAuthority = null,
-        string versionCid = TextId, string authority = Authority)
+        string versionCid = TextId, string authority = Authority, string? articleBody = null)
     {
         const string structurePath = "texte/struct/JORF/TEXT/" + TextId + ".xml";
         const string articlePath = "article/JORF/ARTI/" + ArticleId + ".xml";
@@ -142,8 +201,9 @@ public sealed class JorfCabinetIssuerTests
                 </TEXTE_VERSION>
                 """);
 
-            if (heading is not null)
+            if (heading is not null || articleBody is not null)
             {
+                var body = articleBody ?? $"{heading}<br/>{Nominee}<br/>M. Noé VERT, chef de cabinet.";
                 WriteXml(tar, structurePath, $"""
                     <TEXTELR><META>{Common(TextId, structurePath)}</META><STRUCT><LIEN_ART id="{ArticleId}"/></STRUCT></TEXTELR>
                     """);
@@ -152,7 +212,7 @@ public sealed class JorfCabinetIssuerTests
                       <CONTEXTE><TEXTE cid="{TextId}" nature="ARRETE" date_publi="2025-01-09" date_signature="2025-01-01">
                         {(articleTitle is null ? "" : $"<TITRE_TXT id_txt=\"{TextId}\">{articleTitle}</TITRE_TXT>")}
                       </TEXTE></CONTEXTE>
-                      <BLOC_TEXTUEL><CONTENU><p>{heading}<br/>{Nominee}<br/>M. Noé VERT, chef de cabinet.</p></CONTENU></BLOC_TEXTUEL>
+                      <BLOC_TEXTUEL><CONTENU><p>{body}</p></CONTENU></BLOC_TEXTUEL>
                     </ARTICLE>
                     """);
             }
