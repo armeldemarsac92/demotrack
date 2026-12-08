@@ -580,6 +580,10 @@ Pendant le palier à 100, l’import du conseil régional d’Île-de-France a p
 
 La migration 127 compte les fonctions par identité avant de parcourir les liens de l’Assemblée. La sélection initiale retrouve les mêmes 1 581 identifiants en 41 ms contre 181 ms. Après contrôle des preuves, les réponses HTTP filtrée et nominative sont identiques à celles précédant la migration. Les paliers de charge ci-dessus précèdent cet ajustement.
 
+La migration 128 réutilise les voisins documentés pour trouver les alias. Le résolveur vérifie toujours que chaque alias a une seule ancre publique. Sur la base de qualification, les ensembles sont identiques pour 1 110 identités couvrant les 548 liens publics et après une exclusion temporaire. Aucune mention n’avait plusieurs ancres dans cette copie. Six réponses de l’API sont identiques octet pour octet, dont la chronologie, la recherche institutionnelle et le passage du cabinet au lobbying. Sur cinq lectures SQL de la même page institutionnelle après échauffement, la médiane passe de 538 à 454 ms.
+
+Après application des migrations 127 et 128, le palier local à 100 utilisateurs a donné 1 127 réponses HTTP 200 sur 1 127 requêtes. Les p95 sont de 18 ms pour la fiche personne et 21 ms pour la fiche organisation. La chronologie atteint 255 ms pour un objectif de 200 ms, l’expansion du graphe 433 ms pour 300 ms et la recherche multicritère 1 069 ms pour 500 ms. Ce palier a utilisé le même scénario k6, sans import simultané.
+
 ## Mesure de la résolution et de la publication
 
 Le worker exporte `demotrack.projection.duration` après confirmation de la transaction. Pour un lot reçu du journal, `demotrack.projection.queue.delay` mesure le délai entre la création de l’événement et le début de la requête qui verrouille sa source. Les deux métriques portent la source, la portée de publication et le mode de reconstruction. Une reconstruction contribue uniquement à la durée de projection.
