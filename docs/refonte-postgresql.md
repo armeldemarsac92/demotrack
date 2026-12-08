@@ -549,6 +549,8 @@ Avec cette migration et la transition positive, le palier à 10 utilisateurs a o
 
 Les mesures séparées de la projection d’Eramet situent le délai après la collecte. La recherche par SIREN a pris 143 ms, la vue des candidats de carrière 48,03 secondes et la recherche d’enrichissements employeur 20,07 secondes. Les deux dernières lectures recalculent les rapprochements d’avis. Le plan de cette étape a parcouru plus de 900 000 lignes rejetées avant d’appliquer la clé exacte de la personne citée dans l’avis.
 
+La migration 125 vérifie désormais la publication à partir de chaque identifiant de preuve. Dans une même transaction, la vue des candidats a renvoyé exactement les deux mêmes lignes en 49,89 puis 0,99 seconde. Le test séparé sur Image 7 a conservé les deux lignes lorsque les mentions légales sont disponibles, et zéro lorsque leur retrait est actif. La commande native `rebuild entreprises` a ensuite rejoué les quatre périmètres du corpus restauré en 4,51 secondes. L’API a conservé le même parcours et ses justificatifs. Les 55 lots ont un reçu de projection et `quality` a trouvé zéro rapprochement confirmé sans preuve courante.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
