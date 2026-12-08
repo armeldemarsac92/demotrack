@@ -262,7 +262,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             }
 
             var secondParagraph = hasSecondParagraph ? SecondParagraph().Match(text, secondStart).Value : "";
-            var secondProject = MatchPlannedSentence(secondParagraph);
+            var secondProject = MatchPlannedSentence(secondParagraph, allowRoleBeforeCompany: true);
             var secondSubject = secondProject.Groups["subject"].Value;
             var namesApplicant = exactApplicant.IsMatch(secondSubject);
             if (namesApplicant || secondSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase))
@@ -278,7 +278,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             else if (!(hasSecondParagraph && SecondParagraphProjectOpening().IsMatch(text, secondStart)) &&
                 !MoveIntent().IsMatch(string.Join(' ', sentences[..^1])))
             {
-                var planned = MatchPlannedSentence(sentences[^1].Trim());
+                var planned = MatchPlannedSentence(sentences[^1].Trim(), allowRoleBeforeCompany: true);
                 var plannedSubject = planned.Groups["subject"].Value;
                 if (fullApplicant.IsMatch(plannedSubject) || (applicantBeforeLastSentence && exactApplicant.IsMatch(plannedSubject)) ||
                     (plannedSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase) &&
@@ -480,10 +480,14 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 type.Success ? type.Value.ToLowerInvariant() : null);
     }
 
-    private static Match MatchPlannedSentence(string sentence)
+    private static Match MatchPlannedSentence(string sentence, bool allowRoleBeforeCompany = false)
     {
         var match = PlannedSentence().Match(sentence);
-        return match.Success ? match : PlannedAssociationInstitute().Match(sentence);
+        if (match.Success)
+            return match;
+
+        match = PlannedAssociationInstitute().Match(sentence);
+        return match.Success || !allowRoleBeforeCompany ? match : PlannedRoleBeforeCompany().Match(sentence);
     }
 
     private static bool NumberMatches(Match heading, string catalogueNumber) =>
@@ -711,6 +715,12 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} {PlannedOrganization}|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization})(?<acronym> \((?-i:[A-Z][A-Z0-9]{{1,11}})\))?(?:, (?<description>(?:spécialisée (?:dans|en)|dont l'objet social est|(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}), |,? )en qualité de {PlannedTitle}\.\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedSentence();
+
+    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre, en qualité de {PlannedTitle}, la {PlannedOrganizationType} " +
+        $@"(?<company>(?-i:\p{{Lu}})(?:(?! (?:à (?:compter|partir) (?:du|de)|avec effet (?:au|à)|au plus tard|sous réserve|pour une durée|en cas de)\b){OrganizationNameCharacters}){{1,119}})" +
+        $@"(?: \((?-i:[A-Z][A-Z0-9]{{1,11}})\))?(?:, (?<description>spécialisée (?:dans|en) {OrganizationNameCharacters}{{1,180}}))?\.\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PlannedRoleBeforeCompany();
 
     [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre l'(?<type>(?-i:association)) " +
         $@"(?<company>(?<name>(?-i:\p{{Lu}}){OrganizationNameCharacters}{{0,107}}[\p{{L}}\p{{M}}\p{{Nd}}])) en qualité de " +

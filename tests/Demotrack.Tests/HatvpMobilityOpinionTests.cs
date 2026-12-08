@@ -313,6 +313,38 @@ public sealed class HatvpMobilityOpinionTests
         Assert.Equal(accepted ? role : null, subject.PlannedMove?.Title);
     }
 
+    [Theory]
+    [InlineData("L’intéressée", "souhaite rejoindre", "", "", true)]
+    [InlineData("Madame Jeanne Durand", "souhaite rejoindre", " (AN1)", ", spécialisée dans la création audiovisuelle", true)]
+    [InlineData("Madame Claire Durand", "souhaite rejoindre", "", "", false)]
+    [InlineData("Madame Jeanne Durand", "a rejoint", "", "", false)]
+    [InlineData("Madame Jeanne Durand", "souhaite rejoindre", "", " ou la société Atelier Sud", false)]
+    [InlineData("Madame Jeanne Durand", "souhaite rejoindre", "", " à compter du 1er juin 2024", false)]
+    public void ReadsARestrictedProjectWhenTheRolePrecedesTheLegalEmployer(
+        string applicant, string intent, string acronym, string description, bool expected)
+    {
+        var page = PreviousOfficePage($"{applicant} {intent}, en qualité de responsable des affaires publiques, " +
+            $"la société anonyme Atelier Nord 1{acronym}{description}.");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        if (!expected)
+        {
+            Assert.Null(subject.PlannedMove);
+            return;
+        }
+
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var project = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => position.TemporalStatus == "planned");
+        var employer = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization =>
+            organization.SourceEntityId == project.OrganizationKey);
+        Assert.Equal("Atelier Nord 1", employer.DisplayName);
+        Assert.Equal("société anonyme", employer.OriginalType);
+        Assert.Equal("responsable des affaires publiques", project.Title);
+        Assert.Null(project.EffectiveFrom);
+        Assert.False(project.Evidence.IsPublic);
+        Assert.False(employer.Evidence.IsPublic);
+    }
+
     [Fact]
     public void DoesNotFollowTheApplicantThroughADatedStatementAboutAnotherPerson()
     {
@@ -778,8 +810,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:20:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:20:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:21:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:21:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
