@@ -331,6 +331,87 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData(true, "L’intéressée souhaite rejoindre, en qualité de consultante en affaires publiques, la société anonyme Atelier Nord SA, cabinet de conseil en relations publiques et en communication.", "Atelier Nord SA", "société anonyme")]
+    [InlineData(false, "L’intéressée souhaite rejoindre la société par actions simplifiée (SAS) Atelier Nord, intervenant dans le secteur du conseil en communication et en relations publiques, en qualité de consultante en affaires publiques.", "Atelier Nord", "société par actions simplifiée")]
+    public void ReadsDescribedTypedCompanyProjectsAsRestrictedPlans(bool separateParagraph, string project, string company, string type)
+    {
+        var text = separateParagraph
+            ? $" {DatedNamedCabinetSentence}. 2. {project.TrimEnd('.')}"
+            : $" {project.TrimEnd('.')}";
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(
+            DescribedCompanyProjectPage(text), Number, OpinionOn));
+        var office = Assert.Single(subject.Offices);
+        Assert.Equal("conseillère presse au sein du cabinet du Premier ministre", office.Title);
+        var locator = separateParagraph ? "Page 1, paragraphe 2, phrase 1" : "Page 1, paragraphe 1, phrase 2";
+        Assert.Equal(new HatvpPlannedMove("consultante en affaires publiques", company, locator, type), subject.PlannedMove);
+        Assert.Null(subject.Employment);
+
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var plan = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => position.TemporalStatus == "planned");
+        var employer = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization =>
+            organization.SourceEntityId == plan.OrganizationKey);
+        Assert.False(plan.Evidence.IsPublic);
+        Assert.False(employer.Evidence.IsPublic);
+        Assert.Null(plan.EffectiveFrom);
+    }
+
+    [Theory]
+    [InlineData("L’intéressée", "société anonyme Atelier Nord ou Atelier Sud", "cabinet de conseil en communication")]
+    [InlineData("L’intéressée", "société anonyme Atelier Nord", "cabinet de conseil en communication ; elle se réserve le choix")]
+    [InlineData("L’intéressée", "société anonyme Atelier Nord", "cabinet de conseil en communication à compter du 1er août 2026")]
+    [InlineData("L’intéressée", "société anonyme Atelier Nord", "cabinet de conseil en communication si elle obtient une autorisation")]
+    [InlineData("L’intéressée", "société anonyme Atelier Nord", "cabinet de conseil en communication à moins que le conseil refuse")]
+    [InlineData("L’intéressée", "société Atelier Nord", "cabinet de conseil en communication")]
+    [InlineData("Madame Louise Durand", "société anonyme Atelier Nord", "cabinet de conseil en communication")]
+    public void RejectsAmbiguousDescribedCompanyProjects(string applicant, string employer, string description)
+    {
+        var page = DescribedCompanyProjectPage(
+            $" 2. {applicant} souhaite rejoindre, en qualité de consultante, la {employer}, {description}");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Null(subject.PlannedMove);
+    }
+
+    [Theory]
+    [InlineData("2. Madame Jeanne Durand souhaite rejoindre, en qualité de consultante, la société anonyme Atelier Nord, cabinet de conseil en communication")]
+    [InlineData("Madame Jeanne Durand souhaite rejoindre la société par actions simplifiée Atelier Nord, intervenant dans le secteur du conseil en communication, en qualité de consultante")]
+    public void KeepsTheOfficeWhenAnEarlierNominalProjectMakesTheDescribedCompanyProjectAmbiguous(string project)
+    {
+        var page = DescribedCompanyProjectPage($" Madame Durand a également présenté un projet de création d’entreprise. {project}");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.PlannedMove);
+    }
+
+    [Theory]
+    [InlineData("Du 10 février 2025 au 1er février 2025", "Madame Durand", "")]
+    [InlineData("Du 10 mars 2024 au 9 avril 2024", "Madame Durand", "")]
+    [InlineData("Du 1er février 2025 au 10 février 2025", "Madame Martin", "")]
+    [InlineData("Du 1er février 2025 au 10 février 2025", "Madame Durand", "Madame Louise Durand a ensuite pris ses fonctions. ")]
+    public void RequiresOneExactlyIdentifiedApplicantAndValidDatesForEllipticCabinetContinuity(string period, string applicant, string earlier)
+    {
+        var page = DescribedCompanyProjectPage(
+            $" {earlier}{period}, {applicant} a exercé les mêmes fonctions au sein du cabinet de Monsieur Louis Martin, alors ministre des transports. " +
+            "2. L’intéressée souhaite rejoindre, en qualité de consultante, la société anonyme Atelier Nord, cabinet de conseil en communication");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.PlannedMove);
+    }
+
+    private const string DatedNamedCabinetSentence = "Du 1er février 2025 au 10 février 2025, Madame Durand a exercé les mêmes fonctions " +
+        "au sein du cabinet de Monsieur Louis Martin, alors ministre des transports";
+
+    private static string DescribedCompanyProjectPage(string continuation) => $"""
+        Avis n° 2026-203 du 22 septembre 2026
+        relatif à la mobilité professionnelle de Madame Jeanne Durand
+        LE PRESIDENT DE LA HAUTE AUTORITE,
+        Rend l’avis suivant :
+        1. La secrétaire générale du Gouvernement a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle de
+        Madame Jeanne Durand, conseillère presse au sein du cabinet du Premier ministre, du 1er février 2024 au 9 septembre 2024.{continuation}.
+        I. La saisine
+        """;
+
+    [Theory]
     [InlineData("L’intéressée", "Madame Durand", "Atelier Nord", true, true)]
     [InlineData("Madame Louise Martin", "Madame Durand", "Atelier Nord", false, false)]
     [InlineData("L’intéressée", "Madame Martin", "Atelier Nord", true, false)]
@@ -1219,8 +1300,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:27:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:27:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:28:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:28:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

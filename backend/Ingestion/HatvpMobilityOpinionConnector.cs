@@ -73,6 +73,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string EndOfSecondParagraph = @"(?= I\. La saisine\b|(?: 1)?\z)";
     private const string PlannedNamedOrganization = $@"(?<company>(?<type>(?-i:Fédération|Association)) (?<name>\p{{L}}{OrganizationNameCharacters}{{0,106}}[\p{{L}}\p{{M}}\p{{Nd}}]))";
     private const string PlannedTitle = @"(?<title>\p{L}[\p{L}\p{M}\p{Nd}' &-]{1,149})(?<scope> \(périmètre \p{L}[\p{L}\p{M}' -]{0,40}\))?";
+    private const string CompanySector = $@"{PortfolioWord}(?: {PortfolioWord}){{0,20}}";
     private const string ParliamentaryRole = @"collaborat(?:eur|rice) (?:de groupe )?parlementaire " +
         @"(?:au sein d[eu]|à|au) (?:l')?(?<organization>Assemblée nationale|Sénat)";
     private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
@@ -355,8 +356,13 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             if (namesApplicant || secondSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase))
             {
                 var anchored = applicantRemainsSubject && (namesApplicant || lastApplicantOfficeSentence == sentences.Length - 1);
+                var describedCompany = secondProject.Groups["companyDescription"].Success;
+                if (describedCompany)
+                    anchored = (anchored || (!namesApplicant &&
+                        ContinuesDatedNamedCabinetSubject(sentences[^1], explicitSubject, exactApplicant, offices[^1], opinionOn))) &&
+                        !NamesCompetingApplicant(introductionText, honorific, given, family);
                 if (!MoveIntent().IsMatch(introductionText) &&
-                    (!secondProject.Groups["collective"].Success || !NominalProject().IsMatch(introductionText)) &&
+                    (!(describedCompany || secondProject.Groups["collective"].Success) || !NominalProject().IsMatch(introductionText)) &&
                     (fullApplicant.IsMatch(secondSubject) || anchored))
                 {
                     project = secondProject;
@@ -371,10 +377,15 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 var continuesCollective = planned.Groups["collective"].Success &&
                     lastEllipticCabinetSentence == sentences.Length - 2 &&
                     !NamesCompetingApplicant(introductionText, honorific, given, family);
-                var anchored = fullApplicant.IsMatch(plannedSubject) || (applicantBeforeLastSentence && exactApplicant.IsMatch(plannedSubject)) ||
+                var anchored = (applicantBeforeLastSentence && exactApplicant.IsMatch(plannedSubject)) ||
                     (plannedSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase) &&
                      (lastApplicantOfficeSentence == sentences.Length - 2 || continuesCollective));
-                if (anchored && (!planned.Groups["collective"].Success || !NominalProject().IsMatch(introductionText)))
+                var describedCompany = planned.Groups["companyDescription"].Success;
+                if (describedCompany)
+                    anchored = anchored && !NamesCompetingApplicant(introductionText, honorific, given, family);
+                if ((fullApplicant.IsMatch(plannedSubject) || anchored) &&
+                    (!describedCompany || !NominalProject().IsMatch(introductionText[..^sentences[^1].Length])) &&
+                    (!planned.Groups["collective"].Success || !NominalProject().IsMatch(introductionText)))
                 {
                     project = planned;
                     move = ReadPlannedMove(planned, $"Page 1, paragraphe 1, phrase {sentences.Length}");
@@ -402,6 +413,24 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var surname = $@"{Regex.Escape(family)}(?![\p{{L}}\p{{M}}'-])";
         return CaseInsensitive($@"\b{honorific} (?!{Regex.Escape(given)} {surname})(?-i:{NamePart}(?: {NamePart}){{0,2}}) {surname}")
             .IsMatch(introduction);
+    }
+
+    private static bool ContinuesDatedNamedCabinetSubject(string sentence, Regex explicitSubject, Regex applicant,
+        HatvpFormerOffice precedingOffice, DateOnly opinionOn)
+    {
+        var statement = sentence.Trim(' ', '.');
+        var named = explicitSubject.Match(statement);
+        if (!named.Success || !applicant.IsMatch(named.Groups["subject"].Value) ||
+            SameNamedCabinetFunctions().Match(statement, named.Length) is not { Success: true } office)
+            return false;
+
+        var end = ReadDate(named.Groups["end"].Value);
+        var start = ReadDate(named.Groups["start"].Value);
+        var mandate = office.Groups["mandate"].Value;
+        return precedingOffice.EndsOn is { Precision: "day" } precedingEnd &&
+            start is { Precision: "day" } && end is { Precision: "day" } &&
+            precedingEnd.Value < start.Value && start.Value <= end.Value && end.Value <= opinionOn &&
+            !NamedPerson().IsMatch(mandate) && !OtherActivity().IsMatch(mandate) && !PortfolioContinuation().IsMatch(mandate);
     }
 
     private static bool ContinuesCabinetOffice(HatvpFormerOffice office, string sentence, DateOnly opinionOn)
@@ -661,14 +690,17 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var type = match.Groups["type"];
         var organizationType = type.Success ? type.Value.ToLowerInvariant() : null;
         var collective = match.Groups["collective"].Success;
+        var typedCompany = organizationType is "société anonyme" or "société par actions simplifiée";
         var legacySuffix = match.Groups["acronym"].Value;
         var employerFirstAcronym = match.Groups["employerFirstAcronym"];
-        var typedEmployerFirstAcronym = employerFirstAcronym.Success &&
-            (collective || organizationType is "société anonyme" or "société par actions simplifiée");
+        var typedEmployerFirstAcronym = employerFirstAcronym.Success && (collective || typedCompany);
         var organizationAcronym = typedEmployerFirstAcronym ? employerFirstAcronym : match.Groups["organizationAcronym"];
         return AmbiguousCompany().IsMatch(company) || (name.Success && GenericOrganizationName().IsMatch(name.Value.Trim())) ||
             (match.Groups["associationDescription"].Success && type.Value != "Association") ||
             (match.Groups["groupDescription"].Success && organizationType != "groupement d'intérêt économique") ||
+            (match.Groups["companyDescription"].Success && (!typedCompany || GenericOrganizationName().IsMatch(company) ||
+                DescribedProjectQualification().IsMatch($"{company} {scopedTitle} {description}") ||
+                MultipleOfficeTitles().IsMatch(title) || SequentialProjectTitles().IsMatch(title))) ||
             (collective && (GenericOrganizationName().IsMatch(company) || EmploymentQualification().IsMatch(company) ||
                 MoveIntent().IsMatch(company) || OtherMove().IsMatch(company) || MultipleOfficeTitles().IsMatch(title) ||
                 SequentialProjectTitles().IsMatch(title))) ||
@@ -946,15 +978,22 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"\.(?= (?:[A-ZÀ-Ü]|l'intéress)) ", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SentenceBoundary();
 
+    [GeneratedRegex($@"\Ga exercé les mêmes fonctions au sein du cabinet de {NamedMinister}, alors (?<mandate>{Minister})\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex SameNamedCabinetFunctions();
+
     [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} {PlannedOrganization}|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization}|le {PlannedCollectiveType} {PlannedOrganization})" +
         $@"(?<acronym> \((?<employerFirstAcronym>{Acronym})\))?(?:, (?<description>(?:(?:agence )?spécialisée (?:dans|en)|dont l'objet social est|" +
-        $@"(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}|(?<groupDescription>regroupant (?:divers|des) organismes {Portfolio})), |,? )en qualité de {PlannedTitle}\.\z",
+        $@"(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}|" +
+        $@"(?<companyDescription>intervenant dans le secteur du conseil en {CompanySector})|" +
+        $@"(?<groupDescription>regroupant (?:divers|des) organismes {Portfolio})), |,? )en qualité de {PlannedTitle}\.\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedSentence();
 
     [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre, en qualité de {PlannedTitle}, la {PlannedOrganizationType} " +
         $@"(?<company>(?-i:\p{{Lu}})(?:(?! (?:à (?:compter|partir) (?:du|de)|avec effet (?:au|à)|au plus tard|sous réserve|pour une durée|en cas de)\b){OrganizationNameCharacters}){{1,119}})" +
-        $@"(?: \((?<organizationAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))?(?:, (?<description>spécialisée (?:dans|en) {OrganizationNameCharacters}{{1,180}}))?\.\z",
+        $@"(?: \((?<organizationAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))?(?:, (?<description>" +
+        $@"spécialisée (?:dans|en) {OrganizationNameCharacters}{{1,180}}|(?<companyDescription>cabinet de conseil en {CompanySector})))?\.\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedRoleBeforeCompany();
 
@@ -983,6 +1022,12 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex(@"\b(?:ou|et|ainsi que|société|entreprise|monsieur|madame|titulaire|économie mixte|capitaux publics)\b|\A(?:X+|Anonyme|Non nommée)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AmbiguousCompany();
+
+    [GeneratedRegex($@"\b(?:à (?:compter|partir) (?:du|de)|avec effet (?:au|à)|au plus tard|pour une durée|depuis|jusqu'(?:au|en|à)|" +
+        $@"si|sous (?:réserve|condition)|en cas de|dans l'hypothèse|en attendant|à moins|lorsque|quand|une fois|pourvu|pour autant|" +
+        $@"mais|puis|sauf|finalement|condition|renonc\w*|{FullDate})\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex DescribedProjectQualification();
 
     [GeneratedRegex(@"\A(?:X+|Anonyme|Non nommée|nationale|régionale|locale|professionnelle|française)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex GenericOrganizationName();
