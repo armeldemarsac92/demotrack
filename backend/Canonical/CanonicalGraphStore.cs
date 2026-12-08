@@ -164,6 +164,10 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             SELECT member.entity_id
             FROM read_model.public_graph_person_members(CASE WHEN @RootKind = 'person' THEN @id END) AS member(entity_id)
             UNION
+            SELECT member.entity_id
+            FROM read_model.lobbying_graph_legal_unit(CASE WHEN @RootKind = 'organization' THEN @id END) AS member(entity_id)
+            WHERE member.entity_id IS NOT NULL
+            UNION
             SELECT pair.organization_alias_id FROM corroboration AS pair WHERE pair.organization_anchor_id = @id
         ), page AS MATERIALIZED (
             SELECT * FROM ({{incidentEdges}}) AS incident ORDER BY edge_id LIMIT @limit

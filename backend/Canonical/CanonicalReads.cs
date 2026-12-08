@@ -358,9 +358,23 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             """;
         var command = new CommandDefinition(
             """
-            WITH entity_members AS MATERIALIZED (
-                SELECT member.entity_id, root.entity_id AS canonical_id FROM read_model.resolve_graph_node(@id) AS root
+            WITH root AS MATERIALIZED (
+                SELECT * FROM read_model.resolve_graph_node(@id)
+            ), entity_members AS MATERIALIZED (
+                SELECT member.entity_id, root.entity_id AS canonical_id FROM root
                 CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
+                UNION
+                SELECT member.entity_id, root.entity_id FROM root
+                CROSS JOIN LATERAL read_model.legal_unit_graph_registrant(
+                    CASE WHEN root.kind = 'organization' THEN root.entity_id END
+                ) AS member(entity_id)
+                WHERE member.entity_id IS NOT NULL
+                UNION
+                SELECT member.entity_id, root.entity_id FROM root
+                CROSS JOIN LATERAL read_model.lobbying_graph_legal_unit(
+                    CASE WHEN root.kind = 'organization' THEN root.entity_id END
+                ) AS member(entity_id)
+                WHERE member.entity_id IS NOT NULL
             )
 
             """ + "\n" + PositionEvidenceFields + (chronological ? cursorProjection : "") + "\n" + $$"""
