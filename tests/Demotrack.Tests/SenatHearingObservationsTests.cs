@@ -202,7 +202,7 @@ public sealed class SenatHearingObservationsTests
         var catalogue = await source.ReadRecentReportsAsync(CancellationToken.None);
         var report = Assert.Single(catalogue.Reports);
         Assert.Empty(catalogue.InvalidRows);
-        var snapshot = Assert.IsType<ObservationSnapshot>((await source.ReadRecentReportAsync(report, CancellationToken.None)).Snapshot);
+        var snapshot = Assert.IsType<ObservationSnapshot>((await source.ReadCatalogueReportAsync(report, CancellationToken.None)).Snapshot);
         var selected = await source.ReadAsync(Selector, CancellationToken.None);
 
         Assert.Equal(selected.PublicationScope, snapshot.PublicationScope);
@@ -221,7 +221,7 @@ public sealed class SenatHearingObservationsTests
     {
         var source = new SenatHearingObservations(new Pages(heading, body), TimeProvider.System);
 
-        var edition = await source.ReadRecentReportAsync(new Uri(CoverUrl), CancellationToken.None);
+        var edition = await source.ReadCatalogueReportAsync(new SenateHearingReport(new Uri(CoverUrl)), CancellationToken.None);
         Assert.Equal("l25-520:hearings", edition.Scope);
         if (verified)
         {
@@ -247,9 +247,10 @@ public sealed class SenatHearingObservationsTests
             """), TimeProvider.System);
 
         if (conference)
-            Assert.Null((await source.ReadRecentReportAsync(new Uri(CoverUrl), CancellationToken.None)).Snapshot);
+            Assert.Null((await source.ReadCatalogueReportAsync(new SenateHearingReport(new Uri(CoverUrl)), CancellationToken.None)).Snapshot);
         else
-            await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadRecentReportAsync(new Uri(CoverUrl), CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                source.ReadCatalogueReportAsync(new SenateHearingReport(new Uri(CoverUrl)), CancellationToken.None));
     }
 
     [Fact]
@@ -262,8 +263,8 @@ public sealed class SenatHearingObservationsTests
                 """), TimeProvider.System);
 
         var catalogue = await source.ReadRecentReportsAsync(CancellationToken.None);
-        Assert.Equal(new Uri(CoverUrl), Assert.Single(catalogue.Reports));
-        Assert.Equal(2, Assert.Single(catalogue.InvalidRows));
+        Assert.Equal(new Uri(CoverUrl), Assert.Single(catalogue.Reports).Url);
+        Assert.Equal("2", Assert.Single(catalogue.InvalidRows));
     }
 
     [Fact]
@@ -281,12 +282,136 @@ public sealed class SenatHearingObservationsTests
         var source = new SenatHearingObservations(new Pages(Heading, Standalone,
             link: "/rap/l25-521/l25-5217.html#toc11"), TimeProvider.System);
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadRecentReportAsync(new Uri(CoverUrl), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            source.ReadCatalogueReportAsync(new SenateHearingReport(new Uri(CoverUrl)), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("2024-10-01..2024-10-01", true)]
+    [InlineData("2024-10-01..2024-10-31", true)]
+    [InlineData("2024-10-01..2024-11-01", false)]
+    [InlineData("2024-10-02..2024-10-01", false)]
+    [InlineData("2024-02-30..2024-03-01", false)]
+    [InlineData("2024-10-01", false)]
+    public void ImportSupportsOnlyValidInclusiveDatedWindows(string selector, bool supported)
+    {
+        Assert.Equal(supported, CanonicalImports.IsSupported(SenatHearingObservations.Source, selector));
+    }
+
+    [Fact]
+    public async Task DiscoversBothSessionsInDateAndReportKeyOrderAndReportsUnlinkedItemsInTheWindow()
+    {
+        var pages = new Pages(Heading, Standalone, archivePages: new Dictionary<string, string>
+        {
+            ["/rapports/rapports-information-2023-2024.html"] = ArchiveIndex("2023-2024",
+                ArchiveRow("r23-111", "2023-2024", "30 septembre 2024"),
+                ArchiveRow("r23-110", "2023-2024", "29 septembre 2024")),
+            ["/rapports/rapports-information-2024-2025.html"] = ArchiveIndex("2024-2025",
+                ArchiveRow("r24-002", "2024-2025", "1er octobre 2024"),
+                ArchiveRow("r24-001", "2024-2025", "1er octobre 2024"),
+                ArchiveRow("r24-003", "2024-2025", "2 octobre 2024", linked: false),
+                ArchiveRow("r24-004", "2024-2025", "3 octobre 2024", linked: false),
+                ArchiveRow("r24-005", "2023-2024", "3 octobre 2023", linked: false))
+        });
+        var source = new SenatHearingObservations(pages, TimeProvider.System);
+
+        var catalogue = await source.ReadArchivedReportsAsync(new DateOnly(2024, 9, 30), new DateOnly(2024, 10, 2),
+            CancellationToken.None);
+
+        Assert.Equal(["r23-111-notice.html", "r24-001-notice.html", "r24-002-notice.html"],
+            catalogue.Reports.Select(report => report.Url.Segments[^1]));
+        Assert.Equal("2024-2025/3", Assert.Single(catalogue.InvalidRows));
+    }
+
+    [Fact]
+    public async Task RejectsAnOversizedWindowInsteadOfReturningATruncatedCatalogue()
+    {
+        const string archive = "/rapports/rapports-information-2024-2025.html";
+        var rows = Enumerable.Range(1, 65).Select(number => ArchiveRow($"r24-{number:000}", "2024-2025", "16 octobre 2024")).ToArray();
+        var source = new SenatHearingObservations(new Pages(Heading, Standalone,
+            archivePages: new Dictionary<string, string> { [archive] = ArchiveIndex("2024-2025", rows) }), TimeProvider.System);
+        var date = new DateOnly(2024, 10, 16);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            source.ReadArchivedReportsAsync(date, date, CancellationToken.None));
+
+        Assert.Contains("65 rapports", error.Message);
+        Assert.Contains("limite de 64", error.Message);
+    }
+
+    [Theory]
+    [InlineData("2025-2026", 5, true)]
+    [InlineData("2025-2026", 6, false)]
+    [InlineData("2024-2025", 5, false)]
+    public async Task RequiresTheArchivedSessionAndDateToMatchTheOfficialCover(string session, int day, bool matches)
+    {
+        var source = new SenatHearingObservations(new Pages(Heading, Standalone), TimeProvider.System);
+        var report = new SenateHearingReport(new Uri(NoticeUrl), (session, new DateOnly(2026, 3, day)));
+
+        if (matches)
+        {
+            var edition = await source.ReadCatalogueReportAsync(report, CancellationToken.None);
+            Assert.Equal("l25-520:hearings", Assert.IsType<ObservationSnapshot>(edition.Snapshot).PublicationScope);
+        }
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadCatalogueReportAsync(report, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReadsArchivedVolumesWhoseReportKeyUsesTheSecondSessionYear()
+    {
+        const string archive = "/rapports/rapports-information-2003-2004.html";
+        const string notice = "/notice-rapport/2003/r04-370-2-notice.html";
+        const string cover = "/rap/r04-370-2/r04-370-2.html";
+        var canonical = $"""<head><link rel="canonical" href="https://www.senat.fr{cover}"></head>""";
+        var pages = new Pages(Heading, Standalone, archivePages: new Dictionary<string, string>
+        {
+            [archive] = ArchiveIndex("2003-2004", ArchiveRow("r04-370-1", "2003-2004", "23 juin 2004"),
+                ArchiveRow("r04-370-2", "2003-2004", "23 juin 2004")),
+            [notice] = $"<html>{canonical}<body></body></html>",
+            [cover] = $"""
+                <html>{canonical}<body>
+                <header><div><h1 class="page-title">Les télécommunications</h1>
+                <p>Rapport n° 370 (2003-2004), tome II, déposé le <time date="2004-06-23">23 juin 2004</time></p>
+                </div></header>
+                <div class="page-content"><section class="section">
+                <div id="toc"><ul><li><a href="#toc1">Introduction</a></li></ul></div>
+                </section></div></body></html>
+                """
+        });
+        var source = new SenatHearingObservations(pages, TimeProvider.System);
+        var date = new DateOnly(2004, 6, 23);
+
+        var catalogue = await source.ReadArchivedReportsAsync(date, date, CancellationToken.None);
+        Assert.Empty(catalogue.InvalidRows);
+        Assert.Equal(2, catalogue.Reports.Count);
+        var volumeTwo = Assert.Single(catalogue.Reports, report => report.Url.AbsolutePath == notice);
+        var edition = await source.ReadCatalogueReportAsync(volumeTwo, CancellationToken.None);
+        Assert.Equal("r04-370-2:hearings", edition.Scope);
+    }
+
+    private static string ArchiveIndex(string session, params string[] rows) => $"""
+        <html><body><article class="page">
+        <h1 class="page-title">Liste des rapports d'information de l'année parlementaire {session}</h1>
+        <div class="col-md-8"><ul>{string.Join("", rows)}</ul></div>
+        </article></body></html>
+        """;
+
+    private static string ArchiveRow(string key, string session, string date, bool linked = true)
+    {
+        var label = $"Rapport d'information n° {int.Parse(key.Split('-')[1])} ({session})";
+        var reference = linked ? $"""<a href="/notice-rapport/{session[..4]}/{key}-notice.html">{label}</a>""" : label;
+        return $"""
+            <li><strong>Une mission d’information</strong><ul class="list-links"><li>
+            {reference} du {date} - par <a href="/senateur/auteur.html">un rapporteur</a>
+            </li></ul></li>
+            """;
     }
 
     private sealed class Pages(string heading, string body, string link = "l25-5207.html#toc11",
         string appendixDate = "2026-03-05", string catalogueLink = CoverUrl, string catalogueLabel = "Rapport n° 520",
-        string? coverContents = null, string? additionalCatalogueRow = null) : HttpMessageHandler, IHttpClientFactory
+        string? coverContents = null, string? additionalCatalogueRow = null,
+        IReadOnlyDictionary<string, string>? archivePages = null) : HttpMessageHandler, IHttpClientFactory
     {
         public HttpClient CreateClient(string name)
         {
@@ -296,6 +421,8 @@ public sealed class SenatHearingObservationsTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (archivePages?.TryGetValue(request.RequestUri!.AbsolutePath, out var archive) == true)
+                return Reply(request, archive);
             Assert.Contains(request.RequestUri!.AbsoluteUri, new[] { CoverUrl, AppendixUrl, CatalogueUrl, NoticeUrl });
             if (request.RequestUri.AbsoluteUri == CatalogueUrl)
                 return Reply(request, $"""

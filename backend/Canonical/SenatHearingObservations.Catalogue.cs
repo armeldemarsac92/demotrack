@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 
 namespace Demotrack.Canonical;
 
-internal sealed record SenateHearingCatalogue(IReadOnlyList<Uri> Reports, IReadOnlyList<int> InvalidRows);
+internal sealed record SenateHearingReport(Uri Url, (string Session, DateOnly Date)? ArchivedDeposit = null);
+internal sealed record SenateHearingCatalogue(IReadOnlyList<SenateHearingReport> Reports, IReadOnlyList<string> InvalidRows);
 internal sealed record SenateHearingEdition(string Scope, ObservationSnapshot? Snapshot);
 
 internal sealed partial class SenatHearingObservations
@@ -23,7 +25,7 @@ internal sealed partial class SenatHearingObservations
             throw new InvalidDataException("La liste des derniers rapports du Sénat est absente ou dépasse la limite de collecte.");
 
         var reports = new Dictionary<string, Uri>(StringComparer.Ordinal);
-        var invalidRows = new List<int>();
+        var invalidRows = new List<string>();
         var rowNumber = 0;
         foreach (var row in rows)
         {
@@ -31,7 +33,7 @@ internal sealed partial class SenatHearingObservations
             if (row.LocalName != "li" || !row.ClassList.Contains("list-group-item") ||
                 row.QuerySelector("h2.list-group-title") is null)
             {
-                invalidRows.Add(rowNumber);
+                invalidRows.Add(rowNumber.ToString(CultureInfo.InvariantCulture));
                 continue;
             }
 
@@ -41,7 +43,7 @@ internal sealed partial class SenatHearingObservations
             if (candidates.Select(candidate => candidate.Key).Distinct(StringComparer.Ordinal).Count() > 1 ||
                 candidates.Length == 0 && links.Any(link => ReportLabel().IsMatch(Text(link))))
             {
-                invalidRows.Add(rowNumber);
+                invalidRows.Add(rowNumber.ToString(CultureInfo.InvariantCulture));
                 continue;
             }
 
@@ -54,7 +56,7 @@ internal sealed partial class SenatHearingObservations
 
         if (reports.Count == 0)
             throw new InvalidDataException("Aucun lien de rapport du Sénat n’est reconnaissable dans le catalogue.");
-        return new SenateHearingCatalogue(reports.Values.ToArray(), invalidRows);
+        return new SenateHearingCatalogue(reports.Values.Select(url => new SenateHearingReport(url)).ToArray(), invalidRows);
     }
 
     private static (Uri Url, string Key, bool Cover)? ReadCatalogueLink(string? href)
@@ -67,8 +69,9 @@ internal sealed partial class SenatHearingObservations
         return report.Success ? (url, report.Groups["report"].Value, cover.Success) : null;
     }
 
-    public async Task<SenateHearingEdition> ReadRecentReportAsync(Uri report, CancellationToken token)
+    public async Task<SenateHearingEdition> ReadCatalogueReportAsync(SenateHearingReport entry, CancellationToken token)
     {
+        var report = entry.Url;
         if (!TryReadOfficialLink(CatalogueUrl, report.AbsoluteUri, out _) || report.Fragment != "" ||
             !(CoverPath().IsMatch(report.AbsolutePath) || NoticePath().IsMatch(report.AbsolutePath)))
             throw new InvalidDataException("Le lien de collecte ne désigne pas un rapport officiel du Sénat.");
@@ -83,7 +86,11 @@ internal sealed partial class SenatHearingObservations
         var scope = $"{path.Groups["report"].Value}:hearings";
         var coverBytes = await DownloadAsync(client, reportUrl, timeout.Token);
         using var cover = await ParseAsync(coverBytes, timeout.Token);
-        var edition = ReadEdition(cover, reportUrl, path);
+        var archiveSession = entry.ArchivedDeposit?.Session;
+        var edition = ReadEdition(cover, reportUrl, path, archiveSession);
+        if (entry.ArchivedDeposit is { } deposit && edition.Date != deposit.Date)
+            throw new InvalidDataException("La date de dépôt de la couverture diffère de celle du catalogue du Sénat.");
+
         var contents = cover.QuerySelectorAll(".page-content section.section #toc");
         if (contents.Length == 0 && IsUnpaginatedConferenceReport(cover, reportUrl))
             return new SenateHearingEdition(scope, null);
@@ -106,7 +113,7 @@ internal sealed partial class SenatHearingObservations
             AppendixPath().Match(linked.AbsolutePath).Groups["report"].Value != path.Groups["report"].Value)
             throw new InvalidDataException("Le sommaire du Sénat ne désigne pas une annexe d’auditions unique du rapport.");
 
-        var snapshot = await ReadAppendixAsync(client, reportUrl, linked, appendix.Title, edition, path, timeout.Token);
+        var snapshot = await ReadAppendixAsync(client, reportUrl, linked, appendix.Title, edition, path, timeout.Token, archiveSession);
         return new SenateHearingEdition(scope, snapshot);
     }
 
@@ -176,6 +183,6 @@ internal sealed partial class SenatHearingObservations
     [GeneratedRegex(@"\A/rap/(?<report>[alr](?<year>[0-9]{2})-(?<number>[0-9]{1,4})(?:-[0-9]{1,4}){0,4})/\k<report>\.html\z")]
     private static partial Regex CoverPath();
 
-    [GeneratedRegex(@"\A/notice-rapport/[0-9]{4}/(?<report>[alr][0-9]{2}-[0-9]{1,4}(?:-[0-9]{1,4}){0,4})-notice\.html\z")]
+    [GeneratedRegex(@"\A/notice-rapport/(?<session>[0-9]{4})/(?<report>[alr](?<year>[0-9]{2})-(?<number>[0-9]{1,4})(?:-[0-9]{1,4}){0,4})-notice\.html\z")]
     private static partial Regex NoticePath();
 }

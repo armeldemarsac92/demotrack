@@ -32,7 +32,8 @@ internal sealed class CanonicalImports(
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _)),
         JorfConnector.Source => selector is "" or "auto" || JorfConnector.IsArchiveSelector(selector),
         AssembleeHearingConnector.Source => selector == "auto" || ParseHearingSelector(selector).HasValue,
-        SenatHearingObservations.Source => selector == "auto" || SenatHearingObservations.IsSupportedSelector(selector),
+        SenatHearingObservations.Source => selector == "auto" || SenatHearingObservations.IsSupportedSelector(selector) ||
+            SenatHearingObservations.ParseArchiveSelector(selector).HasValue,
         CanonicalHatvpParliamentIdentity.Source => selector == "" || (int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture,
             out var count) && count is >= 1 and <= CanonicalHatvpParliamentIdentity.BatchLimit),
         AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => selector == "" ||
@@ -77,7 +78,10 @@ internal sealed class CanonicalImports(
                 return await ImportAssembleeHearingsAsync(selector, token, lease);
             case SenatHearingObservations.Source:
                 if (selector == "auto")
-                    return await ImportRecentSenateHearingsAsync(token, lease);
+                    return await ImportSenateHearingCatalogueAsync(await senateHearings.ReadRecentReportsAsync(token), token, lease);
+                if (SenatHearingObservations.ParseArchiveSelector(selector) is { } window)
+                    return await ImportSenateHearingCatalogueAsync(
+                        await senateHearings.ReadArchivedReportsAsync(window.From, window.Through, token), token, lease);
                 return await store.AcceptSenateHearingAsync(await senateHearings.ReadAsync(selector, token),
                     selector, fromCatalogue: false, token, lease);
             case JorfConnector.Source:
@@ -174,9 +178,9 @@ internal sealed class CanonicalImports(
         return accepted ? summary with { Outcome = "accepted" } : summary;
     }
 
-    private async Task<SnapshotResult> ImportRecentSenateHearingsAsync(CancellationToken token, CollectionLease? lease)
+    private async Task<SnapshotResult> ImportSenateHearingCatalogueAsync(
+        SenateHearingCatalogue catalogue, CancellationToken token, CollectionLease? lease)
     {
-        var catalogue = await senateHearings.ReadRecentReportsAsync(token);
         var summary = new SnapshotResult(null, 0, "no-result", 0);
         var accepted = false;
         var failed = catalogue.InvalidRows.Count > 0;
@@ -188,14 +192,14 @@ internal sealed class CanonicalImports(
             SenateHearingEdition edition;
             try
             {
-                edition = await senateHearings.ReadRecentReportAsync(report, token);
+                edition = await senateHearings.ReadCatalogueReportAsync(report, token);
             }
             catch (Exception error) when (!token.IsCancellationRequested &&
                 error is InvalidDataException or IOException or OperationCanceledException
                     or HttpRequestException { StatusCode: not HttpStatusCode.TooManyRequests })
             {
                 failed = true;
-                logger.LogWarning("Rapport d’audition du Sénat {Report} non importé. {Reason}", report.AbsolutePath, error.Message);
+                logger.LogWarning("Rapport d’audition du Sénat {Report} non importé. {Reason}", report.Url.AbsolutePath, error.Message);
                 continue;
             }
 
@@ -205,16 +209,16 @@ internal sealed class CanonicalImports(
                 {
                     failed = true;
                     logger.LogWarning("La nouvelle édition du rapport du Sénat {Report} ne permet pas de vérifier les affiliations déjà importées.",
-                        report.AbsolutePath);
+                        report.Url.AbsolutePath);
                 }
                 continue;
             }
 
-            var result = await store.AcceptSenateHearingAsync(snapshot, report.AbsoluteUri, fromCatalogue: true, token, lease);
+            var result = await store.AcceptSenateHearingAsync(snapshot, report.Url.AbsoluteUri, fromCatalogue: true, token, lease);
             if (result.Outcome == "no-result")
                 continue;
             logger.LogInformation("Rapport d’audition du Sénat découvert par catalogue {Report} {Outcome}, révision {Revision}. {Count} observations.",
-                report.AbsolutePath, result.Outcome, result.Revision, result.Observations);
+                report.Url.AbsolutePath, result.Outcome, result.Revision, result.Observations);
             accepted |= result.Outcome == "accepted";
             if (result.BatchId is not null && result.Revision >= summary.Revision)
                 summary = summary with { BatchId = result.BatchId, Revision = result.Revision };

@@ -83,7 +83,7 @@ internal static class CanonicalHost
                 or EmployerAffiliationConnector.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|/rap/rapport/page.html>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -97,6 +97,13 @@ internal static class CanonicalHost
             (args.Length != 3 || !CanonicalImports.IsSupported(AssembleeHearingConnector.Source, args[2])))
         {
             Console.Error.WriteLine("Fournir auto ou la date de dépôt au format YYYY-MM-DD, suivie éventuellement de /<clé du rapport>.");
+            return 2;
+        }
+
+        if (args is ["import", SenatHearingObservations.Source, ..] &&
+            (args.Length != 3 || !CanonicalImports.IsSupported(SenatHearingObservations.Source, args[2])))
+        {
+            Console.Error.WriteLine("Fournir auto, une fenêtre inclusive de 31 jours maximum au format YYYY-MM-DD..YYYY-MM-DD ou le chemin d’une annexe du Sénat.");
             return 2;
         }
 

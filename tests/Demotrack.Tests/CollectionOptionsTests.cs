@@ -62,10 +62,11 @@ public sealed class CollectionOptionsTests
         Assert.True(CanonicalImports.IsSupported(schedule.Source, "2024-10-16"));
     }
 
-    [Fact]
-    public void SenateHearingsUseTheDailySenateScheduleAndKeepTheManualAnnexSelector()
+    [Theory]
+    [InlineData("/rap/l25-520/l25-5207.html")]
+    [InlineData("2025-01-01..2025-01-31")]
+    public void SenateHearingsUseTheDailySenateScheduleAndAllowExplicitBackfills(string selector)
     {
-        const string selector = "/rap/l25-520/l25-5207.html";
         var defaults = CanonicalCollectionOptions.Read(new ConfigurationBuilder().Build()).Schedules;
         var schedule = Assert.Single(defaults, job => job.Source == SenatHearingObservations.Source);
         var manualJob = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -82,5 +83,6 @@ public sealed class CollectionOptionsTests
         var configured = Assert.Single(CanonicalCollectionOptions.Read(manualJob).Schedules);
         Assert.Equal(selector, configured.Selector);
         Assert.Equal(SenatConnector.Source, configured.Provider);
+        Assert.Null(configured.Interval);
     }
 }

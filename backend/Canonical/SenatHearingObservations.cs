@@ -50,12 +50,13 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     }
 
     private async Task<ObservationSnapshot?> ReadAppendixAsync(HttpClient client, Uri reportUrl, Uri linked,
-        string title, (string Title, DateOnly Date) edition, Match path, CancellationToken token)
+        string title, (string Title, DateOnly Date) edition, Match path, CancellationToken token,
+        string? archiveSession = null)
     {
         var appendixUrl = new Uri(linked.GetLeftPart(UriPartial.Path));
         var appendixBytes = await DownloadAsync(client, appendixUrl, token);
         using var appendix = await ParseAsync(appendixBytes, token);
-        if (ReadEdition(appendix, reportUrl, path) != edition)
+        if (ReadEdition(appendix, reportUrl, path, archiveSession) != edition)
             throw new InvalidDataException("Le titre ou la date de l’annexe diffère du sommaire du Sénat.");
 
         var anchor = linked.Fragment[1..];
@@ -121,7 +122,8 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         return await new HtmlParser().ParseDocumentAsync(stream, token);
     }
 
-    private static (string Title, DateOnly Date) ReadEdition(IDocument html, Uri reportUrl, Match path)
+    private static (string Title, DateOnly Date) ReadEdition(IDocument html, Uri reportUrl, Match path,
+        string? archiveSession = null)
     {
         var canonical = html.QuerySelectorAll("head link[rel='canonical']");
         var titles = html.QuerySelectorAll("header h1.page-title");
@@ -135,7 +137,9 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         if (dates.Length != 1 || dates[0].ParentElement is not { } notice ||
             DepositNotice().Match(Text(notice)) is not { Success: true } deposit ||
             deposit.Groups["number"].Value.TrimStart('0') != path.Groups["number"].Value.TrimStart('0') ||
-            !deposit.Groups["year"].Value.EndsWith(path.Groups["year"].Value, StringComparison.Ordinal) ||
+            (archiveSession is null
+                ? !deposit.Groups["year"].Value.EndsWith(path.Groups["year"].Value, StringComparison.Ordinal)
+                : deposit.Groups["session"].Value != archiveSession) ||
             Text(dates[0]) != deposit.Groups["date"].Value ||
             !DateOnly.TryParseExact(dates[0].GetAttribute("date"), "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var date) ||
@@ -370,7 +374,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     [GeneratedRegex(@"\A/rap/(?<report>[alr](?<year>[0-9]{2})-(?<number>[0-9]{1,4})(?:-[0-9]{1,4}){0,4})/\k<report>[1-9][0-9]{0,3}\.html\z")]
     private static partial Regex AppendixPath();
 
-    [GeneratedRegex(@"\A(?:Rapport(?: général| d’information| d'information)?|Avis) n° *(?<number>[0-9]{1,4}) \((?<year>[0-9]{4})-[0-9]{4}\),(?: [^,]{1,80},){0,4} déposé le (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\z",
+    [GeneratedRegex(@"\A(?:Rapport(?: général| d’information| d'information)?|Avis) n° *(?<number>[0-9]{1,4}) \((?<session>(?<year>[0-9]{4})-[0-9]{4})\),(?: [^,]{1,80},){0,4} déposé le (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DepositNotice();
 
