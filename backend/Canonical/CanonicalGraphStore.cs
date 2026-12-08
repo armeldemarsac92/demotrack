@@ -110,7 +110,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         )
         """;
 
-    private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, bool declared) => $$"""
+    private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, string edgeSource, bool ordinary = false) => $$"""
         SELECT matched.*
         FROM members
         CROSS JOIN LATERAL (
@@ -118,24 +118,20 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                    {{(outgoing ? "neighbor.entity_id" : "@id")}} AS canonical_to,
                    neighbor.kind AS neighbor_kind, neighbor.display_name AS neighbor_name, kind.value AS published_type,
                    {{(outgoing ? "true" : "false")}} AS outgoing
-            FROM {{(declared ? $"""
-                read_model.declared_graph_edges_at(
-                    CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
-                         THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
-                """ : "read_model.graph_edge")}} AS edge
+            FROM {{edgeSource}} AS edge
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(coalesce(
                 (SELECT DISTINCT pair.organization_anchor_id FROM corroboration AS pair
                  WHERE pair.organization_alias_id = edge.{{otherEnd}}), edge.{{otherEnd}}
             )) AS neighbor
             CROSS JOIN LATERAL (VALUES ({{(outgoing ? "@id::uuid" : "neighbor.entity_id")}})) AS origin(id)
-            CROSS JOIN LATERAL (VALUES ({{(declared ? "edge.relationship_type" : "read_model.public_graph_relationship_type(edge)")}})) AS kind(value)
+            CROSS JOIN LATERAL (VALUES ({{(ordinary ? "read_model.public_graph_relationship_type(edge)" : "edge.relationship_type")}})) AS kind(value)
             WHERE edge.{{localEnd}} = members.entity_id AND edge.edge_id > @after
               AND neighbor.entity_id <> @id
               AND (@RelationshipType::text IS NULL OR edge.relationship_type = @RelationshipType
-                  {{(declared ? "" : """
+                  {{(ordinary ? """
                   OR (@RelationshipType = 'MANAGES' AND edge.relationship_type = 'HOLDS_POSITION_AT'
                       AND edge.source = 'documented-transitions')
-                  """)}})
+                  """ : "")}})
               AND (@RelationshipType::text IS NULL OR kind.value = @RelationshipType)
               AND (@NeighborKind::text IS NULL OR neighbor.kind = @NeighborKind)
               AND ((@FromDate::date IS NULL AND @ToDate::date IS NULL)
@@ -153,7 +149,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                        WHEN 'month' THEN (date_trunc('month', edge.effective_to) + interval '1 month - 1 day')::date
                        ELSE edge.effective_to
                    END, CASE WHEN edge.effective_from IS NULL THEN edge.observed_on END, 'infinity'::date) >= @FromDate::date)
-              {{(declared ? "" : OrdinaryEdgePublication + "\n" + GraphPositionPublication)}}
+              {{(ordinary ? OrdinaryEdgePublication + "\n" + GraphPositionPublication : "")}}
             ORDER BY edge.edge_id LIMIT @limit
         ) AS matched
         """;
@@ -203,26 +199,39 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         CROSS JOIN LATERAL (
             SELECT page.edge_id, page.observation_id, page.fact_kind, page.source, page.revision, page.title, page.observed_on,
                    page.effective_from, page.effective_to, page.effective_from_precision, page.effective_to_precision,
-                   page.assertion_kind, page.locator, page.document_id
+                   page.assertion_kind, page.locator, page.document_id, 0 AS precedence
             UNION ALL
             SELECT support.edge_id, support.observation_id, support.fact_kind, support.source, support.revision,
                    support.title, support.observed_on, support.effective_from, support.effective_to,
                    support.effective_from_precision, support.effective_to_precision,
-                   support.assertion_kind, support.locator, support.document_id
+                   support.assertion_kind, support.locator, support.document_id, 1
             FROM corroboration AS pair
             JOIN read_model.graph_edge AS support ON support.edge_id = pair.supporting_edge_id
             WHERE (pair.primary_edge_id, pair.canonical_id) = (page.edge_id, page.canonical_from)
+            UNION ALL
+            SELECT registration.edge_id, unit.id, unit.kind, batch.source, batch.revision,
+                   NULL, unit.observed_on, NULL, NULL, NULL, NULL, unit.assertion_kind, unit.locator, batch.document_id, 1
+            FROM knowledge.organization_registration AS registration
+            JOIN ingestion.observation AS unit ON unit.id = registration.legal_unit_observation_id
+            JOIN ingestion.batch AS batch ON batch.id = unit.batch_id
+            WHERE page.published_type = 'REGISTERED_UNDER'
+              AND (registration.edge_id, registration.organization_observation_id) = (page.edge_id, page.observation_id)
         ) AS proof
         JOIN ingestion.observation AS observation ON observation.id = proof.observation_id
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
         JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, proof.document_id)
         LEFT JOIN ingestion.position_observation AS detail ON proof.fact_kind = 'position' AND detail.observation_id = proof.observation_id
-        ORDER BY page.edge_id, (proof.edge_id <> page.edge_id), proof.edge_id
+        ORDER BY page.edge_id, proof.precedence, proof.edge_id
         """;
 
     private static string IncidentEdgesForDirection(string localEnd, string otherEnd, bool outgoing) =>
-        IncidentEdges(localEnd, otherEnd, outgoing, declared: false) + "\nUNION ALL\n" +
-        IncidentEdges(localEnd, otherEnd, outgoing, declared: true);
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.graph_edge", ordinary: true) + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, $"""
+            read_model.declared_graph_edges_at(
+                CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
+                     THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
+            """) + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_registration_graph_edge");
 
     private static readonly string OutgoingEdges = IncidentEdgesForDirection("from_id", "to_id", outgoing: true);
     private static readonly string IncomingEdges = IncidentEdgesForDirection("to_id", "from_id", outgoing: false);

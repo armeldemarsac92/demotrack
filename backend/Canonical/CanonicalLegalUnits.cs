@@ -138,32 +138,29 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
                    proof.document_references AS OtherReferences
             FROM read_model.identity AS entry
             CROSS JOIN LATERAL (
-                SELECT id, external_id, locator, document_references, assertion_kind
+                SELECT id, external_id, locator, document_references
                 FROM ingestion.public_observation
                 WHERE id = entry.observation_id
                 LIMIT 1
             ) AS proof
             JOIN ingestion.organization_observation AS detail ON detail.observation_id = proof.id
-            JOIN ingestion.document AS document ON document.id = entry.document_id
+            LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+            JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, entry.document_id)
             JOIN LATERAL (
                 SELECT link.siren
                 FROM read_model.lobbying_legal_unit_identity_evidence AS link
                 WHERE entry.source = 'lobbying' AND (link.alias_id, link.alias_observation_id) = (entry.entity_id, proof.id)
                 UNION ALL
-                SELECT min(substr(identifier, 7)) AS siren
-                FROM (SELECT DISTINCT unnest(detail.registry_identifiers) AS identifier) AS keys
-                WHERE entry.source <> 'lobbying' AND starts_with(identifier, 'siren:')
-                HAVING count(*) = 1
-            ) AS registry ON NOT EXISTS (
-                SELECT FROM unnest(detail.registry_identifiers) AS keys(identifier)
-                WHERE starts_with(identifier, 'siret:') AND substr(identifier, 7, 9) <> registry.siren
-            )
-            JOIN read_model.legal_unit AS unit ON unit.siren = registry.siren
+                SELECT registration.siren
+                FROM read_model.organization_registration AS registration
+                WHERE entry.source = 'dila' AND (registration.organization_id, registration.organization_observation_id)
+                    = (entry.entity_id, proof.id)
+                UNION ALL
+                SELECT right(entry.source_entity_id, 9) WHERE entry.source = 'entreprises'
+            ) AS registry ON true
+            JOIN read_model.verified_legal_unit_registration AS unit ON unit.siren = registry.siren
             WHERE entry.entity_id = @id AND entry.kind = 'organization'
-              AND (entry.source = 'lobbying' OR entry.observation_id = unit.observation_id OR
-                (entry.source = 'dila' AND detail.organization_kind = 'administrative_service'
-                 AND detail.invalid_siret IS NOT TRUE AND proof.assertion_kind = 'official_record'
-                 AND read_model.source_edition_is_current(entry.source, entry.revision)))
+              AND (entry.source <> 'entreprises' OR entry.observation_id = unit.observation_id)
             LIMIT 2
             """, new { id }, commandTimeout: 2, cancellationToken: token),
             (unit, proof) => new OrganizationLegalUnit(unit.ToEntry(), proof), splitOn: "OrganizationId");

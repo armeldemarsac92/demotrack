@@ -208,6 +208,11 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
                 JOIN ingestion.source AS accepted ON (accepted.key, accepted.revision) = (edge.source, edge.revision)
                 WHERE (edge.edge_id, edge.observation_id, edge.source, edge.revision) =
                     (@EdgeId, candidate.id, candidate.source, candidate.revision)
+                UNION ALL
+                SELECT registration.organization_id, registration.legal_unit_id
+                FROM read_model.organization_registration AS registration
+                WHERE registration.edge_id = @EdgeId
+                  AND candidate.id IN (registration.organization_observation_id, registration.legal_unit_observation_id)
             ) AS edge
             CROSS JOIN LATERAL read_model.resolve_graph_node(edge.from_id) AS origin
             CROSS JOIN LATERAL read_model.resolve_graph_node(edge.to_id) AS destination

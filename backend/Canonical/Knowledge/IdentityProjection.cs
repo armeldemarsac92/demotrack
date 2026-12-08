@@ -102,6 +102,13 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token, rebuild);
             }
             await OfficialPositionAffiliationRule.RefreshPublicationAsync(connection, transaction, message.Source, scope, token);
+            if (message.Source is DilaConnector.Source or EntrepriseConnector.Source)
+            {
+                await connection.ExecuteAsync(new CommandDefinition(
+                    IdentityResolution.Lock + "\nSELECT knowledge.refresh_organization_registrations(@siren)",
+                    new { siren = message.Source == EntrepriseConnector.Source ? scope : null },
+                    transaction, cancellationToken: token));
+            }
             // The original consumer committed these durable requests with its receipt.
             if (!current.Received)
                 await EnrichmentAdmission.QueueAsync(connection, transaction, message, token);
