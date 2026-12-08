@@ -1,3 +1,4 @@
+using System.Data;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
@@ -13,10 +14,10 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.quality");
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await connection.ExecuteAsync(new CommandDefinition("SET TRANSACTION READ ONLY; SET LOCAL jit = off", transaction: transaction,
             cancellationToken: token));
-        var report = await connection.QuerySingleAsync<IntegrityReport>(new CommandDefinition("""
+        using var results = await connection.QueryMultipleAsync(new CommandDefinition("""
             WITH readable_proofs AS MATERIALIZED (
                 SELECT id FROM ingestion.public_observation WHERE kind IN ('relationship', 'nominal_decision')
             ), unproved_relationships AS MATERIALIZED (
@@ -113,10 +114,17 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                    (SELECT count(*) FROM unproved_identity_decisions) AS ConfirmedIdentityDecisionsWithoutCurrentProof,
                    (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'ambiguous') AS AmbiguousIdentityCandidates,
                    (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'contradicted') AS ContradictedIdentityCandidates;
+
+            SELECT method, rule_version AS RuleVersion, state, count(*) AS Count
+            FROM knowledge.identity_candidate
+            GROUP BY method, rule_version, state
+            ORDER BY method, rule_version, state;
             """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName }, transaction,
             commandTimeout: 45, cancellationToken: token));
+        var report = await results.ReadSingleAsync<IntegrityReport>();
+        var decisionCounts = (await results.ReadAsync<IdentityDecisionCount>()).AsList();
         await transaction.CommitAsync(token);
-        return report;
+        return report with { IdentityDecisions = decisionCounts };
     }
 
     public async Task<IReadOnlyList<DocumentaryReviewCount>> DocumentaryReviewStatusAsync(CancellationToken token)
@@ -266,10 +274,15 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record DocumentaryReviewCount(string Source, string Kind, long Count);
 
+    public sealed record IdentityDecisionCount(string Method, int RuleVersion, string State, long Count);
+
     public sealed record IntegrityReport(DateTime CheckedAt, long ReadableRelationshipsWithoutProof,
         long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
         long PublishedImportsAwaitingReceipt, long ConfirmedIdentityDecisionsWithoutCurrentProof,
-        long AmbiguousIdentityCandidates, long ContradictedIdentityCandidates);
+        long AmbiguousIdentityCandidates, long ContradictedIdentityCandidates)
+    {
+        public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
+    }
 
     private const string RedactCadaAssertions = """
         INSERT INTO ingestion.withdrawal (source, scope, external_id)
