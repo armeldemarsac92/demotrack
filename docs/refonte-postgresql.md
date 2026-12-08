@@ -767,6 +767,10 @@ Les paliers à 10 et 500 utilisateurs ont réutilisé le même processus API. Le
 
 Après l’essai, `canonical quality` a contrôlé 55 preuves de faits de carrière sans écart. Le rapport compte zéro relation ou décision lisible sans preuve, zéro rapprochement confirmé sans preuve courante, zéro lot sans événement de boîte d’envoi et zéro publication en attente de reçu.
 
+## Reconstruction du corpus de référence
+
+La copie de qualification restaure les 85 lots acceptés du corpus local de référence. Elle réunit 20 sources, 79 éditions actives et six éditions remplacées. Les retraits déjà présents dans le corpus sont conservés. Une base PostgreSQL 18 vierge a également reçu les 142 scripts de migration, jusqu’à la migration 143. L’API a répondu avec l’état `ready` et l’annuaire a renvoyé une liste vide.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
