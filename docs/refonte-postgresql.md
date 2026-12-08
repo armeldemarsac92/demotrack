@@ -1097,6 +1097,24 @@ La recherche ciblée du Sénat examine jusqu’à trois rapports et trois compte
 
 Le lecteur HATVP extrait désormais les projets nominatifs auprès d’un syndicat professionnel ou d’un groupement d’intérêt économique dans les formulations testées. Un avis ultérieur qui identifie une fonction exercée et cite l’avis initial de la même personne atteste cette fonction à la date du nouvel avis. L’exercice chez KLESIA est ainsi attesté au 22 janvier 2026 avec des dates de début et de fin inconnues. Le nouveau projet cité dans le même document conserve sa visibilité restreinte. Le contrôle du lecteur a porté sur trois PDF officiels. [Avis HATVP de 2024](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/06/2024-A-155-Charlotte-Parez.pdf#page=1) · [Avis HATVP de 2026](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/02/2026-A-20-Charlotte-Parez.pdf#page=1)
 
+### Recherche ciblée dans les rapports de l’Assemblée
+
+La file peut interroger l’index public de l’Assemblée avec le nom déjà public d’une personne dont le dossier requiert une attestation d’exercice. Elle recoupe les références et les dates de dépôt de la première page avec le catalogue officiel. Elle examine jusqu’à six rapports éligibles d’après la date de publication web du catalogue. Les rapports d’information utilisent la même validation de couverture et la même projection que les rapports de l’Assemblée déjà pris en charge. La recherche partage le délai de reprise du fournisseur avec les collectes planifiées. [Index public de l’Assemblée nationale](https://www2.assemblee-nationale.fr/recherche/simple)
+
+Le premier passage de la file ordinaire a traité la seule demande ouverte et consigné une absence de pièce exploitable. Lors d’un contrôle ciblé sur un dossier connu, le retrait temporaire de l’ancienne annexe a ouvert une demande. La file a trouvé et importé le rapport d’information 3074 en révision 111. Son lot a été acquitté. L’API rend la fonction de responsable des affaires publiques et le passage source avec la date de publication du 22 juillet 2026. La mention désigne le Groupe TF1. Le rattachement de la mention à une unité légale suit les preuves ordinaires du résolveur. L’ancien document a été restauré à la fin du contrôle. [Rapport d’information n° 3074](https://www.assemblee-nationale.fr/dyn/opendata/RINFANR5L17B3074.html#_Toc256000044)
+
+### Formulations des projets et nominations de cabinet
+
+Le lecteur HATVP 28 extrait les projets auprès d’une société décrite dans une apposition, en conservant la dénomination et le titre indiqués. Deux avis issus du lot initial ont été relus après une avance de priorité limitée à la base de qualification. Les révisions 307 et 308 ont reçu leur acquittement. Les deux projets conservent leur visibilité restreinte et chaque lot conserve sa fonction de cabinet publique. Les priorités d’origine ont été restaurées. [Avis HATVP n° 2024-275](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/12/2024-A-275-Renan-Quiniou.pdf#page=1) · [Avis HATVP n° 2024-56](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/03/2024-A-56-Edouard-Schmidt.pdf#page=1)
+
+Le contrôle du stock JORF a confirmé la présence du texte signé et de l’article de nomination du premier dossier. Le lecteur 21 reconnaît la casse du titre de composition du cabinet et les intertitres « Pôle » dans un article où le contexte signé a été établi. La migration 200 prolonge l’application des clés de retrait aux mêmes octets. [Arrêté de composition du cabinet du Premier ministre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000049171712)
+
+### Démarrage sur base vierge et vérification des anciens imports
+
+Sur l’arbre `12e7151`, la commande de migration a appliqué 199 fichiers jusqu’à `200_jorf_reader_21_withdrawal_keys.sql` sur une base PostgreSQL vierge. L’API a démarré et sa route `/health` a répondu HTTP 200 avec l’état `ready`.
+
+La base de qualification conserve deux lots historiques issus du manifeste de biographies sélectionnées. Ces lots comprennent 55 observations de visibilité publique, dont 11 fonctions projetées dans l’édition courante. Ils relèvent des contrôles historiques sur des documents sélectionnés et sont écartés du décompte des découvertes autonomes.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
