@@ -84,7 +84,7 @@ internal sealed partial class JorfConnector
         };
     }
 
-    private static List<JorfFact> ReadGovernmentFacts(string id, string path, string[] excerpts)
+    internal static List<JorfFact> ReadGovernmentFacts(string id, string path, string[] excerpts)
     {
         var facts = new List<JorfFact>();
         if (excerpts.Length < 2)
@@ -100,6 +100,7 @@ internal sealed partial class JorfConnector
         }
 
         var delegation = appointment.Groups["delegation"].Value;
+        var includesCouncilParticipation = appointment.Groups["councilParticipation"].Success;
         var acceptedRole = delegation.Length > 0 ? GovernmentDelegatedRemit() : GovernmentMinisterialRole();
         var headingLocator = ArticleLocator(path, id, 0);
         var headingDate = ReadEffectiveDate(heading);
@@ -116,8 +117,31 @@ internal sealed partial class JorfConnector
             }
 
             var member = GovernmentAppointee().Match(excerpt);
-            var role = member.Groups["role"].Value;
-            if (!member.Success || !acceptedRole.IsMatch(role) || OtherCabinetSubject().IsMatch(role) ||
+            var lastIndex = index;
+            if (includesCouncilParticipation && !acceptedRole.IsMatch(member.Groups["role"].Value))
+            {
+                member = GovernmentHighCommissionerAppointee().Match(excerpt);
+                if (!member.Success && excerpt.EndsWith('.') && index + 1 < excerpts.Length)
+                {
+                    var continuation = Whitespace().Replace(excerpts[index + 1], " ").Trim();
+                    var combined = $"{excerpt} {continuation}";
+                    if (combined.Length <= 700)
+                    {
+                        member = GovernmentHighCommissionerAppointee().Match(combined);
+                        if (member.Success)
+                        {
+                            excerpt = combined;
+                            lastIndex++;
+                        }
+                    }
+                }
+            }
+
+            var delegatedTo = member.Groups["delegatedTo"];
+            var role = member.Groups["role"].Value + delegatedTo.Value;
+            if (!member.Success || (!delegatedTo.Success && !acceptedRole.IsMatch(role)) ||
+                (delegatedTo.Success && excerpt.StartsWith("Mme ", StringComparison.Ordinal) !=
+                    (member.Groups["pronoun"].Value == "Elle")) || OtherCabinetSubject().IsMatch(role) ||
                 CompoundDecision().IsMatch(excerpt) || CabinetDateMention().IsMatch(role))
             {
                 break;
@@ -135,7 +159,8 @@ internal sealed partial class JorfConnector
                 break;
             }
             facts.Add(CreateFact(id, path, index, "nomination", member.Groups["name"].Value, excerpt,
-                effectiveAt, headingLocator, heading, role));
+                effectiveAt, headingLocator, heading, role, lastIndex));
+            index = lastIndex;
             if (excerpt.EndsWith('.'))
             {
                 break;
@@ -164,7 +189,7 @@ internal sealed partial class JorfConnector
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex GovernmentEffectiveDateMention();
 
-    [GeneratedRegex(@"\ASont nommé(?:e)?s (?:ministres|membres du Gouvernement|(?:ministres délégué(?:e)?s)(?<delegation> auprès du Premier ministre)(?: et participent au conseil des ministres)?)" +
+    [GeneratedRegex(@"\ASont nommé(?:e)?s (?:ministres|membres du Gouvernement(?<councilParticipation> et participent au conseil des ministres pour les affaires relevant de leurs attributions)?|(?:ministres délégué(?:e)?s)(?<delegation> auprès du Premier ministre)(?: et participent au conseil des ministres)?)" +
         @"(?:,? à compter du " + CalendarDatePattern + @")? *:\z", RegexOptions.CultureInvariant)]
     private static partial Regex GovernmentAppointmentHeading();
 
@@ -172,7 +197,15 @@ internal sealed partial class JorfConnector
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex GovernmentAppointee();
 
-    [GeneratedRegex(@"\A(?:(?:garde des sceaux, )?ministre|secrétaire d['’]État)\b",
+    [GeneratedRegex(@"\A" + NamePattern +
+        @", (?<role>haute?-commissaire (?:au |aux |à la |à l['’]|pour )\p{L}[^.:;,!?«»]*?)" +
+        @"(?<effective>,? à compter du " + CalendarDatePattern + @")?\. " +
+        @"(?:(?<pronoun>Il) est délégué|(?<pronoun>Elle) est déléguée)" +
+        @"(?<delegatedTo> auprès (?:du Premier ministre|(?:du ministre|de la ministre)(?: (?:de |du |des |d['’])\p{L}[^.:;,!?«»]*?)?)) *[.;]\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex GovernmentHighCommissionerAppointee();
+
+    [GeneratedRegex(@"\A(?:(?:garde des sceaux, )?ministre|secrétaire d['’][ÉE]tat)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex GovernmentMinisterialRole();
 

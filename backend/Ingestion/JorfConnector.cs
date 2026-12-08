@@ -31,7 +31,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 10;
+    internal const int ExtractionVersion = 11;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -515,16 +515,19 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     }
 
     private static JorfFact CreateFact(string id, string path, int index, string kind, string name, string excerpt,
-        string? effectiveAt, string? contextLocator = null, string? contextExcerpt = null, string? governmentRole = null)
+        string? effectiveAt, string? contextLocator = null, string? contextExcerpt = null, string? governmentRole = null,
+        int? lastIndex = null)
     {
         var statement = contextExcerpt is null ? excerpt : $"{contextExcerpt}\n{excerpt}";
         var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{id}\n{kind}\n{statement}")));
         return new JorfFact($"jorf:fact:{key}", kind, name, effectiveAt, id,
-            ArticleLocator(path, id, index), excerpt, contextLocator, contextExcerpt, governmentRole);
+            ArticleLocator(path, id, index, lastIndex), excerpt, contextLocator, contextExcerpt, governmentRole);
     }
 
-    private static string ArticleLocator(string path, string id, int index) =>
-        $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment {index + 1} ({id})";
+    private static string ArticleLocator(string path, string id, int index, int? lastIndex = null) =>
+        lastIndex > index
+            ? $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segments {index + 1}–{lastIndex + 1} ({id})"
+            : $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment {index + 1} ({id})";
 
     private static string[] ArticleLines(XElement content)
     {
