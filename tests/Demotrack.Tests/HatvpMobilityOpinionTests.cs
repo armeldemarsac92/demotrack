@@ -371,6 +371,8 @@ public sealed class HatvpMobilityOpinionTests
     [InlineData("Madame Durand", "société anonyme Atelier Nord,", "Atelier Nord", "société anonyme", null)]
     [InlineData("Madame Durand", "société anonyme (SA) Atelier Nord", "Atelier Nord", "société anonyme", null)]
     [InlineData("Madame Durand", "société anonyme (SA) Atelier Nord (AN1)", "Atelier Nord", "société anonyme", "AN1")]
+    [InlineData("L’intéressée", "société par actions simplifiée unipersonnelle (SASU) Atelier Nord", "Atelier Nord", "société par actions simplifiée", null)]
+    [InlineData("L’intéressée", "société anonyme Atelier Nord, agence spécialisée en communication,", "Atelier Nord", "société anonyme", null)]
     [InlineData("Madame Durand", "société Atelier Nord (AN1)", "Atelier Nord (AN1)", "société", null)]
     [InlineData("L’intéressée", "Fédération nationale des métiers du cycle (FNMC), dont l’objet social est la représentation et la défense des entreprises du secteur,", "Fédération nationale des métiers du cycle (FNMC)", "fédération", null)]
     public void RecordsTheNamedApplicantsProjectAsAPrivateDatedClue(string applicant, string organizationText,
@@ -458,6 +460,36 @@ public sealed class HatvpMobilityOpinionTests
             ? new HatvpPlannedMove("directrice des opérations", "Atelier Nord", "Page 1, paragraphe 1, phrase 3", "société anonyme")
             : null;
         Assert.Equal(expected, subject.PlannedMove);
+    }
+
+    [Fact]
+    public void ReadsAProjectWithTheRoleBeforeASingleShareholderCompany()
+    {
+        var page = PreviousOfficePage("L’intéressée souhaite rejoindre, en qualité de directrice France, " +
+            "la société par actions simplifiée unipersonnelle Atelier Nord, spécialisée dans la fabrication de vélos.");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+
+        Assert.Equal(new HatvpPlannedMove("directrice France", "Atelier Nord", "Page 1, paragraphe 1, phrase 2",
+            "société par actions simplifiée"), subject.PlannedMove);
+    }
+
+    [Theory]
+    [InlineData("l’intéressée", "", "", true)]
+    [InlineData("Madame Martin", "", "", false)]
+    [InlineData("l’intéressée", "", " puis a proposé un emploi à Madame Martin", false)]
+    [InlineData("l’intéressée", " et Madame Martin a exercé les mêmes fonctions", "", false)]
+    public void KeepsTheProjectWithTheSameApplicantAfterAnEarlierCabinetRole(
+        string applicant, string secondPerson, string differentRole, bool accepted)
+    {
+        var page = PreviousOfficePage($"Auparavant, du 1er novembre 2021 au 19 mai 2022, {applicant} a exercé les fonctions " +
+            $"de cheffe adjointe de cabinet{secondPerson}, chargée des relations avec les élus locaux, au sein du cabinet de Madame de Valmont, " +
+            $"lorsque celle-ci était ministre de la transformation et de la fonction publiques{differentRole}. " +
+            "L’intéressée souhaite rejoindre, en qualité de directrice des affaires institutionnelles, la société par actions simplifiée Atelier Nord.");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+
+        Assert.Single(subject.Offices);
+        Assert.Equal(accepted ? new HatvpPlannedMove("directrice des affaires institutionnelles", "Atelier Nord",
+            "Page 1, paragraphe 1, phrase 3", "société par actions simplifiée") : null, subject.PlannedMove);
     }
 
     [Fact]
@@ -818,8 +850,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:22:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:22:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:23:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:23:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

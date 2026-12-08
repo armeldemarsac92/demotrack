@@ -55,7 +55,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string HighCommissionerRole = $@"haut(?:e)?-commissaire (?:(?:au|aux|à) |en charge de |chargé(?:e)? (?:de|du|des) ){CommissionerSector}, délégué(?:e)? auprès (?:du|de la) (?<organization>ministre (?:(?:de|du|des|aux) |d'|chargé(?:e)? (?:de|du|des) ){CommissionerSector})";
     private const string OrganizationNameCharacters = @"[\p{L}\p{M}\p{Nd}' &-]";
     private const string PlannedOrganization = $@"(?<company>(?-i:\p{{Lu}}){OrganizationNameCharacters}{{1,119}})";
-    private const string PlannedOrganizationType = @"(?:(?<type>société anonyme)(?: \(SA\))?|(?<type>société par actions simplifiée)(?: \(SAS\))?|(?<type>société)(?! (?:anonyme|par actions)\b))";
+    private const string PlannedOrganizationType = @"(?:(?<type>société anonyme)(?: \(SA\))?|(?<type>société par actions simplifiée)" +
+        @"(?: unipersonnelle(?: \(SASU\))?| \(SAS\))?|(?<type>société)(?! (?:anonyme|par actions)\b))";
     private const string PlannedNamedOrganization = $@"(?<company>(?<type>(?-i:Fédération|Association)) (?<name>\p{{L}}{OrganizationNameCharacters}{{0,106}}[\p{{L}}\p{{M}}\p{{Nd}}]))";
     private const string PlannedTitle = @"(?<title>\p{L}[\p{L}\p{M}\p{Nd}' &-]{1,149})(?<scope> \(périmètre \p{L}[\p{L}\p{M}' -]{0,40}\))?";
     private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
@@ -228,8 +229,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 if (office is not null)
                     offices.Add(office);
 
-                if ((clauses.Length == 1 && office is not null) ||
-                    (clause == 0 && index == sentences.Length - 2 && NamesApplicantInEarlierOffice(sentences[index], namedApplicant)))
+                var previousCabinet = clauses.Length == 1 && namedParty.Success && datedOfficeRole is not null
+                    && EarlierCabinetPortfolio().IsMatch(datedOfficeRole);
+                if ((clauses.Length == 1 && office is not null) || (clause == 0 && index == sentences.Length - 2 &&
+                    (previousCabinet || NamesApplicantInEarlierOffice(sentences[index], namedApplicant))))
                     lastApplicantOfficeSentence = index;
 
                 // A dated office can establish continuity even if its title is outside the public office parser.
@@ -722,7 +725,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private static partial Regex SentenceBoundary();
 
     [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} {PlannedOrganization}|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization})" +
-        $@"(?<acronym> \((?<employerFirstAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))?(?:, (?<description>(?:spécialisée (?:dans|en)|dont l'objet social est|" +
+        $@"(?<acronym> \((?<employerFirstAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))?(?:, (?<description>(?:(?:agence )?spécialisée (?:dans|en)|dont l'objet social est|" +
         $@"(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}), |,? )en qualité de {PlannedTitle}\.\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedSentence();
@@ -738,6 +741,11 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         $@"(?<title>directrice générale de l'(?<branchName>(?-i:Institut) {PortfolioPart}))(?<scope> \((?<branchAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))\.\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedAssociationInstitute();
+
+    [GeneratedRegex($@"\A{CabinetTitle}(?: (?:de|du) cabinet)?(?:, chargé(?:e)? {Portfolio})?,? au sein du cabinet de " +
+        $@"(?:Monsieur|Madame) (?:de |du |des |d')?(?-i:{NamePart}(?: (?:de |du |des |d')?{NamePart}){{0,3}}), " +
+        $@"lorsque (?:celui|celle)-ci était ministre {Portfolio}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex EarlierCabinetPortfolio();
 
     [GeneratedRegex($@"\Aa, {Period}, (?:exercé|occupé) {OfficeNoun} (?<role>[^,;.!?]+(?: {NamedCabinetAttribution}[^,;.!?]+(?:, [^,;.!?]+)*)?)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex IntroductoryOffice();
