@@ -1,0 +1,398 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
+
+namespace Demotrack.Ingestion;
+
+internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clients, TimeProvider clock)
+{
+    public const string Source = "assemblee-hearings";
+    internal static readonly Uri CatalogueUrl = new(
+        "https://data.assemblee-nationale.fr/static/openData/repository/17/loi/dossiers_legislatifs/Dossiers_Legislatifs.json.zip");
+    private const string DocumentDirectory = "json/document/";
+    private const int MaxWindowDays = 31;
+    private const int MaxCatalogueBytes = 32 * 1024 * 1024;
+    private const int MaxEntryBytes = 1024 * 1024;
+    private const int MaxCatalogueEntries = 20_000;
+    private const long MaxExpandedDocumentBytes = 64 * 1024 * 1024;
+    private const int MaxReportBytes = 12 * 1024 * 1024;
+    private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+
+    public async Task<IReadOnlyList<AssembleeHearingReport>> ReadCatalogueAsync(
+        DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    {
+        if (to < from || to.DayNumber - from.DayNumber >= MaxWindowDays)
+        {
+            throw new ArgumentOutOfRangeException(nameof(to), $"La fenêtre de dépôt doit couvrir de 1 à {MaxWindowDays} jours.");
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(1));
+        var archiveBytes = await DownloadAsync(CatalogueUrl, MaxCatalogueBytes, timeout.Token);
+        using var archive = new ZipArchive(new MemoryStream(archiveBytes), ZipArchiveMode.Read);
+        if (archive.Entries.Count > MaxCatalogueEntries)
+        {
+            throw new InvalidDataException("Le catalogue de l’Assemblée contient trop de fichiers.");
+        }
+
+        var entries = archive.Entries.Where(entry => entry.FullName.StartsWith(DocumentDirectory, StringComparison.Ordinal)
+            && entry.FullName.EndsWith(".json", StringComparison.Ordinal)
+            && !entry.FullName.AsSpan(DocumentDirectory.Length).Contains('/')).ToArray();
+        if (entries.Length == 0 || entries.Any(entry => entry.Length is <= 0 or > MaxEntryBytes) ||
+            entries.Sum(entry => entry.Length) > MaxExpandedDocumentBytes ||
+            entries.DistinctBy(entry => entry.FullName, StringComparer.Ordinal).Count() != entries.Length)
+        {
+            throw new InvalidDataException("Les documents du catalogue de l’Assemblée sont vides, dupliqués ou hors limites.");
+        }
+
+        var reports = new Dictionary<string, AssembleeHearingReport>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            timeout.Token.ThrowIfCancellationRequested();
+            await using var stream = entry.Open();
+            var bytes = new byte[checked((int)entry.Length)];
+            await stream.ReadExactlyAsync(bytes, timeout.Token);
+            if (stream.ReadByte() != -1)
+            {
+                throw new InvalidDataException("La taille du document diffère de la taille annoncée dans l’archive.");
+            }
+
+            using var json = JsonDocument.Parse(bytes);
+            var document = Property(json.RootElement, "document");
+            var rootKey = String(document, "uid");
+            if (rootKey is null || entry.FullName != $"{DocumentDirectory}{rootKey}.json")
+            {
+                throw new InvalidDataException("Un identifiant de l’Assemblée ne correspond pas à son fichier dans l’archive.");
+            }
+
+            CollectReports(document, rootKey, from, to, reports);
+        }
+
+        return reports.Values.OrderBy(report => report.DepositDate)
+            .ThenBy(report => report.Key, StringComparer.Ordinal).ToArray();
+    }
+
+    public async Task<AssembleeHearingReportRead> ReadReportAsync(
+        string reportKey, AssembleeHearingReport observed, CancellationToken cancellationToken)
+    {
+        if (!IsReportKey(reportKey) || reportKey != observed.Key)
+        {
+            throw new ArgumentException("La clé du rapport doit correspondre au document du catalogue.", nameof(reportKey));
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        var url = observed.HtmlUrl;
+        var bytes = await DownloadAsync(url, MaxReportBytes, timeout.Token, "text/html");
+        var ending = Encoding.UTF8.GetString(bytes.AsSpan(Math.Max(0, bytes.Length - 256)));
+        if (!ReportEnding().IsMatch(ending))
+        {
+            throw new InvalidDataException("Le document HTML de l’Assemblée est incomplet.");
+        }
+
+        using var stream = new MemoryStream(bytes);
+        using var html = await new HtmlParser().ParseDocumentAsync(stream, timeout.Token);
+        ValidateReportCover(html, observed);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var source = new SourceDocument($"{Source}:{reportKey}:{hash}", "Assemblée nationale", "Rapports et avis parlementaires",
+            reportKey, url.AbsoluteUri, observed.Title, clock.GetUtcNow().ToString("O"), observed.PublishedAt?.ToString("O"),
+            $"{reportKey}.html", "Licence ouverte Etalab", hash);
+        var affiliations = ReadAffiliations(html, reportKey, timeout.Token);
+        return new AssembleeHearingReportRead(observed, source, affiliations);
+    }
+
+    internal static bool IsReportKey(string? key) => key is not null && ReportKey().IsMatch(key);
+
+    internal static Uri OfficialReportUrl(string key) => IsReportKey(key)
+        ? new Uri($"https://www.assemblee-nationale.fr/dyn/opendata/{key}.html")
+        : throw new ArgumentException("La clé du rapport de l’Assemblée est invalide.", nameof(key));
+
+    private static void CollectReports(JsonElement document, string rootKey, DateOnly from, DateOnly to,
+        Dictionary<string, AssembleeHearingReport> reports)
+    {
+        var key = String(document, "uid");
+        var type = String(Property(Property(document, "classification"), "type"), "code");
+        if (key is not null && IsReportKey(key) && (key == rootKey || key.StartsWith(rootKey + "-", StringComparison.Ordinal))
+            && (type is null || (type is "AVIS" or "RAPP" && key.StartsWith(type, StringComparison.Ordinal))))
+        {
+            var chrono = Property(Property(document, "cycleDeVie"), "chrono");
+            var deposit = String(chrono, "dateDepot");
+            var title = String(Property(document, "titres"), "titrePrincipal")?.Trim();
+            if (TryReadDepositDate(deposit, out var depositedOn) && !string.IsNullOrWhiteSpace(title) &&
+                depositedOn >= from && depositedOn <= to)
+            {
+                var publication = String(chrono, "datePublicationWeb");
+                var hasPublication = TryReadProviderTimestamp(publication, out var parsedPublication);
+                if (publication is not null && !hasPublication)
+                {
+                    throw new InvalidDataException($"La date de publication web du rapport {key} est invalide.");
+                }
+
+                DateTimeOffset? publishedAt = hasPublication ? parsedPublication : null;
+                if (!reports.TryAdd(key, new AssembleeHearingReport(key, title, depositedOn, publishedAt)))
+                {
+                    throw new InvalidDataException($"La clé du rapport {key} est dupliquée dans le catalogue.");
+                }
+            }
+        }
+
+        var divisions = Property(Property(document, "divisions"), "division");
+        if (divisions.ValueKind == JsonValueKind.Object)
+        {
+            CollectReports(divisions, rootKey, from, to, reports);
+        }
+        else if (divisions.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var division in divisions.EnumerateArray())
+            {
+                CollectReports(division, rootKey, from, to, reports);
+            }
+        }
+    }
+
+    private static void ValidateReportCover(IDocument html, AssembleeHearingReport report)
+    {
+        var cover = html.QuerySelectorAll("body > .assnatSection1 p").Take(32)
+            .Select(paragraph => NormalizeText(CoverText(paragraph))).ToArray();
+        var key = ReportKey().Match(report.Key);
+        var number = key.Groups["number"].Value.TrimStart('0');
+        var kind = key.Groups["kind"].Value == "AVIS" ? "AVIS" : "RAPPORT";
+        if (!cover.Any(line => CoverNumber().Match(line) is { Success: true } match &&
+                match.Groups["number"].Value.TrimStart('0') == number) ||
+            !cover.Contains("ASSEMBLÉE NATIONALE", StringComparer.OrdinalIgnoreCase) ||
+            !cover.Any(line => CoverRegistration().Match(line) is { Success: true } registration &&
+                DateOnly.TryParseExact(registration.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.OrdinalIgnoreCase),
+                    "d MMMM yyyy", French, DateTimeStyles.None, out var date) && date == report.DepositDate) ||
+            !cover.Contains(kind, StringComparer.OrdinalIgnoreCase) ||
+            !MatchesCoverDivisions(cover, key.Groups["division"].Captures) ||
+            !html.QuerySelectorAll("body > div[class^='assnatSection']").Where(section => ReportBodySection().IsMatch(section.ClassName ?? ""))
+                .Any(section => section.QuerySelectorAll("p").Any(paragraph => Text(paragraph).Any(char.IsLetter))))
+        {
+            throw new InvalidDataException($"L’export HTML ne contient pas la couverture et le corps du rapport {report.Key}.");
+        }
+    }
+
+    private static bool MatchesCoverDivisions(string[] cover, CaptureCollection divisions)
+    {
+        var printed = cover.Select(line => CoverDivision().Match(line)).Where(match => match.Success)
+            .Select(match => $"{match.Groups["kind"].Value[0]}{match.Groups["number"].Value.TrimStart('0')}");
+        var expected = divisions.Select(division => $"{division.Value[0]}{division.Value[1..].TrimStart('0')}");
+        return printed.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected);
+    }
+
+    private static string CoverText(INode node) => node switch
+    {
+        IElement { LocalName: "br" } => " ",
+        IElement element => string.Concat(element.ChildNodes.Select(CoverText)),
+        IText text => text.TextContent,
+        _ => ""
+    };
+
+    private static IReadOnlyList<AssembleeHearingAffiliation> ReadAffiliations(
+        IDocument html, string reportKey, CancellationToken cancellationToken)
+    {
+        var affiliations = new List<AssembleeHearingAffiliation>();
+        var sectionNumber = 0;
+        foreach (var heading in html.QuerySelectorAll("h1, h2, h3, h4, h5, h6, p"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!AppendixLabel().IsMatch(Text(heading)) || heading.QuerySelector("a[href]") is not null ||
+                !(IsSectionHeading(heading) || IsBold(heading)))
+            {
+                continue;
+            }
+
+            sectionNumber++;
+            var anchor = heading.Id;
+            if (string.IsNullOrWhiteSpace(anchor))
+            {
+                var namedAnchor = heading.QuerySelectorAll("a[id], a[name]")
+                    .OrderByDescending(element => !string.IsNullOrWhiteSpace(element.TextContent)).FirstOrDefault();
+                anchor = namedAnchor?.GetAttribute("id") ?? namedAnchor?.GetAttribute("name");
+            }
+            var section = string.IsNullOrWhiteSpace(anchor)
+                ? $"{reportKey} / annexe {sectionNumber}"
+                : $"{reportKey}#{anchor} / annexe {sectionNumber}";
+            var paragraphNumber = 0;
+            string? organization = null;
+            for (var paragraph = heading.NextElementSibling;
+                paragraph is { LocalName: "p" } && !IsSectionHeading(paragraph);
+                paragraph = paragraph.NextElementSibling)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                paragraphNumber++;
+                var text = Text(paragraph);
+                if (IsBold(paragraph) && SectionBoundaryLabel().IsMatch(text))
+                {
+                    break;
+                }
+
+                if (paragraph.QuerySelector("a[href], br") is not null)
+                {
+                    organization = null;
+                    continue;
+                }
+
+                var person = PersonLine().Match(text);
+                if (person.Success)
+                {
+                    var role = person.Groups["role"].Value;
+                    if (organization is not null && !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role))
+                    {
+                        affiliations.Add(new AssembleeHearingAffiliation(organization, person.Groups["name"].Value, role,
+                            $"{section} / paragraphe {paragraphNumber}", text));
+                    }
+                    continue;
+                }
+
+                var label = text.TrimEnd(' ', '*');
+                organization = OrganizationLabel().IsMatch(label) && !GroupLabel().IsMatch(label) &&
+                    !CompositeLabel().IsMatch(label) && IsBold(paragraph)
+                    ? label : null;
+            }
+        }
+
+        return affiliations;
+    }
+
+    private static bool IsSectionHeading(IElement element) =>
+        element.LocalName != "p" || SectionStyle().IsMatch(element.ClassName ?? "") ||
+        element.QuerySelector("a[id]:not([href]), a[name]:not([href])") is not null;
+
+    private static bool IsBold(IElement element)
+    {
+        if (element.LocalName is "b" or "strong" || BoldStyle().IsMatch(element.GetAttribute("style") ?? ""))
+        {
+            return true;
+        }
+
+        var childrenWithText = element.ChildNodes.Where(node => !string.IsNullOrWhiteSpace(node.TextContent));
+        return childrenWithText.All(node => node is IElement child && IsBold(child));
+    }
+
+    private async Task<byte[]> DownloadAsync(Uri url, int byteLimit, CancellationToken cancellationToken,
+        string? expectedMediaType = null)
+    {
+        using var client = clients.CreateClient(Source);
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.RequestMessage?.RequestUri != url)
+        {
+            throw new InvalidDataException("L’Assemblée nationale n’a pas répondu directement à l’URL officielle.");
+        }
+
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            throw new InvalidDataException("L’Assemblée nationale n’a pas renvoyé un document complet.");
+        }
+        if (expectedMediaType is not null &&
+            !expectedMediaType.Equals(response.Content.Headers.ContentType?.MediaType, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("Le document de l’Assemblée n’est pas publié au format HTML.");
+        }
+
+        await response.Content.LoadIntoBufferAsync(byteLimit, cancellationToken);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    private static JsonElement Property(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
+
+    private static string? String(JsonElement element, string name) =>
+        Property(element, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+    private static bool TryReadDepositDate(string? value, out DateOnly date)
+    {
+        if (TryReadProviderTimestamp(value, out var timestamp))
+        {
+            date = DateOnly.FromDateTime(timestamp.DateTime);
+            return true;
+        }
+        return DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+    }
+
+    private static bool TryReadProviderTimestamp(string? value, out DateTimeOffset date) =>
+        DateTimeOffset.TryParseExact(value, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+
+    private static string Text(IElement element) => NormalizeText(element.TextContent);
+
+    private static string NormalizeText(string value) =>
+        Whitespace().Replace(value, " ").Trim().Normalize(NormalizationForm.FormC);
+
+    [GeneratedRegex(@"\A(?<kind>AVIS|RAPP)ANR5L17B(?<number>[0-9]{4,6})(?:-(?<division>[a-zA-Z0-9]{1,16})){0,3}\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex ReportKey();
+
+    [GeneratedRegex(@"</body>\s*</html>\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ReportEnding();
+
+    [GeneratedRegex(@"\AN°\s*(?<number>[0-9]{1,6})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CoverNumber();
+
+    [GeneratedRegex(@"\A(?<kind>tome|volume|annexe) (?:n°\s*)?(?<number>[0-9]{1,6}|[IVXLCDM]+)(?: *[:–—-] .+)?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CoverDivision();
+
+    [GeneratedRegex(@"\AEnregistré à la Présidence de l[’']Assemblée nationale le (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CoverRegistration();
+
+    [GeneratedRegex(@"\AassnatSection(?:[2-9]|[1-9][0-9]+)\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ReportBodySection();
+
+    [GeneratedRegex(@"\A(?:(?:annexe(?: [0-9IVXLCDM]+)? *[:–—-]) *)?liste des (?:personnes|personnalités) (?:entendues|auditionnées)(?: par (?:le rapporteur|la rapporteure|les rapporteur(?:e)?s|la commission))? *:?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AppendixLabel();
+
+    [GeneratedRegex(@"(?:\A|\s)assnatAN(?:[1-9]PARTIE|Titre[1-9])(?:\s|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SectionStyle();
+
+    [GeneratedRegex(@"(?:\A|;)\s*font-weight\s*:\s*(?:bold|[6-9]00)\s*(?:;|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BoldStyle();
+
+    [GeneratedRegex(@"\A(?:M\.|Mme) (?<name>\p{Lu}[\p{L}\p{M}’'‐‑-]*(?: (?:d['’]\p{Lu}[\p{L}\p{M}’'‐‑-]*|de|du|des|la|le|van|von|\p{Lu}[\p{L}\p{M}’'‐‑-]*)){1,7})\s*,\s*(?<role>\p{L}[^;.!?]{1,250}\.?)\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex PersonLine();
+
+    [GeneratedRegex(@"\b(?:chez|ancien(?:ne)?|exerçait)\b|\bM\. |\bMme |\A(?:a déclaré|a indiqué|s['’]est exprimé)\b|\bet (?:directeur|directrice|président|présidente|responsable|délégué|déléguée|chef|cheffe|membre)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AmbiguousRole();
+
+    [GeneratedRegex(@"\b(?i:d['’]|(?:de|du|des|pour|à|au|aux|of|at) (?:la |le |les |l['’])?)[«“""]?\p{Lu}",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex NamedRoleAffiliation();
+
+    [GeneratedRegex(@"\A[\p{Lu}\p{N}][^:;.!?–—/]{0,179}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex OrganizationLabel();
+
+    [GeneratedRegex(@"\A(?:auditions?|tables?[ \-‐‑–—]rondes?|participants?|personnalités?|personnes?|experts?|expertes?|universitaires?|contributions?|annexes?|par ordre|synthèse|remerciements|sources|travaux|Mme)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GroupLabel();
+
+    [GeneratedRegex(@" [\+&] | (?i:et) \p{Lu}", RegexOptions.CultureInvariant)]
+    private static partial Regex CompositeLabel();
+
+    [GeneratedRegex(@"\A(?:annexes?\b|contributions? (?:écrites?|reçues?)\b|bibliographie\b|table des matières\b|liste des (?:contributions|déplacements|documents)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SectionBoundaryLabel();
+
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex Whitespace();
+}
+
+internal sealed record AssembleeHearingReport(string Key, string Title, DateOnly DepositDate, DateTimeOffset? PublishedAt)
+{
+    public Uri HtmlUrl => AssembleeHearingConnector.OfficialReportUrl(Key);
+}
+
+internal sealed record AssembleeHearingReportRead(AssembleeHearingReport Report, SourceDocument Document,
+    IReadOnlyList<AssembleeHearingAffiliation> Affiliations);
+
+internal sealed record AssembleeHearingAffiliation(string Organization, string RawName, string Role, string Locator, string Excerpt);

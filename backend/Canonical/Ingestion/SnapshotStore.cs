@@ -247,6 +247,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var capturedCatalogue = IsCapturedCatalogue(snapshot.Source);
 
         string[] additionalWithdrawalKeys = snapshot.Source is CadaConnector.Source or HatvpMobilityOpinionObservations.Source
+            or AssembleeHearingConnector.Source
             ? [document.Url, scope] : [];
         Task<bool> DocumentWithdrawnAsync() => rne
             ? CanonicalRneObservations.DocumentWithdrawnAsync(connection, transaction, snapshot, cancellationToken)
@@ -656,7 +657,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 throw new InvalidDataException("La photographie ne couvre pas toute la fenêtre déjà validée.");
             }
 
-            if (current.PublishedOn is { } publishedOn &&
+            // An Assemblée catalogue can correct the stated publication date for the same report key.
+            if (snapshot.Source != AssembleeHearingConnector.Source && current.PublishedOn is { } publishedOn &&
                 (incoming.PublishedOn is null || incoming.PublishedOn < publishedOn))
             {
                 throw new InvalidDataException("La photographie est antérieure à la dernière version validée.");
@@ -751,7 +753,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     }
 
     private static bool IsCapturedCatalogue(string source) =>
-        source is EthicsConnector.Source or CadaConnector.Source or HatvpMobilityOpinionObservations.Source ||
+        source is EthicsConnector.Source or CadaConnector.Source or HatvpMobilityOpinionObservations.Source
+            or AssembleeHearingConnector.Source ||
         CanonicalBiographyObservations.IsSource(source);
 
     private static void ValidateCoverage(ObservationSnapshot snapshot, IReadOnlyList<Coverage> previous,

@@ -31,6 +31,8 @@ internal sealed record CanonicalCollectionOptions(
         var selector = entry["Selector"] ?? "";
         if (source == EntrepriseConnector.Source)
             throw new InvalidOperationException("La collecte automatique des entreprises utilise la file d’enrichissement.");
+        if (source == AssembleeHearingConnector.Source)
+            throw new InvalidOperationException("La collecte des auditions de l’Assemblée exige un import par date de dépôt.");
         if (!CanonicalImports.IsSupported(source, selector))
             throw new InvalidOperationException($"La collecte configurée sous {entry.Path} est invalide.");
 

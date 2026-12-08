@@ -10,7 +10,7 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
     private static readonly string[] PublicSources =
     [
         DilaConnector.Source, JorfConnector.Source, HatvpConnector.Source, LobbyingConnector.Source,
-        AssembleeConnector.Source, AssembleeConnector.ArchiveSource, SenatConnector.Source,
+        AssembleeConnector.Source, AssembleeConnector.ArchiveSource, AssembleeHearingConnector.Source, SenatConnector.Source,
         AssembleeVotes.Source, SenatVotes.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
         DecpConnector.Source, EntrepriseConnector.Source, CanonicalBodaccMandates.Source,
         HistoricalManualSources.Biographies, EcologieBiographyConnector.Source, BercyBiographyConnector.Source,

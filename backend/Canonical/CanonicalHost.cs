@@ -73,7 +73,8 @@ internal static class CanonicalHost
 
         if (args is not ([] or ["api"] or ["migrate"] or ["import", _]
             or ["import", JorfConnector.Source or DecpConnector.Source or EntrepriseConnector.Source or InpiConnector.Source
-                or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource or CanonicalHatvpParliamentIdentity.Source, _]
+                or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource or CanonicalHatvpParliamentIdentity.Source
+                or AssembleeHearingConnector.Source, _]
             or ["import", CadaConnector.Source, _, _]
             or ["rebuild", _]
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
@@ -81,13 +82,20 @@ internal static class CanonicalHost
             or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source or HatvpMobilityOpinionObservations.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <YYYY-MM-DD[/clé du rapport]>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
         if (args is ["import", var retiredSource] && HistoricalManualSources.Contains(retiredSource))
         {
             Console.Error.WriteLine($"La source historique {retiredSource} conserve ses lots existants. Sa collecte est arrêtée.");
+            return 2;
+        }
+
+        if (args is ["import", AssembleeHearingConnector.Source, ..] &&
+            (args.Length != 3 || !CanonicalImports.IsSupported(AssembleeHearingConnector.Source, args[2])))
+        {
+            Console.Error.WriteLine("Fournir la date de dépôt au format YYYY-MM-DD, suivie éventuellement de /<clé du rapport>.");
             return 2;
         }
 
@@ -225,10 +233,18 @@ internal static class CanonicalHost
                     Console.Error.WriteLine(error.Message);
                     return 1;
                 }
+                catch (Exception error) when (source == AssembleeHearingConnector.Source && !stopping.IsCancellationRequested
+                    && error is InvalidDataException or HttpRequestException or OperationCanceledException)
+                {
+                    Console.Error.WriteLine(error.Message);
+                    return 1;
+                }
 
                 LogImport(source, result);
                 if (source == JorfConnector.Source && selector == "auto" &&
                     result.Outcome is "partial" or "invalid-edition")
+                    return 1;
+                if (source == AssembleeHearingConnector.Source && result.Outcome is "partial" or "invalid-edition")
                     return 1;
                 return source == EntrepriseConnector.Source && result.Revision == 0 &&
                     result.Outcome is not ("no-result" or "withdrawn" or "superseded") ? 1 : 0;
@@ -355,6 +371,8 @@ internal static class CanonicalHost
         services.AddSingleton<DecpConnector>();
         services.AddSingleton<DecpObservations>();
         services.AddSingleton<AssembleeConnector>();
+        RegisterProviderClient(services, AssembleeHearingConnector.Source, scheduled: true);
+        services.AddSingleton<AssembleeHearingConnector>();
         services.AddSingleton<AssembleeVotes>();
         services.AddSingleton<SenatVotes>();
         services.AddSingleton<ParliamentVoteObservations>();
