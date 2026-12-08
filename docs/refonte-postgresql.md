@@ -1003,6 +1003,8 @@ La projection JORF peut avancer la prochaine tentative d’un avis déjà lu san
 
 Les 218 tests ciblés couvrent les trois lecteurs et règles concernés. Les contrôles transactionnels ont vérifié que la clé de retrait JORF pour 2022 reste applicable aux mêmes octets avec le lecteur 20 et laisse visible 2023.
 
+Le rejeu fonctionnel du stock complet, du 1er janvier 1990 au 8 novembre 2026, a utilisé l’archive DILA déjà téléchargée. Son empreinte SHA-256 et la date de modification fournie lors de l’import d’origine correspondent à celles de la révision 6. Le lecteur 20 a publié la révision 7 avec 80 808 observations. Le consommateur RabbitMQ a acquitté le lot et avancé la prochaine lecture de l’avis 2023-237 du 8 mars 2027 au jour du rejeu. L’arrêté du 2 août porte l’autorité signataire et la date d’effet du 1er août 2022. L’arrêté du 25 août reste sans date d’effet et l’avis 2023-228 conserve son échéance.
+
 ### Recherche d’une preuve d’exercice après un avis de mobilité
 
 L’avis 2024-184 donne l’intitulé du projet avant la dénomination de la société. Le lecteur accepte cette formulation dans le projet restreint. Il reprend la dénomination juridique et conserve le repère du passage où figure le sigle. La migration 172 remet en file les éditions publiques dont une nomination de cabinet est corroborée, qui ont une piste au registre et dont la première lecture n’a pas extrait de projet. Le contrôle transactionnel a vérifié qu’un retrait limité à la fonction suffit à exclure le dossier lors de ce réexamen. [Avis HATVP n° 2024-184, page 1](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/07/2024-A-184-Maxime-Cermack.pdf#page=1)
