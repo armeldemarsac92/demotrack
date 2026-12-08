@@ -119,12 +119,26 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             FROM knowledge.identity_candidate
             GROUP BY method, rule_version, state
             ORDER BY method, rule_version, state;
+
+            SELECT request.kind, coalesce(request.outcome, 'pending') AS Outcome, count(*) AS Count,
+                   count(*) FILTER (WHERE request.lease_expires_at > statement_timestamp()) AS Leased,
+                   count(*) FILTER (WHERE ready.due) AS Due,
+                   count(*) FILTER (WHERE request.next_attempt_at IS NULL) AS WithoutScheduledRetry,
+                   min(request.next_attempt_at) FILTER (WHERE ready.due) AS OldestDueAt,
+                   max(cooldown.blocked_until) FILTER (WHERE cooldown.blocked_until > statement_timestamp()) AS ProviderBlockedUntil
+            FROM knowledge.enrichment_request AS request
+            LEFT JOIN knowledge.enrichment_provider_cooldown AS cooldown ON cooldown.provider = request.kind
+            CROSS JOIN LATERAL (VALUES (request.next_attempt_at <= statement_timestamp()
+                AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp()))) AS ready(due)
+            GROUP BY request.kind, request.outcome
+            ORDER BY request.kind, request.outcome NULLS FIRST;
             """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName }, transaction,
             commandTimeout: 45, cancellationToken: token));
         var report = await results.ReadSingleAsync<IntegrityReport>();
         var decisionCounts = (await results.ReadAsync<IdentityDecisionCount>()).AsList();
+        var enrichment = (await results.ReadAsync<EnrichmentOutcomeCount>()).AsList();
         await transaction.CommitAsync(token);
-        return report with { IdentityDecisions = decisionCounts };
+        return report with { IdentityDecisions = decisionCounts, Enrichment = enrichment };
     }
 
     public async Task<IReadOnlyList<DocumentaryReviewCount>> DocumentaryReviewStatusAsync(CancellationToken token)
@@ -276,12 +290,16 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record IdentityDecisionCount(string Method, int RuleVersion, string State, long Count);
 
+    public sealed record EnrichmentOutcomeCount(string Kind, string Outcome, long Count, long Leased, long Due,
+        long WithoutScheduledRetry, DateTime? OldestDueAt, DateTime? ProviderBlockedUntil);
+
     public sealed record IntegrityReport(DateTime CheckedAt, long ReadableRelationshipsWithoutProof,
         long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
         long PublishedImportsAwaitingReceipt, long ConfirmedIdentityDecisionsWithoutCurrentProof,
         long AmbiguousIdentityCandidates, long ContradictedIdentityCandidates)
     {
         public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
+        public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
     }
 
     private const string RedactCadaAssertions = """
