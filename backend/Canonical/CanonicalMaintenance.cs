@@ -53,6 +53,15 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                       WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
                             (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
                   )
+                UNION ALL
+                SELECT candidate.claim_observation_id
+                FROM knowledge.identity_candidate AS candidate
+                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('government_appointment', 1)
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.government_identity_proof_evidence AS proof
+                      WHERE (proof.dila_observation_id, proof.hatvp_declaration_observation_id, proof.canonical_id, proof.hatvp_id) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
+                  )
             )
             SELECT clock_timestamp() AS CheckedAt,
                    (SELECT count(*) FROM unproved_relationships AS edge
@@ -195,15 +204,20 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 await connection.ExecuteAsync(new CommandDefinition(withdrawal, new { source, key },
                     transaction, cancellationToken: cancellationToken));
             }
-            await NominalDecisionProjection.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
+            var nominalAffected = await NominalDecisionProjection.RefreshWithdrawalsAsync(
+                connection, transaction, source, scope, key, cancellationToken);
             await AssemblyIdentityRule.RefreshAsync(connection, transaction, source, cancellationToken, scope, key);
             await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, source, cancellationToken);
-            await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, source, cancellationToken);
+            var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
+                connection, transaction, source, cancellationToken);
+            if (nominalAffected || parliamentAffected || source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
+                await GovernmentIdentityProjection.ResolveAsync(connection, transaction, cancellationToken);
         }
         else if (inserted > 0 && scope == "observation" && source is AssembleeVotes.Source or SenatVotes.Source)
         {
             var actorSource = source == AssembleeVotes.Source ? AssembleeConnector.Source : SenatConnector.Source;
-            await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, actorSource, cancellationToken);
+            if (await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, actorSource, cancellationToken))
+                await GovernmentIdentityProjection.ResolveAsync(connection, transaction, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
     }

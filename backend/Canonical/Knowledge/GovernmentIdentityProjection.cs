@@ -11,6 +11,16 @@ internal static class GovernmentIdentityProjection
     public static async Task ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.government_appointment");
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
+            cancellationToken: token));
+        var editionsAreCurrent = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT count(*) = 3 FROM knowledge.source_projection AS edition
+            WHERE edition.source IN ('dila', 'jorf', 'hatvp')
+              AND read_model.source_edition_is_current(edition.source, edition.revision)
+            """, transaction: transaction, cancellationToken: token));
+        if (!editionsAreCurrent)
+            return;
+
         var candidates = await connection.QueryAsync<AppointmentCandidate>(new CommandDefinition(ReadAppointments,
             transaction: transaction, cancellationToken: token));
         var matches = candidates.Select(ReadAppointment).OfType<Appointment>()
@@ -27,27 +37,41 @@ internal static class GovernmentIdentityProjection
         var declarations = names.Length == 0 ? [] : (await connection.QueryAsync<MandateCandidate>(
             new CommandDefinition(ReadDeclarations, new { names }, transaction, cancellationToken: token))).ToArray();
         var byName = declarations.ToLookup(mandate => mandate.NormalizedName);
-        var confirmed = appointments.SelectMany(appointment => byName[appointment.Candidate.NormalizedName]
+        var evaluated = appointments.SelectMany(appointment => byName[appointment.Candidate.NormalizedName]
                 .Where(mandate => Corroborates(appointment, mandate))
                 .Select(mandate => (Appointment: appointment, Mandate: mandate)))
             .GroupBy(match => match.Mandate.HatvpId)
-            .Where(group => group.Count() == 1).Select(group => group.Single()).ToArray();
+            .Where(group => group.Count() == 1 ||
+                group.Select(match => match.Appointment.Candidate.CanonicalId).Distinct().Skip(1).Any())
+            .SelectMany(group => group).ToArray();
 
         var parameters = new
         {
-            HatvpIds = confirmed.Select(match => match.Mandate.HatvpId).ToArray(),
-            CanonicalIds = confirmed.Select(match => match.Appointment.Candidate.CanonicalId).ToArray(),
-            JorfIds = confirmed.Select(match => match.Appointment.Candidate.JorfId).ToArray(),
-            DilaObservations = confirmed.Select(match => match.Appointment.Candidate.DilaObservationId).ToArray(),
-            JorfObservations = confirmed.Select(match => match.Appointment.Candidate.JorfObservationId).ToArray(),
-            MandateObservations = confirmed.Select(match => match.Mandate.HatvpObservationId).ToArray(),
-            FilingObservations = confirmed.Select(match => match.Mandate.HatvpDeclarationObservationId).ToArray(),
-            References = confirmed.Select(match => match.Appointment.Candidate.ReferenceId).ToArray(),
-            OfficialReferences = confirmed.Select(match => match.Appointment.OfficialReference).ToArray(),
-            StartsOn = confirmed.Select(match => match.Appointment.StartsOn).ToArray(),
-            UsesSignature = confirmed.Select(match => match.Appointment.Candidate.EffectiveOn is null).ToArray()
+            HatvpIds = evaluated.Select(match => match.Mandate.HatvpId).ToArray(),
+            CanonicalIds = evaluated.Select(match => match.Appointment.Candidate.CanonicalId).ToArray(),
+            JorfIds = evaluated.Select(match => match.Appointment.Candidate.JorfId).ToArray(),
+            DilaObservations = evaluated.Select(match => match.Appointment.Candidate.DilaObservationId).ToArray(),
+            JorfObservations = evaluated.Select(match => match.Appointment.Candidate.JorfObservationId).ToArray(),
+            MandateObservations = evaluated.Select(match => match.Mandate.HatvpObservationId).ToArray(),
+            FilingObservations = evaluated.Select(match => match.Mandate.HatvpDeclarationObservationId).ToArray(),
+            References = evaluated.Select(match => match.Appointment.Candidate.ReferenceId).ToArray(),
+            OfficialReferences = evaluated.Select(match => match.Appointment.OfficialReference).ToArray(),
+            StartsOn = evaluated.Select(match => match.Appointment.StartsOn).ToArray(),
+            UsesSignature = evaluated.Select(match => match.Appointment.Candidate.EffectiveOn is null).ToArray()
         };
-        await connection.ExecuteAsync(new CommandDefinition(WriteProofs, parameters, transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(StageProofs, parameters, transaction, cancellationToken: token));
+        const string method = IdentityResolution.GovernmentAppointment;
+        const int version = 1;
+        var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
+            new { method, version }, transaction, cancellationToken: token))).ToArray();
+        if (affected.Length == 0)
+            return;
+
+        var decisions = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
+            new { affected }, transaction, cancellationToken: token));
+        await IdentityResolution.RefreshAsync(connection, transaction, method, version, affected, decisions.AsList(), token);
+        await connection.ExecuteAsync(new CommandDefinition(RecordProofs + WriteProofs, new { affected, method, version },
+            transaction, cancellationToken: token));
     }
 
     private static Appointment? ReadAppointment(AppointmentCandidate candidate)
@@ -258,20 +282,104 @@ internal static class GovernmentIdentityProjection
         WHERE person.source = 'hatvp' AND person.kind = 'person' AND person.normalized_name = ANY(@names)
         """;
 
+    private const string StageProofs = """
+        CREATE TEMP TABLE government_evidence ON COMMIT DROP AS
+        WITH evaluated AS MATERIALIZED (
+            SELECT DISTINCT proof.* FROM unnest(@HatvpIds, @CanonicalIds, @JorfIds, @DilaObservations, @JorfObservations,
+                @MandateObservations, @FilingObservations, @References, @OfficialReferences, @StartsOn, @UsesSignature)
+            AS proof(hatvp_id, canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
+                hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature)
+        )
+        SELECT proof.* FROM evaluated AS proof
+        WHERE EXISTS (
+            SELECT FROM evaluated AS competing WHERE competing.hatvp_id = proof.hatvp_id
+              AND competing.canonical_id <> proof.canonical_id
+        ) OR read_model.government_identity_allows_members(proof.canonical_id, proof.jorf_id, proof.hatvp_id);
+        """;
+
+    private const string ReadAffected = """
+        WITH published AS (
+            SELECT hatvp_id, canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
+                   hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature
+            FROM knowledge.government_identity_proof
+        ), changed AS (
+            (SELECT * FROM government_evidence EXCEPT SELECT * FROM published)
+            UNION
+            (SELECT * FROM published EXCEPT SELECT * FROM government_evidence)
+        ), decision_scope AS (
+            SELECT canonical_id, hatvp_id FROM changed
+            UNION
+            SELECT decision.claimant_id, decision.subject_id FROM knowledge.identity_candidate AS decision
+            WHERE (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded'
+              AND NOT EXISTS (
+                  SELECT FROM government_evidence AS proof
+                  WHERE (proof.dila_observation_id, proof.hatvp_declaration_observation_id) =
+                        (decision.claim_observation_id, decision.decision_observation_id)
+              )
+        )
+        SELECT canonical_id FROM decision_scope
+        UNION
+        SELECT proof.canonical_id FROM government_evidence AS proof JOIN decision_scope USING (hatvp_id)
+        UNION
+        SELECT decision.claimant_id FROM knowledge.identity_candidate AS decision
+        JOIN decision_scope AS affected ON affected.hatvp_id = decision.subject_id
+        WHERE (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded';
+        """;
+
+    private const string ReadCandidates = """
+        SELECT canonical_id AS ClaimantId, hatvp_id AS SubjectId, dila_observation_id AS ClaimObservationId,
+               hatvp_declaration_observation_id AS DecisionObservationId, min(reference_id) AS ReferenceId,
+               NULL::bigint AS ContradictionObservationId
+        FROM government_evidence
+        WHERE canonical_id = ANY(@affected)
+        GROUP BY canonical_id, hatvp_id, dila_observation_id, hatvp_declaration_observation_id;
+        """;
+
+    private const string RecordProofs = """
+        INSERT INTO knowledge.government_identity_decision_evidence (
+            transition_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
+            hatvp_declaration_observation_id, jorf_id, reference_id, official_reference, starts_on, uses_signature)
+        SELECT transition.id, proof.dila_observation_id, proof.jorf_observation_id, proof.hatvp_observation_id,
+            proof.hatvp_declaration_observation_id, proof.jorf_id, proof.reference_id, proof.official_reference,
+            proof.starts_on, proof.uses_signature
+        FROM government_evidence AS proof
+        CROSS JOIN LATERAL (
+            SELECT event.id FROM knowledge.identity_resolution_transition AS event
+            WHERE (event.claim_observation_id, event.decision_observation_id, event.rule_version, event.method) =
+                  (proof.dila_observation_id, proof.hatvp_declaration_observation_id, @version, @method)
+            ORDER BY event.id DESC LIMIT 1
+        ) AS transition
+        WHERE proof.canonical_id = ANY(@affected)
+        ON CONFLICT DO NOTHING;
+        """;
+
     private const string WriteProofs = """
-        DELETE FROM knowledge.government_identity_proof WHERE NOT (hatvp_id = ANY(@HatvpIds));
+        CREATE TEMP TABLE government_confirmed_evidence ON COMMIT DROP AS
+        SELECT proof.*
+        FROM government_evidence AS proof
+        JOIN knowledge.identity_candidate AS decision
+            ON (decision.claimant_id, decision.subject_id, decision.claim_observation_id, decision.decision_observation_id) =
+               (proof.canonical_id, proof.hatvp_id, proof.dila_observation_id, proof.hatvp_declaration_observation_id)
+        WHERE proof.canonical_id = ANY(@affected) AND decision.state = 'confirmed'
+          AND (decision.method, decision.rule_version) = (@method, @version);
+
+        DELETE FROM knowledge.government_identity_proof AS stored
+        WHERE stored.canonical_id = ANY(@affected) AND NOT EXISTS (
+            SELECT FROM government_confirmed_evidence AS proof WHERE proof.hatvp_id = stored.hatvp_id
+        );
 
         INSERT INTO knowledge.government_identity_proof AS stored (
             hatvp_id, canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
             hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature)
-        SELECT * FROM unnest(@HatvpIds, @CanonicalIds, @JorfIds, @DilaObservations, @JorfObservations,
-            @MandateObservations, @FilingObservations, @References, @OfficialReferences, @StartsOn, @UsesSignature)
+        SELECT hatvp_id, canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
+               hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature
+        FROM government_confirmed_evidence
         ON CONFLICT (hatvp_id) DO UPDATE SET
             (canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
              hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature)
             = (EXCLUDED.canonical_id, EXCLUDED.jorf_id, EXCLUDED.dila_observation_id, EXCLUDED.jorf_observation_id,
                EXCLUDED.hatvp_observation_id, EXCLUDED.hatvp_declaration_observation_id, EXCLUDED.reference_id,
                EXCLUDED.official_reference, EXCLUDED.starts_on, EXCLUDED.uses_signature)
-        WHERE stored IS DISTINCT FROM EXCLUDED
+        WHERE stored IS DISTINCT FROM EXCLUDED;
         """;
 }

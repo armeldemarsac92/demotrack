@@ -12,6 +12,7 @@ internal static class IdentityResolution
     public const string NominalDocument = "nominal_document";
     public const string ExactProviderId = "exact_provider_id";
     public const string HatvpParliamentDeclaration = "exact_hatvp_parliament_declaration";
+    public const string GovernmentAppointment = "government_appointment";
 
     // Callers acquire the lock before reading evidence from multiple editions.
     public const string Lock = "SELECT pg_advisory_xact_lock(501794120947239668);";
@@ -31,7 +32,7 @@ internal static class IdentityResolution
             new
             {
                 method, version, affectedClaimants,
-                AllowMultipleSubjects = method == HatvpParliamentDeclaration,
+                AllowMultipleSubjects = method is HatvpParliamentDeclaration or GovernmentAppointment,
                 Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
                 Subjects = candidates.Select(candidate => candidate.SubjectId).ToArray(),
                 ClaimIds = candidates.Select(candidate => candidate.ClaimObservationId).ToArray(),

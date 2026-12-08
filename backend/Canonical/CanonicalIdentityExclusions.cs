@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -50,6 +51,11 @@ internal sealed class CanonicalIdentityExclusions(NpgsqlDataSource dataSource)
             transaction: transaction, cancellationToken: token));
         var changed = await connection.ExecuteAsync(new CommandDefinition(InputPairs + (restore ? Restore : Revoke),
             parameters, transaction, cancellationToken: token));
+        if (changed > 0 && parameters.LeftSources.Concat(parameters.RightSources)
+                .Any(source => source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source))
+        {
+            await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
+        }
         await transaction.CommitAsync(token);
         return changed;
     }

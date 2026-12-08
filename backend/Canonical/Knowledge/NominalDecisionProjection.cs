@@ -34,7 +34,7 @@ internal static class NominalDecisionProjection
             WriteReferenceClaims + CaptureScopeClaims, new { importId, source, scope }, transaction, cancellationToken: token));
     }
 
-    public static async Task RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    public static async Task<bool> RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string source, string scope, string key, CancellationToken token)
     {
         await BeginAsync(connection, transaction, token);
@@ -43,7 +43,7 @@ internal static class NominalDecisionProjection
         if (source == EthicsConnector.Source)
             await connection.ExecuteAsync(new CommandDefinition(CatalogueWithdrawal + CaptureDependentClaims,
                 new { scope, key }, transaction, cancellationToken: token));
-        await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+        return await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
     }
 
     public static Task CaptureCatalogueEditionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,

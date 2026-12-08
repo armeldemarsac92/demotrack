@@ -5,18 +5,19 @@ namespace Demotrack.Canonical.Knowledge;
 
 internal static class NominalIdentityResolution
 {
-    public static async Task ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    public static async Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.nominal_reference");
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(Prepare, transaction: transaction,
             cancellationToken: token))).ToArray();
         if (affected.Length == 0)
-            return;
+            return false;
 
         var candidates = await connection.QueryAsync<NominalDocumentCandidate>(new CommandDefinition(ReadCandidates,
             transaction: transaction, cancellationToken: token));
         await IdentityResolution.RefreshAsync(connection, transaction, IdentityResolution.NominalDocument, 2,
             affected, Evaluate(candidates).ToArray(), token);
+        return true;
     }
 
     private static IEnumerable<EvaluatedIdentityCandidate> Evaluate(

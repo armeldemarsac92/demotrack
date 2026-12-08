@@ -6,12 +6,12 @@ namespace Demotrack.Canonical.Knowledge;
 
 internal static class ProviderIdentityProjection
 {
-    public static async Task RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
+    public static async Task<bool> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
         CancellationToken token)
     {
         if (source is not (AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source
             or HatvpConnector.Source or CanonicalHatvpParliamentIdentity.Source))
-            return;
+            return false;
 
         const string method = IdentityResolution.HatvpParliamentDeclaration;
         const int version = 1;
@@ -20,7 +20,7 @@ internal static class ProviderIdentityProjection
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadClaimants,
             new { method, version }, transaction, cancellationToken: token))).ToArray();
         if (affected.Length == 0)
-            return;
+            return false;
 
         var candidates = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
             new { affected }, transaction, cancellationToken: token));
@@ -28,6 +28,8 @@ internal static class ProviderIdentityProjection
 
         await connection.ExecuteAsync(new CommandDefinition(RecordProofs + ProjectProofs, new { affected, method, version },
             transaction, cancellationToken: token));
+
+        return true;
     }
 
     private const string Prepare = """

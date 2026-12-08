@@ -66,13 +66,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     INSERT INTO knowledge.source_projection (source, revision) VALUES (@Source, @Revision)
                     ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision
                     """, parameters, transaction, cancellationToken: token));
+                var nominalAffected = false;
                 if (refreshReferences)
                 {
                     await AssemblyIdentityRule.RefreshAsync(connection, transaction, message.Source, token);
                     if (message.Source == EthicsConnector.Source)
                         await NominalDecisionProjection.CaptureCatalogueEditionAsync(connection, transaction,
                             current.Revision, message.Revision, token);
-                    await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+                    nominalAffected = await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
                 }
                 if (projectsIdentities)
                     await connection.ExecuteAsync(new CommandDefinition("""
@@ -81,8 +82,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                         """,
                         parameters, transaction, cancellationToken: token));
                 await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, message.Source, token);
-                await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, message.Source, token);
-                if (message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
+                var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
+                    connection, transaction, message.Source, token);
+                if (nominalAffected || parliamentAffected || message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
                     await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
                 await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);
                 var refreshAllLobbying = message.Source is LobbyingConnector.Source or HistoricalManualSources.DocumentedTransitions
@@ -166,7 +168,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await NominalDecisionProjection.BeginAsync(connection, transaction, token);
             await NominalDecisionProjection.ApplyScopedClaimsAsync(connection, transaction, message.ImportId,
                 message.Source, scope, token);
-            await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+            if (await NominalIdentityResolution.ResolveAsync(connection, transaction, token))
+                await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
         }
     }
 
