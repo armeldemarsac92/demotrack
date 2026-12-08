@@ -108,6 +108,10 @@ internal static class LobbyingDocumentaryIdentityProjection
             WHERE role.position_kind IN ('ministerial_cabinet', 'institutional_relations',
                                          'lobbying_representative', 'registered_management')
                OR (role.position_kind = 'professional_affiliation' AND role.temporal_status IN ('planned', 'observed_current'))
+               OR (role.position_kind = 'professional_affiliation' AND role.temporal_status = 'unknown'
+                   AND role.affiliation_identity_role = 'mention' AND role.source_published_on IS NOT NULL
+                   AND EXISTS (SELECT FROM ingestion.observation AS assertion
+                               WHERE assertion.id = role.observation_id AND assertion.assertion_kind = 'declaration'))
                OR (role.affiliation_identity_role = 'mention' AND role.affiliation_hearing_on IS NOT NULL
                    AND role.position_kind = 'professional_affiliation'
                    AND role.normalized_title IN ('directeur general', 'directrice generale'))
@@ -142,7 +146,13 @@ internal static class LobbyingDocumentaryIdentityProjection
                   AND (changed.siren <> @scope OR changed.changed_legal_name = lead.company_name)
                   AND employer.normalized_name <> lead.company_name
                   AND report.attested_on > greatest(lead.opinion_date, lead.cabinet_end)
-                  AND knowledge.mobility_title_key(report.normalized_title) = lead.proposed_title
+                  AND (knowledge.mobility_title_key(report.normalized_title) = lead.proposed_title
+                       OR (report.professional_publication AND EXISTS (
+                           SELECT FROM ingestion.position_observation AS planned
+                           WHERE planned.observation_id = lead.planned_role
+                             AND knowledge.professional_mobility_title_matches(
+                                 report.normalized_title, planned.normalized_title, lead.registry_title)
+                       )))
                   AND read_model.mobility_employer_label_key(position.affiliation_organization_label) = changed.label
                 LIMIT 1
             ) AS affected
@@ -159,6 +169,10 @@ internal static class LobbyingDocumentaryIdentityProjection
                    OR (role.position_kind = 'professional_affiliation' AND role.affiliation_hearing_on IS NOT NULL
                        AND role.normalized_title IN ('directeur general', 'directrice generale'))
                    OR (role.position_kind = 'professional_affiliation' AND role.temporal_status = 'observed_current'
+                       AND role.source_published_on IS NOT NULL)
+                   OR (role.position_kind = 'professional_affiliation' AND role.temporal_status = 'unknown'
+                       AND EXISTS (SELECT FROM ingestion.observation AS assertion
+                                   WHERE assertion.id = role.observation_id AND assertion.assertion_kind = 'declaration')
                        AND role.source_published_on IS NOT NULL))
         )
         """;
