@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dapper;
 using Npgsql;
 
@@ -18,14 +19,23 @@ internal static class NominalIdentityResolution
         var datedCandidates = await connection.QueryAsync<DatedAppointmentCandidate>(new CommandDefinition(ReadDatedCandidates,
             transaction: transaction, cancellationToken: token));
         // A direct citation remains the basis for a pair supported by both paths.
-        var evaluated = Evaluate(candidates).Concat(EvaluateDated(datedCandidates))
-            .DistinctBy(candidate => (candidate.ClaimObservationId, candidate.DecisionObservationId)).ToArray();
+        var evaluated = Evaluate(candidates)
+            .ToDictionary(candidate => (candidate.ClaimObservationId, candidate.DecisionObservationId));
+        var proofEvaluations = new Dictionary<(long ClaimId, long DecisionId), IdentityProofEvaluation>();
+        foreach (var (candidate, startsOn) in EvaluateDated(datedCandidates))
+        {
+            var pair = (candidate.ClaimObservationId, candidate.DecisionObservationId);
+            if (evaluated.TryAdd(pair, candidate))
+                proofEvaluations.Add(pair, new IdentityProofEvaluation(false,
+                    startsOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+        }
         await IdentityResolution.RefreshAsync(connection, transaction, IdentityResolution.NominalDocument, 2,
-            affected, evaluated, token);
+            affected, evaluated.Values.ToArray(), token, proofEvaluations);
         return true;
     }
 
-    private static IEnumerable<EvaluatedIdentityCandidate> EvaluateDated(IEnumerable<DatedAppointmentCandidate> candidates)
+    private static IEnumerable<(EvaluatedIdentityCandidate Candidate, DateOnly StartsOn)> EvaluateDated(
+        IEnumerable<DatedAppointmentCandidate> candidates)
     {
         foreach (var claim in candidates.GroupBy(candidate => candidate.ClaimObservationId))
         {
@@ -33,9 +43,9 @@ internal static class NominalIdentityResolution
                 .OrderBy(candidate => candidate.DecisionObservationId).FirstOrDefault();
             foreach (var appointment in claim.Where(DatedAppointmentRule.Corroborates))
             {
-                yield return new EvaluatedIdentityCandidate(appointment.ClaimantId, appointment.SubjectId,
+                yield return (new EvaluatedIdentityCandidate(appointment.ClaimantId, appointment.SubjectId,
                     appointment.ClaimObservationId, appointment.DecisionObservationId, string.Empty,
-                    contradiction?.DecisionObservationId);
+                    contradiction?.DecisionObservationId), appointment.ClaimedStart);
             }
         }
     }

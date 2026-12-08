@@ -45,8 +45,9 @@ internal static class IdentityResolution
                 method, version, affectedClaimants,
                 SubjectScoped = affectedSubjects is not null,
                 AffectedSubjects = affectedSubjects ?? [],
-                AllowMultipleSubjects = method is HatvpParliamentDeclaration or GovernmentAppointment or DocumentedLobbyingCareer
-                    or OfficialPositionAffiliation,
+                AllowMultipleSubjects = method is NominalDocument or HatvpParliamentDeclaration or GovernmentAppointment
+                    or DocumentedLobbyingCareer or OfficialPositionAffiliation,
+                UnscopedCompetition = method == NominalDocument,
                 Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
                 Subjects = candidates.Select(candidate => candidate.SubjectId).ToArray(),
                 ClaimIds = candidates.Select(candidate => candidate.ClaimObservationId).ToArray(),
@@ -152,9 +153,10 @@ internal static class IdentityResolution
                        SELECT FROM knowledge.identity_candidate AS other
                        WHERE (other.method, other.rule_version) = (candidate.method, candidate.rule_version)
                          AND other.state IN ('eligible', 'confirmed', 'ambiguous') AND (
-                           ((NOT @AllowMultipleSubjects OR other.competition_scope = candidate.competition_scope)
-                               AND other.claimant_id = candidate.claimant_id
-                               AND other.subject_id <> candidate.subject_id)
+                           (other.claimant_id = candidate.claimant_id AND other.subject_id <> candidate.subject_id
+                               AND (NOT @AllowMultipleSubjects OR other.competition_scope = candidate.competition_scope
+                                 OR (@UnscopedCompetition AND (other.competition_scope IS NULL
+                                     OR candidate.competition_scope IS NULL))))
                            OR (other.subject_id = candidate.subject_id AND other.claimant_id <> candidate.claimant_id)
                            OR other.claimant_id = candidate.subject_id OR other.subject_id = candidate.claimant_id)
                    ) THEN 'ambiguous' ELSE 'confirmed' END AS state

@@ -815,6 +815,10 @@ Le lecteur JORF verse au même pipeline les lignes datées des arrêtés de comp
 
 Le stock du 1er janvier 1990 au 8 novembre 2026 a fourni 80 808 observations. La nouvelle lecture a extrait 32 nominations avec visa et signature, réparties dans neuf arrêtés de composition et concernant 29 noms distincts. Les deux articles recherchés figurent dans ce relevé, aux dates d’effet du 9 octobre et du 17 décembre 2024. Les contrôles de retrait ont vérifié que la clé historique du stock pour 2025 laissait visibles les articles de 2024. RabbitMQ a acquitté l’édition complète. [Article d’octobre 2024](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000050350753) · [Article de janvier 2025](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000050963056)
 
+Le résolveur mettait initialement les deux arrêtés en concurrence pour la même personne. Une nomination dont le nom, le poste et la date d’effet sont corroborés entre désormais en concurrence avec les autres nominations à la même date. Une citation directe reste en concurrence indépendamment de la date. La migration 152 remet en attente les déclarations concernées par une ambiguïté sous l’ancienne règle.
+
+Après reconstruction sur le corpus complet de qualification, l’API présente les deux fonctions de la même personne, chacune avec son article du JORF, sa date d’effet, le visa et la signature de l’arrêté. Le retrait simulé d’un des articles n’a laissé visible que la corroboration de l’autre. Les simulations d’une même date d’effet et d’une citation directe concurrente ont conservé l’ambiguïté. Le parcours Image 7 restitue toujours ses deux rapprochements et leurs justificatifs issus de cinq sources.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
