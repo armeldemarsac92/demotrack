@@ -110,10 +110,12 @@ public sealed class HatvpMobilityOpinionTests
     [InlineData("L’intéressée souhaite rejoindre la Fédération nationale des métiers du cycle (FNMC ou FMC) en qualité de directrice des opérations.")]
     [InlineData("Madame Martin a pris acte de la saisine. L’intéressée souhaite rejoindre la Fédération nationale des métiers du cycle en qualité de directrice des opérations.")]
     [InlineData("L’intéressée occupe le poste de directrice des opérations au sein de la société anonyme Atelier Nord.")]
-    [InlineData("2. L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations.")]
+    [InlineData("Madame Martin a pris acte de la saisine. 2. L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations.")]
     [InlineData("2. Madame Martin souhaite rejoindre la société par actions simplifiée Atelier Nord en qualité de directrice des opérations.")]
     [InlineData("2. Madame Durand souhaite rejoindre la société par actions simplifiée Atelier Nord en qualité de directrice des opérations. Le projet reste à préciser.")]
     [InlineData("Madame Durand souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations. 2. Madame Durand souhaite rejoindre la société par actions simplifiée Atelier Sud en qualité de directrice des opérations.")]
+    [InlineData("Madame Durand souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations. 2. L’intéressée souhaite rejoindre la société par actions simplifiée Atelier Sud en qualité de directrice des opérations.")]
+    [InlineData("Madame Durand souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations. 2. L’intéressée souhaite rejoindre la société par actions simplifiée Atelier Sud en qualité de directrice des opérations. Le projet reste à préciser.")]
     public void LeavesTheFormerOfficeIntactWhenTheProjectIsMissingAmbiguousOrOutsideTheIntroduction(string text)
     {
         var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(PreviousOfficePage(text), Number, OpinionOn));
@@ -153,6 +155,53 @@ public sealed class HatvpMobilityOpinionTests
             subject.PlannedMove);
     }
 
+    [Fact]
+    public void ReadsTheAssociationProjectWithAnApplicantNamedBeforeTheFormerOffice()
+    {
+        const string page = """
+            Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne Durand
+            LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+            Rend l’avis suivant :
+            1. Le ministre a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+            de Madame Jeanne Durand, qui a, du 1er avril 2021 au 23 août 2022, exercé les fonctions de conseillère spéciale
+            et affaires parlementaires au sein du cabinet de Madame Louise Martin, alors ministre déléguée auprès du Premier ministre,
+            chargée des sports et porte-parole du Gouvernement. Précédemment, l’intéressée a occupé, du 19 novembre 2019 au 31 mars 2021,
+            le poste de conseillère parlementaire au sein du cabinet de Madame Louise Martin, alors ministre déléguée auprès du Premier ministre,
+            chargée des sports et porte-parole du Gouvernement.
+            2. L’intéressée souhaite rejoindre l’Association des métiers du cycle (AMC), association professionnelle qui
+            rassemble les syndicats et les organisations régionales de l’artisanat, en qualité de directrice des affaires publiques.
+            I. La saisine
+            """;
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Equal("ministerial_cabinet", Assert.Single(subject.Offices).Kind);
+
+        Assert.Equal(new HatvpPlannedMove("directrice des affaires publiques", "Association des métiers du cycle (AMC)",
+            "Page 1, paragraphe 2, phrase 1", "association"), subject.PlannedMove);
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var planned = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => !position.Evidence.IsPublic);
+        Assert.Equal("planned", planned.TemporalStatus);
+        Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization => !organization.Evidence.IsPublic);
+    }
+
+    [Theory]
+    [InlineData("l’intéressée", false)]
+    [InlineData("Madame Durand", false)]
+    [InlineData("Madame Jeanne Durand", true)]
+    public void RequiresTheFullNameToRestoreAttributionAfterAnotherPersonWithTheSameSurname(string applicant, bool anchored)
+    {
+        var page = PreviousOfficePage($"""
+            Madame Louise Durand a pris acte de la saisine. Précédemment, {applicant} a occupé, du 19 novembre 2019 au 31 mars 2021,
+            le poste de conseillère parlementaire au sein du cabinet de Madame Louise Martin, alors ministre chargée des sports.
+            2. L’intéressée souhaite rejoindre l’Association des métiers du cycle (AMC), association professionnelle qui
+            rassemble les syndicats et les organisations régionales de l’artisanat, en qualité de directrice des affaires publiques.
+            """);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Equal("Page 1, paragraphe 1, phrase 1", subject.Offices[0].Locator);
+        Assert.Equal(anchored ? 2 : 1, subject.Offices.Length);
+        Assert.Equal(anchored, subject.PlannedMove is not null);
+    }
+
     [Theory]
     [InlineData("Résumé de l’avis n° 2026-203", "Madame X", "ancienne directrice du cabinet du ministre")]
     [InlineData("Avis n° 2026-204", "Madame Jeanne Durand", "ancienne directrice du cabinet du ministre")]
@@ -182,7 +231,7 @@ public sealed class HatvpMobilityOpinionTests
             1. Le ministre a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
             de Madame Jeanne Durand, directrice-adjointe du cabinet de la secrétaire d’État chargée de la citoyenneté
             du 16 août 2022 au 31 mai 2023, puis Monsieur Louis Martin a occupé le poste de directeur du cabinet du ministre
-            de juin 2023 à août 2024. Auparavant, du 1er février 2019 au 17 janvier 2021, Madame Durand occupait
+            de juin 2023 à août 2024. Auparavant, du 1er février 2019 au 17 janvier 2021, Madame Jeanne Durand occupait
             les fonctions de chargée de mission au sein du ministère de l’intérieur.
             2. Cette activité est envisagée.
             """;
@@ -295,8 +344,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:7:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:7:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:9:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:9:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

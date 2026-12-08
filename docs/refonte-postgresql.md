@@ -785,6 +785,10 @@ Parmi les 24 pièces vérifiées, 23 ont produit un nouveau rapprochement public
 
 La file habituelle a aussi sélectionné huit avis de mobilité et quatre demandes de vérification d’unité légale. Trois avis ont livré cinq fonctions de cabinet. Les cinq autres avis sont restés sans affirmation exploitable et ce passage n’a confirmé aucun nouveau parcours de lobbying. Les quatre unités légales sont consultables avec leur preuve de l’Annuaire et leurs marchés documentés. Les douze lots ont reçu un acquittement RabbitMQ. [Catalogue des avis HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/) · [API Recherche d’entreprises](https://recherche-entreprises.api.gouv.fr/docs/)
 
+Le lecteur rattache désormais le projet associatif du deuxième paragraphe à la personne nommée lorsque le premier paragraphe se termine par une fonction antérieure clairement attribuée. Les précisions séparées par une virgule dans l’intitulé du ministre restent admises dans l’attribution explicite au cabinet. Une rupture de sujet exige le nom complet avant de reprendre l’attribution. Un projet concurrent empêche de conclure. [Avis HATVP n° 2025-455](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/04/2025-A-455-Victoria-Belz.pdf)
+
+La migration 145 réactive les anciens avis qui conservent une fonction de cabinet publique et dont le projet manque. Un retrait simulé a écarté la demande concernée. Dans la copie de qualification, les trois demandes réactivées ont été relues par la file et les trois lots ont obtenu leur reçu RabbitMQ. Un avis a livré une organisation et une fonction de projet, toutes deux restreintes. La fonction antérieure reste visible dans l’API. Le projet reste sans date d’exercice et attend une preuve indépendante avant de servir à établir un emploi.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
