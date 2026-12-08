@@ -14,7 +14,10 @@ internal sealed record JorfCabinetAppointment(
 
 internal sealed partial class JorfConnector
 {
-    private const string DirectCabinetDomain = @"(?:de |du |des |d['’])\p{L}[\p{L}\p{M}'’‐‑ -]*";
+    private const string CabinetDomainIntroducer = @"(?:de |du |des |d['’])";
+    private const string DirectCabinetDomain = CabinetDomainIntroducer + @"\p{L}[\p{L}\p{M}'’‐‑ -]*";
+    private const string DirectCabinetOfficePattern = "ministre " + DirectCabinetDomain + @"(?:, " + DirectCabinetDomain + @")*";
+    private const string CabinetSupervisor = "(?:du|de la) " + DirectCabinetOfficePattern;
     private const string PrimeMinisterOffice = "Premier ministre";
     private const string PrimeMinisterAuthority = "Le " + PrimeMinisterOffice;
     private const string PoleWord = @"\p{L}[\p{L}\p{M}]*(?:['’‐‑-]\p{L}[\p{L}\p{M}]*)*";
@@ -299,10 +302,14 @@ internal sealed partial class JorfConnector
         }
 
         var office = DelegatedCabinetOffice().Match(role);
+        var jointSupervision = office.Groups["jointSupervision"];
+        var portfolio = office.Groups["portfolio"].Value;
         if (office.Success && (office.Groups["gender"].Value == "e") == feminine
-            && CabinetCharge().Count(role) == 1 && CabinetMinister().Count(role) == 2)
+            && CabinetCharge().Count(role) == 1 && CabinetMinister().Count(role) == (jointSupervision.Success ? 3 : 2)
+            && (!jointSupervision.Success || (!OtherCabinetAuthority().IsMatch(jointSupervision.Value)
+                && !OtherCabinetSupervision().IsMatch(role) && !OtherCabinetPortfolioClause().IsMatch(portfolio))))
         {
-            return $"{office.Groups["grade"].Value} {office.Groups["portfolio"].Value}";
+            return $"{office.Groups["grade"].Value} {portfolio}";
         }
 
         return DirectCabinetOffice().IsMatch(role) && CabinetMinister().Count(role) == 1
@@ -381,14 +388,24 @@ internal sealed partial class JorfConnector
     private static partial Regex CabinetVisaCitation();
 
     [GeneratedRegex(@"\A(?<grade>ministre délégué(?<gender>e?)) auprès " +
-        @"(?:(?:du|de la) ministre [^.;:!?]+?|du Premier ministre|de la Première ministre), " +
-        @"(?<portfolio>chargé\k<gender> (?:de |du |des |d['’])\p{L}[^.;:!?]*)\z",
+        @"(?:(?<jointSupervision>" + CabinetSupervisor + " et " + CabinetSupervisor + @")|" +
+        @"(?:du|de la) ministre [^.;:!?]+?|du Premier ministre|de la Première ministre), " +
+        @"(?<portfolio>chargé\k<gender> " + CabinetDomainIntroducer + @"\p{L}[^.;:!?]*)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex DelegatedCabinetOffice();
 
-    [GeneratedRegex(@"\Aministre " + DirectCabinetDomain + @"(?:, " + DirectCabinetDomain + @")*\z",
+    [GeneratedRegex(@"\A" + DirectCabinetOfficePattern + @"\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex DirectCabinetOffice();
+
+    [GeneratedRegex(@"\b(?:ou|cabinet|ministères?|président(?:e)?|directeur|directrice|secrétaire|préf(?:et|ète)|" +
+        @"recteur|rectrice|garde des sceaux|porte[-‐‑]parole du gouvernement)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex OtherCabinetSupervision();
+
+    [GeneratedRegex(@"\bet (?:le |la |les |l['’])|,(?! (?:et )?" + CabinetDomainIntroducer + ")",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex OtherCabinetPortfolioClause();
 
     [GeneratedRegex(@"\b(?:délégué(?:e)?|auprès|secrétaire d['’]état|garde des sceaux|porte[-‐‑]parole du gouvernement)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]

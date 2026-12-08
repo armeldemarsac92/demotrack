@@ -49,6 +49,12 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string Portfolio = $@"{PortfolioPart}(?:(?:,| et) {PortfolioPart}){{0,6}}";
     private const string Delegation = $@"auprès (?:du|de la) ministre {Portfolio}, chargé\k<gender> {Portfolio}";
     private const string CabinetReferralWord = $@"(?:{PortfolioWord}|(?-i:Parlement))";
+    private const string ReferringPortfolioPart = $@"(?:de l'|de (?:la )?|du |des |d'|aux? )(?:{CabinetReferralWord}|(?-i:{NamePart}))(?: {CabinetReferralWord}){{0,10}}";
+    private const string ReferringPortfolio = $@"{ReferringPortfolioPart}(?:(?:,| et) {ReferringPortfolioPart}){{0,6}}";
+    private const string ReferringMinistry = $@"(?:du|de la) ministre (?<portfolio>{ReferringPortfolio})";
+    private const string ExactCabinetPeriod = $@"du {FullDate} au {FullDate}";
+    // Bare coordinated terms must identify duties for a single adviser position.
+    private const string AdviserDuty = @"(?:affaires publiques|communication|culture|discours|élus|parlementaire|presse|protocole|relations institutionnelles|territoires)";
     private const string ReferralRequest = "a saisi la Haute Autorité(?: pour la transparence de la vie publique)? d'une demande d'avis ";
     private const string CabinetQualifier = @"(?:(?!\b(?:Monsieur|Madame|assisté|accompagné)\b)[^;])+?";
     private const string CommissionerSector = @"(?:(?!\b(?:Monsieur|Madame|assisté(?:e)?|accompagné(?:e)?)\b)[^,;.!?])+";
@@ -59,10 +65,13 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         @"(?: unipersonnelle(?: \(SASU\))?| \(SAS\))?|(?<type>société)(?! (?:anonyme|par actions)\b))";
     private const string PlannedNamedOrganization = $@"(?<company>(?<type>(?-i:Fédération|Association)) (?<name>\p{{L}}{OrganizationNameCharacters}{{0,106}}[\p{{L}}\p{{M}}\p{{Nd}}]))";
     private const string PlannedTitle = @"(?<title>\p{L}[\p{L}\p{M}\p{Nd}' &-]{1,149})(?<scope> \(périmètre \p{L}[\p{L}\p{M}' -]{0,40}\))?";
+    private const string ParliamentaryRole = @"collaborat(?:eur|rice) (?:de groupe )?parlementaire " +
+        @"(?:au sein d[eu]|à|au) (?:l')?(?<organization>Assemblée nationale|Sénat)";
     private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly Regex[] DatedOfficePatterns =
     [
+        CaseInsensitive($@"\A(?<occupation>exerçait précédemment), du (?<start>{FullDate}) au (?<end>{FullDate}), des fonctions de (?<role>{ParliamentaryRole})\z"),
         CaseInsensitive($@"\A(?<occupation>{OfficeVerb}),? {Period},? {OfficeNoun} (?<role>.+)\z"),
         CaseInsensitive($@"\A{Period},? (?<occupation>{OfficeVerb}) {OfficeNoun} (?<role>.+)\z"),
         CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?)(?<dateComma>,)? (?:{Period}|{BetweenPeriod})\z")
@@ -515,9 +524,11 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
         var feminine = authority.Groups["article"].Value.Equals("La", StringComparison.OrdinalIgnoreCase);
         var gender = authority.Groups["gender"];
-        var portfolio = authority.Groups["portfolio"].Value;
+        var delegationGender = authority.Groups["delegationGender"];
         if ((gender.Success && (gender.Length != 0) != feminine) ||
-            OtherReferringCabinetAttribution().IsMatch(portfolio) || PortfolioContinuation().IsMatch(portfolio))
+            (delegationGender.Success && (delegationGender.Length != 0) != feminine) ||
+            authority.Groups["portfolio"].Captures.Any(portfolio =>
+                OtherReferringCabinetAttribution().IsMatch(portfolio.Value) || PortfolioContinuation().IsMatch(portfolio.Value)))
             return null;
 
         var references = AttachedReferences().Match(apposition);
@@ -528,7 +539,9 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var title = job.Groups["title"].Value;
         var office = authority.Groups["office"].Value;
         var article = feminine ? "de la" : "du";
-        return ReadOffice($"{title} au sein du cabinet {article} {office}{job.Groups["period"].Value}{references.Value}",
+        var period = job.Groups["leadingPeriod"] is { Success: true } leading
+            ? $" {leading.Value}" : job.Groups["trailingPeriod"].Value;
+        return ReadOffice($"{title} au sein du cabinet {article} {office}{period}{references.Value}",
             opinionOn, locator, out _) is { } cabinet ? cabinet with { Title = title } : null;
     }
 
@@ -616,7 +629,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private static Regex CaseInsensitive(string pattern) =>
         new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) {HeadingPurpose} de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>{NamePart}) (?=(?:LE PR[ÉE]SIDENT(?: PAR INT[ÉE]RIM)? DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) {HeadingPurpose} de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>(?:\p{{Lu}}')?{NamePart}) (?=(?:LE PR[ÉE]SIDENT(?: PAR INT[ÉE]RIM)? DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Heading();
 
     [GeneratedRegex(@"\bRend l'avis suivant\s*:\s*1\. (?<body>.+?) (?:(?<second>2\. )|(?<saisine>I\. La saisine)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
@@ -651,13 +664,16 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex MinisterialReferral();
 
-    [GeneratedRegex($@"\A(?<article>Le|La) (?<office>ministre (?:(?<portfolio>{Portfolio})|délégué(?<gender>e?) " +
-        $@"auprès (?:du Premier ministre|de la Première ministre), chargé\k<gender> (?<portfolio>(?:de|du|des) {CabinetReferralWord}(?: {CabinetReferralWord}){{0,10}}))) " +
+    [GeneratedRegex($@"\A(?<article>Le|La) (?<office>ministre (?<portfolio>{Portfolio})|" +
+        $@"(?:ministre délégué(?<delegationGender>e?)|secrétaire d'État) auprès " +
+        $@"(?:du Premier ministre|de la Première ministre|{ReferringMinistry} et {ReferringMinistry}|{ReferringMinistry}), " +
+        $@"chargé(?<gender>e?) (?<portfolio>{ReferringPortfolio})),? " +
         $@"{ReferralRequest}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ReferringCabinetAuthority();
 
-    [GeneratedRegex($@"\A, (?:(?:qui )?{OfficeVerb} {OfficeNoun} )?" +
-        $@"(?<title>conseill(?:er|ère) parlementaire et discours|{CabinetTitle}) au sein de son cabinet(?<period>,? du {FullDate} au {FullDate})\z",
+    [GeneratedRegex($@"\A(?:(?:(?:, )?qui |, ){OfficeVerb}(?:, (?<leadingPeriod>{ExactCabinetPeriod}),)? {OfficeNoun} |, )" +
+        $@"(?<title>conseill(?:er|ère) {AdviserDuty}(?:, {AdviserDuty}){{0,6}} et {AdviserDuty}|{CabinetTitle}) " +
+        $@"au sein de son cabinet(?(leadingPeriod)|(?<trailingPeriod>,? {ExactCabinetPeriod}))\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ReferringCabinetApposition();
 
@@ -805,7 +821,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex($@"\A{CabinetTitle} (?:(?:{CabinetQualifier} )?au sein du|de|du|au) (?<organization>cabinet (?:de (?:Monsieur|Madame) [^,;]+, alors {Minister}|(?:du|de la) {Minister}|ministériel))\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Cabinet();
 
-    [GeneratedRegex(@"\Acollaborat(?:eur|rice) parlementaire (?:au sein d[eu]|à|au) (?:l')?(?<organization>Assemblée nationale|Sénat)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A{ParliamentaryRole}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Parliamentary();
 
     [GeneratedRegex($@"\A(?:chargé(?:e)? de mission|{Chief} de service|{Director}) (?:du|au|au sein du) (?<organization>ministère [^,;]+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]

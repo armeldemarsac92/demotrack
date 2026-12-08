@@ -8,6 +8,7 @@ namespace Demotrack.Canonical;
 internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConnector connector)
 {
     public const string Source = HatvpMobilityOpinionConnector.Source;
+    internal const int MappingVersion = 24;
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
     public static bool IsCandidate(EthicsOpinionObservation opinion) =>
@@ -29,7 +30,7 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
         var documentKey = $"{Source}:{scope}";
         var catalogue = opinion.Evidence.Document!;
         var version = result.IsAvailable
-            ? "rules:23:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ? FormattableString.Invariant($"rules:{MappingVersion}:{opinion.OpinionOn:yyyy-MM-dd}")
             : "unavailable";
         var document = new ObservationDocument(documentKey, version, catalogue.Producer,
             $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License,

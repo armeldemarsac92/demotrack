@@ -222,6 +222,38 @@ public sealed class DatedAppointmentRuleTests
     }
 
     [Fact]
+    public void CorroboratesAnInflectedElectedOfficialsRemitOnlyWithinTheSameParliamentaryAppointment()
+    {
+        const string office = "ministre déléguée auprès du ministre de l’intérieur et de la ministre de la transition écologique, chargée des littoraux";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = "conseillère parlementaire et élus",
+            ClaimedOrganization = "cabinet de la " + office,
+            Title = "Arrêté du 1er janvier 2025 portant nomination au cabinet de la " + office,
+            Excerpt = $"Mme Camille ROBIN est nommée conseillère parlementaire et élue au cabinet de la {office}, à compter du 8 janvier 2025.",
+            Locator = CabinetArticleLocator + $"segment 1 ({ArticleId})",
+            ContextExcerpt = null,
+            ContextLocator = null,
+            AuthorityExcerpt = $"La {office},"
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignatureExcerpt = null }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedRole = "conseillère parlementaire" }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedRole = "conseillère politique et élus" }));
+
+        var cessation = nomination with
+        {
+            DecisionKind = "fin_fonctions",
+            EffectiveOn = new DateOnly(2025, 1, 15),
+            PublishedOn = new DateOnly(2025, 1, 14),
+            Excerpt = $"Il est mis fin aux fonctions de Mme Camille ROBIN en qualité de conseillère parlementaire et élue au cabinet de la {office}, à compter du 15 janvier 2025."
+        };
+        Assert.True(DatedAppointmentRule.Contradicts(cessation));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with { ClaimedOrganization = "cabinet du ministre des transports" }));
+    }
+
+    [Fact]
     public void PreservesAnIndividualAppointmentMatchingAnUnnamedCabinet()
     {
         const string office = "ministre des transports";

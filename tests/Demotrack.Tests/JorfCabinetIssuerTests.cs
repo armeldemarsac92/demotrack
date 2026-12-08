@@ -26,6 +26,8 @@ public sealed class JorfCabinetIssuerTests
     private const string IndividualAssignment = " au cabinet de la " + IndividualOffice;
     private const string IndividualEffectiveDate = ", à compter du 8 janvier 2025.";
     private const string IndividualNominee = IndividualStart + IndividualAssignment + IndividualEffectiveDate;
+    private const string JointlySupervisedOffice = "ministre déléguée auprès du ministre du travail, du plein emploi et de l'insertion " +
+        "et du ministre de l'éducation nationale et de la jeunesse, chargée de l'enseignement et de la formation professionnels";
     private const string PrimeMinisterTitle = "Arrêté du 1er janvier 2025 relatif à la composition du cabinet du Premier ministre";
     private const string PrimeMinisterHeading = "Sont nommés au cabinet du Premier ministre :";
     private const string PrimeMinisterAuthority = "Le Premier ministre,";
@@ -234,6 +236,42 @@ public sealed class JorfCabinetIssuerTests
     }
 
     [Theory]
+    [InlineData("Fait le 1er janvier 2025.", JointlySupervisedOffice, true)]
+    [InlineData("Fait le 2 janvier 2025.", JointlySupervisedOffice, false)]
+    [InlineData("Fait le 1er janvier 2025.", "ministre déléguée auprès du ministre du travail, chargée de la formation", false)]
+    public async Task MapsPublisherProofForASingleSignatoryUnderTwoSupervisingMinisters(
+        string dateLine, string signatoryOffice, bool hasIssuer)
+    {
+        const string title = "Arrêté du 1er janvier 2025 portant nomination au cabinet de la " + JointlySupervisedOffice;
+        const string excerpt = "Mme Camille ROBIN est nommée conseillère parlementaire et élue au cabinet de la "
+            + JointlySupervisedOffice + IndividualEffectiveDate;
+        var authority = $"La {signatoryOffice},";
+        var snapshot = await ReadDailyArchive(dateLine, heading: null, title, title, authority: authority, articleBody: excerpt);
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>());
+
+        Assert.Equal(excerpt, decision.Excerpt);
+        Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
+        Assert.Equal(hasIssuer ? new JorfCabinetIssuer(authority,
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
+            $"{dateLine}\nAlix Blanc",
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})") : null,
+            decision.CabinetIssuer);
+    }
+
+    [Theory]
+    [InlineData("La ministre déléguée auprès du ministre du travail ou du ministre de l’éducation, chargée de la formation,")]
+    [InlineData("La ministre déléguée auprès du ministre du travail et du préfet et du ministre de l’éducation, chargée de la formation,")]
+    [InlineData("La " + JointlySupervisedOffice + " et la secrétaire d’État à la jeunesse,")]
+    [InlineData("La " + JointlySupervisedOffice + ", et le haut-commissaire de la République,")]
+    [InlineData("La " + JointlySupervisedOffice + " et le haut-commissaire de la République,")]
+    [InlineData("La " + JointlySupervisedOffice + ", le haut-commissaire de la République,")]
+    [InlineData("Le ministre du travail et la ministre de l’éducation,")]
+    public void RejectsAlternativeAndAdditionalOfficesAsSingleDelegatedSignatories(string authority)
+    {
+        Assert.Null(JorfConnector.ReadCabinetSignatory(authority, "Fait le 1er janvier 2025.\nAlix Blanc"));
+    }
+
+    [Theory]
     [InlineData(IndividualNominee, "Arrêté du 2 janvier 2025 portant nomination au cabinet de la " + IndividualOffice, "Fait le 1er janvier 2025.")]
     [InlineData(IndividualNominee, IndividualTitle, "Fait le 1er janvier 2025.<br/>Pour la ministre et par délégation :")]
     [InlineData(IndividualStart + " au cabinet de la ministre déléguée auprès du ministre de l’aménagement, chargée du logement" + IndividualEffectiveDate,
@@ -272,11 +310,13 @@ public sealed class JorfCabinetIssuerTests
         Assert.Null(JorfConnector.ReadCabinetSignatory(Authority, signature));
     }
 
-    [Fact]
-    public void PreservesTheMasculineMinisterialGradeInThePortfolio()
+    [Theory]
+    [InlineData("du ministre de l’aménagement", "chargé des littoraux")]
+    [InlineData("du ministre de l’aménagement et de la ministre de la cohésion", "chargé des littoraux, de la mer et de la pêche")]
+    public void PreservesTheMasculineMinisterialGradeInThePortfolio(string supervision, string portfolio)
     {
-        const string office = "ministre délégué auprès du ministre de l’aménagement, chargé des littoraux";
-        Assert.Equal(new JorfCabinetSignatory("Quentin Dupont", "Le " + office, "ministre délégué chargé des littoraux",
+        var office = $"ministre délégué auprès {supervision}, {portfolio}";
+        Assert.Equal(new JorfCabinetSignatory("Quentin Dupont", "Le " + office, "ministre délégué " + portfolio,
             new DateOnly(2025, 1, 1)),
             JorfConnector.ReadCabinetSignatory($"Le {office},", "Fait le 1er janvier 2025.\nQuentin Dupont"));
     }

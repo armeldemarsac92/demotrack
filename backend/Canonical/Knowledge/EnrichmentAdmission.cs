@@ -8,8 +8,21 @@ namespace Demotrack.Canonical.Knowledge;
 internal static class EnrichmentAdmission
 {
     public static async Task QueueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationBatchAccepted message, long previousRevision, CancellationToken token)
+        ObservationBatchAccepted message, long previousRevision, Guid[] projectedBatchIds, CancellationToken token)
     {
+        if (message.Source == JorfConnector.Source)
+        {
+            if (projectedBatchIds.Length == 0)
+                return;
+
+            await connection.ExecuteAsync(new CommandDefinition(RecheckOpinionsWithNewAppointments, new
+            {
+                importIds = projectedBatchIds,
+                mobilityVersion = HatvpMobilityOpinionObservations.MappingVersion
+            }, transaction, cancellationToken: token));
+            return;
+        }
+
         var candidates = message.Source switch
         {
             DilaConnector.Source or LobbyingConnector.Source => DirectoryCandidates,
@@ -137,5 +150,47 @@ internal static class EnrichmentAdmission
                     IS NOT DISTINCT FROM (opinion.opinion_number, opinion.opinion_on, opinion.category, opinion.outcome, opinion.reference_url)
           ))
         ORDER BY 2
+        """;
+
+    private const string RecheckOpinionsWithNewAppointments = """
+        WITH new_appointments AS MATERIALIZED (
+            SELECT position.normalized_name, decision.effective_on, decision.published_on
+            FROM ingestion.nominal_decision_observation AS decision
+            JOIN read_model.projected_nominal_decision AS position ON position.observation_id = decision.observation_id
+            JOIN read_model.cabinet_appointment_issuer AS proof ON proof.observation_id = decision.observation_id
+            WHERE decision.batch_id = ANY(@importIds) AND decision.decision_kind = 'nomination'
+              AND decision.cabinet_issuer IS NOT NULL AND decision.effective_on IS NOT NULL
+        ), affected AS (
+            SELECT DISTINCT scope.scope
+            FROM new_appointments AS appointment
+            JOIN ingestion.source AS source ON source.key = 'ethics'
+            JOIN knowledge.source_projection AS projected ON (projected.source, projected.revision) =
+                (source.key, source.revision)
+            JOIN ingestion.batch AS catalogue ON (catalogue.source, catalogue.revision, catalogue.publication_scope) =
+                (projected.source, projected.revision, '')
+            JOIN ingestion.ethics_opinion_observation AS opinion
+                ON (opinion.batch_id, opinion.normalized_subject_name) = (catalogue.id, appointment.normalized_name)
+                AND opinion.opinion_on >= appointment.effective_on AND opinion.opinion_on > appointment.published_on
+            CROSS JOIN LATERAL ingestion.public_observation_by_id(opinion.observation_id) AS reference
+            JOIN ingestion.source_scope AS scope ON (scope.source, scope.scope) = ('hatvp-mobility-opinions', reference.external_id)
+            JOIN ingestion.batch AS checked ON (checked.source, checked.publication_scope, checked.revision) =
+                (scope.source, scope.scope, scope.revision)
+            JOIN ingestion.document AS edition ON edition.id = checked.document_id
+            WHERE substring(edition.version FROM '^rules:([0-9]+):')::integer < @mobilityVersion
+              AND NOT EXISTS (
+                  SELECT FROM ingestion.withdrawal AS withdrawn
+                  WHERE withdrawn.source = scope.source AND (
+                      (withdrawn.scope = 'document' AND withdrawn.external_id = ANY (
+                          ingestion.document_withdrawal_keys(scope.source, edition.external_id, edition.version, edition.sha256)
+                          || ARRAY[edition.url, scope.scope]
+                      )) OR (withdrawn.scope = 'observation' AND withdrawn.external_id = scope.scope)
+                  )
+              )
+        )
+        UPDATE knowledge.enrichment_request AS request SET next_attempt_at = statement_timestamp()
+        FROM affected
+        WHERE (request.kind, request.request_key) = ('hatvp-mobility-opinions', affected.scope)
+          AND request.outcome = 'no-documentary-claim' AND request.lease_token IS NULL
+          AND request.next_attempt_at > statement_timestamp()
         """;
 }

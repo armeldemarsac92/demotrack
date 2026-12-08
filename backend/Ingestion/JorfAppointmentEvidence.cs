@@ -9,6 +9,7 @@ internal sealed record JorfAppointmentClause(string Role, DateOnly? EffectiveDat
 internal static partial class JorfAppointmentEvidence
 {
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+    private const string ElectedOfficialsRemit = " et elue?s?";
     private const string AssignmentLocation =
         @"(?:du conseil d'etat|(?:a l'administration centrale|a la direction generale|au sein) " +
         @"(?:du |de la |de l'|des |d')" +
@@ -16,6 +17,17 @@ internal static partial class JorfAppointmentEvidence
 
     public static bool SameName(string left, string right) =>
         string.Equals(Normalize(left, foldAccents: false), Normalize(right, foldAccents: false), StringComparison.Ordinal);
+
+    internal static bool SameParliamentaryElectedOfficialsRemit(string left, string right)
+    {
+        var first = ParliamentaryElectedOfficials().Match(left);
+        var second = ParliamentaryElectedOfficials().Match(right);
+        return first.Success && second.Success && first.Groups["adviser"].Value == second.Groups["adviser"].Value;
+    }
+
+    [GeneratedRegex(@"\A(?<adviser>conseill(?:er|ere) parlementaire)" + ElectedOfficialsRemit + @"\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex ParliamentaryElectedOfficials();
 
     public static JorfAppointmentClause? Read(string excerpt, string personName, string kind, string dilaRole, string dilaOrganization,
         bool requireDatedAppointment = false)
@@ -54,8 +66,11 @@ internal static partial class JorfAppointmentEvidence
         var cabinet = organization.StartsWith("cabinet ", StringComparison.Ordinal);
         var qualifiedRole = cabinet && (role.EndsWith(" au " + organization, StringComparison.Ordinal)
             || role.EndsWith(" du " + organization, StringComparison.Ordinal));
+        var remit = cabinet && requireDatedAppointment && kind == "fin_fonctions"
+            ? ParliamentaryElectedOfficials().Match(role) : Match.Empty;
+        var rolePattern = remit.Success ? Regex.Escape(remit.Groups["adviser"].Value) + ElectedOfficialsRemit : Regex.Escape(role);
         var expectedPattern = cabinet && !qualifiedRole
-            ? Regex.Escape(role) + @",? au " + Regex.Escape(organization)
+            ? rolePattern + @",? au " + Regex.Escape(organization)
             : Regex.Escape(qualifiedRole ? role : expected);
         // The dated nomination must end with the assignment and its administrative location.
         var assignmentEnd = requireDatedAppointment

@@ -135,6 +135,11 @@ internal static partial class DatedAppointmentRule
         if (claimedRole == officialRole || claimedRole == officialRole + " au sein du " + organization)
             return true;
 
+        if (JorfAppointmentEvidence.SameParliamentaryElectedOfficialsRemit(claimedRole, officialRole))
+        {
+            return true;
+        }
+
         return officialRole switch
         {
             "directeur de cabinet" or "directeur du cabinet" =>
@@ -256,7 +261,9 @@ internal static partial class DatedAppointmentRule
     private static partial Regex MinistryRole();
 
     [GeneratedRegex(@"\Acabinet (?:de (?:madame|monsieur)\b|(?:du ministre delegue|de la ministre deleguee) " +
-        @"aupres (?:du premier ministre|de la premiere ministre)\b)", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+        @"aupres (?:du premier ministre\b|de la premiere ministre\b|" +
+        @"(?:du ministre|de la ministre) .+ et (?:du ministre|de la ministre)\b))",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CabinetRequiringIssuer();
 
     [GeneratedRegex(@"\Acabinet de (?:Monsieur|Madame) (?<name>[^,;]+), alors (?<office>[^;]+)\z",
