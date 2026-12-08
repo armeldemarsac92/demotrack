@@ -494,6 +494,45 @@ Le connecteur `idf-regional-councillors` lit l’export JSON de la Région sous 
 
 L’instantané officiel a fourni 209 personnes, une institution, 209 mandats et 45 fonctions exécutives. Le lot validé a obtenu son reçu RabbitMQ. Les 254 fonctions ont produit des arêtes à travers la projection existante. L’API a restitué la fonction, l’arête et sa pièce localisée. Une seconde collecte a conservé la révision. Après retrait d’une ligne et reconstruction, sa pièce était toujours inaccessible. L’identifiant technique est limité à la mandature dans la clé de la personne. Le début du mandat est repris quand il figure dans l’annuaire. Les dates propres aux fonctions exécutives et les fins de mandat restent inconnues. L’annuaire établit des fonctions régionales et ne suffit pas à fusionner une identité avec une mention homonyme d’une autre source.
 
+## Qualification intermédiaire des lectures du corpus restauré
+
+Une copie du corpus parlementaire a été mise à niveau jusqu’à la migration 121 sur PostgreSQL 18.7. Elle réunissait environ 3,25 millions d’observations de vote, 173 333 observations de marchés, 147 090 identités projetées et 141 816 arêtes avant les nouvelles auditions. Le stock JORF ajouté a fourni 80 744 observations et le catalogue d’éthique a ajouté 842 références. La base occupait environ 4,53 Go. Les essais ont utilisé une machine Ryzen 7 7735U à 16 processeurs logiques et environ 31 Gio de RAM, avec une instance locale de l’API, PostgreSQL, RabbitMQ, le worker et le générateur de charge. L’API admet 16 requêtes simultanées et en met 4 en attente.
+
+Les recherches de preuves des fonctions commencent désormais par l’identifiant de la position. La lecture des relations directes utilise le même résolveur que la fiche. Pour un alias ayant plusieurs ancres publiques, elle affiche ses propres relations. L’expansion vérifie les arêtes d’emploi déclaré à partir des identifiants candidats du membre. Les 42 arêtes existantes ont été retrouvées dans les deux sens. Après exclusion d’une paire d’identité, une arête entrante est restée consultable depuis l’employeur source, conformément à la vue publique. Les 545 liens publics examinés étaient tous accessibles dans les deux sens par la recherche documentaire des voisins. Une nouvelle famille de liens devra conserver cette propriété.
+
+Le [scénario k6](qualification-lectures.k6.js) fait passer chaque utilisateur par les dix familles de lecture, avec des départs étalés et 3 à 7 secondes entre deux consultations. Chaque palier dure 60 secondes, puis k6 attend les itérations en cours. Les chiffres ci-dessous viennent de l’API locale avec les migrations 119 à 121. L’export k6 permet de compter les codes HTTP et de calculer les percentiles sur les seules réponses 2xx. Le filtre de transition public vers privé renvoyait une page vide sur cet instantané. Le scénario mesure le coût de cette requête. Les parcours positifs ont été qualifiés sur les corpus documentaires décrits plus haut. [Documentation k6](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-vus/)
+
+```sh
+rtk proxy env K6_NO_USAGE_REPORT=true k6 run --vus 10 --duration 60s --out json=lectures-10.ndjson docs/qualification-lectures.k6.js
+rtk proxy env K6_NO_USAGE_REPORT=true k6 run --vus 100 --duration 60s --out json=lectures-100.ndjson docs/qualification-lectures.k6.js
+rtk proxy env K6_NO_USAGE_REPORT=true k6 run --vus 500 --duration 60s --out json=lectures-500.ndjson docs/qualification-lectures.k6.js
+```
+
+| Utilisateurs | Réponses | HTTP 200 | HTTP 429 | HTTP 500 | Réponses/s | HTTP 200/s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10 | 104 | 104 | 0 | 0 | 1,63 | 1,63 |
+| 100 | 991 | 610 | 381 | 0 | 14,47 | 8,91 |
+| 500 | 5 727 | 624 | 5 100 | 3 | 84,34 | 9,19 |
+
+| Lecture | 10 utilisateurs, p50 / p95 / p99 en ms | 100 utilisateurs, p50 / p95 / p99 en ms | 500 utilisateurs, p50 / p95 / p99 en ms |
+|---|---:|---:|---:|
+| Fiche personne | 19 / 403 / 420 | 367 / 1 154 / 1 502 | 882 / 1 627 / 1 921 |
+| Fiche organisation | 365 / 387 / 392 | 235 / 1 451 / 2 268 | 937 / 1 685 / 1 928 |
+| Chronologie | 163 / 171 / 171 | 305 / 760 / 1 233 | 623 / 1 204 / 1 795 |
+| Recherche textuelle | 21 / 31 / 32 | 83 / 1 391 / 2 108 | 338 / 1 090 / 1 458 |
+| Recherche multicritère | 1 516 / 1 633 / 1 659 | 2 303 / 3 563 / 4 212 | 2 390 / 3 806 / 3 994 |
+| Employeurs communs | 6 823 / 7 462 / 7 513 | 12 425 / 14 473 / 15 837 | 11 149 / 14 809 / 15 092 |
+| Transition professionnelle | 458 / 500 / 517 | 676 / 1 573 / 2 052 | 998 / 2 606 / 2 662 |
+| Relations directes | 27 / 35 / 37 | 110 / 572 / 1 416 | 372 / 1 200 / 1 300 |
+| Expansion du graphe | 149 / 164 / 164 | 307 / 1 354 / 1 766 | 602 / 1 429 / 1 644 |
+| Chemin borné | 45 / 60 / 61 | 179 / 1 347 / 1 866 | 370 / 1 128 / 1 459 |
+
+À 100 et 500 utilisateurs, le CPU a atteint 100 % d’activité par périodes. `vmstat` a relevé environ 1,35 et 1,57 Gio libres aux points les plus bas, sans échange disque. À 500 utilisateurs un instantané PostgreSQL a compté 17 sessions actives et 2 inactives, hors processus auxiliaires. Pendant l’essai séparé en rafale, deux sessions attendaient ponctuellement un verrou. Cet essai en rafale à 100 connexions a reçu 407 541 réponses hors 2xx sur 407 959, ce qui le rend inadapté pour comparer les percentiles des lectures réussies.
+
+Quatre enrichissements d’avis HATVP ont eu lieu lors du palier à 100 utilisateurs, dont un a fourni un fait documenté. Les quatre projections ont reçu leur acquittement dans un délai maximal de 7,04 secondes. Lors du palier à 500, l’import du rapport n° 1191 a produit 255 observations et 105 arêtes. Un enrichissement Annuaire a également abouti à une réponse sans résultat. Les 20 lots d’auditions importés depuis le début de l’essai ont tous été acquittés, avec un maximum de 17,57 secondes entre l’entrée au journal et le reçu. Après le palier, la boîte d’envoi ne contenait aucun événement en attente ou en échec.
+
+Le palier à 10 franchit les seuils de la chronologie, des relations directes, du texte, de l’expansion et du chemin sur 10 à 11 réponses par route. Les fiches et la recherche multicritère restent au-delà de leurs seuils. Les paliers supérieurs saturent l’admission et la recherche d’employeurs communs déclenche trois expirations SQL à 500 utilisateurs. La qualification finale reste ouverte, notamment pour le débit de résolution sous charge et les lectures sur un corpus contenant des transitions positives.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
