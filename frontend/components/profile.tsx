@@ -69,6 +69,10 @@ export function Timeline({ positions, entity, preserveOrder = false }: { positio
               <div><dt>Début</dt><dd>{formatCivilDate(position.startDate)}</dd></div>
               <div><dt>Fin</dt><dd>{formatCivilDate(position.endDate)}</dd></div>
               <div><dt>Observation</dt><dd>{formatDate(position.observedAt)}</dd></div>
+              {position.affiliationHearingOn && <div>
+                <dt>Audition</dt>
+                <dd>{formatCivilDate(position.affiliationHearingOn)}</dd>
+              </div>}
               {appointmentDates.length > 0 && <div>
                 <dt>Prise d’effet de la nomination</dt>
                 <dd>{appointmentDates.map(formatCivilDate).join(" · ")}</dd>

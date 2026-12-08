@@ -113,6 +113,7 @@ export type CanonicalPosition = CanonicalSource & {
   sector?: string | null;
   sectorEvidence?: BodaccNotice[] | null;
   observedOn: string | null;
+  affiliationHearingOn?: string | null;
   publishedOn: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
@@ -321,6 +322,7 @@ export function canonicalPosition(position: CanonicalPosition): Position {
     status: position.assertionKind === "declaration" ? "declared" : (positionStatuses[position.temporalStatus] ?? "documented"),
     sector: position.sector,
     observedAt: position.observedOn,
+    affiliationHearingOn: position.affiliationHearingOn,
     startDate: position.effectiveFrom,
     endDate: position.effectiveTo,
     dateConflict: position.temporalConflict,

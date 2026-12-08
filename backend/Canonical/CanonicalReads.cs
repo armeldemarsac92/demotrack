@@ -293,6 +293,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         SELECT position.observation_id AS EvidenceId, position.person_id AS PersonId,
                position.organization_id AS OrganizationId, position.title, position.position_kind AS PositionKind,
                position.temporal_status AS TemporalStatus, position.observed_on::text AS ObservedOn,
+               original.affiliation_hearing_on::text AS AffiliationHearingOn,
                original.source_published_on::text AS PublishedOn,
                CASE position.effective_from_precision
                    WHEN 'year' THEN to_char(position.effective_from, 'YYYY')
@@ -628,7 +629,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
     }
 
     internal sealed record PositionDetail(long EvidenceId, Guid PersonId, Guid? OrganizationId, string Title,
-        string PositionKind, string TemporalStatus, string? ObservedOn, string? PublishedOn, string? EffectiveFrom, string? EffectiveTo,
+        string PositionKind, string TemporalStatus, string? ObservedOn, string? AffiliationHearingOn,
+        string? PublishedOn, string? EffectiveFrom, string? EffectiveTo,
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict, bool? DeclaredRetained,
         string Source, long Revision, string AssertionKind, string ObservationKey, string Locator, string Producer, string Document,
         string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,

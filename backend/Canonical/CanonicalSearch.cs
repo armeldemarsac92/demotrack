@@ -199,7 +199,7 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
             "employer_person_id", "employer_person_name", "effective_from", "effective_from_precision", "effective_to", "effective_to_precision",
             "observed_on", "temporal_conflict", "source", "assertion_kind", "observation_key", "document_url", "document_version", "document_sha256", "locator",
             "declared_domains", "declared_client_id_type", "declared_client_id", "former_client", "published_on", "sector_source_urls", "next_cursor",
-            "fact_id", "fact_evidence"];
+            "fact_id", "fact_evidence", "affiliation_hearing_on"];
         var csv = SearchExport.CreateCsv(columns);
         var metadata = SearchExport.ExportMetadata(criteria, generatedAt, "canonical-search", size, page.Next is not null);
         if (page.Items.Count == 0)
@@ -221,7 +221,7 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
                     null, null, null, null, role.PublishedOn, role.SectorEvidence is null ? null : System.Text.Json.JsonSerializer.Serialize(
                         role.SectorEvidence.Select(notice => notice.RecordUrl)), page.Next?.ToString(),
                     role.FactId?.ToString(CultureInfo.InvariantCulture), role.FactEvidence is null ? null :
-                        JsonSerializer.Serialize(role.FactEvidence, JsonSerializerOptions.Web)]);
+                        JsonSerializer.Serialize(role.FactEvidence, JsonSerializerOptions.Web), role.AffiliationHearingOn]);
             }
 
             foreach (var proof in item.MatchedFacts)
@@ -232,7 +232,7 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
                     proof.Locator, proof.Domains is null ? null : System.Text.Json.JsonSerializer.Serialize(proof.Domains),
                     proof.ClientIdentifierType, proof.ClientIdentifier,
                     proof.FormerClient switch { true => "true", false => "false", _ => null }, proof.PublishedOn, null, page.Next?.ToString(),
-                    null, null]);
+                    null, null, null]);
             }
         }
 

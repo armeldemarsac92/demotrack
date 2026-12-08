@@ -46,6 +46,7 @@ export type Position = {
   endDate?: string | null;
   dateConflict?: boolean | null;
   observedAt?: string | null;
+  affiliationHearingOn?: string | null;
   person?: Entity | null;
   employer?: Entity | null;
   organization?: Entity | null;
