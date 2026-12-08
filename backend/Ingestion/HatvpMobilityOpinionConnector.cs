@@ -100,7 +100,13 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
             var page = ContentOrderTextExtractor.GetText(pdf.GetPage(1), true);
             timeout.Token.ThrowIfCancellationRequested();
-            return new HatvpMobilityOpinion(Hash(payload), collectedAt, Extract(page, number, opinionOn));
+            var subject = Extract(page, number, opinionOn, pdf.NumberOfPages < 3 ? null : index =>
+            {
+                timeout.Token.ThrowIfCancellationRequested();
+                return ContentOrderTextExtractor.GetText(pdf.GetPage(index), true);
+            });
+            timeout.Token.ThrowIfCancellationRequested();
+            return new HatvpMobilityOpinion(Hash(payload), collectedAt, subject);
         }
         catch (Exception error) when (error is PdfDocumentFormatException or PdfDocumentEncryptedException or RegexMatchTimeoutException)
         {
@@ -108,12 +114,12 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         }
     }
 
-    internal static HatvpMobilitySubject? Extract(string page, string number, DateOnly opinionOn)
+    internal static HatvpMobilitySubject? Extract(string page, string number, DateOnly opinionOn, Func<int, string>? readEvidencePage = null)
     {
         if (page.Length > MaxPageCharacters)
             throw new InvalidDataException("Le texte de la première page de l’avis HATVP dépasse les limites de lecture.");
 
-        var text = Whitespace().Replace(page.Normalize(NormalizationForm.FormC).Replace('’', '\'').Replace('‑', '-'), " ").Trim();
+        var text = NormalizePage(page);
         var heading = Heading().Match(text);
         if (!heading.Success || !NumberMatches(heading, number) || ReadDate(heading.Groups["date"].Value) is not { } date ||
             date.Precision != "day" || date.Value != opinionOn)
@@ -152,6 +158,13 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var explicitSubject = CaseInsensitive($@"\A(?:(?<period>{Period}),? )?(?<subject>{subject}) ");
         var offices = new List<HatvpFormerOffice>();
         var sentences = SentenceBoundary().Split(roles);
+        var confirmedAdviser = readEvidencePage is not null && !QuotedSpeech().IsMatch(introductionText) &&
+            introduction.Groups["saisine"].Success &&
+            ReferralLegalBasis().Match(text, introduction.Index + introduction.Length) is { Success: true } legalBasis &&
+            !NamedPerson().IsMatch(legalBasis.Value) && !CabinetMention().IsMatch(legalBasis.Value) &&
+            MinisterialReferral().IsMatch(introductionText[..named[0].Index])
+                ? ReadConfirmedAdviser(sentences, interestedParty, family, exactApplicant, opinionOn, readEvidencePage)
+                : null;
         int? lastApplicantOfficeSentence = null;
         var applicantRemainsSubject = true;
         var applicantBeforeLastSentence = false;
@@ -159,6 +172,14 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         {
             if (index == sentences.Length - 1)
                 applicantBeforeLastSentence = applicantRemainsSubject;
+
+            if (index == 1 && confirmedAdviser is not null)
+            {
+                offices.Add(confirmedAdviser);
+                lastApplicantOfficeSentence = index;
+                applicantRemainsSubject = true;
+                continue;
+            }
 
             var clauses = ConsecutiveOffice().Split(sentences[index].Trim(' ', '.'));
             for (var clause = 0; clause < clauses.Length; clause++)
@@ -234,7 +255,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             }
 
             var secondParagraph = hasSecondParagraph ? SecondParagraph().Match(text, secondStart).Value : "";
-            var secondProject = PlannedSentence().Match(secondParagraph);
+            var secondProject = MatchPlannedSentence(secondParagraph);
             var secondSubject = secondProject.Groups["subject"].Value;
             var namesApplicant = exactApplicant.IsMatch(secondSubject);
             if (namesApplicant || secondSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase))
@@ -247,7 +268,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             else if (!(hasSecondParagraph && SecondParagraphProjectOpening().IsMatch(text, secondStart)) &&
                 !MoveIntent().IsMatch(string.Join(' ', sentences[..^1])))
             {
-                var planned = PlannedSentence().Match(sentences[^1].Trim());
+                var planned = MatchPlannedSentence(sentences[^1].Trim());
                 var plannedSubject = planned.Groups["subject"].Value;
                 if (fullApplicant.IsMatch(plannedSubject) || (applicantBeforeLastSentence && exactApplicant.IsMatch(plannedSubject)) ||
                     (plannedSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase) &&
@@ -256,6 +277,87 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             }
         }
         return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment);
+    }
+
+    private static HatvpFormerOffice? ReadConfirmedAdviser(string[] sentences, string interestedParty, string family,
+        Regex applicant, DateOnly opinionOn, Func<int, string> readEvidencePage)
+    {
+        if (sentences.Length is < 2 or > 3 ||
+            CurrentPublicAssignment().Match(sentences[0]) is not { Success: true } current ||
+            ReadDate(current.Groups["date"].Value) is not { Precision: "day" } currentFrom || currentFrom.Value > opinionOn)
+            return null;
+
+        var currentRole = current.Groups["role"].Value;
+        if (CabinetMention().IsMatch(currentRole) || OtherActivity().IsMatch(currentRole) || PortfolioContinuation().IsMatch(currentRole))
+            return null;
+
+        if (sentences.Length == 3)
+        {
+            var project = MatchPlannedSentence(sentences[2]);
+            if (!applicant.IsMatch(project.Groups["subject"].Value) ||
+                CabinetMention().IsMatch(project.Value) || ReadPlannedMove(project, "Page 1, paragraphe 1, phrase 3") is null)
+                return null;
+        }
+
+        var advisory = NamedAdvisoryOffice().Match(sentences[1].TrimEnd(' ', '.'));
+        var subject = advisory.Groups["subject"].Value;
+        if (!advisory.Success || (!applicant.IsMatch(subject) && !subject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase)) ||
+            ReadDate(advisory.Groups["start"].Value) is not { Precision: "day" } start ||
+            ReadDate(advisory.Groups["end"].Value) is not { Precision: "day" } end ||
+            start.Value > end.Value || end.Value >= currentFrom.Value || end.Value < opinionOn.AddYears(-3))
+            return null;
+
+        var title = advisory.Groups["title"].Value;
+        var minister = advisory.Groups["minister"].Value;
+        var portfolio = advisory.Groups["portfolio"].Value;
+        if (MultipleOfficeTitles().IsMatch(title) || OtherActivity().IsMatch(title) || OtherActivity().IsMatch(portfolio) ||
+            PortfolioContinuation().IsMatch(title) || PortfolioContinuation().IsMatch(portfolio) ||
+            minister.EndsWith(" " + family, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var secondPage = readEvidencePage(2);
+        if (secondPage.Length > MaxPageCharacters)
+            return null;
+
+        var text = NormalizePage(secondPage);
+        var nextSection = ReferralSectionEnd().Match(text);
+        if (!nextSection.Success || nextSection.Index == 0)
+            return null;
+
+        var saisine = text[..nextSection.Index];
+        var confirmations = CabinetConfirmationParagraph().Matches(saisine);
+        if (QuotedSpeech().IsMatch(saisine) || confirmations.Count != 1 ||
+            !applicant.IsMatch(confirmations[0].Groups["subject"].Value))
+            return null;
+
+        var confirmation = confirmations[0];
+        var otherText = text.Remove(confirmation.Index, confirmation.Length);
+        if (NamedPerson().IsMatch(otherText) || CabinetMention().IsMatch(StatutoryCabinetEmployment().Replace(otherText, "", count: 1)))
+            return null;
+
+        var thirdPage = readEvidencePage(3);
+        if (thirdPage.Length > MaxPageCharacters)
+            return null;
+
+        var thirdText = NormalizePage(thirdPage);
+        var restrictions = CabinetColleagueRestriction().Matches(thirdText);
+        if (QuotedSpeech().IsMatch(thirdText) || restrictions.Count != 1)
+            return null;
+
+        var restriction = restrictions[0];
+        var restrictedApplicant = restriction.Groups["subject"].Value;
+        var otherThirdPageText = thirdText.Remove(restriction.Index, restriction.Length);
+        var sameApplicant = CaseInsensitive($@"\b{Regex.Escape(restrictedApplicant)}(?=\z|[ .,:;!?])");
+        if (!applicant.IsMatch(restrictedApplicant) ||
+            !minister.Equals(restriction.Groups["minister"].Value, StringComparison.OrdinalIgnoreCase) ||
+            CabinetMention().IsMatch(otherThirdPageText) ||
+            NamedPerson().IsMatch(sameApplicant.Replace(otherThirdPageText, "")))
+            return null;
+
+        var paragraph = confirmation.Groups["paragraph"].Value;
+        var restrictionParagraph = restriction.Groups["paragraph"].Value;
+        return new HatvpFormerOffice(title, $"cabinet de {minister}, alors {portfolio}", "ministerial_cabinet",
+            $"Page 1, paragraphe 1, phrase 2 ; Page 2, paragraphe {paragraph}, phrase 1 ; Page 3, paragraphe {restrictionParagraph}", start, end, []);
     }
 
     private static HatvpDocumentedEmployment? ReadDocumentedEmployment(Match match, DateOnly opinionOn)
@@ -329,6 +431,12 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             MoveIntent().IsMatch($"{scopedTitle} {description}") || OtherMove().IsMatch($"{scopedTitle} {description}")
             ? null : new HatvpPlannedMove(scopedTitle, company + match.Groups["acronym"].Value, locator,
                 type.Success ? type.Value.ToLowerInvariant() : null);
+    }
+
+    private static Match MatchPlannedSentence(string sentence)
+    {
+        var match = PlannedSentence().Match(sentence);
+        return match.Success ? match : PlannedAssociationInstitute().Match(sentence);
     }
 
     private static bool NumberMatches(Match heading, string catalogueNumber) =>
@@ -415,14 +523,21 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     }
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    private static string NormalizePage(string page) =>
+        Whitespace().Replace(page.Normalize(NormalizationForm.FormC).Replace('’', '\'').Replace('‑', '-'), " ").Trim();
+
     private static Regex CaseInsensitive(string pattern) =>
         new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) {HeadingPurpose} de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>{NamePart}) (?=(?:LE PR[ÉE]SIDENT(?: PAR INT[ÉE]RIM)? DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Heading();
 
-    [GeneratedRegex(@"\bRend l'avis suivant\s*:\s*1\. (?<body>.+?) (?:(?<second>2\. )|I\. La saisine\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\bRend l'avis suivant\s*:\s*1\. (?<body>.+?) (?:(?<second>2\. )|(?<saisine>I\. La saisine)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Introduction();
+
+    [GeneratedRegex(@"\G(?: 2\. L'article L\. 124-4 du code général de la fonction publique dispose : « [^«»]{1,1400} »\.)?(?: 1)?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex ReferralLegalBasis();
 
     [GeneratedRegex(@"\G[^.]{1,500}\.(?= I\. La saisine\b|(?: 1)?\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SecondParagraph();
@@ -445,6 +560,50 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex($@"\G(?:l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) (?:souhaite(?:rait)?|envisage(?:rait)?|projette(?:rait)?) (?:de |d')?(?:rejoindre|intégrer|occuper|exercer|devenir)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SecondParagraphProjectOpening();
 
+    [GeneratedRegex($@"\A(?:Le|La) ministre {Portfolio} a saisi la Haute Autorité(?: pour la transparence de la vie publique)? d'une demande d'avis \z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex MinisterialReferral();
+
+    [GeneratedRegex($@"\A, qui exerce les fonctions de (?<role>{PortfolioWord}(?: {PortfolioWord}){{0,16}} au sein (?:{PortfolioPart} )?" +
+        $@"(?:du commissariat général (?:au |aux |à la |à l')|du ministère (?:de la |de l'|du |des ))" +
+        $@"{PortfolioWord}(?: {PortfolioWord}){{0,10}}) depuis le (?<date>{FullDate})\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex CurrentPublicAssignment();
+
+    [GeneratedRegex(@"\bcabinets?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex CabinetMention();
+
+    [GeneratedRegex($@"\A(?:Précédemment|Auparavant), (?<subject>l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart})?)) " +
+        $@"a (?:exercé|occupé), du (?<start>{FullDate}) au (?<end>{FullDate}), {OfficeNoun} " +
+        $@"(?<title>conseill(?:er|ère)(?:(?:,)? {PortfolioWord}){{0,14}}) (?:à|auprès de) (?<minister>{NamedMinister}), (?:alors )?(?<portfolio>ministre {Portfolio})\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex NamedAdvisoryOffice();
+
+    [GeneratedRegex($@"(?:, | (?:et|ainsi que) )(?:de |d'|également )?(?:{CabinetTitle}|délégué(?:e)?|responsable|commissaire|secrétaire|président(?:e)?|administrat(?:eur|rice)|coord(?:onn|in)at(?:eur|rice)|inspect(?:eur|rice))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex MultipleOfficeTitles();
+
+    [GeneratedRegex(@"(?:\A(?:2 )?|(?<= ))II\. ", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex ReferralSectionEnd();
+
+    [GeneratedRegex($@"(?:\A(?:2 )?|(?<=\. ))(?<paragraph>[3-9]|[1-9][0-9])\. (?<subject>(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart})?)) " +
+        @"a occupé un emploi de membre de cabinet ministériel au cours des trois dernières années" +
+        @"(?: et l'activité qu'(?:elle|il) souhaite entreprendre est une activité lucrative dans un organisme de droit privé)?\.(?= |\z)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex CabinetConfirmationParagraph();
+
+    [GeneratedRegex(@"lorsqu'elle émane d'un agent occupant ou ayant occupé, au cours des trois dernières années, un emploi de membre de cabinet ministériel\.",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex StatutoryCabinetEmployment();
+
+    [GeneratedRegex($@"(?:\A(?:3 )?|(?<=\. ))(?<paragraph>[1-9][0-9]?)\. En conséquence, la Haute Autorité considère que le projet envisagé par (?<subject>{NamedMinister}) " +
+        @"est compatible avec les fonctions publiques qu'(?<pronoun>elle|il) a exercées, sous réserve qu'\k<pronoun> s'abstienne, dans le cadre de sa nouvelle activité professionnelle, " +
+        $@"de réaliser toute démarche, y compris de représentation d'intérêts, auprès\s*:\s*- de (?<minister>{NamedMinister}), tant que (?:celle-ci|celui-ci) sera membre du Gouvernement, " +
+        @"et des personnes qui étaient membres de son cabinet en même temps qu'\k<pronoun> et qui occupent encore des fonctions publiques\s*; " +
+        @"cette réserve vaut, pour chacune des personnes qu'\k<pronoun> vise, jusqu'à l'expiration d'un délai de trois ans suivant la cessation de la relation de travail entre \k<subject> et la personne concernée\s*;",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex CabinetColleagueRestriction();
+
     [GeneratedRegex($@"\A(?<role>{HighCommissionerRole} (?:{Period}|{BetweenPeriod})), a saisi la Haute Autorité(?: pour la transparence de la vie publique)? d'une demande d'avis\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ApplicantApposition();
 
@@ -453,6 +612,12 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} {PlannedOrganization}|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization})(?<acronym> \((?-i:[A-Z][A-Z0-9]{{1,11}})\))?(?:, (?<description>(?:spécialisée (?:dans|en)|dont l'objet social est|(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}), |,? )en qualité de {PlannedTitle}\.\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedSentence();
+
+    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre l'(?<type>(?-i:association)) " +
+        $@"(?<company>(?<name>(?-i:\p{{Lu}}){OrganizationNameCharacters}{{0,107}}[\p{{L}}\p{{M}}\p{{Nd}}])) en qualité de " +
+        $@"(?<title>directrice générale de l'(?-i:Institut) {PortfolioPart})(?<scope> \((?-i:[A-Z][A-Z0-9]{{1,11}})\))\.\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PlannedAssociationInstitute();
 
     [GeneratedRegex($@"\Aa, {Period}, (?:exercé|occupé) {OfficeNoun} (?<role>[^,;.!?]+(?: {NamedCabinetAttribution}[^,;.!?]+(?:, [^,;.!?]+)*)?)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex IntroductoryOffice();

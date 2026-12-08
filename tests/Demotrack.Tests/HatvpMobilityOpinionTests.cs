@@ -389,6 +389,84 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData("auprès de", "l’intéressée", "Madame Durand", "prévention et sécurité")]
+    [InlineData("à", "Madame Jeanne Durand", "Madame Jeanne Durand", "prévention, sécurité et mobilité")]
+    public void ReadsTheAdvisoryOfficeWhenTheOpinionConfirmsCabinetEmploymentAndNamesTheSameMinister(
+        string attachment, string adviser, string confirmedApplicant, string responsibilities)
+    {
+        var page = NamedAdviserPage($"{adviser} a exercé, du 1er août 2022 au 5 mars 2024, " +
+            $"les fonctions de conseillère {responsibilities} {attachment} Madame Louise Martin, ministre des transports.");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn,
+            index => index == 2 ? NamedCabinetEmploymentPage(confirmedApplicant) : CabinetRestrictionPage(confirmedApplicant, "Madame Louise Martin")));
+
+        var office = Assert.Single(subject.Offices);
+        Assert.Equal(($"conseillère {responsibilities}", "cabinet de Madame Louise Martin, alors ministre des transports", "ministerial_cabinet"),
+            (office.Title, office.Organization, office.Kind));
+        Assert.Equal(new HatvpOfficeDate(new DateOnly(2022, 8, 1), "day", "1er août 2022"), office.StartsOn);
+        Assert.Equal(new HatvpOfficeDate(new DateOnly(2024, 3, 5), "day", "5 mars 2024"), office.EndsOn);
+        Assert.Equal("Page 1, paragraphe 1, phrase 2 ; Page 2, paragraphe 4, phrase 1 ; Page 3, paragraphe 11", office.Locator);
+        Assert.Equal(new HatvpPlannedMove("directrice générale de l'Institut de la prévention routière (IPR)", "Atelier Nord",
+            "Page 1, paragraphe 1, phrase 3", "association"), subject.PlannedMove);
+        Assert.Null(subject.Employment);
+
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var move = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => !position.Evidence.IsPublic);
+        Assert.Equal("planned", move.TemporalStatus);
+        var association = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization => !organization.Evidence.IsPublic);
+        Assert.Equal("Atelier Nord", association.DisplayName);
+    }
+
+    [Theory]
+    [InlineData("3. La loi vise tout agent qui a occupé un emploi de membre de cabinet ministériel au cours des trois dernières années.")]
+    [InlineData("4. Madame Claire Durand a occupé un emploi de membre de cabinet ministériel au cours des trois dernières années.")]
+    [InlineData("4. Madame Durand n’a pas occupé un emploi de membre de cabinet ministériel au cours des trois dernières années.")]
+    [InlineData("3. Madame Claire Durand a pris acte de la saisine. 4. Madame Durand a occupé un emploi de membre de cabinet ministériel au cours des trois dernières années.")]
+    [InlineData("II. Les fonctions publiques. 4. Madame Durand a occupé un emploi de membre de cabinet ministériel au cours des trois dernières années.")]
+    [InlineData("4. Madame Durand a occupé un emploi de membre de cabinet ministériel au cours des trois dernières années. Elle relevait du cabinet du ministre de la justice et n’a jamais appartenu au cabinet de la ministre des transports.")]
+    public void RejectsAnAdvisershipWithoutTheApplicantsOwnExplicitCabinetConfirmation(string confirmation)
+    {
+        var page = NamedAdviserPage("l’intéressée a exercé, du 1er août 2022 au 5 mars 2024, " +
+            "les fonctions de conseillère prévention et sécurité auprès de Madame Louise Martin, ministre des transports.");
+
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn,
+            index => index == 2 ? confirmation + " II. La compatibilité de l’activité envisagée" : CabinetRestrictionPage("Madame Durand", "Madame Louise Martin")));
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+    }
+
+    [Theory]
+    [InlineData("Madame Claire Durand", "Madame Louise Martin", "", "")]
+    [InlineData("Madame Durand", "Madame Louise Bertrand", "", "")]
+    [InlineData("Madame Durand", "Madame Louise Martin", " 2. Madame Durand a aussi été conseillère au cabinet du ministre de la justice.", "")]
+    [InlineData("Madame Durand", "Madame Louise Martin", "", "10. Madame Claire Durand a pris acte de la saisine. ")]
+    public void RequiresEvidenceConnectingTheApplicantToTheSameCabinetWithoutCompetingAssignments(
+        string restrictedApplicant, string restrictedMinister, string firstPageContinuation, string thirdPagePrecedingText)
+    {
+        var page = NamedAdviserPage("l’intéressée a exercé, du 1er août 2022 au 5 mars 2024, " +
+            "les fonctions de conseillère prévention et sécurité auprès de Madame Louise Martin, ministre des transports.") + firstPageContinuation;
+
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn,
+            index => index == 2 ? NamedCabinetEmploymentPage("Madame Durand") :
+                thirdPagePrecedingText + CabinetRestrictionPage(restrictedApplicant, restrictedMinister)));
+    }
+
+    [Theory]
+    [InlineData("Madame Louise Durand", "1er août 2022", "coordinatrice des infrastructures", "conseillère prévention")]
+    [InlineData("l’intéressée", "août 2022", "coordinatrice des infrastructures", "conseillère prévention")]
+    [InlineData("l’intéressée", "1er août 2022", "coordinatrice du cabinet", "conseillère prévention")]
+    [InlineData("l’intéressée", "1er août 2022", "coordinatrice des infrastructures", "conseillère prévention et directrice des opérations")]
+    [InlineData("l’intéressée", "1er août 2022", "coordinatrice des infrastructures", "conseillère prévention et déléguée interministérielle")]
+    public void RequiresOneExactlyDatedEarlierFunctionAndUnambiguousContinuityWithTheIdentifiedApplicant(
+        string adviser, string startDate, string currentRole, string earlierRole)
+    {
+        var page = NamedAdviserPage($"{adviser} a exercé, du {startDate} au 5 mars 2024, " +
+            $"les fonctions de {earlierRole} auprès de Madame Louise Martin, ministre des transports.", currentRole);
+        Func<int, string> readConfirmation = _ => throw new InvalidOperationException("Une première page ambiguë ne justifie pas la lecture de la deuxième.");
+
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn, readConfirmation));
+    }
+
+    [Theory]
     [InlineData("l’intéressée", false)]
     [InlineData("Madame Durand", false)]
     [InlineData("Madame Jeanne Durand", true)]
@@ -548,8 +626,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:16:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:16:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:17:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:17:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
@@ -570,6 +648,34 @@ public sealed class HatvpMobilityOpinionTests
         de Madame Jeanne Durand, ancienne conseillère du cabinet de Monsieur Louis Martin, alors ministre chargé des sports.
         {text}
         I. La saisine
+        """;
+
+    private static string NamedAdviserPage(string advisory, string currentRole = "coordinatrice des infrastructures") => $"""
+        Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne Durand
+        LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+        Rend l’avis suivant :
+        1. Le ministre de l’aménagement a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+        de Madame Jeanne Durand, qui exerce les fonctions de {currentRole} au sein du service
+        des réseaux du commissariat général au développement durable depuis le 6 mars 2024. Précédemment, {advisory}
+        Madame Durand souhaite rejoindre l’association Atelier Nord en qualité de directrice générale de l’Institut de la prévention routière (IPR).
+        I. La saisine
+        """;
+
+    private static string NamedCabinetEmploymentPage(string applicant) => $"""
+        3. La Haute Autorité se prononce sur la demande.
+        4. {applicant} a occupé un emploi de membre de cabinet ministériel au cours des trois dernières années.
+        II. La compatibilité de l’activité envisagée
+        """;
+
+    private static string CabinetRestrictionPage(string applicant, string minister) => $"""
+        11. En conséquence, la Haute Autorité considère que le projet envisagé par {applicant} est compatible avec les
+        fonctions publiques qu’elle a exercées, sous réserve qu’elle s’abstienne, dans le cadre de sa nouvelle activité
+        professionnelle, de réaliser toute démarche, y compris de représentation d’intérêts, auprès :
+        - de {minister}, tant que celle-ci sera membre du Gouvernement, et des personnes qui étaient membres de son
+        cabinet en même temps qu’elle et qui occupent encore des fonctions publiques ; cette réserve vaut, pour chacune
+        des personnes qu’elle vise, jusqu’à l’expiration d’un délai de trois ans suivant la cessation de la relation de
+        travail entre {applicant} et la personne concernée ;
+        - du service des réseaux.
         """;
 
     private static EthicsOpinionObservation CatalogueOpinion()
