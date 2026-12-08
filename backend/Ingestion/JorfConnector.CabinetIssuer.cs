@@ -347,14 +347,14 @@ internal sealed partial class JorfConnector
         RegexOptions.CultureInvariant)]
     private static partial Regex CabinetHeading();
 
-    [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet du " + PrimeMinisterOffice + @" *:\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet du (?i:" + PrimeMinisterOffice + @") *:\z", RegexOptions.CultureInvariant)]
     private static partial Regex PrimeMinisterCabinetHeading();
 
-    [GeneratedRegex(@"\AAu pôle " + PoleWord + @"(?:,? " + PoleWord + @")* *:\z",
+    [GeneratedRegex(@"\A(?:Au pôle|Pôle) " + PoleWord + @"(?:,? " + PoleWord + @")* *:\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex PrimeMinisterCabinetPole();
 
-    [GeneratedRegex(@"\b(?:cabinet|ministres?|ministères?|auprès|présidences?|secrétariats?)\b",
+    [GeneratedRegex(@"\b(?:cabinet|ministres?|ministères?|auprès|présidences?|président(?:e)?s?|secrétariats?)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex OtherCabinetPole();
 
@@ -368,7 +368,7 @@ internal sealed partial class JorfConnector
     private static partial Regex CabinetAppointmentTitle();
 
     [GeneratedRegex(@"\AArrêté du (?<date>" + CalendarDatePattern +
-        @") relatif à la composition du cabinet du " + PrimeMinisterOffice + @"\z", RegexOptions.CultureInvariant)]
+        @") relatif à la composition du cabinet du (?i:" + PrimeMinisterOffice + @")\z", RegexOptions.CultureInvariant)]
     private static partial Regex PrimeMinisterCabinetCompositionTitle();
 
     [GeneratedRegex(@"\A(?<salutation>M\.|Mme) " + PersonNamePattern + @" est nommé(?<gender>e?) " +

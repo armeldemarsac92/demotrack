@@ -159,6 +159,27 @@ public sealed class JorfCabinetIssuerTests
         Assert.EndsWith($", segment 6 ({ArticleId})", health.Evidence.Locator);
     }
 
+    [Fact]
+    public async Task RetainsTheSignedAppointmentContextAcrossCapitalizedPoleHeadings()
+    {
+        const string title = "Arrêté du 1er janvier 2025 relatif à la composition du cabinet du premier ministre";
+        const string heading = "Sont nommés au cabinet du premier ministre :";
+        const string nomination = "Conseiller technique presse : M. Anaël MARTIN, à compter du 3 janvier 2025.";
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, title, title,
+            authority: PrimeMinisterAuthority,
+            articleBody: $"{heading}<br/>Pôle territoires et pôle action et comptes publics :<br/>" +
+                "Conseillère finances locales : Mme Louise DUBOIS, à compter du 2 janvier 2025.<br/>" +
+                "Pôle parlementaire :<br/>Conseiller parlementaire : M. Hugo BERNARD, à compter du 4 janvier 2025.<br/>" +
+                $"Pôle communication :<br/>{nomination}");
+
+        var decisions = snapshot.Observations.OfType<NominalDecisionObservation>().ToArray();
+        Assert.Equal(3, decisions.Length);
+        Assert.All(decisions, decision => Assert.NotNull(decision.CabinetIssuer));
+        var isPressAdviser = Assert.Single(decisions, decision => decision.Excerpt == nomination);
+        Assert.Equal(new DateOnly(2025, 1, 3), isPressAdviser.EffectiveOn);
+        Assert.Equal(heading, isPressAdviser.ContextExcerpt);
+    }
+
     [Theory]
     [InlineData(PrimeMinisterTitle, TextId)]
     [InlineData(null, "LEGITEXT000000000001")]
@@ -176,6 +197,8 @@ public sealed class JorfCabinetIssuerTests
     [InlineData("Au pôle culture, :")]
     [InlineData("Au pôle culture du cabinet du ministre de la cohésion :")]
     [InlineData("Au pôle communication de la présidence de la République :")]
+    [InlineData("Pôle communication du cabinet de la ministre de la cohésion :")]
+    [InlineData("Pôle communication du président de la République :")]
     [InlineData("Conseiller santé : M. Hugo BERNARD et Mme Lucie CHEVALIER ;")]
     [InlineData("Conseiller santé : M. Hugo BERNARD, à compter du 31 février 2025 ;")]
     public async Task BreaksPrimeMinisterCabinetContextAtAnUnprovenHeadingOrMember(string interruption)
