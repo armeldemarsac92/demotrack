@@ -675,6 +675,16 @@ Pour la page institutionnelle de référence, la médiane des six exécutions SQ
 
 Au palier local à 100 utilisateurs, les 1 154 requêtes ont répondu HTTP 200. Le multicritère passe de 760 à 504 ms au p95 pour un objectif de 500 ms. L’expansion du graphe atteint 394 ms au p95, contre 203 ms à l’essai précédent, pour un objectif de 300 ms. La médiane de l’expansion est stable à 91 ms. La chronologie atteint 62 ms au p95.
 
+Les paliers suivants ont réutilisé le même processus API. À 10 utilisateurs, les 118 réponses ont abouti. Le multicritère atteint 303 ms au p95 sur 12 mesures et le graphe 89 ms sur 12 mesures. À 500 utilisateurs, 4 120 des 5 754 requêtes ont reçu HTTP 200 et 1 634 ont reçu HTTP 429. Les réponses réussies atteignent 68,01 par seconde entre la première et la dernière réponse. Le p95 des réussites est de 656 ms pour le multicritère, 317 ms pour l’expansion du graphe et 1 221 ms pour les employeurs communs. Trois échantillons d’une seconde ont relevé entre 88 et 98 % de CPU actif sans échange disque.
+
+## Contrôle des liens d’emploi déclaré dans le graphe
+
+La migration 135 prépare la requête des emplois déclarés lorsque le graphe rencontre une fonction HATVP qui peut en relever. Sur 27 arêtes comparées, sept arêtes ordinaires et dix autres fonctions HATVP restent visibles. Les dix fonctions sous-jacentes à un emploi déclaré conservent une preuve publique et sont écartées du parcours ordinaire, qui publierait autrement le même emploi sous une seconde arête. Les dix réponses HTTP du scénario de charge sont identiques avant et après la migration.
+
+Pour la première lecture du voisinage témoin sur deux connexions neuves, la médiane du temps d’exécution SQL passe de 315 à 167 ms. Dans cet essai, la préparation du contrôle des emplois déclarés pour les arêtes ordinaires représentait environ 165 ms par connexion avant la migration.
+
+Au palier local à 100 utilisateurs, les 1 153 requêtes ont répondu HTTP 200. L’expansion du graphe atteint 221 ms au p95, contre 394 ms à l’essai précédent, et passe sous son objectif de 300 ms. Le multicritère atteint 483 ms, pour un objectif de 500 ms. La chronologie atteint 54 ms au p95.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
