@@ -911,7 +911,7 @@ Après réexamen du lot, le projecteur a élevé la demande de vérification du 
 
 Un retrait simulé du rattachement a masqué les deux liens et préservé les cinq liens de carrière antérieurs. Une divergence simulée entre le nom du registre et celui de l’unité légale a écarté la candidature. Les deux essais ont été annulés. Le worker avait découvert l’avis lors du passage initial sur le catalogue HATVP. L’audition historique avait été importée explicitement pour qualifier le mécanisme. La vérification de l’unité légale a suivi la file automatique.
 
-La recherche « D’un cabinet au lobbying » a écarté ce parcours de direction. La vue publique des justificatifs restitue les pièces attendues pour les deux rapprochements. La route HTTP de détail des justificatifs d’identité a cependant dépassé son délai SQL de deux secondes sur cette fiche. La route des fonctions a restitué les trois rôles lors du contrôle isolé.
+La recherche « D’un cabinet au lobbying » a écarté ce parcours de direction. La route des fonctions a restitué les trois rôles lors du contrôle isolé. Le premier contrôle HTTP des justificatifs d’identité avait dépassé le délai SQL hérité de deux secondes. La route lit désormais les liens publics puis leurs pièces dans le même instantané PostgreSQL, avec le même délai par requête. Le nouveau contrôle HTTP a retrouvé les pièces attendues depuis la fiche et son alias au registre. Le contrôle a aussi retrouvé le dossier de vérification d’une déclaration parlementaire HATVP. Une identité sans rapprochement a renvoyé sa liste vide et un identifiant inconnu a renvoyé 404.
 
 ## Suites de la livraison
 

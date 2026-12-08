@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using Dapper;
 using Npgsql;
@@ -83,7 +84,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
     private async Task<List<IdentityLinkRow>> IdentityAsync(Guid id, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         // The views expand several proof types. Compiling them dominates a lookup by one identity.
         await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
             cancellationToken: cancellationToken));
@@ -109,7 +110,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                        canonical_doc.source AS canonical_source,
                        alias_doc.id AS alias_document_id, alias_doc.external_id AS alias_document_key,
                        alias_doc.source AS alias_source, documentary.proof_json AS hatvp_proof_json,
-                       pieces.proofs_json AS documentary_proofs_json
+                       NULL::text AS documentary_proofs_json
                 FROM read_model.identity_link AS link
                 JOIN ingestion.observation AS canonical ON canonical.id = link.canonical_observation_id
                 JOIN ingestion.batch AS canonical_batch ON canonical_batch.id = canonical.batch_id
@@ -138,66 +139,102 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                       AND (document.canonical_id, document.alias_id) = (link.canonical_id, link.alias_id)
                     LIMIT 1
                 ) AS documentary ON true
-                LEFT JOIN LATERAL (
-                    SELECT jsonb_agg(jsonb_build_object(
-                        'kind', entry.kind, 'observationId', observation.id,
-                        'locator', CASE WHEN entry.kind = 'appointment_issuer' THEN issuer.cabinet_issuer->>'authorityLocator'
-                            ELSE observation.locator END,
-                        'key', document.external_id, 'producer', document.producer,
-                        'document', document.title, 'source', document.source, 'license', document.license,
-                        'version', document.version, 'sha256', document.sha256, 'collectedAt', document.collected_at,
-                        'documentUrl', document.url,
-                        'contextLocator', CASE WHEN entry.kind = 'appointment_issuer' THEN issuer.cabinet_issuer->>'signatureLocator'
-                            ELSE decision.context_locator END,
-                        'url', CASE
-                            WHEN entry.kind = 'appointment_issuer'
-                                THEN 'https://www.legifrance.gouv.fr/jorf/id/' || decision.text_id
-                            WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
-                                THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
-                            WHEN link.method IN ('lobbying_documented_management', 'lobbying_documented_cabinet')
-                                 AND document.source = 'lobbying'
-                                THEN 'https://www.hatvp.fr/fiche-organisation/?organisation=' || substr(link.reference_id, 7)
-                            ELSE document.url END) ORDER BY entry.ordinal)::text AS proofs_json
-                    FROM (
-                        SELECT entry.ordinal, entry.kind, entry.observation_id
-                        FROM read_model.identity_link_documentary_observation AS entry
-                        WHERE (entry.canonical_id, entry.alias_id, entry.method) = (link.canonical_id, link.alias_id, link.method)
-                        UNION ALL
-                        SELECT piece.* FROM (VALUES
-                            (1, 'former_office', link.claim_observation_id),
-                            (2, 'appointment', link.decision_observation_id),
-                            (3, 'appointment_issuer', link.decision_observation_id)
-                        ) AS piece(ordinal, kind, observation_id)
-                        WHERE link.method = 'nominal_document' AND link.reference_id IS NULL
-                        UNION ALL
-                        SELECT piece.* FROM (VALUES
-                            (1, 'official_affiliation_reference', link.canonical_observation_id),
-                            (2, 'official_affiliation_mention', link.alias_observation_id)
-                        ) AS piece(ordinal, kind, observation_id)
-                        WHERE link.method = 'official_position_affiliation'
-                    ) AS entry
-                    JOIN LATERAL (
-                        SELECT * FROM ingestion.public_observation WHERE id = entry.observation_id LIMIT 1
-                    ) AS observation ON true
-                    JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
-                    LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
-                    JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
-                    LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = observation.id
-                    LEFT JOIN read_model.cabinet_appointment_issuer AS issuer
-                        ON entry.kind = 'appointment_issuer' AND issuer.observation_id = observation.id
-                    WHERE entry.kind <> 'appointment_issuer' OR issuer.observation_id IS NOT NULL
-                ) AS pieces ON link.method IN ('government_appointment', 'senate_biography_mandates',
-                    'lobbying_documented_management', 'documented_parliamentary_career', 'lobbying_documented_cabinet',
-                    'official_position_affiliation')
-                    OR (link.method = 'nominal_document' AND link.reference_id IS NULL)
                 WHERE link.canonical_id = @id OR link.alias_id = @id
             ) AS proof ON true
             WHERE requested.entity_id = @id
             ORDER BY proof.alias_id, proof.canonical_observation_id, proof.alias_observation_id, proof.rule_version
             """, new { id }, transaction, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+        // Load attachments for the visible links within the same read snapshot.
+        var links = rows.Select((row, ordinal) => new
+        {
+            ordinal,
+            canonical_id = row.CanonicalId,
+            alias_id = row.AliasId,
+            method = row.Method,
+            reference_id = row.ReferenceId,
+            claim_observation_id = row.ClaimEvidenceId,
+            decision_observation_id = row.DecisionEvidenceId,
+            canonical_observation_id = row.CanonicalEvidenceId,
+            alias_observation_id = row.AliasEvidenceId
+        }).Where(link => link.alias_id.HasValue).ToArray();
+        if (links.Length > 0)
+        {
+            var proofs = await connection.QueryAsync<IdentityDocumentaryPayload>(new CommandDefinition(
+                DocumentaryProofsQuery, new { id, links = JsonSerializer.Serialize(links) },
+                transaction, commandTimeout: 2, cancellationToken: cancellationToken));
+            foreach (var proof in proofs)
+            {
+                rows[proof.Ordinal] = rows[proof.Ordinal] with { DocumentaryProofsJson = proof.DocumentaryProofsJson };
+            }
+        }
+
         await transaction.CommitAsync(cancellationToken);
         return rows;
     }
+
+    private const string DocumentaryProofsQuery = """
+        WITH documentary_observations AS MATERIALIZED (
+            SELECT * FROM read_model.identity_link_documentary_observation
+            WHERE canonical_id = @id OR alias_id = @id
+        )
+        SELECT link.ordinal, pieces.proofs_json AS DocumentaryProofsJson
+        FROM jsonb_to_recordset(@links::jsonb) AS link(ordinal integer, canonical_id uuid, alias_id uuid,
+            method text, reference_id text, claim_observation_id bigint, decision_observation_id bigint,
+            canonical_observation_id bigint, alias_observation_id bigint)
+        CROSS JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object(
+                'kind', entry.kind, 'observationId', observation.id,
+                'locator', CASE WHEN entry.kind = 'appointment_issuer' THEN issuer.cabinet_issuer->>'authorityLocator'
+                    ELSE observation.locator END,
+                'key', document.external_id, 'producer', document.producer,
+                'document', document.title, 'source', document.source, 'license', document.license,
+                'version', document.version, 'sha256', document.sha256, 'collectedAt', document.collected_at,
+                'documentUrl', document.url,
+                'contextLocator', CASE WHEN entry.kind = 'appointment_issuer' THEN issuer.cabinet_issuer->>'signatureLocator'
+                    ELSE decision.context_locator END,
+                'url', CASE
+                    WHEN entry.kind = 'appointment_issuer'
+                        THEN 'https://www.legifrance.gouv.fr/jorf/id/' || decision.text_id
+                    WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
+                        THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
+                    WHEN link.method IN ('lobbying_documented_management', 'lobbying_documented_cabinet')
+                         AND document.source = 'lobbying'
+                        THEN 'https://www.hatvp.fr/fiche-organisation/?organisation=' || substr(link.reference_id, 7)
+                    ELSE document.url END) ORDER BY entry.ordinal)::text AS proofs_json
+            FROM (
+                SELECT entry.ordinal, entry.kind, entry.observation_id
+                FROM documentary_observations AS entry
+                WHERE (entry.canonical_id, entry.alias_id, entry.method) = (link.canonical_id, link.alias_id, link.method)
+                UNION ALL
+                SELECT piece.* FROM (VALUES
+                    (1, 'former_office', link.claim_observation_id),
+                    (2, 'appointment', link.decision_observation_id),
+                    (3, 'appointment_issuer', link.decision_observation_id)
+                ) AS piece(ordinal, kind, observation_id)
+                WHERE link.method = 'nominal_document' AND link.reference_id IS NULL
+                UNION ALL
+                SELECT piece.* FROM (VALUES
+                    (1, 'official_affiliation_reference', link.canonical_observation_id),
+                    (2, 'official_affiliation_mention', link.alias_observation_id)
+                ) AS piece(ordinal, kind, observation_id)
+                WHERE link.method = 'official_position_affiliation'
+            ) AS entry
+            JOIN LATERAL (
+                SELECT * FROM ingestion.public_observation WHERE id = entry.observation_id LIMIT 1
+            ) AS observation ON true
+            JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
+            LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
+            JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
+            LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = observation.id
+            LEFT JOIN read_model.cabinet_appointment_issuer AS issuer
+                ON entry.kind = 'appointment_issuer' AND issuer.observation_id = observation.id
+            WHERE entry.kind <> 'appointment_issuer' OR issuer.observation_id IS NOT NULL
+        ) AS pieces
+        WHERE link.method IN ('government_appointment', 'senate_biography_mandates',
+                'lobbying_documented_management', 'documented_parliamentary_career', 'lobbying_documented_cabinet',
+                'official_position_affiliation')
+            OR (link.method = 'nominal_document' AND link.reference_id IS NULL)
+        """;
 
     private async Task<List<DecisionRow>> DecisionsAsync(Guid id, long after, int limit, CancellationToken cancellationToken)
     {
@@ -242,6 +279,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
         string? CanonicalDocumentKey, string? CanonicalSource, long? AliasEvidenceId, string? AliasLocator,
         long? AliasDocumentId, string? AliasDocumentKey, string? AliasSource, string? HatvpProofJson,
         string? DocumentaryProofsJson);
+
+    private sealed record IdentityDocumentaryPayload(int Ordinal, string? DocumentaryProofsJson);
 
     private sealed record DecisionRow(long? EvidenceId, Guid? SubjectId, string? SubjectName, string? DecisionKind,
         string? TextId, string? ArticleId, string? Title, string? Excerpt, DateOnly? PublishedOn, DateOnly? SignedOn,
