@@ -584,6 +584,8 @@ La migration 128 réutilise les voisins documentés pour trouver les alias. Le r
 
 Après application des migrations 127 et 128, le palier local à 100 utilisateurs a donné 1 127 réponses HTTP 200 sur 1 127 requêtes. Les p95 sont de 18 ms pour la fiche personne et 21 ms pour la fiche organisation. La chronologie atteint 255 ms pour un objectif de 200 ms, l’expansion du graphe 433 ms pour 300 ms et la recherche multicritère 1 069 ms pour 500 ms. Ce palier a utilisé le même scénario k6, sans import simultané.
 
+La migration 129 isole la recherche de la preuve d’employeur parlementaire HATVP par identifiant de fonction. La chronologie, les résultats de carrière et les employeurs communs continuaient à planifier les jointures de cette preuve même pour les fonctions provenant d’autres sources. La médiane de six lectures SQL de la même chronologie passe de 167 à 40 ms après échauffement. Les 42 attestations employeur de la base donnent les mêmes identifiants de titulaire et de preuve. Sept réponses HTTP sont identiques octet pour octet, dont les fonctions et la chronologie d’une personne qui a une telle attestation.
+
 ## Mesure de la résolution et de la publication
 
 Le worker exporte `demotrack.projection.duration` après confirmation de la transaction. Pour un lot reçu du journal, `demotrack.projection.queue.delay` mesure le délai entre la création de l’événement et le début de la requête qui verrouille sa source. Les deux métriques portent la source, la portée de publication et le mode de reconstruction. Une reconstruction contribue uniquement à la durée de projection.
