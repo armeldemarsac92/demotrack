@@ -13,6 +13,7 @@ type OrganizationLegalUnit = {
   };
   identifierProof: OrganizationProof & {
     registryIdentifiers: string[];
+    usageName?: string | null;
   };
 };
 

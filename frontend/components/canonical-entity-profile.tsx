@@ -63,7 +63,7 @@ export async function CanonicalEntityProfile({ entity, after }: { entity: Canoni
     readCanonicalPositions(entity.id, after).catch(() => null),
     identityState === "corroborated" ? readCanonicalIdentity(entity.id).catch(() => null) : null,
     entity.kind === "person" ? readCanonicalInterests(entity.id, undefined, 3).catch(() => null) : null,
-    entity.kind === "organization" && (entity.source === "dila" || entity.source === "entreprises")
+    entity.kind === "organization" && (entity.source === "dila" || entity.source === "entreprises" || entity.source === "lobbying")
       ? readOrganizationLegalUnit(entity).catch(() => null) : null,
   ]);
   const interestItems = interests?.items ?? [];
@@ -72,6 +72,7 @@ export async function CanonicalEntityProfile({ entity, after }: { entity: Canoni
   const positions = page?.items.map(canonicalPosition) ?? [];
   const legalUnit = registration?.legalUnit;
   const serviceSirets = registration?.identifierProof.registryIdentifiers.filter((key) => key.startsWith("siret:")) ?? [];
+  const registryUsageName = entity.source === "lobbying" ? registration?.identifierProof.usageName : null;
   const serviceSiret = serviceSirets.length === 1 ? serviceSirets[0].slice(6) : null;
   const registryReference = legalUnit && legalUnit.entityId !== entity.id
     ? canonicalReference(legalUnit.proof, "entity") : undefined;
@@ -129,6 +130,7 @@ export async function CanonicalEntityProfile({ entity, after }: { entity: Canoni
             {legalUnit.entityId !== entity.id && <Link className="text-link" href={entityPath({ kind: "organization", id: legalUnit.entityId })}>{legalUnit.name}</Link>}
             <dl className="metadata">
               <div><dt>SIREN</dt><dd>{legalUnit.siren}</dd></div>
+              {registryUsageName && <div><dt>Nom d’usage au registre HATVP</dt><dd style={{ whiteSpace: "pre-wrap" }}>{registryUsageName}</dd></div>}
               {serviceSiret && <div><dt>SIRET du service</dt><dd>{serviceSiret}</dd></div>}
               {legalUnit.entityId === entity.id && legalUnit.headquartersSiret && <div><dt>SIRET du siège</dt><dd>{legalUnit.headquartersSiret}</dd></div>}
             </dl>

@@ -142,7 +142,7 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
                    entry.revision, proof.external_id AS ObservationKey, proof.locator, document.producer,
                    document.external_id AS DocumentKey, document.version AS DocumentVersion, document.url AS DocumentUrl,
                    document.sha256 AS DocumentSha256, document.collected_at AS CollectedAt,
-                   proof.document_references AS OtherReferences
+                   proof.document_references AS OtherReferences, detail.usage_name AS UsageName
             FROM read_model.identity AS entry
             CROSS JOIN LATERAL (
                 SELECT id, external_id, locator, document_references
@@ -197,5 +197,6 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
 
     private sealed record OrganizationIdentifierProof(Guid OrganizationId, string OrganizationKind, Array RegistryIdentifiers,
         long EvidenceId, string Source, long Revision, string ObservationKey, string Locator, string Producer, string DocumentKey,
-        string DocumentVersion, string DocumentUrl, string DocumentSha256, DateTime CollectedAt, Array OtherReferences);
+        string DocumentVersion, string DocumentUrl, string DocumentSha256, DateTime CollectedAt, Array OtherReferences,
+        string? UsageName);
 }
