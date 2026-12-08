@@ -611,6 +611,10 @@ Les trois paliers suivants utilisent la migration 129 et le même scénario k6. 
 
 La migration 130 sélectionne les candidats par extrémité de lien. Pour résoudre une identité, la recherche d’une autre ancre ne commence que si un lien entrant est possible. Le résolveur exige ensuite une ancre publique unique et applique les contrôles de preuve et d’exclusion existants. La comparaison transactionnelle sur 1 110 identités a retrouvé les mêmes ancres, voisins et groupes, y compris après une exclusion temporaire. Six réponses HTTP témoins sont identiques octet pour octet. La médiane SQL de cinq lectures de la même page institutionnelle après échauffement passe de 402 à 338 ms.
 
+Au palier local à 100 utilisateurs, les 1 144 requêtes ont répondu HTTP 200. Le p95 est de 698 ms pour le multicritère, 68 ms pour la chronologie et 217 ms pour l’expansion du graphe. La collecte d’auditions n’a trouvé aucun rapport à importer dans le périmètre demandé. La file HATVP a sélectionné un avis sans identifiant fourni à la commande. Son résultat sans nouvelle observation a été acquitté en 2,12 secondes.
+
+À 500 utilisateurs, l’API a renvoyé 3 106 réponses HTTP 200 et 2 632 réponses HTTP 429. Le débit atteint 51,04 réponses réussies par seconde entre la première et la dernière réponse. Le p95 des succès est de 1 070 ms pour le multicritère, 213 ms pour la chronologie et 385 ms pour l’expansion. La file entreprises a sélectionné une unité légale. Sa vérification a publié une observation et reçu son acquittement en 1,88 seconde. Pendant le palier, trois échantillons d’une seconde ont relevé un CPU sans temps inactif. La base comptait 14 sessions actives, trois inactives et deux en attente du client dans une transaction. Il restait environ 17,5 Gio de mémoire disponible à cet instant.
+
 ## Mesure de la résolution et de la publication
 
 Le worker exporte `demotrack.projection.duration` après confirmation de la transaction. Pour un lot reçu du journal, `demotrack.projection.queue.delay` mesure le délai entre la création de l’événement et le début de la requête qui verrouille sa source. Les deux métriques portent la source, la portée de publication et le mode de reconstruction. Une reconstruction contribue uniquement à la durée de projection.
@@ -620,6 +624,8 @@ Le worker exporte `demotrack.projection.duration` après confirmation de la tran
 Sur la base de qualification après la migration 127, 23 nouveaux lots d’auditions ont produit 23 traces de projection appliquée et 23 reçus. Un import ciblé dans l’Annuaire des entreprises a évalué un candidat au rapprochement avec le registre HATVP. La trace a enregistré une transition de `new` vers `confirmed` et la base a confirmé le lien et son reçu. Le worker a exporté 1,53 seconde d’attente, 362 ms de projection et 128 ms de résolution pour ce lot.
 
 ## Suites de la livraison
+
+Le corpus contient 54 affectations DILA dont la citation mène à une nomination JORF datée. Les 54 paires sont publiques après vérification des preuves et des exclusions. Chaque affectation dispose déjà d’une clé d’arête stable. La date d’effet de la nomination peut documenter le début de la fonction et la date de fin reste inconnue. Ce corpus permet de qualifier la consolidation d’une fonction avec une preuve de nomination et de conserver l’acte dans sa propre catégorie.
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
 2. Étendre les rapprochements qui permettent de retrouver les fonctions antérieures des représentants d’intérêts. Poursuivre la qualification des homonymes, des corrections de périodes et de l’annulation des rapprochements lorsque leurs preuves disparaissent.
