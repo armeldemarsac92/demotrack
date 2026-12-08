@@ -578,6 +578,8 @@ Les trois paliers avec cette révision et `DEMOTRACK_LOAD_CAREER=cabinet-to-lobb
 
 Pendant le palier à 100, l’import du conseil régional d’Île-de-France a produit 464 observations et 254 arêtes. Son lot a été acquitté en 1,80 seconde. Deux enrichissements d’avis HATVP ont abouti sans projet documenté pendant le palier à 500 et leurs lots ont été acquittés en 2,79 et 3,69 secondes. Les 58 lots avaient leur reçu après les essais. À 500, le CPU a atteint 100 % d’activité et l’instantané PostgreSQL a compté 16 sessions actives et deux inactives. Les deux fiches satisfont leur seuil de 100 ms au palier à 100 sur les exemples testés. Les seuils de la chronologie, du multicritère et de l’expansion restent dépassés à ce palier. Le limiteur refuse encore près des deux tiers des requêtes à 500 utilisateurs.
 
+La migration 127 compte les fonctions par identité avant de parcourir les liens de l’Assemblée. La sélection initiale retrouve les mêmes 1 581 identifiants en 41 ms contre 181 ms. Après contrôle des preuves, les réponses HTTP filtrée et nominative sont identiques à celles précédant la migration. Les paliers de charge ci-dessus précèdent cet ajustement.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
