@@ -685,6 +685,18 @@ Pour la première lecture du voisinage témoin sur deux connexions neuves, la m�
 
 Au palier local à 100 utilisateurs, les 1 153 requêtes ont répondu HTTP 200. L’expansion du graphe atteint 221 ms au p95, contre 394 ms à l’essai précédent, et passe sous son objectif de 300 ms. Le multicritère atteint 483 ms, pour un objectif de 500 ms. La chronologie atteint 54 ms au p95.
 
+Les paliers à 10 et 500 utilisateurs ont réutilisé le même processus API. Les percentiles portent sur les réponses HTTP 200.
+
+| Utilisateurs | HTTP 200 | HTTP 429 | Multicritère p95 | Expansion p95 | Chronologie p95 |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 118 | 0 | 305 ms | 71 ms | 39 ms |
+| 100 | 1 153 | 0 | 483 ms | 221 ms | 54 ms |
+| 500 | 4 228 | 1 533 | 655 ms | 278 ms | 134 ms |
+
+À 500 utilisateurs, les réponses réussies atteignent 69,69 par seconde entre la première et la dernière réponse. La fiche personne atteint 111 ms au p95, la fiche organisation 118 ms et les employeurs communs 1 211 ms. Une vérification réelle auprès de l’Annuaire des entreprises a confirmé l’empreinte de l’édition déjà publiée, 24,36 secondes après la première réponse du palier.
+
+Après l’essai, `canonical quality` a contrôlé 55 preuves de faits de carrière sans écart. Le rapport compte zéro relation ou décision lisible sans preuve, zéro rapprochement confirmé sans preuve courante, zéro lot sans événement de boîte d’envoi et zéro publication en attente de reçu.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
