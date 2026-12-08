@@ -13,6 +13,8 @@ internal sealed partial class EmployerAffiliationConnector
     private const string RoleModifier = "(?:adjoint(?:e)?|général(?:e)?|exécut(?:if|ive)|principal(?:e)?|senior|junior|juridique|technique|stratégique|chargé(?:e)?)";
     private const string RoleField = @"(?:(?:au pôle|en|de la|du|des|aux|à la|à l'équipe) |(?:de l'|d'))";
     private const string FieldWord = @"[\p{L}\p{M}][\p{L}\p{M}'&-]*";
+    private const string Headings = "h1, h2, h3, h4, h5, h6";
+    private const string WebsiteOwner = @"\Apropriétaire(?: du site(?: internet| web)?)? ?: *";
 
     private static bool IsLegalLabel(string label) => label.ToLowerInvariant() is
         "mentions légales" or "mentions legales" or "informations légales" or "informations legales";
@@ -25,15 +27,18 @@ internal sealed partial class EmployerAffiliationConnector
 
     private static string? FindPublisher(IDocument document, string siren)
     {
-        if (!document.QuerySelectorAll("h1").Any(heading => IsLegalLabel(Normalize(heading.TextContent))))
+        if (!document.QuerySelectorAll("h1").Any(heading => IsEditorial(heading) && IsLegalLabel(Normalize(heading.TextContent))))
             return null;
 
         var claims = new List<(string Identifier, string Locator)>();
-        foreach (var block in document.QuerySelectorAll("p, li, dd"))
+        var hasPublisherStatement = false;
+        var statements = document.QuerySelectorAll("p, li, dd").Where(IsEditorial)
+            .Select(block => Normalize(block.TextContent)).ToArray();
+        foreach (var statement in statements)
         {
-            var statement = Normalize(block.TextContent);
-            if (IsEditorial(block) && PublisherStatement().Match(statement) is { Success: true } publisher)
+            if (PublisherStatement().Match(statement) is { Success: true } publisher)
             {
+                hasPublisherStatement = true;
                 var identity = statement[publisher.Length..];
                 var boundary = SentenceEnd().Match(identity);
                 AddPublisherClaims(claims, boundary.Success ? identity[..boundary.Index] : identity,
@@ -46,10 +51,11 @@ internal sealed partial class EmployerAffiliationConnector
             if (!IsEditorial(heading) || !IsPublisherLabel(Normalize(heading.TextContent)))
                 continue;
 
+            hasPublisherStatement = true;
             var section = new StringBuilder();
             for (var block = heading.NextElementSibling; block is not null && section.Length < 1200; block = block.NextElementSibling)
             {
-                if (block.Matches("h1, h2, h3, h4, h5, h6") || block.QuerySelector("h1, h2, h3, h4, h5, h6") is not null)
+                if (block.Matches(Headings) || block.QuerySelector(Headings) is not null)
                     break;
                 if (IsEditorial(block))
                     section.Append(Normalize(block.TextContent)).Append('\n');
@@ -57,16 +63,79 @@ internal sealed partial class EmployerAffiliationConnector
             AddPublisherClaims(claims, section.ToString(), "Mentions légales, rubrique « Éditeur du site »");
         }
 
-        return claims.Count != 0 && claims.All(claim => claim.Identifier == siren) ? claims[0].Locator : null;
+        if (hasPublisherStatement)
+            return claims.Count != 0 && claims.All(claim => claim.Identifier == siren) ? claims[0].Locator : null;
+
+        var owners = statements.Where(statement => OwnerLabel().IsMatch(statement)).ToArray();
+        if (owners is not [{ Length: <= 1200 } owner] || OwnerRegistration().Match(owner) is not { Success: true } registration)
+            return null;
+
+        var remainder = owner[registration.Length..];
+        bool IsOwnersSiret(Match match)
+        {
+            var siret = RegistrationNumber(match);
+            return EntrepriseConnector.IsSiret(siret) && siret.StartsWith(siren, StringComparison.Ordinal);
+        }
+
+        return IsOwnersSiret(registration) && OwnerSiret().Matches(remainder).All(IsOwnersSiret) &&
+            PublisherIdentifier().Matches(remainder).All(match => RegistrationNumber(match) == siren)
+            ? "Mentions légales, paragraphe « Propriétaire », SIRET" : null;
     }
 
-    private static void AddPublisherClaims(List<(string Identifier, string Locator)> claims, string statement, string locator)
+    private static void AddPublisherClaims(List<(string Identifier, string Locator)> claims, string statement, string locator) =>
+        claims.AddRange(PublisherIdentifiers(statement).Select(identifier => (identifier, locator)));
+
+    private static IEnumerable<string> PublisherIdentifiers(string statement)
     {
         var hosting = HostingText().Match(statement);
         var length = Math.Min(hosting.Success ? hosting.Index : statement.Length, 1200);
         foreach (Match match in PublisherIdentifier().Matches(statement[..length]))
-            claims.Add((match.Groups["id"].Value.Replace(" ", ""), locator));
+            yield return RegistrationNumber(match);
     }
+
+    private static string RegistrationNumber(Match match) => match.Groups["id"].Value.Replace(" ", "");
+
+    private static string? FindTeamCardRole(IElement team, string fullName)
+    {
+        var names = team.QuerySelectorAll(Headings).Where(heading => IsTeamContent(team, heading) &&
+            Normalize(heading.TextContent).Equals(fullName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (names is not [var name] || name.Closest("article") is not { } card || !IsTeamContent(team, card) ||
+            name.QuerySelector("blockquote, q, [hidden], [aria-hidden='true']") is not null ||
+            name.NextElementSibling is not { } job || !job.Matches("p") || !IsEditorial(job) ||
+            job.QuerySelector("blockquote, q, [hidden], [aria-hidden='true'], a[href]") is not null ||
+            card.QuerySelectorAll(Headings).Count(IsEditorial) != 1 || card.QuerySelectorAll("p").Count(IsEditorial) != 1)
+            return null;
+
+        var title = Normalize(job.TextContent);
+        return TeamCardRole().IsMatch(title) && !OtherAffiliation().IsMatch(title) ? title : null;
+    }
+
+    private static IElement? FindTeamSection(IDocument document, string fragment)
+    {
+        IElement? team;
+        if (fragment.Length == 0)
+        {
+            var headings = document.QuerySelectorAll("h1").Where(IsTeamHeading).ToArray();
+            team = headings is [var heading] ? heading.Closest("section, main") ?? document.Body : null;
+        }
+        else
+        {
+            var id = Uri.UnescapeDataString(fragment[1..]);
+            var targets = document.QuerySelectorAll("[id]").Where(element => element.Id == id).ToArray();
+            team = targets is [var section] && section.Matches("section") && IsEditorial(section) &&
+                section.QuerySelectorAll($"{Headings}, p").Any(label => label.Closest("section, article") == section && IsTeamHeading(label))
+                ? section : null;
+        }
+
+        return team is not null && !team.QuerySelectorAll($"{Headings}, [role='heading']").Any(heading =>
+            IsTeamContent(team, heading) && heading.Closest("article") is null && FormerTeamHeading().IsMatch(Normalize(heading.TextContent)))
+            ? team : null;
+    }
+
+    private static bool IsTeamContent(IElement team, IElement element) => team.Contains(element) && IsEditorial(element) &&
+        element.Closest("section, [role='region']") == team.Closest("section, [role='region']");
+
+    private static bool IsTeamHeading(IElement label) => IsEditorial(label) && IsTeamLabel(Normalize(label.TextContent));
 
     private static Role? FindRole(IDocument document, string fullName, string givenName, DateTimeOffset collectedAt)
     {
@@ -131,6 +200,18 @@ internal sealed partial class EmployerAffiliationConnector
     [GeneratedRegex(@"\A(?:(?:le (?:présent )?site|ce site)\b.{0,220}? (?:est )?édité par|(?:éditeur(?: du site(?: internet| web)?)?|édition du site) ?:)[ ]*", FrenchText, 100)]
     private static partial Regex PublisherStatement();
 
+    [GeneratedRegex(WebsiteOwner, FrenchText)]
+    private static partial Regex OwnerLabel();
+
+    [GeneratedRegex(WebsiteOwner + @"[^:\d–—]{1,160}? [–—-] société par actions simplifiées? (?:siret ?:? *)?(?<id>[0-9]{3} ?[0-9]{3} ?[0-9]{3} ?[0-9]{5})(?= [–—-] |[.!?]?\z)", FrenchText, 100)]
+    private static partial Regex OwnerRegistration();
+
+    [GeneratedRegex(@"\bsiret(?: (?:n[°ºo]|numéro))? *[:.]? *(?<id>[0-9]{3} ?[0-9]{3} ?[0-9]{3} ?[0-9]{5})(?![0-9]| [0-9])", FrenchText, 100)]
+    private static partial Regex OwnerSiret();
+
+    [GeneratedRegex(@"\A(?:nos )?(?:anciens?|anciennes?)\b", FrenchText)]
+    private static partial Regex FormerTeamHeading();
+
     [GeneratedRegex(@"\b(?:hébergeur|hébergement|hébergé|hébergée)\b", FrenchText)]
     private static partial Regex HostingText();
 
@@ -145,6 +226,9 @@ internal sealed partial class EmployerAffiliationConnector
 
     [GeneratedRegex($@"\A(?<role>{RoleTitle}(?:[ -]{RoleModifier}){{0,2}}(?: de (?:projet|mission)| {RoleField}{FieldWord}(?: {FieldWord}){{0,7}}?)?)(?: depuis (?<start>[^,.;:!?]{{1,45}}))?(?:(?<comma>, )|[.!?](?= |\z)|\z)", FrenchText, 100)]
     private static partial Regex IntroductoryRole();
+
+    [GeneratedRegex($@"\A{RoleTitle}(?:[ -]{RoleModifier}){{0,2}}(?: de (?:projet|mission))?\z", FrenchText, 100)]
+    private static partial Regex TeamCardRole();
 
     [GeneratedRegex(@"\b(?:auparavant|autrefois|ancien(?:ne)?|externe|ex-|futur(?:e)?|indépendant(?:e)?|freelance|chez|auprès|pour|cabinet|groupe|société|entreprise|ministère|association|depuis|jusqu|ne|plus|travaille|travaillait|occupait|exerçait)\b", FrenchText)]
     private static partial Regex OtherAffiliation();

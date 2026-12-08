@@ -21,6 +21,15 @@ public sealed class EmployerAffiliationConnectorTests
         <p>Consultante au pôle Affaires publiques depuis janvier 2026, Maëlle conseille les clients. Son parcours est décrit ici.</p>
         </article>
         """;
+    private const string OwnerLegal = """
+        <h1>Mentions légales</h1>
+        <p>Propriétaire : Atelier fictif – Société par actions simplifiée 123 456 782 00010 – Paris</p>
+        <p>Responsable publication : Camille Dubois</p>
+        <p>Hébergeur : Prestataire fictif, SIREN 555 555 555.</p>
+        """;
+    private const string TeamCard = """
+        <article><div><h6>Maëlle d’Arcy‑Durand</h6><p>Consultante senior</p></div></article>
+        """;
 
     [Fact]
     public async Task ReadsExactPublisherAndProfileThroughSameOriginAndKeepsLocatedEvidence()
@@ -66,6 +75,95 @@ public sealed class EmployerAffiliationConnectorTests
         Assert.Null(evidence.StartedOn);
         Assert.Null(evidence.StartPrecision);
         Assert.Null(evidence.StartRaw);
+    }
+
+    [Fact]
+    public async Task ReadsExactTeamCardAndOwnerRegistrationWithoutInventingDates()
+    {
+        var (connector, site) = CreateTeamSite();
+
+        var evidence = Assert.IsType<EmployerAffiliationEvidence>(await ReadAsync(connector));
+
+        Assert.Equal("Consultante senior", evidence.Role);
+        Assert.Equal("https://atelier.example/legal/", evidence.PublisherDocument.Url);
+        Assert.Equal("Mentions légales, paragraphe « Propriétaire », SIRET", evidence.PublisherLocator);
+        Assert.Equal("https://atelier.example/#personnes", evidence.ProfileDocument.Url);
+        Assert.Equal(Hash(TeamHome(TeamCard)), evidence.ProfileDocument.Sha256);
+        Assert.Equal("Rubrique « Notre équipe », carte « Maëlle d'Arcy-Durand », fonction", evidence.ProfileLocator);
+        Assert.Equal("2026-04-04T00:00:00.0000000+00:00", evidence.ProfileDocument.CollectedAt);
+        Assert.Null(evidence.ProfileDocument.PublishedAt);
+        Assert.Null(evidence.StartedOn);
+        Assert.Null(evidence.StartPrecision);
+        Assert.Null(evidence.StartRaw);
+        Assert.Equal(["/", "/legal/"], site.RequestedPaths);
+    }
+
+    [Fact]
+    public async Task TeamCardsShareThePageDocumentAndKeepSeparateLocators()
+    {
+        const string otherCard = "<article><h6>Camille Dubois</h6><p>Directrice</p></article>";
+        var (connector, _) = CreateTeamSite(TeamCard + otherCard);
+
+        var first = Assert.IsType<EmployerAffiliationEvidence>(await ReadAsync(connector));
+        var second = Assert.IsType<EmployerAffiliationEvidence>(await connector.ReadAsync(DeclaredWebsite, Siren,
+            "Camille", "Dubois", Employer, CancellationToken.None));
+
+        Assert.Equal(first.ProfileDocument, second.ProfileDocument);
+        Assert.Equal("Notre équipe", second.ProfileDocument.Title);
+        Assert.Equal("Rubrique « Notre équipe », carte « Camille Dubois », fonction", second.ProfileLocator);
+        Assert.NotEqual(first.ProfileLocator, second.ProfileLocator);
+    }
+
+    [Theory]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6></article><article><h6>Camille Dubois</h6><p>Consultante senior</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Consultante externe</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Consultante senior</p></article><article><h6>Maëlle d’Arcy‑Durand</h6><p>Directrice</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p hidden>Consultante senior</p></article>")]
+    [InlineData("<article><h6>Camille Dubois</h6><p>Consultante senior</p></article>")]
+    [InlineData("<section><h3>Anciennes collaboratrices</h3><article><h6>Maëlle d’Arcy‑Durand</h6><p>Consultante senior</p></article></section>")]
+    [InlineData("<h3>Anciennes collaboratrices</h3><article><h6>Maëlle d’Arcy‑Durand</h6><p>Consultante senior</p></article>")]
+    public async Task OnlyTheUniqueExactTeamCardCanSupplyTheRole(string cards)
+    {
+        var (connector, _) = CreateTeamSite(cards);
+
+        Assert.Null(await ReadAsync(connector));
+    }
+
+    [Theory]
+    [InlineData("Propriétaire : Atelier fictif – Société par actions simplifiée 123 456 782 00011 – Paris")]
+    [InlineData("Hébergeur : Atelier fictif – Société par actions simplifiée 123 456 782 00010 – Paris")]
+    [InlineData("Propriétaire : Atelier fictif – Société par actions simplifiée 123 456 782 00010 – Paris</p><p>Éditeur du site : Autre société")]
+    [InlineData("Propriétaire : Atelier fictif – Société par actions simplifiée 123 456 782 00010 – Paris – SIRET : 732 829 320 00074")]
+    [InlineData("Propriétaire : Atelier fictif – Société par actions simplifiée 123 456 782 00010 – Paris – SIREN : 732 829 320")]
+    [InlineData("Propriétaire : Atelier fictif – Société par actions simplifiée 123 456 782 00010 – RCS de Paris 732 829 320")]
+    public async Task TeamRoleRequiresRegistrationOfTheSitePublisher(string statement)
+    {
+        var (connector, _) = CreateTeamSite(legal: $"<h1>Mentions légales</h1><p>{statement}</p>");
+
+        Assert.Null(await ReadAsync(connector));
+    }
+
+    [Theory]
+    [InlineData("#personnes")]
+    [InlineData("#introuvable")]
+    public async Task ProfileLinkOutsideTheDeclaredTeamSectionCannotSupplyEvidence(string destination)
+    {
+        var home = TeamHome("").Replace("href='#personnes'", $"href='{destination}'").Replace(
+            "<h2>Intervenants extérieurs</h2>", "<h2>Intervenants extérieurs</h2><a href='/personne/fiche/'>Maëlle d’Arcy‑Durand</a>");
+        var (connector, site) = CreateTeamSite(home: home);
+
+        Assert.Null(await ReadAsync(connector));
+        Assert.Equal(["/", "/legal/"], site.RequestedPaths);
+    }
+
+    [Theory]
+    [InlineData("https://outside.example/#personnes")]
+    [InlineData("#autres")]
+    public async Task TeamAnchorMustIdentifyTheDeclaredSitesOwnTeamSection(string destination)
+    {
+        var (connector, _) = CreateTeamSite(home: TeamHome(TeamCard).Replace("href='#personnes'", $"href='{destination}'"));
+
+        Assert.Null(await ReadAsync(connector));
     }
 
     [Fact]
@@ -143,6 +241,26 @@ public sealed class EmployerAffiliationConnectorTests
         });
         return (new EmployerAffiliationConnector(site, new FixtureClock()), site);
     }
+
+    private static (EmployerAffiliationConnector Connector, FixtureSite Site) CreateTeamSite(string cards = TeamCard,
+        string legal = OwnerLegal, string? home = null)
+    {
+        var site = new FixtureSite(new Dictionary<string, string>
+        {
+            ["/"] = home ?? TeamHome(cards),
+            ["/legal/"] = Wrap(legal),
+            ["/personne/fiche/"] = Wrap(ExactProfile)
+        });
+        return (new EmployerAffiliationConnector(site, new FixtureClock()), site);
+    }
+
+    private static string TeamHome(string cards) => Wrap($"""
+        <nav><a href='#personnes'>Notre équipe</a><a href='/legal/'>Mentions légales</a></nav>
+        <main>
+          <section id='autres'><h2>Intervenants extérieurs</h2>{TeamCard}</section>
+          <section id='personnes'><p>Notre équipe</p><h2>Les personnes</h2>{cards}</section>
+        </main>
+        """, "2026-03-01T10:00:00+01:00");
 
     private static string Wrap(string html, string? publishedAt = null) =>
         "<!doctype html><html lang='fr'><head><meta charset='utf-8'>" +

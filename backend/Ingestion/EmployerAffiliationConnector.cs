@@ -50,15 +50,36 @@ internal sealed partial class EmployerAffiliationConnector
             var home = await ReadPageAsync(origin, origin, timeout.Token);
             if (home is null ||
                 FindLink(home, origin, IsLegalLabel) is not { } legalLink ||
-                FindLink(home, origin, IsTeamLabel) is not { } teamLink || legalLink == teamLink)
+                FindLink(home, origin, IsTeamLabel, allowSection: true) is not { } teamLink)
+                return null;
+
+            var teamPage = WithoutFragment(teamLink);
+            if (legalLink == teamPage)
                 return null;
 
             var legal = await ReadPageAsync(legalLink, origin, timeout.Token);
             if (legal is null || FindPublisher(legal.Document, siren) is not { } publisherLocator)
                 return null;
 
-            var team = await ReadPageAsync(teamLink, origin, timeout.Token);
-            if (team is null || FindLink(team, origin, label => label.Equals(fullName, StringComparison.OrdinalIgnoreCase)) is not { } profileLink)
+            var team = teamPage == home.Url ? home : await ReadPageAsync(teamPage, origin, timeout.Token);
+            if (team is null || team.Url == legal.Url || FindTeamSection(team.Document, teamLink.Fragment) is not { } teamSection)
+                return null;
+
+            var publisher = Reference(legal, siren, employerName, "mentions-legales", "Mentions légales");
+            var profileAnchors = teamSection.QuerySelectorAll("a[href]").Where(anchor =>
+                IsTeamContent(teamSection, anchor) && Normalize(anchor.TextContent).Equals(fullName, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (profileAnchors.Length == 0)
+            {
+                if (FindTeamCardRole(teamSection, fullName) is not { } title)
+                    return null;
+
+                var location = team with { Url = new UriBuilder(team.Url) { Fragment = teamLink.Fragment }.Uri };
+                return new EmployerAffiliationEvidence(publisher, publisherLocator,
+                    Reference(location, siren, employerName, "carte-equipe", "Notre équipe", includePublishedAt: false),
+                    $"Rubrique « Notre équipe », carte « {fullName} », fonction", title, null, null, null);
+            }
+
+            if (FindLink(team.Url, origin, profileAnchors) is not { } profileLink)
                 return null;
 
             var profile = profileLink == team.Url ? team : await ReadPageAsync(profileLink, origin, timeout.Token);
@@ -66,8 +87,7 @@ internal sealed partial class EmployerAffiliationConnector
                 FindRole(profile.Document, fullName, Normalize(givenName), profile.CollectedAt) is not { } role)
                 return null;
 
-            return new EmployerAffiliationEvidence(
-                Reference(legal, siren, employerName, "mentions-legales", "Mentions légales"), publisherLocator,
+            return new EmployerAffiliationEvidence(publisher, publisherLocator,
                 Reference(profile, siren, employerName, "profil-professionnel", fullName),
                 "Titre du profil et premier paragraphe", role.Title, role.StartedOn,
                 role.StartedOn.HasValue ? "month" : null, role.StartRaw);
@@ -123,16 +143,18 @@ internal sealed partial class EmployerAffiliationConnector
         }
     }
 
-    private static Uri? FindLink(Page page, Uri origin, Func<string, bool> matchesLabel)
+    private static Uri? FindLink(Page page, Uri origin, Func<string, bool> matchesLabel, bool allowSection = false) =>
+        FindLink(page.Url, origin, page.Document.QuerySelectorAll("a[href]")
+            .Where(anchor => matchesLabel(Normalize(anchor.TextContent))), allowSection);
+
+    private static Uri? FindLink(Uri page, Uri origin, IEnumerable<IElement> anchors, bool allowSection = false)
     {
         Uri? match = null;
-        foreach (var anchor in page.Document.QuerySelectorAll("a[href]"))
+        foreach (var anchor in anchors)
         {
-            if (!matchesLabel(Normalize(anchor.TextContent)))
-                continue;
-
-            if (!Uri.TryCreate(page.Url, anchor.GetAttribute("href"), out var url) ||
-                !IsWithinOrigin(url, origin) || (match is not null && match != url))
+            if (!Uri.TryCreate(page, anchor.GetAttribute("href"), out var url) ||
+                !IsWithinOrigin(url, origin, allowSection) ||
+                (match is not null && match.AbsoluteUri != url.AbsoluteUri))
                 return null;
 
             match = url;
@@ -140,16 +162,21 @@ internal sealed partial class EmployerAffiliationConnector
         return match;
     }
 
-    private static bool IsWithinOrigin(Uri url, Uri origin) =>
+    private static Uri WithoutFragment(Uri url) =>
+        url.Fragment.Length == 0 ? url : new UriBuilder(url) { Fragment = "" }.Uri;
+
+    private static bool IsWithinOrigin(Uri url, Uri origin, bool allowSection = false) =>
         url is { Scheme: "https", HostNameType: UriHostNameType.Dns, IsDefaultPort: true,
-            UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 } &&
+            UserInfo.Length: 0, Query.Length: 0 } && (allowSection || url.Fragment.Length == 0) &&
         url.IdnHost.Equals(origin.IdnHost, StringComparison.OrdinalIgnoreCase);
 
-    private static SourceDocument Reference(Page page, string siren, string producer, string kind, string title)
+    private static SourceDocument Reference(Page page, string siren, string producer, string kind, string title,
+        bool includePublishedAt = true)
     {
         var externalId = $"{siren}:{kind}:{Digest(Encoding.UTF8.GetBytes(page.Url.AbsoluteUri))}";
         return new SourceDocument($"{Source}:{externalId}:{page.Hash}", producer, "Site de l’employeur", externalId,
-            page.Url.AbsoluteUri, title, page.CollectedAt.ToString("O"), PublishedAt(page), $"{kind}.html", "", page.Hash);
+            page.Url.AbsoluteUri, title, page.CollectedAt.ToString("O"), includePublishedAt ? PublishedAt(page) : null,
+            $"{kind}.html", "", page.Hash);
     }
 
     private static string? PublishedAt(Page page)
