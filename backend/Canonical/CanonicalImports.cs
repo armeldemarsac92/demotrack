@@ -19,6 +19,7 @@ internal sealed class CanonicalImports(
     private const int DefaultHatvpProofCount = 24;
     private const int JorfCatchUpLimit = 3;
     private const int HearingReportLimit = 64;
+    private const int HearingPublicationDays = 7;
 
     public static bool IsSupported(string source, string selector) => source switch
     {
@@ -29,7 +30,7 @@ internal sealed class CanonicalImports(
             (selector.Length == 7 && DateOnly.TryParseExact(selector + "-01", "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _)),
         JorfConnector.Source => selector is "" or "auto" || JorfConnector.IsArchiveSelector(selector),
-        AssembleeHearingConnector.Source => ParseHearingSelector(selector).HasValue,
+        AssembleeHearingConnector.Source => selector == "auto" || ParseHearingSelector(selector).HasValue,
         CanonicalHatvpParliamentIdentity.Source => selector == "" || (int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture,
             out var count) && count is >= 1 and <= CanonicalHatvpParliamentIdentity.BatchLimit),
         AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => selector == "" ||
@@ -71,10 +72,7 @@ internal sealed class CanonicalImports(
                     throw new ArgumentOutOfRangeException(nameof(selector), "L’année de collecte est dans le futur.");
                 return await store.AcceptAmendmentsAsync(source, year, amendments.ReadAsync(source, year, token), token, lease);
             case AssembleeHearingConnector.Source:
-                if (lease is not null)
-                    throw new InvalidOperationException("La collecte des auditions se lance pour une date de dépôt explicite.");
-                var (depositedOn, reportKey) = ParseHearingSelector(selector)!.Value;
-                return await ImportAssembleeHearingsAsync(depositedOn, reportKey, token);
+                return await ImportAssembleeHearingsAsync(selector, token, lease);
             case JorfConnector.Source:
                 return selector == "auto"
                     ? await CatchUpJorfAsync(token, lease)
@@ -107,8 +105,18 @@ internal sealed class CanonicalImports(
     }
 
     private async Task<SnapshotResult> ImportAssembleeHearingsAsync(
-        DateOnly depositedOn, string? reportKey, CancellationToken token)
+        string selector, CancellationToken token, CollectionLease? lease)
     {
+        if (selector == "auto")
+        {
+            var today = AssembleeHearingConnector.CivilDate(clock.GetUtcNow());
+            var recent = await hearings.ReadPublishedCatalogueAsync(today.AddDays(1 - HearingPublicationDays), today, token);
+            foreach (var key in recent.InvalidPublications)
+                logger.LogWarning("Rapport d’audition {Report} non importé. La date de publication web est invalide.", key);
+            return await ImportHearingReportsAsync(recent.Reports, token, lease, recent.InvalidPublications.Count > 0);
+        }
+
+        var (depositedOn, reportKey) = ParseHearingSelector(selector)!.Value;
         var catalogue = await hearings.ReadCatalogueAsync(depositedOn, depositedOn, token);
         var published = catalogue.Where(report => report.PublishedAt.HasValue &&
             (reportKey is null || report.Key == reportKey)).ToArray();
@@ -118,20 +126,26 @@ internal sealed class CanonicalImports(
         if (published.Length > HearingReportLimit)
             throw new InvalidDataException(
                 $"Le catalogue indique {published.Length} rapports publiés pour le {depositedOn:yyyy-MM-dd}, au-delà de la limite de {HearingReportLimit}. Fournir un rapport avec YYYY-MM-DD/<clé du rapport>.");
+        return await ImportHearingReportsAsync(published, token, lease);
+    }
 
+    private async Task<SnapshotResult> ImportHearingReportsAsync(
+        IReadOnlyList<AssembleeHearingReport> published, CancellationToken token, CollectionLease? lease, bool catalogueError = false)
+    {
         var summary = new SnapshotResult(null, 0, "no-result", 0);
         var accepted = false;
-        var failed = false;
+        var failed = catalogueError;
         foreach (var report in published)
         {
             SnapshotResult result;
             try
             {
                 var read = await hearings.ReadReportAsync(report.Key, report, token);
-                result = await store.AcceptAsync(AssembleeHearingObservations.BuildSnapshot(read), token);
+                result = await store.AcceptAsync(AssembleeHearingObservations.BuildSnapshot(read), token, lease);
             }
             catch (Exception error) when (error is InvalidDataException
-                or HttpRequestException { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.Gone })
+                or HttpRequestException { StatusCode: >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest
+                    or HttpStatusCode.NotFound or HttpStatusCode.Gone })
             {
                 failed = true;
                 logger.LogWarning("Rapport d’audition {Report} non importé. {Reason}", report.Key, error.Message);

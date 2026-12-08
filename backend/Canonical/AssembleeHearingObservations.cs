@@ -7,7 +7,7 @@ namespace Demotrack.Canonical;
 
 internal static class AssembleeHearingObservations
 {
-    private const string MappingVersion = "rules:2";
+    private const string MappingVersion = "rules:3";
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
     public static ObservationSnapshot BuildSnapshot(AssembleeHearingReportRead result)
@@ -16,7 +16,7 @@ internal static class AssembleeHearingObservations
         if (report.PublishedAt is not { } publishedAt)
             throw new InvalidDataException($"Le rapport {report.Key} n’indique aucune date de publication web.");
 
-        var publishedOn = DateOnly.FromDateTime(publishedAt.DateTime);
+        var publishedOn = AssembleeHearingConnector.CivilDate(publishedAt);
         var metadata = Hash(publishedAt.ToString("O", CultureInfo.InvariantCulture) + "\n" + report.Title);
         var document = new ObservationDocument(report.Key, $"{MappingVersion}:{metadata}", source.Producer, report.Title, source.Url,
             source.License, DateTimeOffset.Parse(source.CollectedAt, CultureInfo.InvariantCulture), publishedOn, source.Sha256);

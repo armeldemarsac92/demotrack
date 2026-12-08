@@ -24,13 +24,25 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     private const int MaxReportBytes = 12 * 1024 * 1024;
     private const char SymbolBullet = '\uF0BE';
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+    private static readonly TimeZoneInfo AssemblyTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris");
 
     public async Task<IReadOnlyList<AssembleeHearingReport>> ReadCatalogueAsync(
-        DateOnly from, DateOnly to, CancellationToken cancellationToken)
+        DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
+        (await ReadCatalogueAsync(from, to, byPublication: false, cancellationToken)).Reports;
+
+    public Task<AssembleeHearingCatalogueRead> ReadPublishedCatalogueAsync(
+        DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
+        ReadCatalogueAsync(from, to, byPublication: true, cancellationToken);
+
+    internal static DateOnly CivilDate(DateTimeOffset timestamp) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(timestamp, AssemblyTimeZone).DateTime);
+
+    private async Task<AssembleeHearingCatalogueRead> ReadCatalogueAsync(
+        DateOnly from, DateOnly to, bool byPublication, CancellationToken cancellationToken)
     {
         if (to < from || to.DayNumber - from.DayNumber >= MaxWindowDays)
         {
-            throw new ArgumentOutOfRangeException(nameof(to), $"La fenêtre de dépôt doit couvrir de 1 à {MaxWindowDays} jours.");
+            throw new ArgumentOutOfRangeException(nameof(to), $"La fenêtre du catalogue doit couvrir de 1 à {MaxWindowDays} jours.");
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -53,6 +65,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         }
 
         var reports = new Dictionary<string, AssembleeHearingReport>(StringComparer.Ordinal);
+        var invalidPublications = new List<string>();
         foreach (var entry in entries)
         {
             timeout.Token.ThrowIfCancellationRequested();
@@ -72,11 +85,13 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 throw new InvalidDataException("Un identifiant de l’Assemblée ne correspond pas à son fichier dans l’archive.");
             }
 
-            CollectReports(document, rootKey, from, to, reports);
+            CollectReports(document, rootKey, from, to, byPublication, reports, invalidPublications);
         }
 
-        return reports.Values.OrderBy(report => report.DepositDate)
-            .ThenBy(report => report.Key, StringComparer.Ordinal).ToArray();
+        var ordered = byPublication ? reports.Values.OrderBy(report => report.PublishedAt)
+            : reports.Values.OrderBy(report => report.DepositDate);
+        return new AssembleeHearingCatalogueRead(
+            ordered.ThenBy(report => report.Key, StringComparer.Ordinal).ToArray(), invalidPublications);
     }
 
     public async Task<AssembleeHearingReportRead> ReadReportAsync(
@@ -114,29 +129,35 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         ? new Uri($"https://www.assemblee-nationale.fr/dyn/opendata/{key}.html")
         : throw new ArgumentException("La clé du rapport de l’Assemblée est invalide.", nameof(key));
 
-    private static void CollectReports(JsonElement document, string rootKey, DateOnly from, DateOnly to,
-        Dictionary<string, AssembleeHearingReport> reports)
+    private static void CollectReports(JsonElement document, string rootKey, DateOnly from, DateOnly to, bool byPublication,
+        Dictionary<string, AssembleeHearingReport> reports, List<string> invalidPublications)
     {
         var key = String(document, "uid");
         var type = String(Property(Property(document, "classification"), "type"), "code");
-        if (key is not null && IsReportKey(key) && (key == rootKey || key.StartsWith(rootKey + "-", StringComparison.Ordinal))
+        if (key is not null && ReportKey().Match(key) is { Success: true } keyMatch
+            && (key == rootKey || key.StartsWith(rootKey + "-", StringComparison.Ordinal))
+            && (!byPublication || keyMatch.Groups["division"].Captures.All(division => PrintableDivision().IsMatch(division.Value)))
             && (type is null || (type is "AVIS" or "RAPP" && key.StartsWith(type, StringComparison.Ordinal))))
         {
             var chrono = Property(Property(document, "cycleDeVie"), "chrono");
             var deposit = String(chrono, "dateDepot");
             var title = String(Property(document, "titres"), "titrePrincipal")?.Trim();
             if (TryReadDepositDate(deposit, out var depositedOn) && !string.IsNullOrWhiteSpace(title) &&
-                depositedOn >= from && depositedOn <= to)
+                (byPublication || (depositedOn >= from && depositedOn <= to)))
             {
                 var publication = String(chrono, "datePublicationWeb");
                 var hasPublication = TryReadProviderTimestamp(publication, out var parsedPublication);
                 if (publication is not null && !hasPublication)
                 {
-                    throw new InvalidDataException($"La date de publication web du rapport {key} est invalide.");
+                    if (!byPublication)
+                        throw new InvalidDataException($"La date de publication web du rapport {key} est invalide.");
+                    invalidPublications.Add(key);
                 }
 
                 DateTimeOffset? publishedAt = hasPublication ? parsedPublication : null;
-                if (!reports.TryAdd(key, new AssembleeHearingReport(key, title, depositedOn, publishedAt)))
+                var publishedOn = hasPublication ? CivilDate(parsedPublication) : (DateOnly?)null;
+                if ((!byPublication || (publishedOn >= from && publishedOn <= to)) &&
+                    !reports.TryAdd(key, new AssembleeHearingReport(key, title, depositedOn, publishedAt)))
                 {
                     throw new InvalidDataException($"La clé du rapport {key} est dupliquée dans le catalogue.");
                 }
@@ -146,13 +167,13 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         var divisions = Property(Property(document, "divisions"), "division");
         if (divisions.ValueKind == JsonValueKind.Object)
         {
-            CollectReports(divisions, rootKey, from, to, reports);
+            CollectReports(divisions, rootKey, from, to, byPublication, reports, invalidPublications);
         }
         else if (divisions.ValueKind == JsonValueKind.Array)
         {
             foreach (var division in divisions.EnumerateArray())
             {
-                CollectReports(division, rootKey, from, to, reports);
+                CollectReports(division, rootKey, from, to, byPublication, reports, invalidPublications);
             }
         }
     }
@@ -205,7 +226,8 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             cancellationToken.ThrowIfCancellationRequested();
             var title = Text(heading);
             var symbolLayout = SymbolAppendixLabel().IsMatch(title);
-            if ((!symbolLayout && !AppendixLabel().IsMatch(title)) || heading.QuerySelector("a[href]") is not null ||
+            var appendix = AppendixLabel().Match(title);
+            if ((!symbolLayout && !appendix.Success) || heading.QuerySelector("a[href]") is not null ||
                 !(IsSectionHeading(heading) || IsBold(heading)))
             {
                 continue;
@@ -218,13 +240,15 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                     .OrderByDescending(element => !string.IsNullOrWhiteSpace(element.TextContent)).FirstOrDefault();
                 anchor = namedAnchor?.GetAttribute("id") ?? namedAnchor?.GetAttribute("name");
             }
-            if (symbolLayout && (string.IsNullOrWhiteSpace(anchor) ||
-                heading.ParentElement is not { LocalName: "div", ParentElement.LocalName: "body" } bodySection ||
-                !ReportBodySection().IsMatch(bodySection.ClassName ?? "")))
+            var anchoredBody = !string.IsNullOrWhiteSpace(anchor) &&
+                heading.ParentElement is { LocalName: "div", ParentElement.LocalName: "body" } bodySection &&
+                ReportBodySection().IsMatch(bodySection.ClassName ?? "");
+            if (symbolLayout && !anchoredBody)
             {
                 continue;
             }
 
+            var numberedLayout = anchoredBody && appendix.Groups["number"].Success;
             sectionNumber++;
             var section = string.IsNullOrWhiteSpace(anchor)
                 ? $"{reportKey} / annexe {sectionNumber}"
@@ -274,12 +298,16 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 }
 
                 var personText = symbolLayout ? ReadSymbolPersonText(block, text) : text;
+                var numberedParagraph = numberedLayout && block.ClassList.Contains("assnatANTexte");
+                if (numberedParagraph && text.StartsWith("– ", StringComparison.Ordinal))
+                    personText = text[2..].TrimEnd(' ', ';');
+
                 var person = PersonLine().Match(personText);
                 if (person.Success)
                 {
                     var role = person.Groups["role"].Value;
                     if (organization is not null && !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role) &&
-                        (!symbolLayout || !CapitalizedRoleEnding().IsMatch(role)))
+                        (!(symbolLayout || numberedParagraph) || !CapitalizedRoleEnding().IsMatch(role)))
                     {
                         affiliations.Add(new AssembleeHearingAffiliation(organization, person.Groups["name"].Value, role,
                             $"{section} / paragraphe {paragraphNumber}", text));
@@ -287,7 +315,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                     continue;
                 }
 
-                organization = ReadOrganizationLabel(block, text);
+                organization = ReadOrganizationLabel(block, numberedParagraph ? text.TrimEnd(' ', ':') : text);
             }
         }
 
@@ -397,6 +425,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CoverDivision();
 
+    [GeneratedRegex(@"\A[tva](?:[0-9]{1,6}|[IVXLCDM]+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PrintableDivision();
+
     [GeneratedRegex(@"\AEnregistré à la Présidence de l[’']Assemblée nationale le (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CoverRegistration();
@@ -404,7 +435,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     [GeneratedRegex(@"\AassnatSection(?:[2-9]|[1-9][0-9]+)\z", RegexOptions.CultureInvariant)]
     private static partial Regex ReportBodySection();
 
-    [GeneratedRegex(@"\A(?:(?:annexe(?: [0-9IVXLCDM]+)? *[:–—-]) *)?liste des (?:personnes|personnalités) (?:entendues|auditionnées)(?: par (?:le rapporteur|la rapporteure|les rapporteur(?:e)?s|la commission))? *:?\z",
+    [GeneratedRegex(@"\A(?:(?:annexe(?: (?:n° *)?(?<number>[0-9IVXLCDM]+))? *[:–—-]) *)?liste des (?:personnes|personnalités) (?:entendues|auditionnées)(?: par (?:le rapporteur|la rapporteure|les rapporteur(?:e)?s|la commission))? *:?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AppendixLabel();
 
@@ -463,6 +494,9 @@ internal sealed record AssembleeHearingReport(string Key, string Title, DateOnly
 {
     public Uri HtmlUrl => AssembleeHearingConnector.OfficialReportUrl(Key);
 }
+
+internal sealed record AssembleeHearingCatalogueRead(IReadOnlyList<AssembleeHearingReport> Reports,
+    IReadOnlyList<string> InvalidPublications);
 
 internal sealed record AssembleeHearingReportRead(AssembleeHearingReport Report, SourceDocument Document,
     IReadOnlyList<AssembleeHearingAffiliation> Affiliations);

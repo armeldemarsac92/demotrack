@@ -33,13 +33,14 @@ public sealed class AssembleeHearingObservationsTests
         var before = AssembleeHearingObservations.BuildSnapshot(fixture);
         var after = AssembleeHearingObservations.BuildSnapshot(fixture with
         {
-            Report = fixture.Report with { PublishedAt = fixture.Report.PublishedAt!.Value.AddDays(-1) }
+            Report = fixture.Report with { PublishedAt = new DateTimeOffset(2024, 10, 29, 23, 30, 0, TimeSpan.Zero) }
         });
 
         Assert.Equal(before.PublicationScope, after.PublicationScope);
         Assert.Equal(before.Document.Sha256, after.Document.Sha256);
         Assert.NotEqual(before.Document.Version, after.Document.Version);
         Assert.Equal(new DateOnly(2024, 10, 30), after.Document.PublishedOn);
+        Assert.Equal(after.Document.PublishedOn, Assert.Single(after.Observations.OfType<PositionObservation>()).SourcePublishedOn);
     }
 
     private static AssembleeHearingReportRead Report()

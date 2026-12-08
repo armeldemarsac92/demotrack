@@ -31,8 +31,8 @@ internal sealed record CanonicalCollectionOptions(
         var selector = entry["Selector"] ?? "";
         if (source == EntrepriseConnector.Source)
             throw new InvalidOperationException("La collecte automatique des entreprises utilise la file d’enrichissement.");
-        if (source == AssembleeHearingConnector.Source)
-            throw new InvalidOperationException("La collecte des auditions de l’Assemblée exige un import par date de dépôt.");
+        if (source == AssembleeHearingConnector.Source && selector != "auto")
+            throw new InvalidOperationException("La collecte automatique des auditions de l’Assemblée utilise le sélecteur auto.");
         if (!CanonicalImports.IsSupported(source, selector))
             throw new InvalidOperationException($"La collecte configurée sous {entry.Path} est invalide.");
 
@@ -57,7 +57,7 @@ internal sealed record CanonicalCollectionOptions(
         DilaConnector.Source or JorfConnector.Source or RecusalArchiveObservations.Source => DilaConnector.Source,
         HatvpConnector.Source or CanonicalHatvpParliamentIdentity.Source or LobbyingConnector.Source
             or EthicsConnector.Source => HatvpConnector.Source,
-        AssembleeConnector.Source or AssembleeConnector.ArchiveSource or AssembleeVotes.Source
+        AssembleeConnector.Source or AssembleeConnector.ArchiveSource or AssembleeVotes.Source or AssembleeHearingConnector.Source
             or AmendmentsConnector.AssembleeSource => AssembleeConnector.Source,
         SenatConnector.Source or SenatVotes.Source or SenatAgasConnector.Source
             or AmendmentsConnector.SenatSource => SenatConnector.Source,
@@ -71,6 +71,7 @@ internal sealed record CanonicalCollectionOptions(
     [
         Recurring(DilaConnector.Source, 24),
         Recurring(AssembleeConnector.Source, 12),
+        Recurring(AssembleeHearingConnector.Source, 24, "auto"),
         Recurring(SenatConnector.Source, 12),
         Recurring(HatvpConnector.Source, 24),
         Recurring(CanonicalHatvpParliamentIdentity.Source, 1),

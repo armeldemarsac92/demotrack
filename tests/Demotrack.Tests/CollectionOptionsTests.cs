@@ -48,4 +48,17 @@ public sealed class CollectionOptionsTests
         Assert.Contains(schedules, job => job.Source == EcologieBiographyConnector.Source);
         Assert.Contains(schedules, job => job.Source == BercyBiographyConnector.Source);
     }
+
+    [Fact]
+    public void AssemblyHearingsAreScheduledByPublicationAndCanBeBackfilledManually()
+    {
+        var defaults = CanonicalCollectionOptions.Read(new ConfigurationBuilder().Build()).Schedules;
+        var schedule = Assert.Single(defaults, job => job.Source == AssembleeHearingConnector.Source);
+
+        Assert.Equal("auto", schedule.Selector);
+        Assert.Equal(TimeSpan.FromDays(1), schedule.Interval);
+        Assert.Equal(AssembleeConnector.Source, schedule.Provider);
+        Assert.True(CanonicalImports.IsSupported(schedule.Source, schedule.Selector));
+        Assert.True(CanonicalImports.IsSupported(schedule.Source, "2024-10-16"));
+    }
 }

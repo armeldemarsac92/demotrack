@@ -49,6 +49,55 @@ public sealed class AssembleeHearingConnectorTests
     }
 
     [Fact]
+    public async Task RecentCatalogueUsesWebPublicationEvenWhenTheReportWasDepositedEarlier()
+    {
+        var archive = Archive(
+            ("RAPPANR5L17B0101", Document("RAPPANR5L17B0101", "RAPP", "2024-10-16T00:00:00.000+02:00",
+                "2024-11-03T23:20:00.000+00:00", new[]
+                {
+                    Document("RAPPANR5L17B0101-COMPA", "RAPP", "2024-10-16T00:00:00.000+02:00", "2024-11-04T20:00:00.000+01:00")
+                })),
+            ("RAPPANR5L17B0102", Document("RAPPANR5L17B0102", "RAPP", "2024-11-04T00:00:00.000+01:00", null)),
+            ("RAPPANR5L17B0103", Document("RAPPANR5L17B0103", "RAPP", "2024-10-17T00:00:00.000+02:00",
+                "2024-11-03T22:00:00.000+01:00")),
+            ("RAPPANR5L17B0104", Document("RAPPANR5L17B0104", "RAPP", "2024-09-10T00:00:00.000+02:00", "inconnue")));
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => new ByteArrayContent(archive)), TimeProvider.System);
+        var publicationDay = new DateOnly(2024, 11, 4);
+
+        var catalogue = await connector.ReadPublishedCatalogueAsync(publicationDay, publicationDay, CancellationToken.None);
+        var report = Assert.Single(catalogue.Reports);
+
+        Assert.Equal("RAPPANR5L17B0101", report.Key);
+        Assert.Equal(new DateOnly(2024, 10, 16), report.DepositDate);
+        Assert.Equal("2024-11-03T23:20:00.0000000+00:00", report.PublishedAt?.ToString("O"));
+        Assert.Equal(["RAPPANR5L17B0104"], catalogue.InvalidPublications);
+    }
+
+    [Fact]
+    public async Task NumberedHearingAppendixProvesDashedRolesUnderABoldOrganization()
+    {
+        var html = ReportHtml("""
+            <p><a id="hearing"></a><strong>Annexe n° 2 :liste des personnes auditionnées par le rapporteur</strong></p>
+            <p class="assnatANAnnexe">&nbsp;</p>
+            <p class="assnatANTexte"><strong>Ministère fictif :</strong></p>
+            <p class="assnatANTexte">– M. Paul Martin, chef de la mission des conventions ;</p>
+            <p class="assnatANTexte">– Mme Sarah Moreau, directrice juridique de Société extérieure ;</p>
+            <p class="assnatANTexte"><strong>Contributions écrites</strong></p>
+            <p class="assnatANTexte"><strong>Organisation extérieure :</strong></p>
+            <p class="assnatANTexte">– Mme Marie Gérard, présidente.</p>
+            """);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))),
+            TimeProvider.System);
+        const string key = "AVISANR5L17B0101";
+        var report = new AssembleeHearingReport(key, "Avis fictif", new DateOnly(2024, 10, 16), null);
+
+        var affiliation = Assert.Single((await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations);
+
+        Assert.Equal(new AssembleeHearingAffiliation("Ministère fictif", "Paul Martin", "chef de la mission des conventions",
+            $"{key}#hearing / annexe 1 / paragraphe 3", "– M. Paul Martin, chef de la mission des conventions ;"), affiliation);
+    }
+
+    [Fact]
     public async Task Report_ProvesOnlyNamedRolesInExplicitStandaloneHearingBlocks()
     {
         var html = ReportHtml("""

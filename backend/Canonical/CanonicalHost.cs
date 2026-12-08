@@ -83,7 +83,7 @@ internal static class CanonicalHost
                 or EmployerAffiliationConnector.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <YYYY-MM-DD[/clé du rapport]>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|YYYY-MM-DD[/clé du rapport]>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -96,7 +96,7 @@ internal static class CanonicalHost
         if (args is ["import", AssembleeHearingConnector.Source, ..] &&
             (args.Length != 3 || !CanonicalImports.IsSupported(AssembleeHearingConnector.Source, args[2])))
         {
-            Console.Error.WriteLine("Fournir la date de dépôt au format YYYY-MM-DD, suivie éventuellement de /<clé du rapport>.");
+            Console.Error.WriteLine("Fournir auto ou la date de dépôt au format YYYY-MM-DD, suivie éventuellement de /<clé du rapport>.");
             return 2;
         }
 
