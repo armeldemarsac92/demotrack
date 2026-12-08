@@ -651,6 +651,12 @@ Les 1 151 requêtes du palier local à 100 utilisateurs ont abouti. Dans le m�
 
 Au palier à 500 utilisateurs, l’API a renvoyé 3 572 réponses HTTP 200 et 2 176 réponses HTTP 429 sur 5 748 requêtes. Le débit atteint 59,03 réponses réussies par seconde entre la première et la dernière réponse. Le p95 des réussites est de 1 552 ms pour les employeurs communs, 1 023 ms pour le multicritère et 365 ms pour l’expansion du graphe. La vérification d’entreprise sélectionnée par la file a publié une observation et reçu un acquittement en 2,62 secondes. Deux échantillons d’une seconde sur trois ont relevé un CPU sans temps inactif. L’instantané PostgreSQL comptait 13 sessions actives, six inactives et trois en attente du client dans une transaction.
 
+## Lecture du secteur des fonctions vérifiées
+
+La migration 133 réutilise la preuve des fonctions sélectionnées par les recherches institutionnelles et les paires de carrière, dans le même instantané PostgreSQL. La classification du secteur et le rattachement des notices BODACC sont calculés par la même vue. Le parcours du cabinet au lobbying conserve le contrôle de publication de chaque secteur pour son triplet documentaire. Sur la page de 42 fonctions institutionnelles, la médiane de la lecture des secteurs passe de 43,5 à 0,9 ms sur cinq exécutions après échauffement.
+
+Les 47 secteurs comparés sont identiques avant et après la migration. Après un retrait temporaire, la recherche a écarté la fonction et la vue publique n’a plus rendu son secteur. Les deux mandats BODACC ont conservé leur classification dans cet instantané. Les réponses HTTP du parcours institutionnel, du passage du cabinet au lobbying, du passage du privé vers le public et de quatre carrières mixtes sont identiques. Les CSV institutionnel et du cabinet au lobbying sont identiques à leur horodatage de génération près.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

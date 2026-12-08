@@ -97,7 +97,7 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
         var candidates = (await connection.QueryAsync<SearchCandidate>(Command(sql, parameters, transaction, token))).AsList();
         var rows = candidates.Take(size).ToArray();
         var proofs = await ReadProofsAsync(connection, transaction, rows, token);
-        var positions = await ReadPositionsAsync(connection, transaction, rows, token);
+        var positions = await ReadPositionsAsync(connection, transaction, rows, query.Career, token);
 
         var items = new List<SearchHit>(rows.Length);
         foreach (var row in rows)
@@ -132,20 +132,29 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
     }
 
     private static async Task<Dictionary<long, CanonicalReads.PositionDetail>> ReadPositionsAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, SearchCandidate[] rows, CancellationToken token)
+        NpgsqlTransaction transaction, SearchCandidate[] rows, string? careerMode, CancellationToken token)
     {
         var ids = rows.SelectMany(row => row.PositionIds ?? []).Distinct().ToArray();
         if (ids.Length == 0)
             return [];
 
         var roles = (await connection.QueryAsync<CanonicalReads.PositionDetail>(Command(PositionProof, new { ids }, transaction, token))).AsList();
-        var sectors = (await connection.QueryAsync<PositionSector>(Command("""
+        // These modes verify each returned position in the same repeatable-read transaction.
+        // Cabinet results may take a documented shortcut with different publication checks.
+        var proofsChecked = careerMode is "institutional" or "mixed" or "public-to-private"
+            or "private-to-public" or "collaboration-to-lobbying";
+        var sectorQuery = proofsChecked ? """
+            SELECT observation_id AS EvidenceId, sector, uses_notices AS UsesNotices
+            FROM read_model.career_position_sector_value
+            WHERE observation_id = ANY(@ids)
+            """ : """
             SELECT visible.observation_id AS EvidenceId, visible.sector,
                    (visible.sector = 'private' AND fact.documented_sector = 'unknown') AS UsesNotices
             FROM read_model.career_position_sector AS visible
             JOIN read_model.career_fact AS fact USING (observation_id)
             WHERE visible.observation_id = ANY(@ids)
-            """, new { ids }, transaction, token))).AsList();
+            """;
+        var sectors = (await connection.QueryAsync<PositionSector>(Command(sectorQuery, new { ids }, transaction, token))).AsList();
         var sectorByPosition = sectors.ToDictionary(row => row.EvidenceId, row => row.Sector);
         var sectorProofs = sectors.Where(row => row.UsesNotices).Select(row => row.EvidenceId).ToHashSet();
         await CanonicalPositionFactReads.AttachAsync(connection, transaction, roles, token, sectorProofs);
