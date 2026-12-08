@@ -105,7 +105,8 @@ internal static class EnrichmentAdmission
         """;
 
     private const string MobilityOpinionCandidates = """
-        SELECT 'hatvp-mobility-opinions', proof.external_id, batch.document_id, 10
+        SELECT 'hatvp-mobility-opinions', proof.external_id, batch.document_id,
+               ingestion.mobility_opinion_enrichment_priority(opinion.opinion_on, @today)
         FROM ingestion.ethics_opinion_observation AS opinion
         JOIN ingestion.batch AS batch ON batch.id = opinion.batch_id
         JOIN ingestion.source AS source ON (source.key, source.revision) = (batch.source, batch.revision)
