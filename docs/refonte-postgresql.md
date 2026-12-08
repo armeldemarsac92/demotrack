@@ -545,6 +545,10 @@ Le rejeu du scénario avec `DEMOTRACK_LOAD_CAREER=cabinet-to-lobbying` et sans c
 
 La migration 124 applique directement le contrôle public du lien de cabinet à la paire sélectionnée. L’ordre inclut désormais les observations du rapport lorsqu’une nomination et un poste de registre admettent plusieurs rapports. La réponse de l’API est restée identique et a pris 1,51 seconde lors du dernier essai hors charge. En transaction annulée, une exclusion entre la personne de l’avis et celle du registre a masqué le résultat avec les deux versions de la requête. La restauration a restitué la même preuve.
 
+Avec cette migration et la transition positive, le palier à 10 utilisateurs a obtenu 109 réponses HTTP 200. Sur 10 à 12 réponses par route, le p95 était de 1 444 ms pour la transition, de 1 374 ms pour la recherche multicritère et de 291 ms pour l’expansion du graphe.
+
+Les mesures séparées de la projection d’Eramet situent le délai après la collecte. La recherche par SIREN a pris 143 ms, la vue des candidats de carrière 48,03 secondes et la recherche d’enrichissements employeur 20,07 secondes. Les deux dernières lectures recalculent les rapprochements d’avis. Le plan de cette étape a parcouru plus de 900 000 lignes rejetées avant d’appliquer la clé exacte de la personne citée dans l’avis.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
