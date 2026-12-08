@@ -70,6 +70,12 @@ type CanonicalDecision = CanonicalSource & {
 export type CanonicalPosition = CanonicalSource & {
   evidenceId: number;
   revision: number;
+  factId?: number | null;
+  factEvidence?: (CanonicalSource & {
+    revision: number;
+    kind: "appointment";
+    effectiveOn: string;
+  })[] | null;
   title: string;
   temporalStatus: string;
   sector?: string | null;
@@ -263,7 +269,7 @@ export function canonicalPosition(position: CanonicalPosition): Position {
     { ...position, publicReferenceId: canonicalReference(position, "position") }, position,
   );
   return {
-    id: String(position.evidenceId),
+    id: position.factId == null ? String(position.evidenceId) : `fact:${position.factId}`,
     title: position.title,
     status: position.assertionKind === "declaration" ? "declared" : (positionStatuses[position.temporalStatus] ?? "documented"),
     sector: position.sector,
@@ -307,6 +313,9 @@ export function canonicalPosition(position: CanonicalPosition): Position {
       collectedAt: notice.collectedAt,
       publishedAt: notice.publishedOn,
       publicReference: false,
+    })), ...(position.factEvidence ?? []).map((proof): Evidence => ({
+      ...canonicalEvidence({ ...proof, publicReferenceId: canonicalReference(proof, "decision") }),
+      appointmentEffectiveOn: proof.effectiveOn,
     }))],
   };
 }

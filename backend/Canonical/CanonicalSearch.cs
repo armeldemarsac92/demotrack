@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Dapper;
 using Npgsql;
 
@@ -137,7 +138,8 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
         if (ids.Length == 0)
             return [];
 
-        var roles = await connection.QueryAsync<CanonicalReads.PositionDetail>(Command(PositionProof, new { ids }, transaction, token));
+        var roles = (await connection.QueryAsync<CanonicalReads.PositionDetail>(Command(PositionProof, new { ids }, transaction, token))).AsList();
+        await CanonicalPositionFactReads.AttachAsync(connection, transaction, roles, token);
         var sectors = (await connection.QueryAsync<PositionSector>(Command("""
             SELECT visible.observation_id AS EvidenceId, visible.sector,
                    (visible.sector = 'private' AND fact.documented_sector = 'unknown') AS UsesNotices
@@ -191,13 +193,14 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
         string[] columns = ["entity_id", "kind", "name", "fact", "position_kind", "sector", "organization_id", "organization_name",
             "employer_person_id", "employer_person_name", "effective_from", "effective_from_precision", "effective_to", "effective_to_precision",
             "observed_on", "temporal_conflict", "source", "assertion_kind", "observation_key", "document_url", "document_version", "document_sha256", "locator",
-            "declared_domains", "declared_client_id_type", "declared_client_id", "former_client", "published_on", "sector_source_urls", "next_cursor"];
+            "declared_domains", "declared_client_id_type", "declared_client_id", "former_client", "published_on", "sector_source_urls", "next_cursor",
+            "fact_id", "fact_evidence"];
         var csv = SearchExport.CreateCsv(columns);
         var metadata = SearchExport.ExportMetadata(criteria, generatedAt, "canonical-search", size, page.Next is not null);
         if (page.Items.Count == 0)
         {
             var values = new string?[columns.Length];
-            values[^1] = page.Next?.ToString();
+            values[Array.IndexOf(columns, "next_cursor")] = page.Next?.ToString();
             SearchExport.WriteRow(csv, "metadata", metadata, values);
         }
 
@@ -211,7 +214,9 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
                     role.ObservedOn, role.TemporalConflict ? "true" : "false", role.Source, role.AssertionKind, role.ObservationKey,
                     role.DocumentUrl, role.DocumentVersion, role.DocumentSha256, role.Locator,
                     null, null, null, null, role.PublishedOn, role.SectorEvidence is null ? null : System.Text.Json.JsonSerializer.Serialize(
-                        role.SectorEvidence.Select(notice => notice.RecordUrl)), page.Next?.ToString()]);
+                        role.SectorEvidence.Select(notice => notice.RecordUrl)), page.Next?.ToString(),
+                    role.FactId?.ToString(CultureInfo.InvariantCulture), role.FactEvidence is null ? null :
+                        JsonSerializer.Serialize(role.FactEvidence, JsonSerializerOptions.Web)]);
             }
 
             foreach (var proof in item.MatchedFacts)
@@ -221,7 +226,8 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
                     proof.AssertionKind, proof.ObservationKey, proof.DocumentUrl, proof.DocumentVersion, proof.DocumentSha256,
                     proof.Locator, proof.Domains is null ? null : System.Text.Json.JsonSerializer.Serialize(proof.Domains),
                     proof.ClientIdentifierType, proof.ClientIdentifier,
-                    proof.FormerClient switch { true => "true", false => "false", _ => null }, proof.PublishedOn, null, page.Next?.ToString()]);
+                    proof.FormerClient switch { true => "true", false => "false", _ => null }, proof.PublishedOn, null, page.Next?.ToString(),
+                    null, null]);
             }
         }
 

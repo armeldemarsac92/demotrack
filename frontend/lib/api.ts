@@ -33,6 +33,7 @@ export type Evidence = {
   declaredRetained?: boolean | null;
   declaredStartDate?: string | null;
   declaredEndDate?: string | null;
+  appointmentEffectiveOn?: string;
 };
 
 export type Position = {

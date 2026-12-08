@@ -49,6 +49,9 @@ export function Timeline({ positions, entity, preserveOrder = false }: { positio
       {chronology.map((position) => {
         const counterpart = entity.kind === "person" ? position.employer ?? position.organization : position.person;
         const legalUnitPath = position.municipalMandate && entityPath({ id: position.municipalMandate.legalUnitId, kind: "organization" });
+        const appointmentDates = [...new Set(position.sources.flatMap(({ appointmentEffectiveOn }) =>
+          appointmentEffectiveOn ? [appointmentEffectiveOn] : [],
+        ))];
         return (
           <li key={`${position.id}:${position.employer?.id ?? position.organization?.id}:${position.startDate}:${position.endDate}:${position.title}`}>
             <div className="position-tags">
@@ -65,6 +68,10 @@ export function Timeline({ positions, entity, preserveOrder = false }: { positio
               <div><dt>Début</dt><dd>{formatCivilDate(position.startDate)}</dd></div>
               <div><dt>Fin</dt><dd>{formatCivilDate(position.endDate)}</dd></div>
               <div><dt>Observation</dt><dd>{formatDate(position.observedAt)}</dd></div>
+              {appointmentDates.length > 0 && <div>
+                <dt>Prise d’effet de la nomination</dt>
+                <dd>{appointmentDates.map(formatCivilDate).join(" · ")}</dd>
+              </div>}
             </dl>
             {position.dateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
             <EvidenceList sources={position.sources} />

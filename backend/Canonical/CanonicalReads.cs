@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using Dapper;
 using Npgsql;
@@ -335,7 +336,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         bool chronological = false, string? start = null, string? observation = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         // A single profile does not benefit from compiling all the documentary view branches.
         await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
             cancellationToken: cancellationToken));
@@ -409,6 +410,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                 (position, cursor) => position with { ChronologyCursor = cursor }, splitOn: "ChronologyCursor")
             : await connection.QueryAsync<PositionDetail>(command);
         var positions = rows.AsList();
+        await CanonicalPositionFactReads.AttachAsync(connection, transaction, positions, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         await CanonicalHatvpMunicipalReads.AttachAsync(connection, positions, cancellationToken);
         return positions;
@@ -606,6 +608,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         Array OtherReferences, string PersonName, Guid? EmployerPersonId, long? EmployerPositionEvidenceId,
         string? OrganizationName, string? EmployerPersonName)
     {
+        public long? FactId { get; init; }
+        public CanonicalPositionFactReads.Evidence[]? FactEvidence { get; init; }
         public string? Sector { get; init; }
         public CanonicalBodaccReads.NoticeProof[]? SectorEvidence { get; init; }
         public CanonicalHatvpMunicipalReads.MunicipalMandate? MunicipalMandate { get; init; }

@@ -623,9 +623,15 @@ Le worker exporte `demotrack.projection.duration` après confirmation de la tran
 
 Sur la base de qualification après la migration 127, 23 nouveaux lots d’auditions ont produit 23 traces de projection appliquée et 23 reçus. Un import ciblé dans l’Annuaire des entreprises a évalué un candidat au rapprochement avec le registre HATVP. La trace a enregistré une transition de `new` vers `confirmed` et la base a confirmé le lien et son reçu. Le worker a exporté 1,53 seconde d’attente, 362 ms de projection et 128 ms de résolution pour ce lot.
 
-## Suites de la livraison
+## Preuves de nomination sur les fonctions
 
-Le corpus contient 54 affectations DILA dont la citation mène à une nomination JORF datée. Les 54 paires sont publiques après vérification des preuves et des exclusions. Chaque affectation dispose déjà d’une clé d’arête stable. La date d’effet de la nomination peut documenter le début de la fonction et la date de fin reste inconnue. Ce corpus permet de qualifier la consolidation d’une fonction avec une preuve de nomination et de conserver l’acte dans sa propre catégorie.
+Les migrations 131 et 132 projettent les preuves de nomination lorsque le rapprochement des personnes est confirmé, que les sources sont distinctes et que la date d’effet est compatible avec la précision et la période de la fonction. Un changement de décision déclenche le réexamen des seules fonctions concernées. La reconstruction d’une source répare également les lignes dérivées manquantes. La fonction utilise la clé de son arête publique et chaque pièce garde sa propre référence documentaire.
+
+La fiche et la chronologie affichent la date d’effet de l’acte avec son lien de preuve, à côté de la période donnée par la source de l’affectation. Les réponses de recherche exposent `factId` et `factEvidence` pour les fonctions couvertes. Le CSV ajoute les colonnes `fact_id` et `fact_evidence`, cette dernière contient les références et les dates de chaque pièce lorsqu’elles sont présentes. La structure du CSV a été vérifiée sur dix lignes de recherche sans nomination. Les preuves positives ont été vérifiées dans les fonctions, la chronologie et la fiche Next.js.
+
+Le corpus de charge contient 55 preuves de nomination, dont 54 paires DILA–JORF avec citation. L’API et Next.js ont rendu la date d’effet et la pièce JORF. Sur une copie du corpus historique, l’exclusion a masqué la pièce avec le même identifiant de fonction. La restauration a rendu la même réponse. Le retrait de l’acte JORF a supprimé la ligne dérivée et la preuve a conservé son statut HTTP 404 après reconstruction DILA et JORF. Une seconde reconstruction a réparé une ligne dérivée manquante sur la copie. `quality` a détecté puis ramené la divergence à zéro. Les empreintes des migrations du corpus historique ont été vérifiées avant de créer la copie utilisée pour ces tests.
+
+## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
 2. Étendre les rapprochements qui permettent de retrouver les fonctions antérieures des représentants d’intérêts. Poursuivre la qualification des homonymes, des corrections de périodes et de l’annulation des rapprochements lorsque leurs preuves disparaissent.

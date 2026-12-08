@@ -113,7 +113,14 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                     )) AS PublishedImportsAwaitingReceipt,
                    (SELECT count(*) FROM unproved_identity_decisions) AS ConfirmedIdentityDecisionsWithoutCurrentProof,
                    (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'ambiguous') AS AmbiguousIdentityCandidates,
-                   (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'contradicted') AS ContradictedIdentityCandidates;
+                   (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'contradicted') AS ContradictedIdentityCandidates,
+                   (SELECT count(*) FROM knowledge.position_fact_evidence) AS PositionFactEvidence,
+                   (SELECT count(*)
+                    FROM knowledge.position_appointment_evidence_candidate AS expected
+                    FULL JOIN knowledge.position_fact_evidence AS actual
+                      USING (position_observation_id, supporting_observation_id, kind)
+                    WHERE (expected.effective_on, expected.identity_rule_version, expected.identity_method) IS DISTINCT FROM
+                          (actual.effective_on, actual.identity_rule_version, actual.identity_method)) AS PositionFactEvidenceDrift;
 
             SELECT method, rule_version AS RuleVersion, state, count(*) AS Count
             FROM knowledge.identity_candidate
@@ -171,7 +178,27 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
         foreach (var message in messages)
             await projection.ProjectAsync(message, cancellationToken, rebuild: true);
-        return messages.Count > 0;
+        if (messages.Count == 0)
+            return false;
+
+        await using var facts = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await facts.BeginTransactionAsync(cancellationToken);
+        await facts.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
+            cancellationToken: cancellationToken));
+        await facts.ExecuteAsync(new CommandDefinition("""
+            SELECT knowledge.reconcile_position_appointment_evidence(ARRAY(
+                SELECT DISTINCT decision.claim_observation_id
+                FROM knowledge.identity_candidate AS decision
+                JOIN ingestion.position_observation AS position ON position.observation_id = decision.claim_observation_id
+                JOIN ingestion.nominal_decision_observation AS appointment ON appointment.observation_id = decision.decision_observation_id
+                JOIN ingestion.batch AS position_batch ON position_batch.id = position.batch_id
+                JOIN ingestion.batch AS appointment_batch ON appointment_batch.id = appointment.batch_id
+                WHERE (decision.method, decision.rule_version) = ('nominal_document', 2)
+                  AND (position_batch.source = @source OR appointment_batch.source = @source)
+            ));
+            """, new { source }, transaction, cancellationToken: cancellationToken));
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     public async Task WithdrawAsync(string source, string scope, string key, CancellationToken cancellationToken)
@@ -296,7 +323,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     public sealed record IntegrityReport(DateTime CheckedAt, long ReadableRelationshipsWithoutProof,
         long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
         long PublishedImportsAwaitingReceipt, long ConfirmedIdentityDecisionsWithoutCurrentProof,
-        long AmbiguousIdentityCandidates, long ContradictedIdentityCandidates)
+        long AmbiguousIdentityCandidates, long ContradictedIdentityCandidates,
+        long PositionFactEvidence, long PositionFactEvidenceDrift)
     {
         public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
