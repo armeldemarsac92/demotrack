@@ -29,7 +29,7 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
         var documentKey = $"{Source}:{scope}";
         var catalogue = opinion.Evidence.Document!;
         var version = result.IsAvailable
-            ? "rules:17:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ? "rules:18:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : "unavailable";
         var document = new ObservationDocument(documentKey, version, catalogue.Producer,
             $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License,
@@ -101,6 +101,25 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
                     organizationKey, move.Organization, "documented_organization", "private", move.OrganizationType, [], []));
                 observations.Add(new PositionObservation(evidence, personKey, organizationKey, move.Title,
                     "professional_affiliation", "planned"));
+            }
+
+            if (subject.Branch is { } branch)
+            {
+                var nameHash = Hash(ObservationNames.Normalize(branch.Name));
+                var parentHash = Hash(ObservationNames.Normalize(branch.ParentName));
+                var branchKey = $"{documentKey}:documented-branch:{nameHash}";
+                var parentKey = $"{documentKey}:documented-parent:{parentHash}";
+                var relationshipKey = $"{documentKey}:branch-part-of:{nameHash}:{parentHash}";
+                var evidence = new ObservationEvidence(relationshipKey, branch.Locator, "official_record",
+                    opinion.OpinionOn, [], SourceRecordId: scope, WithdrawalKeys: documentKeys);
+                observations.Add(new OrganizationObservation(evidence with { ExternalId = branchKey },
+                    branchKey, $"{branch.Name} ({branch.Acronym})", "documented_organization", "private", "branche", [], []));
+                observations.Add(new OrganizationObservation(evidence with { ExternalId = parentKey },
+                    parentKey, branch.ParentName, "documented_organization", "private", "association", [], []));
+                observations.Add(new RelationshipObservation(evidence with
+                {
+                    WithdrawalKeys = [..documentKeys, new("observation", branchKey), new("observation", parentKey)]
+                }, branchKey, parentKey, "PART_OF"));
             }
         }
 

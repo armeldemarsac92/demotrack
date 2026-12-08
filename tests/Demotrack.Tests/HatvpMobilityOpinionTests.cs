@@ -388,6 +388,85 @@ public sealed class HatvpMobilityOpinionTests
         Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization => !organization.Evidence.IsPublic);
     }
 
+    [Fact]
+    public void ReadsAnExplicitBranchInTheOpinionAnalysisAndKeepsTheRolePlanned()
+    {
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(PlannedInstitutePage(),
+            Number, OpinionOn, _ => """
+                2
+                3. La Haute Autorité se prononce sur la demande.
+                II. La compatibilité de l’activité envisagée avec les fonctions publiques exercées
+                au cours des trois dernières années
+                4. Créée en 1991, l’association Atelier Nord représente les professionnels.
+                L’IPR est une branche d’Atelier Nord qui a pour objet d’aider les professionnels.
+                """));
+
+        Assert.Equal(new HatvpPlannedMove("directrice générale de l'Institut de la prévention routière (IPR)", "Atelier Nord",
+            "Page 1, paragraphe 2, phrase 1", "association"), subject.PlannedMove);
+        Assert.Equal(new HatvpDocumentedBranch("Institut de la prévention routière", "IPR", "Atelier Nord",
+            "Page 1, paragraphe 2, phrase 1 ; Page 2, paragraphe 4, phrase 2"), subject.Branch);
+        Assert.Null(subject.Employment);
+
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var affiliation = Assert.Single(snapshot.Observations.OfType<RelationshipObservation>());
+        Assert.Equal("PART_OF", affiliation.RelationshipType);
+        Assert.True(affiliation.Evidence.IsPublic);
+        Assert.Equal(subject.Branch!.Locator, affiliation.Evidence.Locator);
+        var organizations = snapshot.Observations.OfType<OrganizationObservation>().ToArray();
+        var branch = Assert.Single(organizations, organization => organization.SourceEntityId == affiliation.SubjectKey);
+        Assert.Equal(("Institut de la prévention routière (IPR)", "branche", true),
+            (branch.DisplayName, branch.OriginalType, branch.Evidence.IsPublic));
+        var parent = Assert.Single(organizations, organization => organization.SourceEntityId == affiliation.ObjectKey);
+        Assert.Equal(("Atelier Nord", "association", true), (parent.DisplayName, parent.OriginalType, parent.Evidence.IsPublic));
+        var move = Assert.Single(snapshot.Observations.OfType<PositionObservation>(),
+            position => position.PositionKind == "professional_affiliation");
+        Assert.Equal("planned", move.TemporalStatus);
+        Assert.False(move.Evidence.IsPublic);
+        var plannedHost = Assert.Single(organizations, organization => organization.SourceEntityId == move.OrganizationKey);
+        Assert.Equal("Atelier Nord", plannedHost.DisplayName);
+        Assert.False(plannedHost.Evidence.IsPublic);
+    }
+
+    [Theory]
+    [InlineData("II. Les fonctions publiques", "Atelier Nord", "L’IPR est une branche d’Atelier Nord.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord Ouest", "L’IPR est une branche d’Atelier Nord.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord", "L’IPRF est une branche d’Atelier Nord.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord", "L’IPR est une branche d’Atelier Nord Ouest.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord", "L’IPR n’est pas une branche d’Atelier Nord.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord", "L’IPR pourrait devenir une branche d’Atelier Nord.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord", "« L’IPR est une branche d’Atelier Nord. »")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord",
+        "L’IPR est une branche d’Atelier Nord. 5. L’IPR est aussi une branche de Rives Sud.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord",
+        "L’IPR est une branche d’Atelier Nord. Cette branche a depuis été détachée de l’association.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord",
+        "L’IPR est une branche d’Atelier Nord. 5. Cette branche a depuis été détachée de l’association.")]
+    [InlineData("II. La compatibilité de l’activité envisagée", "Atelier Nord",
+        "L’IPR est une branche d’Atelier Nord qui a pour objet d’aider les membres mais qui en sera détachée.")]
+    public void RequiresAnUnambiguousAffirmativeAffiliationBetweenTheSameEntitiesInTheAnalysis(
+        string heading, string describedAssociation, string declaration)
+    {
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(PlannedInstitutePage(),
+            Number, OpinionOn, _ => $"{heading} 4. L’association {describedAssociation} représente les professionnels. {declaration}"));
+
+        Assert.NotNull(subject.PlannedMove);
+        Assert.Null(subject.Branch);
+    }
+
+    [Fact]
+    public void DoesNotResolveAnAbbreviationSharedWithAnotherInstituteInTheOpinion()
+    {
+        var page = PlannedInstitutePage().Replace("I. La saisine",
+            "I. La saisine. 3. L’avis mentionne aussi l’Institut de la promotion régionale (IPR).", StringComparison.Ordinal);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn,
+            _ => "II. La compatibilité de l’activité envisagée 4. L’association Atelier Nord représente les professionnels. " +
+                 "L’IPR est une branche d’Atelier Nord."));
+
+        Assert.NotNull(subject.PlannedMove);
+        Assert.Null(subject.Branch);
+    }
+
     [Theory]
     [InlineData("auprès de", "l’intéressée", "Madame Durand", "prévention et sécurité")]
     [InlineData("à", "Madame Jeanne Durand", "Madame Jeanne Durand", "prévention, sécurité et mobilité")]
@@ -626,8 +705,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:17:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:17:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:18:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:18:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
@@ -660,6 +739,9 @@ public sealed class HatvpMobilityOpinionTests
         Madame Durand souhaite rejoindre l’association Atelier Nord en qualité de directrice générale de l’Institut de la prévention routière (IPR).
         I. La saisine
         """;
+
+    private static string PlannedInstitutePage() => PreviousOfficePage(
+        "2. Madame Jeanne Durand souhaite rejoindre l’association Atelier Nord en qualité de directrice générale de l’Institut de la prévention routière (IPR).");
 
     private static string NamedCabinetEmploymentPage(string applicant) => $"""
         3. La Haute Autorité se prononce sur la demande.

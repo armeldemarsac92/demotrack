@@ -13,13 +13,14 @@ namespace Demotrack.Ingestion;
 internal sealed record HatvpMobilityOpinion(string Sha256, DateTimeOffset CollectedAt, HatvpMobilitySubject? Subject,
     bool IsAvailable = true);
 internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName, HatvpFormerOffice[] Offices,
-    HatvpPlannedMove? PlannedMove = null, HatvpDocumentedEmployment? Employment = null);
+    HatvpPlannedMove? PlannedMove = null, HatvpDocumentedEmployment? Employment = null, HatvpDocumentedBranch? Branch = null);
 internal sealed record HatvpFormerOffice(string Title, string Organization, string Kind, string Locator,
     HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References, bool HadCommaBeforePeriod = false);
 internal sealed record HatvpOfficeDate(DateOnly Value, string Precision, string Raw);
 internal sealed record HatvpPlannedMove(string Title, string Organization, string Locator, string? OrganizationType = null);
 internal sealed record HatvpDocumentedEmployment(string Title, string Organization, string OrganizationType,
     HatvpOfficeDate StartsOn, string Locator);
+internal sealed record HatvpDocumentedBranch(string Name, string Acronym, string ParentName, string Locator);
 
 internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -100,10 +101,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
             var page = ContentOrderTextExtractor.GetText(pdf.GetPage(1), true);
             timeout.Token.ThrowIfCancellationRequested();
-            var subject = Extract(page, number, opinionOn, pdf.NumberOfPages < 3 ? null : index =>
+            var subject = Extract(page, number, opinionOn, pdf.NumberOfPages < 2 ? null : index =>
             {
                 timeout.Token.ThrowIfCancellationRequested();
-                return ContentOrderTextExtractor.GetText(pdf.GetPage(index), true);
+                return index <= pdf.NumberOfPages ? ContentOrderTextExtractor.GetText(pdf.GetPage(index), true) : null;
             });
             timeout.Token.ThrowIfCancellationRequested();
             return new HatvpMobilityOpinion(Hash(payload), collectedAt, subject);
@@ -114,7 +115,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         }
     }
 
-    internal static HatvpMobilitySubject? Extract(string page, string number, DateOnly opinionOn, Func<int, string>? readEvidencePage = null)
+    internal static HatvpMobilitySubject? Extract(string page, string number, DateOnly opinionOn, Func<int, string?>? readEvidencePage = null)
     {
         if (page.Length > MaxPageCharacters)
             throw new InvalidDataException("Le texte de la première page de l’avis HATVP dépasse les limites de lecture.");
@@ -158,12 +159,13 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var explicitSubject = CaseInsensitive($@"\A(?:(?<period>{Period}),? )?(?<subject>{subject}) ");
         var offices = new List<HatvpFormerOffice>();
         var sentences = SentenceBoundary().Split(roles);
+        var secondPage = new Lazy<string?>(() => readEvidencePage?.Invoke(2));
         var confirmedAdviser = readEvidencePage is not null && !QuotedSpeech().IsMatch(introductionText) &&
             introduction.Groups["saisine"].Success &&
             ReferralLegalBasis().Match(text, introduction.Index + introduction.Length) is { Success: true } legalBasis &&
             !NamedPerson().IsMatch(legalBasis.Value) && !CabinetMention().IsMatch(legalBasis.Value) &&
             MinisterialReferral().IsMatch(introductionText[..named[0].Index])
-                ? ReadConfirmedAdviser(sentences, interestedParty, family, exactApplicant, opinionOn, readEvidencePage)
+                ? ReadConfirmedAdviser(sentences, interestedParty, family, exactApplicant, opinionOn, secondPage, readEvidencePage)
                 : null;
         int? lastApplicantOfficeSentence = null;
         var applicantRemainsSubject = true;
@@ -238,6 +240,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             return null;
 
         HatvpPlannedMove? move = null;
+        var project = Match.Empty;
         HatvpDocumentedEmployment? employment = null;
         if (!QuotedSpeech().IsMatch(introductionText))
         {
@@ -263,7 +266,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 var anchored = applicantRemainsSubject && (namesApplicant || lastApplicantOfficeSentence == sentences.Length - 1);
                 if (!MoveIntent().IsMatch(introductionText) &&
                     (fullApplicant.IsMatch(secondSubject) || anchored))
+                {
+                    project = secondProject;
                     move = ReadPlannedMove(secondProject, "Page 1, paragraphe 2, phrase 1");
+                }
             }
             else if (!(hasSecondParagraph && SecondParagraphProjectOpening().IsMatch(text, secondStart)) &&
                 !MoveIntent().IsMatch(string.Join(' ', sentences[..^1])))
@@ -273,14 +279,18 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 if (fullApplicant.IsMatch(plannedSubject) || (applicantBeforeLastSentence && exactApplicant.IsMatch(plannedSubject)) ||
                     (plannedSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase) &&
                      lastApplicantOfficeSentence == sentences.Length - 2))
+                {
+                    project = planned;
                     move = ReadPlannedMove(planned, $"Page 1, paragraphe 1, phrase {sentences.Length}");
+                }
             }
         }
-        return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment);
+        var branch = move is null ? null : ReadDocumentedBranch(project, move, text, secondPage);
+        return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment, branch);
     }
 
     private static HatvpFormerOffice? ReadConfirmedAdviser(string[] sentences, string interestedParty, string family,
-        Regex applicant, DateOnly opinionOn, Func<int, string> readEvidencePage)
+        Regex applicant, DateOnly opinionOn, Lazy<string?> secondPage, Func<int, string?> readEvidencePage)
     {
         if (sentences.Length is < 2 or > 3 ||
             CurrentPublicAssignment().Match(sentences[0]) is not { Success: true } current ||
@@ -315,11 +325,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             minister.EndsWith(" " + family, StringComparison.OrdinalIgnoreCase))
             return null;
 
-        var secondPage = readEvidencePage(2);
-        if (secondPage.Length > MaxPageCharacters)
+        if (secondPage.Value is not { Length: <= MaxPageCharacters } secondPageText)
             return null;
 
-        var text = NormalizePage(secondPage);
+        var text = NormalizePage(secondPageText);
         var nextSection = ReferralSectionEnd().Match(text);
         if (!nextSection.Success || nextSection.Index == 0)
             return null;
@@ -335,8 +344,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         if (NamedPerson().IsMatch(otherText) || CabinetMention().IsMatch(StatutoryCabinetEmployment().Replace(otherText, "", count: 1)))
             return null;
 
-        var thirdPage = readEvidencePage(3);
-        if (thirdPage.Length > MaxPageCharacters)
+        if (readEvidencePage(3) is not { Length: <= MaxPageCharacters } thirdPage)
             return null;
 
         var thirdText = NormalizePage(thirdPage);
@@ -377,6 +385,41 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
         return new HatvpDocumentedEmployment(scopedTitle, employer,
             match.Groups["type"].Value.ToLowerInvariant(), startsOn, "Page 1, paragraphe 2, phrase 1");
+    }
+
+    private static HatvpDocumentedBranch? ReadDocumentedBranch(Match project, HatvpPlannedMove move, string firstPage,
+        Lazy<string?> secondPage)
+    {
+        var name = project.Groups["branchName"];
+        var acronym = project.Groups["branchAcronym"];
+        if (!name.Success || !acronym.Success || secondPage.Value is not { Length: <= MaxPageCharacters } page)
+            return null;
+
+        var text = NormalizePage(page);
+        var analysis = BranchAnalysisSection().Match(text);
+        if (!analysis.Success)
+            return null;
+
+        var parent = Regex.Escape(move.Organization);
+        var abbreviation = Regex.Escape(acronym.Value);
+        var declaration = new Regex(
+            $@"\G(?<paragraph>[1-9][0-9]?)\. (?:Créée en {Year}, l'|L')association {parent} " +
+            $@"(?:promeut|a pour objet de|représente|regroupe|rassemble) [^.!?;]{{1,320}}\. " +
+            $@"(?:L'|Le |La ){abbreviation} est une branche (?:de |d'){parent}" +
+            @"(?: qui a pour objet d(?:e |')(?<purpose>[^.!?;]{1,320}))?\.(?= [1-9][0-9]?(?:\. |\z)|\z)",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Match(text, analysis.Index + analysis.Length);
+        // A second use of the abbreviation can change which organization the analysis refers to.
+        var abbreviationMention = CaseInsensitive($@"\b{abbreviation}\b");
+        if (!declaration.Success || QuotedSpeech().IsMatch(text[..(declaration.Index + declaration.Length)]) ||
+            BranchQualification().IsMatch(declaration.Groups["purpose"].Value) ||
+            BranchReference().IsMatch(text, declaration.Index + declaration.Length) ||
+            abbreviationMention.Matches(firstPage).Count != 1 ||
+            CaseInsensitive($@"\b{abbreviation}\b|\b{Regex.Escape(name.Value)}\b").Matches(text).Count != 1)
+            return null;
+
+        var paragraph = declaration.Groups["paragraph"].Value;
+        return new HatvpDocumentedBranch(name.Value, acronym.Value, move.Organization,
+            $"{move.Locator} ; Page 2, paragraphe {paragraph}, phrase 2");
     }
 
     private static bool NamesApplicantInEarlierOffice(string sentence, string applicantPattern)
@@ -586,6 +629,18 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"(?:\A(?:2 )?|(?<= ))II\. ", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ReferralSectionEnd();
 
+    [GeneratedRegex(@"(?:\A(?:2 )?|(?<=\. ))II\. La compatibilité de l'activité envisagée" +
+        @"(?: avec les fonctions publiques exercées(?: au cours des trois dernières années)?)? ",
+        RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex BranchAnalysisSection();
+
+    [GeneratedRegex(@"\b(?:mais|cependant|toutefois|uniquement|seulement|ou|à condition|sous réserve|en revanche)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex BranchQualification();
+
+    [GeneratedRegex(@"\b(?:cette|ladite|la) branche\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex BranchReference();
+
     [GeneratedRegex($@"(?:\A(?:2 )?|(?<=\. ))(?<paragraph>[3-9]|[1-9][0-9])\. (?<subject>(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart})?)) " +
         @"a occupé un emploi de membre de cabinet ministériel au cours des trois dernières années" +
         @"(?: et l'activité qu'(?:elle|il) souhaite entreprendre est une activité lucrative dans un organisme de droit privé)?\.(?= |\z)",
@@ -615,7 +670,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre l'(?<type>(?-i:association)) " +
         $@"(?<company>(?<name>(?-i:\p{{Lu}}){OrganizationNameCharacters}{{0,107}}[\p{{L}}\p{{M}}\p{{Nd}}])) en qualité de " +
-        $@"(?<title>directrice générale de l'(?-i:Institut) {PortfolioPart})(?<scope> \((?-i:[A-Z][A-Z0-9]{{1,11}})\))\.\z",
+        $@"(?<title>directrice générale de l'(?<branchName>(?-i:Institut) {PortfolioPart}))(?<scope> \((?<branchAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))\.\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedAssociationInstitute();
 
