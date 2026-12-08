@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Dapper;
+using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -8,21 +9,62 @@ namespace Demotrack.Canonical.Knowledge;
 
 internal static class GovernmentIdentityProjection
 {
-    public static async Task ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    private const string Method = IdentityResolution.GovernmentAppointment;
+    private const int Version = 1;
+
+    public static async Task<bool> RefreshPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationBatchAccepted message, string scope, long previousRevision, bool nominalChangesStaged,
+        bool parliamentaryLinksChanged, CancellationToken token)
     {
+        var names = (await connection.QueryAsync<string>(new CommandDefinition(PublishedDeclarations,
+            new { Method, Version, message.ImportId, message.Source, scope, previousRevision }, transaction, cancellationToken: token))).AsList();
+        if (nominalChangesStaged)
+            names.AddRange(await connection.QueryAsync<string>(new CommandDefinition(ChangedNominalInputs,
+                new { Method, Version }, transaction, cancellationToken: token)));
+
+        return await ResolvePendingAsync(connection, transaction, names.Distinct(StringComparer.Ordinal).ToArray(),
+            reconsiderAll: parliamentaryLinksChanged, token);
+    }
+
+    public static Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
+        ResolvePendingAsync(connection, transaction, [], reconsiderAll: true, token);
+
+    private static async Task<bool> ResolvePendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string[] changedNames, bool reconsiderAll, CancellationToken token)
+    {
+        if (!reconsiderAll && changedNames.Length == 0 && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT FROM knowledge.government_identity_recheck)", transaction: transaction, cancellationToken: token)))
+            return false;
+
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.government_appointment");
-        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
-            cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
+        if (reconsiderAll)
+            await connection.ExecuteAsync(new CommandDefinition(QueueAll, new { Method, Version }, transaction, cancellationToken: token));
+        if (changedNames.Length != 0)
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO knowledge.government_identity_recheck (normalized_name)
+                SELECT unnest(@changedNames) ON CONFLICT DO NOTHING
+                """, new { changedNames }, transaction, cancellationToken: token));
+        }
+
         var editionsAreCurrent = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT count(*) = 3 FROM knowledge.source_projection AS edition
             WHERE edition.source IN ('dila', 'jorf', 'hatvp')
               AND read_model.source_edition_is_current(edition.source, edition.revision)
             """, transaction: transaction, cancellationToken: token));
         if (!editionsAreCurrent)
-            return;
+            return false;
 
+        var scopeNames = (await connection.QueryAsync<string>(new CommandDefinition(
+            "DELETE FROM knowledge.government_identity_recheck RETURNING normalized_name",
+            transaction: transaction, cancellationToken: token))).ToArray();
+        if (scopeNames.Length == 0)
+            return false;
+
+        activity?.SetTag("demotrack.resolution.names", scopeNames.Length);
         var candidates = await connection.QueryAsync<AppointmentCandidate>(new CommandDefinition(ReadAppointments,
-            transaction: transaction, cancellationToken: token));
+            new { scopeNames }, transaction, cancellationToken: token));
         var matches = candidates.Select(ReadAppointment).OfType<Appointment>()
             .OrderByDescending(appointment => appointment.Candidate.ReferenceId.Contains('#'))
             .ThenBy(appointment => appointment.Candidate.ReferenceId, StringComparer.Ordinal)
@@ -60,18 +102,19 @@ internal static class GovernmentIdentityProjection
             UsesSignature = evaluated.Select(match => match.Appointment.Candidate.EffectiveOn is null).ToArray()
         };
         await connection.ExecuteAsync(new CommandDefinition(StageProofs, parameters, transaction, cancellationToken: token));
-        const string method = IdentityResolution.GovernmentAppointment;
-        const int version = 1;
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
-            new { method, version }, transaction, cancellationToken: token))).ToArray();
-        if (affected.Length == 0)
-            return;
-
-        var decisions = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
-            new { affected }, transaction, cancellationToken: token));
-        await IdentityResolution.RefreshAsync(connection, transaction, method, version, affected, decisions.AsList(), token);
-        await connection.ExecuteAsync(new CommandDefinition(RecordProofs + WriteProofs, new { affected, method, version },
-            transaction, cancellationToken: token));
+            new { Method, Version, scopeNames }, transaction, cancellationToken: token))).ToArray();
+        if (affected.Length != 0)
+        {
+            var decisions = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
+                new { affected }, transaction, cancellationToken: token));
+            await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, affected, decisions.AsList(), token);
+            await connection.ExecuteAsync(new CommandDefinition(RecordProofs + WriteProofs, new { affected, Method, Version },
+                transaction, cancellationToken: token));
+        }
+        await connection.ExecuteAsync(new CommandDefinition("DROP TABLE government_evidence", transaction: transaction,
+            cancellationToken: token));
+        return affected.Length != 0;
     }
 
     private static Appointment? ReadAppointment(AppointmentCandidate candidate)
@@ -187,16 +230,55 @@ internal static class GovernmentIdentityProjection
     private sealed record MandateCandidate(Guid HatvpId, long HatvpObservationId, long HatvpDeclarationObservationId,
         string NormalizedName, string HatvpName, string HatvpTitle, string HatvpOrganization, string PositionKind, DateOnly EffectiveFrom);
 
-    private const string ReadAppointments = """
-        WITH directory_claims AS MATERIALIZED (
-            SELECT claim.*, detail.title AS assignment_title
-            FROM knowledge.identity_reference_claim AS claim
-            JOIN ingestion.position_observation AS detail ON detail.observation_id = claim.observation_id
-            WHERE claim.source = 'dila' AND claim.rule_version = 2 AND claim.normalized_name <> ''
-              AND claim.reference_id ~ '^JORFTEXT[0-9]{12}(#JORFARTI[0-9]{12})?$'
-              AND (detail.normalized_title IN ('ministre', 'premier ministre', 'premiere ministre')
-                   OR starts_with(detail.normalized_title, 'ministre '))
+    private const string PublishedDeclarations = """
+        WITH government_names AS MATERIALIZED (
+            SELECT normalized_name FROM knowledge.government_identity_claim
+            UNION
+            SELECT name.normalized_name FROM knowledge.government_identity_decision_name AS name
+            JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
         )
+        SELECT DISTINCT person.normalized_name
+        FROM ingestion.batch AS batch
+        JOIN ingestion.position_observation AS mandate ON mandate.batch_id = batch.id
+        JOIN ingestion.observation AS observation ON observation.id = mandate.observation_id
+        JOIN ingestion.person_observation AS person ON (person.batch_id, person.source_entity_id) = (batch.id, mandate.person_key)
+        JOIN government_names AS name ON name.normalized_name = person.normalized_name
+        WHERE (batch.id = @ImportId OR (batch.source, batch.publication_scope, batch.revision) = (@Source, @scope, @previousRevision))
+          AND observation.assertion_kind = 'declaration' AND mandate.position_kind IN ('public_mandate', 'professional')
+          AND mandate.effective_from_precision = 'day'
+        """;
+
+    private const string ChangedNominalInputs = """
+        WITH government_claims AS (
+            SELECT claim.normalized_name, claim.claimant_id, claim.reference_id
+            FROM knowledge.government_identity_claim AS claim
+            UNION
+            SELECT name.normalized_name, candidate.claimant_id, candidate.reference_id
+            FROM knowledge.government_identity_decision_name AS name
+            JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
+        )
+        SELECT DISTINCT claim.normalized_name FROM government_claims AS claim
+        WHERE EXISTS (SELECT FROM nominal_changed_name WHERE name = claim.normalized_name)
+           OR EXISTS (SELECT FROM nominal_changed_claimant WHERE id = claim.claimant_id)
+           OR EXISTS (
+               SELECT FROM nominal_changed_reference AS reference
+               WHERE reference.id IN (claim.reference_id, split_part(claim.reference_id, '#', 1), split_part(claim.reference_id, '#', 2))
+           )
+        """;
+
+    private const string QueueAll = """
+        INSERT INTO knowledge.government_identity_recheck (normalized_name)
+        SELECT normalized_name FROM knowledge.government_identity_claim
+        UNION
+        SELECT name.normalized_name FROM knowledge.government_identity_decision_name AS name
+        JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
+        WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
+        ON CONFLICT DO NOTHING
+        """;
+
+    private const string ReadAppointments = """
         SELECT claim.claimant_id AS CanonicalId, decision.subject_id AS JorfId,
                claim.observation_id AS DilaObservationId, decision.observation_id AS JorfObservationId,
                claim.reference_id AS ReferenceId, assignment.document_references AS DilaReferences,
@@ -206,7 +288,7 @@ internal static class GovernmentIdentityProjection
                decision.context_excerpt AS ContextExcerpt, decision.context_locator AS ContextLocator,
                decision.published_on AS PublishedOn, decision.signed_on AS SignedOn,
                decision.effective_on AS EffectiveOn, decision.government_act_silent AS GovernmentActSilent
-        FROM directory_claims AS claim
+        FROM knowledge.government_identity_claim AS claim
         CROSS JOIN LATERAL (
             SELECT observation_id FROM read_model.projected_nominal_decision
             WHERE text_id = split_part(claim.reference_id, '#', 1) AND normalized_name = claim.normalized_name
@@ -240,6 +322,7 @@ internal static class GovernmentIdentityProjection
             WHERE entity_id = assignment.organization_id AND source = 'dila' AND document_id = assignment.document_id
             LIMIT 1
         ) AS office
+        WHERE claim.normalized_name = ANY(@scopeNames)
         """;
 
     private const string ReadDeclarations = """
@@ -298,10 +381,22 @@ internal static class GovernmentIdentityProjection
         """;
 
     private const string ReadAffected = """
-        WITH published AS (
-            SELECT hatvp_id, canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
-                   hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature
-            FROM knowledge.government_identity_proof
+        WITH scoped_decisions AS MATERIALIZED (
+            SELECT candidate.*
+            FROM knowledge.government_identity_decision_name AS name
+            JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version)
+              AND name.normalized_name = ANY(@scopeNames)
+        ), published AS (
+            SELECT proof.hatvp_id, proof.canonical_id, proof.jorf_id, proof.dila_observation_id, proof.jorf_observation_id,
+                   proof.hatvp_observation_id, proof.hatvp_declaration_observation_id, proof.reference_id,
+                   proof.official_reference, proof.starts_on, proof.uses_signature
+            FROM knowledge.government_identity_proof AS proof
+            WHERE EXISTS (
+                SELECT FROM scoped_decisions AS decision
+                WHERE (decision.claim_observation_id, decision.decision_observation_id) =
+                      (proof.dila_observation_id, proof.hatvp_declaration_observation_id)
+            )
         ), changed AS (
             (SELECT * FROM government_evidence EXCEPT SELECT * FROM published)
             UNION
@@ -309,9 +404,8 @@ internal static class GovernmentIdentityProjection
         ), decision_scope AS (
             SELECT canonical_id, hatvp_id FROM changed
             UNION
-            SELECT decision.claimant_id, decision.subject_id FROM knowledge.identity_candidate AS decision
-            WHERE (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded'
-              AND NOT EXISTS (
+            SELECT decision.claimant_id, decision.subject_id FROM scoped_decisions AS decision
+            WHERE decision.state <> 'superseded' AND NOT EXISTS (
                   SELECT FROM government_evidence AS proof
                   WHERE (proof.dila_observation_id, proof.hatvp_declaration_observation_id) =
                         (decision.claim_observation_id, decision.decision_observation_id)
@@ -381,5 +475,7 @@ internal static class GovernmentIdentityProjection
                EXCLUDED.hatvp_observation_id, EXCLUDED.hatvp_declaration_observation_id, EXCLUDED.reference_id,
                EXCLUDED.official_reference, EXCLUDED.starts_on, EXCLUDED.uses_signature)
         WHERE stored IS DISTINCT FROM EXCLUDED;
+
+        DROP TABLE government_confirmed_evidence;
         """;
 }

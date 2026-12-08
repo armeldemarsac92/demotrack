@@ -124,6 +124,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                    (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'ambiguous') AS AmbiguousIdentityCandidates,
                    (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'contradicted') AS ContradictedIdentityCandidates,
                    (SELECT count(*) FROM knowledge.position_fact_evidence) AS PositionFactEvidence,
+                   (SELECT count(*) FROM knowledge.government_identity_recheck) AS PendingGovernmentIdentityRechecks,
                    (SELECT count(*)
                     FROM knowledge.position_appointment_evidence_candidate AS expected
                     FULL JOIN knowledge.position_fact_evidence AS actual
@@ -385,7 +386,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
         long PublishedImportsAwaitingReceipt, long ConfirmedIdentityDecisionsWithoutCurrentProof,
         long AmbiguousIdentityCandidates, long ContradictedIdentityCandidates,
-        long PositionFactEvidence, long PositionFactEvidenceDrift)
+        long PositionFactEvidence, long PendingGovernmentIdentityRechecks, long PositionFactEvidenceDrift)
     {
         public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
