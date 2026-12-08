@@ -160,6 +160,12 @@ internal static partial class DatedAppointmentRule
         var signedOffice = signatory.AuthorityRole[(signatory.AuthorityRole.IndexOf(' ') + 1)..];
         if (namedCabinet.Success)
         {
+            var pronoun = namedCabinet.Groups["pronoun"];
+            var minister = namedCabinet.Groups["minister"].Value;
+            if (pronoun.Success && (minister.Equals("Madame", StringComparison.OrdinalIgnoreCase) !=
+                pronoun.Value.Equals("elle", StringComparison.OrdinalIgnoreCase)))
+                return false;
+
             var claimedOffice = ObservationNames.Normalize(namedCabinet.Groups["office"].Value);
             return JorfAppointmentEvidence.SameName(namedCabinet.Groups["name"].Value, signatory.Name)
                 && (claimedOffice == ObservationNames.Normalize(signatory.Portfolio)
@@ -266,7 +272,7 @@ internal static partial class DatedAppointmentRule
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CabinetRequiringIssuer();
 
-    [GeneratedRegex(@"\Acabinet de (?:Monsieur|Madame) (?<name>[^,;]+), alors (?<office>[^;]+)\z",
+    [GeneratedRegex(@"\Acabinet de (?<minister>Monsieur|Madame) (?<name>[^,;]+), (?:alors|lorsqu['’](?<pronoun>elle|il) était) (?<office>[^;]+)\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex NamedCabinet();
 

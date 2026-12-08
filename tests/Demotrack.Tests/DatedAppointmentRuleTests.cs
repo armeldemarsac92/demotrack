@@ -98,13 +98,22 @@ public sealed class DatedAppointmentRuleTests
         Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedStart = nomination.ClaimedEnd }));
     }
 
-    [Fact]
-    public void CorroboratesACollectiveAppointmentFromTheNamedCabinetAndExplicitDate()
+    [Theory]
+    [InlineData("alors", true)]
+    [InlineData("lorsqu'il était", true)]
+    [InlineData("lorsqu’elle était", false)]
+    public void CorroboratesACollectiveAppointmentFromTheNamedCabinetAndExplicitDate(
+        string tenureFormulation, bool corroborates)
     {
         var nomination = CabinetNomination();
+        nomination = nomination with
+        {
+            ClaimedRole = nomination.ClaimedRole.Replace("alors", tenureFormulation, StringComparison.Ordinal),
+            ClaimedOrganization = nomination.ClaimedOrganization.Replace("alors", tenureFormulation, StringComparison.Ordinal)
+        };
 
-        Assert.True(DatedAppointmentRule.Corroborates(nomination));
-        Assert.True(DatedAppointmentRule.Corroborates(nomination with { ClaimedRole = CabinetRole }));
+        Assert.Equal(corroborates, DatedAppointmentRule.Corroborates(nomination));
+        Assert.Equal(corroborates, DatedAppointmentRule.Corroborates(nomination with { ClaimedRole = CabinetRole }));
         Assert.False(DatedAppointmentRule.Corroborates(nomination with
         {
             ClaimedRole = "Conseillère affaires européennes au sein du " + nomination.ClaimedOrganization
