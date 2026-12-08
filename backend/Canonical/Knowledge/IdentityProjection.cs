@@ -124,7 +124,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             }
             // The original consumer committed these durable requests with its receipt.
             if (!current.Received)
-                await EnrichmentAdmission.QueueAsync(connection, transaction, message, token);
+                await EnrichmentAdmission.QueueAsync(connection, transaction, message, current.Revision, token);
             await connection.ExecuteAsync(new CommandDefinition("""
                 INSERT INTO knowledge.batch_publication (batch_id) VALUES (@ImportId)
                 ON CONFLICT (batch_id) DO NOTHING

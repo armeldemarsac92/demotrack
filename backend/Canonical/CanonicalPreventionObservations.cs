@@ -22,15 +22,16 @@ internal sealed class EthicsObservations(EthicsConnector connector) : ISourceCon
             var evidence = new ObservationEvidence(opinion.Id, opinion.Locator, "official_record", date,
                 [opinion.ReferenceUrl], WithdrawalKeys: [new("document", opinion.ReferenceUrl)], Document: html);
             return new EthicsOpinionObservation(evidence, opinion.Number, date, opinion.Category, opinion.Outcome,
-                opinion.ReferenceUrl);
+                opinion.ReferenceUrl, opinion.NominalSubjectName is { } name ? ObservationNames.Normalize(name) : null);
         }).ToArray();
 
         // Version the collection of public references, independent of changes elsewhere on the HTML page.
-        var references = opinions.OrderBy(opinion => opinion.Id, StringComparer.Ordinal).Select(opinion => new
+        var references = observations.OrderBy(opinion => opinion.Evidence.ExternalId, StringComparer.Ordinal).Select(opinion => new
         {
-            opinion.Id, opinion.Number, opinion.OpinionDate, opinion.Category, opinion.Outcome, opinion.ReferenceUrl
+            Id = opinion.Evidence.ExternalId, opinion.Number, opinion.OpinionOn, opinion.Category, opinion.Outcome,
+            opinion.ReferenceUrl, opinion.NormalizedSubjectName
         });
-        var document = new ObservationDocument("ethics:catalogue", "rules:1",
+        var document = new ObservationDocument("ethics:catalogue", "rules:2",
             catalogue.Producer, catalogue.Title + " – références d’avis", catalogue.Url, catalogue.License, collectedAt,
             PublishedOn: null, PreventionDocuments.Digest(new { catalogue.Producer, catalogue.Title, catalogue.License, references }));
         return new ObservationSnapshot(SourceKey, document, observations, opinions.Count, 0,

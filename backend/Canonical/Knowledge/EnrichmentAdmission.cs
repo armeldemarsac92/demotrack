@@ -8,7 +8,7 @@ namespace Demotrack.Canonical.Knowledge;
 internal static class EnrichmentAdmission
 {
     public static async Task QueueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationBatchAccepted message, CancellationToken token)
+        ObservationBatchAccepted message, long previousRevision, CancellationToken token)
     {
         var candidates = message.Source switch
         {
@@ -57,7 +57,7 @@ internal static class EnrichmentAdmission
                 FROM (SELECT COALESCE(({CanRestart}), false) AS restart) AS admission
             )
             WHERE EXCLUDED.priority > existing.priority OR ({CanRestart})
-            """, new { message.ImportId, message.Revision, titles = CanonicalBodaccMandates.EligibilityTitles,
+            """, new { message.ImportId, message.Revision, previousRevision, titles = CanonicalBodaccMandates.EligibilityTitles,
                 today = DateOnly.FromDateTime(DateTime.UtcNow) },
             transaction, cancellationToken: token));
     }
@@ -124,6 +124,18 @@ internal static class EnrichmentAdmission
         ) AS proof
         WHERE opinion.batch_id = @ImportId AND opinion.category IN (
             'Reconversion professionnelle (agent)', 'Reconversion professionnelle (resp.)', 'Création / reprise d''entreprise')
+          -- A new catalogue can change ordering hints without providing new input for a PDF check.
+          AND (NOT EXISTS (
+              SELECT FROM knowledge.enrichment_request AS existing
+              WHERE (existing.kind, existing.request_key) = ('hatvp-mobility-opinions', proof.external_id)
+          ) OR NOT EXISTS (
+              SELECT FROM ingestion.batch AS previous
+              JOIN ingestion.observation AS reference ON (reference.batch_id, reference.external_id) = (previous.id, proof.external_id)
+              JOIN ingestion.ethics_opinion_observation AS prior ON prior.observation_id = reference.id
+              WHERE (previous.source, previous.revision, previous.publication_scope) = ('ethics', @previousRevision, '')
+                AND (prior.opinion_number, prior.opinion_on, prior.category, prior.outcome, prior.reference_url)
+                    IS NOT DISTINCT FROM (opinion.opinion_number, opinion.opinion_on, opinion.category, opinion.outcome, opinion.reference_url)
+          ))
         ORDER BY 2
         """;
 }

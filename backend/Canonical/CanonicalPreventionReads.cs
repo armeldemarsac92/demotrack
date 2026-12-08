@@ -98,17 +98,19 @@ internal sealed class CanonicalPreventionReads(NpgsqlDataSource dataSource)
         )
         SELECT page.id, page.date, page.number, page.title, page.outcome, page.scope, page.transfer_to AS TransferTo,
                page.effective_at AS EffectiveAt, page.excerpt, page.reference_url AS ReferenceUrl,
-               proof.source, proof.locator, proof.assertion_kind AS AssertionKind,
+               batch.source, proof.locator, proof.assertion_kind AS AssertionKind,
                proof.document_references AS OtherReferences, document.title AS Document, document.url AS DocumentUrl,
                document.version AS DocumentVersion, document.producer, document.license,
                document.published_on AS PublishedOn, document.collected_at AS CollectedAt,
                document.provider_updated_at AS ProviderUpdatedAt
         FROM page
-        JOIN read_model.prevention_proof AS proof ON proof.id IN (page.proof_id, page.archive_proof_id)
+        -- Both proof IDs were selected from public source editions in measures.
+        JOIN ingestion.observation AS proof ON proof.id IN (page.proof_id, page.archive_proof_id)
+        JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
         JOIN ingestion.document AS document
-            ON (document.source, document.id) = (proof.source, coalesce(linked.document_id, proof.document_id))
-        ORDER BY page.date DESC, page.id COLLATE "C", proof.source DESC
+            ON (document.source, document.id) = (batch.source, coalesce(linked.document_id, batch.document_id))
+        ORDER BY page.date DESC, page.id COLLATE "C", batch.source DESC
         """;
 
     private sealed record Cursor(DateOnly Date, string Id)

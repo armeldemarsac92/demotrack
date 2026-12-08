@@ -238,8 +238,8 @@ internal static class ObservationStaging
         FROM observation_stage WHERE NOT suppressed AND kind = 'lobbying_client';
 
         INSERT INTO ingestion.ethics_opinion_observation (
-            observation_id, batch_id, opinion_number, opinion_on, category, outcome, reference_url)
-        SELECT observation_id, @id, second_label, observed_on, first_label, ethics_outcome, prevention_reference_url
+            observation_id, batch_id, opinion_number, opinion_on, category, outcome, reference_url, normalized_subject_name)
+        SELECT observation_id, @id, second_label, observed_on, first_label, ethics_outcome, prevention_reference_url, normalized_label
         FROM observation_stage WHERE NOT suppressed AND kind = 'ethics_opinion';
 
         INSERT INTO ingestion.recusal_observation (
@@ -480,7 +480,8 @@ internal static class ObservationStaging
             LobbyingClientObservation client => new Attributes(FirstLabel: client.Name, SecondLabel: client.Identifier,
                 NormalizedLabel: ObservationNames.Normalize($"{client.Name} {client.Identifier}"),
                 OriginalType: client.IdentifierType, SubjectKey: client.OrganizationKey),
-            EthicsOpinionObservation opinion => new Attributes(FirstLabel: opinion.Category, SecondLabel: opinion.Number),
+            EthicsOpinionObservation opinion => new Attributes(FirstLabel: opinion.Category, SecondLabel: opinion.Number,
+                NormalizedLabel: opinion.NormalizedSubjectName),
             RecusalObservation recusal => new Attributes(FirstLabel: recusal.Role, SecondLabel: recusal.ActNumber,
                 EffectiveFrom: recusal.EffectiveOn),
             DocumentaryReviewObservation => new Attributes(),

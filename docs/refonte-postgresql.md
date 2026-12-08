@@ -829,6 +829,14 @@ Le lecteur JORF reconnaît la date d’effet commune annoncée par l’en-tête 
 
 Le rejeu du stock complet a livré 80 808 observations et reçu l’acquittement RabbitMQ. L’API présente les deux périodes avec leur article, le visa et la signature correspondants. Les dates de fin restent celles de l’avis HATVP. Le retrait simulé de l’article de 2022 a masqué sa corroboration et laissé celle de 2024 visible. Les deux nominations à Matignon et le parcours Image 7 ont été vérifiés à nouveau. Le poste à l’Agence France Trésor reste attesté par l’avis et à structurer dans le catalogue. La représentation d’intérêts reste à corroborer pour ce parcours.
 
+### Priorité des avis de mobilité à vérifier
+
+Le catalogue HATVP regroupe désormais ses cinq champs dans une cellule. Le connecteur lit les deux mises en page. L’import officiel a retrouvé les 842 références de l’édition précédente avec les mêmes identifiants, localisateurs et métadonnées. RabbitMQ a acquitté l’édition. L’API des avis a restitué deux pages successives avec les sources documentaires. [Catalogue HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/)
+
+La migration 155 conserve en interne le nom explicitement structuré de 708 avis de mobilité publiés in extenso. Une correspondance exacte avec un nom et un rôle actuellement publics dans le registre ajoute dix points à l’ordre de lecture. Le retrait simulé de l’avis ou du rôle supprime cette priorité. Le changement d’un indice nominatif conserve l’état des tentatives. Une modification des métadonnées de l’avis peut relancer sa demande selon la règle existante. Les rapprochements continuent d’exiger des pièces indépendantes.
+
+Le premier passage a identifié 128 avis prioritaires à traiter. Les douze demandes choisies par la file ont toutes reçu un acquittement. Cinq PDF ont livré quatre fonctions de cabinet et une fonction administrative publiques, ainsi qu’un projet privé. Sept sont restés sans affirmation exploitable. Le corpus contient toujours deux parcours reliant une fonction publique à la représentation d’intérêts.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

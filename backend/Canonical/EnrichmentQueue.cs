@@ -18,7 +18,11 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     public async Task<EnrichmentClaim?> ClaimAsync(string kind, string provider, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition("""
+        // A current nominal reference affects the order of PDF checks, without changing queue state.
+        var priority = kind == HatvpMobilityOpinionObservations.Source
+            ? "priority::bigint + CASE WHEN request_key IN (SELECT request_key FROM knowledge.mobility_opinion_registry_leads()) THEN 10 ELSE 0 END"
+            : "priority";
+        return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition($"""
             WITH candidate AS (
                 SELECT kind, request_key FROM knowledge.enrichment_request
                 WHERE kind = @Kind AND next_attempt_at <= statement_timestamp()
@@ -26,7 +30,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                   AND NOT EXISTS (
                       SELECT 1 FROM knowledge.enrichment_provider_cooldown
                       WHERE provider = @Provider AND blocked_until > statement_timestamp())
-                ORDER BY priority DESC, next_attempt_at, request_key
+                ORDER BY {priority} DESC, next_attempt_at, request_key
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
             ), claimed AS (
