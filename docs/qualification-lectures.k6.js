@@ -7,6 +7,7 @@ const person = "/entities/2d61e90f-1521-8c74-815e-7db20115cd63";
 const service = "ff407e1a-3723-82d7-8037-5e8d85cfa320";
 const relatedService = "3b4d974e-688e-8166-8fd9-fe71fee6b913";
 const graphLimits = "maxDepth=2&maxNodes=30&maxEdges=50";
+const careerMode = __ENV.DEMOTRACK_LOAD_CAREER || "public-to-private";
 
 const targets = [
   ["person-profile", person],
@@ -15,7 +16,7 @@ const targets = [
   ["text-search", "/search?q=Antoine%20Golliot&kind=person&limit=20"],
   ["faceted-search", "/search?kind=person&career=institutional&sector=public&fromYear=2020&toYear=2026&limit=20"],
   ["shared-employers", "/shared-employers?limit=10"],
-  ["career-transition", "/search?kind=person&career=public-to-private&limit=20"],
+  ["career-transition", `/search?kind=person&career=${encodeURIComponent(careerMode)}&limit=20`],
   ["direct-relationships", `/entities/${service}/relationships?limit=20`],
   ["graph-expansion", `/graph/${service}/expand?${graphLimits}`],
   ["bounded-path", `/graph/path?fromId=${service}&toId=${relatedService}&${graphLimits}`],

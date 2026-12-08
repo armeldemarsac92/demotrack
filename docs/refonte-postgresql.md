@@ -539,6 +539,12 @@ Après ces paliers, la recherche d’employeurs communs a remplacé le parcours 
 
 La migration 122 vérifie les preuves institutionnelles au fur et à mesure qu’elle lit les fonctions compatibles avec les filtres. Sur deux fenêtres de dates, les 21 paires SQL et leur ordre étaient identiques. Quatre paires réunissant des fonctions attribuées à des alias distincts ont été conservées. Le retrait temporaire de la première pièce d’une paire a masqué la fonction et sélectionné la même paire de remplacement. L’API a restitué exactement la même page de 20 résultats avant et après migration, en 1,08 puis 0,77 seconde lors de deux essais hors charge.
 
+Après la migration 123, le corpus restauré contient un parcours positif du cabinet à la représentation d’intérêts. L’avis relu et le rapport déjà projeté ont amené le résolveur à placer Eramet en tête de la file des entreprises. La commande d’enrichissement a confirmé le SIREN auprès de l’Annuaire. Sa projection a acquitté le lot 72,64 secondes après son acceptation et reconstitué les deux rapprochements documentaires. L’API a renvoyé un résultat en 2,29 secondes lors du contrôle hors charge. Ce parcours connu a servi de témoin positif pour les lectures après restauration du corpus.
+
+Le rejeu du scénario avec `DEMOTRACK_LOAD_CAREER=cabinet-to-lobbying` et sans collectes concurrentes a donné 934 HTTP 200 et 105 HTTP 429 à 100 utilisateurs, puis 1 503 HTTP 200 et 4 233 HTTP 429 à 500 utilisateurs. Aucun HTTP 500 n’a été observé sur ces deux paliers. À 500, l’API a servi 24,05 lectures par seconde et le p95 des réponses réussies était de 1 794 ms pour la transition positive, 1 549 ms pour la recherche multicritère et 4 511 ms pour les employeurs communs. Les refus d’admission et plusieurs seuils de latence restent ouverts.
+
+La migration 124 applique directement le contrôle public du lien de cabinet à la paire sélectionnée. L’ordre inclut désormais les observations du rapport lorsqu’une nomination et un poste de registre admettent plusieurs rapports. La réponse de l’API est restée identique et a pris 1,51 seconde lors du dernier essai hors charge. En transaction annulée, une exclusion entre la personne de l’avis et celle du registre a masqué le résultat avec les deux versions de la requête. La restauration a restitué la même preuve.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
