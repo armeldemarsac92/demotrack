@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -17,17 +18,14 @@ internal static class LobbyingDocumentaryIdentityProjection
         or EthicsConnector.Source or HatvpMobilityOpinionObservations.Source or AssembleeHearingConnector.Source
         or EntrepriseConnector.Source or EmployerAffiliationConnector.Source;
 
-    public static Task<bool> IsMobilityEmployerAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        string siren, CancellationToken token) =>
-        connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT EXISTS (
-                SELECT FROM knowledge.enrichment_request
-                WHERE (kind, request_key) = ('entreprises', @siren) AND priority >= @EmployerLookupPriority
-            ) OR EXISTS (
-                SELECT FROM knowledge.identity_candidate
-                WHERE (method, rule_version, reference_id) = (@Method, @Version, 'siren:' || @siren)
-            )
-            """, new { siren, Method, Version, EmployerLookupPriority }, transaction, cancellationToken: token));
+    public static async Task RefreshScopedChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationBatchAccepted message, string scope, long previousRevision, bool nominalAffected, CancellationToken token)
+    {
+        if (nominalAffected || await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasScopedProofChanges,
+            new { message.ImportId, message.Source, scope, previousRevision, Method, Version, EmployerLookupPriority },
+            transaction, cancellationToken: token)))
+            await RefreshAsync(connection, transaction, token);
+    }
 
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token,
         bool rebuild = false)
@@ -63,6 +61,32 @@ internal static class LobbyingDocumentaryIdentityProjection
     }
 
     private sealed record StagedProofCounts(long StagedCandidates, long MissingLegalProofs, long EmployerLeads);
+
+    private const string HasScopedProofChanges = """
+        WITH editions AS MATERIALIZED (
+            SELECT @ImportId::uuid AS id
+            UNION
+            SELECT batch.id FROM ingestion.batch AS batch
+            WHERE (batch.source, batch.publication_scope, batch.revision) = (@Source, @scope, @previousRevision)
+        )
+        SELECT EXISTS (
+            SELECT FROM editions
+            JOIN ingestion.position_observation AS role ON role.batch_id = editions.id
+            WHERE role.position_kind IN ('ministerial_cabinet', 'institutional_relations',
+                                         'lobbying_representative', 'registered_management')
+               OR (role.position_kind = 'professional_affiliation' AND role.temporal_status IN ('planned', 'observed_current'))
+        ) OR (EXISTS (
+            SELECT FROM editions
+            JOIN ingestion.organization_observation AS unit ON unit.batch_id = editions.id
+            WHERE unit.organization_kind = 'legal_unit' AND unit.registry_identifiers = ARRAY['siren:' || @scope]
+        ) AND (EXISTS (
+            SELECT FROM knowledge.enrichment_request
+            WHERE (kind, request_key) = ('entreprises', @scope) AND priority >= @EmployerLookupPriority
+        ) OR EXISTS (
+            SELECT FROM knowledge.identity_candidate
+            WHERE (method, rule_version, reference_id) = (@Method, @Version, 'siren:' || @scope)
+        )));
+        """;
 
     private const string StageProofs = """
         CREATE TEMP TABLE lobbying_documentary_evidence ON COMMIT DROP AS

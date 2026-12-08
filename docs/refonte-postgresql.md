@@ -657,6 +657,16 @@ La migration 133 réutilise la preuve des fonctions sélectionnées par les rech
 
 Les 47 secteurs comparés sont identiques avant et après la migration. Après un retrait temporaire, la recherche a écarté la fonction et la vue publique n’a plus rendu son secteur. Les deux mandats BODACC ont conservé leur classification dans cet instantané. Les réponses HTTP du parcours institutionnel, du passage du cabinet au lobbying, du passage du privé vers le public et de quatre carrières mixtes sont identiques. Les CSV institutionnel et du cabinet au lobbying sont identiques à leur horodatage de génération près.
 
+Au palier local à 100 utilisateurs après la migration 133, les 1 149 requêtes ont répondu HTTP 200. La chronologie a atteint 69 ms au p95, l’expansion du graphe 203 ms et le multicritère 760 ms. Le multicritère reste au-dessus de son objectif de 500 ms.
+
+## Déclenchement documentaire des éditions par périmètre
+
+La projection compare les types et statuts des fonctions de la nouvelle édition et de la dernière édition projetée du même périmètre. Une édition vide réexamine les preuves qui dépendaient d’un rôle retiré. Une unité légale déclenche le réexamen lorsqu’une piste prioritaire ou un rapprochement documentaire utilise son SIREN. Les règles d’admission des pièces continuent de contrôler leur provenance.
+
+Le prédicat documentaire s’applique à 11 des 43 périmètres d’audition, deux des huit avis HATVP et deux des sept périmètres d’entreprise du corpus local. Les trois périmètres de marchés publics contrôlés ne correspondent à aucun des types attendus. Les mêmes entrées sont repérées quand elles figurent seulement dans l’édition précédente.
+
+Sur une base isolée, un lot d’une source témoin absente du résolveur a déclenché le réexamen d’une affiliation en cours. Une affiliation de statut inconnu et le rejeu du premier événement ont laissé le compteur de réexamens à un. Après remplacement du premier lot par une édition vide, le compteur est passé à deux et la pièce est passée de HTTP 200 à 404. Trois événements distincts ont laissé trois reçus. La source témoin n’a généré aucun candidat de confiance.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
