@@ -8,14 +8,14 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class CanonicalImports(
+internal sealed partial class CanonicalImports(
     SnapshotStore store, IEnumerable<ISourceConnector> connectors, CanonicalSenatAgas agas,
     DecpConnector decp, DecpObservations contracts, CanonicalLegalUnits legalUnits,
     ParliamentVoteObservations ballots, ParliamentAmendmentObservations amendments,
     JorfObservations jorf, JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
     CanonicalHatvpParliamentIdentity hatvpParliament, CanonicalHatvpMunicipalRegistry municipalRegistry,
     CanonicalRneObservations rne, AssembleeHearingConnector hearings, SenatHearingObservations senateHearings,
-    ILogger<CanonicalImports> logger)
+    FranceInvestStudiesConnector franceInvest, ILogger<CanonicalImports> logger)
 {
     private const int DefaultHatvpProofCount = 24;
     private const int JorfCatchUpLimit = 3;
@@ -36,6 +36,7 @@ internal sealed class CanonicalImports(
             || ParseHearingPublicationWindow(selector).HasValue,
         SenatHearingObservations.Source => selector == "auto" || SenatHearingObservations.IsSupportedSelector(selector) ||
             SenatHearingObservations.ParseArchiveSelector(selector).HasValue,
+        FranceInvestStudiesConnector.Source => selector == "auto" || ParseStudyWindow(selector).HasValue,
         CanonicalHatvpParliamentIdentity.Source => selector == "" || (int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture,
             out var count) && count is >= 1 and <= CanonicalHatvpParliamentIdentity.BatchLimit),
         AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => selector == "" ||
@@ -86,6 +87,8 @@ internal sealed class CanonicalImports(
                         await senateHearings.ReadArchivedReportsAsync(window.From, window.Through, token), token, lease);
                 return await store.AcceptSenateHearingAsync(await senateHearings.ReadAsync(selector, token),
                     selector, fromCatalogue: false, token, lease);
+            case FranceInvestStudiesConnector.Source:
+                return await ImportFranceInvestStudiesAsync(selector, token, lease);
             case JorfConnector.Source:
                 return selector == "auto"
                     ? await CatchUpJorfAsync(token, lease)

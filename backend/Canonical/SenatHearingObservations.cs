@@ -353,7 +353,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
 
             uniquePositions++;
             observations.Add(new PositionObservation(evidence, personKey, organizationKey, affiliation.Role,
-                HearingAffiliation.PositionKind(group.Key.Role), "unknown", AffiliationIdentityRole: AffiliationIdentityRole.Mention,
+                ProfessionalAffiliation.PositionKind(group.Key.Role), "unknown", AffiliationIdentityRole: AffiliationIdentityRole.Mention,
                 AffiliationHearingOn: affiliation.HearingOn, AffiliationOrganizationLabel: affiliation.Organization));
         }
 

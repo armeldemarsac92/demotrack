@@ -74,7 +74,7 @@ internal static class CanonicalHost
         if (args is not ([] or ["api"] or ["migrate"] or ["import", _]
             or ["import", JorfConnector.Source or DecpConnector.Source or EntrepriseConnector.Source or InpiConnector.Source
                 or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource or CanonicalHatvpParliamentIdentity.Source
-                or AssembleeHearingConnector.Source or SenatHearingObservations.Source, _]
+                or AssembleeHearingConnector.Source or SenatHearingObservations.Source or FranceInvestStudiesConnector.Source, _]
             or ["import", CadaConnector.Source, _, _]
             or ["rebuild", _]
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
@@ -83,7 +83,7 @@ internal static class CanonicalHost
                 or EmployerAffiliationConnector.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import france-invest-studies <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -104,6 +104,13 @@ internal static class CanonicalHost
             (args.Length != 3 || !CanonicalImports.IsSupported(SenatHearingObservations.Source, args[2])))
         {
             Console.Error.WriteLine("Fournir auto, une fenêtre inclusive de 31 jours maximum au format YYYY-MM-DD..YYYY-MM-DD ou le chemin d’une annexe du Sénat.");
+            return 2;
+        }
+
+        if (args is ["import", FranceInvestStudiesConnector.Source, ..] &&
+            (args.Length != 3 || !CanonicalImports.IsSupported(FranceInvestStudiesConnector.Source, args[2])))
+        {
+            Console.Error.WriteLine("Fournir auto ou une fenêtre de publication inclusive de 31 jours maximum au format YYYY-MM-DD..YYYY-MM-DD.");
             return 2;
         }
 
@@ -241,7 +248,8 @@ internal static class CanonicalHost
                     Console.Error.WriteLine(error.Message);
                     return 1;
                 }
-                catch (Exception error) when ((source is AssembleeHearingConnector.Source or SenatHearingObservations.Source)
+                catch (Exception error) when ((source is AssembleeHearingConnector.Source or SenatHearingObservations.Source
+                    or FranceInvestStudiesConnector.Source)
                     && !stopping.IsCancellationRequested
                     && error is InvalidDataException or HttpRequestException or OperationCanceledException
                         or IOException)
@@ -254,7 +262,7 @@ internal static class CanonicalHost
                 if (source == JorfConnector.Source && selector == "auto" &&
                     result.Outcome is "partial" or "invalid-edition")
                     return 1;
-                if (source is AssembleeHearingConnector.Source or SenatHearingObservations.Source
+                if (source is AssembleeHearingConnector.Source or SenatHearingObservations.Source or FranceInvestStudiesConnector.Source
                     && result.Outcome is "partial" or "invalid-edition")
                     return 1;
                 return source == EntrepriseConnector.Source && result.Revision == 0 &&
@@ -366,7 +374,7 @@ internal static class CanonicalHost
             DecpConnector.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
             EcologieBiographyConnector.Source, BercyBiographyConnector.Source, EthicsConnector.Source,
             RecusalConnector.Source, CanonicalHatvpMunicipalRegistry.Source, IleDeFranceCouncillorObservations.Source,
-            SenatHearingObservations.Source })
+            SenatHearingObservations.Source, FranceInvestStudiesConnector.Source })
             RegisterProviderClient(services, source, scheduled);
 
         services.AddSingleton<DilaConnector>();
@@ -386,6 +394,7 @@ internal static class CanonicalHost
         RegisterProviderClient(services, AssembleeHearingConnector.Source, scheduled: true);
         services.AddSingleton<AssembleeHearingConnector>();
         services.AddSingleton<SenatHearingObservations>();
+        services.AddSingleton<FranceInvestStudiesConnector>();
         services.AddSingleton<AssembleeVotes>();
         services.AddSingleton<SenatVotes>();
         services.AddSingleton<ParliamentVoteObservations>();

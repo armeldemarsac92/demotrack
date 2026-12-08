@@ -108,14 +108,15 @@ internal sealed class CanonicalCollectionWorker(
             if (lease.Attempts > options.MaxAttempts)
                 return new CollectionCompletion("attempts-exhausted", null, null, null);
             var result = await imports.ImportAsync(lease.Source, lease.Selector, token, lease);
-            var retryableHearingResult = (lease.Source, result.Outcome) switch
+            var retryableCatalogueResult = (lease.Source, result.Outcome) switch
             {
                 (SenatHearingObservations.Source, "partial") => true,
+                (FranceInvestStudiesConnector.Source, "partial") => true,
                 (AssembleeHearingConnector.Source, "partial" or "invalid-edition") =>
                     CanonicalImports.ParseHearingPublicationWindow(lease.Selector).HasValue,
                 _ => false
             };
-            var retry = retryableHearingResult ? RetryDelay(lease.Attempts) : null;
+            var retry = retryableCatalogueResult ? RetryDelay(lease.Attempts) : null;
             return new CollectionCompletion(result.Outcome, result.Revision > 0 ? result.Revision : null, retry, null);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -126,7 +127,7 @@ internal sealed class CanonicalCollectionWorker(
         {
             return null;
         }
-        catch (InvalidDataException) when (lease.Source == SenatHearingObservations.Source)
+        catch (InvalidDataException) when (lease.Source is SenatHearingObservations.Source or FranceInvestStudiesConnector.Source)
         {
             return new CollectionCompletion("invalid-edition", null, RetryDelay(lease.Attempts), null);
         }

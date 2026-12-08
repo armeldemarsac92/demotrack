@@ -130,7 +130,7 @@ internal static class ObservationNames
     }
 }
 
-internal static class HearingAffiliation
+internal static class ProfessionalAffiliation
 {
     public static string PositionKind(string normalizedRole)
     {
