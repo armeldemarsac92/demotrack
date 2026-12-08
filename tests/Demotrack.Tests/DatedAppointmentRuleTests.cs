@@ -196,6 +196,30 @@ public sealed class DatedAppointmentRuleTests
     }
 
     [Fact]
+    public void CorroboratesADatedRoleInThePrimeMinistersCabinetComposition()
+    {
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = "Conseillère presse",
+            ClaimedOrganization = "cabinet de Monsieur Jules Perrin, alors Premier ministre",
+            Title = "Arrêté du 1er janvier 2025 relatif à la composition du cabinet du Premier ministre",
+            ContextExcerpt = "Sont nommés au cabinet du Premier ministre :",
+            AuthorityExcerpt = "Le Premier ministre,",
+            Excerpt = "Conseillère presse : Mme Camille ROBIN, à compter du 8 janvier 2025."
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = "Conseillère presse : Mme Camille ROBIN."
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = "cabinet de Monsieur Julien Perrin, alors Premier ministre"
+        }));
+    }
+
+    [Fact]
     public void RequiresOneDirectMinisterAndTheEntirePortfolioInTheNamedClaim()
     {
         const string office = "ministre des territoires, du logement et de la nature";

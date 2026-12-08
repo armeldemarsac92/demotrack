@@ -15,6 +15,9 @@ internal sealed record JorfCabinetAppointment(
 internal sealed partial class JorfConnector
 {
     private const string DirectCabinetDomain = @"(?:de |du |des |d['’])\p{L}[\p{L}\p{M}'’‐‑ -]*";
+    private const string PrimeMinisterOffice = "Premier ministre";
+    private const string PrimeMinisterAuthority = "Le " + PrimeMinisterOffice;
+    private const string PoleWord = @"\p{L}[\p{L}\p{M}]*(?:['’‐‑-]\p{L}[\p{L}\p{M}]*)*";
 
     private static CabinetSignature? ReadCabinetIssuer(XElement version, string path, string id, string title, DateOnly signedOn)
     {
@@ -50,20 +53,34 @@ internal sealed partial class JorfConnector
             return null;
         }
 
-        var cabinet = CabinetAppointmentTitle().Match(Whitespace().Replace(title, " ").Trim());
+        var statement = Whitespace().Replace(title, " ").Trim();
+        if (IsPrimeMinisterCabinetCompositionTitle(statement, signedOn))
+        {
+            return PrimeMinisterAuthority;
+        }
+
+        var cabinet = CabinetAppointmentTitle().Match(statement);
         return cabinet.Success && ParseFrenchDate(cabinet.Groups["date"].Value.ToLowerInvariant()) == signedOn
             ? ReadCabinetOfficeDeclaration(cabinet) : null;
     }
 
+    private static bool IsPrimeMinisterCabinetCompositionTitle(string title, DateOnly signedOn)
+    {
+        var composition = PrimeMinisterCabinetCompositionTitle().Match(title);
+        return composition.Success && ParseFrenchDate(composition.Groups["date"].Value.ToLowerInvariant()) == signedOn;
+    }
+
     private static string? ReadCabinetArticleTitle(XElement context, string id)
     {
-        var titles = context.Elements("TITRE_TXT").Take(2).ToArray();
-        return titles switch
-        {
-            [] => null,
-            [var title] when Attribute(title, "id_txt") == id && title.Value is { Length: <= 700 } value => value,
-            _ => ""
-        };
+        var titles = context.Elements("TITRE_TXT");
+        if (!titles.Any())
+            return null;
+
+        var initialTitles = titles
+            .Where(title => !ConsolidatedTextId().IsMatch(Attribute(title, "id_txt") ?? ""))
+            .Take(2).ToArray();
+        return initialTitles is [var initial] && Attribute(initial, "id_txt") == id && initial.Value is { Length: <= 700 } value
+            ? value : "";
     }
 
     private static string[] ReadVersionLines(XElement version, string section)
@@ -130,13 +147,21 @@ internal sealed partial class JorfConnector
             return null;
         }
 
-        var cabinet = CabinetHeading().Match(Whitespace().Replace(heading, " ").Trim());
+        var context = Whitespace().Replace(heading, " ").Trim();
+        var statement = Whitespace().Replace(excerpt, " ").Trim();
+        if (PrimeMinisterCabinetHeading().IsMatch(context))
+        {
+            return ReadPrimeMinisterCabinetMember(statement) is { } member && member.EffectiveOn is { } date
+                ? new JorfCabinetAppointment(member.Name, member.Role, PrimeMinisterAuthority, date)
+                : null;
+        }
+
+        var cabinet = CabinetHeading().Match(context);
         if (ReadCabinetOfficeDeclaration(cabinet) is not { } authority)
         {
             return null;
         }
 
-        var statement = Whitespace().Replace(excerpt, " ").Trim();
         var nominee = CollectiveCabinetMember().Match(statement);
         var effective = TerminalCabinetEffectiveDate().Match(nominee.Groups["role"].Value.TrimEnd());
         var role = effective.Groups["role"].Value.Trim();
@@ -146,6 +171,69 @@ internal sealed partial class JorfConnector
             && ParseFrenchDate(effective.Groups["date"].Value.ToLowerInvariant()) is { } effectiveOn
             ? new JorfCabinetAppointment(nominee.Groups["name"].Value, role, authority, effectiveOn)
             : null;
+    }
+
+    private static List<JorfFact>? ReadPrimeMinisterCabinetFacts(string id, string path, string[] excerpts)
+    {
+        List<JorfFact>? facts = null;
+        (string Excerpt, string Locator)? context = null;
+        for (var index = 0; index < excerpts.Length; index++)
+        {
+            var statement = Whitespace().Replace(excerpts[index], " ").Trim();
+            if (statement.Length > 700)
+            {
+                context = null;
+                continue;
+            }
+
+            if (PrimeMinisterCabinetHeading().IsMatch(statement))
+            {
+                context = (statement, ArticleLocator(path, id, index));
+                continue;
+            }
+
+            if (context is not { } heading
+                || (PrimeMinisterCabinetPole().IsMatch(statement) && !OtherCabinetPole().IsMatch(statement)))
+            {
+                continue;
+            }
+
+            if (ReadPrimeMinisterCabinetMember(statement) is not { } member)
+            {
+                context = null;
+                continue;
+            }
+
+            if (member.EffectiveOn is { } date)
+            {
+                (facts ??= []).Add(CreateFact(id, path, index, "nomination", member.Name, statement,
+                    IsoDate(date), heading.Locator, heading.Excerpt));
+            }
+        }
+
+        return facts;
+    }
+
+    private static (string Name, string Role, DateOnly? EffectiveOn)? ReadPrimeMinisterCabinetMember(string statement)
+    {
+        var nominee = PrimeMinisterCabinetMember().Match(statement);
+        var role = nominee.Groups["role"].Value.TrimEnd();
+        if (!nominee.Success || role.EndsWith(',') || OtherCabinetSubject().IsMatch(role)
+            || CabinetAssignment().IsMatch(role) || OtherIndividualCabinetJob().IsMatch(role)
+            || CompoundDecision().IsMatch(statement) || CabinetConditionalOrFixedTerm().IsMatch(role))
+        {
+            return null;
+        }
+
+        var dateText = nominee.Groups["date"];
+        if (!dateText.Success)
+        {
+            return CabinetDateMention().IsMatch(statement) ? null : (nominee.Groups["name"].Value, role, null);
+        }
+
+        return CabinetDateMention().Count(statement) == 1
+            && ParseFrenchDate(dateText.Value.ToLowerInvariant()) is { } date
+            ? (nominee.Groups["name"].Value, role, date) : null;
     }
 
     internal static JorfCabinetAppointment? ReadIndividualCabinetAppointment(string excerpt)
@@ -193,6 +281,11 @@ internal sealed partial class JorfConnector
 
     private static string? ReadCabinetPortfolio(string role, bool feminine)
     {
+        if (role == PrimeMinisterOffice)
+        {
+            return feminine ? null : role;
+        }
+
         if (OtherCabinetSubject().IsMatch(role) || CabinetDateMention().IsMatch(role)
             || CabinetSignatureDelegation().IsMatch(role))
         {
@@ -216,8 +309,11 @@ internal sealed partial class JorfConnector
             + Issuer.AuthorityLocator.Length + Issuer.SignatureExcerpt.Length + Issuer.SignatureLocator.Length);
     }
 
-    [GeneratedRegex(@"\A(?<article>Le|La) (?<role>ministre .+),\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?<article>Le|La) (?<role>ministre .+|" + PrimeMinisterOffice + @"),\z", RegexOptions.CultureInvariant)]
     private static partial Regex CabinetAuthorityClause();
+
+    [GeneratedRegex(@"\ALEGITEXT[0-9]{12}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ConsolidatedTextId();
 
     [GeneratedRegex(@"\AFait le (?<date>" + CalendarDatePattern + @")\.\z", RegexOptions.CultureInvariant)]
     private static partial Regex CabinetSignatureDate();
@@ -237,9 +333,29 @@ internal sealed partial class JorfConnector
         RegexOptions.CultureInvariant)]
     private static partial Regex CabinetHeading();
 
+    [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet du " + PrimeMinisterOffice + @" *:\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PrimeMinisterCabinetHeading();
+
+    [GeneratedRegex(@"\AAu pôle " + PoleWord + @"(?:,? " + PoleWord + @")* *:\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex PrimeMinisterCabinetPole();
+
+    [GeneratedRegex(@"\b(?:cabinet|ministres?|ministères?|auprès|présidences?|secrétariats?)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex OtherCabinetPole();
+
+    [GeneratedRegex(@"\A(?<role>(?i:" + CabinetMemberRolePattern + @")\b[^;.:!?]*?) *: (?:(?:M\.|Mme) )?" +
+        PersonNamePattern + @"(?:, à compter du (?<date>" + CalendarDatePattern + @"))? *[.;]?\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex PrimeMinisterCabinetMember();
+
     [GeneratedRegex(@"\AArrêté du (?<date>" + CalendarDatePattern + @") portant nomination au cabinet " +
         @"(?<article>du|de la) (?<role>ministre [^:]+)\z", RegexOptions.CultureInvariant)]
     private static partial Regex CabinetAppointmentTitle();
+
+    [GeneratedRegex(@"\AArrêté du (?<date>" + CalendarDatePattern +
+        @") relatif à la composition du cabinet du " + PrimeMinisterOffice + @"\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PrimeMinisterCabinetCompositionTitle();
 
     [GeneratedRegex(@"\A(?<salutation>M\.|Mme) " + PersonNamePattern + @" est nommé(?<gender>e?) " +
         @"(?<job>" + CabinetMemberRolePattern + @"\b[^;.:!?]*?) au cabinet (?<article>du|de la) " +

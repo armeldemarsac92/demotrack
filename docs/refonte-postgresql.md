@@ -811,6 +811,10 @@ L’extracteur reconnaît la virgule qui sépare l’intitulé d’un poste de s
 
 Sur ces sept avis, un a livré deux fonctions de cabinet datées et un projet, pour sept observations au total. Les sept lots ont reçu leur acquittement RabbitMQ. L’API présente les deux fonctions déclarées dans l’avis avec leurs dates et leur justificatif HATVP. Le projet reste interne et le registre importé laisse l’activité nominative de représentation d’intérêts sans corroboration. [Avis HATVP n° 2025-457](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/03/2025-A-457-Rebecca-David.pdf)
 
+Le lecteur JORF verse au même pipeline les lignes datées des arrêtés de composition du cabinet du Premier ministre qui placent la fonction avant le nom. La ligne de nomination et l’en-tête du même article définissent le poste. Le premier visa et la signature datée identifient le signataire. Le lecteur retient le titre unique associé à l’identifiant initial du Journal officiel, y compris lorsque le XML contient aussi le titre du texte consolidé. Une ligne dépourvue de date d’effet reste sans preuve de début de fonction. [Arrêté d’octobre 2024](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050350751) · [Arrêté de janvier 2025](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050963054)
+
+Le stock du 1er janvier 1990 au 8 novembre 2026 a fourni 80 808 observations. La nouvelle lecture a extrait 32 nominations avec visa et signature, réparties dans neuf arrêtés de composition et concernant 29 noms distincts. Les deux articles recherchés figurent dans ce relevé, aux dates d’effet du 9 octobre et du 17 décembre 2024. Les contrôles de retrait ont vérifié que la clé historique du stock pour 2025 laissait visibles les articles de 2024. RabbitMQ a acquitté l’édition complète. [Article d’octobre 2024](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000050350753) · [Article de janvier 2025](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000050963056)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

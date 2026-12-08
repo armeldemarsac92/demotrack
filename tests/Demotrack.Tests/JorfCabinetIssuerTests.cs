@@ -26,6 +26,10 @@ public sealed class JorfCabinetIssuerTests
     private const string IndividualAssignment = " au cabinet de la " + IndividualOffice;
     private const string IndividualEffectiveDate = ", à compter du 8 janvier 2025.";
     private const string IndividualNominee = IndividualStart + IndividualAssignment + IndividualEffectiveDate;
+    private const string PrimeMinisterTitle = "Arrêté du 1er janvier 2025 relatif à la composition du cabinet du Premier ministre";
+    private const string PrimeMinisterHeading = "Sont nommés au cabinet du Premier ministre :";
+    private const string PrimeMinisterAuthority = "Le Premier ministre,";
+    private const string PrimeMinisterNominee = "Conseiller culture (chef de pôle) : M. Anaël MARTIN, à compter du 3 janvier 2025 ;";
 
     [Theory]
     [InlineData("Fait le 1er janvier 2025.", Heading, VersionTitle, true)]
@@ -74,6 +78,94 @@ public sealed class JorfCabinetIssuerTests
             $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
             "Fait le 1er janvier 2025.\nAlix Blanc",
             $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
+    }
+
+    [Theory]
+    [InlineData(PrimeMinisterTitle, null)]
+    [InlineData(null, null)]
+    [InlineData(PrimeMinisterTitle, "LEGITEXT000000000001")]
+    public async Task MapsExplicitPrimeMinisterCabinetAppointmentsWithinOneArticle(string? articleTitle, string? additionalTitleId)
+    {
+        const string bareNameNominee = "Conseillère technique santé : Louise DUBOIS, à compter du 5 janvier 2025.";
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, PrimeMinisterTitle, articleTitle,
+            authority: PrimeMinisterAuthority, articleBody: $"{PrimeMinisterHeading}<br/>Au pôle culture :<br/>" +
+                $"{PrimeMinisterNominee}<br/>Au pôle santé, prévention et solidarité :<br/>" +
+                $"Conseiller santé : M. Hugo BERNARD ;<br/>{bareNameNominee}", additionalTitleId: additionalTitleId);
+
+        var decisions = snapshot.Observations.OfType<NominalDecisionObservation>().ToArray();
+        Assert.Equal(2, decisions.Length);
+        var culture = Assert.Single(decisions, decision => decision.Excerpt == PrimeMinisterNominee);
+        var health = Assert.Single(decisions, decision => decision.Excerpt == bareNameNominee);
+        Assert.Equal(new DateOnly(2025, 1, 3), culture.EffectiveOn);
+        Assert.Equal(new DateOnly(2025, 1, 5), health.EffectiveOn);
+        Assert.Equal(new JorfCabinetAppointment("Anaël MARTIN", "Conseiller culture (chef de pôle)", "Le Premier ministre",
+            new DateOnly(2025, 1, 3)), JorfConnector.ReadCollectiveCabinetAppointment(PrimeMinisterHeading, culture.Excerpt));
+        Assert.Equal(new JorfCabinetAppointment("Louise DUBOIS", "Conseillère technique santé", "Le Premier ministre",
+            new DateOnly(2025, 1, 5)), JorfConnector.ReadCollectiveCabinetAppointment(PrimeMinisterHeading, health.Excerpt));
+        Assert.All(decisions, decision =>
+        {
+            Assert.Equal(PrimeMinisterHeading, decision.ContextExcerpt);
+            Assert.EndsWith($", segment 1 ({ArticleId})", decision.ContextLocator);
+            Assert.Equal(new JorfCabinetIssuer(PrimeMinisterAuthority,
+                $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
+                "Fait le 1er janvier 2025.\nAlix Blanc",
+                $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
+        });
+        Assert.EndsWith($", segment 3 ({ArticleId})", culture.Evidence.Locator);
+        Assert.EndsWith($", segment 6 ({ArticleId})", health.Evidence.Locator);
+    }
+
+    [Theory]
+    [InlineData(PrimeMinisterTitle, TextId)]
+    [InlineData(null, "LEGITEXT000000000001")]
+    public async Task RejectsAnArticleWithConflictingOrOnlyConsolidatedTitles(string? initialTitle, string additionalTitleId)
+    {
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, PrimeMinisterTitle, initialTitle,
+            authority: PrimeMinisterAuthority, articleBody: $"{PrimeMinisterHeading}<br/>{PrimeMinisterNominee}",
+            additionalTitleId: additionalTitleId);
+
+        Assert.Empty(snapshot.Observations);
+    }
+
+    [Theory]
+    [InlineData("Au pôle :")]
+    [InlineData("Au pôle culture, :")]
+    [InlineData("Au pôle culture du cabinet du ministre de la cohésion :")]
+    [InlineData("Au pôle communication de la présidence de la République :")]
+    [InlineData("Conseiller santé : M. Hugo BERNARD et Mme Lucie CHEVALIER ;")]
+    [InlineData("Conseiller santé : M. Hugo BERNARD, à compter du 31 février 2025 ;")]
+    public async Task BreaksPrimeMinisterCabinetContextAtAnUnprovenHeadingOrMember(string interruption)
+    {
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, PrimeMinisterTitle, PrimeMinisterTitle,
+            authority: PrimeMinisterAuthority, articleBody: $"{PrimeMinisterHeading}<br/>{interruption}<br/>" +
+                $"Au pôle culture :<br/>{PrimeMinisterNominee}");
+
+        Assert.Empty(snapshot.Observations);
+    }
+
+    [Fact]
+    public async Task DoesNotInferPrimeMinisterCabinetStartsFromAnUndatedRosterOrAnotherArticle()
+    {
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, PrimeMinisterTitle, PrimeMinisterTitle,
+            authority: PrimeMinisterAuthority,
+            articleBody: $"{PrimeMinisterHeading}<br/>Au pôle santé :<br/>Conseiller santé : M. Hugo BERNARD.",
+            otherArticleBody: $"Au pôle culture :<br/>{PrimeMinisterNominee}<br/>" +
+                "Sont nommés au cabinet du Premier ministre, à compter du 4 janvier 2025 :<br/>" +
+                "Conseillère culture : Mme Louise DUBOIS.");
+
+        Assert.Empty(snapshot.Observations);
+    }
+
+    [Theory]
+    [InlineData("Fait le 2 janvier 2025.", PrimeMinisterAuthority)]
+    [InlineData("Fait le 1er janvier 2025.", "Le ministre de la culture,")]
+    public async Task RequiresTheDirectDatedPrimeMinisterSignatureForIssuerProof(string signature, string authority)
+    {
+        var snapshot = await ReadDailyArchive(signature, heading: null, PrimeMinisterTitle, PrimeMinisterTitle,
+            authority: authority, articleBody: $"{PrimeMinisterHeading}<br/>{PrimeMinisterNominee}");
+
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>());
+        Assert.Null(decision.CabinetIssuer);
     }
 
     [Fact]
@@ -182,10 +274,11 @@ public sealed class JorfCabinetIssuerTests
 
     private static async Task<ObservationSnapshot> ReadDailyArchive(string dateLine, string? heading,
         string? versionTitle = VersionTitle, string? articleTitle = VersionTitle, string? extraAuthority = null,
-        string versionCid = TextId, string authority = Authority, string? articleBody = null)
+        string versionCid = TextId, string authority = Authority, string? articleBody = null, string? otherArticleBody = null,
+        string? additionalTitleId = null)
     {
         const string structurePath = "texte/struct/JORF/TEXT/" + TextId + ".xml";
-        const string articlePath = "article/JORF/ARTI/" + ArticleId + ".xml";
+        const string otherArticleId = "JORFARTI000000000002";
         using var buffer = new MemoryStream();
         using (var compression = new GZipStream(buffer, CompressionMode.Compress, leaveOpen: true))
         using (var tar = new TarWriter(compression))
@@ -205,11 +298,23 @@ public sealed class JorfCabinetIssuerTests
             {
                 var body = articleBody ?? $"{heading}<br/>{Nominee}<br/>M. Noé VERT, chef de cabinet.";
                 WriteXml(tar, structurePath, $"""
-                    <TEXTELR><META>{Common(TextId, structurePath)}</META><STRUCT><LIEN_ART id="{ArticleId}"/></STRUCT></TEXTELR>
+                    <TEXTELR><META>{Common(TextId, structurePath)}</META><STRUCT><LIEN_ART id="{ArticleId}"/>
+                      {(otherArticleBody is null ? "" : $"<LIEN_ART id=\"{otherArticleId}\"/>")}</STRUCT></TEXTELR>
                     """);
+                WriteArticle(ArticleId, body);
+                if (otherArticleBody is not null)
+                {
+                    WriteArticle(otherArticleId, otherArticleBody);
+                }
+            }
+
+            void WriteArticle(string articleId, string body)
+            {
+                var articlePath = $"article/JORF/ARTI/{articleId}.xml";
                 WriteXml(tar, articlePath, $"""
-                    <ARTICLE><META>{Common(ArticleId, articlePath)}</META>
+                    <ARTICLE><META>{Common(articleId, articlePath)}</META>
                       <CONTEXTE><TEXTE cid="{TextId}" nature="ARRETE" date_publi="2025-01-09" date_signature="2025-01-01">
+                        {(additionalTitleId is null ? "" : $"<TITRE_TXT id_txt=\"{additionalTitleId}\">{versionTitle}</TITRE_TXT>")}
                         {(articleTitle is null ? "" : $"<TITRE_TXT id_txt=\"{TextId}\">{articleTitle}</TITRE_TXT>")}
                       </TEXTE></CONTEXTE>
                       <BLOC_TEXTUEL><CONTENU><p>{body}</p></CONTENU></BLOC_TEXTUEL>
