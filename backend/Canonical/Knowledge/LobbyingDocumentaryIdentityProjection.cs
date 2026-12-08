@@ -172,11 +172,15 @@ internal static class LobbyingDocumentaryIdentityProjection
         FROM knowledge.lobbying_attested_employment_leads() AS lead
         WHERE (lead.proof).publisher_organization_observation_id IS NULL;
 
-        WITH missing_legal_acronyms AS MATERIALIZED (
+        WITH mobility_leads AS MATERIALIZED (
+            SELECT siren, registry_document_id, planned_role, planned_company, registry_organization_proof,
+                   registry_position_proof, legal_organization_observation_id
+            FROM knowledge.lobbying_mobility_leads()
+        ), missing_legal_acronyms AS MATERIALIZED (
             SELECT lead.siren, lead.registry_document_id,
                    ARRAY[lead.planned_role, lead.registry_organization_proof, lead.registry_position_proof,
                          lead.legal_organization_observation_id] AS proofs
-            FROM knowledge.lobbying_mobility_leads() AS lead
+            FROM mobility_leads AS lead
             JOIN ingestion.organization_observation AS planned ON planned.observation_id = lead.planned_company
             JOIN ingestion.organization_observation AS legal ON legal.observation_id = lead.legal_organization_observation_id
             WHERE planned.acronym IS NOT NULL AND legal.acronym IS NULL
@@ -192,7 +196,7 @@ internal static class LobbyingDocumentaryIdentityProjection
             WHERE candidate.planned_position_observation_id IS NOT NULL AND candidate.legal_organization_observation_id IS NULL
             UNION ALL
             SELECT siren, registry_document_id, ARRAY[planned_role, registry_organization_proof, registry_position_proof]
-            FROM employer_affiliation_to_check
+            FROM mobility_leads
             WHERE legal_organization_observation_id IS NULL
             UNION ALL
             SELECT siren, registry_document_id, proofs FROM attested_employment_missing_legal_unit
