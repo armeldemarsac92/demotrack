@@ -54,7 +54,7 @@ const labels = {
   senate_biography_mandates: "Voir la notice et les mandats du Sénat",
   lobbying_documented_management: "Voir les pièces du rapprochement avec le répertoire HATVP",
   documented_parliamentary_career: "Voir les pièces du parcours après l’Assemblée",
-  lobbying_documented_cabinet: "Voir les preuves du passage du cabinet à la représentation d’intérêts",
+  lobbying_documented_cabinet: "Voir les preuves du parcours après le cabinet",
   official_position_affiliation: "Voir les deux preuves officielles de la fonction",
 };
 
@@ -89,6 +89,7 @@ const proofLabels = {
   cabinet_employer_organization: ["SIREN dans les mentions légales du site employeur", "declaration"],
   cabinet_employer_actor: ["Identité dans la page d’équipe de l’employeur", "declaration"],
   cabinet_registry_siren: ["SIREN vérifié dans l’Annuaire des entreprises", "administrative"],
+  documented_organization_branch: ["Rattachement de la branche attesté par la HATVP", "official-act"],
   assembly_archive_mandate: ["Mandat dans la fiche de l’Assemblée nationale", "parliamentary-record"],
   assembly_actor: ["Identité dans l’export de l’Assemblée nationale", "parliamentary-record"],
   assembly_export_mandate: ["Mandat dans l’export de l’Assemblée nationale", "parliamentary-record"],

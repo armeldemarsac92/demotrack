@@ -33,7 +33,7 @@ internal static class LobbyingDocumentaryIdentityProjection
         string[] sources, bool upstreamChanged, CancellationToken token)
     {
         if (upstreamChanged || sources.Any(UsesSource) ||
-            await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasInstitutionalAffiliations,
+            await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasDocumentaryAffiliations,
                 new { sources }, transaction, cancellationToken: token)))
             await RefreshAsync(connection, transaction, token);
     }
@@ -89,6 +89,9 @@ internal static class LobbyingDocumentaryIdentityProjection
             WHERE role.position_kind IN ('ministerial_cabinet', 'institutional_relations',
                                          'lobbying_representative', 'registered_management')
                OR (role.position_kind = 'professional_affiliation' AND role.temporal_status IN ('planned', 'observed_current'))
+               OR (role.affiliation_identity_role = 'mention' AND role.affiliation_hearing_on IS NOT NULL
+                   AND role.position_kind = 'professional_affiliation'
+                   AND role.normalized_title IN ('directeur general', 'directrice generale'))
         ) OR (EXISTS (
             SELECT FROM editions
             JOIN ingestion.organization_observation AS unit ON unit.batch_id = editions.id
@@ -102,13 +105,15 @@ internal static class LobbyingDocumentaryIdentityProjection
         )));
         """;
 
-    private const string HasInstitutionalAffiliations = """
+    private const string HasDocumentaryAffiliations = """
         SELECT EXISTS (
             SELECT FROM ingestion.batch AS batch
             JOIN ingestion.position_observation AS role ON role.batch_id = batch.id
             WHERE batch.source = ANY(@sources) AND role.affiliation_identity_role = 'mention'
-              AND role.position_kind = 'institutional_relations'
-              AND (role.affiliation_hearing_on IS NOT NULL OR role.source_published_on IS NOT NULL)
+              AND ((role.position_kind = 'institutional_relations'
+                    AND (role.affiliation_hearing_on IS NOT NULL OR role.source_published_on IS NOT NULL))
+                   OR (role.position_kind = 'professional_affiliation' AND role.affiliation_hearing_on IS NOT NULL
+                       AND role.normalized_title IN ('directeur general', 'directrice generale')))
         )
         """;
 
@@ -117,13 +122,13 @@ internal static class LobbyingDocumentaryIdentityProjection
         SELECT proof.evidence AS proof, proof.canonical_id, proof.alias_id,
                proof.canonical_observation_id, proof.alias_observation_id, proof.siren, proof.competition_scope,
                proof.planned_position_observation_id, proof.planned_organization_observation_id,
-               proof.legal_organization_observation_id,
+               proof.legal_organization_observation_id, proof.branch_relationship_observation_id,
                archive.transition_id IS NOT NULL AND (
                    archive.proof <> proof.evidence OR
                    (mobility.planned_position_observation_id, mobility.planned_organization_observation_id,
-                    mobility.legal_organization_observation_id) IS DISTINCT FROM
+                    mobility.legal_organization_observation_id, mobility.branch_relationship_observation_id) IS DISTINCT FROM
                    (proof.planned_position_observation_id, proof.planned_organization_observation_id,
-                    proof.legal_organization_observation_id)
+                    proof.legal_organization_observation_id, proof.branch_relationship_observation_id)
                ) AS proof_changed
         FROM knowledge.lobbying_documented_candidate AS proof
         LEFT JOIN LATERAL (
@@ -161,8 +166,9 @@ internal static class LobbyingDocumentaryIdentityProjection
 
         WITH missing_legal_units AS (
             SELECT candidate.siren, batch.document_id,
-                   ARRAY[candidate.planned_position_observation_id, organization.observation_id,
-                         (candidate.proof).registry_position_observation_id] AS proofs
+                   array_remove(ARRAY[candidate.planned_position_observation_id, organization.observation_id,
+                         (candidate.proof).registry_position_observation_id, candidate.branch_relationship_observation_id],
+                       NULL) AS proofs
             FROM lobbying_documentary_evidence AS candidate
             JOIN ingestion.organization_observation AS organization
                 ON organization.observation_id = (candidate.proof).registry_organization_observation_id
@@ -271,9 +277,9 @@ internal static class LobbyingDocumentaryIdentityProjection
 
         INSERT INTO knowledge.lobbying_mobility_decision_evidence
             (transition_id, planned_position_observation_id, planned_organization_observation_id,
-             legal_organization_observation_id)
+             legal_organization_observation_id, branch_relationship_observation_id)
         SELECT id, planned_position_observation_id, planned_organization_observation_id,
-               legal_organization_observation_id
+               legal_organization_observation_id, branch_relationship_observation_id
         FROM lobbying_documentary_transitions
         WHERE legal_organization_observation_id IS NOT NULL
         ON CONFLICT DO NOTHING;
