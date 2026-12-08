@@ -100,6 +100,65 @@ public sealed class HatvpMobilityOpinionTests
         });
     }
 
+    [Theory]
+    [InlineData("au projet de reconversion professionnelle")]
+    [InlineData("au projet de mobilité professionnelle")]
+    [InlineData("à la reconversion professionnelle")]
+    public void ReadsTheDatedPublicOfficeOfTheNamedApplicant(string purpose)
+    {
+        var page = ApplicantPage(purpose, "Madame Anne-Cécile Lenoir",
+            "haute-commissaire à la prévention des inondations, déléguée auprès de la ministre de la transition écologique entre le 1er août 2021 et le 6 mai 2024");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Equal(("Anne-Cécile", "Lenoir"), (subject.GivenName, subject.FamilyName));
+
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+        Assert.Equal("haute-commissaire à la prévention des inondations, déléguée auprès de la ministre de la transition écologique",
+            position.Title);
+        Assert.Equal(("administrative_assignment", "ended"), (position.PositionKind, position.TemporalStatus));
+        Assert.Equal((new DateOnly(2021, 8, 1), "day", "1er août 2021"),
+            (position.EffectiveFrom, position.EffectiveFromPrecision, position.EffectiveFromRaw));
+        Assert.Equal((new DateOnly(2024, 5, 6), "day", "6 mai 2024"),
+            (position.EffectiveTo, position.EffectiveToPrecision, position.EffectiveToRaw));
+        Assert.Equal("Page 1, paragraphe 1, phrase 1", position.Evidence.Locator);
+        var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
+        Assert.Equal("ministre de la transition écologique", organization.DisplayName);
+    }
+
+    [Theory]
+    [InlineData("Madame Louise Lenoir", "entre le 1er août 2021 et le 6 mai 2024")]
+    [InlineData("Madame Anne-Cécile Lenoir", "depuis le 1er août 2021")]
+    [InlineData("Madame Anne-Cécile Lenoir", "entre le 1er août 2021 et le 31 février 2024")]
+    [InlineData("Madame Anne-Cécile Lenoir", "entre le 1er août 2021 et le 6 mai 2027")]
+    public void RequiresTheExactNamedApplicantAndAValidPastOfficePeriod(string applicant, string dates)
+    {
+        const string role = "haute-commissaire à la prévention des inondations, déléguée auprès de la ministre de la transition écologique";
+        var page = ApplicantPage("au projet de reconversion professionnelle", applicant, $"{role} {dates}");
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+    }
+
+    [Fact]
+    public void RequiresAPublicAttachmentAndAnExplicitApplicationForAnOpinion()
+    {
+        const string role = "haute-commissaire à la prévention des inondations, déléguée auprès de la directrice des opérations entre le 1er août 2021 et le 6 mai 2024";
+        var page = ApplicantPage("au projet de reconversion professionnelle", "Madame Anne-Cécile Lenoir", role);
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+
+        var otherLetter = page.Replace("directrice des opérations", "ministre de la transition écologique", StringComparison.Ordinal)
+            .Replace("a saisi la Haute Autorité pour la transparence de la vie publique d’une demande d’avis",
+                "a écrit à la Haute Autorité pour la transparence de la vie publique", StringComparison.Ordinal);
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(otherLetter, Number, OpinionOn));
+    }
+
+    [Fact]
+    public void DoesNotAttributeAnAccompanyingPersonsOfficeToTheApplicant()
+    {
+        const string role = "directrice du cabinet du ministre de la santé, accompagnée de Monsieur Louis Martin, directeur du cabinet du ministre de l’intérieur entre le 1er août 2021 et le 6 mai 2024";
+        var page = ApplicantPage("au projet de reconversion professionnelle", "Madame Anne-Cécile Lenoir", role);
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+    }
+
     [Fact]
     public void KeepsTheOfficeIdentityAcrossRawTextChangesAndRetainsTheLegacyWithdrawal()
     {
@@ -125,10 +184,19 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:3:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:3:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:4:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:4:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
+
+    private static string ApplicantPage(string purpose, string applicant, string office) => $"""
+        Avis n° 2026-203 du 22 septembre 2026 relatif {purpose} de Madame Anne-Cécile Lenoir
+        LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+        Rend l’avis suivant :
+        1. {applicant}, {office}, a saisi la Haute Autorité pour la transparence de la vie publique d’une demande d’avis
+        sur un projet de fonctions de directrice des opérations auprès d’une société.
+        2. La société intervient dans le conseil.
+        """;
 
     private static EthicsOpinionObservation CatalogueOpinion()
     {

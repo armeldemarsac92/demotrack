@@ -110,7 +110,11 @@ internal static class EnrichmentAdmission
         FROM ingestion.ethics_opinion_observation AS opinion
         JOIN ingestion.batch AS batch ON batch.id = opinion.batch_id
         JOIN ingestion.source AS source ON (source.key, source.revision) = (batch.source, batch.revision)
-        JOIN ingestion.public_observation AS proof ON proof.id = opinion.observation_id
+        CROSS JOIN LATERAL (
+            SELECT visible.external_id FROM ingestion.public_observation AS visible
+            WHERE visible.id = opinion.observation_id
+            LIMIT 1
+        ) AS proof
         WHERE opinion.batch_id = @ImportId AND opinion.category IN (
             'Reconversion professionnelle (agent)', 'Reconversion professionnelle (resp.)', 'Création / reprise d''entreprise')
         ORDER BY 2

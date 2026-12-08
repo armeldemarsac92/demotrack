@@ -25,7 +25,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string Month = "(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)";
     private const string Year = "[12][0-9]{3}";
     private const string CalendarDate = $@"(?:(?:[0-9]{{1,2}}(?:er)? )?{Month}(?: {Year})?|{Year})";
+    private const string FullDate = $@"(?:[0-9]{{1,2}}|1er) {Month} {Year}";
     private const string Period = $@"(?:du|de) (?<start>{CalendarDate}) (?:au|à) (?<end>{CalendarDate})(?![\p{{L}}0-9])";
+    private const string BetweenPeriod = $@"entre le (?<start>{FullDate}) et le (?<end>{FullDate})";
+    private const string HeadingPurpose = @"(?:(?:à la|au projet de) (?:mobilité|reconversion) professionnelle)";
     private const string NamePart = @"\p{Lu}[\p{Ll}\p{M}]+(?:[-']\p{Lu}?[\p{Ll}\p{M}]+)*";
     private const string OfficeVerb = "(?:a (?:exercé|occupé)|exerçait|occupait)";
     private const string OfficeNoun = "(?:les fonctions|le poste|l'emploi) de";
@@ -34,13 +37,15 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string CabinetTitle = $@"(?:conseill(?:er|ère)(?: spécia(?:l|le)| technique| politique| diplomatique| parlementaire)?|{Director}|{Chief}|chargé(?:e)? de mission|collaborat(?:eur|rice)|membre)";
     private const string Minister = @"(?:Premier ministre|ministre|secrétaire d'État)(?:(?: |, )[^;]+)?";
     private const string CabinetQualifier = @"(?:(?!\b(?:Monsieur|Madame|assisté|accompagné)\b)[^;])+?";
+    private const string CommissionerSector = @"(?:(?!\b(?:Monsieur|Madame|assisté(?:e)?|accompagné(?:e)?)\b)[^,;.!?])+";
+    private const string HighCommissionerRole = $@"haut(?:e)?-commissaire (?:(?:au|aux|à) |en charge de |chargé(?:e)? (?:de|du|des) ){CommissionerSector}, délégué(?:e)? auprès (?:du|de la) (?<organization>ministre (?:(?:de|du|des|aux) |d'|chargé(?:e)? (?:de|du|des) ){CommissionerSector})";
     private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly Regex[] DatedOfficePatterns =
     [
         CaseInsensitive($@"\A{OfficeVerb},? {Period},? {OfficeNoun} (?<role>.+)\z"),
         CaseInsensitive($@"\A{Period},? {OfficeVerb} {OfficeNoun} (?<role>.+)\z"),
-        CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?) {Period}\z")
+        CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?) (?:{Period}|{BetweenPeriod})\z")
     ];
 
     public static bool IsOfficialPdf(Uri url) =>
@@ -105,15 +110,24 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
         var given = heading.Groups["given"].Value;
         var family = heading.Groups["family"].Value;
-        var honorific = Regex.Escape(heading.Groups["honorific"].Value);
-        var namedSubject = CaseInsensitive($@"\b(?:sur |à )la mobilité professionnelle de {honorific} {Regex.Escape(given)} {Regex.Escape(family)}(?=,|\s|$)");
+        var honorificText = heading.Groups["honorific"].Value;
         var introductionText = introduction.Groups["body"].Value;
+        var applicant = $"{honorificText} {given} {family}, ";
+        if (introductionText.StartsWith(applicant, StringComparison.Ordinal) &&
+            ApplicantApposition().Match(introductionText[applicant.Length..]) is { Success: true } applicantOffice &&
+            ReadOffice(applicantOffice.Groups["role"].Value, opinionOn, "Page 1, paragraphe 1, phrase 1") is { } publicOffice)
+        {
+            return new HatvpMobilitySubject(given, family, [publicOffice]);
+        }
+
+        var honorific = Regex.Escape(honorificText);
+        var namedSubject = CaseInsensitive($@"\b(?:sur |à )la mobilité professionnelle de {honorific} {Regex.Escape(given)} {Regex.Escape(family)}(?=,|\s|$)");
         var named = namedSubject.Matches(introductionText);
         if (named.Count != 1)
             return null;
 
         var roles = introductionText[(named[0].Index + named[0].Length)..];
-        var interestedParty = heading.Groups["honorific"].Value == "Madame" ? "l'intéressée" : "l'intéressé";
+        var interestedParty = honorificText == "Madame" ? "l'intéressée" : "l'intéressé";
         var subject = $@"(?:{interestedParty}|{honorific} (?:{Regex.Escape(given)} )?{Regex.Escape(family)})";
         var explicitSubject = CaseInsensitive($@"\A(?:(?<period>{Period}),? )?{subject} ");
         var offices = new List<HatvpFormerOffice>();
@@ -188,6 +202,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var cabinet = Cabinet().Match(role);
         var parliament = Parliamentary().Match(role);
         var administration = Administration().Match(role);
+        if (!administration.Success && end is not null)
+            administration = HighCommissioner().Match(role);
         var (organization, kind) = (cabinet.Success, parliament.Success, administration.Success) switch
         {
             (true, false, _) => (cabinet.Groups["organization"].Value, "ministerial_cabinet"),
@@ -228,11 +244,14 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private static Regex CaseInsensitive(string pattern) =>
         new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) à la mobilité professionnelle de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>{NamePart}) (?=(?:LE PR[ÉE]SIDENT DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) {HeadingPurpose} de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>{NamePart}) (?=(?:LE PR[ÉE]SIDENT DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Heading();
 
     [GeneratedRegex(@"\bRend l'avis suivant\s*:\s*1\. (?<body>.+?) (?:(?:2\. )|(?:I\. La saisine\b))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Introduction();
+
+    [GeneratedRegex($@"\A(?<role>{HighCommissionerRole} (?:{Period}|{BetweenPeriod})), a saisi la Haute Autorité(?: pour la transparence de la vie publique)? d'une demande d'avis\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex ApplicantApposition();
 
     [GeneratedRegex(@"\.(?= (?:[A-ZÀ-Ü]|l'intéress)) ", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SentenceBoundary();
@@ -260,6 +279,9 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex($@"\A(?:chargé(?:e)? de mission|{Chief} de service|{Director}) (?:du|au|au sein du) (?<organization>ministère [^,;]+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Administration();
+
+    [GeneratedRegex($@"\A{HighCommissionerRole}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex HighCommissioner();
 
     [GeneratedRegex($@" \((?:JORF : )?{JorfId}(?:(?:,| et) {JorfId})*\)\z", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AttachedReferences();
