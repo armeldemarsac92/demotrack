@@ -59,13 +59,20 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             {
                 // Typed parliamentary imports use the validated edition without rewriting public entities.
                 var projectsIdentities = message.Source is not (AssembleeVotes.Source or SenatVotes.Source or SenatAgasConnector.Source);
-                if (projectsIdentities)
+                var refreshReferences = projectsIdentities &&
                     await ProjectIdentitiesAsync(connection, transaction, message, current.Revision, rebuild, token);
                 await connection.ExecuteAsync(new CommandDefinition(
                     """
                     INSERT INTO knowledge.source_projection (source, revision) VALUES (@Source, @Revision)
                     ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision
                     """, parameters, transaction, cancellationToken: token));
+                if (refreshReferences)
+                {
+                    if (message.Source == EthicsConnector.Source)
+                        await NominalDecisionProjection.CaptureCatalogueEditionAsync(connection, transaction,
+                            current.Revision, message.Revision, token);
+                    await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+                }
                 if (projectsIdentities)
                     await connection.ExecuteAsync(new CommandDefinition("""
                         SELECT read_model.refresh_graph_edges(@Source);
@@ -124,6 +131,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision
             """, parameters, transaction, cancellationToken: token));
 
+        await connection.ExecuteAsync(new CommandDefinition("""
+            SELECT read_model.refresh_scoped_graph_edges(@Source, @Revision, @previousRevision)
+            WHERE EXISTS (
+                SELECT FROM ingestion.batch AS batch
+                JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id
+                WHERE batch.source = @Source AND batch.revision IN (@Revision, @previousRevision)
+                  AND coverage.kind IN ('position', 'relationship') AND coverage.observed > 0
+            )
+            """, parameters, transaction, cancellationToken: token));
+
         var hasReferenceClaims = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT EXISTS (
                 SELECT FROM ingestion.position_observation AS position
@@ -145,14 +162,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         }
     }
 
-    private static async Task ProjectIdentitiesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    private static async Task<bool> ProjectIdentitiesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationBatchAccepted message, long current, bool rebuild, CancellationToken token)
     {
         var batches = (await connection.QueryAsync<ProjectionBatch>(new CommandDefinition(
             ProjectionPlan, new { message.Source, message.Revision, Current = current, rebuild },
             transaction, cancellationToken: token))).AsList();
         if (batches.Count == 0)
-            return;
+            return false;
 
         var nominalStarted = false;
         foreach (var batch in batches)
@@ -176,8 +193,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await NominalDecisionProjection.ApplyBatchAsync(connection, transaction, batch.ImportId,
                 message.Source, batch.Revision, batch.Incremental, batch.BaselineId, token);
         }
-        await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
         await ProviderIdentityProjection.ApplyAsync(connection, transaction, message.Source, token);
+        return true;
     }
 
     private const string LockBatchSource = """

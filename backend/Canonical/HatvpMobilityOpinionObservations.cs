@@ -29,7 +29,7 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
         var documentKey = $"{Source}:{scope}";
         var catalogue = opinion.Evidence.Document!;
         var version = result.IsAvailable
-            ? "rules:2:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ? "rules:3:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : "unavailable";
         var document = new ObservationDocument(documentKey, version, catalogue.Producer,
             $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License,

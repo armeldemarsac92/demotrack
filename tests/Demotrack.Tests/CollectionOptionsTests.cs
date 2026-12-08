@@ -29,11 +29,12 @@ public sealed class CollectionOptionsTests
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Canonical:Collection:Jobs:0:Source"] = source
+            ["Canonical:Collection:Jobs:0:Source"] = source,
+            ["Canonical:Collection:Jobs:1:Source"] = BercyBiographyConnector.Source
         }).Build();
 
         Assert.False(CanonicalImports.IsSupported(source, ""));
-        Assert.Throws<InvalidOperationException>(() => CanonicalCollectionOptions.Read(configuration));
+        Assert.Equal(BercyBiographyConnector.Source, Assert.Single(CanonicalCollectionOptions.Read(configuration).Schedules).Source);
         Assert.Equal(2, await CanonicalHost.RunAsync(["import", source]));
     }
 

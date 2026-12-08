@@ -151,20 +151,28 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
                       SELECT FROM read_model.legal_unit_status AS status
                       WHERE status.siren = right(identity.source_entity_id, 9) AND status.outcome = 'checked'
                   )
-              ELSE EXISTS (
+              WHEN candidate.publication_scope = '' THEN EXISTS (
                   SELECT FROM knowledge.source_projection AS published
                   WHERE published.source = candidate.source AND published.revision >= candidate.revision
-                    AND candidate.publication_scope = ''
+              ) ELSE EXISTS (
+                  SELECT FROM knowledge.scope_projection AS projected
+                  JOIN ingestion.source_scope AS accepted USING (source, scope, revision)
+                  WHERE (projected.source, projected.scope, projected.revision) =
+                      (candidate.source, candidate.publication_scope, candidate.revision)
               ) END
         )
         """;
 
     private const string PositionPublication = """
-        AND EXISTS (
+        AND CASE WHEN candidate.publication_scope = '' THEN EXISTS (
             SELECT FROM knowledge.source_projection AS published
             WHERE (published.source, published.revision) = (candidate.source, candidate.revision)
-              AND candidate.publication_scope = ''
-        )
+        ) ELSE EXISTS (
+            SELECT FROM knowledge.scope_projection AS projected
+            JOIN ingestion.source_scope AS accepted USING (source, scope, revision)
+            WHERE (projected.source, projected.scope, projected.revision) =
+                (candidate.source, candidate.publication_scope, candidate.revision)
+        ) END
         AND read_model.position_proof_is_public(observation.id)
         """;
 
@@ -198,10 +206,10 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
                 UNION ALL
                 SELECT edge.from_id, edge.to_id
                 FROM read_model.declared_employment_graph_edge AS edge
+                JOIN ingestion.source AS accepted ON (accepted.key, accepted.revision) = (edge.source, edge.revision)
                 WHERE (edge.edge_id, edge.observation_id, edge.source, edge.revision) =
                     (@EdgeId, candidate.id, candidate.source, candidate.revision)
             ) AS edge
-            JOIN ingestion.source AS accepted ON (accepted.key, accepted.revision) = (candidate.source, candidate.revision)
             CROSS JOIN LATERAL read_model.resolve_graph_node(edge.from_id) AS origin
             CROSS JOIN LATERAL read_model.resolve_graph_node(edge.to_id) AS destination
             WHERE origin.entity_id <> destination.entity_id

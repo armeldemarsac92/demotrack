@@ -32,8 +32,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string Director = @"direct(?:eur|rice)(?:(?:-| )(?:adjoint(?:e)?|général(?:e)?))?";
     private const string Chief = @"chef(?:fe)?(?: adjoint(?:e)?)?";
     private const string CabinetTitle = $@"(?:conseill(?:er|ère)(?: spécia(?:l|le)| technique| politique| diplomatique| parlementaire)?|{Director}|{Chief}|chargé(?:e)? de mission|collaborat(?:eur|rice)|membre)";
-    private const string Portfolio = @"(?:d'|de |du |des |à |au |aux )(?:(?! et )[^,;])+";
-    private const string Minister = $@"(?:Premier ministre|ministre|secrétaire d'État)(?: délégué(?:e)?)?(?: (?:chargé(?:e)? )?{Portfolio}(?: et {Portfolio})*)?";
+    private const string Minister = @"(?:Premier ministre|ministre|secrétaire d'État)(?:(?: |, )[^;]+)?";
+    private const string CabinetQualifier = @"(?:(?!\b(?:Monsieur|Madame|assisté|accompagné)\b)[^;])+?";
     private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly Regex[] DatedOfficePatterns =
@@ -252,7 +252,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"\b(?:qui|lequel|laquelle|dont|envisag\w*|souhait\w*|pourrait|aurait|exercerait|occuperait|devrait|candidat\w*|société|entreprise|association|privé\w*)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex OtherActivity();
 
-    [GeneratedRegex($@"\A{CabinetTitle} (?:de|du|au|au sein du) (?<organization>cabinet (?:de (?:Monsieur|Madame) [^,;]+, alors {Minister}|(?:du|de la) {Minister}|ministériel))\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A{CabinetTitle} (?:(?:{CabinetQualifier} )?au sein du|de|du|au) (?<organization>cabinet (?:de (?:Monsieur|Madame) [^,;]+, alors {Minister}|(?:du|de la) {Minister}|ministériel))\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Cabinet();
 
     [GeneratedRegex(@"\Acollaborat(?:eur|rice) parlementaire (?:au sein d[eu]|à|au) (?:l')?(?<organization>Assemblée nationale|Sénat)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]

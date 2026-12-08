@@ -119,7 +119,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                    neighbor.kind AS neighbor_kind, neighbor.display_name AS neighbor_name, kind.value AS published_type,
                    {{(outgoing ? "true" : "false")}} AS outgoing
             FROM {{(declared ? "read_model.declared_employment_graph_edge" : "read_model.graph_edge")}} AS edge
-            JOIN ingestion.source AS accepted ON (accepted.key, accepted.revision) = (edge.source, edge.revision)
+            {{(declared ? "JOIN ingestion.source AS accepted ON (accepted.key, accepted.revision) = (edge.source, edge.revision)" : "")}}
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(coalesce(
                 (SELECT DISTINCT pair.organization_anchor_id FROM corroboration AS pair
                  WHERE pair.organization_alias_id = edge.{{otherEnd}}), edge.{{otherEnd}}

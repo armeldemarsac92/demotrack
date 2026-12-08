@@ -10,7 +10,9 @@ internal sealed record CanonicalCollectionOptions(
     {
         var section = configuration.GetSection("Canonical:Collection");
         var entries = section.GetSection("Jobs").GetChildren().ToArray();
-        var schedules = entries.Length == 0 ? DefaultSchedules : entries.Select(ParseSchedule).ToArray();
+        var schedules = entries.Length == 0 ? DefaultSchedules : entries
+            .Where(entry => !HistoricalManualSources.Contains(entry["Source"] ?? ""))
+            .Select(ParseSchedule).ToArray();
         if (schedules.Select(schedule => (schedule.Source, schedule.Selector)).Distinct().Count() != schedules.Length)
             throw new InvalidOperationException("Une collecte est configurée plusieurs fois.");
 
@@ -27,8 +29,6 @@ internal sealed record CanonicalCollectionOptions(
     {
         var source = entry["Source"] ?? "";
         var selector = entry["Selector"] ?? "";
-        if (HistoricalManualSources.Contains(source))
-            throw new InvalidOperationException($"La collecte configurée sous {entry.Path} vise la source historique {source}.");
         if (source == EntrepriseConnector.Source)
             throw new InvalidOperationException("La collecte automatique des entreprises utilise la file d’enrichissement.");
         if (!CanonicalImports.IsSupported(source, selector))

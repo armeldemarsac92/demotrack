@@ -21,8 +21,9 @@ public sealed class HatvpMobilityOpinionTests
             Rend l’avis suivant :
             1. Le ministre des solidarités a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
             de Madame Jeanne Durand, collaboratrice parlementaire à l’Assemblée nationale de février 2021 à septembre 2024.
-            Auparavant, l’intéressée a occupé, du 1er avril au 23 août 2020, le poste de conseillère spéciale au sein du cabinet de
-            Monsieur Louis Martin, alors ministre chargé des solidarités (JORFARTI000000000001 et JORFTEXT000000000002).
+            Auparavant, l’intéressée a occupé, du 1er avril au 23 août 2020, le poste de conseillère spéciale
+            chargée des relations avec les élus au sein du cabinet de Monsieur Louis Martin,
+            alors ministre délégué auprès du ministre des solidarités, chargé de la santé (JORFARTI000000000001 et JORFTEXT000000000002).
             2. L’intéressée souhaite occuper le poste de cheffe de cabinet de la présidente d’une association.
             I. La saisine
             """;
@@ -124,8 +125,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:2:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:2:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:3:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:3:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

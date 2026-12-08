@@ -15,7 +15,8 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         DecpConnector.Source, EntrepriseConnector.Source, CanonicalBodaccMandates.Source,
         HistoricalManualSources.Biographies, EcologieBiographyConnector.Source, BercyBiographyConnector.Source,
         HistoricalManualSources.DocumentedTransitions,
-        EthicsConnector.Source, RecusalConnector.Source, RecusalArchiveObservations.Source, CanonicalHatvpParliamentIdentity.Source
+        EthicsConnector.Source, HatvpMobilityOpinionObservations.Source, RecusalConnector.Source,
+        RecusalArchiveObservations.Source, CanonicalHatvpParliamentIdentity.Source
     ];
 
     public static void MapRoutes(WebApplication app)
@@ -119,7 +120,7 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
               AND (position.employer_position_observation_id IS NULL OR EXISTS (
                   SELECT FROM ingestion.public_observation AS mandate WHERE mandate.id = position.employer_position_observation_id
               ))
-              AND (detail.position_kind <> 'parliamentary_collaboration' OR EXISTS (
+              AND (detail.position_kind <> 'parliamentary_collaboration' OR position.source <> 'assemblee' OR EXISTS (
                   SELECT FROM collaborations AS role WHERE role.observation_id = position.observation_id
               ))
         ), visible_entities AS MATERIALIZED (

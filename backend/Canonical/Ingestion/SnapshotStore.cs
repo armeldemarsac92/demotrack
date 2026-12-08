@@ -179,7 +179,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
     private async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, WriteSnapshot write,
         CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
-        CollectionLease? collectionLease = null)
+        CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null)
     {
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
@@ -209,9 +209,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             await transaction.CommitAsync(cancellationToken);
         }
 
-        if (snapshot.Source == SenatAgasConnector.Source)
+        var supportingSource = supportingEvidence is not null ? EthicsConnector.Source
+            : snapshot.Source == SenatAgasConnector.Source ? SenatConnector.Source : null;
+        if (supportingSource is not null)
             await ExecuteAsync("SELECT revision FROM ingestion.source WHERE key = @supportingSource FOR SHARE",
-                new { supportingSource = SenatConnector.Source });
+                new { supportingSource });
         await ExecuteAsync("INSERT INTO ingestion.source (key) VALUES (@Source) ON CONFLICT DO NOTHING", snapshot);
         var revision = await connection.QuerySingleAsync<long>(new CommandDefinition(
             "SELECT revision FROM ingestion.source WHERE key = @Source FOR NO KEY UPDATE",
@@ -220,6 +222,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             !await BodaccMandateStaging.IsCurrentAsync(connection, transaction, positionId, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
         if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
+            return new SnapshotResult(null, revision, "superseded", 0);
+
+        if (supportingEvidence is { } support && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            EvidenceIsCurrent, new { support.ObservationId, support.OpinionOn, scope, snapshot.Document.Url }, transaction,
+            cancellationToken: cancellationToken)))
             return new SnapshotResult(null, revision, "superseded", 0);
 
         if (rne)

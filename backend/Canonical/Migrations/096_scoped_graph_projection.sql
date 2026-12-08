@@ -208,7 +208,11 @@ BEGIN
     FROM ingestion.batch AS batch
     WHERE (batch.source, batch.revision) = (source_key, refresh_scoped_graph_edges.revision)
       AND batch.publication_scope <> ''
-      AND read_model.graph_scope_is_current(batch.source, batch.publication_scope, batch.revision);
+      AND EXISTS (
+          SELECT FROM knowledge.scope_projection AS projection
+          WHERE (projection.source, projection.scope, projection.revision) =
+                (batch.source, batch.publication_scope, batch.revision)
+      );
     IF NOT FOUND THEN
         RETURN;
     END IF;
@@ -218,6 +222,10 @@ BEGIN
     WHERE (edge.source, edge.revision) = (batch.source, batch.revision)
       AND (batch.source, batch.publication_scope) = (source_key, scoped_batch.publication_scope)
       AND batch.revision IN (previous_revision, scoped_batch.revision);
+
+    IF NOT read_model.graph_scope_is_current(scoped_batch.source, scoped_batch.publication_scope, scoped_batch.revision) THEN
+        RETURN;
+    END IF;
 
     -- Read only the observations from this edition. The graph fact lookup uses
     -- their primary keys even when the source has many other projected scopes.

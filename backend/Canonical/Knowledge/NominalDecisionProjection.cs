@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical.Knowledge;
@@ -39,8 +40,16 @@ internal static class NominalDecisionProjection
         await BeginAsync(connection, transaction, token);
         await connection.ExecuteAsync(new CommandDefinition(CaptureWithdrawal, new { source, scope, key }, transaction,
             cancellationToken: token));
+        if (source == EthicsConnector.Source)
+            await connection.ExecuteAsync(new CommandDefinition(CatalogueWithdrawal + CaptureDependentClaims,
+                new { scope, key }, transaction, cancellationToken: token));
         await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
     }
+
+    public static Task CaptureCatalogueEditionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        long previousRevision, long revision, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition(CatalogueEdition + CaptureDependentClaims,
+            new { previousRevision, revision }, transaction, cancellationToken: token));
 
     public static async Task BeginAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         CancellationToken token)
@@ -106,6 +115,57 @@ internal static class NominalDecisionProjection
         JOIN ingestion.observation AS observation ON observation.id = claim.observation_id
         JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
         WHERE claim.source = @source AND batch.publication_scope = @scope
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string CatalogueEdition = """
+        WITH entries AS MATERIALIZED (
+            SELECT batch.revision, proof.external_id, opinion.reference_url, opinion.opinion_on, opinion.category
+            FROM ingestion.batch AS batch
+            JOIN ingestion.ethics_opinion_observation AS opinion ON opinion.batch_id = batch.id
+            JOIN ingestion.observation_visible_at_source AS proof ON proof.id = opinion.observation_id
+            WHERE batch.source = 'ethics' AND batch.revision IN (@previousRevision, @revision)
+        ), changed AS (
+            (SELECT external_id, reference_url, opinion_on, category FROM entries WHERE revision = @previousRevision
+             EXCEPT
+             SELECT external_id, reference_url, opinion_on, category FROM entries WHERE revision = @revision)
+            UNION
+            (SELECT external_id, reference_url, opinion_on, category FROM entries WHERE revision = @revision
+             EXCEPT
+             SELECT external_id, reference_url, opinion_on, category FROM entries WHERE revision = @previousRevision)
+        )
+        """;
+
+    private const string CatalogueWithdrawal = """
+        WITH changed AS (
+            SELECT entry.external_id
+            FROM knowledge.source_projection AS projection
+            JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (projection.source, projection.revision)
+            JOIN ingestion.ethics_opinion_observation AS opinion ON opinion.batch_id = batch.id
+            JOIN ingestion.observation AS entry ON entry.id = opinion.observation_id
+            WHERE projection.source = 'ethics' AND (
+                (@scope = 'observation' AND @key IN (entry.external_id, entry.source_record_id))
+                OR (@scope = 'document' AND EXISTS (
+                    SELECT FROM ingestion.withdrawn_document AS withdrawal
+                    WHERE withdrawal.id = batch.document_id AND withdrawal.source = 'ethics' AND withdrawal.withdrawal_key = @key
+                ))
+                OR EXISTS (
+                    SELECT FROM ingestion.observation_withdrawal_key AS alias
+                    WHERE alias.observation_id = entry.id AND (alias.scope, alias.external_id) = (@scope, @key)
+                )
+            )
+        )
+        """;
+
+    private const string CaptureDependentClaims = """
+        INSERT INTO nominal_changed_reference (id)
+        SELECT DISTINCT claim.reference_id
+        FROM changed
+        JOIN knowledge.scope_projection AS projection ON projection.scope = changed.external_id
+            AND projection.source = 'hatvp-mobility-opinions'
+        JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (projection.source, projection.revision)
+        JOIN ingestion.observation AS entry ON entry.batch_id = batch.id
+        JOIN knowledge.identity_reference_claim AS claim ON claim.observation_id = entry.id
         ON CONFLICT DO NOTHING;
         """;
 
