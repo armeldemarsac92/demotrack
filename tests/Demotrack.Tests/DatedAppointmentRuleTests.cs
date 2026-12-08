@@ -151,6 +151,17 @@ public sealed class DatedAppointmentRuleTests
 
         Assert.True(DatedAppointmentRule.Corroborates(nomination));
         Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignatureExcerpt = null }));
+        var fullOrganization = $"cabinet de Monsieur Jules Perrin, alors {CabinetAuthority}";
+        Assert.True(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = fullOrganization,
+            ClaimedRole = CabinetRole + " au sein du " + fullOrganization
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = fullOrganization.Replace("de la cohésion", "des transports", StringComparison.Ordinal),
+            ClaimedRole = CabinetRole
+        }));
         Assert.False(DatedAppointmentRule.Corroborates(nomination with
         {
             Excerpt = nomination.Excerpt.Replace("de la cohésion", "des transports", StringComparison.Ordinal)

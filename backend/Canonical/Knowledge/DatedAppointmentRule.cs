@@ -124,8 +124,11 @@ internal static partial class DatedAppointmentRule
         }
 
         var cabinet = NamedCabinet().Match(candidate.ClaimedOrganization.Trim());
+        var claimedOffice = ObservationNames.Normalize(cabinet.Groups["office"].Value);
+        var signedOffice = signatory.AuthorityRole[(signatory.AuthorityRole.IndexOf(' ') + 1)..];
         if (!cabinet.Success || !JorfAppointmentEvidence.SameName(cabinet.Groups["name"].Value, signatory.Name)
-            || ObservationNames.Normalize(cabinet.Groups["office"].Value) != ObservationNames.Normalize(signatory.Portfolio))
+            || (claimedOffice != ObservationNames.Normalize(signatory.Portfolio)
+                && claimedOffice != ObservationNames.Normalize(signedOffice)))
         {
             return false;
         }

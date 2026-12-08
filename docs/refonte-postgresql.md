@@ -789,6 +789,12 @@ Le lecteur rattache désormais le projet associatif du deuxième paragraphe à l
 
 La migration 145 réactive les anciens avis qui conservent une fonction de cabinet publique et dont le projet manque. Un retrait simulé a écarté la demande concernée. Dans la copie de qualification, les trois demandes réactivées ont été relues par la file et les trois lots ont obtenu leur reçu RabbitMQ. Un avis a livré une organisation et une fonction de projet, toutes deux restreintes. La fonction antérieure reste visible dans l’API. Le projet reste sans date d’exercice et attend une preuve indépendante avant de servir à établir un emploi.
 
+Le lecteur JORF conserve le premier visa et la signature pour les nominations individuelles dont l’article identifie une personne, une fonction de cabinet et une date d’effet. Le rapprochement avec un avis exige le même nom, la même fonction et la concordance du cabinet avec le ministre signataire. L’avis peut reprendre l’intitulé ministériel complet, avec le ministre de tutelle, ou la forme abrégée qui conserve le portefeuille entier. Les nominations collectives conservent l’en-tête du même article qui rattache la ligne au cabinet. Le contrôle de retrait a masqué une décision de 2025 avec la clé du lecteur 15 et conservé une décision de 2024 issue de la même archive.
+
+Le réimport a couvert la fenêtre déjà validée du 1er janvier 1990 au 8 novembre 2026. RabbitMQ a acquitté les 80 744 observations. Après reconstruction des avis, l’API présente la fonction de cabinet corroborée par la nomination individuelle, le visa et la signature. Un retrait simulé de l’article a masqué ce rapprochement. Le contrôle d’intégrité a trouvé zéro rapprochement confirmé sans preuve courante et zéro lot en attente d’acquittement. [Article de nomination](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000050403605) · [Arrêté signé](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050403600)
+
+La collecte du 8 décembre 2026 a importé 203 111 observations de la nouvelle édition du répertoire des représentants d’intérêts. RabbitMQ a acquitté cette révision. Le projet associatif reste interne et les deux rapprochements de carrière déjà documentés restent les seuls confirmés. [Répertoire des représentants d’intérêts](https://www.hatvp.fr/open-data-repertoire/)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
