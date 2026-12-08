@@ -165,6 +165,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                     transaction, cancellationToken: cancellationToken));
             }
             await NominalDecisionProjection.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
+            await AssemblyIdentityRule.RefreshAsync(connection, transaction, source, cancellationToken, scope, key);
             await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, source, cancellationToken);
             await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, source, cancellationToken);
         }

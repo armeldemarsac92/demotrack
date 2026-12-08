@@ -57,8 +57,8 @@ internal static class NominalDecisionProjection
         // Different sources can change the same official reference. Keep candidate updates serial,
         // while observations and source projections continue to be written in parallel.
         await connection.ExecuteAsync(new CommandDefinition(
-            """
-            SELECT pg_advisory_xact_lock(501794120947239668);
+            IdentityResolution.Lock + """
+
             CREATE TEMP TABLE nominal_changed_reference (id text PRIMARY KEY) ON COMMIT DROP;
             CREATE TEMP TABLE nominal_changed_name (name text PRIMARY KEY) ON COMMIT DROP;
             CREATE TEMP TABLE nominal_touched_article (text_id text, article_id text, PRIMARY KEY (text_id, article_id)) ON COMMIT DROP;
@@ -351,7 +351,11 @@ internal static class NominalDecisionProjection
         JOIN ingestion.observation AS observation ON observation.id = detail.observation_id
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
-        JOIN ingestion.person_observation AS person ON person.batch_id = detail.batch_id AND person.source_entity_id = detail.person_key
+        JOIN LATERAL (
+            SELECT normalized_name FROM ingestion.person_observation
+            WHERE (batch_id, source_entity_id) = (detail.batch_id, detail.person_key)
+            LIMIT 1
+        ) AS person ON true
         WHERE detail.batch_id = @importId AND observation.visibility = 'public'
           AND (NOT @incremental OR EXISTS (
               SELECT FROM nominal_touched_article AS article

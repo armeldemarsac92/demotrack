@@ -68,6 +68,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     """, parameters, transaction, cancellationToken: token));
                 if (refreshReferences)
                 {
+                    await AssemblyIdentityRule.RefreshAsync(connection, transaction, message.Source, token);
                     if (message.Source == EthicsConnector.Source)
                         await NominalDecisionProjection.CaptureCatalogueEditionAsync(connection, transaction,
                             current.Revision, message.Revision, token);
@@ -138,7 +139,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id
                 WHERE batch.source = @Source AND batch.revision IN (@Revision, @previousRevision)
                   AND coverage.kind IN ('position', 'relationship') AND coverage.observed > 0
-            )
+            );
+            SELECT read_model.refresh_scoped_career_facts(@Source, @Revision, @previousRevision)
+            WHERE EXISTS (
+                SELECT FROM ingestion.batch AS batch
+                JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id
+                WHERE batch.source = @Source AND batch.revision IN (@Revision, @previousRevision)
+                  AND coverage.kind = 'position' AND coverage.observed > 0
+            );
             """, parameters, transaction, cancellationToken: token));
 
         var hasReferenceClaims = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
@@ -193,7 +201,6 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await NominalDecisionProjection.ApplyBatchAsync(connection, transaction, batch.ImportId,
                 message.Source, batch.Revision, batch.Incremental, batch.BaselineId, token);
         }
-        await ProviderIdentityProjection.ApplyAsync(connection, transaction, message.Source, token);
         return true;
     }
 
@@ -326,9 +333,18 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         """;
 
     private const string RemoveSourceProjection = """
-        DELETE FROM read_model.projected_position WHERE source = @Source;
-        DELETE FROM read_model.projected_relationship WHERE source = @Source;
-        DELETE FROM read_model.projected_identity WHERE source = @Source;
+        DELETE FROM read_model.projected_position AS projection
+        USING ingestion.batch AS batch
+        WHERE (batch.source, batch.revision) = (projection.source, projection.revision)
+          AND projection.source = @Source AND batch.publication_scope = '';
+        DELETE FROM read_model.projected_relationship AS projection
+        USING ingestion.batch AS batch
+        WHERE (batch.source, batch.revision) = (projection.source, projection.revision)
+          AND projection.source = @Source AND batch.publication_scope = '';
+        DELETE FROM read_model.projected_identity AS projection
+        USING ingestion.batch AS batch
+        WHERE (batch.source, batch.revision) = (projection.source, projection.revision)
+          AND projection.source = @Source AND batch.publication_scope = '';
         """;
 
     private const string PublishObservations = """

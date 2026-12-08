@@ -90,31 +90,15 @@ internal static class AssemblyIdentityRule
 
     private const string ReadCandidates = """
         SELECT current_actor.entity_id AS ClaimantId, archive_actor.entity_id AS SubjectId,
-               current_proof.id AS ClaimObservationId, archive_proof.id AS DecisionObservationId,
+               current_actor.observation_id AS ClaimObservationId, archive_actor.observation_id AS DecisionObservationId,
                current_actor.source_entity_id AS ReferenceId, NULL::bigint AS ContradictionObservationId
-        FROM read_model.projected_identity AS current_actor
-        JOIN knowledge.identity AS archive_identity ON archive_identity.source = 'assemblee-archives'
-            AND archive_identity.kind = 'person' AND archive_identity.source_entity_id = current_actor.source_entity_id
-        JOIN read_model.projected_identity AS archive_actor ON archive_actor.entity_id = archive_identity.id
-            AND archive_actor.source = 'assemblee-archives' AND archive_actor.kind = 'person'
-            AND archive_actor.source_entity_id = current_actor.source_entity_id
-        JOIN ingestion.person_observation AS current_person ON current_person.observation_id = current_actor.observation_id
-            AND current_person.source_entity_id = current_actor.source_entity_id
-        JOIN ingestion.person_observation AS archive_person ON archive_person.observation_id = archive_actor.observation_id
-            AND archive_person.source_entity_id = archive_actor.source_entity_id
-        CROSS JOIN LATERAL (
-            SELECT id, source_record_id FROM ingestion.public_observation
-            WHERE id = current_person.observation_id AND assertion_kind = 'official_record' LIMIT 1
-        ) AS current_proof
-        CROSS JOIN LATERAL (
-            SELECT id FROM ingestion.public_observation
-            WHERE id = archive_person.observation_id AND assertion_kind = 'official_record'
-              AND source_record_id = current_proof.source_record_id LIMIT 1
-        ) AS archive_proof
-        WHERE current_actor.entity_id = ANY(@affected)
-          AND current_actor.source = 'assemblee' AND current_actor.kind = 'person'
-          AND current_actor.source_entity_id ~ '^assemblee:person:PA[0-9]+$'
-          AND current_actor.source_entity_id = 'assemblee:person:' || current_proof.source_record_id
+        FROM read_model.assemblee_provider_identity_proof AS current_actor
+        JOIN knowledge.identity AS archive ON archive.source = 'assemblee-archives'
+            AND archive.kind = 'person' AND archive.source_entity_id = current_actor.source_entity_id
+        JOIN read_model.assemblee_provider_identity_proof AS archive_actor ON archive_actor.entity_id = archive.id
+            AND archive_actor.source = 'assemblee-archives'
+            AND archive_actor.source_record_id = current_actor.source_record_id
+        WHERE current_actor.entity_id = ANY(@affected) AND current_actor.source = 'assemblee'
         """;
 
     private const string ProjectLinks = """

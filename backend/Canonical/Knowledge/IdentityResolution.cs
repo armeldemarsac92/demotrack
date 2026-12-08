@@ -1,0 +1,152 @@
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Canonical.Knowledge;
+
+internal sealed record EvaluatedIdentityCandidate(
+    Guid ClaimantId, Guid SubjectId, long ClaimObservationId, long DecisionObservationId, string ReferenceId,
+    long? ContradictionObservationId = null);
+
+internal static class IdentityResolution
+{
+    public const string NominalDocument = "nominal_document";
+    public const string ExactProviderId = "exact_provider_id";
+
+    // Callers acquire the lock before reading evidence from multiple editions.
+    public const string Lock = "SELECT pg_advisory_xact_lock(501794120947239668);";
+
+    public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string method, int version, Guid[] affectedClaimants, IReadOnlyList<EvaluatedIdentityCandidate> candidates,
+        CancellationToken token)
+    {
+        if (affectedClaimants.Length == 0)
+            return;
+
+        using var activity = Telemetry.Activities.StartActivity("canonical.resolve.identity");
+        activity?.SetTag("demotrack.resolution.method", method);
+        activity?.SetTag("demotrack.resolution.claimants", affectedClaimants.Length);
+        activity?.SetTag("demotrack.resolution.candidates", candidates.Count);
+        await connection.ExecuteAsync(new CommandDefinition(Prepare + UpdateCandidates + DetermineState + RecordTransitions,
+            new
+            {
+                method, version, affectedClaimants,
+                Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
+                Subjects = candidates.Select(candidate => candidate.SubjectId).ToArray(),
+                ClaimIds = candidates.Select(candidate => candidate.ClaimObservationId).ToArray(),
+                DecisionIds = candidates.Select(candidate => candidate.DecisionObservationId).ToArray(),
+                References = candidates.Select(candidate => candidate.ReferenceId).ToArray(),
+                Contradictions = candidates.Select(candidate => candidate.ContradictionObservationId).ToArray()
+            }, transaction, cancellationToken: token));
+    }
+
+    private const string Prepare = """
+        CREATE TEMP TABLE resolution_evaluated ON COMMIT DROP AS
+        SELECT evidence.*
+        FROM unnest(@Claimants, @Subjects, @ClaimIds, @DecisionIds, @References, @Contradictions::bigint[])
+            AS evidence(claimant_id, subject_id, claim_observation_id, decision_observation_id,
+                        reference_id, contradiction_observation_id);
+
+        CREATE UNIQUE INDEX ON resolution_evaluated (claim_observation_id, decision_observation_id);
+
+        CREATE TEMP TABLE resolution_affected ON COMMIT DROP AS
+        SELECT unnest(@affectedClaimants) AS id
+        UNION SELECT subject_id FROM resolution_evaluated
+        UNION
+        SELECT candidate.subject_id
+        FROM knowledge.identity_candidate AS candidate
+        WHERE (candidate.method, candidate.rule_version) = (@method, @version)
+          AND candidate.claimant_id = ANY(@affectedClaimants) AND candidate.state <> 'superseded';
+
+        CREATE TEMP TABLE resolution_previous ON COMMIT DROP AS
+        SELECT claim_observation_id, decision_observation_id, rule_version, state, contradiction_observation_id
+        FROM knowledge.identity_candidate AS candidate
+        WHERE candidate.method = @method AND candidate.state <> 'superseded'
+          AND (
+              (candidate.rule_version = @version AND (
+                  candidate.claimant_id IN (SELECT id FROM resolution_affected)
+                  OR candidate.subject_id IN (SELECT id FROM resolution_affected)
+              ))
+              OR (candidate.rule_version < @version AND candidate.claimant_id = ANY(@affectedClaimants))
+          )
+        UNION ALL
+        SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.rule_version,
+               candidate.state, candidate.contradiction_observation_id
+        FROM resolution_evaluated AS evidence
+        JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
+        WHERE (candidate.method, candidate.rule_version) = (@method, @version) AND candidate.state = 'superseded';
+        """;
+
+    private const string UpdateCandidates = """
+        UPDATE knowledge.identity_candidate AS candidate
+        SET state = 'superseded', contradiction_observation_id = NULL, evaluated_at = clock_timestamp()
+        WHERE candidate.method = @method AND candidate.rule_version <= @version
+          AND candidate.claimant_id = ANY(@affectedClaimants) AND candidate.state <> 'superseded'
+          AND (candidate.rule_version < @version OR NOT EXISTS (
+              SELECT FROM resolution_evaluated AS evidence
+              WHERE (evidence.claim_observation_id, evidence.decision_observation_id) =
+                    (candidate.claim_observation_id, candidate.decision_observation_id)
+          ));
+
+        INSERT INTO knowledge.identity_candidate AS candidate (
+            claimant_id, subject_id, claim_observation_id, decision_observation_id, reference_id,
+            contradiction_observation_id, method, rule_version, state)
+        SELECT evidence.*, @method, @version,
+               CASE WHEN contradiction_observation_id IS NULL THEN 'eligible' ELSE 'contradicted' END
+        FROM resolution_evaluated AS evidence
+        ON CONFLICT (claim_observation_id, decision_observation_id, rule_version, method) DO UPDATE
+        SET state = CASE WHEN EXCLUDED.state = 'eligible' AND candidate.state IN ('confirmed', 'ambiguous')
+                         THEN candidate.state ELSE EXCLUDED.state END,
+            reference_id = EXCLUDED.reference_id, contradiction_observation_id = EXCLUDED.contradiction_observation_id,
+            evaluated_at = clock_timestamp()
+        WHERE candidate.reference_id IS DISTINCT FROM EXCLUDED.reference_id
+           OR candidate.contradiction_observation_id IS DISTINCT FROM EXCLUDED.contradiction_observation_id
+           OR candidate.state IN ('superseded', 'contradicted') AND candidate.state <> EXCLUDED.state;
+        """;
+
+    private const string DetermineState = """
+        WITH resolutions AS (
+            SELECT candidate.claim_observation_id, candidate.decision_observation_id,
+                   CASE WHEN EXISTS (
+                       SELECT FROM knowledge.identity_candidate AS other
+                       WHERE (other.method, other.rule_version) = (candidate.method, candidate.rule_version)
+                         AND other.state IN ('eligible', 'confirmed', 'ambiguous') AND (
+                           (other.claimant_id = candidate.claimant_id AND other.subject_id <> candidate.subject_id)
+                           OR (other.subject_id = candidate.subject_id AND other.claimant_id <> candidate.claimant_id)
+                           OR other.claimant_id = candidate.subject_id OR other.subject_id = candidate.claimant_id)
+                   ) THEN 'ambiguous' ELSE 'confirmed' END AS state
+            FROM knowledge.identity_candidate AS candidate
+            WHERE (candidate.method, candidate.rule_version) = (@method, @version)
+              AND candidate.state IN ('eligible', 'confirmed', 'ambiguous')
+              AND (candidate.claimant_id IN (SELECT id FROM resolution_affected)
+                   OR candidate.subject_id IN (SELECT id FROM resolution_affected))
+        )
+        UPDATE knowledge.identity_candidate AS candidate
+        SET state = resolution.state, evaluated_at = clock_timestamp()
+        FROM resolutions AS resolution
+        WHERE (candidate.method, candidate.rule_version) = (@method, @version)
+          AND (candidate.claim_observation_id, candidate.decision_observation_id) =
+              (resolution.claim_observation_id, resolution.decision_observation_id)
+          AND candidate.state <> resolution.state;
+        """;
+
+    private const string RecordTransitions = """
+        WITH tracked AS (
+            SELECT claim_observation_id, decision_observation_id, rule_version FROM resolution_previous
+            UNION
+            SELECT claim_observation_id, decision_observation_id, @version AS rule_version FROM resolution_evaluated
+        )
+        INSERT INTO knowledge.identity_resolution_transition (
+            claim_observation_id, decision_observation_id, method, rule_version, previous_state, current_state,
+            contradiction_observation_id)
+        SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.method,
+               candidate.rule_version, previous.state, candidate.state, candidate.contradiction_observation_id
+        FROM tracked
+        JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id, rule_version)
+        LEFT JOIN resolution_previous AS previous USING (claim_observation_id, decision_observation_id, rule_version)
+        WHERE candidate.method = @method
+          AND (candidate.state IS DISTINCT FROM previous.state
+               OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id);
+
+        DROP TABLE resolution_evaluated, resolution_affected, resolution_previous;
+        """;
+}
