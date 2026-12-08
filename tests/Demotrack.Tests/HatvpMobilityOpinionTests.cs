@@ -429,6 +429,120 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData("syndicat professionnel Atelier Nord (AN7)", "syndicat professionnel", "AN7")]
+    [InlineData("groupement d’intérêt économique (GIE) Atelier Nord, regroupant divers organismes de santé, de retraite et de prévoyance",
+        "groupement d'intérêt économique", null)]
+    public void KeepsTheExactProjectEmployerAndLegalFormRestricted(string employer, string legalForm, string? acronym)
+    {
+        var page = PreviousOfficePage($"L’intéressée souhaite rejoindre le {employer}, en qualité de directrice des opérations.");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(), new("hash", DateTimeOffset.UtcNow, subject));
+
+        var role = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => position.TemporalStatus == "planned");
+        Assert.False(role.Evidence.IsPublic);
+        Assert.Equal("directrice des opérations", role.Title);
+        var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(),
+            candidate => candidate.SourceEntityId == role.OrganizationKey);
+        Assert.Equal(("Atelier Nord", legalForm, acronym, false),
+            (organization.DisplayName, organization.OriginalType, organization.Acronym, organization.Evidence.IsPublic));
+        Assert.Null(subject.Employment);
+    }
+
+    [Fact]
+    public void KeepsTheCollectiveProjectWithTheApplicantAfterAnEllipticCabinetClause()
+    {
+        const string page = """
+            Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne Durand
+            LE PRESIDENT DE LA HAUTE AUTORITE,
+            Rend l’avis suivant :
+            1. Le ministre des sports a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+            de Madame Jeanne Durand, cheffe du cabinet de Monsieur Louis Martin, alors ministre chargé des sports,
+            du 7 juillet 2020 au 8 décembre 2021, puis de Madame Lucie Bertrand, alors secrétaire d’État chargée de la santé,
+            du 10 janvier au 21 mai 2022. L’intéressée souhaite rejoindre le syndicat professionnel Atelier Nord
+            en qualité de directrice générale.
+            I. La saisine
+            """;
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var office = Assert.Single(subject.Offices);
+        Assert.Equal("Page 1, paragraphe 1, phrase 1, proposition 1", office.Locator);
+        Assert.Equal("directrice générale", subject.PlannedMove?.Title);
+
+        var competingPerson = page.Replace("puis de Madame Lucie Bertrand,", "puis Madame Lucie Bertrand a rejoint le cabinet,", StringComparison.Ordinal);
+        var ambiguous = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(competingPerson, Number, OpinionOn));
+        Assert.Equal(office.Title, Assert.Single(ambiguous.Offices).Title);
+        Assert.Null(ambiguous.PlannedMove);
+    }
+
+    [Theory]
+    [InlineData("Madame Durand", "Atelier Nord", true)]
+    [InlineData("Madame Claire Durand", "Atelier Nord", false)]
+    [InlineData("Madame Durand", "Atelier Sud", false)]
+    public void PublishesAnAttestedGieRoleAndRestrictsAProjectOnlyForTheSameApplicantAndEmployer(
+        string projectApplicant, string projectEmployer, bool hasProject)
+    {
+        var page = CurrentGiePage(projectApplicant: projectApplicant, projectEmployer: projectEmployer);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(), new("hash", DateTimeOffset.UtcNow, subject));
+        var roles = snapshot.Observations.OfType<PositionObservation>().ToArray();
+
+        Assert.Equal("ministerial_cabinet", Assert.Single(roles, role => role.TemporalStatus == "ended").PositionKind);
+        var current = Assert.Single(roles, role => role.TemporalStatus == "observed_current");
+        Assert.Equal("directrice des relations institutionnelles", current.Title);
+        Assert.Equal(OpinionOn, current.Evidence.ObservedOn);
+        Assert.Equal("Page 1, visas et paragraphe 2, phrases 1 et 2", current.Evidence.Locator);
+        Assert.True(current.Evidence.IsPublic);
+        Assert.Null(current.EffectiveFrom);
+        Assert.Null(current.EffectiveTo);
+        Assert.Contains(new ObservationWithdrawalKey("document", CatalogueOpinion().ReferenceUrl), current.Evidence.WithdrawalKeys!);
+        var organizations = snapshot.Observations.OfType<OrganizationObservation>().ToArray();
+        Assert.Equal("Atelier Nord", Assert.Single(organizations, item => item.SourceEntityId == current.OrganizationKey).DisplayName);
+        if (!hasProject)
+        {
+            Assert.DoesNotContain(roles, role => role.TemporalStatus == "planned");
+            return;
+        }
+
+        var future = Assert.Single(roles, role => role.TemporalStatus == "planned");
+        Assert.False(future.Evidence.IsPublic);
+        Assert.Equal("directrice du secrétariat aux instances", future.Title);
+        Assert.Null(future.EffectiveFrom);
+        Assert.False(Assert.Single(organizations, item => item.SourceEntityId == future.OrganizationKey).Evidence.IsPublic);
+    }
+
+    [Theory]
+    [InlineData("L’intéressée", "exerce actuellement", "Madame Claire Durand", "12 avril 2024")]
+    [InlineData("L’intéressée", "exerce actuellement", "Madame Jeanne Durand", "13 avril 2024")]
+    [InlineData("Madame Claire Durand", "exerce actuellement", "Madame Jeanne Durand", "12 avril 2024")]
+    [InlineData("L’intéressée", "souhaite exercer", "Madame Jeanne Durand", "12 avril 2024")]
+    public void RequiresAnActualGieRoleAndTheSameApplicantInTheCitedOpinion(
+        string applicant, string verb, string priorApplicant, string priorDate)
+    {
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(
+            CurrentGiePage(applicant, verb, priorApplicant, priorDate), Number, OpinionOn));
+
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.Employment);
+        Assert.Null(subject.PlannedMove);
+    }
+
+    private static string CurrentGiePage(string applicant = "L’intéressée", string verb = "exerce actuellement",
+        string priorApplicant = "Madame Jeanne Durand", string priorDate = "12 avril 2024",
+        string projectApplicant = "Madame Durand", string projectEmployer = "Atelier Nord") => $"""
+        Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne Durand
+        LE PRESIDENT DE LA HAUTE AUTORITE,
+        Vu :
+        - l’avis n° 2024-185 du {priorDate} relatif à la mobilité professionnelle de {priorApplicant} ;
+        Rend l’avis suivant :
+        1. Le ministre des sports a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+        de Madame Jeanne Durand, qui a occupé, du 15 mai 2023 au 9 janvier 2024, le poste de conseillère
+        du cabinet de Monsieur Louis Martin, alors ministre des sports.
+        2. {applicant} {verb} les fonctions de directrice des relations institutionnelles au sein du groupement
+        d’intérêt économique (GIE) Atelier Nord. Ce projet a fait l’objet d’un avis de compatibilité avec réserve
+        de la Haute Autorité en date du 12 avril 2024. {projectApplicant} souhaite désormais occuper le poste de
+        directrice du secrétariat aux instances au sein du même GIE {projectEmployer}.
+        """;
+
+    [Theory]
     [InlineData("4 février", "", true)]
     [InlineData("31 février", "", false)]
     [InlineData("4 février", ", auprès de Monsieur Martin", false)]
@@ -1105,8 +1219,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:26:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:26:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:27:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:27:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
