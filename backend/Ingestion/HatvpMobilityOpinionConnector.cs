@@ -199,11 +199,22 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 var plannedSubject = planned.Groups["subject"].Value;
                 if (exactApplicant.IsMatch(plannedSubject) ||
                     (plannedSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase) &&
-                     lastUnambiguousOfficeSentence == sentences.Length - 2))
+                     (lastUnambiguousOfficeSentence == sentences.Length - 2 ||
+                      (sentences.Length > 1 && NamesApplicantInEarlierOffice(sentences[^2], namedApplicant)))))
                     move = ReadPlannedMove(planned, $"Page 1, paragraphe 1, phrase {sentences.Length}");
             }
         }
         return new HatvpMobilitySubject(given, family, offices.ToArray(), move);
+    }
+
+    private static bool NamesApplicantInEarlierOffice(string sentence, string applicantPattern)
+    {
+        const string clause = @"[^,.;!?]{1,150}";
+        var statement = Previous().Replace(sentence.Trim(), "");
+        var offices = $@"{OfficeNoun} {clause}, {Period}(?:, puis,? {Period}, (?:celles|celui) (?:de |d'){clause})?";
+        var namedOffice = CaseInsensitive($@"\A{applicantPattern} {OfficeVerb}, (?<description>au sein (?:de |du |des |d'){clause}, {offices})\z")
+            .Match(statement);
+        return namedOffice.Success && !NamedPerson().IsMatch(namedOffice.Groups["description"].Value);
     }
 
     private static HatvpPlannedMove? ReadPlannedMove(Match match, string locator)
@@ -337,6 +348,9 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex(@"\b(?:ou|alternativement|à défaut|ainsi que|chez|auprès|au sein|pour le compte|monsieur|madame|société|entreprise)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex OtherMove();
+
+    [GeneratedRegex(@"\b(?:Monsieur|Madame|Mademoiselle|Mme|Mlle)\b|\bM\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex NamedPerson();
 
     [GeneratedRegex(@"\A(?:(?:un |une |des )?(?:poste|emploi|activité|fonctions?|missions?)(?: (?:professionnel|professionnelle|salarié|salariée))?|salarié(?:e)?|cadre)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex GenericPlannedTitle();

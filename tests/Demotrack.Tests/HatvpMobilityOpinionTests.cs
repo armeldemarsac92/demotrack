@@ -121,6 +121,26 @@ public sealed class HatvpMobilityOpinionTests
         Assert.Null(subject.PlannedMove);
     }
 
+    [Theory]
+    [InlineData("Durand", "", true)]
+    [InlineData("Martin", "", false)]
+    [InlineData("Durand", " avant que Madame Martin ne lui succède", false)]
+    public void AssociatesTheProjectWithTheApplicantNamedInThePreviousOfficeSentence(
+        string familyName, string successor, bool belongsToApplicant)
+    {
+        var page = PreviousOfficePage($"Précédemment, Madame {familyName} occupait, au sein de la Commission des transports, " +
+            "les fonctions de chargée de mission, du 19 novembre 2020 au 31 janvier 2022, puis, du 1er février 2022 au 4 juillet 2022, " +
+            $"celles d’adjointe à la direction{successor}. " +
+            "L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations.");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+
+        Assert.Single(subject.Offices);
+        var expected = belongsToApplicant
+            ? new HatvpPlannedMove("directrice des opérations", "Atelier Nord", "Page 1, paragraphe 1, phrase 3", "société anonyme")
+            : null;
+        Assert.Equal(expected, subject.PlannedMove);
+    }
+
     [Fact]
     public void ReadsAStandaloneSecondParagraphNamingTheValidatedApplicant()
     {
@@ -275,8 +295,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:6:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:6:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:7:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:7:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
