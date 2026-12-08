@@ -799,6 +799,12 @@ La file habituelle a ensuite lu huit avis. L’un d’eux contenait une fonction
 
 Les huit avis ont été rejoués dans la copie de qualification. Un avis a livré cinq observations, dont une fonction antérieure corroborée par le JORF et un projet conservé en interne. La file a sélectionné Image 7 pour la vérification juridique, puis le site déclaré pour vérifier l’affiliation. L’Annuaire et le site ont fourni les preuves attendues. Les dix lots ont reçu un acquittement RabbitMQ. La recherche « D’un cabinet au lobbying », filtrée par Image 7, présente un parcours avec deux rattachements et les justificatifs de cinq sources. La fiche de l’employeur atteste une prise de poste en janvier 2026, au mois près. Le registre laisse la date de début de la représentation d’intérêts inconnue. Le corpus contient désormais quatre liens de carrière confirmés pour deux parcours déjà qualifiés sur d’autres corpus. [Annuaire des entreprises](https://recherche-entreprises.api.gouv.fr/search?q=532572112) · [Mentions légales](https://www.image7.fr/mentions-legales/) · [Fiche employeur](https://www.image7.fr/equipe/jules-lobry-deblyck/)
 
+### Décompte du corpus de qualification
+
+La commande `quality` restitue le décompte `corpus` dans le même instantané de lecture que les contrôles d’intégrité. Les lignes stockées couvrent toutes les éditions de la base. Pour les identités publiques, la commande compte les fiches des sources puis les identités canoniques après application du résolveur public et des exclusions. Une identité canonique est multisource quand ses fiches publiques proviennent de plusieurs sources distinctes. Les fonctions corroborées sont comptées par fonction distincte avec une preuve de nomination publique et courante.
+
+Après les enrichissements, la copie contient 1 029 855 observations stockées, dont 148 579 observations de type personne et 80 744 décisions nominatives. Les 147 355 fiches publiques des sources correspondent à 146 779 identités canoniques publiques, dont 146 253 monosources et 526 multisources. Le contrôle a compté 58 fonctions corroborées et aucune décision d’identité confirmée sans preuve courante.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

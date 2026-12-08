@@ -153,8 +153,43 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var report = await results.ReadSingleAsync<IntegrityReport>();
         var decisionCounts = (await results.ReadAsync<IdentityDecisionCount>()).AsList();
         var enrichment = (await results.ReadAsync<EnrichmentOutcomeCount>()).AsList();
+
+        var corpus = await connection.QuerySingleAsync<CorpusCounts>(new CommandDefinition("""
+            WITH public_identities AS MATERIALIZED (
+                SELECT entity_id, source FROM read_model.identity
+            ), potential_aliases AS (
+                SELECT DISTINCT alias_id FROM knowledge.identity_link_candidate_endpoints
+            ), resolved_aliases AS MATERIALIZED (
+                SELECT member.entity_id, resolved.entity_id AS anchor_id
+                FROM potential_aliases AS candidate
+                JOIN public_identities AS member ON member.entity_id = candidate.alias_id
+                CROSS JOIN LATERAL read_model.resolve_graph_node(member.entity_id) AS resolved
+            ), canonical_sources AS (
+                SELECT count(DISTINCT member.source) AS source_count
+                FROM public_identities AS member
+                LEFT JOIN resolved_aliases AS alias USING (entity_id)
+                GROUP BY coalesce(alias.anchor_id, member.entity_id)
+            ), reconciled_positions AS (
+                SELECT DISTINCT position_observation_id
+                FROM knowledge.position_fact_evidence
+                WHERE kind = 'appointment'
+            )
+            SELECT (SELECT count(*) FROM ingestion.observation) AS StoredObservationRowsAllEditions,
+                   (SELECT count(*) FROM ingestion.person_observation) AS StoredPersonObservationRowsAllEditions,
+                   (SELECT count(*) FROM ingestion.nominal_decision_observation) AS StoredNominalDecisionObservationRowsAllEditions,
+                   (SELECT count(*) FROM public_identities) AS PublicSourceIdentities,
+                   count(*) AS PublicCanonicalIdentities,
+                   count(*) FILTER (WHERE source_count = 1) AS PublicSingleSourceCanonicalIdentities,
+                   count(*) FILTER (WHERE source_count > 1) AS PublicMultisourceCanonicalIdentities,
+                   (SELECT count(*) FROM reconciled_positions AS position
+                    WHERE EXISTS (
+                        SELECT FROM read_model.position_fact_evidence_at(position.position_observation_id) AS proof
+                        WHERE proof.kind = 'appointment'
+                    )) AS PositionsWithCurrentPublicReconciledNominationEvidence
+            FROM canonical_sources;
+            """, transaction: transaction, commandTimeout: 120, cancellationToken: token));
         await transaction.CommitAsync(token);
-        return report with { IdentityDecisions = decisionCounts, Enrichment = enrichment };
+        return report with { IdentityDecisions = decisionCounts, Enrichment = enrichment, Corpus = corpus };
     }
 
     public async Task<IReadOnlyList<DocumentaryReviewCount>> DocumentaryReviewStatusAsync(CancellationToken token)
@@ -354,7 +389,13 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     {
         public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
+        public CorpusCounts Corpus { get; init; } = new(0, 0, 0, 0, 0, 0, 0, 0);
     }
+
+    public sealed record CorpusCounts(long StoredObservationRowsAllEditions, long StoredPersonObservationRowsAllEditions,
+        long StoredNominalDecisionObservationRowsAllEditions, long PublicSourceIdentities, long PublicCanonicalIdentities,
+        long PublicSingleSourceCanonicalIdentities, long PublicMultisourceCanonicalIdentities,
+        long PositionsWithCurrentPublicReconciledNominationEvidence);
 
     private const string RedactCadaAssertions = """
         INSERT INTO ingestion.withdrawal (source, scope, external_id)
