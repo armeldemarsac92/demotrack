@@ -17,10 +17,11 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                 return Results.NotFound();
             }
 
+            var anchors = rows.Where(row => row.AliasId == id).Select(row => row.CanonicalId).Distinct().Take(2).ToArray();
             return Results.Ok(new
             {
                 id,
-                rows[0].CanonicalId,
+                canonicalId = anchors.Length == 1 ? anchors[0] : id,
                 links = rows.Where(row => row.AliasId.HasValue).Select(row => new
                 {
                     row.AliasId, row.ClaimEvidenceId, row.DecisionEvidenceId, row.ClaimLocator,
@@ -86,8 +87,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
         // The views expand several proof types. Compiling them dominates a lookup by one identity.
         await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
             cancellationToken: cancellationToken));
-        var rows = (await connection.QueryAsync<IdentityLinkRow>(new CommandDefinition(EntityScope + """
-            SELECT entity_scope.canonical_id AS CanonicalId, proof.alias_id AS AliasId,
+        var rows = (await connection.QueryAsync<IdentityLinkRow>(new CommandDefinition("""
+            SELECT coalesce(proof.canonical_id, requested.entity_id) AS CanonicalId, proof.alias_id AS AliasId,
                    proof.claim_observation_id AS ClaimEvidenceId, proof.decision_observation_id AS DecisionEvidenceId,
                    CASE WHEN proof.claim_observation_id IS NOT NULL THEN proof.canonical_locator END AS ClaimLocator,
                    proof.decision_locator AS DecisionLocator,
@@ -100,7 +101,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                    proof.alias_document_id AS AliasDocumentId, proof.alias_document_key AS AliasDocumentKey,
                    proof.alias_source AS AliasSource, proof.hatvp_proof_json AS HatvpProofJson,
                    proof.documentary_proofs_json AS DocumentaryProofsJson
-            FROM entity_scope
+            FROM read_model.identity AS requested
             LEFT JOIN LATERAL (
                 SELECT link.*, canonical.locator AS canonical_locator, alias.locator AS alias_locator,
                        CASE WHEN link.decision_observation_id = alias.id THEN alias.locator ELSE act.locator END AS decision_locator,
@@ -191,6 +192,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                     OR (link.method = 'nominal_document' AND link.reference_id IS NULL)
                 WHERE link.canonical_id = @id OR link.alias_id = @id
             ) AS proof ON true
+            WHERE requested.entity_id = @id
             ORDER BY proof.alias_id, proof.canonical_observation_id, proof.alias_observation_id, proof.rule_version
             """, new { id }, transaction, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
         await transaction.CommitAsync(cancellationToken);
