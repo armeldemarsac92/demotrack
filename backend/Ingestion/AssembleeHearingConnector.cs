@@ -16,7 +16,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     internal static readonly Uri CatalogueUrl = new(
         "https://data.assemblee-nationale.fr/static/openData/repository/17/loi/dossiers_legislatifs/Dossiers_Legislatifs.json.zip");
     private const string DocumentDirectory = "json/document/";
-    private const int MaxWindowDays = 31;
+    internal const int MaxWindowDays = 31;
     private const int MaxCatalogueBytes = 32 * 1024 * 1024;
     private const int MaxEntryBytes = 1024 * 1024;
     private const int MaxCatalogueEntries = 20_000;

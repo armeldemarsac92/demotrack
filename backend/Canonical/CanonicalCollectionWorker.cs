@@ -108,8 +108,14 @@ internal sealed class CanonicalCollectionWorker(
             if (lease.Attempts > options.MaxAttempts)
                 return new CollectionCompletion("attempts-exhausted", null, null, null);
             var result = await imports.ImportAsync(lease.Source, lease.Selector, token, lease);
-            var retry = lease.Source == SenatHearingObservations.Source && result.Outcome == "partial"
-                ? RetryDelay(lease.Attempts) : null;
+            var retryableHearingResult = (lease.Source, result.Outcome) switch
+            {
+                (SenatHearingObservations.Source, "partial") => true,
+                (AssembleeHearingConnector.Source, "partial" or "invalid-edition") =>
+                    CanonicalImports.ParseHearingPublicationWindow(lease.Selector).HasValue,
+                _ => false
+            };
+            var retry = retryableHearingResult ? RetryDelay(lease.Attempts) : null;
             return new CollectionCompletion(result.Outcome, result.Revision > 0 ? result.Revision : null, retry, null);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

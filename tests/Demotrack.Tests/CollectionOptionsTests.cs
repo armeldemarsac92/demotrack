@@ -63,6 +63,34 @@ public sealed class CollectionOptionsTests
     }
 
     [Theory]
+    [InlineData("publication:2025-01-17..2025-01-17", true)]
+    [InlineData("publication:2025-01-01..2025-01-31", true)]
+    [InlineData("publication:2025-01-01..2025-02-01", false)]
+    [InlineData("publication:2025-01-17..2025-01-16", false)]
+    [InlineData("publication:2025-01-17..2025-01-17/RAPPANR5L17B0468", false)]
+    public void AssemblyPublicationBackfillsUseBoundedCatalogueWindows(string selector, bool supported)
+    {
+        var source = AssembleeHearingConnector.Source;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:Collection:Jobs:0:Source"] = source,
+            ["Canonical:Collection:Jobs:0:Selector"] = selector
+        }).Build();
+
+        Assert.Equal(supported, CanonicalImports.IsSupported(source, selector));
+        if (!supported)
+        {
+            Assert.Throws<InvalidOperationException>(() => CanonicalCollectionOptions.Read(configuration));
+            return;
+        }
+
+        var configured = Assert.Single(CanonicalCollectionOptions.Read(configuration).Schedules);
+        Assert.Equal(selector, configured.Selector);
+        Assert.Equal(AssembleeConnector.Source, configured.Provider);
+        Assert.Null(configured.Interval);
+    }
+
+    [Theory]
     [InlineData("/rap/l25-520/l25-5207.html")]
     [InlineData("2025-01-01..2025-01-31")]
     public void SenateHearingsUseTheDailySenateScheduleAndAllowExplicitBackfills(string selector)

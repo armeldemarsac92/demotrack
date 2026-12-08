@@ -31,8 +31,9 @@ internal sealed record CanonicalCollectionOptions(
         var selector = entry["Selector"] ?? "";
         if (source == EntrepriseConnector.Source)
             throw new InvalidOperationException("La collecte automatique des entreprises utilise la file d’enrichissement.");
-        if (source == AssembleeHearingConnector.Source && selector != "auto")
-            throw new InvalidOperationException("La collecte automatique des auditions de l’Assemblée utilise le sélecteur auto.");
+        if (source == AssembleeHearingConnector.Source && selector != "auto"
+            && !CanonicalImports.ParseHearingPublicationWindow(selector).HasValue)
+            throw new InvalidOperationException("La collecte planifiée des auditions de l’Assemblée utilise auto ou une fenêtre de publication web.");
         if (!CanonicalImports.IsSupported(source, selector))
             throw new InvalidOperationException($"La collecte configurée sous {entry.Path} est invalide.");
 

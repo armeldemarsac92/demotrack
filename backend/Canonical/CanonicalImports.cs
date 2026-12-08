@@ -21,6 +21,7 @@ internal sealed class CanonicalImports(
     private const int JorfCatchUpLimit = 3;
     private const int HearingReportLimit = 64;
     private const int HearingPublicationDays = 7;
+    private const string HearingPublicationPrefix = "publication:";
 
     public static bool IsSupported(string source, string selector) => source switch
     {
@@ -31,7 +32,8 @@ internal sealed class CanonicalImports(
             (selector.Length == 7 && DateOnly.TryParseExact(selector + "-01", "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _)),
         JorfConnector.Source => selector is "" or "auto" || JorfConnector.IsArchiveSelector(selector),
-        AssembleeHearingConnector.Source => selector == "auto" || ParseHearingSelector(selector).HasValue,
+        AssembleeHearingConnector.Source => selector == "auto" || ParseHearingSelector(selector).HasValue
+            || ParseHearingPublicationWindow(selector).HasValue,
         SenatHearingObservations.Source => selector == "auto" || SenatHearingObservations.IsSupportedSelector(selector) ||
             SenatHearingObservations.ParseArchiveSelector(selector).HasValue,
         CanonicalHatvpParliamentIdentity.Source => selector == "" || (int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture,
@@ -115,16 +117,41 @@ internal sealed class CanonicalImports(
         return reportKey is null || AssembleeHearingConnector.IsReportKey(reportKey) ? (date, reportKey) : null;
     }
 
+    internal static (DateOnly From, DateOnly Through)? ParseHearingPublicationWindow(string selector)
+    {
+        if (!selector.StartsWith(HearingPublicationPrefix, StringComparison.Ordinal))
+            return null;
+
+        var dates = selector[HearingPublicationPrefix.Length..].Split("..", 2);
+        if (dates.Length != 2 ||
+            !DateOnly.TryParseExact(dates[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var from) ||
+            !DateOnly.TryParseExact(dates[1], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var through) ||
+            through.DayNumber - from.DayNumber is < 0 or >= AssembleeHearingConnector.MaxWindowDays)
+            return null;
+
+        return (from, through);
+    }
+
     private async Task<SnapshotResult> ImportAssembleeHearingsAsync(
         string selector, CancellationToken token, CollectionLease? lease)
     {
-        if (selector == "auto")
+        var today = AssembleeHearingConnector.CivilDate(clock.GetUtcNow());
+        var recent = selector == "auto";
+        var window = recent
+            ? (From: today.AddDays(1 - HearingPublicationDays), Through: today)
+            : ParseHearingPublicationWindow(selector);
+        if (window is { } publication)
         {
-            var today = AssembleeHearingConnector.CivilDate(clock.GetUtcNow());
-            var recent = await hearings.ReadPublishedCatalogueAsync(today.AddDays(1 - HearingPublicationDays), today, token);
-            foreach (var key in recent.InvalidPublications)
+            if (publication.Through > today)
+                throw new InvalidDataException("La fenêtre de publication des rapports de l’Assemblée se termine dans le futur.");
+
+            var editions = await hearings.ReadPublishedCatalogueAsync(publication.From, publication.Through, token);
+            if (!recent && editions.Reports.Count > HearingReportLimit)
+                throw new InvalidDataException($"Le catalogue indique {editions.Reports.Count} rapports pour cette fenêtre, au-delà de la limite de {HearingReportLimit}. Réduisez la fenêtre de publication.");
+
+            foreach (var key in editions.InvalidPublications)
                 logger.LogWarning("Rapport d’audition {Report} non importé. La date de publication web est invalide.", key);
-            return await ImportHearingReportsAsync(recent.Reports, token, lease, recent.InvalidPublications.Count > 0);
+            return await ImportHearingReportsAsync(editions.Reports, token, lease, editions.InvalidPublications.Count > 0);
         }
 
         var (depositedOn, reportKey) = ParseHearingSelector(selector)!.Value;
