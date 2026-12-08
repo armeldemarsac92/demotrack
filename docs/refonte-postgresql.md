@@ -675,6 +675,8 @@ La version des preuves avance indépendamment de l’identifiant du document. Si
 
 Deux pistes réelles issues des corpus locaux ont permis de reproduire le défaut sur un SIREN et un site employeur après mise à l’état d’épuisement. L’ancien déclenchement laissait les deux demandes sans date de reprise. Sur PostgreSQL isolé, les opérations de file ont vérifié la reprise, le rejeu sans doublon, la libération et l’expiration du bail, la temporisation fournisseur et le retrait. Le retour des mêmes pièces après disparition du besoin relance la recherche et invalide encore un ancien bail. La reconstruction native de la source d’affiliation a réadmis le site du corpus sans appel au fournisseur pendant cette qualification.
 
+Après la reconstruction, `canonical enrich employer-affiliation` a sélectionné la demande réadmise depuis la file. Le site employeur a confirmé un lot positif déjà accepté. Le contrôle a actualisé sa date de confirmation et programmé le prochain examen à 30 jours.
+
 ## Résolution des alias par identifiant fournisseur
 
 La migration 134 vérifie directement la preuve publique de l’Assemblée lorsqu’un alias relève uniquement de l’identifiant fournisseur. Elle applique le contrôle d’exclusion commun et reprend la résolution complète si une autre méthode peut établir un lien. La comparaison SQL donne les mêmes résultats pour les 548 alias candidats du corpus. Une exclusion temporaire a fait réapparaître l’alias comme identité distincte, puis sa restauration a rétabli le rapprochement. Les dix réponses HTTP du scénario de charge sont identiques avant et après la migration.
