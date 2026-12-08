@@ -55,10 +55,12 @@ const labels = {
   lobbying_documented_management: "Voir les pièces du rapprochement avec le répertoire HATVP",
   documented_parliamentary_career: "Voir les pièces du parcours après l’Assemblée",
   lobbying_documented_cabinet: "Voir les preuves du passage du cabinet à la représentation d’intérêts",
+  official_position_affiliation: "Voir les preuves du rapprochement avec l’annuaire de l’État",
 };
 
 const proofLabels = {
   directory_affiliation: ["Affectation dans l’annuaire de l’État", "administrative"],
+  hearing_affiliation: ["Fonction attestée en audition à l’Assemblée nationale", "parliamentary-record"],
   former_office: ["Fonction antérieure documentée par la HATVP", "administrative"],
   appointment: ["Acte de nomination au Journal officiel", "official-act"],
   appointment_issuer: ["Autorité et signature de l’acte", "official-act"],
@@ -121,7 +123,7 @@ function identitySources(link: IdentityLink): Evidence[] {
   if ((method === "nominal_document" && link.evidenceBasis === "independent_appointment") ||
       method === "government_appointment" || method === "senate_biography_mandates" ||
       method === "lobbying_documented_management" || method === "documented_parliamentary_career" ||
-      method === "lobbying_documented_cabinet") {
+      method === "lobbying_documented_cabinet" || method === "official_position_affiliation") {
     return (link.documentaryProofs ?? []).map((proof) => {
       const [title, nature] = proofLabels[proof.kind];
       return {

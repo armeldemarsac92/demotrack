@@ -84,6 +84,15 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 UNION ALL
                 SELECT candidate.claim_observation_id
                 FROM knowledge.identity_candidate AS candidate
+                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('official_position_affiliation', 1)
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.official_position_affiliation_link_evidence AS proof
+                      WHERE (proof.claim_observation_id, proof.decision_observation_id) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id)
+                  )
+                UNION ALL
+                SELECT candidate.claim_observation_id
+                FROM knowledge.identity_candidate AS candidate
                 WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('documented_lobbying_career', 1)
                   AND NOT EXISTS (
                       SELECT FROM read_model.identity_link AS proof
@@ -311,6 +320,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, biographySource, cancellationToken);
             if (upstreamIdentityChanged || LobbyingDocumentaryIdentityProjection.UsesSource(source))
                 await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, cancellationToken);
+            await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);

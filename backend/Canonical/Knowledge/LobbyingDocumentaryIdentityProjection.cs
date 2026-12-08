@@ -51,8 +51,11 @@ internal static class LobbyingDocumentaryIdentityProjection
             var proofEvaluations = (await evaluated.ReadAsync<(long ClaimId, long DecisionId, bool Changed, string? CompetitionScope)>())
                 .ToDictionary(row => (row.ClaimId, row.DecisionId), row => new IdentityProofEvaluation(row.Changed, row.CompetitionScope));
             await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, affected, candidates, token, proofEvaluations);
-            await connection.ExecuteAsync(new CommandDefinition(RecordProofs + ProjectProofs,
+            var hearingAliases = (await connection.QueryAsync<Guid>(new CommandDefinition(RecordProofs + PrepareProofs,
+                parameters, transaction, cancellationToken: token))).ToArray();
+            await connection.ExecuteAsync(new CommandDefinition(PublishProofs,
                 parameters, transaction, cancellationToken: token));
+            await OfficialPositionAffiliationRule.RefreshCompetingLinksAsync(connection, transaction, hearingAliases, token);
         }
 
         if (rebuild)
@@ -241,7 +244,7 @@ internal static class LobbyingDocumentaryIdentityProjection
         ON CONFLICT DO NOTHING;
         """;
 
-    private const string ProjectProofs = """
+    private const string PrepareProofs = """
         CREATE TEMP TABLE lobbying_documentary_confirmed ON COMMIT DROP AS
         SELECT staged.proof, staged.canonical_id, staged.alias_id
         FROM lobbying_documentary_evidence AS staged
@@ -250,6 +253,25 @@ internal static class LobbyingDocumentaryIdentityProjection
                (staged.canonical_observation_id, staged.alias_observation_id, staged.canonical_id, staged.alias_id)
         WHERE (decision.method, decision.rule_version) = (@Method, @Version) AND decision.state = 'confirmed';
 
+        SELECT changed.alias_id FROM (
+            SELECT published.alias_id FROM knowledge.lobbying_documented_identity_link AS published
+            WHERE NOT EXISTS (
+                SELECT FROM lobbying_documentary_confirmed AS staged
+                WHERE (staged.canonical_id, staged.alias_id) = (published.canonical_id, published.alias_id)
+                  AND staged.proof = published
+            )
+            UNION
+            SELECT staged.alias_id FROM lobbying_documentary_confirmed AS staged
+            WHERE NOT EXISTS (
+                SELECT FROM knowledge.lobbying_documented_identity_link AS published
+                WHERE (staged.canonical_id, staged.alias_id) = (published.canonical_id, published.alias_id)
+                  AND staged.proof = published
+            )
+        ) AS changed
+        JOIN knowledge.identity AS member ON member.id = changed.alias_id AND member.source = 'assemblee-hearings';
+        """;
+
+    private const string PublishProofs = """
         -- Documentary graph pairs follow the deletion and insertion of changed proof rows.
         DELETE FROM knowledge.lobbying_documented_identity_link AS published
         WHERE NOT EXISTS (

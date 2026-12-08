@@ -101,6 +101,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 if (nominalAffected || parliamentAffected || LobbyingDocumentaryIdentityProjection.UsesSource(message.Source))
                     await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token, rebuild);
             }
+            await OfficialPositionAffiliationRule.RefreshPublicationAsync(connection, transaction, message.Source, scope, token);
             // The original consumer committed these durable requests with its receipt.
             if (!current.Received)
                 await EnrichmentAdmission.QueueAsync(connection, transaction, message, token);
