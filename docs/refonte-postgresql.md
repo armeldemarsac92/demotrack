@@ -631,6 +631,8 @@ La fiche et la chronologie affichent la date d’effet de l’acte avec son lien
 
 Le corpus de charge contient 55 preuves de nomination, dont 54 paires DILA–JORF avec citation. L’API et Next.js ont rendu la date d’effet et la pièce JORF. Sur une copie du corpus historique, l’exclusion a masqué la pièce avec le même identifiant de fonction. La restauration a rendu la même réponse. Le retrait de l’acte JORF a supprimé la ligne dérivée et la preuve a conservé son statut HTTP 404 après reconstruction DILA et JORF. Une seconde reconstruction a réparé une ligne dérivée manquante sur la copie. `quality` a détecté puis ramené la divergence à zéro. Les empreintes des migrations du corpus historique ont été vérifiées avant de créer la copie utilisée pour ces tests.
 
+Les lectures recherchent en premier les identifiants de fonctions qui ont une décision de rapprochement nominatif. La recherche des pièces se limite ensuite à ces identifiants. Au palier local à 100 utilisateurs, les 1 137 requêtes ont répondu HTTP 200 après cet ajustement. La chronologie atteint 100 ms au p95 contre 197 ms lors du premier palier après l’ajout des preuves. Le multicritère et l’expansion du graphe atteignent respectivement 1 035 ms et 428 ms et restent au-dessus de leurs seuils. Les deux essais ont utilisé le même scénario sans import simultané.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

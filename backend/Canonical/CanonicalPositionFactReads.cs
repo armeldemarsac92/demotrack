@@ -13,7 +13,16 @@ internal static class CanonicalPositionFactReads
             return;
 
         var ids = positions.Select(position => position.EvidenceId).Distinct().ToArray();
-        using var rows = await connection.QueryMultipleAsync(new CommandDefinition(Facts, new { ids }, transaction,
+        // Keep revoked candidates in the lookup so that the surviving function keeps its fact identifier.
+        var supported = (await connection.QueryAsync<long>(new CommandDefinition("""
+            SELECT DISTINCT claim_observation_id
+            FROM knowledge.identity_candidate
+            WHERE claim_observation_id = ANY(@ids) AND (method, rule_version) = ('nominal_document', 2)
+            """, new { ids }, transaction, commandTimeout: 2, cancellationToken: token))).ToArray();
+        if (supported.Length == 0)
+            return;
+
+        using var rows = await connection.QueryMultipleAsync(new CommandDefinition(Facts, new { ids = supported }, transaction,
             commandTimeout: 2, cancellationToken: token));
         var factIds = (await rows.ReadAsync<FactKey>()).ToDictionary(row => row.EvidenceId, row => row.FactId);
         var evidence = (await rows.ReadAsync<Evidence>()).ToLookup(row => row.PositionEvidenceId);
@@ -39,11 +48,6 @@ internal static class CanonicalPositionFactReads
         SELECT edge.observation_id AS EvidenceId, min(edge.edge_id) AS FactId
         FROM read_model.graph_edge AS edge
         WHERE edge.observation_id = ANY(@ids) AND edge.fact_kind = 'position'
-          AND EXISTS (
-              SELECT FROM knowledge.identity_candidate AS decision
-              WHERE (decision.claim_observation_id, decision.method, decision.rule_version) =
-                    (edge.observation_id, 'nominal_document', 2)
-          )
           AND read_model.ordinary_graph_edge_is_public(edge)
         GROUP BY edge.observation_id;
 
