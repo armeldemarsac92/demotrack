@@ -15,7 +15,11 @@ internal static class OfficialPositionAffiliationRule
         var edition = new { Method, Version, message.ImportId, message.Source, scope };
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasAffiliationPositions, edition,
             transaction, cancellationToken: token)))
+        {
             await RefreshAsync(connection, transaction, ChangedEdition, edition, token);
+            await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.official_affiliation_recheck",
+                transaction: transaction, cancellationToken: token));
+        }
     }
 
     public static Task RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
@@ -67,6 +71,8 @@ internal static class OfficialPositionAffiliationRule
             SELECT FROM ingestion.position_observation
             WHERE batch_id = @ImportId AND affiliation_identity_role IS NOT NULL
         ) OR EXISTS (
+            SELECT FROM knowledge.official_affiliation_recheck
+        ) OR EXISTS (
         """ + EditionLinks + ")";
 
     private const string ChangedEdition = """
@@ -85,6 +91,8 @@ internal static class OfficialPositionAffiliationRule
         UNION
         SELECT candidate.claimant_id FROM new_mentions AS mention
         CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(@scope, NULL, mention.people) AS candidate
+        UNION
+        SELECT claimant_id FROM knowledge.official_affiliation_recheck
         UNION
         """ + "\n" + EditionLinks;
 
