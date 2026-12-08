@@ -533,6 +533,8 @@ Quatre enrichissements d’avis HATVP ont eu lieu lors du palier à 100 utilisat
 
 Le palier à 10 franchit les seuils de la chronologie, des relations directes, du texte, de l’expansion et du chemin sur 10 à 11 réponses par route. Les fiches et la recherche multicritère restent au-delà de leurs seuils. Les paliers supérieurs saturent l’admission et la recherche d’employeurs communs déclenche trois expirations SQL à 500 utilisateurs. La qualification finale reste ouverte, notamment pour le débit de résolution sous charge et les lectures sur un corpus contenant des transitions positives.
 
+Après ces paliers, la recherche d’employeurs communs a remplacé le parcours de tous les liens d’identité par une recherche de voisins sur les personnes candidates. Elle conserve les justificatifs publics et le minimum de deux personnes distinctes. Sur la même base, la réponse complète est restée identique pour la liste, la sélection d’un employeur et la lecture à partir de la deuxième fonction. Hors charge, la liste est passée de 6,22 à 4,34 secondes et la lecture ciblée de 6,18 à 2,73 secondes. Ces mesures ponctuelles ne permettent pas d’établir le p95 après correction.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

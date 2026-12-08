@@ -141,18 +141,13 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
     private const string EmployerPageSql = """
         WITH possible_employments AS MATERIALIZED (
             SELECT * FROM read_model.shared_employment_candidate
-        ), linked_people AS MATERIALIZED (
-            SELECT alias_id AS id FROM read_model.identity_link
-            UNION
-            SELECT canonical_id FROM read_model.identity_link
         ), candidates AS MATERIALIZED (
             SELECT employment.*
             FROM possible_employments AS employment
-            WHERE employment.person_id IN (SELECT id FROM linked_people)
-               OR EXISTS (
-                   SELECT FROM read_model.career_fact AS fact
-                   WHERE fact.person_id = employment.person_id AND fact.institutional
-               )
+            WHERE EXISTS (
+                SELECT FROM read_model.career_fact AS fact
+                WHERE fact.person_id = employment.person_id AND fact.institutional
+            ) OR EXISTS (SELECT FROM read_model.identity_link_neighbors(employment.person_id))
         ), identity_seeds AS (
             SELECT person_id AS id FROM candidates
             UNION
