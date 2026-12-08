@@ -851,10 +851,20 @@ Les contrôles ont vérifié que le retrait de l’article suspend sa corroborat
 
 Le contrôle d’intégrité a retrouvé 64 preuves de fonction, cinq liens de carrière confirmés pour trois parcours et les deux candidatures nominales ambiguës. La lecture d’identité a atteint son délai de deux secondes pendant des contrôles simultanés. Le contrôle isolé a restitué tous les justificatifs attendus.
 
+## Démarrage sur PostgreSQL vierge
+
+Sur l’arbre `893af29`, le worker a initialisé une base PostgreSQL vide en appliquant les 159 migrations disponibles jusqu’à la migration 160. L’API a répondu `ready` et le worker a ouvert son consommateur sur un RabbitMQ isolé. Le catalogue HATVP importé par `import ethics` a publié 842 observations sans rejet. À partir du catalogue, le worker d’enrichissement, activé sans collectes planifiées, a traité 15 avis officiels avant l’arrêt de l’essai. Quatre avis ont fourni des éléments documentaires et onze n’ont fourni aucun élément reconnu. Une demande en cours lors de l’arrêt est restée en file. Les 16 lots publiés, catalogue compris, ont chacun un reçu du consommateur de projection. [Catalogue HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/)
+
+L’API de la base vierge a servi les avis du catalogue et une ancienne fonction de conseiller en communication extraite par le worker. Le justificatif public de la fonction renvoie le même PDF et localise la première proposition du premier paragraphe en page 1. L’essai couvre ici l’API, le worker, PostgreSQL, RabbitMQ et l’extraction documentaire. [Avis HATVP n° 2025-384](https://www.hatvp.fr/wordpress/wp-content/uploads/2025/12/2025-384-Jean-Bapiste-Doat-II.pdf)
+
+Sur le corpus restauré, la file prioritaire a sélectionné douze dossiers déjà connus, sans pré-sélection de personne. Les douze révisions ont été publiées et acquittées. Les six dossiers documentés ont produit six observations de fonction projetées. Les six autres n’ont fourni aucun élément reconnu. Ce lot vérifie le réexamen des dossiers existants.
+
+La revue de modularité a relevé que l’Annuaire du Conseil régional a réutilisé la projection des fonctions et du graphe, tandis que le rapprochement des auditions dépend encore d’une règle et de vues qui nomment le couple Assemblée–DILA. L’extraction et les preuves de ces rapprochements sont vérifiées. La résolution des fonctions doit encore accepter une source de même nature à partir de ses observations et de ses capacités, sans nouvelle chaîne propre à cette source.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
 2. Étendre les rapprochements qui permettent de retrouver les fonctions antérieures des représentants d’intérêts. Poursuivre la qualification des homonymes, des corrections de périodes et de l’annulation des rapprochements lorsque leurs preuves disparaissent.
-3. Étendre le réexamen automatique des observations à leurs preuves et aux rapprochements qu’elles affectent. Qualifier les mises à jour automatiques sur plusieurs éditions de chaque source prioritaire et rendre visibles les retards de collecte et de publication.
+3. Généraliser la résolution des fonctions officielles au-delà du couple Assemblée–DILA et démontrer la prise en charge d’une source officielle indépendante. Étendre le réexamen automatique des observations à leurs preuves et aux rapprochements qu’elles affectent. Qualifier les mises à jour automatiques sur plusieurs éditions de chaque source prioritaire et rendre visibles les retards de collecte et de publication.
 4. Étendre la recherche d’employeurs communs aux entreprises à partir de pièces attestant à la fois l’emploi et le SIREN. Compléter les transitions professionnelles et les activités nominatives de représentation d’intérêts lorsque les sources les attestent.
-5. Étendre les liens publics aux autres preuves spécialisées. Qualifier les parcours, les retraits après reconstruction et la charge sur le corpus complet, puis réunir les changements et le rapport de qualification dans la proposition de fusion consolidée.
+5. Étendre les liens publics aux autres preuves spécialisées. Qualifier les parcours et les retraits après reconstruction, puis réunir les changements et le rapport de qualification dans la proposition de fusion consolidée. Les essais de performance PostgreSQL sur le corpus complet sont en pause.
