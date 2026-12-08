@@ -70,6 +70,9 @@ internal sealed class CanonicalIdentityExclusions(NpgsqlDataSource dataSource)
         && identity.SourceEntityId is { Length: > 0 and <= 256 } key
         && !key.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))
         && (source == LobbyingConnector.Source && LobbyingPeopleObservations.IsNamedPersonKey(key)
+            || source == HatvpMobilityOpinionObservations.Source
+                && key.StartsWith(HatvpMobilityOpinionObservations.Source + ":ethics:", StringComparison.Ordinal)
+                && key.EndsWith(":subject", StringComparison.Ordinal)
             || key.Contains(":person:", StringComparison.Ordinal) && !key.EndsWith(":person:", StringComparison.Ordinal));
 
     private const string InputPairs = """

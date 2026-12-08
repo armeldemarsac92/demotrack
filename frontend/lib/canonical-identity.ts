@@ -78,6 +78,8 @@ const proofLabels = {
   former_ministerial_cabinet: ["Période en cabinet documentée par la HATVP", "administrative"],
   cabinet_mobility_opinion: ["Avis de mobilité de la HATVP", "official-act"],
   cabinet_report_role: ["Fonction attestée par l’Assemblée nationale", "parliamentary-record"],
+  cabinet_report_organization: ["Organisation citée dans le rapport de l’Assemblée nationale", "parliamentary-record"],
+  cabinet_report_actor: ["Personne entendue par l’Assemblée nationale", "parliamentary-record"],
   cabinet_registry_siren: ["SIREN vérifié dans l’Annuaire des entreprises", "administrative"],
   assembly_archive_mandate: ["Mandat dans la fiche de l’Assemblée nationale", "parliamentary-record"],
   assembly_actor: ["Identité dans l’export de l’Assemblée nationale", "parliamentary-record"],
@@ -87,6 +89,7 @@ const proofLabels = {
 const producers: Record<string, string> = {
   assemblee: "Assemblée nationale",
   "assemblee-archives": "Assemblée nationale",
+  "assemblee-hearings": "Assemblée nationale",
   dila: "Direction de l’information légale et administrative",
   hatvp: "Haute Autorité pour la transparence de la vie publique",
   jorf: "Journal officiel de la République française",

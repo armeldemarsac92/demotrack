@@ -8,16 +8,31 @@ internal static class LobbyingDocumentaryIdentityProjection
 {
     private const string Method = IdentityResolution.DocumentedLobbyingCareer;
     private const int Version = 1;
+    private const int EmployerLookupPriority = 90;
 
     public static bool UsesSource(string? source) => source is
         LobbyingConnector.Source or HistoricalManualSources.DocumentedTransitions or JorfConnector.Source
         or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or AssembleeVotes.Source
-        or DilaConnector.Source or HatvpConnector.Source or SenatConnector.Source or SenatVotes.Source;
+        or DilaConnector.Source or HatvpConnector.Source or SenatConnector.Source or SenatVotes.Source
+        or EthicsConnector.Source or HatvpMobilityOpinionObservations.Source or AssembleeHearingConnector.Source
+        or EntrepriseConnector.Source;
+
+    public static Task<bool> IsMobilityEmployerAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string siren, CancellationToken token) =>
+        connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM knowledge.enrichment_request
+                WHERE (kind, request_key) = ('entreprises', @siren) AND priority >= @EmployerLookupPriority
+            ) OR EXISTS (
+                SELECT FROM knowledge.identity_candidate
+                WHERE (method, rule_version, reference_id) = (@Method, @Version, 'siren:' || @siren)
+            )
+            """, new { siren, Method, Version, EmployerLookupPriority }, transaction, cancellationToken: token));
 
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token,
         bool rebuild = false)
     {
-        var parameters = new { Method, Version };
+        var parameters = new { Method, Version, EmployerLookupPriority };
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + StageProofs,
             parameters, transaction, cancellationToken: token));
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
@@ -43,7 +58,15 @@ internal static class LobbyingDocumentaryIdentityProjection
         CREATE TEMP TABLE lobbying_documentary_evidence ON COMMIT DROP AS
         SELECT proof.evidence AS proof, proof.canonical_id, proof.alias_id,
                proof.canonical_observation_id, proof.alias_observation_id, proof.siren, proof.competition_scope,
-               archive.transition_id IS NOT NULL AND archive.proof <> proof.evidence AS proof_changed
+               proof.planned_position_observation_id, proof.planned_organization_observation_id,
+               proof.legal_organization_observation_id,
+               archive.transition_id IS NOT NULL AND (
+                   archive.proof <> proof.evidence OR
+                   (mobility.planned_position_observation_id, mobility.planned_organization_observation_id,
+                    mobility.legal_organization_observation_id) IS DISTINCT FROM
+                   (proof.planned_position_observation_id, proof.planned_organization_observation_id,
+                    proof.legal_organization_observation_id)
+               ) AS proof_changed
         FROM knowledge.lobbying_documented_candidate AS proof
         LEFT JOIN LATERAL (
             SELECT event.id
@@ -52,7 +75,22 @@ internal static class LobbyingDocumentaryIdentityProjection
                   (proof.canonical_observation_id, proof.alias_observation_id, @Method, @Version)
             ORDER BY event.id DESC LIMIT 1
         ) AS transition ON true
-        LEFT JOIN knowledge.lobbying_documented_decision_evidence AS archive ON archive.transition_id = transition.id;
+        LEFT JOIN knowledge.lobbying_documented_decision_evidence AS archive ON archive.transition_id = transition.id
+        LEFT JOIN knowledge.lobbying_mobility_decision_evidence AS mobility ON mobility.transition_id = transition.id;
+
+        INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority)
+        SELECT 'entreprises', candidate.siren, max(batch.document_id), @EmployerLookupPriority
+        FROM lobbying_documentary_evidence AS candidate
+        JOIN ingestion.organization_observation AS organization
+            ON organization.observation_id = (candidate.proof).registry_organization_observation_id
+        JOIN ingestion.batch AS batch ON batch.id = organization.batch_id
+        WHERE candidate.planned_position_observation_id IS NOT NULL AND candidate.legal_organization_observation_id IS NULL
+        GROUP BY candidate.siren
+        ON CONFLICT (kind, request_key) DO UPDATE SET priority = EXCLUDED.priority
+        WHERE existing.priority < EXCLUDED.priority;
+
+        DELETE FROM lobbying_documentary_evidence
+        WHERE planned_position_observation_id IS NOT NULL AND legal_organization_observation_id IS NULL;
         """;
 
     private const string ReadAffected = """
@@ -88,8 +126,8 @@ internal static class LobbyingDocumentaryIdentityProjection
         """;
 
     private const string RecordProofs = """
-        INSERT INTO knowledge.lobbying_documented_decision_evidence (transition_id, proof)
-        SELECT transition.id, staged.proof
+        CREATE TEMP TABLE lobbying_documentary_transitions ON COMMIT DROP AS
+        SELECT transition.id, staged.*
         FROM lobbying_documentary_evidence AS staged
         CROSS JOIN LATERAL (
             SELECT event.id, event.current_state
@@ -98,7 +136,19 @@ internal static class LobbyingDocumentaryIdentityProjection
                   (staged.canonical_observation_id, staged.alias_observation_id, @Method, @Version)
             ORDER BY event.id DESC LIMIT 1
         ) AS transition
-        WHERE transition.current_state IN ('confirmed', 'ambiguous')
+        WHERE transition.current_state IN ('confirmed', 'ambiguous');
+
+        INSERT INTO knowledge.lobbying_documented_decision_evidence (transition_id, proof)
+        SELECT id, proof FROM lobbying_documentary_transitions
+        ON CONFLICT DO NOTHING;
+
+        INSERT INTO knowledge.lobbying_mobility_decision_evidence
+            (transition_id, planned_position_observation_id, planned_organization_observation_id,
+             legal_organization_observation_id)
+        SELECT id, planned_position_observation_id, planned_organization_observation_id,
+               legal_organization_observation_id
+        FROM lobbying_documentary_transitions
+        WHERE legal_organization_observation_id IS NOT NULL
         ON CONFLICT DO NOTHING;
         """;
 

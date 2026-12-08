@@ -162,17 +162,20 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     OR EXISTS (SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.observation_id = position.observation_id))
             )
             """, parameters, transaction, cancellationToken: token));
+        var nominalAffected = false;
         if (hasNominalClaims)
         {
             await NominalDecisionProjection.BeginAsync(connection, transaction, token);
             await NominalDecisionProjection.ApplyScopedClaimsAsync(connection, transaction, message.ImportId,
                 message.Source, scope, token);
-            if (await NominalIdentityResolution.ResolveAsync(connection, transaction, token))
-            {
+            nominalAffected = await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+            if (nominalAffected)
                 await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
-                await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
-            }
         }
+        if (nominalAffected || message.Source is HatvpMobilityOpinionObservations.Source or AssembleeHearingConnector.Source
+            || message.Source == EntrepriseConnector.Source
+                && await LobbyingDocumentaryIdentityProjection.IsMobilityEmployerAsync(connection, transaction, scope, token))
+            await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
     }
 
     private static async Task<bool> ProjectIdentitiesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
