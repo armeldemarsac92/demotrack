@@ -93,6 +93,54 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Fact]
+    public void ReadsDatedNamedCabinetsWhenACommaIntroducesTheDates()
+    {
+        const string page = """
+            Avis n° 2026-203 du 22 septembre 2026
+            relatif à la mobilité professionnelle de Madame Jeanne Durand
+            LE PRESIDENT DE LA HAUTE AUTORITE,
+            Rend l’avis suivant :
+            1. La secrétaire générale du Gouvernement a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle de
+            Madame Jeanne Durand, conseillère presse au sein du cabinet de Monsieur Louis Martin, alors Premier ministre,
+            du 17 décembre 2024 au 9 septembre 2025. Auparavant, l’intéressée a occupé le poste de conseillère technique presse
+            au sein du cabinet de Monsieur Adrien Mercier, alors Premier ministre, du 9 octobre au 13 décembre 2024.
+            I. La saisine
+            """;
+
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Collection(subject.Offices, newer =>
+        {
+            Assert.Equal("cabinet de Monsieur Louis Martin, alors Premier ministre", newer.Organization);
+            Assert.Equal(new DateOnly(2024, 12, 17), newer.StartsOn?.Value);
+        }, earlier =>
+        {
+            Assert.Equal("cabinet de Monsieur Adrien Mercier, alors Premier ministre", earlier.Organization);
+            Assert.Equal(new DateOnly(2024, 10, 9), earlier.StartsOn?.Value);
+        });
+
+        var oldTitleAndDates = subject.Offices[0].Title + ",|17 décembre 2024|9 septembre 2025";
+        var oldDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(oldTitleAndDates)));
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var laterOffice = Assert.Single(snapshot.Observations.OfType<PositionObservation>(),
+            position => position.EffectiveFrom == new DateOnly(2024, 12, 17));
+        Assert.Contains(new ObservationWithdrawalKey("observation", $"{snapshot.Document.ExternalId}:office:{oldDigest}"),
+            laterOffice.Evidence.WithdrawalKeys!);
+    }
+
+    [Theory]
+    [InlineData("consultante (périmètre international)", true)]
+    [InlineData("salariée (périmètre international)", false)]
+    [InlineData("consultante (périmètre international ou national)", false)]
+    public void KeepsAnExplicitScopeInThePrivateProjectTitle(string role, bool accepted)
+    {
+        var page = PreviousOfficePage($"L’intéressée souhaite rejoindre la société par actions simplifiée Atelier Nord en qualité de {role}.");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Single(subject.Offices);
+        Assert.Equal(accepted ? role : null, subject.PlannedMove?.Title);
+    }
+
+    [Fact]
     public void DoesNotFollowTheApplicantThroughADatedStatementAboutAnotherPerson()
     {
         const string page = """
@@ -400,8 +448,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:10:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:10:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:12:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:12:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

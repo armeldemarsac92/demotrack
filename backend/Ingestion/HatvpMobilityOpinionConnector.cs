@@ -15,7 +15,7 @@ internal sealed record HatvpMobilityOpinion(string Sha256, DateTimeOffset Collec
 internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName, HatvpFormerOffice[] Offices,
     HatvpPlannedMove? PlannedMove = null);
 internal sealed record HatvpFormerOffice(string Title, string Organization, string Kind, string Locator,
-    HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References);
+    HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References, bool HadCommaBeforePeriod = false);
 internal sealed record HatvpOfficeDate(DateOnly Value, string Precision, string Raw);
 internal sealed record HatvpPlannedMove(string Title, string Organization, string Locator, string? OrganizationType = null);
 
@@ -46,14 +46,14 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string PlannedOrganization = $@"(?<company>(?-i:\p{{Lu}}){OrganizationNameCharacters}{{1,119}})";
     private const string PlannedOrganizationType = @"(?:(?<type>société anonyme)(?: \(SA\))?|(?<type>société par actions simplifiée)(?: \(SAS\))?|(?<type>société)(?! (?:anonyme|par actions)\b))";
     private const string PlannedNamedOrganization = $@"(?<company>(?<type>(?-i:Fédération|Association)) (?<name>\p{{L}}{OrganizationNameCharacters}{{0,106}}[\p{{L}}\p{{M}}\p{{Nd}}]))";
-    private const string PlannedTitle = @"(?<title>\p{L}[\p{L}\p{M}\p{Nd}' &-]{1,149})";
+    private const string PlannedTitle = @"(?<title>\p{L}[\p{L}\p{M}\p{Nd}' &-]{1,149})(?<scope> \(périmètre \p{L}[\p{L}\p{M}' -]{0,40}\))?";
     private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly Regex[] DatedOfficePatterns =
     [
         CaseInsensitive($@"\A(?<occupation>{OfficeVerb}),? {Period},? {OfficeNoun} (?<role>.+)\z"),
         CaseInsensitive($@"\A{Period},? (?<occupation>{OfficeVerb}) {OfficeNoun} (?<role>.+)\z"),
-        CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?) (?:{Period}|{BetweenPeriod})\z")
+        CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?)(?<dateComma>,)? (?:{Period}|{BetweenPeriod})\z")
     ];
 
     public static bool IsOfficialPdf(Uri url) =>
@@ -248,13 +248,14 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var company = match.Groups["company"].Value.Trim();
         var name = match.Groups["name"];
         var title = match.Groups["title"].Value.Trim();
+        var scopedTitle = title + match.Groups["scope"].Value;
         var description = match.Groups["description"].Value;
         var type = match.Groups["type"];
         return AmbiguousCompany().IsMatch(company) || (name.Success && GenericOrganizationName().IsMatch(name.Value.Trim())) ||
             (match.Groups["associationDescription"].Success && type.Value != "Association") ||
             GenericPlannedTitle().IsMatch(title) ||
-            MoveIntent().IsMatch($"{title} {description}") || OtherMove().IsMatch($"{title} {description}")
-            ? null : new HatvpPlannedMove(title, company + match.Groups["acronym"].Value, locator,
+            MoveIntent().IsMatch($"{scopedTitle} {description}") || OtherMove().IsMatch($"{scopedTitle} {description}")
+            ? null : new HatvpPlannedMove(scopedTitle, company + match.Groups["acronym"].Value, locator,
                 type.Success ? type.Value.ToLowerInvariant() : null);
     }
 
@@ -274,6 +275,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         HatvpOfficeDate? start = null;
         HatvpOfficeDate? end = null;
         var explicitlyOccupied = false;
+        var hadCommaBeforePeriod = false;
         string? role = null;
         foreach (var pattern in DatedOfficePatterns)
         {
@@ -287,6 +289,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 return null;
             role = match.Groups["role"].Value;
             explicitlyOccupied = match.Groups["occupation"].Success;
+            hadCommaBeforePeriod = match.Groups["dateComma"].Success;
             break;
         }
 
@@ -312,7 +315,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         };
         return organization is null || kind is null ? null :
             new HatvpFormerOffice(role, organization, kind, locator, start, end,
-                JorfReferences().Matches(reference.Value).Select(item => JorfUrl(item.Value)).Distinct().ToArray());
+                JorfReferences().Matches(reference.Value).Select(item => JorfUrl(item.Value)).Distinct().ToArray(), hadCommaBeforePeriod);
     }
 
     private static string JorfUrl(string id) => $"https://www.legifrance.gouv.fr/jorf/id/{id}";

@@ -29,7 +29,7 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
         var documentKey = $"{Source}:{scope}";
         var catalogue = opinion.Evidence.Document!;
         var version = result.IsAvailable
-            ? "rules:10:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ? "rules:12:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : "unavailable";
         var document = new ObservationDocument(documentKey, version, catalogue.Producer,
             $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License,
@@ -65,7 +65,8 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
                 var positionKey = $"{documentKey}:office:{Hash($"{normalizedTitle}|{DateKey(office.StartsOn)}|{DateKey(office.EndsOn)}")}";
                 if (positions.Add(positionKey))
                 {
-                    var legacyKey = $"{documentKey}:office:{Hash($"{office.Title}|{office.StartsOn?.Raw}|{office.EndsOn?.Raw}")}";
+                    var legacyTitle = office.HadCommaBeforePeriod ? office.Title + "," : office.Title;
+                    var legacyKey = $"{documentKey}:office:{Hash($"{legacyTitle}|{office.StartsOn?.Raw}|{office.EndsOn?.Raw}")}";
                     var evidence = new ObservationEvidence(positionKey, office.Locator, "official_record", opinion.OpinionOn,
                         office.References, WithdrawalKeys: [..officeKeys, new("observation", legacyKey)]);
                     observations.Add(new PositionObservation(evidence, personKey, organizationKey, office.Title,

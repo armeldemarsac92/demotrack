@@ -805,6 +805,12 @@ La commande `quality` restitue le décompte `corpus` dans le même instantané d
 
 Après les enrichissements, la copie contient 1 029 855 observations stockées, dont 148 579 observations de type personne et 80 744 décisions nominatives. Les 147 355 fiches publiques des sources correspondent à 146 779 identités canoniques publiques, dont 146 253 monosources et 526 multisources. Le contrôle a compté 58 fonctions corroborées et aucune décision d’identité confirmée sans preuve courante.
 
+### Avis de mobilité et fonctions à Matignon
+
+L’extracteur reconnaît la virgule qui sépare l’intitulé d’un poste de sa période. Le qualificatif de périmètre fait partie de l’intitulé exact d’un projet et reste interne. La migration 149 a réactivé les sept avis de la version précédente qui étaient encore sans observation. Le contrôle transactionnel a préservé un retrait de document. Après la relecture du PDF par la version 12, un retrait individuel simulé avec l’ancienne clé qui contenait la virgule a masqué une fonction et laissé l’autre visible.
+
+Sur ces sept avis, un a livré deux fonctions de cabinet datées et un projet, pour sept observations au total. Les sept lots ont reçu leur acquittement RabbitMQ. L’API présente les deux fonctions déclarées dans l’avis avec leurs dates et leur justificatif HATVP. Le projet reste interne et le registre importé laisse l’activité nominative de représentation d’intérêts sans corroboration. [Avis HATVP n° 2025-457](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/03/2025-A-457-Rebecca-David.pdf)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
