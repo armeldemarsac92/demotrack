@@ -677,6 +677,14 @@ Deux pistes réelles issues des corpus locaux ont permis de reproduire le défau
 
 Après la reconstruction, `canonical enrich employer-affiliation` a sélectionné la demande réadmise depuis la file. Le site employeur a confirmé un lot positif déjà accepté. Le contrôle a actualisé sa date de confirmation et programmé le prochain examen à 30 jours.
 
+## Emplois attestés dans les éditions par dossier
+
+La migration 137 admet les emplois dont le dossier est accepté et projeté dans « Employeurs communs ». Un emploi explicite doit nommer la personne et désigner l’employeur par un SIREN dans la même pièce. Une attestation juridique indépendante confirme le SIREN. Chaque personne doit également disposer d’une preuve de responsabilité publique courante. L’API et les exports citent le document attaché à l’observation lorsqu’il est distinct du document du lot.
+
+Le scénario témoin a importé cinq dossiers par le pipeline commun. Deux emplois explicites ont été regroupés sous le même SIREN vérifié, avec deux lignes d’emploi dans le CSV. Le cas d’affiliation, le SIREN rattaché à un autre enregistrement et le SIREN porté par une pièce distincte ont été écartés. L’acceptation d’une édition vide a masqué le groupe avant sa projection. Une édition positive a rétabli le groupe. Après retrait d’une observation et reconstruction, le groupe est resté masqué et l’URL de la pièce retirée a répondu HTTP 404. Le scénario a qualifié des emplois témoins avec un SIREN déjà vérifié dans le corpus. Sur le corpus de référence, les 2 139 preuves historiques, la liste des employeurs existants et l’export JSON ont donné les mêmes résultats.
+
+La réutilisation d’une même clé d’organisation locale dans deux dossiers d’une source bloque encore le second dossier sur la clé unique de `read_model.projected_identity`. Le scénario emploie deux mentions locales distinctes et les rattache à la même unité légale par le SIREN. L’ouverture directe d’une pièce témoin a expiré avec la configuration PostgreSQL par défaut. Les contrôles HTTP 200 puis 404 de cette pièce ont été réalisés avec le JIT désactivé sur la connexion de qualification.
+
 ## Résolution des alias par identifiant fournisseur
 
 La migration 134 vérifie directement la preuve publique de l’Assemblée lorsqu’un alias relève uniquement de l’identifiant fournisseur. Elle applique le contrôle d’exclusion commun et reprend la résolution complète si une autre méthode peut établir un lien. La comparaison SQL donne les mêmes résultats pour les 548 alias candidats du corpus. Une exclusion temporaire a fait réapparaître l’alias comme identité distincte, puis sa restauration a rétabli le rapprochement. Les dix réponses HTTP du scénario de charge sont identiques avant et après la migration.

@@ -264,7 +264,9 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
         FROM unnest(@evidenceIds::bigint[]) AS selected(id)
         JOIN LATERAL (SELECT * FROM ingestion.public_observation WHERE id = selected.id LIMIT 1) AS proof ON true
         JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
-        JOIN ingestion.document AS document ON document.id = batch.document_id
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+        JOIN ingestion.document AS document ON (document.source, document.id) =
+            (batch.source, coalesce(linked.document_id, batch.document_id))
         """;
 
     private const string BridgeProofSql = """
