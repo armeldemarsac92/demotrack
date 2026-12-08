@@ -1,0 +1,167 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
+
+namespace Demotrack.Ingestion;
+
+internal sealed record EmployerAffiliationEvidence(SourceDocument PublisherDocument, string PublisherLocator,
+    SourceDocument ProfileDocument, string ProfileLocator, string Role, DateOnly? StartedOn,
+    string? StartPrecision, string? StartRaw);
+
+internal sealed partial class EmployerAffiliationConnector
+{
+    public const string Source = "employer-affiliation";
+    private const int MaxHtmlBytes = 512 * 1024;
+    private const int MaxRedirects = 2;
+    private static readonly HttpClient PublicClient = CreatePublicClient();
+    private readonly HttpClient client;
+    private readonly TimeProvider clock;
+
+    public EmployerAffiliationConnector(TimeProvider clock) : this(PublicClient, clock) { }
+
+    internal EmployerAffiliationConnector(HttpMessageHandler handler, TimeProvider clock)
+        : this(new HttpClient(handler, disposeHandler: false), clock) { }
+
+    private EmployerAffiliationConnector(HttpClient client, TimeProvider clock)
+    {
+        this.client = client;
+        this.clock = clock;
+    }
+
+    public async Task<EmployerAffiliationEvidence?> ReadAsync(Uri website, string siren, string givenName,
+        string familyName, string employerName, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (website is not { IsAbsoluteUri: true, HostNameType: UriHostNameType.Dns, IsDefaultPort: true, UserInfo.Length: 0 } ||
+            website.Scheme is not ("http" or "https") || !website.IdnHost.Contains('.') ||
+            siren.Length != 9 || !siren.All(char.IsAsciiDigit) || string.IsNullOrWhiteSpace(employerName) ||
+            string.IsNullOrWhiteSpace(givenName) || string.IsNullOrWhiteSpace(familyName))
+            return null;
+
+        var origin = new UriBuilder(Uri.UriSchemeHttps, website.IdnHost).Uri;
+        var fullName = Normalize($"{givenName} {familyName}");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var home = await ReadPageAsync(origin, origin, timeout.Token);
+            if (home is null ||
+                FindLink(home, origin, IsLegalLabel) is not { } legalLink ||
+                FindLink(home, origin, IsTeamLabel) is not { } teamLink || legalLink == teamLink)
+                return null;
+
+            var legal = await ReadPageAsync(legalLink, origin, timeout.Token);
+            if (legal is null || FindPublisher(legal.Document, siren) is not { } publisherLocator)
+                return null;
+
+            var team = await ReadPageAsync(teamLink, origin, timeout.Token);
+            if (team is null || FindLink(team, origin, label => label.Equals(fullName, StringComparison.OrdinalIgnoreCase)) is not { } profileLink)
+                return null;
+
+            var profile = profileLink == team.Url ? team : await ReadPageAsync(profileLink, origin, timeout.Token);
+            if (profile is null || profile.Url == legal.Url ||
+                FindRole(profile.Document, fullName, Normalize(givenName), profile.CollectedAt) is not { } role)
+                return null;
+
+            return new EmployerAffiliationEvidence(
+                Reference(legal, siren, employerName, "mentions-legales", "Mentions légales"), publisherLocator,
+                Reference(profile, siren, employerName, "profil-professionnel", fullName),
+                "Titre du profil et premier paragraphe", role.Title, role.StartedOn,
+                role.StartedOn.HasValue ? "month" : null, role.StartRaw);
+        }
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException("Le site de l’employeur n’a pas répondu dans le délai de collecte.", error);
+        }
+        catch (HttpRequestException error) when (error.InnerException is NonPublicAddressException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<Page?> ReadPageAsync(Uri url, Uri origin, CancellationToken token)
+    {
+        for (var redirects = 0; ; redirects++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Accept.ParseAdd("text/html");
+            request.Headers.UserAgent.ParseAdd("Demotrack/1.0");
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            if (response.RequestMessage?.RequestUri != url)
+                return null;
+
+            if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
+                HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+            {
+                if (redirects == MaxRedirects || response.Headers.Location is not { } location ||
+                    !Uri.TryCreate(url, location, out var redirected) || !IsWithinOrigin(redirected, origin))
+                    return null;
+
+                url = redirected;
+                continue;
+            }
+
+            if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
+                response.EnsureSuccessStatusCode();
+            if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType != "text/html" ||
+                response.Content.Headers.ContentLength > MaxHtmlBytes)
+                return null;
+
+            using var body = await response.Content.ReadAsStreamAsync(token);
+            var bytes = new byte[MaxHtmlBytes + 1];
+            var length = await body.ReadAtLeastAsync(bytes, bytes.Length, false, token);
+            if (length == bytes.Length)
+                return null;
+
+            var collectedAt = clock.GetUtcNow();
+            using var html = new MemoryStream(bytes, 0, length, writable: false);
+            var document = await new HtmlParser().ParseDocumentAsync(html, token);
+            return new Page(url, document, Digest(bytes.AsSpan(0, length)), collectedAt);
+        }
+    }
+
+    private static Uri? FindLink(Page page, Uri origin, Func<string, bool> matchesLabel)
+    {
+        Uri? match = null;
+        foreach (var anchor in page.Document.QuerySelectorAll("a[href]"))
+        {
+            if (!matchesLabel(Normalize(anchor.TextContent)))
+                continue;
+
+            if (!Uri.TryCreate(page.Url, anchor.GetAttribute("href"), out var url) ||
+                !IsWithinOrigin(url, origin) || (match is not null && match != url))
+                return null;
+
+            match = url;
+        }
+        return match;
+    }
+
+    private static bool IsWithinOrigin(Uri url, Uri origin) =>
+        url is { Scheme: "https", HostNameType: UriHostNameType.Dns, IsDefaultPort: true,
+            UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 } &&
+        url.IdnHost.Equals(origin.IdnHost, StringComparison.OrdinalIgnoreCase);
+
+    private static SourceDocument Reference(Page page, string siren, string producer, string kind, string title)
+    {
+        var externalId = $"{siren}:{kind}:{Digest(Encoding.UTF8.GetBytes(page.Url.AbsoluteUri))}";
+        return new SourceDocument($"{Source}:{externalId}:{page.Hash}", producer, "Site de l’employeur", externalId,
+            page.Url.AbsoluteUri, title, page.CollectedAt.ToString("O"), PublishedAt(page), $"{kind}.html", "", page.Hash);
+    }
+
+    private static string? PublishedAt(Page page)
+    {
+        var tags = page.Document.Head?.QuerySelectorAll("meta[property='article:published_time']");
+        var value = tags is { Length: 1 } ? tags[0].GetAttribute("content") : null;
+        return value is not null && PublicationTimestamp().IsMatch(value) &&
+            DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp) &&
+            timestamp <= page.CollectedAt ? timestamp.ToString("O") : null;
+    }
+
+    private static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    private sealed record Page(Uri Url, IDocument Document, string Hash, DateTimeOffset CollectedAt);
+}

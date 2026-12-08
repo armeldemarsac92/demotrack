@@ -214,6 +214,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (supportingSource is not null)
             await ExecuteAsync("SELECT revision FROM ingestion.source WHERE key = @supportingSource FOR SHARE",
                 new { supportingSource });
+        if (snapshot.Source == EmployerAffiliationConnector.Source)
+            await ExecuteAsync("""
+                SELECT revision FROM ingestion.source WHERE key IN
+                    ('assemblee-hearings', 'entreprises', 'ethics', 'hatvp-mobility-opinions', 'jorf', 'lobbying')
+                ORDER BY key FOR SHARE
+                """);
         await ExecuteAsync("INSERT INTO ingestion.source (key) VALUES (@Source) ON CONFLICT DO NOTHING", snapshot);
         var revision = await connection.QuerySingleAsync<long>(new CommandDefinition(
             "SELECT revision FROM ingestion.source WHERE key = @Source FOR NO KEY UPDATE",
@@ -222,6 +228,14 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             !await BodaccMandateStaging.IsCurrentAsync(connection, transaction, positionId, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
         if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
+            return new SnapshotResult(null, revision, "superseded", 0);
+
+        if (snapshot.Source == EmployerAffiliationConnector.Source && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM knowledge.employer_affiliation_needed
+                WHERE request_key = @scope AND legal_organization_observation_id IS NOT NULL
+            )
+            """, new { scope }, transaction, cancellationToken: cancellationToken)))
             return new SnapshotResult(null, revision, "superseded", 0);
 
         if (supportingEvidence is { } support && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
@@ -247,7 +261,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var capturedCatalogue = IsCapturedCatalogue(snapshot.Source);
 
         string[] additionalWithdrawalKeys = snapshot.Source is CadaConnector.Source or HatvpMobilityOpinionObservations.Source
-            or AssembleeHearingConnector.Source
+            or AssembleeHearingConnector.Source or EmployerAffiliationConnector.Source
             ? [document.Url, scope] : [];
         Task<bool> DocumentWithdrawnAsync() => rne
             ? CanonicalRneObservations.DocumentWithdrawnAsync(connection, transaction, snapshot, cancellationToken)
@@ -657,8 +671,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 throw new InvalidDataException("La photographie ne couvre pas toute la fenêtre déjà validée.");
             }
 
-            // An Assemblée catalogue can correct the stated publication date for the same report key.
-            if (snapshot.Source != AssembleeHearingConnector.Source && current.PublishedOn is { } publishedOn &&
+            // These sources track corrections to the same page in collection order.
+            if (snapshot.Source is not (AssembleeHearingConnector.Source or EmployerAffiliationConnector.Source)
+                && current.PublishedOn is { } publishedOn &&
                 (incoming.PublishedOn is null || incoming.PublishedOn < publishedOn))
             {
                 throw new InvalidDataException("La photographie est antérieure à la dernière version validée.");
@@ -754,7 +769,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
     private static bool IsCapturedCatalogue(string source) =>
         source is EthicsConnector.Source or CadaConnector.Source or HatvpMobilityOpinionObservations.Source
-            or AssembleeHearingConnector.Source ||
+            or AssembleeHearingConnector.Source or EmployerAffiliationConnector.Source ||
         CanonicalBiographyObservations.IsSource(source);
 
     private static void ValidateCoverage(ObservationSnapshot snapshot, IReadOnlyList<Coverage> previous,

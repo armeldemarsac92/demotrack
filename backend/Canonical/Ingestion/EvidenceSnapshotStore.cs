@@ -2,6 +2,17 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed partial class SnapshotStore
 {
+    public Task<SnapshotResult> AcceptEnrichmentAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
+        CancellationToken token)
+    {
+        if (snapshot.Source != claim.Kind || snapshot.PublicationScope != claim.RequestKey)
+            throw new ArgumentException("Le document ne correspond pas à la demande d’enrichissement.", nameof(snapshot));
+
+        return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
+            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken),
+            token, claim);
+    }
+
     public Task<SnapshotResult> AcceptEvidenceAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         long catalogueObservationId, DateOnly opinionOn, CancellationToken token)
     {

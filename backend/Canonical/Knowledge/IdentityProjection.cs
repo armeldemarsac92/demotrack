@@ -173,6 +173,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
         }
         if (nominalAffected || message.Source is HatvpMobilityOpinionObservations.Source or AssembleeHearingConnector.Source
+            or EmployerAffiliationConnector.Source
             || message.Source == EntrepriseConnector.Source
                 && await LobbyingDocumentaryIdentityProjection.IsMobilityEmployerAsync(connection, transaction, scope, token))
             await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);

@@ -15,7 +15,7 @@ internal static class LobbyingDocumentaryIdentityProjection
         or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or AssembleeVotes.Source
         or DilaConnector.Source or HatvpConnector.Source or SenatConnector.Source or SenatVotes.Source
         or EthicsConnector.Source or HatvpMobilityOpinionObservations.Source or AssembleeHearingConnector.Source
-        or EntrepriseConnector.Source;
+        or EntrepriseConnector.Source or EmployerAffiliationConnector.Source;
 
     public static Task<bool> IsMobilityEmployerAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string siren, CancellationToken token) =>
@@ -32,7 +32,7 @@ internal static class LobbyingDocumentaryIdentityProjection
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token,
         bool rebuild = false)
     {
-        var parameters = new { Method, Version, EmployerLookupPriority };
+        var parameters = new { Method, Version, EmployerLookupPriority, EmployerAffiliationConnector.Source };
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + StageProofs,
             parameters, transaction, cancellationToken: token));
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
@@ -78,16 +78,36 @@ internal static class LobbyingDocumentaryIdentityProjection
         LEFT JOIN knowledge.lobbying_documented_decision_evidence AS archive ON archive.transition_id = transition.id
         LEFT JOIN knowledge.lobbying_mobility_decision_evidence AS mobility ON mobility.transition_id = transition.id;
 
+        CREATE TEMP TABLE employer_affiliation_to_check ON COMMIT DROP AS
+        SELECT request_key, siren, registry_document_id, legal_organization_observation_id
+        FROM knowledge.employer_affiliation_request AS lead
+        WHERE NOT EXISTS (
+            SELECT FROM lobbying_documentary_evidence AS evidence
+            WHERE (evidence.planned_position_observation_id, evidence.siren) = (lead.planned_role, lead.siren)
+        );
+
+        WITH missing AS (
+            SELECT candidate.siren, batch.document_id
+            FROM lobbying_documentary_evidence AS candidate
+            JOIN ingestion.organization_observation AS organization
+                ON organization.observation_id = (candidate.proof).registry_organization_observation_id
+            JOIN ingestion.batch AS batch ON batch.id = organization.batch_id
+            WHERE candidate.planned_position_observation_id IS NOT NULL AND candidate.legal_organization_observation_id IS NULL
+            UNION ALL
+            SELECT siren, registry_document_id FROM employer_affiliation_to_check
+            WHERE legal_organization_observation_id IS NULL
+        )
         INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority)
-        SELECT 'entreprises', candidate.siren, max(batch.document_id), @EmployerLookupPriority
-        FROM lobbying_documentary_evidence AS candidate
-        JOIN ingestion.organization_observation AS organization
-            ON organization.observation_id = (candidate.proof).registry_organization_observation_id
-        JOIN ingestion.batch AS batch ON batch.id = organization.batch_id
-        WHERE candidate.planned_position_observation_id IS NOT NULL AND candidate.legal_organization_observation_id IS NULL
-        GROUP BY candidate.siren
+        SELECT 'entreprises', siren, max(document_id), @EmployerLookupPriority
+        FROM missing GROUP BY siren
         ON CONFLICT (kind, request_key) DO UPDATE SET priority = EXCLUDED.priority
         WHERE existing.priority < EXCLUDED.priority;
+
+        INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority)
+        SELECT @Source, request_key, max(registry_document_id), @EmployerLookupPriority
+        FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL
+        GROUP BY request_key
+        ON CONFLICT (kind, request_key) DO NOTHING;
 
         DELETE FROM lobbying_documentary_evidence
         WHERE planned_position_observation_id IS NOT NULL AND legal_organization_observation_id IS NULL;

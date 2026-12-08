@@ -110,7 +110,7 @@ internal sealed class CanonicalEnrichment(EnrichmentQueue queue, TimeProvider cl
             providerDelay = TimeSpan.FromMinutes(1);
             result = new EnrichmentResult("rate-limited", Retryable: true);
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (Exception error) when (!token.IsCancellationRequested && error is (OperationCanceledException or TimeoutException))
         {
             result = new EnrichmentResult("timeout", Retryable: true);
         }
