@@ -61,4 +61,26 @@ public sealed class CollectionOptionsTests
         Assert.True(CanonicalImports.IsSupported(schedule.Source, schedule.Selector));
         Assert.True(CanonicalImports.IsSupported(schedule.Source, "2024-10-16"));
     }
+
+    [Fact]
+    public void SenateHearingsUseTheDailySenateScheduleAndKeepTheManualAnnexSelector()
+    {
+        const string selector = "/rap/l25-520/l25-5207.html";
+        var defaults = CanonicalCollectionOptions.Read(new ConfigurationBuilder().Build()).Schedules;
+        var schedule = Assert.Single(defaults, job => job.Source == SenatHearingObservations.Source);
+        var manualJob = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:Collection:Jobs:0:Source"] = schedule.Source,
+            ["Canonical:Collection:Jobs:0:Selector"] = selector
+        }).Build();
+
+        Assert.Equal("auto", schedule.Selector);
+        Assert.Equal(TimeSpan.FromDays(1), schedule.Interval);
+        Assert.Equal(SenatConnector.Source, schedule.Provider);
+        Assert.True(CanonicalImports.IsSupported(schedule.Source, schedule.Selector));
+        Assert.True(CanonicalImports.IsSupported(schedule.Source, selector));
+        var configured = Assert.Single(CanonicalCollectionOptions.Read(manualJob).Schedules);
+        Assert.Equal(selector, configured.Selector);
+        Assert.Equal(SenatConnector.Source, configured.Provider);
+    }
 }

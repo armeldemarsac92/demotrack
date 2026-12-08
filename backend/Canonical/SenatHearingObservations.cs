@@ -11,11 +11,12 @@ namespace Demotrack.Canonical;
 internal sealed partial class SenatHearingObservations(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "senat-hearings";
-    private const string MappingVersion = "rules:2";
+    private const string MappingVersion = "rules:3";
     private const int MaxPageBytes = 2 * 1024 * 1024;
+    private const string OfficialSite = "https://www.senat.fr";
     private const string License = "Conditions de reproduction du Sénat (https://www.senat.fr/mentions-legales.html)";
     private const string NameWord = @"(?:d['’])?\p{Lu}[\p{L}\p{M}'’‐‑-]*";
-    private static readonly Uri Origin = new("https://www.senat.fr");
+    private static readonly Uri Origin = new(OfficialSite);
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
 
     public static bool IsSupportedSelector(string selector) => AppendixPath().IsMatch(selector);
@@ -29,16 +30,11 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         var report = path.Groups["report"].Value;
         var appendixUrl = new Uri(Origin, selector);
         var reportUrl = new Uri(Origin, $"/rap/{report}/{report}.html");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        using var timeout = ReadTimeout(token);
         using var client = clients.CreateClient(Source);
         var coverBytes = await DownloadAsync(client, reportUrl, timeout.Token);
-        var appendixBytes = await DownloadAsync(client, appendixUrl, timeout.Token);
         using var cover = await ParseAsync(coverBytes, timeout.Token);
-        using var appendix = await ParseAsync(appendixBytes, timeout.Token);
         var edition = ReadEdition(cover, reportUrl, path);
-        if (ReadEdition(appendix, reportUrl, path) != edition)
-            throw new InvalidDataException("Le titre ou la date de l’annexe diffère du sommaire du Sénat.");
 
         var links = cover.QuerySelectorAll(".page-content section.section li > a[href]")
             .Where(link => AppendixHeading().IsMatch(Text(link))).ToArray();
@@ -48,24 +44,57 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             throw new InvalidDataException("Le sommaire du Sénat ne désigne pas cette page comme annexe d’auditions unique.");
         }
 
+        var snapshot = await ReadAppendixAsync(client, reportUrl, linked, Text(link), edition, path, timeout.Token);
+        return snapshot is { Received: > 0 } ? snapshot
+            : throw new InvalidDataException("Aucune affiliation nominative n’est lisible dans cette annexe du Sénat.");
+    }
+
+    private async Task<ObservationSnapshot?> ReadAppendixAsync(HttpClient client, Uri reportUrl, Uri linked,
+        string title, (string Title, DateOnly Date) edition, Match path, CancellationToken token)
+    {
+        var appendixUrl = new Uri(linked.GetLeftPart(UriPartial.Path));
+        var appendixBytes = await DownloadAsync(client, appendixUrl, token);
+        using var appendix = await ParseAsync(appendixBytes, token);
+        if (ReadEdition(appendix, reportUrl, path) != edition)
+            throw new InvalidDataException("Le titre ou la date de l’annexe diffère du sommaire du Sénat.");
+
         var anchor = linked.Fragment[1..];
         var heading = appendix.GetElementById(anchor)?.Closest("h2");
         if (heading?.ParentElement is not { LocalName: "section" } section || !section.ClassList.Contains("section") ||
-            !AppendixHeading().IsMatch(Text(heading)) || Text(heading) != Text(link))
+            !AppendixHeading().IsMatch(Text(heading)) || Text(heading) != title)
         {
             throw new InvalidDataException("Le titre d’annexe ne correspond pas au renvoi du sommaire du Sénat.");
         }
 
-        var scope = $"{report}:hearings";
-        var depositedOn = edition.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var document = new ObservationDocument(scope, $"{MappingVersion}:{depositedOn}", "Sénat",
-            $"{edition.Title} — {Text(heading)}", appendixUrl.AbsoluteUri, License, clock.GetUtcNow(), PublishedOn: null,
-            Convert.ToHexStringLower(SHA256.HashData(appendixBytes)));
-        var affiliations = ReadAffiliations(heading, edition.Date, timeout.Token);
-        if (affiliations.Count == 0)
-            throw new InvalidDataException("Aucune affiliation nominative n’est lisible dans cette annexe du Sénat.");
+        var affiliations = ReadAffiliations(heading, edition.Date, token);
+        if (affiliations.Count == 0 && !ExplicitlyEmptyAppendix(heading))
+            return null;
 
+        var scope = $"{path.Groups["report"].Value}:hearings";
+        var document = SenateDocument(scope, edition, $"{edition.Title} — {title}", appendixUrl, appendixBytes);
         return BuildSnapshot(scope, document, reportUrl, linked, affiliations, edition.Date);
+    }
+
+    private ObservationDocument SenateDocument(string scope, (string Title, DateOnly Date) edition,
+        string title, Uri url, byte[] bytes)
+    {
+        var depositedOn = edition.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return new ObservationDocument(scope, $"{MappingVersion}:{depositedOn}", "Sénat", title,
+            url.AbsoluteUri, License, clock.GetUtcNow(), PublishedOn: null, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+    }
+
+    private static bool ExplicitlyEmptyAppendix(IElement heading)
+    {
+        return heading.NextElementSibling is { LocalName: "p" } paragraph &&
+            paragraph.QuerySelector("a[href], br") is null && EmptyAppendixLabel().IsMatch(Text(paragraph)) &&
+            paragraph.NextElementSibling?.LocalName is null or "nav" or "h2";
+    }
+
+    private static CancellationTokenSource ReadTimeout(CancellationToken token)
+    {
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        return timeout;
     }
 
     private static async Task<byte[]> DownloadAsync(HttpClient client, Uri url, CancellationToken token)
@@ -144,6 +173,16 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             }
 
             paragraph++;
+            if (reading && hearingOn.HasValue && block.PreviousElementSibling?.FirstElementChild is { LocalName: "u" } previousDate &&
+                ParseHearingDate(Text(previousDate), depositedOn) == hearingOn &&
+                block.FirstElementChild is { LocalName: "u" } hearingMode && block.ChildElementCount == 1 &&
+                text == Text(hearingMode) && (text.Equals("Audition", StringComparison.OrdinalIgnoreCase) ||
+                text.Equals("Table ronde", StringComparison.OrdinalIgnoreCase)))
+            {
+                organization = null;
+                continue;
+            }
+
             if (block.ClassList.Contains("sh_center"))
             {
                 hearingOn = null;
@@ -270,7 +309,8 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var uniquePositions = 0;
         var date = editionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        string[] withdrawalAliases = [document.Url, reportUrl.AbsoluteUri];
+        string[] withdrawalAliases = document.Url == reportUrl.AbsoluteUri
+            ? [document.Url] : [document.Url, reportUrl.AbsoluteUri];
         var withdrawals = withdrawalAliases.Select(alias => new ObservationWithdrawalKey("document", alias)).ToArray();
         var positions = affiliations.GroupBy(affiliation => (
             Organization: ObservationNames.Normalize(affiliation.Organization),
@@ -337,7 +377,11 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     [GeneratedRegex(@"\A#toc[0-9]{1,6}\z")]
     private static partial Regex AppendixAnchor();
 
-    [GeneratedRegex(@"\Aliste des personnes entendues(?: (?:et des contributions écrites|par (?:le rapporteur|la rapporteure|les rapporteurs|la commission)))?\z",
+    [GeneratedRegex(@"\A(?:néant|aucune personne entendue)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyAppendixLabel();
+
+    [GeneratedRegex(@"\Aliste des personnes entendues(?: (?:et des contributions écrites|dans le cadre des auditions|par (?:le rapporteur|la rapporteure|les rapporteurs|la commission)))?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AppendixHeading();
 
@@ -355,7 +399,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     [GeneratedRegex(@"\A(?i:auditions?|tables?[ \-‐‑]rondes?|participants?|personnalités?|personnes?|experts?|universitaires?|contributions?|annexes?|Mme)\b| et \p{Lu}")]
     private static partial Regex AmbiguousOrganization();
 
-    [GeneratedRegex(@"\A(?:[-–—] )?(?:M\.?|Mme) (?<name>" + NameWord + @"(?: (?:de|du|des|la|le|van|von|" + NameWord + @")){0,6} " + NameWord + @"), (?<role>.+)\z")]
+    [GeneratedRegex(@"\A(?:[-–—] )?(?:M\.?|Mme\.?) (?<name>" + NameWord + @"(?: (?:de|du|des|la|le|van|von|" + NameWord + @")){0,6} " + NameWord + @"), (?<role>.+)\z")]
     private static partial Regex WitnessLine();
 
     [GeneratedRegex(@"\A(?:(?<salutation>M\.|Mme|MM\.|Mmes) )?(?<name>" + NameWord + @"(?: (?:de|du|des|la|le|van|von|" + NameWord + @")){0,6} " + NameWord + @")\z")]

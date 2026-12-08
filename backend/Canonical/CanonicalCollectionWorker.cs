@@ -108,7 +108,9 @@ internal sealed class CanonicalCollectionWorker(
             if (lease.Attempts > options.MaxAttempts)
                 return new CollectionCompletion("attempts-exhausted", null, null, null);
             var result = await imports.ImportAsync(lease.Source, lease.Selector, token, lease);
-            return new CollectionCompletion(result.Outcome, result.Revision > 0 ? result.Revision : null, null, null);
+            var retry = lease.Source == SenatHearingObservations.Source && result.Outcome == "partial"
+                ? RetryDelay(lease.Attempts) : null;
+            return new CollectionCompletion(result.Outcome, result.Revision > 0 ? result.Revision : null, retry, null);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -118,6 +120,10 @@ internal sealed class CanonicalCollectionWorker(
         {
             return null;
         }
+        catch (InvalidDataException) when (lease.Source == SenatHearingObservations.Source)
+        {
+            return new CollectionCompletion("invalid-edition", null, RetryDelay(lease.Attempts), null);
+        }
         catch (Exception error)
         {
             return ClassifyFailure(error, lease.Attempts);
@@ -126,9 +132,7 @@ internal sealed class CanonicalCollectionWorker(
 
     private CollectionCompletion ClassifyFailure(Exception error, int attempts)
     {
-        var retry = attempts < options.MaxAttempts
-            ? TimeSpan.FromSeconds(Math.Min(3600, options.RetryInterval.TotalSeconds * Math.Pow(2, Math.Max(0, attempts - 1))))
-            : (TimeSpan?)null;
+        var retry = RetryDelay(attempts);
 
         if (error is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests })
         {
@@ -151,4 +155,8 @@ internal sealed class CanonicalCollectionWorker(
             _ => new CollectionCompletion("error", null, null, null)
         };
     }
+
+    private TimeSpan? RetryDelay(int attempts) => attempts < options.MaxAttempts
+        ? TimeSpan.FromSeconds(Math.Min(3600, options.RetryInterval.TotalSeconds * Math.Pow(2, Math.Max(0, attempts - 1))))
+        : null;
 }

@@ -83,7 +83,7 @@ internal static class CanonicalHost
                 or EmployerAffiliationConnector.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|YYYY-MM-DD[/clé du rapport]>|import senat-hearings </rap/rapport/page.html>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|/rap/rapport/page.html>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -236,7 +236,8 @@ internal static class CanonicalHost
                 }
                 catch (Exception error) when ((source is AssembleeHearingConnector.Source or SenatHearingObservations.Source)
                     && !stopping.IsCancellationRequested
-                    && error is InvalidDataException or HttpRequestException or OperationCanceledException)
+                    && error is InvalidDataException or HttpRequestException or OperationCanceledException
+                        or IOException)
                 {
                     Console.Error.WriteLine(error.Message);
                     return 1;
@@ -246,7 +247,8 @@ internal static class CanonicalHost
                 if (source == JorfConnector.Source && selector == "auto" &&
                     result.Outcome is "partial" or "invalid-edition")
                     return 1;
-                if (source == AssembleeHearingConnector.Source && result.Outcome is "partial" or "invalid-edition")
+                if (source is AssembleeHearingConnector.Source or SenatHearingObservations.Source
+                    && result.Outcome is "partial" or "invalid-edition")
                     return 1;
                 return source == EntrepriseConnector.Source && result.Revision == 0 &&
                     result.Outcome is not ("no-result" or "withdrawn" or "superseded") ? 1 : 0;

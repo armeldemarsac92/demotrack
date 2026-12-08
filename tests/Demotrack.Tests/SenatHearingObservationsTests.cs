@@ -10,6 +10,9 @@ public sealed class SenatHearingObservationsTests
     private const string Selector = "/rap/l25-520/l25-5207.html";
     private const string CoverUrl = "https://www.senat.fr/rap/l25-520/l25-520.html";
     private const string AppendixUrl = "https://www.senat.fr" + Selector;
+    private const string CatalogueUrl = "https://www.senat.fr/rapports/derniers-rapports.html";
+    private const string NoticePath = "/notice-rapport/2025/l25-520-notice.html";
+    private const string NoticeUrl = "https://www.senat.fr" + NoticePath;
     private const string Heading = "LISTE DES PERSONNES ENTENDUES";
     private const string Standalone = """
         <p><strong>Agence des conventions (ADC)</strong></p>
@@ -39,7 +42,7 @@ public sealed class SenatHearingObservationsTests
         Assert.Equal("l25-520:hearings", snapshot.PublicationScope);
         Assert.Equal([AppendixUrl, CoverUrl], Assert.IsType<string[]>(snapshot.DocumentWithdrawalAliases));
         Assert.True(snapshot.TrackDocumentCorrections);
-        Assert.Equal("rules:2:2026-03-05", snapshot.Document.Version);
+        Assert.Equal("rules:3:2026-03-05", snapshot.Document.Version);
         Assert.Null(snapshot.Document.PublishedOn);
         Assert.Equal(date, position.Evidence.ObservedOn);
         Assert.Null(position.SourcePublishedOn);
@@ -113,13 +116,16 @@ public sealed class SenatHearingObservationsTests
             position.Evidence.Locator);
     }
 
-    [Fact]
-    public async Task MapsEachDateGroupAndKeepsTheAffiliationKeyWhenItsDateChanges()
+    [Theory]
+    [InlineData("")]
+    [InlineData("sh_center")]
+    public async Task MapsEachDateGroupAndKeepsTheAffiliationKeyWhenItsDateChanges(string hearingClass)
     {
-        const string firstBlock = """
+        var firstBlock = $"""
             <p><u>Mardi 17 février 2026</u></p>
+            <p class="{hearingClass}"><u>Audition</u></p>
             <p><strong>Agence des conventions (ADC)</strong></p>
-            <p>- Mme Sarah D’ARCI, responsable des relations institutionnelles.</p>
+            <p><strong>- Mme. Sarah D’ARCI</strong>, responsable des relations institutionnelles.</p>
             """;
         const string secondBlock = """
             <p class="sh_justify"><u>5 mars 2026</u></p>
@@ -186,8 +192,101 @@ public sealed class SenatHearingObservationsTests
     public void SelectorRequiresOneNativeAppendixPath(string selector) =>
         Assert.False(SenatHearingObservations.IsSupportedSelector(selector));
 
+    [Theory]
+    [InlineData(CoverUrl)]
+    [InlineData(NoticePath)]
+    public async Task DiscoversTheSameScopedSnapshotThroughTheRecentReportCatalogue(string link)
+    {
+        var source = new SenatHearingObservations(new Pages(Heading, Standalone, catalogueLink: link), TimeProvider.System);
+
+        var catalogue = await source.ReadRecentReportsAsync(CancellationToken.None);
+        var report = Assert.Single(catalogue.Reports);
+        Assert.Empty(catalogue.InvalidRows);
+        var snapshot = Assert.IsType<ObservationSnapshot>((await source.ReadRecentReportAsync(report, CancellationToken.None)).Snapshot);
+        var selected = await source.ReadAsync(Selector, CancellationToken.None);
+
+        Assert.Equal(selected.PublicationScope, snapshot.PublicationScope);
+        Assert.Equal(selected.DocumentWithdrawalAliases, snapshot.DocumentWithdrawalAliases);
+        Assert.Equal(selected.Observations.Select(item => item.Evidence.ExternalId),
+            snapshot.Observations.Select(item => item.Evidence.ExternalId));
+        Assert.True(snapshot.TrackDocumentCorrections);
+    }
+
+    [Theory]
+    [InlineData("CONCLUSION", Standalone, true)]
+    [InlineData(Heading, "<p>Néant.</p>", true)]
+    [InlineData(Heading, "<p>Contributions sans affiliations nominatives</p>", false)]
+    [InlineData("LISTE DES PERSONNES AUDITIONNÉES", Standalone, false)]
+    public async Task DistinguishesACompleteEmptyCorrectionFromAnUnreadableAnnex(string heading, string body, bool verified)
+    {
+        var source = new SenatHearingObservations(new Pages(heading, body), TimeProvider.System);
+
+        var edition = await source.ReadRecentReportAsync(new Uri(CoverUrl), CancellationToken.None);
+        Assert.Equal("l25-520:hearings", edition.Scope);
+        if (verified)
+        {
+            var snapshot = Assert.IsType<ObservationSnapshot>(edition.Snapshot);
+            Assert.Empty(snapshot.Observations);
+            Assert.Contains(CoverUrl, snapshot.DocumentWithdrawalAliases!);
+        }
+        else
+            Assert.Null(edition.Snapshot);
+    }
+
+    [Theory]
+    [InlineData("Au nom de la commission mixte paritaire (1)", true)]
+    [InlineData("Au nom de la commission mixte paritaire(1)", true)]
+    [InlineData("Rapport sur les conventions", false)]
+    public async Task RecognizesTheUnpaginatedConferenceReportAndRejectsAnOrdinaryMissingToc(string title, bool conference)
+    {
+        var source = new SenatHearingObservations(new Pages(Heading, Standalone, coverContents: $"""
+            <nav class="page-pagination"><div class="dropdown-menu">
+            <a class="dropdown-item" href="l25-5201.pdf">PDF</a></div></nav>
+            <p><sup>{title}</sup></p>
+            </section><section class="section"><p>Thèmes associés</p>
+            """), TimeProvider.System);
+
+        if (conference)
+            Assert.Null((await source.ReadRecentReportAsync(new Uri(CoverUrl), CancellationToken.None)).Snapshot);
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadRecentReportAsync(new Uri(CoverUrl), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReadsValidCatalogueRowsEvenWhenTheLabelChangesAndAnotherRowIsInvalid()
+    {
+        var source = new SenatHearingObservations(new Pages(Heading, Standalone, catalogueLabel: "Consulter le texte",
+            additionalCatalogueRow: """
+                <li class="list-group-item"><h2 class="list-group-title">Second rapport</h2>
+                <a href="https://www.senat.fr.example.org/rap/l25-521/l25-521.html">Rapport n° 521</a></li>
+                """), TimeProvider.System);
+
+        var catalogue = await source.ReadRecentReportsAsync(CancellationToken.None);
+        Assert.Equal(new Uri(CoverUrl), Assert.Single(catalogue.Reports));
+        Assert.Equal(2, Assert.Single(catalogue.InvalidRows));
+    }
+
+    [Fact]
+    public async Task ReportsCatalogueDriftWhenTheReportLinkLeavesTheOfficialSite()
+    {
+        var source = new SenatHearingObservations(new Pages(Heading, Standalone,
+            catalogueLink: "https://www.senat.fr.example.org/rap/l25-520/l25-520.html"), TimeProvider.System);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadRecentReportsAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RejectsAnAnnexThatBelongsToAnotherReport()
+    {
+        var source = new SenatHearingObservations(new Pages(Heading, Standalone,
+            link: "/rap/l25-521/l25-5217.html#toc11"), TimeProvider.System);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadRecentReportAsync(new Uri(CoverUrl), CancellationToken.None));
+    }
+
     private sealed class Pages(string heading, string body, string link = "l25-5207.html#toc11",
-        string appendixDate = "2026-03-05") : HttpMessageHandler, IHttpClientFactory
+        string appendixDate = "2026-03-05", string catalogueLink = CoverUrl, string catalogueLabel = "Rapport n° 520",
+        string? coverContents = null, string? additionalCatalogueRow = null) : HttpMessageHandler, IHttpClientFactory
     {
         public HttpClient CreateClient(string name)
         {
@@ -197,10 +296,25 @@ public sealed class SenatHearingObservationsTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.Contains(request.RequestUri!.AbsoluteUri, new[] { CoverUrl, AppendixUrl });
+            Assert.Contains(request.RequestUri!.AbsoluteUri, new[] { CoverUrl, AppendixUrl, CatalogueUrl, NoticeUrl });
+            if (request.RequestUri.AbsoluteUri == CatalogueUrl)
+                return Reply(request, $"""
+                    <html><body><article class="page"><ol class="list-group list-group-flush">
+                    <li class="list-group-item"><h2 class="list-group-title">Les conventions</h2>
+                    <a href="{catalogueLink}">{catalogueLabel}</a></li>
+                    {additionalCatalogueRow}
+                    <li class="list-group-item"><h2 class="list-group-title">Projet de loi de finances</h2>
+                    <a href="/dossier-legislatif/pjlf_com.html">Tous les rapports budgétaires</a></li>
+                    </ol></article></body></html>
+                    """);
+            if (request.RequestUri.AbsoluteUri == NoticeUrl)
+                return Reply(request, $"""
+                    <html><head><link rel="canonical" href="{CoverUrl}"></head><body></body></html>
+                    """);
+
             var cover = request.RequestUri.AbsoluteUri == CoverUrl;
             var contents = cover
-                ? $"""<ul><li><a href="{link}">{heading}</a></li></ul>"""
+                ? coverContents ?? $"""<div id="toc"><ul><li><a href="{link}">{heading}</a></li></ul></div>"""
                 : $"""<h2><span id="toc11"></span>{heading}</h2>{body}""";
             var html = $"""
                 <!doctype html>
@@ -212,11 +326,14 @@ public sealed class SenatHearingObservationsTests
                 <div class="page-content"><section class="section">{contents}</section></div>
                 </body></html>
                 """;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            return Reply(request, html);
+        }
+
+        private static Task<HttpResponseMessage> Reply(HttpRequestMessage request, string html) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 RequestMessage = request,
                 Content = new StringContent(html, Encoding.UTF8, "text/html")
             });
-        }
     }
 }

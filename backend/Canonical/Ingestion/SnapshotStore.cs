@@ -18,6 +18,27 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, token), cancellationToken,
             collectionLease: collectionLease);
 
+    public Task<SnapshotResult> AcceptSenateHearingAsync(ObservationSnapshot snapshot, string selector,
+        bool fromCatalogue, CancellationToken token, CollectionLease? collectionLease) =>
+        AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
+            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token,
+            collectionLease: collectionLease, senateHearing: new(fromCatalogue ? "catalogue" : "manual", selector));
+
+    private sealed record SenateHearingCollection(string Mode, string Selector);
+
+    private const string HasCurrentSenateHearing = """
+        SELECT EXISTS (
+            SELECT FROM ingestion.source_scope WHERE source = @Source AND scope = @scope
+        )
+        """;
+
+    public async Task<bool> HasCurrentSenateHearingAsync(string scope, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition(HasCurrentSenateHearing,
+            new { Source = SenatHearingObservations.Source, scope }, cancellationToken: token));
+    }
+
     public Task<SnapshotResult> AcceptLegalUnitAsync(ObservationSnapshot snapshot, LegalUnitDetails details,
         CancellationToken cancellationToken, EnrichmentClaim? claim = null) =>
         AcceptAsync(snapshot, async (connection, transaction, id, previous, token) =>
@@ -179,7 +200,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
     private async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, WriteSnapshot write,
         CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
-        CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null)
+        CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null,
+        SenateHearingCollection? senateHearing = null)
     {
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
@@ -201,6 +223,19 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         Task<int> ExecuteAsync(string sql, object? args = null) =>
             connection.ExecuteAsync(new CommandDefinition(sql, args, transaction, cancellationToken: cancellationToken));
+
+        Task RecordSenateHearingCollectionAsync(Guid batchId) => senateHearing is { } hearing
+            ? ExecuteAsync("""
+                INSERT INTO ingestion.senate_hearing_collection AS seen
+                    (batch_id, mode, selector, first_checked_at, last_checked_at)
+                VALUES (@batchId, @Mode, @Selector, @CollectedAt, @CollectedAt)
+                ON CONFLICT (batch_id, mode) DO UPDATE SET
+                    selector = CASE WHEN EXCLUDED.first_checked_at < seen.first_checked_at
+                                    THEN EXCLUDED.selector ELSE seen.selector END,
+                    first_checked_at = LEAST(seen.first_checked_at, EXCLUDED.first_checked_at),
+                    last_checked_at = GREATEST(seen.last_checked_at, EXCLUDED.last_checked_at)
+                """, new { batchId, hearing.Mode, hearing.Selector, snapshot.Document.CollectedAt })
+            : Task.CompletedTask;
 
         async Task CommitAsync()
         {
@@ -224,6 +259,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var revision = await connection.QuerySingleAsync<long>(new CommandDefinition(
             "SELECT revision FROM ingestion.source WHERE key = @Source FOR NO KEY UPDATE",
             new { snapshot.Source }, transaction, cancellationToken: cancellationToken));
+        if (senateHearing is not null && snapshot.Observations.Count == 0 &&
+            !await connection.QuerySingleAsync<bool>(new CommandDefinition(HasCurrentSenateHearing,
+                new { snapshot.Source, scope }, transaction, cancellationToken: cancellationToken)))
+            return new SnapshotResult(null, 0, "no-result", 0);
         if (bodaccPositionId is { } positionId &&
             !await BodaccMandateStaging.IsCurrentAsync(connection, transaction, positionId, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
@@ -360,6 +399,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                         {
                             await ExecuteAsync("UPDATE ingestion.batch SET last_confirmed_at = @CollectedAt WHERE id = @BatchId",
                                 new { document.CollectedAt, catalogue.BatchId });
+                        }
+                        if (senateHearing is not null)
+                            await RecordSenateHearingCollectionAsync(catalogue.BatchId);
+                        if (document.CollectedAt.UtcDateTime > catalogue.CollectedAt || senateHearing is not null)
+                        {
                             await CommitAsync();
                         }
                         return new SnapshotResult(catalogue.BatchId, catalogue.Revision, "unchanged", 0);
@@ -448,6 +492,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         await PostgreSqlOutbox.RecordAsync(connection, transaction,
             ObservationBatchAccepted.Create(id, snapshot.Source, revision), cancellationToken);
+        if (senateHearing is not null)
+            await RecordSenateHearingCollectionAsync(id);
         await CommitAsync();
         Telemetry.Records.Add(count, new KeyValuePair<string, object?>("source", snapshot.Source),
             new KeyValuePair<string, object?>("outcome", "accepted"));

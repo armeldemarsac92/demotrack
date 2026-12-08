@@ -32,7 +32,7 @@ internal sealed class CanonicalImports(
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _)),
         JorfConnector.Source => selector is "" or "auto" || JorfConnector.IsArchiveSelector(selector),
         AssembleeHearingConnector.Source => selector == "auto" || ParseHearingSelector(selector).HasValue,
-        SenatHearingObservations.Source => SenatHearingObservations.IsSupportedSelector(selector),
+        SenatHearingObservations.Source => selector == "auto" || SenatHearingObservations.IsSupportedSelector(selector),
         CanonicalHatvpParliamentIdentity.Source => selector == "" || (int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture,
             out var count) && count is >= 1 and <= CanonicalHatvpParliamentIdentity.BatchLimit),
         AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => selector == "" ||
@@ -76,7 +76,10 @@ internal sealed class CanonicalImports(
             case AssembleeHearingConnector.Source:
                 return await ImportAssembleeHearingsAsync(selector, token, lease);
             case SenatHearingObservations.Source:
-                return await store.AcceptAsync(await senateHearings.ReadAsync(selector, token), token, lease);
+                if (selector == "auto")
+                    return await ImportRecentSenateHearingsAsync(token, lease);
+                return await store.AcceptSenateHearingAsync(await senateHearings.ReadAsync(selector, token),
+                    selector, fromCatalogue: false, token, lease);
             case JorfConnector.Source:
                 return selector == "auto"
                     ? await CatchUpJorfAsync(token, lease)
@@ -168,6 +171,60 @@ internal sealed class CanonicalImports(
 
         if (failed)
             return summary with { Outcome = summary.BatchId is null ? "invalid-edition" : "partial" };
+        return accepted ? summary with { Outcome = "accepted" } : summary;
+    }
+
+    private async Task<SnapshotResult> ImportRecentSenateHearingsAsync(CancellationToken token, CollectionLease? lease)
+    {
+        var catalogue = await senateHearings.ReadRecentReportsAsync(token);
+        var summary = new SnapshotResult(null, 0, "no-result", 0);
+        var accepted = false;
+        var failed = catalogue.InvalidRows.Count > 0;
+        if (failed)
+            logger.LogWarning("Lignes non reconnues dans le catalogue des rapports du Sénat. {Rows}",
+                string.Join(", ", catalogue.InvalidRows));
+        foreach (var report in catalogue.Reports)
+        {
+            SenateHearingEdition edition;
+            try
+            {
+                edition = await senateHearings.ReadRecentReportAsync(report, token);
+            }
+            catch (Exception error) when (!token.IsCancellationRequested &&
+                error is InvalidDataException or IOException or OperationCanceledException
+                    or HttpRequestException { StatusCode: not HttpStatusCode.TooManyRequests })
+            {
+                failed = true;
+                logger.LogWarning("Rapport d’audition du Sénat {Report} non importé. {Reason}", report.AbsolutePath, error.Message);
+                continue;
+            }
+
+            if (edition.Snapshot is not { } snapshot)
+            {
+                if (await store.HasCurrentSenateHearingAsync(edition.Scope, token))
+                {
+                    failed = true;
+                    logger.LogWarning("La nouvelle édition du rapport du Sénat {Report} ne permet pas de vérifier les affiliations déjà importées.",
+                        report.AbsolutePath);
+                }
+                continue;
+            }
+
+            var result = await store.AcceptSenateHearingAsync(snapshot, report.AbsoluteUri, fromCatalogue: true, token, lease);
+            if (result.Outcome == "no-result")
+                continue;
+            logger.LogInformation("Rapport d’audition du Sénat découvert par catalogue {Report} {Outcome}, révision {Revision}. {Count} observations.",
+                report.AbsolutePath, result.Outcome, result.Revision, result.Observations);
+            accepted |= result.Outcome == "accepted";
+            if (result.BatchId is not null && result.Revision >= summary.Revision)
+                summary = summary with { BatchId = result.BatchId, Revision = result.Revision };
+            if (summary.Outcome != "unchanged")
+                summary = summary with { Outcome = result.Outcome };
+            summary = summary with { Observations = summary.Observations + result.Observations };
+        }
+
+        if (failed)
+            return summary with { Outcome = "partial" };
         return accepted ? summary with { Outcome = "accepted" } : summary;
     }
 

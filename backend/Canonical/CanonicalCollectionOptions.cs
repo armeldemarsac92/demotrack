@@ -60,7 +60,7 @@ internal sealed record CanonicalCollectionOptions(
         AssembleeConnector.Source or AssembleeConnector.ArchiveSource or AssembleeVotes.Source or AssembleeHearingConnector.Source
             or AmendmentsConnector.AssembleeSource => AssembleeConnector.Source,
         SenatConnector.Source or SenatVotes.Source or SenatAgasConnector.Source
-            or AmendmentsConnector.SenatSource => SenatConnector.Source,
+            or AmendmentsConnector.SenatSource or SenatHearingObservations.Source => SenatConnector.Source,
         _ => source
     };
 
@@ -73,6 +73,7 @@ internal sealed record CanonicalCollectionOptions(
         Recurring(AssembleeConnector.Source, 12),
         Recurring(AssembleeHearingConnector.Source, 24, "auto"),
         Recurring(SenatConnector.Source, 12),
+        Recurring(SenatHearingObservations.Source, 24, "auto"),
         Recurring(HatvpConnector.Source, 24),
         Recurring(CanonicalHatvpParliamentIdentity.Source, 1),
         new(CanonicalHatvpMunicipalRegistry.Source, "", CanonicalHatvpMunicipalRegistry.Source, TimeSpan.FromMinutes(15)),
