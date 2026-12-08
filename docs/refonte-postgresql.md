@@ -989,7 +989,7 @@ La collecte du 4 mars 2025 a publié la révision 5 et reçu son acquittement Ra
 
 Les contrôles transactionnels ont écarté une pièce hors PDF, un prénom divergent et un intitulé incomplet. Le retrait simulé du PDF, puis celui de la seule observation de l’employeur, a masqué chacun des deux liens et le parcours. L’annulation des transactions les a rendus à nouveau consultables.
 
-La lecture de la fiche d’identité a parfois renvoyé une erreur 500 après expiration du délai SQL de deux secondes de sa première requête. Une lecture ultérieure a restitué les deux liens et leurs pièces. La recherche de parcours a également répondu. La stabilité de cette lecture reste à qualifier.
+La lecture de la fiche d’identité expirait parfois pendant la vérification des noms concurrents du registre. La migration 181 cherche les occurrences exactes par nom affiché et par nom d’usage dans l’édition concernée avant de vérifier leurs preuves publiques. Un concurrent actif a masqué les deux liens dans chacun des deux cas. Le retrait du concurrent les a rétablis. Sur une API de qualification redémarrée, l’alias de publication, la fiche consolidée, un alias parlementaire HATVP et un profil sans lien ont répondu en HTTP 200 avec les pièces attendues. La recherche du parcours a conservé la fonction publiée et ses dates de début et de fin inconnues. Le délai SQL configuré reste de deux secondes.
 
 ### Recherche d’une preuve d’exercice après un avis de mobilité
 
