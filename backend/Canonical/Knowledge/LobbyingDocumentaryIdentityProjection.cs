@@ -130,7 +130,7 @@ internal static class LobbyingDocumentaryIdentityProjection
             SELECT FROM usage_name_changes AS changed
             CROSS JOIN LATERAL (
                 SELECT FROM knowledge.lobbying_mobility_leads() AS lead
-                JOIN knowledge.dated_institutional_affiliation AS report ON report.person_name = lead.normalized_name
+                JOIN knowledge.dated_mobility_affiliation AS report ON report.person_name = lead.normalized_name
                 JOIN ingestion.position_observation AS position ON position.observation_id = report.observation_id
                 JOIN ingestion.organization_observation AS employer ON employer.observation_id = report.organization_observation_id
                     AND (employer.batch_id, employer.source_entity_id) = (position.batch_id, position.organization_key)
@@ -154,7 +154,9 @@ internal static class LobbyingDocumentaryIdentityProjection
               AND ((role.position_kind = 'institutional_relations'
                     AND (role.affiliation_hearing_on IS NOT NULL OR role.source_published_on IS NOT NULL))
                    OR (role.position_kind = 'professional_affiliation' AND role.affiliation_hearing_on IS NOT NULL
-                       AND role.normalized_title IN ('directeur general', 'directrice generale')))
+                       AND role.normalized_title IN ('directeur general', 'directrice generale'))
+                   OR (role.position_kind = 'professional_affiliation' AND role.temporal_status = 'observed_current'
+                       AND role.source_published_on IS NOT NULL))
         )
         """;
 
