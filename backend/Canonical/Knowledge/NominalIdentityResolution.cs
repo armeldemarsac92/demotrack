@@ -106,7 +106,9 @@ internal static class NominalIdentityResolution
         FROM claims_and_decisions AS claim
         CROSS JOIN LATERAL (
             SELECT organization_id, title, observed_on, temporal_status, effective_from, effective_to
-            FROM read_model.position WHERE observation_id = claim.observation_id LIMIT 1
+            FROM read_model.position
+            WHERE observation_id = claim.observation_id AND person_id = claim.claimant_id
+            LIMIT 1
         ) AS assignment
         CROSS JOIN LATERAL (
             SELECT display_name FROM read_model.identity WHERE entity_id = claim.claimant_id LIMIT 1
