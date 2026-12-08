@@ -233,7 +233,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                         THEN NULL ELSE evidence.kind END AS EvidenceKind,
                    CASE WHEN identity.source = 'assemblee' AND starts_with(identity.source_entity_id, 'assemblee:collaboration-person:')
                         THEN 'provisional'
-                        WHEN EXISTS (SELECT FROM read_model.identity_link AS link WHERE link.canonical_id = identity.entity_id)
+                        WHEN read_model.identity_has_confirmed_alias(identity.entity_id)
                         THEN 'corroborated' ELSE 'source_identity' END AS IdentityState
             FROM read_model.resolve_graph_node(@id) AS visible
             JOIN read_model.projected_identity AS identity ON identity.entity_id = visible.entity_id

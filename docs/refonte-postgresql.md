@@ -553,6 +553,8 @@ La migration 125 vérifie désormais la publication à partir de chaque identifi
 
 La lecture des employeurs communs sélectionne aussi les identifiants de fonctions avant de vérifier leurs preuves publiques. Les quatre réponses témoins sont identiques pour la liste, le filtre par employeur, le filtre par nom et la pagination des fonctions. Une fois les plans chargés, la liste est passée de 2,18 à 1,42 seconde sur ce corpus. Le plan de la nouvelle requête vérifie les 18 mêmes candidats d’emploi.
 
+La migration 126 limite la recherche du statut de corroboration de chaque fiche aux identités qui ont un voisin documentaire. Les quatre réponses HTTP complètes sont identiques pour une personne sans alias, une organisation sans alias, une personne corroborée et une fiche provisoire. Dans la comparaison SQL, les deux fiches sans alias ont pris environ 12 à 13 ms après la correction, contre 432 à 507 ms avant. La lecture d’un alias corroboré conserve la vérification publique complète.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
