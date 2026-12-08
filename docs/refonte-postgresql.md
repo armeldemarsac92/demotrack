@@ -586,6 +586,29 @@ Après application des migrations 127 et 128, le palier local à 100 utilisateur
 
 La migration 129 isole la recherche de la preuve d’employeur parlementaire HATVP par identifiant de fonction. La chronologie, les résultats de carrière et les employeurs communs continuaient à planifier les jointures de cette preuve même pour les fonctions provenant d’autres sources. La médiane de six lectures SQL de la même chronologie passe de 167 à 40 ms après échauffement. Les 42 attestations employeur de la base donnent les mêmes identifiants de titulaire et de preuve. Sept réponses HTTP sont identiques octet pour octet, dont les fonctions et la chronologie d’une personne qui a une telle attestation.
 
+Les trois paliers suivants utilisent la migration 129 et le même scénario k6. Ils durent chacun 60 secondes, sans import simultané. Le débit est calculé entre la première et la dernière réponse. Les percentiles portent sur les réponses HTTP 200.
+
+| Utilisateurs | HTTP 200 | HTTP 429 | HTTP 500 | HTTP 200/s |
+|---:|---:|---:|---:|---:|
+| 10 | 115 | 0 | 0 | 1,93 |
+| 100 | 1 139 | 0 | 0 | 18,91 |
+| 500 | 3 038 | 2 711 | 0 | 50,11 |
+
+| Lecture | 10 utilisateurs, p50 / p95 / p99 en ms | 100 utilisateurs, p50 / p95 / p99 en ms | 500 utilisateurs, p50 / p95 / p99 en ms |
+|---|---:|---:|---:|
+| Fiche personne | 4 / 5 / 5 | 8 / 19 / 34 | 50 / 194 / 287 |
+| Fiche organisation | 4 / 5 / 6 | 5 / 22 / 93 | 51 / 155 / 231 |
+| Chronologie | 10 / 14 / 15 | 40 / 78 / 130 | 70 / 192 / 270 |
+| Recherche textuelle | 19 / 22 / 22 | 21 / 40 / 115 | 88 / 226 / 305 |
+| Recherche multicritère | 474 / 516 / 529 | 520 / 924 / 1 038 | 840 / 993 / 1 064 |
+| Employeurs communs | 838 / 868 / 875 | 1 148 / 1 846 / 1 994 | 1 471 / 1 852 / 2 025 |
+| Transition professionnelle | 312 / 337 / 340 | 339 / 1 289 / 1 412 | 611 / 765 / 931 |
+| Relations directes | 9 / 10 / 11 | 27 / 46 / 68 | 67 / 190 / 278 |
+| Expansion du graphe | 83 / 91 / 92 | 93 / 200 / 500 | 230 / 369 / 464 |
+| Chemin borné | 24 / 25 / 25 | 25 / 291 / 399 | 96 / 262 / 356 |
+
+À 100 utilisateurs, le multicritère reste au-dessus de son objectif de 500 ms. À 500 utilisateurs, le limiteur refuse 47,2 % des requêtes. Le filtre de transition public vers privé renvoie toujours une page vide sur cet instantané. Le passage documenté du cabinet au lobbying a été vérifié séparément avec un résultat et ses preuves.
+
 ## Mesure de la résolution et de la publication
 
 Le worker exporte `demotrack.projection.duration` après confirmation de la transaction. Pour un lot reçu du journal, `demotrack.projection.queue.delay` mesure le délai entre la création de l’événement et le début de la requête qui verrouille sa source. Les deux métriques portent la source, la portée de publication et le mode de reconstruction. Une reconstruction contribue uniquement à la durée de projection.
