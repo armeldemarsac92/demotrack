@@ -71,6 +71,15 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                       WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
                             (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
                   )
+                UNION ALL
+                SELECT candidate.claim_observation_id
+                FROM knowledge.identity_candidate AS candidate
+                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('senate_biography_mandates', 1)
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.senate_biography_identity_link_evidence AS proof
+                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
+                  )
             )
             SELECT clock_timestamp() AS CheckedAt,
                    (SELECT count(*) FROM unproved_relationships AS edge
@@ -230,6 +239,12 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         }
         if (inserted > 0 && source is EntrepriseConnector.Source or LobbyingConnector.Source)
             await LegalUnitIdentityResolution.RefreshAsync(connection, transaction, null, cancellationToken);
+
+        if (inserted > 0)
+        {
+            var biographySource = scope == "observation" && source == SenatVotes.Source ? SenatConnector.Source : source;
+            await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, biographySource, cancellationToken);
+        }
 
         await transaction.CommitAsync(cancellationToken);
     }
