@@ -57,6 +57,79 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData("Le ministre délégué auprès de la Première ministre, chargé des relations avec le Parlement",
+        "conseillère parlementaire", "", "", "du")]
+    [InlineData("Le ministre de la transformation et de la fonction publiques", "conseillère parlementaire et discours",
+        "qui a exercé les fonctions de ", "", "du")]
+    [InlineData("La ministre des transports", "conseillère technique", "qui a occupé le poste de ", ",", "de la")]
+    public void ReadsAnExactlyDatedCabinetRoleOfTheApplicantFromTheReferringMinister(
+        string authority, string title, string introduction, string dateComma, string article)
+    {
+        var page = ReferringCabinetPage(authority, "Madame Jeanne Durand",
+            $"{introduction}{title} au sein de son cabinet{dateComma} du 1er août 2022 au 9 septembre 2024");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+        Assert.Equal((title, "ministerial_cabinet", "ended"), (position.Title, position.PositionKind, position.TemporalStatus));
+        Assert.Equal((new DateOnly(2022, 8, 1), "day", "1er août 2022"),
+            (position.EffectiveFrom, position.EffectiveFromPrecision, position.EffectiveFromRaw));
+        Assert.Equal((new DateOnly(2024, 9, 9), "day", "9 septembre 2024"),
+            (position.EffectiveTo, position.EffectiveToPrecision, position.EffectiveToRaw));
+        Assert.Equal("Page 1, paragraphe 1, phrase 1", position.Evidence.Locator);
+        Assert.Contains(new ObservationWithdrawalKey("document", snapshot.Document.Url), position.Evidence.WithdrawalKeys!);
+
+        var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
+        Assert.Equal($"cabinet {article} {authority[3..]}", organization.DisplayName);
+    }
+
+    [Theory]
+    [InlineData("Le ministre des transports", "Madame Claire Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
+    [InlineData("Le ministre des transports et la ministre de la justice", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
+    [InlineData("Le ministre des transports ou de la justice", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
+    [InlineData("Le directeur du cabinet du ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
+    [InlineData("Le ministre des transports", "Madame Jeanne Durand", "qui a assisté Madame Claire Durand, conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
+    [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au septembre 2024")]
+    [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août au 9 septembre 2024")]
+    [InlineData("Le ministre des transports", "Madame Jeanne Durand", "consultante au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
+    [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère du maire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
+    [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire pressentie mais jamais nommée au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
+    public void RequiresOneReferringMinisterAndTheNamedApplicantsOwnExactlyDatedCabinetRole(
+        string authority, string applicant, string apposition)
+    {
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(ReferringCabinetPage(authority, applicant, apposition), Number, OpinionOn));
+    }
+
+    [Fact]
+    public void ReadsASecondOfficeAndKeepsTheApplicantsLaterProjectRestricted()
+    {
+        var page = ReferringCabinetPage("Le ministre des transports", "Madame Jeanne Durand",
+            "qui a exercé les fonctions de conseillère parlementaire et discours au sein de son cabinet du 1er août 2022 au 9 septembre 2024. " +
+            "Précédemment, du 5 novembre 2020 au 20 mai 2022, l’intéressée occupait le poste de conseillère parlementaire au sein du cabinet " +
+            "de Madame Louise Martin, alors ministre déléguée auprès de la ministre de la transition écologique, chargée du logement. " +
+            "Madame Durand souhaite rejoindre la société anonyme Atelier Nord en qualité de responsable des affaires publiques");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+
+        Assert.Equal(2, subject.Offices.Length);
+        Assert.Equal(new DateOnly(2020, 11, 5), subject.Offices[1].StartsOn?.Value);
+        var plan = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => position.TemporalStatus == "planned");
+        Assert.False(plan.Evidence.IsPublic);
+        Assert.Equal("responsable des affaires publiques", plan.Title);
+    }
+
+    private static string ReferringCabinetPage(string authority, string applicant, string apposition) => $"""
+        Avis n° 2026-203 du 22 septembre 2026
+        relatif à la mobilité professionnelle de Madame Jeanne Durand
+        LE PRESIDENT DE LA HAUTE AUTORITE,
+        Rend l’avis suivant :
+        1. {authority} a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle de {applicant}, {apposition}.
+        I. La saisine
+        """;
+
+    [Theory]
     [InlineData("Madame Durand", "a rejoint", "", "", true)]
     [InlineData("Madame Durand", "souhaite rejoindre", "", "", false)]
     [InlineData("Madame Martin", "a rejoint", "", "", false)]
@@ -705,8 +778,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:18:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:18:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:20:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:20:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
