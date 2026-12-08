@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Network } from "lucide-react";
 import { Empty, EntityIcon, kindLabels } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
 import { type Entity, type Evidence, type Kind, type Query, entityPath, graphPath, readKind, readParam, withQuery } from "@/lib/api";
-import { canonicalCursor, canonicalEvidence, isCanonicalEntityId, readCanonicalGraph } from "@/lib/canonical-graph";
+import { bodaccEvidence, canonicalCursor, canonicalEvidence, isCanonicalEntityId, readCanonicalGraph } from "@/lib/canonical-graph";
 import { formatDate, formatNumber } from "@/lib/format";
 
 export const metadata = { title: "Explorer les liens" };
@@ -65,7 +65,7 @@ async function canonicalNeighborhood(id: string, type?: Kind, from?: string, to?
   });
   if (!graph) return null;
 
-  const neighbors = graph.items.map(({ edgeId, from, to, relationshipType, proof, corroboratingProofs }): Neighbor => {
+  const neighbors = graph.items.map(({ edgeId, from, to, relationshipType, proof, corroboratingProofs, corporateMandateNotices }): Neighbor => {
     const outgoing = from.id === graph.root.id;
     const start = proofDate(proof.effectiveFrom, proof.effectiveFromPrecision);
     const end = proofDate(proof.effectiveTo, proof.effectiveToPrecision);
@@ -78,6 +78,7 @@ async function canonicalNeighborhood(id: string, type?: Kind, from?: string, to?
     const sources = [
       canonicalEvidence(proof),
       ...(corroboratingProofs ?? []).map(({ proof }) => canonicalEvidence(proof)),
+      ...(corporateMandateNotices ?? []).map((notice) => bodaccEvidence(notice, notice.evidenceId)),
     ];
     return {
       key: String(edgeId),

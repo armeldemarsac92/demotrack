@@ -31,14 +31,24 @@ internal static class CanonicalPositionFactReads
                 ids = mandates.Select(candidate => candidate.EvidenceId).ToArray(),
                 batchIds = mandates.Select(candidate => candidate.MandateBatchId.GetValueOrDefault()).ToArray()
             }, transaction, token);
+        var noticesByPosition = mandateEvidence.ToDictionary(mandate => mandate.PositionEvidenceId, mandate => mandate.Notices);
+        var mandateOrganizations = new Dictionary<long, CanonicalReads.CorporateMandateOrganization>();
+        foreach (var mandate in mandates)
+        {
+            if (mandate is { LegalUnitId: { } unitId, LegalUnitName: { } unitName, Siren: { } siren }
+                && noticesByPosition.ContainsKey(mandate.EvidenceId))
+                mandateOrganizations.Add(mandate.EvidenceId, new(unitId, unitName, siren));
+        }
+
+        var registryEvidence = mandateOrganizations.Count == 0 ? [] : await connection.QueryAsync<Evidence>(
+            Command(CorporateRegistryEvidence, mandateOrganizations.Keys.ToArray(), transaction, token));
         var evidence = appointmentEvidence.Concat(mandateEvidence.SelectMany(mandate => mandate.Notices.Select(notice => new Evidence(
             mandate.PositionEvidenceId, "corporate_mandate", null, mandate.Source, mandate.Revision,
             notice.Nature == "official-act" ? "official_decision" : "official_record", null, notice.Locator,
             notice.Producer, notice.Document, notice.DocumentUrl, notice.DocumentKey, notice.EvidenceId, notice.License,
             Array.Empty<string>(), notice.RecordUrl, notice.PublishedOn?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             notice.CollectedAt, notice.Nature))))
-            .ToLookup(row => row.PositionEvidenceId);
-        var noticesByPosition = mandateEvidence.ToDictionary(mandate => mandate.PositionEvidenceId, mandate => mandate.Notices);
+            .Concat(registryEvidence).ToLookup(row => row.PositionEvidenceId);
 
         for (var index = 0; index < positions.Count; index++)
         {
@@ -47,6 +57,7 @@ internal static class CanonicalPositionFactReads
             {
                 FactId = factIds.TryGetValue(position.EvidenceId, out var factId) ? factId : null,
                 FactEvidence = evidence.Contains(position.EvidenceId) ? evidence[position.EvidenceId].ToArray() : null,
+                CorporateMandateOrganization = mandateOrganizations.GetValueOrDefault(position.EvidenceId),
                 SectorEvidence = sectorProofs?.Contains(position.EvidenceId) == true
                     ? noticesByPosition.GetValueOrDefault(position.EvidenceId) : position.SectorEvidence
             };
@@ -56,7 +67,8 @@ internal static class CanonicalPositionFactReads
     private static CommandDefinition Command(string sql, long[] ids, NpgsqlTransaction transaction, CancellationToken token) =>
         new(sql, new { ids }, transaction, commandTimeout: 2, cancellationToken: token);
 
-    private sealed record FactCandidate(long EvidenceId, string Kind, Guid? MandateBatchId);
+    private sealed record FactCandidate(long EvidenceId, string Kind, Guid? MandateBatchId,
+        Guid? LegalUnitId, string? LegalUnitName, string? Siren);
     private sealed record FactKey(long EvidenceId, long FactId);
 
     internal sealed record Evidence([property: JsonIgnore] long PositionEvidenceId, string Kind, string? EffectiveOn,
@@ -69,15 +81,26 @@ internal static class CanonicalPositionFactReads
 
     private const string Candidates = """
         -- Both types keep their fact identifiers when the supporting proof is withdrawn.
-        SELECT DISTINCT claim_observation_id AS EvidenceId, 'appointment' AS Kind, NULL::uuid AS MandateBatchId
+        SELECT DISTINCT claim_observation_id AS EvidenceId, 'appointment' AS Kind, NULL::uuid AS MandateBatchId,
+               NULL::uuid AS LegalUnitId, NULL::text AS LegalUnitName, NULL::text AS Siren
         FROM knowledge.identity_candidate
         WHERE claim_observation_id = ANY(@ids) AND (method, rule_version) = ('nominal_document', 2)
         UNION ALL
-        SELECT position.observation_id, 'corporate_mandate', mandate.batch_id
+        SELECT position.observation_id, 'corporate_mandate', mandate.batch_id,
+               unit.entity_id, unit.display_name, binding.siren
         FROM read_model.projected_position AS position
         JOIN ingestion.source_scope AS checked ON (checked.source, checked.scope) = ('bodacc', position.external_id)
         JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (checked.source, checked.revision)
         LEFT JOIN ingestion.bodacc_mandate_check AS mandate ON mandate.batch_id = batch.id AND mandate.outcome = 'confirmed'
+        LEFT JOIN LATERAL (
+            SELECT organization.legal_unit_id, organization.legal_unit_observation_id, organization.siren
+            FROM read_model.corporate_mandate_organization AS organization
+            WHERE (organization.position_observation_id, organization.position_key, organization.mandate_batch_id, organization.siren)
+                = (position.observation_id, position.external_id, mandate.batch_id, mandate.siren)
+            LIMIT 1
+        ) AS binding ON true
+        LEFT JOIN read_model.projected_identity AS unit ON (unit.entity_id, unit.observation_id)
+            = (binding.legal_unit_id, binding.legal_unit_observation_id)
         WHERE position.observation_id = ANY(@ids) AND position.source = 'hatvp';
         """;
 
@@ -87,6 +110,23 @@ internal static class CanonicalPositionFactReads
         WHERE edge.observation_id = ANY(@ids) AND edge.fact_kind = 'position'
           AND read_model.ordinary_graph_edge_is_public(edge)
         GROUP BY edge.observation_id;
+        """;
+
+    private const string CorporateRegistryEvidence = """
+        SELECT binding.position_observation_id AS PositionEvidenceId, 'corporate_registry' AS Kind,
+               NULL::text AS EffectiveOn, batch.source, batch.revision, proof.assertion_kind AS AssertionKind,
+               proof.external_id AS ObservationKey, proof.locator, document.producer, document.title AS Document,
+               document.url AS DocumentUrl, document.external_id AS DocumentKey, document.version AS DocumentVersion,
+               document.license, proof.document_references AS OtherReferences, NULL::text AS RecordUrl,
+               document.published_on::text AS PublishedOn, document.collected_at AS CollectedAt,
+               'legal-register' AS Nature
+        FROM read_model.corporate_mandate_organization AS binding
+        JOIN ingestion.observation AS proof ON proof.id = binding.legal_unit_observation_id
+        JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+        JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
+        WHERE binding.position_observation_id = ANY(@ids)
+        ORDER BY binding.position_observation_id
         """;
 
     private const string AppointmentEvidence = """

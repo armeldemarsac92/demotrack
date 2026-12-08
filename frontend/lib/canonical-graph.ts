@@ -34,6 +34,7 @@ type CanonicalGraphEdge = {
   relationshipType: string;
   proof: CanonicalGraphProof;
   corroboratingProofs?: { edgeId: number; proof: CanonicalGraphProof }[];
+  corporateMandateNotices?: BodaccNotice[];
 };
 
 type CanonicalGraph = {
@@ -67,7 +68,7 @@ type CanonicalDecision = CanonicalSource & {
   effectiveOn: string | null;
 };
 
-type BodaccNotice = {
+type BodaccNoticeDocument = {
   document: string;
   documentKey: string;
   documentUrl: string;
@@ -80,11 +81,18 @@ type BodaccNotice = {
   nature: string;
 };
 
+type BodaccNotice = BodaccNoticeDocument & { evidenceId: string };
+
 type PositionFactEvidence = (CanonicalSource & {
   revision: number;
   kind: "appointment";
   effectiveOn: string;
-}) | (BodaccNotice & {
+}) | (CanonicalSource & {
+  revision: number;
+  kind: "corporate_registry";
+  collectedAt: string;
+  publishedOn?: string | null;
+}) | (BodaccNoticeDocument & {
   assertionKind: "official_decision" | "official_record";
   documentVersion: string;
   effectiveOn: null;
@@ -103,7 +111,7 @@ export type CanonicalPosition = CanonicalSource & {
   title: string;
   temporalStatus: string;
   sector?: string | null;
-  sectorEvidence?: (BodaccNotice & { evidenceId: string })[] | null;
+  sectorEvidence?: BodaccNotice[] | null;
   observedOn: string | null;
   publishedOn: string | null;
   effectiveFrom: string | null;
@@ -114,6 +122,7 @@ export type CanonicalPosition = CanonicalSource & {
   personName: string;
   organizationId: string | null;
   organizationName: string | null;
+  corporateMandateOrganization?: { legalUnitId: string; name: string; siren: string } | null;
   employerPersonId: string | null;
   employerPersonName: string | null;
   municipalMandate?: NonNullable<Position["municipalMandate"]> & {
@@ -275,7 +284,7 @@ const positionStatuses: Record<string, string> = {
   unknown: "documented",
 };
 
-function bodaccEvidence(notice: BodaccNotice, evidenceId: string): Evidence {
+export function bodaccEvidence(notice: BodaccNoticeDocument, evidenceId: string): Evidence {
   return {
     id: evidenceId,
     title: notice.document,
@@ -295,6 +304,9 @@ function bodaccEvidence(notice: BodaccNotice, evidenceId: string): Evidence {
 
 export function canonicalPosition(position: CanonicalPosition): Position {
   const mandate = position.municipalMandate;
+  const corporateOrganization = position.corporateMandateOrganization;
+  const organizationId = corporateOrganization?.legalUnitId ?? position.organizationId;
+  const organizationName = position.organizationName ?? corporateOrganization?.name;
   const declaration = canonicalEvidence(
     { ...position, publicReferenceId: canonicalReference(position, "position") }, position,
   );
@@ -313,8 +325,8 @@ export function canonicalPosition(position: CanonicalPosition): Position {
     endDate: position.effectiveTo,
     dateConflict: position.temporalConflict,
     person: { id: position.personId, name: position.personName, kind: "person" },
-    organization: position.organizationId && position.organizationName
-      ? { id: position.organizationId, name: position.organizationName, kind: "organization" } : null,
+    organization: organizationId && organizationName
+      ? { id: organizationId, name: organizationName, kind: "organization" } : null,
     employer: position.employerPersonId && position.employerPersonName
       ? { id: position.employerPersonId, name: position.employerPersonName, kind: "person" } : null,
     municipalMandate: mandate && { legalUnitId: mandate.legalUnitId, siren: mandate.siren },
@@ -335,13 +347,27 @@ export function canonicalPosition(position: CanonicalPosition): Position {
       publishedAt: source.publishedOn,
       publicReference: false,
     })), ...sectorEvidence.map((notice) => bodaccEvidence(notice, notice.evidenceId)),
-    ...factEvidence.map((proof): Evidence => proof.kind === "corporate_mandate" ? ({
-      ...bodaccEvidence(proof, proof.documentVersion),
-      version: proof.documentVersion,
-      corporateMandateCorroboration: true,
-    }) : ({
-      ...canonicalEvidence({ ...proof, publicReferenceId: canonicalReference(proof, "decision") }),
-      appointmentEffectiveOn: proof.effectiveOn,
-    }))],
+    ...factEvidence.map((proof): Evidence => {
+      switch (proof.kind) {
+        case "corporate_mandate":
+          return {
+            ...bodaccEvidence(proof, proof.documentVersion),
+            version: proof.documentVersion,
+            corporateMandateCorroboration: true,
+          };
+        case "corporate_registry":
+          return {
+            ...canonicalEvidence({ ...proof, publicReferenceId: canonicalReference(proof, "entity") }),
+            collectedAt: proof.collectedAt,
+            publishedAt: proof.publishedOn,
+            nature: "legal-register",
+          };
+        case "appointment":
+          return {
+            ...canonicalEvidence({ ...proof, publicReferenceId: canonicalReference(proof, "decision") }),
+            appointmentEffectiveOn: proof.effectiveOn,
+          };
+      }
+    })],
   };
 }

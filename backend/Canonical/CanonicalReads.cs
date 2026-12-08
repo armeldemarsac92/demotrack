@@ -347,6 +347,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             ? $"(@after::bigint IS NULL OR ({startDate}, {observedDate}, visible.observation_id) < (@start::text::date, @observation::text::date, @after::bigint))"
             : "candidate.observation_id > coalesce(@after::bigint, 0)";
         var candidateOrder = chronological ? $"{startDate} DESC, {observedDate} DESC, visible.observation_id DESC" : "candidate.observation_id";
+        var mandateAfterFilter = chronological ? afterFilter : "mandate.position_observation_id > coalesce(@after::bigint, 0)";
+        var mandateOrder = chronological ? candidateOrder : "mandate.position_observation_id";
         var resultOrder = chronological
             ? "coalesce(position.effective_from, DATE '0001-01-01') DESC, coalesce(position.observed_on, DATE '0001-01-01') DESC, position.observation_id DESC"
             : "position.observation_id";
@@ -379,26 +381,51 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             FROM (
                 SELECT position.* FROM (
                     SELECT DISTINCT ON (evidence.observation_id) evidence.*
-                    FROM entity_members AS member
-                    JOIN LATERAL (
-                        SELECT visible.*
-                        FROM read_model.projected_position AS candidate
+                    FROM (
+                        SELECT direct.*
+                        FROM entity_members AS member
                         JOIN LATERAL (
-                            SELECT *
-                            FROM read_model.position
-                            WHERE observation_id = candidate.observation_id
-                              AND person_id = candidate.person_id AND organization_id IS NOT DISTINCT FROM candidate.organization_id
-                            LIMIT 1
-                        ) AS visible ON true
-                        WHERE (candidate.person_id = member.entity_id OR candidate.organization_id = member.entity_id)
-                          AND CASE WHEN candidate.source IN ('lobbying', 'documented-transitions')
-                                      AND candidate.person_id = member.entity_id
-                              THEN NOT read_model.is_redundant_documented_position(
-                                  member.canonical_id, candidate.person_id, candidate.observation_id)
-                              ELSE true END
-                          AND {{afterFilter}}
-                        ORDER BY {{candidateOrder}} LIMIT @limit
-                    ) AS evidence ON true
+                            SELECT visible.*
+                            FROM read_model.projected_position AS candidate
+                            JOIN LATERAL (
+                                SELECT *
+                                FROM read_model.position
+                                WHERE observation_id = candidate.observation_id
+                                  AND person_id = candidate.person_id AND organization_id IS NOT DISTINCT FROM candidate.organization_id
+                                LIMIT 1
+                            ) AS visible ON true
+                            WHERE (candidate.person_id = member.entity_id OR candidate.organization_id = member.entity_id)
+                              AND CASE WHEN candidate.source IN ('lobbying', 'documented-transitions')
+                                          AND candidate.person_id = member.entity_id
+                                  THEN NOT read_model.is_redundant_documented_position(
+                                      member.canonical_id, candidate.person_id, candidate.observation_id)
+                                  ELSE true END
+                              AND {{afterFilter}}
+                            ORDER BY {{candidateOrder}} LIMIT @limit
+                        ) AS direct ON true
+
+                        UNION ALL
+
+                        SELECT bound.*
+                        FROM root
+                        JOIN entity_members AS member ON root.kind = 'organization'
+                        JOIN LATERAL (
+                            SELECT visible.*
+                            FROM read_model.corporate_mandate_organization AS mandate
+                            JOIN read_model.projected_position AS candidate
+                                ON (candidate.observation_id, candidate.external_id) = (mandate.position_observation_id, mandate.position_key)
+                            JOIN LATERAL (
+                                SELECT *
+                                FROM read_model.position
+                                WHERE observation_id = candidate.observation_id
+                                  AND person_id = candidate.person_id AND organization_id IS NOT DISTINCT FROM candidate.organization_id
+                                LIMIT 1
+                            ) AS visible ON true
+                            WHERE mandate.legal_unit_id = member.entity_id
+                              AND {{mandateAfterFilter}}
+                            ORDER BY {{mandateOrder}} LIMIT @limit
+                        ) AS bound ON true
+                    ) AS evidence
                     ORDER BY evidence.observation_id
                 ) AS position
                 ORDER BY {{resultOrder}} LIMIT @limit
@@ -612,9 +639,11 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         public CanonicalPositionFactReads.Evidence[]? FactEvidence { get; init; }
         public string? Sector { get; init; }
         public CanonicalBodaccReads.NoticeProof[]? SectorEvidence { get; init; }
+        public CorporateMandateOrganization? CorporateMandateOrganization { get; init; }
         public CanonicalHatvpMunicipalReads.MunicipalMandate? MunicipalMandate { get; init; }
         public string? ChronologyCursor { get; init; }
     }
+    internal sealed record CorporateMandateOrganization(Guid LegalUnitId, string Name, string Siren);
     private sealed record CollaborationDetail(long EvidenceId, Guid PersonId, string PersonName, Guid EmployerPersonId,
         Guid OrganizationId, long EmployerPositionEvidenceId, string PositionKind, string TemporalStatus,
         DateOnly? ObservedOn, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, string Source, long Revision,

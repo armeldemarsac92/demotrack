@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Dapper;
 using Npgsql;
 
@@ -12,7 +13,9 @@ internal sealed record CanonicalGraphFilter(
 
 internal sealed record CanonicalGraphEdge(
     long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphProof Proof,
-    IReadOnlyList<CanonicalGraphCorroboration> CorroboratingProofs);
+    IReadOnlyList<CanonicalGraphCorroboration> CorroboratingProofs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    CanonicalBodaccReads.NoticeProof[]? CorporateMandateNotices);
 
 internal sealed record CanonicalGraphCorroboration(long EdgeId, CanonicalGraphProof Proof);
 
@@ -66,6 +69,14 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         };
         var rows = await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(
             sql, parameters, transaction, commandTimeout: 2, cancellationToken: token));
+        var mandateRows = rows.Where(row => row.MandateBatchId.HasValue).ToArray();
+        var mandates = mandateRows.Length == 0 ? [] : await CanonicalBodaccReads.ReadAsync(connection,
+            CanonicalBodaccReads.ForPositionBatches, new
+            {
+                ids = mandateRows.Select(row => row.EvidenceId).ToArray(),
+                batchIds = mandateRows.Select(row => row.MandateBatchId.GetValueOrDefault()).ToArray(),
+            }, transaction, token);
+        var noticesByPosition = mandates.ToDictionary(mandate => mandate.PositionEvidenceId, mandate => mandate.Notices);
         return rows.GroupBy(row => row.EdgeId).Select(group =>
         {
             var row = group.First();
@@ -73,7 +84,8 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                 new CanonicalGraphNode(row.FromId, row.FromKind, row.FromName),
                 new CanonicalGraphNode(row.ToId, row.ToKind, row.ToName), row.RelationshipType, Proof(row),
                 group.Skip(1).Select(corroboration =>
-                    new CanonicalGraphCorroboration(corroboration.ProofEdgeId, Proof(corroboration))).ToArray());
+                    new CanonicalGraphCorroboration(corroboration.ProofEdgeId, Proof(corroboration))).ToArray(),
+                row.MandateBatchId.HasValue ? noticesByPosition.GetValueOrDefault(row.EvidenceId) : null);
         }).ToArray();
     }
 
@@ -108,6 +120,10 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         AND NOT EXISTS (
             SELECT FROM corroboration AS pair WHERE (pair.supporting_edge_id, pair.canonical_id) = (edge.edge_id, origin.id)
         )
+        AND CASE WHEN edge.source = 'hatvp' AND edge.relationship_type = 'MANAGES' THEN NOT EXISTS (
+            SELECT FROM read_model.corporate_mandate_graph_proof AS mandate
+            WHERE (mandate.edge_id, mandate.claim_observation_id) = (edge.edge_id, edge.observation_id)
+        ) ELSE true END
         """;
 
     private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, string edgeSource, bool ordinary = false) => $$"""
@@ -194,8 +210,12 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                proof.assertion_kind AS AssertionKind, proof.locator, observation.external_id AS ObservationKey,
                document.title AS Document, document.external_id AS DocumentKey, document.version AS DocumentVersion,
                document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer, document.license,
-               observation.document_references AS OtherReferences
+               observation.document_references AS OtherReferences,
+               CASE WHEN proof.precedence = 0 THEN mandate.mandate_batch_id END AS MandateBatchId
         FROM page
+        LEFT JOIN read_model.corporate_mandate_graph_proof AS mandate
+          ON (mandate.edge_id, mandate.from_id, mandate.to_id, mandate.claim_observation_id)
+           = (page.edge_id, page.from_id, page.to_id, page.observation_id)
         CROSS JOIN LATERAL (
             SELECT page.edge_id, page.observation_id, page.fact_kind, page.source, page.revision, page.title, page.observed_on,
                    page.effective_from, page.effective_to, page.effective_from_precision, page.effective_to_precision,
@@ -209,12 +229,17 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             JOIN read_model.graph_edge AS support ON support.edge_id = pair.supporting_edge_id
             WHERE (pair.primary_edge_id, pair.canonical_id) = (page.edge_id, page.canonical_from)
             UNION ALL
-            SELECT legal_proof.edge_id, unit.id, unit.kind, batch.source, batch.revision,
+            SELECT page.edge_id, unit.id, unit.kind, batch.source, batch.revision,
                    NULL, unit.observed_on, NULL, NULL, NULL, NULL, unit.assertion_kind, unit.locator, batch.document_id, 1
-            FROM knowledge.organization_legal_graph_proof AS legal_proof
+            FROM (
+                SELECT legal_unit_observation_id
+                FROM knowledge.organization_legal_graph_proof AS existing
+                WHERE (existing.edge_id, existing.claim_observation_id) = (page.edge_id, page.observation_id)
+                UNION ALL
+                SELECT mandate.legal_unit_observation_id WHERE mandate.legal_unit_observation_id IS NOT NULL
+            ) AS legal_proof
             JOIN ingestion.observation AS unit ON unit.id = legal_proof.legal_unit_observation_id
             JOIN ingestion.batch AS batch ON batch.id = unit.batch_id
-            WHERE (legal_proof.edge_id, legal_proof.claim_observation_id) = (page.edge_id, page.observation_id)
         ) AS proof
         JOIN ingestion.observation AS observation ON observation.id = proof.observation_id
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
@@ -230,7 +255,8 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                 CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
                      THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
             """) + "\nUNION ALL\n" +
-        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge");
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge") + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.corporate_mandate_graph_edge");
 
     private static readonly string OutgoingEdges = IncidentEdgesForDirection("from_id", "to_id", outgoing: true);
     private static readonly string IncomingEdges = IncidentEdgesForDirection("to_id", "from_id", outgoing: false);
@@ -242,6 +268,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
     {
         public long EdgeId { get; set; }
         public long ProofEdgeId { get; set; }
+        public Guid? MandateBatchId { get; set; }
         public Guid FromId { get; set; }
         public string FromKind { get; set; } = "";
         public string FromName { get; set; } = "";

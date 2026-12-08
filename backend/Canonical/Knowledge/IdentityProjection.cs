@@ -102,15 +102,23 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token, rebuild);
             }
             await OfficialPositionAffiliationRule.RefreshPublicationAsync(connection, transaction, message.Source, scope, token);
-            if (message.Source is DilaConnector.Source or LobbyingConnector.Source or EntrepriseConnector.Source)
+            if (message.Source is DilaConnector.Source or LobbyingConnector.Source or EntrepriseConnector.Source
+                or HatvpConnector.Source or CanonicalBodaccMandates.Source)
             {
                 await connection.ExecuteAsync(new CommandDefinition(
                     IdentityResolution.Lock + """
 
                     SELECT knowledge.refresh_organization_registrations(@siren) WHERE @Source IN ('dila', 'entreprises');
                     SELECT knowledge.refresh_lobbying_client_relations(@siren) WHERE @Source IN ('lobbying', 'entreprises');
+                    SELECT knowledge.refresh_corporate_mandate_organizations(@positionKey, @siren)
+                    WHERE @Source IN ('hatvp', 'bodacc', 'entreprises');
                     """,
-                    new { message.Source, siren = message.Source == EntrepriseConnector.Source ? scope : null },
+                    new
+                    {
+                        message.Source,
+                        siren = message.Source == EntrepriseConnector.Source ? scope : null,
+                        positionKey = message.Source == CanonicalBodaccMandates.Source ? scope : null
+                    },
                     transaction, cancellationToken: token));
             }
             // The original consumer committed these durable requests with its receipt.
