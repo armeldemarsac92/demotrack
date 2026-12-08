@@ -22,7 +22,7 @@ internal sealed class EmployerAffiliationEnrichment(NpgsqlDataSource dataSource,
         await using (var connection = await dataSource.OpenConnectionAsync(token))
         {
             lead = await connection.QuerySingleOrDefaultAsync<EmployerLead>(new CommandDefinition("""
-                SELECT siren, employer_name AS EmployerName, given_name AS GivenName,
+                SELECT DISTINCT siren, employer_name AS EmployerName, given_name AS GivenName,
                        family_name AS FamilyName, website_origin AS WebsiteOrigin
                 FROM knowledge.employer_affiliation_needed
                 WHERE request_key = @RequestKey AND legal_organization_observation_id IS NOT NULL

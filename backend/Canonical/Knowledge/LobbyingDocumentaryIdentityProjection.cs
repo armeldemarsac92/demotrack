@@ -152,7 +152,7 @@ internal static class LobbyingDocumentaryIdentityProjection
         CREATE TEMP TABLE employer_affiliation_to_check ON COMMIT DROP AS
         SELECT request_key, siren, registry_document_id, planned_role, registry_organization_proof, registry_position_proof,
                legal_organization_observation_id
-        FROM knowledge.employer_affiliation_request AS lead
+        FROM knowledge.employer_affiliation_lookup AS lead
         WHERE NOT EXISTS (
             SELECT FROM lobbying_documentary_evidence AS evidence
             JOIN ingestion.observation AS publisher ON publisher.id = (evidence.proof).publisher_position_observation_id
