@@ -67,31 +67,43 @@ type CanonicalDecision = CanonicalSource & {
   effectiveOn: string | null;
 };
 
+type BodaccNotice = {
+  document: string;
+  documentKey: string;
+  documentUrl: string;
+  recordUrl: string;
+  producer: string;
+  license: string;
+  locator: string;
+  collectedAt: string;
+  publishedOn: string | null;
+  nature: string;
+};
+
+type PositionFactEvidence = (CanonicalSource & {
+  revision: number;
+  kind: "appointment";
+  effectiveOn: string;
+}) | (BodaccNotice & {
+  assertionKind: "official_decision" | "official_record";
+  documentVersion: string;
+  effectiveOn: null;
+  kind: "corporate_mandate";
+  observationKey: null;
+  otherReferences: string[];
+  revision: number;
+  source: "bodacc";
+});
+
 export type CanonicalPosition = CanonicalSource & {
   evidenceId: number;
   revision: number;
   factId?: number | null;
-  factEvidence?: (CanonicalSource & {
-    revision: number;
-    kind: "appointment";
-    effectiveOn: string;
-  })[] | null;
+  factEvidence?: PositionFactEvidence[] | null;
   title: string;
   temporalStatus: string;
   sector?: string | null;
-  sectorEvidence?: {
-    evidenceId: string;
-    document: string;
-    documentKey: string;
-    documentUrl: string;
-    recordUrl: string;
-    producer: string;
-    license: string;
-    locator: string;
-    collectedAt: string;
-    publishedOn: string | null;
-    nature: string;
-  }[] | null;
+  sectorEvidence?: (BodaccNotice & { evidenceId: string })[] | null;
   observedOn: string | null;
   publishedOn: string | null;
   effectiveFrom: string | null;
@@ -263,11 +275,34 @@ const positionStatuses: Record<string, string> = {
   unknown: "documented",
 };
 
+function bodaccEvidence(notice: BodaccNotice, evidenceId: string): Evidence {
+  return {
+    id: evidenceId,
+    title: notice.document,
+    producer: notice.producer,
+    dataset: "bodacc",
+    externalId: notice.documentKey,
+    locator: notice.locator,
+    url: notice.documentUrl,
+    recordUrl: notice.recordUrl,
+    license: notice.license,
+    nature: notice.nature,
+    collectedAt: notice.collectedAt,
+    publishedAt: notice.publishedOn,
+    publicReference: false,
+  };
+}
+
 export function canonicalPosition(position: CanonicalPosition): Position {
   const mandate = position.municipalMandate;
   const declaration = canonicalEvidence(
     { ...position, publicReferenceId: canonicalReference(position, "position") }, position,
   );
+  const factEvidence = position.factEvidence ?? [];
+  const corporateNoticeIds = new Set(factEvidence.flatMap((proof) =>
+    proof.kind === "corporate_mandate" ? [proof.documentVersion] : [],
+  ));
+  const sectorEvidence = (position.sectorEvidence ?? []).filter((notice) => !corporateNoticeIds.has(notice.evidenceId));
   return {
     id: position.factId == null ? String(position.evidenceId) : `fact:${position.factId}`,
     title: position.title,
@@ -299,21 +334,12 @@ export function canonicalPosition(position: CanonicalPosition): Position {
       collectedAt: source.collectedAt,
       publishedAt: source.publishedOn,
       publicReference: false,
-    })), ...(position.sectorEvidence ?? []).map((notice): Evidence => ({
-      id: notice.evidenceId,
-      title: notice.document,
-      producer: notice.producer,
-      dataset: "bodacc",
-      externalId: notice.documentKey,
-      locator: notice.locator,
-      url: notice.documentUrl,
-      recordUrl: notice.recordUrl,
-      license: notice.license,
-      nature: notice.nature,
-      collectedAt: notice.collectedAt,
-      publishedAt: notice.publishedOn,
-      publicReference: false,
-    })), ...(position.factEvidence ?? []).map((proof): Evidence => ({
+    })), ...sectorEvidence.map((notice) => bodaccEvidence(notice, notice.evidenceId)),
+    ...factEvidence.map((proof): Evidence => proof.kind === "corporate_mandate" ? ({
+      ...bodaccEvidence(proof, proof.documentVersion),
+      version: proof.documentVersion,
+      corporateMandateCorroboration: true,
+    }) : ({
       ...canonicalEvidence({ ...proof, publicReferenceId: canonicalReference(proof, "decision") }),
       appointmentEffectiveOn: proof.effectiveOn,
     }))],

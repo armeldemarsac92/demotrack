@@ -633,6 +633,12 @@ Le corpus de charge contient 55 preuves de nomination, dont 54 paires DILA–JOR
 
 Les lectures recherchent en premier les identifiants de fonctions qui ont une décision de rapprochement nominatif. La recherche des pièces se limite ensuite à ces identifiants. Au palier local à 100 utilisateurs, les 1 137 requêtes ont répondu HTTP 200 après cet ajustement. La chronologie atteint 100 ms au p95 contre 197 ms lors du premier palier après l’ajout des preuves. Le multicritère et l’expansion du graphe atteignent respectivement 1 035 ms et 428 ms et restent au-dessus de leurs seuils. Les deux essais ont utilisé le même scénario sans import simultané.
 
+## Preuves des mandats sociaux sur les fonctions
+
+La lecture commune des fonctions charge les avis BODACC au titre du mandat social, avec la même clé de fait que la fonction déclarée. Elle utilise les contrôles déjà projetés et borne la lecture aux lots acceptés qui attestent le mandat. Chaque avis conserve sa nature, son localisateur, sa date de publication et le lien vers la notice. La fiche affiche les deux avis avec le mandat. La période et le statut de la fonction continuent de provenir de la déclaration. La recherche et les exports utilisent la même lecture, et `sectorEvidence` reste disponible aux clients qui lisent cette propriété.
+
+Les deux mandats corroborés du corpus sont publics et portent chacun deux avis. Sur une fonction témoin, les routes des fonctions et de la chronologie ainsi que la fiche Next.js ont rendu les deux notices. La route BODACC existante a rendu la même réponse. Dans une transaction annulée après l’essai, une modification de l’intitulé a changé l’empreinte de la demande et invalidé la corroboration. Le retrait d’un avis a masqué les deux preuves tout en conservant la fonction et sa clé de fait. Les deux mandats restent consultables après annulation de la transaction.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

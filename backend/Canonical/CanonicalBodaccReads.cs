@@ -99,9 +99,9 @@ internal sealed class CanonicalBodaccReads(NpgsqlDataSource dataSource)
 
         """ + NoticeFields;
 
-    internal const string ForPositions = """
+    internal const string ForPositionBatches = """
         WITH matches AS MATERIALIZED (
-            SELECT * FROM read_model.bodacc_mandate WHERE position_observation_id = ANY(@ids)
+            SELECT * FROM read_model.bodacc_mandate WHERE batch_id = ANY(@batchIds) AND position_observation_id = ANY(@ids)
         )
 
         """ + NoticeFields;

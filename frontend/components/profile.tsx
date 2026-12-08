@@ -57,6 +57,7 @@ export function Timeline({ positions, entity, preserveOrder = false }: { positio
             <div className="position-tags">
               <span className="tag">{displayStatus(position.status, statusLabels)}</span>
               {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}
+              {position.sources.some((evidence) => evidence.corporateMandateCorroboration) && <span className="tag">Mandat social corroboré</span>}
             </div>
             <h3>{position.title}</h3>
             {counterpart && <Link className="text-link" href={entityPath(counterpart)}>{counterpart.name} <ArrowRight size={16} aria-hidden="true" /></Link>}

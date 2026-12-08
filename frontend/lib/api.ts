@@ -34,6 +34,7 @@ export type Evidence = {
   declaredStartDate?: string | null;
   declaredEndDate?: string | null;
   appointmentEffectiveOn?: string;
+  corporateMandateCorroboration?: boolean;
 };
 
 export type Position = {

@@ -139,7 +139,6 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
             return [];
 
         var roles = (await connection.QueryAsync<CanonicalReads.PositionDetail>(Command(PositionProof, new { ids }, transaction, token))).AsList();
-        await CanonicalPositionFactReads.AttachAsync(connection, transaction, roles, token);
         var sectors = (await connection.QueryAsync<PositionSector>(Command("""
             SELECT visible.observation_id AS EvidenceId, visible.sector,
                    (visible.sector = 'private' AND fact.documented_sector = 'unknown') AS UsesNotices
@@ -148,14 +147,11 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
             WHERE visible.observation_id = ANY(@ids)
             """, new { ids }, transaction, token))).AsList();
         var sectorByPosition = sectors.ToDictionary(row => row.EvidenceId, row => row.Sector);
-        var confirmed = sectors.Where(row => row.UsesNotices).Select(row => row.EvidenceId).ToArray();
-        var notices = confirmed.Length == 0 ? [] : await CanonicalBodaccReads.ReadAsync(connection, CanonicalBodaccReads.ForPositions,
-            new { ids = confirmed }, transaction, token);
-        var evidenceByPosition = notices.ToDictionary(row => row.PositionEvidenceId, row => row.Notices);
+        var sectorProofs = sectors.Where(row => row.UsesNotices).Select(row => row.EvidenceId).ToHashSet();
+        await CanonicalPositionFactReads.AttachAsync(connection, transaction, roles, token, sectorProofs);
         return roles.ToDictionary(row => row.EvidenceId, row => row with
         {
-            Sector = sectorByPosition.GetValueOrDefault(row.EvidenceId),
-            SectorEvidence = evidenceByPosition.GetValueOrDefault(row.EvidenceId)
+            Sector = sectorByPosition.GetValueOrDefault(row.EvidenceId)
         });
     }
 
