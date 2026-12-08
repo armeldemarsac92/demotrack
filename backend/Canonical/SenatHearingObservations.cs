@@ -1,0 +1,340 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
+
+namespace Demotrack.Canonical;
+
+internal sealed partial class SenatHearingObservations(IHttpClientFactory clients, TimeProvider clock)
+{
+    public const string Source = "senat-hearings";
+    private const int MaxPageBytes = 2 * 1024 * 1024;
+    private const string License = "Conditions de reproduction du Sénat (https://www.senat.fr/mentions-legales.html)";
+    private const string NameWord = @"(?:d['’])?\p{Lu}[\p{L}\p{M}'’‐‑-]*";
+    private static readonly Uri Origin = new("https://www.senat.fr");
+    private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+
+    public static bool IsSupportedSelector(string selector) => AppendixPath().IsMatch(selector);
+
+    public async Task<ObservationSnapshot> ReadAsync(string selector, CancellationToken token)
+    {
+        var path = AppendixPath().Match(selector);
+        if (!path.Success)
+            throw new ArgumentException("Indiquez le chemin de la page HTML numérotée d’une annexe du Sénat.", nameof(selector));
+
+        var report = path.Groups["report"].Value;
+        var appendixUrl = new Uri(Origin, selector);
+        var reportUrl = new Uri(Origin, $"/rap/{report}/{report}.html");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        using var client = clients.CreateClient(Source);
+        var coverBytes = await DownloadAsync(client, reportUrl, timeout.Token);
+        var appendixBytes = await DownloadAsync(client, appendixUrl, timeout.Token);
+        using var cover = await ParseAsync(coverBytes, timeout.Token);
+        using var appendix = await ParseAsync(appendixBytes, timeout.Token);
+        var edition = ReadEdition(cover, reportUrl, path);
+        if (ReadEdition(appendix, reportUrl, path) != edition)
+            throw new InvalidDataException("Le titre ou la date de l’annexe diffère du sommaire du Sénat.");
+
+        var links = cover.QuerySelectorAll(".page-content section.section li > a[href]")
+            .Where(link => AppendixHeading().IsMatch(Text(link))).ToArray();
+        if (links is not [var link] || !Uri.TryCreate(reportUrl, link.GetAttribute("href"), out var linked) ||
+            linked.GetLeftPart(UriPartial.Query) != appendixUrl.AbsoluteUri || !AppendixAnchor().IsMatch(linked.Fragment))
+        {
+            throw new InvalidDataException("Le sommaire du Sénat ne désigne pas cette page comme annexe d’auditions unique.");
+        }
+
+        var anchor = linked.Fragment[1..];
+        var heading = appendix.GetElementById(anchor)?.Closest("h2");
+        if (heading?.ParentElement is not { LocalName: "section" } section || !section.ClassList.Contains("section") ||
+            !AppendixHeading().IsMatch(Text(heading)) || Text(heading) != Text(link))
+        {
+            throw new InvalidDataException("Le titre d’annexe ne correspond pas au renvoi du sommaire du Sénat.");
+        }
+
+        var scope = $"{report}:hearings";
+        var depositedOn = edition.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var document = new ObservationDocument(scope, $"rules:1:{depositedOn}", "Sénat",
+            $"{edition.Title} — {Text(heading)}", appendixUrl.AbsoluteUri, License, clock.GetUtcNow(), PublishedOn: null,
+            Convert.ToHexStringLower(SHA256.HashData(appendixBytes)));
+        var affiliations = ReadAffiliations(heading, timeout.Token);
+        if (affiliations.Count == 0)
+            throw new InvalidDataException("Aucune affiliation nominative n’est lisible dans cette annexe du Sénat.");
+
+        return BuildSnapshot(scope, document, reportUrl, linked, affiliations, edition.Date);
+    }
+
+    private static async Task<byte[]> DownloadAsync(HttpClient client, Uri url, CancellationToken token)
+    {
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
+        if (response.RequestMessage?.RequestUri != url || response.StatusCode != HttpStatusCode.OK ||
+            !string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("Le Sénat n’a pas renvoyé un document HTML complet à l’URL officielle.");
+        }
+
+        await response.Content.LoadIntoBufferAsync(MaxPageBytes, token);
+        return await response.Content.ReadAsByteArrayAsync(token);
+    }
+
+    private static async Task<IDocument> ParseAsync(byte[] bytes, CancellationToken token)
+    {
+        var ending = Encoding.UTF8.GetString(bytes.AsSpan(Math.Max(0, bytes.Length - 256)));
+        if (!HtmlEnding().IsMatch(ending))
+            throw new InvalidDataException("Le document HTML du Sénat est incomplet.");
+
+        using var stream = new MemoryStream(bytes);
+        return await new HtmlParser().ParseDocumentAsync(stream, token);
+    }
+
+    private static (string Title, DateOnly Date) ReadEdition(IDocument html, Uri reportUrl, Match path)
+    {
+        var canonical = html.QuerySelectorAll("head link[rel='canonical']");
+        var titles = html.QuerySelectorAll("header h1.page-title");
+        if (canonical.Length != 1 || canonical[0].GetAttribute("href") != reportUrl.AbsoluteUri ||
+            titles.Length != 1 || titles[0].ParentElement is not { } metadata || Text(titles[0]).Length is 0 or > 500)
+        {
+            throw new InvalidDataException("L’édition officielle du rapport du Sénat est introuvable.");
+        }
+
+        var dates = metadata.QuerySelectorAll("p > time[date]");
+        if (dates.Length != 1 || dates[0].ParentElement is not { } notice ||
+            DepositNotice().Match(Text(notice)) is not { Success: true } deposit ||
+            deposit.Groups["number"].Value.TrimStart('0') != path.Groups["number"].Value.TrimStart('0') ||
+            !deposit.Groups["year"].Value.EndsWith(path.Groups["year"].Value, StringComparison.Ordinal) ||
+            Text(dates[0]) != deposit.Groups["date"].Value ||
+            !DateOnly.TryParseExact(dates[0].GetAttribute("date"), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var date) ||
+            !DateOnly.TryParseExact(Text(dates[0]).Replace("1er ", "1 ", StringComparison.Ordinal), "d MMMM yyyy",
+                French, DateTimeStyles.None, out var printedDate) || date != printedDate ||
+            date.Year - int.Parse(deposit.Groups["year"].Value, CultureInfo.InvariantCulture) is not (0 or 1))
+        {
+            throw new InvalidDataException("Le numéro ou la date de dépôt du rapport du Sénat est introuvable.");
+        }
+
+        return (Text(titles[0]), date);
+    }
+
+    private static List<Affiliation> ReadAffiliations(IElement heading, CancellationToken token)
+    {
+        var result = new List<Affiliation>();
+        var reading = !Text(heading).EndsWith("CONTRIBUTIONS ÉCRITES", StringComparison.OrdinalIgnoreCase);
+        string? organization = null;
+        var paragraph = 0;
+        for (var block = heading.NextElementSibling; block is not null; block = block.NextElementSibling)
+        {
+            token.ThrowIfCancellationRequested();
+            if (block.LocalName is "nav" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6")
+                break;
+
+            var text = Text(block);
+            if (ContributionLabel().IsMatch(text))
+                break;
+            if (block.LocalName != "p" || block.QuerySelector("a[href], br") is not null)
+            {
+                organization = null;
+                continue;
+            }
+
+            paragraph++;
+            if (block.ClassList.Contains("sh_center") && text.Equals("PERSONNES ENTENDUES", StringComparison.OrdinalIgnoreCase))
+            {
+                reading = true;
+                organization = null;
+                continue;
+            }
+
+            if (!reading)
+                continue;
+            if (block.FirstElementChild is { LocalName: "em" } emphasis && Text(emphasis).StartsWith("- ", StringComparison.Ordinal))
+            {
+                organization = null;
+                result.AddRange(ReadInlineAffiliations(block, emphasis, paragraph));
+                continue;
+            }
+
+            if (block.FirstElementChild is { LocalName: "strong" or "b" } label &&
+                block.ChildElementCount == 1 && text == Text(label))
+            {
+                organization = ReadOrganization(text.TrimEnd(' ', ':'));
+                continue;
+            }
+
+            var witness = WitnessLine().Match(text);
+            if (organization is not null && witness.Success)
+            {
+                var role = ReadRole(witness.Groups["role"].Value);
+                if (role is not null)
+                    result.Add(new Affiliation(organization, witness.Groups["name"].Value, role, paragraph));
+            }
+            else
+            {
+                organization = null;
+            }
+        }
+
+        return result;
+    }
+
+    private static List<Affiliation> ReadInlineAffiliations(IElement block, IElement emphasis, int paragraph)
+    {
+        var heading = Text(emphasis);
+        if (!heading.EndsWith(':') || ReadOrganization(heading[2..].TrimEnd(' ', ':')) is not { } organization ||
+            block.ChildNodes.FirstOrDefault(node => !string.IsNullOrWhiteSpace(node.TextContent)) != emphasis)
+            return [];
+
+        var affiliations = new List<Affiliation>();
+        var next = emphasis.NextSibling;
+        while (next is IText whitespace && string.IsNullOrWhiteSpace(whitespace.TextContent))
+            next = next.NextSibling;
+        var plural = false;
+        while (next is IElement { LocalName: "strong" or "b" } witness && witness.NextSibling is IText roleNode)
+        {
+            var name = InlineName().Match(Text(witness));
+            var salutation = name.Groups["salutation"].Value;
+            if (!name.Success || (salutation.Length == 0 && !plural))
+                return [];
+            plural = salutation is "MM." or "Mmes" || (plural && salutation.Length == 0);
+
+            var last = roleNode.NextSibling is null;
+            var roleText = Normalize(roleNode.TextContent);
+            if (!roleText.StartsWith(", ", StringComparison.Ordinal))
+                return [];
+            roleText = roleText[2..];
+            if (!last)
+            {
+                if (roleText.EndsWith(" et", StringComparison.Ordinal))
+                    roleText = roleText[..^3];
+                else if (!roleText.EndsWith(','))
+                    return [];
+                roleText = roleText.TrimEnd(' ', ',');
+            }
+
+            if (ReadRole(roleText) is { } role)
+                affiliations.Add(new Affiliation(organization, name.Groups["name"].Value, role, paragraph));
+            next = roleNode.NextSibling;
+        }
+
+        return next is null ? affiliations : [];
+    }
+
+    private static string? ReadOrganization(string value) =>
+        OrganizationLabel().IsMatch(value) && !AmbiguousOrganization().IsMatch(value) ? value : null;
+
+    private static string? ReadRole(string value)
+    {
+        var role = value.TrimEnd(' ', '.', ';');
+        return RoleLabel().IsMatch(role) && !AmbiguousRole().IsMatch(role) && !DatedRole().IsMatch(role) ? role : null;
+    }
+
+    private static ObservationSnapshot BuildSnapshot(string scope, ObservationDocument document, Uri reportUrl,
+        Uri anchor, List<Affiliation> affiliations, DateOnly editionDate)
+    {
+        var observations = new List<Observation>();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var uniquePositions = 0;
+        var date = editionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string[] withdrawalAliases = [document.Url, reportUrl.AbsoluteUri];
+        var withdrawals = withdrawalAliases.Select(alias => new ObservationWithdrawalKey("document", alias)).ToArray();
+        foreach (var affiliation in affiliations)
+        {
+            var organizationHash = HashNormalized(affiliation.Organization);
+            var personHash = HashNormalized(affiliation.Name);
+            var organizationKey = $"{scope}:organization:{organizationHash}";
+            var personKey = $"{scope}:person:{organizationHash}:{personHash}";
+            var positionKey = $"{scope}:affiliation:{organizationHash}:{personHash}:{HashNormalized(affiliation.Role)}";
+            if (!keys.Add(positionKey))
+                continue;
+
+            var evidence = new ObservationEvidence(positionKey, $"{anchor.AbsoluteUri} / dépôt du {date} / paragraphe {affiliation.Paragraph}",
+                "official_record", editionDate, [], SourceRecordId: scope, WithdrawalKeys: withdrawals, Document: document);
+            if (keys.Add(personKey))
+            {
+                // The Senate gives a display name without separately labelled family and given names.
+                observations.Add(new PersonObservation(evidence with { ExternalId = personKey },
+                    personKey, "", affiliation.Name));
+            }
+            if (keys.Add(organizationKey))
+            {
+                observations.Add(new OrganizationObservation(evidence with { ExternalId = organizationKey },
+                    organizationKey, affiliation.Organization, "documented_organization", "unknown", null, [], []));
+            }
+
+            uniquePositions++;
+            observations.Add(new PositionObservation(evidence, personKey, organizationKey, affiliation.Role,
+                "professional_affiliation", "unknown", AffiliationIdentityRole: AffiliationIdentityRole.Mention));
+        }
+
+        return new ObservationSnapshot(Source, document, observations, uniquePositions, 0,
+            new Dictionary<string, int>(), PublicationScope: scope, DocumentWithdrawalAliases: withdrawalAliases,
+            TrackDocumentCorrections: true);
+    }
+
+    private static string HashNormalized(string value) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ObservationNames.Normalize(value))));
+
+    private static string Text(INode node) => Normalize(InnerText(node));
+
+    private static string InnerText(INode node) => node switch
+    {
+        IElement { LocalName: "br" } => " ",
+        IElement element => string.Concat(element.ChildNodes.Select(InnerText)),
+        IText text => text.TextContent,
+        _ => ""
+    };
+
+    private static string Normalize(string value) => Whitespace().Replace(value, " ").Trim().Normalize(NormalizationForm.FormC);
+
+    [GeneratedRegex(@"\A/rap/(?<report>[alr](?<year>[0-9]{2})-(?<number>[0-9]{1,4})(?:-[0-9]{1,4}){0,4})/\k<report>[1-9][0-9]{0,3}\.html\z")]
+    private static partial Regex AppendixPath();
+
+    [GeneratedRegex(@"\A(?:Rapport(?: général| d’information| d'information)?|Avis) n° *(?<number>[0-9]{1,4}) \((?<year>[0-9]{4})-[0-9]{4}\),(?: [^,]{1,80},){0,4} déposé le (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DepositNotice();
+
+    [GeneratedRegex(@"\A#toc[0-9]{1,6}\z")]
+    private static partial Regex AppendixAnchor();
+
+    [GeneratedRegex(@"\Aliste des personnes entendues(?: (?:et des contributions écrites|par (?:le rapporteur|la rapporteure|les rapporteurs|la commission)))?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AppendixHeading();
+
+    [GeneratedRegex(@"\A(?:[-–—]\s*)?(?:contributions? écrites?|liste des contributions(?: écrites)?)\s*[:\-–—]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ContributionLabel();
+
+    [GeneratedRegex(@"\A[\p{Lu}\p{N}][^:;.!?–—/+&]{0,179}\z")]
+    private static partial Regex OrganizationLabel();
+
+    [GeneratedRegex(@"\A(?i:auditions?|tables?[ \-‐‑]rondes?|participants?|personnalités?|personnes?|experts?|universitaires?|contributions?|annexes?|Mme)\b| et \p{Lu}")]
+    private static partial Regex AmbiguousOrganization();
+
+    [GeneratedRegex(@"\A(?:[-–—] )?(?:M\.?|Mme) (?<name>" + NameWord + @"(?: (?:de|du|des|la|le|van|von|" + NameWord + @")){0,6} " + NameWord + @"), (?<role>.+)\z")]
+    private static partial Regex WitnessLine();
+
+    [GeneratedRegex(@"\A(?:(?<salutation>M\.|Mme|MM\.|Mmes) )?(?<name>" + NameWord + @"(?: (?:de|du|des|la|le|van|von|" + NameWord + @")){0,6} " + NameWord + @")\z")]
+    private static partial Regex InlineName();
+
+    [GeneratedRegex(@"\A(?:(?:sous[‐‑-])?direct(?:eur|rice)|chef(?:fe)?|secrétaire|président(?:e)?|vice[‐‑-]président(?:e)?|responsable|délégué(?:e)?|chargé(?:e)?|adjoint(?:e)?|conseill(?:er|ère)|administrat(?:eur|rice)|juriste|ingénieur(?:e)?)\b[^;.!?]{0,299}\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RoleLabel();
+
+    [GeneratedRegex(@"\b(?i:chez|ancien(?:ne)?|exerçait)\b|\b(?:M\.|Mme) |\b(?i:d['’]|(?:de|du|des|pour|à|au|aux) (?:la |le |les |l['’])?)[«“""]?\p{Lu}| (?i:et) (?:directeur|directrice|président|présidente|responsable|délégué|déléguée|chef|cheffe|membre)\b| \p{Lu}[\p{L}\p{M}'’‐‑-]*\z")]
+    private static partial Regex AmbiguousRole();
+
+    [GeneratedRegex(@"\b(?:(?:de|du|en|entre|depuis|jusqu['’]en) (?:[0-9]{1,2}(?:er)? \p{L}+ )?(?:19|20)[0-9]{2}|(?:19|20)[0-9]{2}\s*(?:[-–—]|à|et)\s*(?:19|20)[0-9]{2})\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DatedRole();
+
+    [GeneratedRegex(@"</body>\s*</html>\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HtmlEnding();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
+
+    private sealed record Affiliation(string Organization, string Name, string Role, int Paragraph);
+}

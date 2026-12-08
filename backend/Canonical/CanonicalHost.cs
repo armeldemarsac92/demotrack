@@ -74,7 +74,7 @@ internal static class CanonicalHost
         if (args is not ([] or ["api"] or ["migrate"] or ["import", _]
             or ["import", JorfConnector.Source or DecpConnector.Source or EntrepriseConnector.Source or InpiConnector.Source
                 or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource or CanonicalHatvpParliamentIdentity.Source
-                or AssembleeHearingConnector.Source, _]
+                or AssembleeHearingConnector.Source or SenatHearingObservations.Source, _]
             or ["import", CadaConnector.Source, _, _]
             or ["rebuild", _]
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
@@ -83,7 +83,7 @@ internal static class CanonicalHost
                 or EmployerAffiliationConnector.Source]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|YYYY-MM-DD[/clé du rapport]>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|YYYY-MM-DD[/clé du rapport]>|import senat-hearings </rap/rapport/page.html>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return 2;
         }
 
@@ -234,7 +234,8 @@ internal static class CanonicalHost
                     Console.Error.WriteLine(error.Message);
                     return 1;
                 }
-                catch (Exception error) when (source == AssembleeHearingConnector.Source && !stopping.IsCancellationRequested
+                catch (Exception error) when ((source is AssembleeHearingConnector.Source or SenatHearingObservations.Source)
+                    && !stopping.IsCancellationRequested
                     && error is InvalidDataException or HttpRequestException or OperationCanceledException)
                 {
                     Console.Error.WriteLine(error.Message);
@@ -355,7 +356,8 @@ internal static class CanonicalHost
             AssembleeConnector.ArchiveSource,
             DecpConnector.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
             EcologieBiographyConnector.Source, BercyBiographyConnector.Source, EthicsConnector.Source,
-            RecusalConnector.Source, CanonicalHatvpMunicipalRegistry.Source, IleDeFranceCouncillorObservations.Source })
+            RecusalConnector.Source, CanonicalHatvpMunicipalRegistry.Source, IleDeFranceCouncillorObservations.Source,
+            SenatHearingObservations.Source })
             RegisterProviderClient(services, source, scheduled);
 
         services.AddSingleton<DilaConnector>();
@@ -374,6 +376,7 @@ internal static class CanonicalHost
         services.AddSingleton<AssembleeConnector>();
         RegisterProviderClient(services, AssembleeHearingConnector.Source, scheduled: true);
         services.AddSingleton<AssembleeHearingConnector>();
+        services.AddSingleton<SenatHearingObservations>();
         services.AddSingleton<AssembleeVotes>();
         services.AddSingleton<SenatVotes>();
         services.AddSingleton<ParliamentVoteObservations>();

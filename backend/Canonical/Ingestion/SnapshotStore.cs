@@ -258,11 +258,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         var document = snapshot.Document;
         var registry = snapshot.Source == EntrepriseConnector.Source;
-        var capturedCatalogue = IsCapturedCatalogue(snapshot.Source);
+        var capturedCatalogue = UsesCollectionOrder(snapshot);
 
-        string[] additionalWithdrawalKeys = snapshot.Source is CadaConnector.Source or HatvpMobilityOpinionObservations.Source
-            or AssembleeHearingConnector.Source or EmployerAffiliationConnector.Source
-            ? [document.Url, scope] : [];
+        var additionalWithdrawalKeys = snapshot.DocumentWithdrawalAliases ?? [];
+        if (snapshot.Source is CadaConnector.Source or HatvpMobilityOpinionObservations.Source
+            or AssembleeHearingConnector.Source or EmployerAffiliationConnector.Source)
+            additionalWithdrawalKeys = [.. additionalWithdrawalKeys, document.Url, scope];
         Task<bool> DocumentWithdrawnAsync() => rne
             ? CanonicalRneObservations.DocumentWithdrawnAsync(connection, transaction, snapshot, cancellationToken)
             : connection.QuerySingleAsync<bool>(new CommandDefinition(
@@ -702,7 +703,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 or SenatAgasConnector.Source &&
                 incoming.CollectedAt.UtcDateTime > current.CollectedAt;
             if (current.PublishedOn == incoming.PublishedOn && !broadensSameStock && !remapsSameEdition
-                && !stockAdvanced && !providerAdvanced && !laterEvidenceCheck && !IsCapturedCatalogue(snapshot.Source))
+                && !stockAdvanced && !providerAdvanced && !laterEvidenceCheck && !UsesCollectionOrder(snapshot))
             {
                 throw new InvalidDataException("Deux photographies de la même édition ne peuvent pas être ordonnées.");
             }
@@ -768,10 +769,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         };
     }
 
-    private static bool IsCapturedCatalogue(string source) =>
-        source is EthicsConnector.Source or CadaConnector.Source or HatvpMobilityOpinionObservations.Source
+    private static bool UsesCollectionOrder(ObservationSnapshot snapshot) =>
+        snapshot.TrackDocumentCorrections ||
+        snapshot.Source is EthicsConnector.Source or CadaConnector.Source or HatvpMobilityOpinionObservations.Source
             or AssembleeHearingConnector.Source or EmployerAffiliationConnector.Source ||
-        CanonicalBiographyObservations.IsSource(source);
+        CanonicalBiographyObservations.IsSource(snapshot.Source);
 
     private static void ValidateCoverage(ObservationSnapshot snapshot, IReadOnlyList<Coverage> previous,
         IReadOnlyDictionary<string, int> incomingCounts)

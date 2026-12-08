@@ -14,7 +14,8 @@ internal sealed class CanonicalImports(
     ParliamentVoteObservations ballots, ParliamentAmendmentObservations amendments,
     JorfObservations jorf, JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
     CanonicalHatvpParliamentIdentity hatvpParliament, CanonicalHatvpMunicipalRegistry municipalRegistry,
-    CanonicalRneObservations rne, AssembleeHearingConnector hearings, ILogger<CanonicalImports> logger)
+    CanonicalRneObservations rne, AssembleeHearingConnector hearings, SenatHearingObservations senateHearings,
+    ILogger<CanonicalImports> logger)
 {
     private const int DefaultHatvpProofCount = 24;
     private const int JorfCatchUpLimit = 3;
@@ -31,6 +32,7 @@ internal sealed class CanonicalImports(
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _)),
         JorfConnector.Source => selector is "" or "auto" || JorfConnector.IsArchiveSelector(selector),
         AssembleeHearingConnector.Source => selector == "auto" || ParseHearingSelector(selector).HasValue,
+        SenatHearingObservations.Source => SenatHearingObservations.IsSupportedSelector(selector),
         CanonicalHatvpParliamentIdentity.Source => selector == "" || (int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture,
             out var count) && count is >= 1 and <= CanonicalHatvpParliamentIdentity.BatchLimit),
         AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => selector == "" ||
@@ -73,6 +75,8 @@ internal sealed class CanonicalImports(
                 return await store.AcceptAmendmentsAsync(source, year, amendments.ReadAsync(source, year, token), token, lease);
             case AssembleeHearingConnector.Source:
                 return await ImportAssembleeHearingsAsync(selector, token, lease);
+            case SenatHearingObservations.Source:
+                return await store.AcceptAsync(await senateHearings.ReadAsync(selector, token), token, lease);
             case JorfConnector.Source:
                 return selector == "auto"
                     ? await CatchUpJorfAsync(token, lease)

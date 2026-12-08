@@ -20,7 +20,8 @@ internal sealed record ObservationSnapshot(
     DateOnly? CoverageStart = null, DateOnly? CoverageEnd = null,
     DateTime? EditionOrder = null, NominalArticleScope[]? ReplacedArticles = null, string? PublicationScope = null,
     long? ProviderRevision = null, RneEdition? RegistryEdition = null,
-    IReadOnlyList<NominalTextScope>? ReplacedNominalTexts = null)
+    IReadOnlyList<NominalTextScope>? ReplacedNominalTexts = null, string[]? DocumentWithdrawalAliases = null,
+    bool TrackDocumentCorrections = false)
 {
     public const int ContractVersion = 1;
 }
