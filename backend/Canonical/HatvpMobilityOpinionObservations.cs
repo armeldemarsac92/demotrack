@@ -29,7 +29,7 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
         var documentKey = $"{Source}:{scope}";
         var catalogue = opinion.Evidence.Document!;
         var version = result.IsAvailable
-            ? "rules:4:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ? "rules:5:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : "unavailable";
         var document = new ObservationDocument(documentKey, version, catalogue.Producer,
             $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License,
@@ -72,6 +72,19 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
                         office.Kind, "ended", office.StartsOn?.Value, office.EndsOn?.Value, office.StartsOn?.Precision,
                         office.EndsOn?.Precision, office.StartsOn?.Raw, office.EndsOn?.Raw));
                 }
+            }
+
+            if (subject.PlannedMove is { } move)
+            {
+                var organizationHash = Hash(ObservationNames.Normalize(move.Organization));
+                var organizationKey = $"{documentKey}:planned-organization:{organizationHash}";
+                var positionKey = $"{documentKey}:planned-position:{organizationHash}:{Hash(ObservationNames.Normalize(move.Title))}";
+                var evidence = new ObservationEvidence(positionKey, move.Locator, "assertion", opinion.OpinionOn,
+                    [], IsPublic: false, WithdrawalKeys: officeKeys);
+                observations.Add(new OrganizationObservation(evidence with { ExternalId = organizationKey },
+                    organizationKey, move.Organization, "documented_organization", "private", move.OrganizationType, [], []));
+                observations.Add(new PositionObservation(evidence, personKey, organizationKey, move.Title,
+                    "professional_affiliation", "planned"));
             }
         }
 

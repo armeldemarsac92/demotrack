@@ -12,10 +12,12 @@ namespace Demotrack.Ingestion;
 
 internal sealed record HatvpMobilityOpinion(string Sha256, DateTimeOffset CollectedAt, HatvpMobilitySubject? Subject,
     bool IsAvailable = true);
-internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName, HatvpFormerOffice[] Offices);
+internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName, HatvpFormerOffice[] Offices,
+    HatvpPlannedMove? PlannedMove = null);
 internal sealed record HatvpFormerOffice(string Title, string Organization, string Kind, string Locator,
     HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References);
 internal sealed record HatvpOfficeDate(DateOnly Value, string Precision, string Raw);
+internal sealed record HatvpPlannedMove(string Title, string Organization, string Locator, string? OrganizationType = null);
 
 internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -39,6 +41,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string CabinetQualifier = @"(?:(?!\b(?:Monsieur|Madame|assisté|accompagné)\b)[^;])+?";
     private const string CommissionerSector = @"(?:(?!\b(?:Monsieur|Madame|assisté(?:e)?|accompagné(?:e)?)\b)[^,;.!?])+";
     private const string HighCommissionerRole = $@"haut(?:e)?-commissaire (?:(?:au|aux|à) |en charge de |chargé(?:e)? (?:de|du|des) ){CommissionerSector}, délégué(?:e)? auprès (?:du|de la) (?<organization>ministre (?:(?:de|du|des|aux) |d'|chargé(?:e)? (?:de|du|des) ){CommissionerSector})";
+    private const string PlannedOrganization = @"(?<company>(?-i:\p{Lu})[\p{L}\p{M}\p{Nd}' &-]{1,119})";
+    private const string PlannedTitle = @"(?<title>\p{L}[\p{L}\p{M}\p{Nd}' &-]{1,149})";
     private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly Regex[] DatedOfficePatterns =
@@ -117,7 +121,9 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             ApplicantApposition().Match(introductionText[applicant.Length..]) is { Success: true } applicantOffice &&
             ReadOffice(applicantOffice.Groups["role"].Value, opinionOn, "Page 1, paragraphe 1, phrase 1") is { } publicOffice)
         {
-            return new HatvpMobilitySubject(given, family, [publicOffice]);
+            var requestedMove = RequestedMove().Match(introductionText[(applicant.Length + applicantOffice.Length)..]);
+            var plannedMove = ReadPlannedMove(requestedMove, "Page 1, paragraphe 1, phrase 1");
+            return new HatvpMobilitySubject(given, family, [publicOffice], plannedMove);
         }
 
         var honorific = Regex.Escape(honorificText);
@@ -162,7 +168,30 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             }
         }
 
-        return offices.Count == 0 ? null : new HatvpMobilitySubject(given, family, offices.ToArray());
+        if (offices.Count == 0)
+            return null;
+
+        var planned = PlannedSentence().Match(sentences[^1].Trim());
+        var move = planned.Success &&
+            CaseInsensitive($@"\A{subject}\z").IsMatch(planned.Groups["subject"].Value) &&
+            !QuotedSpeech().IsMatch(introductionText) &&
+            !MoveIntent().IsMatch(string.Join(' ', sentences[..^1]))
+            ? ReadPlannedMove(planned, $"Page 1, paragraphe 1, phrase {sentences.Length}", "société anonyme")
+            : null;
+        return new HatvpMobilitySubject(given, family, offices.ToArray(), move);
+    }
+
+    private static HatvpPlannedMove? ReadPlannedMove(Match match, string locator, string? organizationType = null)
+    {
+        if (!match.Success)
+            return null;
+
+        var company = match.Groups["company"].Value.Trim();
+        var title = match.Groups["title"].Value.Trim();
+        var description = match.Groups["description"].Value;
+        return AmbiguousCompany().IsMatch(company) || GenericPlannedTitle().IsMatch(title) ||
+            MoveIntent().IsMatch($"{title} {description}") || OtherMove().IsMatch($"{title} {description}")
+            ? null : new HatvpPlannedMove(title, company, locator, organizationType);
     }
 
     private static bool NumberMatches(Match heading, string catalogueNumber) =>
@@ -255,6 +284,27 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     [GeneratedRegex(@"\.(?= (?:[A-ZÀ-Ü]|l'intéress)) ", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SentenceBoundary();
+
+    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre la société anonyme {PlannedOrganization}(?:, (?<description>spécialisée dans [\p{{L}}\p{{M}}\p{{Nd}}' &-]{{1,180}}), |,? )en qualité de {PlannedTitle}\.\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PlannedSentence();
+
+    [GeneratedRegex($@"\A relative à l'exercice des fonctions de {PlannedTitle} de la société,? {PlannedOrganization}, à l'état de projet\.\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex RequestedMove();
+
+    [GeneratedRegex(@"[«»""“”„‟]", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex QuotedSpeech();
+
+    [GeneratedRegex(@"\b(?:ou|et|ainsi que|société|entreprise|monsieur|madame|titulaire|économie mixte|capitaux publics)\b|\A(?:X+|Anonyme|Non nommée)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AmbiguousCompany();
+
+    [GeneratedRegex(@"\b(?:souhaite(?:nt|r|rait)?|envisage(?:nt|r|rait)?|projette(?:nt|r|rait)?|rejoindre)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex MoveIntent();
+
+    [GeneratedRegex(@"\b(?:ou|alternativement|à défaut|ainsi que|chez|auprès|au sein|pour le compte|monsieur|madame|société|entreprise)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex OtherMove();
+
+    [GeneratedRegex(@"\A(?:(?:un |une |des )?(?:poste|emploi|activité|fonctions?|missions?)(?: (?:professionnel|professionnelle|salarié|salariée))?|salarié(?:e)?|cadre)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex GenericPlannedTitle();
 
     [GeneratedRegex(@"\A(?:Précédemment|Parallèlement|Auparavant|Enfin),? ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Previous();

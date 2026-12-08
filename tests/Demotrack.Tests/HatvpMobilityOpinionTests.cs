@@ -34,6 +34,7 @@ public sealed class HatvpMobilityOpinionTests
 
         Assert.Equal(opinion.Evidence.ExternalId, snapshot.PublicationScope);
         Assert.Equal(opinion.ReferenceUrl, snapshot.Document.Url);
+        Assert.Null(subject.PlannedMove);
         var person = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
         Assert.Equal(("Jeanne", "Durand"), (person.GivenName, person.FamilyName));
         Assert.Collection(snapshot.Observations.OfType<PositionObservation>(), parliament =>
@@ -53,6 +54,62 @@ public sealed class HatvpMobilityOpinionTests
             Assert.Contains(new ObservationWithdrawalKey("document", opinion.ReferenceUrl), cabinet.Evidence.WithdrawalKeys!);
             Assert.Contains(new ObservationWithdrawalKey("document", opinion.Evidence.ExternalId), cabinet.Evidence.WithdrawalKeys!);
         });
+    }
+
+    [Theory]
+    [InlineData("L’intéressée", ", spécialisée dans la fabrication et la réparation de vélos,")]
+    [InlineData("Madame Durand", ",")]
+    public void RecordsTheNamedApplicantsProjectAsAPrivateDatedClue(string applicant, string description)
+    {
+        var page = PreviousOfficePage(
+            $"{applicant} souhaite rejoindre la société anonyme Atelier Nord{description} en qualité de directrice des opérations.");
+        var opinion = CatalogueOpinion();
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(opinion, new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+
+        var person = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
+        var former = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => position.Evidence.IsPublic);
+        Assert.Equal(("ministerial_cabinet", "ended"), (former.PositionKind, former.TemporalStatus));
+        var planned = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => !position.Evidence.IsPublic);
+        var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization => !organization.Evidence.IsPublic);
+        Assert.Equal(("Atelier Nord", "documented_organization", "private", "société anonyme"),
+            (organization.DisplayName, organization.OrganizationKind, organization.Sector, organization.OriginalType));
+        Assert.Empty(organization.RegistryIdentifiers);
+        Assert.Equal((person.SourceEntityId, organization.SourceEntityId), (planned.PersonKey, planned.OrganizationKey));
+        Assert.Equal(("directrice des opérations", "professional_affiliation", "planned"), (planned.Title, planned.PositionKind, planned.TemporalStatus));
+        Assert.Null(planned.EffectiveFrom);
+        Assert.Null(planned.EffectiveTo);
+        Assert.Null(planned.SourcePublishedOn);
+        foreach (var evidence in new[] { planned.Evidence, organization.Evidence })
+        {
+            Assert.Equal(("Page 1, paragraphe 1, phrase 2", "assertion", OpinionOn),
+                (evidence.Locator, evidence.AssertionKind, evidence.ObservedOn));
+            Assert.Empty(evidence.References);
+            Assert.Equal([
+                new ObservationWithdrawalKey("document", opinion.ReferenceUrl),
+                new ObservationWithdrawalKey("document", snapshot.Document.ExternalId),
+                new ObservationWithdrawalKey("document", opinion.Evidence.ExternalId),
+                new ObservationWithdrawalKey("observation", opinion.Evidence.ExternalId),
+                new ObservationWithdrawalKey("observation", person.SourceEntityId)
+            ], Assert.IsType<ObservationWithdrawalKey[]>(evidence.WithdrawalKeys));
+        }
+    }
+
+    [Theory]
+    [InlineData("Madame Martin souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations.")]
+    [InlineData("Monsieur Martin rapporte : « L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations. Une décision est attendue. »")]
+    [InlineData("L’intéressée souhaite rejoindre la société anonyme Atelier Nord ou Atelier Sud en qualité de directrice des opérations.")]
+    [InlineData("L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations ou de conseillère auprès du groupe Atelier Sud.")]
+    [InlineData("L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations. L’intéressée souhaite rejoindre la société anonyme Atelier Sud en qualité de directrice des opérations.")]
+    [InlineData("L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de salariée.")]
+    [InlineData("L’intéressée souhaite rejoindre la société anonyme en qualité de directrice des opérations.")]
+    [InlineData("L’intéressée occupe le poste de directrice des opérations au sein de la société anonyme Atelier Nord.")]
+    [InlineData("2. L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations.")]
+    public void LeavesTheFormerOfficeIntactWhenTheProjectIsMissingAmbiguousOrOutsideTheIntroduction(string text)
+    {
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(PreviousOfficePage(text), Number, OpinionOn));
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.PlannedMove);
     }
 
     [Theory]
@@ -152,6 +209,19 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Fact]
+    public void ReadsAnExplicitProposedCompanyRoleInTheNamedApplicationWithoutInferringItsLegalForm()
+    {
+        const string role = "haute-commissaire à la prévention des inondations, déléguée auprès de la ministre de la transition écologique entre le 1er août 2021 et le 6 mai 2024";
+        var page = ApplicantPage("au projet de reconversion professionnelle", "Madame Anne-Cécile Lenoir", role)
+            .Replace("sur un projet de fonctions de directrice des opérations auprès d’une société.",
+                "relative à l’exercice des fonctions de membre du comité stratégique de la société, Atelier Nord, à l’état de projet.",
+                StringComparison.Ordinal);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Equal(new HatvpPlannedMove("membre du comité stratégique", "Atelier Nord", "Page 1, paragraphe 1, phrase 1"),
+            subject.PlannedMove);
+    }
+
+    [Fact]
     public void DoesNotAttributeAnAccompanyingPersonsOfficeToTheApplicant()
     {
         const string role = "directrice du cabinet du ministre de la santé, accompagnée de Monsieur Louis Martin, directeur du cabinet du ministre de l’intérieur entre le 1er août 2021 et le 6 mai 2024";
@@ -184,8 +254,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:4:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:4:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:5:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:5:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
@@ -196,6 +266,16 @@ public sealed class HatvpMobilityOpinionTests
         1. {applicant}, {office}, a saisi la Haute Autorité pour la transparence de la vie publique d’une demande d’avis
         sur un projet de fonctions de directrice des opérations auprès d’une société.
         2. La société intervient dans le conseil.
+        """;
+
+    private static string PreviousOfficePage(string text) => $"""
+        Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne Durand
+        LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+        Rend l’avis suivant :
+        1. Le ministre a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+        de Madame Jeanne Durand, ancienne conseillère du cabinet de Monsieur Louis Martin, alors ministre chargé des sports.
+        {text}
+        I. La saisine
         """;
 
     private static EthicsOpinionObservation CatalogueOpinion()
