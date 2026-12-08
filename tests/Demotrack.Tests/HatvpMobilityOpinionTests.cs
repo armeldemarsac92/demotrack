@@ -129,6 +129,62 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData("11 janvier 2024", "elle", "e", "", true)]
+    [InlineData("11 mars 2024", "elle", "e", "", false)]
+    [InlineData("11 janvier 2024", "elle", "e", ", avant de rejoindre le groupe atelier nord en qualité de directeur financier", false)]
+    [InlineData("11 janvier 2024", "elle", "e", " puis, du 1er octobre au 10 novembre 2024, chargée de la culture", false)]
+    [InlineData("11 janvier 2024", "il", "", "", false)]
+    [InlineData("11 janvier 2024", "elle", "", "", false)]
+    public void ReadsSuccessiveCabinetMandatesAsSeparateDatedOffices(
+        string firstEnd, string pronoun, string gender, string trailingClause, bool accepted)
+    {
+        var page = $"""
+            Avis n° 2026-203 du 22 septembre 2026
+            relatif à la mobilité professionnelle de Monsieur Jules Leclerc
+            LE PRESIDENT DE LA HAUTE AUTORITE,
+            Rend l’avis suivant :
+            1. Le ministre des finances a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle de
+            Monsieur Jules Leclerc, administrateur de l’INSEE, qui a exercé, du 1er décembre 2024 au 30 septembre 2025,
+            les fonctions de chargé de mission auprès du directeur général d’une agence.
+            Précédemment, l’intéressé a exercé les fonctions de directeur du cabinet de Madame Louise Martin,
+            du 8 juillet 2022 au {firstEnd}, lorsqu’{pronoun} exerçait les fonctions de ministre délégué{gender} auprès du
+            ministre de l’économie, des finances et de la souveraineté industrielle et numérique, chargé{gender} du commerce
+            et de l’artisanat puis, du 9 février au 21 septembre 2024, lorsqu’{pronoun} exerçait celles de ministre
+            délégué{gender} auprès du ministre de l’économie, des finances et de la souveraineté industrielle et numérique,
+            chargé{gender} du tourisme et de la consommation{trailingClause}.
+            2. Monsieur Leclerc souhaite rejoindre la société anonyme Atelier Nord en qualité de directeur financier.
+            1
+            """;
+
+        var subject = HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn);
+        if (!accepted)
+        {
+            Assert.Null(subject);
+            return;
+        }
+
+        Assert.Collection(Assert.IsType<HatvpMobilitySubject>(subject).Offices, first =>
+        {
+            Assert.Equal(new DateOnly(2022, 7, 8), first.StartsOn?.Value);
+            Assert.Equal(new DateOnly(2024, 1, 11), first.EndsOn?.Value);
+            Assert.EndsWith("chargée du commerce et de l'artisanat", first.Organization);
+            Assert.Equal("Page 1, paragraphe 1, phrase 2, proposition 1", first.Locator);
+        }, second =>
+        {
+            Assert.Equal((new DateOnly(2024, 2, 9), "9 février"), (second.StartsOn!.Value, second.StartsOn.Raw));
+            Assert.Equal(new DateOnly(2024, 9, 21), second.EndsOn?.Value);
+            Assert.EndsWith("chargée du tourisme et de la consommation", second.Organization);
+            Assert.Equal("Page 1, paragraphe 1, phrase 2, proposition 2", second.Locator);
+        });
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var planned = Assert.Single(snapshot.Observations.OfType<PositionObservation>(),
+            position => position.TemporalStatus == "planned");
+        Assert.Equal("directeur financier", planned.Title);
+        Assert.False(planned.Evidence.IsPublic);
+    }
+
+    [Theory]
     [InlineData("consultante (périmètre international)", true)]
     [InlineData("salariée (périmètre international)", false)]
     [InlineData("consultante (périmètre international ou national)", false)]
@@ -448,8 +504,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:12:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:12:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:14:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:14:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

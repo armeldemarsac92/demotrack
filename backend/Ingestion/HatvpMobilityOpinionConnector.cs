@@ -38,7 +38,12 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string Chief = @"chef(?:fe)?(?: adjoint(?:e)?)?";
     private const string CabinetTitle = $@"(?:conseill(?:er|ère)(?: spécia(?:l|le)| technique| politique| diplomatique| parlementaire)?|{Director}|{Chief}|chargé(?:e)? de mission|collaborat(?:eur|rice)|membre)";
     private const string Minister = @"(?:Premier ministre|ministre|secrétaire d'État)(?:(?: |, )[^;]+)?";
-    private const string NamedCabinetAttribution = $@"\bcabinet de (?:Monsieur|Madame) (?-i:{NamePart}(?: (?:de |du |des |d')?{NamePart}){{0,3}}), alors (?=Premier ministre\b|ministre\b|secrétaire d'État\b)";
+    private const string NamedMinister = $@"(?:Monsieur|Madame) (?-i:{NamePart}(?: (?:de |du |des |d')?{NamePart}){{0,3}})";
+    private const string NamedCabinetAttribution = $@"\bcabinet de {NamedMinister}, alors (?=Premier ministre\b|ministre\b|secrétaire d'État\b)";
+    private const string PortfolioWord = @"(?-i:[\p{Ll}\p{M}]+(?:[-'][\p{Ll}\p{M}]+)*)";
+    private const string PortfolioPart = $@"(?:de l'|de (?:la )?|du |des |d'|aux? ){PortfolioWord}(?: {PortfolioWord}){{0,6}}";
+    private const string Portfolio = $@"{PortfolioPart}(?:(?:,| et) {PortfolioPart}){{0,6}}";
+    private const string Delegation = $@"auprès (?:du|de la) ministre {Portfolio}, chargé\k<gender> {Portfolio}";
     private const string CabinetQualifier = @"(?:(?!\b(?:Monsieur|Madame|assisté|accompagné)\b)[^;])+?";
     private const string CommissionerSector = @"(?:(?!\b(?:Monsieur|Madame|assisté(?:e)?|accompagné(?:e)?)\b)[^,;.!?])+";
     private const string HighCommissionerRole = $@"haut(?:e)?-commissaire (?:(?:au|aux|à) |en charge de |chargé(?:e)? (?:de|du|des) ){CommissionerSector}, délégué(?:e)? auprès (?:du|de la) (?<organization>ministre (?:(?:de|du|des|aux) |d'|chargé(?:e)? (?:de|du|des) ){CommissionerSector})";
@@ -178,6 +183,15 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 }
 
                 var locator = $"Page 1, paragraphe 1, phrase {index + 1}";
+                if (clauses.Length == 1 && ReadSuccessiveCabinetOffices(statement, opinionOn, locator) is { } cabinetOffices)
+                {
+                    offices.Add(cabinetOffices.First);
+                    offices.Add(cabinetOffices.Second);
+                    lastApplicantOfficeSentence = index;
+                    applicantRemainsSubject = true;
+                    continue;
+                }
+
                 if (clauses.Length > 1)
                     locator += $", proposition {clause + 1}";
                 var office = ReadOffice(statement, opinionOn, locator, out var datedOfficeRole);
@@ -238,6 +252,31 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var namedOffice = CaseInsensitive($@"\A{applicantPattern} {OfficeVerb}, (?<description>au sein (?:de |du |des |d'){clause}, {offices})\z")
             .Match(statement);
         return namedOffice.Success && !NamedPerson().IsMatch(namedOffice.Groups["description"].Value);
+    }
+
+    private static (HatvpFormerOffice First, HatvpFormerOffice Second)? ReadSuccessiveCabinetOffices(
+        string statement, DateOnly opinionOn, string locator)
+    {
+        var terms = SuccessiveCabinetTerms().Match(statement);
+        if (!terms.Success)
+            return null;
+
+        var firstMandate = terms.Groups["firstMandate"].Value;
+        var secondMandate = terms.Groups["secondMandate"].Value;
+        var femaleMinister = terms.Groups["minister"].Value.StartsWith("Madame ", StringComparison.OrdinalIgnoreCase);
+        var femalePronoun = terms.Groups["ministerPronoun"].Value.Equals("elle", StringComparison.OrdinalIgnoreCase);
+        if (femalePronoun != femaleMinister || (terms.Groups["gender"].Length > 0) != femaleMinister
+            || PortfolioContinuation().IsMatch(firstMandate) || PortfolioContinuation().IsMatch(secondMandate))
+            return null;
+
+        var role = terms.Groups["role"].Value;
+        var first = ReadOffice($"{role}, alors {firstMandate} {terms.Groups["firstPeriod"].Value}",
+            opinionOn, $"{locator}, proposition 1", out _);
+        var second = ReadOffice($"{role}, alors {secondMandate} {terms.Groups["secondPeriod"].Value}",
+            opinionOn, $"{locator}, proposition 2", out _);
+        return first is { StartsOn.Precision: "day", EndsOn.Precision: "day" }
+            && second is { StartsOn.Precision: "day", EndsOn.Precision: "day" }
+            && first.EndsOn.Value < second.StartsOn.Value ? (first, second) : null;
     }
 
     private static HatvpPlannedMove? ReadPlannedMove(Match match, string locator)
@@ -352,7 +391,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"\bRend l'avis suivant\s*:\s*1\. (?<body>.+?) (?:(?<second>2\. )|I\. La saisine\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Introduction();
 
-    [GeneratedRegex(@"\G[^.]{1,500}\.(?= I\. La saisine\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\G[^.]{1,500}\.(?= I\. La saisine\b|(?: 1)?\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SecondParagraph();
 
     [GeneratedRegex($@"\G(?:l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) (?:souhaite(?:rait)?|envisage(?:rait)?|projette(?:rait)?) (?:de |d')?(?:rejoindre|intégrer|occuper|exercer|devenir)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
@@ -400,8 +439,18 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"\A(?:Précédemment|Parallèlement|Auparavant|Enfin),? ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Previous();
 
-    [GeneratedRegex(@"\A(?:, *(?:qui )?|qui )", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\A(?:, *(?:(?:administrat(?:eur|rice) de l'(?:État|(?-i:[A-Z]{2,12})), )?qui )?|qui )", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex InitialApposition();
+
+    [GeneratedRegex($@"\A{OfficeVerb} {OfficeNoun} (?<role>{CabinetTitle} (?:du|au) cabinet de (?<minister>{NamedMinister})), " +
+        $@"(?<firstPeriod>{Period}), lorsqu'(?<ministerPronoun>elle|il) exerçait les fonctions de (?<firstMandate>ministre délégué(?<gender>e?) {Delegation}) " +
+        $@"puis, (?<secondPeriod>{Period}), lorsqu'\k<ministerPronoun> exerçait celles de (?<secondMandate>ministre délégué\k<gender> {Delegation})\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex SuccessiveCabinetTerms();
+
+    [GeneratedRegex(@"\b(?:avant|après|puis|lorsque|lorsqu'|depuis|jusqu'|ou|en qualité de|souhait\w*|envisag\w*|projet\w*|rejoin\w*|occup\w*|exerç\w*)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PortfolioContinuation();
 
     [GeneratedRegex("(?:[,;] ?| )puis |; ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ConsecutiveOffice();
