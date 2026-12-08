@@ -163,12 +163,18 @@ internal sealed partial class JorfConnector
         }
 
         var nominee = CollectiveCabinetMember().Match(statement);
-        var effective = TerminalCabinetEffectiveDate().Match(nominee.Groups["role"].Value.TrimEnd());
-        var role = effective.Groups["role"].Value.Trim();
-        return nominee.Success && effective.Success && !role.EndsWith(',') && CabinetDateMention().Count(statement) == 1
+        var headingDate = cabinet.Groups["date"];
+        var commonDate = headingDate.Success ? ParseFrenchDate(headingDate.Value.ToLowerInvariant()) : null;
+        var memberRole = nominee.Groups["role"].Value.TrimEnd();
+        var effective = TerminalCabinetEffectiveDate().Match(memberRole);
+        var role = effective.Success ? effective.Groups["role"].Value.TrimEnd() : memberRole;
+        var memberDate = effective.Success ? ParseFrenchDate(effective.Groups["date"].Value.ToLowerInvariant()) : null;
+        return nominee.Success && !role.EndsWith(',') && CabinetDateMention().Count(statement) == (effective.Success ? 1 : 0)
+            && (!headingDate.Success || commonDate is not null)
+            && (!effective.Success || (memberDate is not null && (commonDate is null || memberDate == commonDate)))
             && !OtherCabinetSubject().IsMatch(role) && !CompoundDecision().IsMatch(statement)
             && !CabinetConditionalOrFixedTerm().IsMatch(role)
-            && ParseFrenchDate(effective.Groups["date"].Value.ToLowerInvariant()) is { } effectiveOn
+            && (memberDate ?? commonDate) is { } effectiveOn
             ? new JorfCabinetAppointment(nominee.Groups["name"].Value, role, authority, effectiveOn)
             : null;
     }
@@ -329,7 +335,8 @@ internal sealed partial class JorfConnector
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex CabinetInstitutionalName();
 
-    [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet (?<article>du|de la) (?<role>ministre [^:]+?) *:\z",
+    [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet (?<article>du|de la) (?<role>ministre [^:]+?)" +
+        @"(?:, à compter du (?<date>" + CalendarDatePattern + @"))? *:\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex CabinetHeading();
 

@@ -138,6 +138,37 @@ public sealed class DatedAppointmentRuleTests
         }));
     }
 
+    [Theory]
+    [InlineData("directeur de cabinet, à compter du 8 janvier 2025", "")]
+    [InlineData("directeur du cabinet", ", à compter du 8 janvier 2025")]
+    public void CorroboratesTheNamedCabinetDirectorUsingTheExactAppointmentDate(string member, string headingDate)
+    {
+        const string organization = "cabinet de Monsieur Jules Perrin, alors " + CabinetAuthority;
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = "Directeur du " + organization,
+            ClaimedOrganization = organization,
+            Excerpt = "M. Camille ROBIN, " + member + " ;",
+            ContextExcerpt = $"Sont nommés au cabinet du {CabinetAuthority}{headingDate} :"
+        };
+
+        Assert.NotNull(JorfConnector.ReadCollectiveCabinetAppointment(nomination.ContextExcerpt, nomination.Excerpt));
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedRole = "Directeur adjoint du " + organization
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedRole = nomination.ClaimedRole.Replace("Jules Perrin", "Julien Perrin", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedStart = nomination.ClaimedStart.AddDays(1),
+            EffectiveOn = nomination.ClaimedStart.AddDays(1)
+        }));
+    }
+
     [Fact]
     public void CorroboratesAnIndividualCabinetAppointmentUsingItsArticleAndSignatory()
     {

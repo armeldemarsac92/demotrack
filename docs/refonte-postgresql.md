@@ -819,6 +819,16 @@ Le résolveur mettait initialement les deux arrêtés en concurrence pour la mê
 
 Après reconstruction sur le corpus complet de qualification, l’API présente les deux fonctions de la même personne, chacune avec son article du JORF, sa date d’effet, le visa et la signature de l’arrêté. Le retrait simulé d’un des articles n’a laissé visible que la corroboration de l’autre. Les simulations d’une même date d’effet et d’une citation directe concurrente ont conservé l’ambiguïté. Le parcours Image 7 restitue toujours ses deux rapprochements et leurs justificatifs issus de cinq sources.
 
+### Mandats successifs dans un même cabinet
+
+Un avis peut décrire le même poste auprès d’un même membre du gouvernement pendant deux mandats distincts. Le lecteur HATVP rattache chaque période à son portefeuille et lui donne son propre localisateur. Il exige des dates au jour, des périodes disjointes et l’accord de la civilité, des pronoms et des titres. Un projet ou un troisième mandat ajouté dans la phrase empêche de la traiter comme deux portefeuilles successifs. Le projet formulé au paragraphe suivant reste privé, y compris si ce paragraphe clôt la première page.
+
+La migration 153 réactive les avis documentés ou classés sans élément exploitable si leur PDF figure toujours au catalogue public et n’est pas retiré. Sur les 24 avis relus et acquittés dans la base de qualification, un seul a fourni deux mandats successifs de cette forme. Le PDF relu après correction a conservé les deux périodes publiques, du 8 juillet 2022 au 11 janvier 2024 puis du 9 février au 21 septembre 2024, et un projet sans date dans la partie privée.
+
+Le lecteur JORF reconnaît la date d’effet commune annoncée par l’en-tête d’un article de nominations. Une date indiquée sur une ligne doit être valide et concordante avec cette date commune. La corroboration exige toujours le nom, le poste, la date d’effet, le portefeuille et la signature. Dans ce contrôle, les expressions « directeur de cabinet » et « directeur du cabinet » désignent la même fonction. La migration 154 préserve les clés de retrait des éditions précédentes du stock. [Avis HATVP n° 2025-468](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/03/2025-A-468-Vincent-Alhenc-Gelas-III.pdf) · [Article de juillet 2022](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000046103032) · [Article de février 2024](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000049130772)
+
+Le rejeu du stock complet a livré 80 808 observations et reçu l’acquittement RabbitMQ. L’API présente les deux périodes avec leur article, le visa et la signature correspondants. Les dates de fin restent celles de l’avis HATVP. Le retrait simulé de l’article de 2022 a masqué sa corroboration et laissé celle de 2024 visible. Les deux nominations à Matignon et le parcours Image 7 ont été vérifiés à nouveau. Le poste à l’Agence France Trésor reste attesté par l’avis et à structurer dans le catalogue. La représentation d’intérêts reste à corroborer pour ce parcours.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

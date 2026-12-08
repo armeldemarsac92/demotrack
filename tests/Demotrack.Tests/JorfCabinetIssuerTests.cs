@@ -81,6 +81,29 @@ public sealed class JorfCabinetIssuerTests
     }
 
     [Theory]
+    [InlineData("M. Anaël MARTIN, directeur du cabinet ;", true)]
+    [InlineData("M. Anaël MARTIN, directeur du cabinet, à compter du 9 janvier 2025 ;", false)]
+    [InlineData("M. Anaël MARTIN, directeur du cabinet, à compter du 31 février 2025 ;", false)]
+    public async Task MapsACollectiveHeadingDateOnlyWithinItsArticle(string member, bool hasIssuer)
+    {
+        const string heading = "Sont nommés au cabinet de la " + Office + ", à compter du 8 janvier 2025 :";
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, VersionTitle, VersionTitle,
+            articleBody: $"{heading}<br/>{member}", otherArticleBody: "M. Hugo BERNARD, directeur adjoint du cabinet.");
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>());
+
+        Assert.Equal(heading, decision.ContextExcerpt);
+        Assert.Equal(member, decision.Excerpt);
+        Assert.Equal(hasIssuer, JorfConnector.ReadCollectiveCabinetAppointment(heading, member) is not null);
+        Assert.Equal(hasIssuer, decision.CabinetIssuer is not null);
+        if (hasIssuer)
+        {
+            Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
+            Assert.EndsWith($", segment 1 ({ArticleId})", decision.ContextLocator);
+            Assert.EndsWith($", segment 2 ({ArticleId})", decision.Evidence.Locator);
+        }
+    }
+
+    [Theory]
     [InlineData(PrimeMinisterTitle, null)]
     [InlineData(null, null)]
     [InlineData(PrimeMinisterTitle, "LEGITEXT000000000001")]

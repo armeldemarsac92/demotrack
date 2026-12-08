@@ -134,8 +134,18 @@ internal static partial class DatedAppointmentRule
         }
 
         var officialRole = ObservationNames.Normalize(appointment.Role);
-        return claimedRole == officialRole
-            || claimedRole == officialRole + " au sein du " + ObservationNames.Normalize(candidate.ClaimedOrganization);
+        var organization = ObservationNames.Normalize(candidate.ClaimedOrganization);
+        if (claimedRole == officialRole || claimedRole == officialRole + " au sein du " + organization)
+            return true;
+
+        return officialRole switch
+        {
+            "directeur de cabinet" or "directeur du cabinet" =>
+                claimedRole is "directeur de cabinet" or "directeur du cabinet" || claimedRole == "directeur du " + organization,
+            "directrice de cabinet" or "directrice du cabinet" =>
+                claimedRole is "directrice de cabinet" or "directrice du cabinet" || claimedRole == "directrice du " + organization,
+            _ => false
+        };
     }
 
     private static bool HasCabinetLocators(DatedAppointmentCandidate candidate)
