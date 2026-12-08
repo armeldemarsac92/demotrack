@@ -68,8 +68,9 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
             ORDER BY item.observation_id LIMIT @limit
         ) AS page ON true
         WHERE registrant.organization_id = @id
-        ORDER BY page.ObservationId
         """;
+
+    private const string PageOrder = "\nORDER BY page.ObservationId";
 
     private const string Activities = PageStart + """
                    item.activity_id AS ActivityId, item.exercise_id AS ExerciseId, item.subject, item.domains,
@@ -83,19 +84,31 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
             FROM read_model.lobbying_activity AS item
             JOIN read_model.lobbying_exercise AS exercise
                 ON (exercise.batch_id, exercise.observation_id) = (item.batch_id, item.exercise_observation_id)
-        """ + PageEnd;
+        """ + PageEnd + PageOrder;
 
     private const string Exercises = PageStart + """
                    item.exercise_id AS ExerciseId, item.starts_on AS StartsOn, item.ends_on AS EndsOn,
                    item.published_at AS PublishedAt, item.expense_band_euro AS ExpenseBandEuro
             FROM read_model.lobbying_exercise AS item
-        """ + PageEnd;
+        """ + PageEnd + PageOrder;
 
-    private const string Clients = PageStart + """
+    private const string Clients = "WITH client_page AS MATERIALIZED (\n" + PageStart + """
                    item.client_name AS ClientName, item.identifier_type AS IdentifierType, item.identifier,
                    item.is_former AS IsFormer
             FROM read_model.lobbying_client AS item
-        """ + PageEnd;
+        """ + PageEnd + """
+
+        )
+        SELECT client_page.*, resolved.legal_unit_id AS ClientOrganizationId
+        FROM client_page
+        LEFT JOIN LATERAL (
+            SELECT relation.legal_unit_id
+            FROM read_model.lobbying_client_relation AS relation
+            WHERE relation.client_observation_id = client_page.ObservationId AND relation.registrant_id = @id
+            LIMIT 1
+        ) AS resolved ON true
+        ORDER BY client_page.ObservationId
+        """;
 
     private sealed class LobbyingRow
     {
@@ -128,6 +141,7 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
         public string? IdentifierType { get; set; }
         public string? Identifier { get; set; }
         public bool? IsFormer { get; set; }
+        public Guid? ClientOrganizationId { get; set; }
 
         public object ToItem(string view)
         {
@@ -148,7 +162,7 @@ internal sealed class CanonicalLobbyingReads(NpgsqlDataSource dataSource)
                     proof
                 },
                 "exercises" => new { observationId, ExerciseId, StartsOn, EndsOn, PublishedAt, ExpenseBandEuro, proof },
-                _ => new { observationId, name = ClientName, IdentifierType, Identifier, IsFormer, proof }
+                _ => new { observationId, name = ClientName, IdentifierType, Identifier, IsFormer, ClientOrganizationId, proof }
             };
         }
     }

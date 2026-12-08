@@ -209,13 +209,12 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             JOIN read_model.graph_edge AS support ON support.edge_id = pair.supporting_edge_id
             WHERE (pair.primary_edge_id, pair.canonical_id) = (page.edge_id, page.canonical_from)
             UNION ALL
-            SELECT registration.edge_id, unit.id, unit.kind, batch.source, batch.revision,
+            SELECT legal_proof.edge_id, unit.id, unit.kind, batch.source, batch.revision,
                    NULL, unit.observed_on, NULL, NULL, NULL, NULL, unit.assertion_kind, unit.locator, batch.document_id, 1
-            FROM knowledge.organization_registration AS registration
-            JOIN ingestion.observation AS unit ON unit.id = registration.legal_unit_observation_id
+            FROM knowledge.organization_legal_graph_proof AS legal_proof
+            JOIN ingestion.observation AS unit ON unit.id = legal_proof.legal_unit_observation_id
             JOIN ingestion.batch AS batch ON batch.id = unit.batch_id
-            WHERE page.published_type = 'REGISTERED_UNDER'
-              AND (registration.edge_id, registration.organization_observation_id) = (page.edge_id, page.observation_id)
+            WHERE (legal_proof.edge_id, legal_proof.claim_observation_id) = (page.edge_id, page.observation_id)
         ) AS proof
         JOIN ingestion.observation AS observation ON observation.id = proof.observation_id
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
@@ -231,7 +230,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                 CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
                      THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
             """) + "\nUNION ALL\n" +
-        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_registration_graph_edge");
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge");
 
     private static readonly string OutgoingEdges = IncidentEdgesForDirection("from_id", "to_id", outgoing: true);
     private static readonly string IncomingEdges = IncidentEdgesForDirection("to_id", "from_id", outgoing: false);

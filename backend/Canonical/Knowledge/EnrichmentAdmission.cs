@@ -75,18 +75,25 @@ internal static class EnrichmentAdmission
         """;
 
     private const string DirectoryCandidates = """
-        SELECT DISTINCT 'entreprises', substr(identifier, 7), batch.document_id, 20
-        FROM ingestion.organization_observation AS organization
-        JOIN ingestion.batch AS batch ON batch.id = organization.batch_id
-        JOIN ingestion.source AS active ON active.key = batch.source AND active.revision = batch.revision
-        CROSS JOIN LATERAL (
-            SELECT 1 FROM ingestion.public_observation
-            WHERE id = organization.observation_id AND assertion_kind IN ('official_record', 'declaration')
-            LIMIT 1
-        ) AS proof
-        CROSS JOIN LATERAL unnest(organization.registry_identifiers) AS registry(identifier)
-        WHERE organization.batch_id = @ImportId AND identifier ~ '^siren:[0-9]{9}$'
-        ORDER BY 2
+        SELECT 'entreprises', candidate.siren, max(candidate.document_id), max(candidate.priority)
+        FROM (
+            SELECT substr(identifier, 7) AS siren, batch.document_id, 20 AS priority
+            FROM ingestion.organization_observation AS organization
+            JOIN ingestion.batch AS batch ON batch.id = organization.batch_id
+            JOIN ingestion.source AS active ON active.key = batch.source AND active.revision = batch.revision
+            CROSS JOIN LATERAL (
+                SELECT 1 FROM ingestion.public_observation
+                WHERE id = organization.observation_id AND assertion_kind IN ('official_record', 'declaration')
+                LIMIT 1
+            ) AS proof
+            CROSS JOIN LATERAL unnest(organization.registry_identifiers) AS registry(identifier)
+            WHERE organization.batch_id = @ImportId AND identifier ~ '^siren:[0-9]{9}$'
+            UNION ALL
+            SELECT client.identifier, client.document_id, 15
+            FROM read_model.lobbying_client_siren AS client WHERE client.batch_id = @ImportId
+        ) AS candidate
+        GROUP BY candidate.siren
+        ORDER BY candidate.siren
         """;
 
     private const string ProcurementCandidates = """

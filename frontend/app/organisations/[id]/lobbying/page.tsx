@@ -51,8 +51,11 @@ function CanonicalLobbyingEntry({ item }: { item: CanonicalLobbyingItem }) {
     <li>
       {"name" in item ? (
         <>
-          <h2>{item.name}</h2>
+          <h2>{item.clientOrganizationId
+            ? <Link href={entityPath({ kind: "organization", id: item.clientOrganizationId })}>{item.name}</Link>
+            : item.name}</h2>
           {item.isFormer && <p>Ancien client déclaré</p>}
+          {item.isFormer === null && <p>Statut du client non précisé</p>}
         </>
       ) : "subject" in item ? (
         <>

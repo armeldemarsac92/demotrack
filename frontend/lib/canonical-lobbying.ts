@@ -16,7 +16,7 @@ type LobbyingAction = {
 
 type LobbyingActivity = LobbyingPeriod & { subject: string; domains: string[]; actions: LobbyingAction[] };
 type LobbyingExercise = LobbyingPeriod & { expenseBandEuro: string | null };
-type LobbyingClient = { name: string; isFormer: boolean | null };
+type LobbyingClient = { name: string; isFormer: boolean | null; clientOrganizationId: string | null };
 
 export type CanonicalLobbyingItem = (LobbyingActivity | LobbyingExercise | LobbyingClient) & {
   observationId: string;

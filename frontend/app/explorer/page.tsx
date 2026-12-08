@@ -12,6 +12,7 @@ export const metadata = { title: "Explorer les liens" };
 const canonicalRelationLabels: Record<string, string> = {
   PART_OF: "Rattachement administratif",
   REGISTERED_UNDER: "Unité légale",
+  DECLARES_LOBBYING_CLIENT: "Client déclaré",
   DIRECTORY_GROUPING: "Classement dans l’annuaire",
   HOLDS_OFFICE_AT: "Fonction officielle",
   MANAGES: "Fonction de direction",
