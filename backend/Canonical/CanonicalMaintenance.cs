@@ -25,6 +25,24 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             ), unproved_decisions AS MATERIALIZED (
                 SELECT observation_id FROM read_model.projected_nominal_decision AS decision
                 WHERE NOT EXISTS (SELECT FROM readable_proofs AS proof WHERE proof.id = decision.observation_id)
+            ), unproved_identity_decisions AS (
+                SELECT candidate.claim_observation_id
+                FROM knowledge.identity_candidate AS candidate
+                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('nominal_document', 2)
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.nominal_identity_link_evidence AS proof
+                      WHERE (proof.claim_observation_id, proof.decision_observation_id, proof.rule_version) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.rule_version)
+                  )
+                UNION ALL
+                SELECT candidate.claim_observation_id
+                FROM knowledge.identity_candidate AS candidate
+                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('exact_provider_id', 1)
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.assemblee_identity_link_evidence AS proof
+                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
+                  )
             )
             SELECT clock_timestamp() AS CheckedAt,
                    (SELECT count(*) FROM unproved_relationships AS edge
@@ -44,7 +62,10 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                     WHERE envelope.status = 'published' AND event.event_type = @EventType AND NOT EXISTS (
                         SELECT FROM events.consumer_receipts AS receipt
                         WHERE receipt.event_id = envelope.event_id AND receipt.consumer_name = @ConsumerName
-                    )) AS PublishedImportsAwaitingReceipt;
+                    )) AS PublishedImportsAwaitingReceipt,
+                   (SELECT count(*) FROM unproved_identity_decisions) AS ConfirmedIdentityDecisionsWithoutCurrentProof,
+                   (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'ambiguous') AS AmbiguousIdentityCandidates,
+                   (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'contradicted') AS ContradictedIdentityCandidates;
             """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName }, transaction,
             commandTimeout: 45, cancellationToken: token));
         await transaction.CommitAsync(token);
@@ -176,7 +197,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record IntegrityReport(DateTime CheckedAt, long ReadableRelationshipsWithoutProof,
         long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
-        long PublishedImportsAwaitingReceipt);
+        long PublishedImportsAwaitingReceipt, long ConfirmedIdentityDecisionsWithoutCurrentProof,
+        long AmbiguousIdentityCandidates, long ContradictedIdentityCandidates);
 
     private const string RedactCadaAssertions = """
         INSERT INTO ingestion.withdrawal (source, scope, external_id)
