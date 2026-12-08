@@ -667,6 +667,14 @@ Le prédicat documentaire s’applique à 11 des 43 périmètres d’audition, d
 
 Sur une base isolée, un lot d’une source témoin absente du résolveur a déclenché le réexamen d’une affiliation en cours. Une affiliation de statut inconnu et le rejeu du premier événement ont laissé le compteur de réexamens à un. Après remplacement du premier lot par une édition vide, le compteur est passé à deux et la pièce est passée de HTTP 200 à 404. Trois événements distincts ont laissé trois reçus. La source témoin n’a généré aucun candidat de confiance.
 
+## Résolution des alias par identifiant fournisseur
+
+La migration 134 vérifie directement la preuve publique de l’Assemblée lorsqu’un alias relève uniquement de l’identifiant fournisseur. Elle applique le contrôle d’exclusion commun et reprend la résolution complète si une autre méthode peut établir un lien. La comparaison SQL donne les mêmes résultats pour les 548 alias candidats du corpus. Une exclusion temporaire a fait réapparaître l’alias comme identité distincte, puis sa restauration a rétabli le rapprochement. Les dix réponses HTTP du scénario de charge sont identiques avant et après la migration.
+
+Pour la page institutionnelle de référence, la médiane des six exécutions SQL après échauffement passe de 396 à 311 ms. La première exécution de chacune des deux connexions passe en médiane de 792 à 530 ms.
+
+Au palier local à 100 utilisateurs, les 1 154 requêtes ont répondu HTTP 200. Le multicritère passe de 760 à 504 ms au p95 pour un objectif de 500 ms. L’expansion du graphe atteint 394 ms au p95, contre 203 ms à l’essai précédent, pour un objectif de 300 ms. La médiane de l’expansion est stable à 91 ms. La chronologie atteint 62 ms au p95.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
