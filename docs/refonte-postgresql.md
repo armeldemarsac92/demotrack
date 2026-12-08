@@ -667,6 +667,14 @@ Le prédicat documentaire s’applique à 11 des 43 périmètres d’audition, d
 
 Sur une base isolée, un lot d’une source témoin absente du résolveur a déclenché le réexamen d’une affiliation en cours. Une affiliation de statut inconnu et le rejeu du premier événement ont laissé le compteur de réexamens à un. Après remplacement du premier lot par une édition vide, le compteur est passé à deux et la pièce est passée de HTTP 200 à 404. Trois événements distincts ont laissé trois reçus. La source témoin n’a généré aucun candidat de confiance.
 
+## Reprise des recherches documentaires après changement de preuve
+
+La migration 136 rattache chaque demande documentaire d’unité légale ou d’affiliation aux observations qui rendent la recherche nécessaire. Le rejeu des mêmes observations conserve les tentatives et l’échéance. Un changement réactive une demande arrêtée. Une demande déjà planifiée conserve sa cadence, sauf lorsqu’une nouvelle preuve permet de réexaminer un résultat sans attestation. Si une preuve indépendante répond au besoin d’affiliation, la recherche est suspendue et peut reprendre au retrait de cette preuve. La vérification périodique d’un site déjà corroborant reste possible.
+
+La version des preuves avance indépendamment de l’identifiant du document. Si elle change pendant un bail, le résultat de l’ancien appel est écarté et un autre travailleur attend la libération ou l’expiration du bail. La temporisation fournisseur reste applicable, ainsi que l’arrêt des demandes marquées comme retirées.
+
+Deux pistes réelles issues des corpus locaux ont permis de reproduire le défaut sur un SIREN et un site employeur après mise à l’état d’épuisement. L’ancien déclenchement laissait les deux demandes sans date de reprise. Sur PostgreSQL isolé, les opérations de file ont vérifié la reprise, le rejeu sans doublon, la libération et l’expiration du bail, la temporisation fournisseur et le retrait. Le retour des mêmes pièces après disparition du besoin relance la recherche et invalide encore un ancien bail. La reconstruction native de la source d’affiliation a réadmis le site du corpus sans appel au fournisseur pendant cette qualification.
+
 ## Résolution des alias par identifiant fournisseur
 
 La migration 134 vérifie directement la preuve publique de l’Assemblée lorsqu’un alias relève uniquement de l’identifiant fournisseur. Elle applique le contrôle d’exclusion commun et reprend la résolution complète si une autre méthode peut établir un lien. La comparaison SQL donne les mêmes résultats pour les 548 alias candidats du corpus. Une exclusion temporaire a fait réapparaître l’alias comme identité distincte, puis sa restauration a rétabli le rapprochement. Les dix réponses HTTP du scénario de charge sont identiques avant et après la migration.

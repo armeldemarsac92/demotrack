@@ -113,35 +113,64 @@ internal static class LobbyingDocumentaryIdentityProjection
         LEFT JOIN knowledge.lobbying_mobility_decision_evidence AS mobility ON mobility.transition_id = transition.id;
 
         CREATE TEMP TABLE employer_affiliation_to_check ON COMMIT DROP AS
-        SELECT request_key, siren, registry_document_id, legal_organization_observation_id
+        SELECT request_key, siren, registry_document_id, planned_role, registry_organization_proof, registry_position_proof,
+               legal_organization_observation_id
         FROM knowledge.employer_affiliation_request AS lead
         WHERE NOT EXISTS (
             SELECT FROM lobbying_documentary_evidence AS evidence
+            JOIN ingestion.observation AS publisher ON publisher.id = (evidence.proof).publisher_position_observation_id
+            JOIN ingestion.batch AS publication ON publication.id = publisher.batch_id
             WHERE (evidence.planned_position_observation_id, evidence.siren) = (lead.planned_role, lead.siren)
+              AND publication.source <> @Source
         );
 
-        WITH missing AS (
-            SELECT candidate.siren, batch.document_id
+        WITH missing_legal_units AS (
+            SELECT candidate.siren, batch.document_id,
+                   ARRAY[candidate.planned_position_observation_id, organization.observation_id,
+                         (candidate.proof).registry_position_observation_id] AS proofs
             FROM lobbying_documentary_evidence AS candidate
             JOIN ingestion.organization_observation AS organization
                 ON organization.observation_id = (candidate.proof).registry_organization_observation_id
             JOIN ingestion.batch AS batch ON batch.id = organization.batch_id
             WHERE candidate.planned_position_observation_id IS NOT NULL AND candidate.legal_organization_observation_id IS NULL
             UNION ALL
-            SELECT siren, registry_document_id FROM employer_affiliation_to_check
+            SELECT siren, registry_document_id, ARRAY[planned_role, registry_organization_proof, registry_position_proof]
+            FROM employer_affiliation_to_check
             WHERE legal_organization_observation_id IS NULL
+        ), inputs AS MATERIALIZED (
+            SELECT 'entreprises' AS kind, siren AS request_key, document_id, proofs FROM missing_legal_units
+            UNION ALL
+            SELECT @Source, request_key, registry_document_id,
+                   ARRAY[planned_role, registry_organization_proof, registry_position_proof, legal_organization_observation_id]
+            FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL
+        ), admitted AS (
+            INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority, documentary_input)
+            SELECT kind, request_key, max(document_id), @EmployerLookupPriority,
+                   sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8'))
+            FROM inputs GROUP BY kind, request_key ORDER BY kind, request_key
+            ON CONFLICT (kind, request_key) DO UPDATE
+            SET (documentary_input, documentary_generation, priority, input_revision, next_attempt_at, attempts, outcome) = (
+                SELECT EXCLUDED.documentary_input, existing.documentary_generation + 1,
+                       GREATEST(existing.priority, EXCLUDED.priority), GREATEST(existing.input_revision, EXCLUDED.input_revision),
+                       CASE WHEN restart THEN statement_timestamp() ELSE existing.next_attempt_at END,
+                       CASE WHEN restart OR existing.lease_token IS NOT NULL THEN 0 ELSE existing.attempts END,
+                       CASE WHEN restart THEN NULL ELSE existing.outcome END
+                FROM (VALUES (existing.lease_token IS NULL AND
+                            (existing.next_attempt_at IS NULL OR existing.outcome = 'unattested'))) AS admission(restart)
+            )
+            WHERE existing.documentary_input IS DISTINCT FROM EXCLUDED.documentary_input
+              AND existing.outcome IS DISTINCT FROM 'withdrawn'
         )
-        INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority)
-        SELECT 'entreprises', siren, max(document_id), @EmployerLookupPriority
-        FROM missing GROUP BY siren
-        ON CONFLICT (kind, request_key) DO UPDATE SET priority = EXCLUDED.priority
-        WHERE existing.priority < EXCLUDED.priority;
-
-        INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority)
-        SELECT @Source, request_key, max(registry_document_id), @EmployerLookupPriority
-        FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL
-        GROUP BY request_key
-        ON CONFLICT (kind, request_key) DO NOTHING;
+        -- A shared SIREN request can still be needed by another source.
+        UPDATE knowledge.enrichment_request AS existing
+        SET documentary_input = NULL,
+            documentary_generation = documentary_generation + (kind = @Source)::integer,
+            next_attempt_at = CASE WHEN kind = @Source AND lease_token IS NULL THEN NULL ELSE next_attempt_at END,
+            attempts = CASE WHEN kind = @Source THEN 0 ELSE attempts END,
+            outcome = CASE WHEN kind = @Source AND lease_token IS NULL THEN 'lead-unavailable' ELSE outcome END
+        WHERE existing.kind IN ('entreprises', @Source) AND existing.documentary_input IS NOT NULL
+          AND existing.outcome IS DISTINCT FROM 'withdrawn'
+          AND NOT EXISTS (SELECT FROM inputs WHERE (inputs.kind, inputs.request_key) = (existing.kind, existing.request_key));
 
         WITH missing_proofs AS (
             DELETE FROM lobbying_documentary_evidence

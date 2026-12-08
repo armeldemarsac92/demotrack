@@ -7,10 +7,11 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 {
     private const int LeaseSeconds = 120;
     private const int MaxAttempts = 6;
-    private const string LockCurrentClaim = """
-        SELECT lease_expires_at FROM knowledge.enrichment_request
-        WHERE kind = @Kind AND request_key = @RequestKey
-          AND input_revision = @InputRevision AND lease_token = @LeaseToken
+    private const string LockClaimLease = """
+        SELECT lease_expires_at,
+               (input_revision, documentary_generation) = (@InputRevision, @DocumentaryGeneration) AS current_input
+        FROM knowledge.enrichment_request
+        WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
         FOR UPDATE
         """;
 
@@ -38,10 +39,12 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                     attempts = LEAST(attempts + 1, @MaxAttempts)
                 FROM candidate
                 WHERE (request.kind, request.request_key) = (candidate.kind, candidate.request_key)
-                RETURNING request.kind, request.request_key, request.input_revision, request.attempts, request.lease_token
+                RETURNING request.kind, request.request_key, request.input_revision, request.attempts, request.lease_token,
+                          request.documentary_generation
             )
             SELECT kind AS "Kind", request_key AS "RequestKey", input_revision AS "InputRevision",
-                attempts AS "Attempts", lease_token AS "LeaseToken", CAST(@Provider AS text) AS "Provider"
+                attempts AS "Attempts", lease_token AS "LeaseToken", CAST(@Provider AS text) AS "Provider",
+                documentary_generation AS "DocumentaryGeneration"
             FROM claimed WHERE lease_token IS NOT NULL
             """, new { Kind = kind, Provider = provider, LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts },
             cancellationToken: cancellationToken));
@@ -49,8 +52,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 
     public static Task<bool> LockCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         EnrichmentClaim claim, CancellationToken cancellationToken) => connection.QuerySingleAsync<bool>(new CommandDefinition($"""
-        WITH locked AS MATERIALIZED ({LockCurrentClaim})
-        SELECT COALESCE((SELECT lease_expires_at > clock_timestamp() FROM locked), false)
+        WITH locked AS MATERIALIZED ({LockClaimLease})
+        SELECT COALESCE((SELECT current_input AND lease_expires_at > clock_timestamp() FROM locked), false)
         """, claim, transaction, cancellationToken: cancellationToken));
 
     public async Task<bool> FinishAsync(EnrichmentClaim claim, string outcome, CancellationToken cancellationToken,
@@ -59,21 +62,24 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         var retrySeconds = retryable ? Math.Min(900, 60 * (1 << (claim.Attempts - 1))) : 0;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         return await connection.QuerySingleAsync<bool>(new CommandDefinition($"""
-            WITH locked AS MATERIALIZED ({LockCurrentClaim}), settled AS (
+            WITH locked AS MATERIALIZED ({LockClaimLease}), settled AS (
                 UPDATE knowledge.enrichment_request
-                SET outcome = @Outcome,
+                SET outcome = CASE WHEN locked.current_input THEN @Outcome END,
                     next_attempt_at = CASE
+                        WHEN NOT locked.current_input THEN statement_timestamp()
                         WHEN NOT @Retryable THEN @NextAttemptAt
                         WHEN attempts < @MaxAttempts THEN GREATEST(@NextAttemptAt,
                             statement_timestamp() + @RetrySeconds * interval '1 second',
                             statement_timestamp() + @ProviderRetrySeconds * interval '1 second')
                     END,
-                    attempts = CASE WHEN NOT @Retryable AND @NextAttemptAt IS NOT NULL THEN 0 ELSE attempts END,
+                    attempts = CASE WHEN NOT locked.current_input OR (NOT @Retryable AND @NextAttemptAt IS NOT NULL)
+                                    THEN 0 ELSE attempts END,
                     lease_token = NULL,
                     lease_expires_at = NULL
+                FROM locked
                 WHERE kind = @Kind AND request_key = @RequestKey
-                  AND (SELECT lease_expires_at > clock_timestamp() FROM locked)
-                RETURNING 1
+                  AND locked.lease_expires_at > clock_timestamp()
+                RETURNING locked.current_input
             ), cooldown AS (
                 INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
                 SELECT @Provider, statement_timestamp() + @ProviderRetrySeconds * interval '1 second'
@@ -81,10 +87,11 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 ON CONFLICT (provider) DO UPDATE
                 SET blocked_until = GREATEST(provider.blocked_until, EXCLUDED.blocked_until)
             )
-            SELECT EXISTS (SELECT 1 FROM settled)
+            SELECT COALESCE((SELECT current_input FROM settled), false)
             """, new
             {
-                claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.Provider, MaxAttempts,
+                claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration,
+                claim.Provider, MaxAttempts,
                 Outcome = outcome, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
                 RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds
             }, cancellationToken: cancellationToken));
@@ -92,4 +99,4 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 }
 
 internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,
-    string Provider);
+    string Provider, long DocumentaryGeneration);

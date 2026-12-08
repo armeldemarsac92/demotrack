@@ -30,7 +30,7 @@ internal sealed class EmployerAffiliationEnrichment(NpgsqlDataSource dataSource,
         }
 
         if (lead is null)
-            return new EnrichmentResult("lead-unavailable", TimeSpan.FromDays(7));
+            return new EnrichmentResult("lead-unavailable");
 
         var website = new Uri(lead.WebsiteOrigin, UriKind.Absolute);
         var evidence = await connector.ReadAsync(website, lead.Siren, lead.GivenName, lead.FamilyName, lead.EmployerName, token);
