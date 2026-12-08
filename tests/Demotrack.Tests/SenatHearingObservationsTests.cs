@@ -262,6 +262,57 @@ public sealed class SenatHearingObservationsTests
             Assert.Null(edition.Snapshot);
     }
 
+    [Fact]
+    public async Task MapsOnlyExplicitDatedOrganizationBlocksInTheListOfPeopleHeard()
+    {
+        const string heading = "LISTE DES PERSONNES AUDITIONNÉES";
+        const string body = """
+            <p><strong><u>AUDITION RAPPORTEURS</u></strong></p>
+            <p><strong>MARDI 17 FÉVRIER 2026 - AGENCE DES CONVENTIONS (ADC)</strong></p>
+            <p><strong><em>- M. Paul</em> <em>LENOIR</em>,</strong><em>président&nbsp;;</em></p>
+            <p><strong><em>- Mme Anne MARTIN</em></strong><em>,</em>
+            <em><strong> </strong>chargée des affaires</em>&nbsp;<em>publiques.</em></p>
+            <p><strong><em>- Mme Marie MAILLET</em></strong><em>, directrice de l’hôpital public.</em></p>
+            <p><strong><em>- M. Jules PERRIN</em></strong><em>, directeur.</em></p>
+            <p><strong>MERCREDI 18 FÉVRIER 2026 - FÉDÉRATION ALPHA ET ASSOCIATION BÊTA</strong></p>
+            <p><strong><em>- M. Marc DUPONT</em></strong><em>, président.</em></p>
+            <p><strong>MERCREDI 18 FÉVRIER 2026 - FÉDÉRATION DES CONVENTIONS</strong></p>
+            <p><strong><u>SOUS-DIRECTION DES FINANCES</u></strong></p>
+            <p><strong><em>- Mme Alice ROBERT</em></strong><em>, présidente.</em></p>
+            <p><strong>MERCREDI 18 FÉVRIER 2026 - M. JEAN DUPONT</strong></p>
+            <p><strong><em>- M. Jean DUPONT</em></strong><em>, président.</em></p>
+            <p><strong>MERCREDI 18 FÉVRIER 2026 - GROUPE DE TRAVAIL</strong></p>
+            <p><strong><em>- M. René DUPONT</em></strong><em>, président.</em></p>
+            <p><strong>MARDI 10 MARS 2026 - FÉDÉRATION DES CONVENTIONS</strong></p>
+            <p><strong><em>- Mme Claire ROLAND</em></strong><em>, présidente.</em></p>
+            <p>Paragraphe<br>intermédiaire</p>
+            <p><strong>MERCREDI 18 FÉVRIER 2026 - FÉDÉRATION DES CONVENTIONS</strong></p>
+            <p><strong><em>- Mme Sara LEGRAND,</em></strong><em>secrétaire générale.</em></p>
+            <p><strong><em>- M. Luc DUPONT,</em></strong><em>, directeur.</em></p>
+            <p><strong><em>- Mme Laura GIRARD</em></strong><em>, présidente.</em></p>
+            <p><strong>CONTRIBUTION ÉCRITE :</strong></p>
+            <p><strong>MERCREDI 18 FÉVRIER 2026 - FÉDÉRATION DES CONVENTIONS</strong></p>
+            <p><strong><em>- Mme Cécile MOREL</em></strong><em>, présidente.</em></p>
+            """;
+        var source = new SenatHearingObservations(new Pages(heading, body), TimeProvider.System);
+
+        var edition = await source.ReadCatalogueReportAsync(new SenateHearingReport(new Uri(CoverUrl)), CancellationToken.None);
+
+        var snapshot = Assert.IsType<ObservationSnapshot>(edition.Snapshot);
+        Assert.Equal(3, snapshot.Received);
+        Assert.Equal(["Paul LENOIR", "Anne MARTIN", "Sara LEGRAND"],
+            snapshot.Observations.OfType<PersonObservation>().Select(person => person.FamilyName));
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
+        Assert.Equal(["président", "chargée des affaires publiques", "secrétaire générale"],
+            positions.Select(position => position.Title));
+        Assert.Equal(["AGENCE DES CONVENTIONS (ADC)", "AGENCE DES CONVENTIONS (ADC)", "FÉDÉRATION DES CONVENTIONS"],
+            positions.Select(position => position.AffiliationOrganizationLabel));
+        Assert.Equal([new DateOnly(2026, 2, 17), new DateOnly(2026, 2, 17), new DateOnly(2026, 2, 18)],
+            positions.Select(position => position.AffiliationHearingOn));
+        Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 20 / audition du 2026-02-18",
+            positions[2].Evidence.Locator);
+    }
+
     [Theory]
     [InlineData("Au nom de la commission mixte paritaire (1)", true)]
     [InlineData("Au nom de la commission mixte paritaire(1)", true)]

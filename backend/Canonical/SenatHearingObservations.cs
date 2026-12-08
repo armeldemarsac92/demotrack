@@ -67,8 +67,11 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             throw new InvalidDataException("Le titre d’annexe ne correspond pas au renvoi du sommaire du Sénat.");
         }
 
-        var affiliations = ReadAffiliations(heading, edition.Date, token);
-        if (affiliations.Count == 0 && !ExplicitlyEmptyAppendix(heading))
+        var datedWitnesses = DatedWitnessesHeading(title);
+        var affiliations = datedWitnesses
+            ? ReadDatedWitnesses(heading, edition.Date, token)
+            : ReadAffiliations(heading, edition.Date, token);
+        if (affiliations.Count == 0 && (datedWitnesses || !ExplicitlyEmptyAppendix(heading)))
             return null;
 
         var scope = $"{path.Groups["report"].Value}:hearings";
@@ -390,7 +393,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EmptyAppendixLabel();
 
-    [GeneratedRegex(@"\Aliste des personnes entendues(?: (?:et des contributions écrites|dans le cadre des auditions|par (?:le rapporteur|la rapporteure|les rapporteurs|la commission)))?\z",
+    [GeneratedRegex(@"\Aliste des personnes (?:auditionnées|entendues(?: (?:et des contributions écrites|dans le cadre des auditions|par (?:le rapporteur|la rapporteure|les rapporteurs|la commission)))?)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AppendixHeading();
 
