@@ -474,7 +474,11 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         return (await connection.QueryAsync<RelationshipDetail>(new CommandDefinition(
-            EntityMembers + """
+            """
+            WITH entity_members AS MATERIALIZED (
+                SELECT member.entity_id FROM read_model.resolve_graph_node(@id) AS root
+                CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
+            )
 
             SELECT relationship.observation_id AS EvidenceId, relationship.subject_id AS SubjectId,
                    relationship.object_id AS ObjectId, relationship.relationship_type AS RelationshipType,
