@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 
@@ -68,9 +69,7 @@ internal sealed partial class SenatHearingObservations
                 if (text.StartsWith("Note scientifique de l'Office n°", StringComparison.Ordinal))
                     continue;
                 var metadata = ArchiveReportDescription().Match(text);
-                if (!metadata.Success ||
-                    !DateOnly.TryParseExact(metadata.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal),
-                        "d MMMM yyyy", French, DateTimeStyles.None, out var date))
+                if (!TryReadCatalogueDate(metadata, out var date))
                 {
                     invalidRows.Add(location);
                     continue;
@@ -91,16 +90,71 @@ internal sealed partial class SenatHearingObservations
                     continue;
                 }
 
-                var key = match.Groups["report"].Value;
-                var report = new SenateHearingReport(notice, (sessionLabel, date));
-                if (conflicts.Contains(key))
+                AddReport(match.Groups["report"].Value, new SenateHearingReport(notice, (sessionLabel, date)), location);
+            }
+
+            var depositsUrl = new Uri(Origin, $"/dossiers-legislatifs/depots/depots-{sessionLabel[..4]}.html");
+            byte[] depositBytes;
+            try
+            {
+                depositBytes = await DownloadAsync(client, depositsUrl, timeout.Token);
+            }
+            catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            {
+                continue;
+            }
+
+            using var deposits = await ParseAsync(depositBytes, timeout.Token);
+            var depositTitles = deposits.QuerySelectorAll("article.page h1.page-title");
+            var depositRows = deposits.QuerySelectorAll("article.page .page-content li.flgris");
+            if (depositTitles is not [var depositTitle] || Text(depositTitle) != $"Documents déposés au Sénat - session {sessionLabel}" ||
+                depositRows.Length == 0)
+                throw new InvalidDataException($"Le catalogue des dépôts du Sénat {sessionLabel} est introuvable.");
+
+            rowNumber = 0;
+            foreach (var row in depositRows)
+            {
+                rowNumber++;
+                var location = FormattableString.Invariant($"dépôts/{sessionLabel}/{rowNumber}");
+                var label = row.FirstElementChild;
+                var link = label?.QuerySelector(":scope > a");
+                var href = link?.GetAttribute("href");
+                if (label?.LocalName != "span" || link is null ||
+                    !Uri.TryCreate(depositsUrl, href, out var candidate) ||
+                    !(candidate.AbsolutePath.StartsWith("/rap/", StringComparison.Ordinal) ||
+                        candidate.AbsolutePath.StartsWith("/notice-rapport/", StringComparison.Ordinal)))
                     continue;
-                if (!reports.TryAdd(key, report) && reports[key] != report)
+
+                // The text between the label and the first line break gives the deposit date.
+                var content = row.ChildNodes.SkipWhile(node => node != label).Skip(1);
+                var description = content.SkipWhile(node => node is not IElement { LocalName: "br" }).Skip(1);
+                if (Normalize(string.Concat(description.Select(InnerText)))
+                    .StartsWith("Note scientifique de l'Office ", StringComparison.Ordinal))
+                    continue;
+                var dateNodes = content.TakeWhile(node => node is not IElement { LocalName: "br" });
+                var metadata = AnnualDepositDescription().Match(Normalize(string.Concat(dateNodes.Select(InnerText))));
+                if (!TryReadCatalogueDate(metadata, out var date))
                 {
-                    reports.Remove(key);
-                    conflicts.Add(key);
                     invalidRows.Add(location);
+                    continue;
                 }
+                if (date < from || date > through)
+                    continue;
+
+                var cover = CoverPath().Match(candidate.AbsolutePath);
+                var reference = cover.Success ? cover : NoticePath().Match(candidate.AbsolutePath);
+                var number = AnnualDepositNumber().Match(Text(link));
+                if (!TryReadOfficialLink(depositsUrl, href, out var reportUrl) || reportUrl.Fragment != "" ||
+                    !reference.Success || !number.Success || SessionYear(date) != session ||
+                    (!cover.Success && reference.Groups["session"].Value != sessionLabel[..4]) ||
+                    (reference.Groups["year"].Value != sessionLabel[2..4] && reference.Groups["year"].Value != sessionLabel[7..]) ||
+                    reference.Groups["number"].Value.TrimStart('0') != number.Groups["number"].Value.TrimStart('0'))
+                {
+                    invalidRows.Add(location);
+                    continue;
+                }
+
+                AddReport(reference.Groups["report"].Value, new SenateHearingReport(reportUrl, (sessionLabel, date)), location);
             }
         }
 
@@ -109,6 +163,22 @@ internal sealed partial class SenatHearingObservations
                 $"Le catalogue indique {reports.Count} rapports pour cette fenêtre, au-delà de la limite de {ReportLimit}. Réduisez la fenêtre de dépôt.");
         return new SenateHearingCatalogue(reports.OrderBy(report => report.Value.ArchivedDeposit?.Date)
             .ThenBy(report => report.Key, StringComparer.Ordinal).Select(report => report.Value).ToArray(), invalidRows);
+
+        void AddReport(string key, SenateHearingReport report, string location)
+        {
+            if (conflicts.Contains(key) || reports.TryAdd(key, report))
+                return;
+
+            var existing = reports[key];
+            if (existing.ArchivedDeposit != report.ArchivedDeposit)
+            {
+                reports.Remove(key);
+                conflicts.Add(key);
+                invalidRows.Add(location);
+            }
+            else if (CoverPath().IsMatch(report.Url.AbsolutePath))
+                reports[key] = report;
+        }
     }
 
     private static int SessionYear(DateOnly date) => date.Month >= 10 ? date.Year : date.Year - 1;
@@ -116,7 +186,18 @@ internal sealed partial class SenatHearingObservations
     private static bool TryReadIsoDate(string value, out DateOnly date) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
+    private static bool TryReadCatalogueDate(Match metadata, out DateOnly date) =>
+        DateOnly.TryParseExact(metadata.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal),
+            "d MMMM yyyy", French, DateTimeStyles.None, out date);
+
     [GeneratedRegex(@"\ARapport(?: d['’]information)? n° *(?<number>[0-9]{1,4}) \((?<session>[0-9]{4}-[0-9]{4})\) du (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})(?: - |\z)",
         RegexOptions.CultureInvariant)]
     private static partial Regex ArchiveReportDescription();
+
+    [GeneratedRegex(@"\A\(dépôt le (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})(?: *; rattaché à la séance du [0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})?\)\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex AnnualDepositDescription();
+
+    [GeneratedRegex(@"\AN° *(?<number>[0-9]{1,4})\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AnnualDepositNumber();
 }

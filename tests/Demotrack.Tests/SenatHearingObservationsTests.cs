@@ -452,6 +452,8 @@ public sealed class SenatHearingObservationsTests
         {
             if (archivePages?.TryGetValue(request.RequestUri!.AbsolutePath, out var archive) == true)
                 return Reply(request, archive);
+            if (request.RequestUri!.AbsolutePath.StartsWith("/dossiers-legislatifs/depots/depots-", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request });
             Assert.Contains(request.RequestUri!.AbsoluteUri, new[] { CoverUrl, AppendixUrl, CatalogueUrl, NoticeUrl });
             if (request.RequestUri.AbsoluteUri == CatalogueUrl)
                 return Reply(request, $"""
