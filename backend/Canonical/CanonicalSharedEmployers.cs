@@ -146,13 +146,19 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
             FROM read_model.projected_position AS position
             JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
             WHERE detail.position_kind IN ('employment', 'parliamentary_collaboration')
+        ), link_candidates AS MATERIALIZED (
+            SELECT canonical_id AS id FROM knowledge.identity_link_candidate_endpoints
+            UNION SELECT alias_id FROM knowledge.identity_link_candidate_endpoints
         ), eligible_workers AS MATERIALIZED (
             SELECT worker.person_id
             FROM (SELECT DISTINCT person_id FROM possible_employments) AS worker
-            WHERE EXISTS (
+            WHERE CASE WHEN EXISTS (
                 SELECT FROM read_model.career_fact AS fact
                 WHERE fact.person_id = worker.person_id AND fact.institutional
-            ) OR EXISTS (SELECT FROM read_model.identity_link_neighbors(worker.person_id))
+            ) THEN true
+            WHEN worker.person_id IN (SELECT id FROM link_candidates)
+                THEN EXISTS (SELECT FROM read_model.identity_link_neighbors(worker.person_id))
+            ELSE false END
         ), candidates AS MATERIALIZED (
             -- Verify public employment proofs only for the selected observation keys.
             SELECT employment.* FROM read_model.shared_employment_candidate AS employment

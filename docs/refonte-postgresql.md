@@ -639,6 +639,16 @@ La lecture commune des fonctions charge les avis BODACC au titre du mandat socia
 
 Les deux mandats corroborés du corpus sont publics et portent chacun deux avis. Sur une fonction témoin, les routes des fonctions et de la chronologie ainsi que la fiche Next.js ont rendu les deux notices. La route BODACC existante a rendu la même réponse. Dans une transaction annulée après l’essai, une modification de l’intitulé a changé l’empreinte de la demande et invalidé la corroboration. Le retrait d’un avis a masqué les deux preuves tout en conservant la fonction et sa clé de fait. Les deux mandats restent consultables après annulation de la transaction.
 
+Au palier local à 100 utilisateurs avec la lecture commune des avis, les 1 140 requêtes ont répondu HTTP 200. La chronologie a atteint 83 ms au p95, l’expansion du graphe 214 ms et le multicritère 901 ms. L’essai a utilisé le scénario de charge existant sans import simultané.
+
+## Sélection des personnes pour les employeurs communs
+
+La lecture conserve l’admission directe sur fait institutionnel. Pour les autres personnes, elle lit d’abord les extrémités des rapprochements candidats et vérifie les preuves publiques des liens seulement pour cette liste. La sélection SQL a retrouvé les mêmes 16 personnes et sa médiane sur cinq lectures est passée de 465 à 147 ms.
+
+Sur la route des employeurs communs, le résultat, le filtre par employeur et les deux formes de pagination sont identiques. Les valeurs de l’export `/api/canonical/shared-employers/export` sont identiques après retrait de l’horodatage de génération de la comparaison. Sur deux séries de 24 requêtes à quatre clients simultanés, les 48 réponses ont abouti. La médiane est passée de 1 074 à 779 ms et le p95 de 1 802 à 1 516 ms.
+
+Les 1 151 requêtes du palier local à 100 utilisateurs ont abouti. Dans le même scénario sans import simultané, le p95 des employeurs communs passe de 1 913 à 852 ms. La recherche multicritère atteint 608 ms pour un objectif de 500 ms. L’expansion du graphe atteint 133 ms et la chronologie 54 ms.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
