@@ -158,9 +158,12 @@ internal sealed class CanonicalHatvpParliamentIdentity(
                 SELECT DISTINCT person.normalized_name
                 FROM read_model.declared_parliamentary_employment AS employment
                 JOIN read_model.projected_identity AS person ON person.entity_id = employment.person_id
+            ), actor_proofs AS MATERIALIZED (
+                SELECT actor_key, normalized_name
+                FROM read_model.hatvp_parliament_actor_proof
             ), actors AS MATERIALIZED (
                 SELECT actor.actor_key, bool_or(staff.normalized_name IS NOT NULL) AS priority
-                FROM read_model.hatvp_parliament_actor_proof AS actor
+                FROM actor_proofs AS actor
                 LEFT JOIN staff_names AS staff ON staff.normalized_name = actor.normalized_name
                 GROUP BY actor.actor_key
             ), due AS MATERIALIZED (

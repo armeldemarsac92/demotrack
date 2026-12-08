@@ -777,6 +777,14 @@ La première reconstruction des auditions a expiré pendant la sélection d’un
 
 RabbitMQ a remis les 85 événements d’origine. Les files se sont vidées sans erreur. Les reçus, curseurs de projection et transitions d’identité ont été conservés. Les onze réponses positives de l’API sont identiques avant et après la reconstruction. Elles couvrent notamment les marchés, les preuves HATVP et DILA–JORF, les mandats BODACC, les employeurs communs, le graphe et l’export de carrière, dont la comparaison retire l’horodatage de génération. `canonical quality` a retrouvé les 55 preuves de carrière et zéro écart entre les preuves attendues et projetées. Chaque décision d’identité confirmée disposait d’une preuve courante.
 
+## Enrichissements du corpus de référence
+
+Sur la copie restaurée, la sélection des références HATVP atteignait son délai avant le téléchargement des XML. Le collecteur établit désormais la liste des acteurs parlementaires attestés avant le croisement avec les noms des collaborateurs. Sur la même édition du catalogue, les deux expressions de sélection donnent les mêmes 24 références dans le même ordre lorsque l’ancienne est contrôlée avec le JIT désactivé. L’exécution native de la collecte a téléchargé et vérifié les 24 XML de références encore inédites dans la base. [Catalogue et export de la HATVP](https://www.hatvp.fr/open-data/)
+
+Parmi les 24 pièces vérifiées, 23 ont produit un nouveau rapprochement public. Dix identités parlementaires ont reçu leur premier rattachement HATVP dans cette copie. Une référence a été écartée, car le nom de la déclaration ne satisfait pas le contrôle nominal appliqué à l’identité parlementaire. Les 25 liens antérieurs restent publics. L’API a restitué pour trois nouveaux liens le CSV, le XML individuel, la déclaration de l’export et la fiche parlementaire, avec leurs empreintes et leurs localisateurs. `canonical quality` a compté 48 confirmations et zéro décision confirmée sans preuve courante.
+
+La file habituelle a aussi sélectionné huit avis de mobilité et quatre demandes de vérification d’unité légale. Trois avis ont livré cinq fonctions de cabinet. Les cinq autres avis sont restés sans affirmation exploitable et ce passage n’a confirmé aucun nouveau parcours de lobbying. Les quatre unités légales sont consultables avec leur preuve de l’Annuaire et leurs marchés documentés. Les douze lots ont reçu un acquittement RabbitMQ. [Catalogue des avis HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/) · [API Recherche d’entreprises](https://recherche-entreprises.api.gouv.fr/docs/)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
