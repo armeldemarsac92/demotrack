@@ -27,14 +27,19 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string CalendarDate = $@"(?:(?:[0-9]{{1,2}}(?:er)? )?{Month}(?: {Year})?|{Year})";
     private const string Period = $@"(?:du|de) (?<start>{CalendarDate}) (?:au|à) (?<end>{CalendarDate})(?![\p{{L}}0-9])";
     private const string NamePart = @"\p{Lu}[\p{Ll}\p{M}]+(?:[-']\p{Lu}?[\p{Ll}\p{M}]+)*";
-    private const string OfficeVerb = "a (?:exercé|occupé)";
+    private const string OfficeVerb = "(?:a (?:exercé|occupé)|exerçait|occupait)";
     private const string OfficeNoun = "(?:les fonctions|le poste|l'emploi) de";
+    private const string Director = @"direct(?:eur|rice)(?:(?:-| )(?:adjoint(?:e)?|général(?:e)?))?";
+    private const string Chief = @"chef(?:fe)?(?: adjoint(?:e)?)?";
+    private const string CabinetTitle = $@"(?:conseill(?:er|ère)(?: spécia(?:l|le)| technique| politique| diplomatique| parlementaire)?|{Director}|{Chief}|chargé(?:e)? de mission|collaborat(?:eur|rice)|membre)";
+    private const string Portfolio = @"(?:d'|de |du |des |à |au |aux )(?:(?! et )[^,;])+";
+    private const string Minister = $@"(?:Premier ministre|ministre|secrétaire d'État)(?: délégué(?:e)?)?(?: (?:chargé(?:e)? )?{Portfolio}(?: et {Portfolio})*)?";
     private const string JorfId = @"JORF(?:ARTI|TEXT)[0-9]{12}";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly Regex[] DatedOfficePatterns =
     [
         CaseInsensitive($@"\A{OfficeVerb},? {Period},? {OfficeNoun} (?<role>.+)\z"),
-        CaseInsensitive($@"\A{Period},? l'intéress(?:é|ée) {OfficeVerb} {OfficeNoun} (?<role>.+)\z"),
+        CaseInsensitive($@"\A{Period},? {OfficeVerb} {OfficeNoun} (?<role>.+)\z"),
         CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?) {Period}\z")
     ];
 
@@ -108,27 +113,37 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             return null;
 
         var roles = introductionText[(named[0].Index + named[0].Length)..];
-        var subsequentSubject = CaseInsensitive($@"\A(?:l'intéress(?:é|ée)|{honorific} {Regex.Escape(family)}) ");
+        var interestedParty = heading.Groups["honorific"].Value == "Madame" ? "l'intéressée" : "l'intéressé";
+        var subject = $@"(?:{interestedParty}|{honorific} (?:{Regex.Escape(given)} )?{Regex.Escape(family)})";
+        var explicitSubject = CaseInsensitive($@"\A(?:(?<period>{Period}),? )?{subject} ");
         var offices = new List<HatvpFormerOffice>();
         var sentences = SentenceBoundary().Split(roles);
         for (var index = 0; index < sentences.Length; index++)
         {
-            var sentence = sentences[index].Trim(' ', ',', '.');
-            sentence = Previous().Replace(sentence, "");
-            if (index == 0)
-                sentence = RelativeSubject().Replace(sentence, "");
-            else if (!subsequentSubject.IsMatch(sentence) && !RangeBeforeSubject().IsMatch(sentence))
-                continue;
-
-            sentence = subsequentSubject.Replace(sentence, "");
-            // A second clause can describe another office. Match only a clause with its own institutional anchor.
-            var clauses = ConsecutiveOffice().Split(sentence);
+            var clauses = ConsecutiveOffice().Split(sentences[index].Trim(' ', '.'));
             for (var clause = 0; clause < clauses.Length; clause++)
             {
+                var statement = Previous().Replace(clauses[clause].Trim(), "");
+                var namedParty = explicitSubject.Match(statement);
+                if (namedParty.Success)
+                {
+                    statement = statement[namedParty.Length..];
+                    if (namedParty.Groups["period"] is { Success: true } period)
+                        statement = period.Value + " " + statement;
+                }
+                else if (index == 0 && clause == 0 && InitialApposition().Match(statement) is { Success: true } apposition)
+                {
+                    statement = statement[apposition.Length..];
+                }
+                else
+                {
+                    continue;
+                }
+
                 var locator = $"Page 1, paragraphe 1, phrase {index + 1}";
                 if (clauses.Length > 1)
                     locator += $", proposition {clause + 1}";
-                if (ReadOffice(clauses[clause], opinionOn, locator) is { } office)
+                if (ReadOffice(statement, opinionOn, locator) is { } office)
                     offices.Add(office);
             }
         }
@@ -225,28 +240,25 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"\A(?:Précédemment|Parallèlement|Auparavant|Enfin),? ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Previous();
 
-    [GeneratedRegex(@"\Aqui ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex RelativeSubject();
+    [GeneratedRegex(@"\A(?:, *(?:qui )?|qui )", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex InitialApposition();
 
-    [GeneratedRegex($@"\A{Period},? l'intéress(?:é|ée) ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex RangeBeforeSubject();
-
-    [GeneratedRegex(" puis ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex("(?:[,;] ?| )puis |; ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ConsecutiveOffice();
 
     [GeneratedRegex(@"\Aancien(?:ne)? (?<role>.+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex FormerWithoutDates();
 
-    [GeneratedRegex(@"\b(?:envisag\w*|souhait\w*|pourrait|aurait|exercerait|occuperait|devrait|candidat\w*|société|entreprise|association|privé\w*)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\b(?:qui|lequel|laquelle|dont|envisag\w*|souhait\w*|pourrait|aurait|exercerait|occuperait|devrait|candidat\w*|société|entreprise|association|privé\w*)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex OtherActivity();
 
-    [GeneratedRegex(@"\A(?:conseill(?:er|ère)|direct(?:eur|rice)|chef(?:fe)?|chargé(?:e)?|collaborat(?:eur|rice))\b.+?\b(?<organization>cabinet (?:de (?:Monsieur|Madame) [^,]+, alors (?:Premier ministre|ministre|secrétaire d'État)\b.+|(?:du|de la) (?:Premier ministre|ministre|secrétaire d'État)\b.*|ministériel))\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A{CabinetTitle} (?:de|du|au|au sein du) (?<organization>cabinet (?:de (?:Monsieur|Madame) [^,;]+, alors {Minister}|(?:du|de la) {Minister}|ministériel))\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Cabinet();
 
     [GeneratedRegex(@"\Acollaborat(?:eur|rice) parlementaire (?:au sein d[eu]|à|au) (?:l')?(?<organization>Assemblée nationale|Sénat)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Parliamentary();
 
-    [GeneratedRegex(@"\A(?:chargé(?:e)? de mission|chef(?:fe)? de service|direct(?:eur|rice))\b.+?\b(?:du|au sein du) (?<organization>ministère [^,]+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A(?:chargé(?:e)? de mission|{Chief} de service|{Director}) (?:du|au|au sein du) (?<organization>ministère [^,;]+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Administration();
 
     [GeneratedRegex($@" \((?:JORF : )?{JorfId}(?:(?:,| et) {JorfId})*\)\z", RegexOptions.CultureInvariant, 1000)]

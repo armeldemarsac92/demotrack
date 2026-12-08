@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Demotrack.Ingestion;
@@ -27,7 +28,10 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
         var scope = opinion.Evidence.ExternalId;
         var documentKey = $"{Source}:{scope}";
         var catalogue = opinion.Evidence.Document!;
-        var document = new ObservationDocument(documentKey, result.IsAvailable ? "rules:1" : "unavailable", catalogue.Producer,
+        var version = result.IsAvailable
+            ? "rules:2:" + opinion.OpinionOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : "unavailable";
+        var document = new ObservationDocument(documentKey, version, catalogue.Producer,
             $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License,
             result.CollectedAt, PublishedOn: null, result.Sha256);
         var observations = new List<Observation>();
@@ -36,7 +40,8 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
             var personKey = documentKey + ":subject";
             var documentKeys = new ObservationWithdrawalKey[]
             {
-                new("document", opinion.ReferenceUrl), new("document", documentKey), new("observation", scope)
+                new("document", opinion.ReferenceUrl), new("document", documentKey), new("document", scope),
+                new("observation", scope)
             };
             ObservationWithdrawalKey[] officeKeys = [..documentKeys, new("observation", personKey)];
             observations.Add(new PersonObservation(new ObservationEvidence(personKey, "Page 1, titre et paragraphe 1",
@@ -56,11 +61,13 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
                         office.Kind == "ministerial_cabinet" ? "cabinet ministériel" : null, [], []));
                 }
 
-                var positionKey = $"{documentKey}:office:{Hash($"{office.Title}|{office.StartsOn?.Raw}|{office.EndsOn?.Raw}")}";
+                var normalizedTitle = ObservationNames.Normalize(office.Title);
+                var positionKey = $"{documentKey}:office:{Hash($"{normalizedTitle}|{DateKey(office.StartsOn)}|{DateKey(office.EndsOn)}")}";
                 if (positions.Add(positionKey))
                 {
+                    var legacyKey = $"{documentKey}:office:{Hash($"{office.Title}|{office.StartsOn?.Raw}|{office.EndsOn?.Raw}")}";
                     var evidence = new ObservationEvidence(positionKey, office.Locator, "official_record", opinion.OpinionOn,
-                        office.References, WithdrawalKeys: officeKeys);
+                        office.References, WithdrawalKeys: [..officeKeys, new("observation", legacyKey)]);
                     observations.Add(new PositionObservation(evidence, personKey, organizationKey, office.Title,
                         office.Kind, "ended", office.StartsOn?.Value, office.EndsOn?.Value, office.StartsOn?.Precision,
                         office.EndsOn?.Precision, office.StartsOn?.Raw, office.EndsOn?.Raw));
@@ -71,6 +78,10 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
         return new ObservationSnapshot(Source, document, observations, observations.Count, 0, NoMinimumCoverage,
             PublicationScope: scope);
     }
+
+    private static string? DateKey(HatvpOfficeDate? date) => date is null
+        ? null
+        : $"{date.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}:{date.Precision}";
 
     private static Uri? OpinionReference(EthicsOpinionObservation opinion)
     {
