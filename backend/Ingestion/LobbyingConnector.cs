@@ -187,7 +187,7 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
         return new LobbyingOrganization(RequireText(item, "typeIdentifiantNational"),
             RequireText(item, "identifiantNational"), RequireText(item, "denomination"),
             ReadText(category, "label"), sectors, clients, exercises, locator, namedRoles,
-            ReadWebsiteOrigin(item));
+            ReadWebsiteOrigin(item), ReadText(item, "nomUsage", preserveWhitespace: true));
     }
 
     private static string? ReadWebsiteOrigin(JsonElement item) =>
@@ -264,15 +264,15 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
     private static JsonElement OptionalObject(JsonElement parent, string name) =>
         parent.TryGetProperty(name, out var item) && item.ValueKind != JsonValueKind.Null ? item : default;
 
-    private static string? ReadText(JsonElement parent, string name)
+    private static string? ReadText(JsonElement parent, string name, bool preserveWhitespace = false)
     {
         if (parent.ValueKind == JsonValueKind.Undefined || !parent.TryGetProperty(name, out var item))
         {
             return null;
         }
 
-        var value = item.GetString()?.Trim();
-        return string.IsNullOrEmpty(value) ? null : value;
+        var value = item.GetString();
+        return string.IsNullOrWhiteSpace(value) ? null : preserveWhitespace ? value : value.Trim();
     }
 
     private static string RequireText(JsonElement parent, string name) =>
@@ -301,7 +301,7 @@ internal sealed record LobbyingSnapshot(
 internal sealed record LobbyingOrganization(
     string IdentifierType, string Identifier, string Name, string? Category, string[] Sectors,
     IReadOnlyList<LobbyingClient> Clients, IReadOnlyList<LobbyingExercise> Exercises, string Locator,
-    IReadOnlyList<LobbyingNamedRole>? NamedRoles = null, string? WebsiteOrigin = null);
+    IReadOnlyList<LobbyingNamedRole>? NamedRoles = null, string? WebsiteOrigin = null, string? UsageName = null);
 
 internal enum LobbyingRoleKind { Management, Representation }
 

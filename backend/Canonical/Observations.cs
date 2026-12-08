@@ -42,7 +42,7 @@ internal sealed record PersonObservation(
 internal sealed record OrganizationObservation(
     ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
     string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null,
-    string? Acronym = null)
+    string? Acronym = null, string? UsageName = null)
     : Observation(Evidence);
 internal enum AffiliationIdentityRole
 {

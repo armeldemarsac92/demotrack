@@ -15,6 +15,7 @@ internal static class ObservationStaging
             visibility text NOT NULL, observed_on date, document_references text[] NOT NULL,
             entity_key text, first_label text, second_label text, normalized_label text, business_kind text,
             sector text, original_type text, former_names text[], identifiers text[], invalid_siret boolean, acronym text,
+            usage_name text,
             subject_key text, object_key text, temporal_status text, effective_from date, effective_to date,
             text_id text, article_id text, excerpt text, published_on date, signed_on date,
             context_locator text, context_excerpt text, government_act_silent boolean, government_act_article_ids text[], cabinet_issuer jsonb,
@@ -156,9 +157,10 @@ internal static class ObservationStaging
 
         INSERT INTO ingestion.organization_observation (
             observation_id, batch_id, source_entity_id, display_name, normalized_name, organization_kind,
-            sector, original_type, former_names, registry_identifiers, invalid_siret, acronym)
+            sector, original_type, former_names, registry_identifiers, invalid_siret, acronym, usage_name)
         SELECT stage.observation_id, @id, stage.entity_key, stage.first_label, stage.normalized_label, stage.business_kind,
-               stage.sector, stage.original_type, stage.former_names, stage.identifiers, stage.invalid_siret, stage.acronym
+               stage.sector, stage.original_type, stage.former_names, stage.identifiers, stage.invalid_siret, stage.acronym,
+               stage.usage_name
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'organization';
 
@@ -298,7 +300,7 @@ internal static class ObservationStaging
             COPY observation_stage (
                 external_id, source_record_id, kind, locator, assertion_kind, visibility, observed_on, document_references,
                 entity_key, first_label, second_label, normalized_label, business_kind, sector, original_type,
-                former_names, identifiers, invalid_siret, acronym, subject_key, object_key, temporal_status,
+                former_names, identifiers, invalid_siret, acronym, usage_name, subject_key, object_key, temporal_status,
                 effective_from, effective_to, text_id, article_id, excerpt, published_on, signed_on,
                 context_locator, context_excerpt, government_act_silent, government_act_article_ids, cabinet_issuer,
                 withdrawal_scopes, withdrawal_ids, carry_withdrawals, withdrawal_group, withdrawal_group_member,
@@ -317,6 +319,7 @@ internal static class ObservationStaging
         {
             var evidence = observation.Evidence;
             var attributes = Attributes.From(observation);
+            var organization = observation as OrganizationObservation;
             var opinion = observation as EthicsOpinionObservation;
             var recusal = observation as RecusalObservation;
             await import.StartRowAsync(cancellationToken);
@@ -338,7 +341,8 @@ internal static class ObservationStaging
             await WriteListAsync(attributes.FormerNames);
             await WriteListAsync(attributes.Identifiers);
             await WriteBooleanAsync(attributes.InvalidSiret);
-            await WriteTextAsync((observation as OrganizationObservation)?.Acronym);
+            await WriteTextAsync(organization?.Acronym);
+            await WriteTextAsync(organization?.UsageName);
             await WriteTextAsync(attributes.SubjectKey);
             await WriteTextAsync(attributes.ObjectKey);
             await WriteTextAsync(attributes.TemporalStatus);
