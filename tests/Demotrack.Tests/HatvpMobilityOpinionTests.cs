@@ -58,6 +58,145 @@ public sealed class HatvpMobilityOpinionTests
 
     private const string ExactCabinetDates = "du 1er août 2022 au 9 septembre 2024";
 
+    private const string PaginatedCabinetIntroduction = """
+        1
+        Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne Durand
+        LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+        Rend l’avis suivant :
+        1. La ministre des transports a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+        de Madame Jeanne Durand, qui a exercé les fonctions de conseillère technique au sein de son cabinet du 1er août 2022 au 9 septembre 2024.
+        """;
+
+    [Fact]
+    public void ReadsThePageOneOfficeWhenPageTwoOpensWithTheApplicantsSecondParagraph()
+    {
+        const string pageTwo = "  2  \n2. Madame Durand souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations.";
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(PaginatedCabinetIntroduction, Number, OpinionOn));
+
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(PaginatedCabinetIntroduction,
+            Number, OpinionOn, page => page == 2 ? pageTwo : throw new InvalidOperationException()));
+        var office = Assert.Single(subject.Offices);
+        Assert.Equal(("conseillère technique", "cabinet de la ministre des transports", new DateOnly(2022, 8, 1), new DateOnly(2024, 9, 9)),
+            (office.Title, office.Organization, office.StartsOn?.Value, office.EndsOn?.Value));
+        Assert.Equal("Page 1, paragraphe 1, phrase 1", office.Locator);
+        Assert.Null(subject.PlannedMove);
+    }
+
+    [Theory]
+    [InlineData("Un autre avis. 2. Madame Durand souhaite rejoindre la société Atelier Nord.")]
+    [InlineData("23 septembre 2026\n2. Madame Durand souhaite rejoindre la société Atelier Nord.")]
+    [InlineData("2. Madame Claire Durand souhaite rejoindre la société Atelier Nord.")]
+    [InlineData("3. Madame Durand souhaite rejoindre la société Atelier Nord.")]
+    public void RequiresPageTwoToBeginWithTheApplicantsSecondParagraph(string pageTwo)
+    {
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(PaginatedCabinetIntroduction, Number, OpinionOn,
+            page => page == 2 ? "2\n" + pageTwo : throw new InvalidOperationException()));
+    }
+
+    [Fact]
+    public void RequiresTheFirstParagraphToBeCompleteOnPageOne()
+    {
+        var incompletePage = PaginatedCabinetIntroduction.TrimEnd('.');
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(incompletePage, Number, OpinionOn,
+            _ => throw new InvalidOperationException()));
+    }
+
+    [Fact]
+    public void KeepsTheOfficeButSuppressesTheCompetingProjectAcrossPages()
+    {
+        const string pageOneProject = "Madame Jeanne Durand souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations.";
+        const string pageTwoProject = "2. Madame Jeanne Durand souhaite rejoindre la société anonyme Atelier Sud en qualité de directrice des opérations.";
+        var firstPage = PaginatedCabinetIntroduction + "\n" + pageOneProject;
+
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(firstPage,
+            Number, OpinionOn, _ => "2\n" + pageTwoProject));
+        var office = Assert.Single(subject.Offices);
+        Assert.Equal(new DateOnly(2024, 9, 9), office.EndsOn?.Value);
+        Assert.Null(subject.PlannedMove);
+    }
+
+    [Fact]
+    public void SuppressesTheCompetingProjectInAnApplicationWithAnExplicitOfficeApposition()
+    {
+        const string office = "haute-commissaire à la prévention des inondations, déléguée auprès de la ministre de la transition écologique entre le 1er août 2021 et le 6 mai 2024";
+        const string project = "relative à l’exercice des fonctions de membre du comité stratégique de la société, Atelier Nord, à l’état de projet.";
+        var page = ApplicantPage("au projet de reconversion professionnelle", "Madame Anne-Cécile Lenoir", office)
+            .Replace("sur un projet de fonctions de directrice des opérations auprès d’une société.", project, StringComparison.Ordinal);
+        var subjectWithSingleProject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Equal("Atelier Nord", subjectWithSingleProject.PlannedMove?.Organization);
+
+        var firstPage = page[..page.LastIndexOf("\n2.", StringComparison.Ordinal)];
+        const string secondPage = "2\n2. Madame Lenoir souhaite rejoindre la société anonyme Atelier Sud.";
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(firstPage, Number, OpinionOn, _ => secondPage));
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.PlannedMove);
+    }
+
+    [Fact]
+    public void StopsAtANumberedParagraphOnPageOne()
+    {
+        var firstPage = PaginatedCabinetIntroduction + "\n  3. Une autre demande a été examinée.";
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(firstPage, Number, OpinionOn, _ => throw new InvalidOperationException()));
+    }
+
+    private const string SuccessiveCabinetAppointmentPage = """
+        1
+        Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Monsieur Jules Leclerc
+        LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+        Rend l’avis suivant :
+        1. La ministre des transports a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+        de Monsieur Jules Leclerc, administrateur de l’État qui a occupé plusieurs emplois de membre de cabinet ministériel.
+        L’intéressé a d’abord, du 5 janvier 2022 au 9 mars 2023, exercé les fonctions de conseiller communication,
+        relations institutionnelles et territoires au sein du cabinet de Monsieur Louis Martin, alors ministre des transports,
+        puis, du 10 mars 2023 au 20 août 2024, celles de conseiller spécial, en charge de la politique de transport et qualité de l’accueil
+        au sein du cabinet de Madame Louise Mercier, lorsqu’elle était ministre déléguée auprès du ministre des transports et du ministre
+        de l’économie, chargée du commerce et de l’artisanat.
+        """;
+
+    private const string SuccessiveCabinetAppointmentPageTwo = """
+        2
+        2. Monsieur Leclerc souhaite rejoindre la société anonyme Atelier Nord en qualité de directeur des opérations.
+        I. La saisine
+        """;
+
+    [Fact]
+    public void ReadsBothDatedAppointmentsFromTheSameApplicantsFirstParagraph()
+    {
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(SuccessiveCabinetAppointmentPage,
+            Number, OpinionOn, page => page == 2 ? SuccessiveCabinetAppointmentPageTwo : throw new InvalidOperationException()));
+        Assert.Equal(("Jules", "Leclerc"), (subject.GivenName, subject.FamilyName));
+        Assert.Collection(subject.Offices, first =>
+        {
+            Assert.StartsWith("conseiller communication, relations institutionnelles et territoires", first.Title);
+            Assert.Equal("cabinet de Monsieur Louis Martin, alors ministre des transports", first.Organization);
+            Assert.Equal((new DateOnly(2022, 1, 5), new DateOnly(2023, 3, 9)), (first.StartsOn?.Value, first.EndsOn?.Value));
+            Assert.Equal("Page 1, paragraphe 1, phrase 2, proposition 1", first.Locator);
+        }, second =>
+        {
+            Assert.StartsWith("conseiller spécial, en charge de la politique de transport et qualité de l'accueil", second.Title);
+            Assert.Equal("cabinet de Madame Louise Mercier, lorsqu'elle était ministre déléguée auprès du ministre des transports " +
+                "et du ministre de l'économie, chargée du commerce et de l'artisanat", second.Organization);
+            Assert.Equal((new DateOnly(2023, 3, 10), new DateOnly(2024, 8, 20)), (second.StartsOn?.Value, second.EndsOn?.Value));
+            Assert.Equal("Page 1, paragraphe 1, phrase 2, proposition 2", second.Locator);
+        });
+        Assert.Null(subject.PlannedMove);
+    }
+
+    [Theory]
+    [InlineData("du 10 mars 2023", "du 9 mars 2023")]
+    [InlineData("du 10 mars 2023", "de mars 2023")]
+    [InlineData("au 20 août 2024", "au 20 août 2027")]
+    [InlineData("L’intéressé a d’abord", "Monsieur Louis Martin a d’abord")]
+    [InlineData("plusieurs emplois de membre de cabinet ministériel.", "plusieurs emplois de membre de cabinet ministériel avec Monsieur Louis Martin.")]
+    [InlineData("lorsqu’elle était", "lorsqu’il était")]
+    [InlineData("et du ministre\n", "ou du ministre\n")]
+    [InlineData("et qualité de l’accueil", "et directeur de l’accueil")]
+    public void RejectsAnAmbiguousOrImpreciseSuccessiveCabinetAppointment(string original, string replacement)
+    {
+        var firstPage = SuccessiveCabinetAppointmentPage.Replace(original, replacement, StringComparison.Ordinal);
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(firstPage, Number, OpinionOn, _ => SuccessiveCabinetAppointmentPageTwo));
+    }
+
     [Theory]
     [InlineData("Le ministre délégué auprès de la Première ministre, chargé des relations avec le Parlement",
         "conseillère parlementaire", ", ", $" {ExactCabinetDates}", "du")]
@@ -912,8 +1051,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:24:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:24:2026-09-23", second.Document.Version);
+        Assert.Equal("rules:25:2026-09-22", first.Document.Version);
+        Assert.Equal("rules:25:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 
