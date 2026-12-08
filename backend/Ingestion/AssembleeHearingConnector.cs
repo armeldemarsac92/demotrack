@@ -22,6 +22,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     private const int MaxCatalogueEntries = 20_000;
     private const long MaxExpandedDocumentBytes = 64 * 1024 * 1024;
     private const int MaxReportBytes = 12 * 1024 * 1024;
+    private const char SymbolBullet = '\uF0BE';
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
 
     public async Task<IReadOnlyList<AssembleeHearingReport>> ReadCatalogueAsync(
@@ -202,13 +203,14 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         foreach (var heading in html.QuerySelectorAll("h1, h2, h3, h4, h5, h6, p"))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!AppendixLabel().IsMatch(Text(heading)) || heading.QuerySelector("a[href]") is not null ||
+            var title = Text(heading);
+            var symbolLayout = SymbolAppendixLabel().IsMatch(title);
+            if ((!symbolLayout && !AppendixLabel().IsMatch(title)) || heading.QuerySelector("a[href]") is not null ||
                 !(IsSectionHeading(heading) || IsBold(heading)))
             {
                 continue;
             }
 
-            sectionNumber++;
             var anchor = heading.Id;
             if (string.IsNullOrWhiteSpace(anchor))
             {
@@ -216,34 +218,68 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                     .OrderByDescending(element => !string.IsNullOrWhiteSpace(element.TextContent)).FirstOrDefault();
                 anchor = namedAnchor?.GetAttribute("id") ?? namedAnchor?.GetAttribute("name");
             }
+            if (symbolLayout && (string.IsNullOrWhiteSpace(anchor) ||
+                heading.ParentElement is not { LocalName: "div", ParentElement.LocalName: "body" } bodySection ||
+                !ReportBodySection().IsMatch(bodySection.ClassName ?? "")))
+            {
+                continue;
+            }
+
+            sectionNumber++;
             var section = string.IsNullOrWhiteSpace(anchor)
                 ? $"{reportKey} / annexe {sectionNumber}"
                 : $"{reportKey}#{anchor} / annexe {sectionNumber}";
             var paragraphNumber = 0;
             string? organization = null;
-            for (var paragraph = heading.NextElementSibling;
-                paragraph is { LocalName: "p" } && !IsSectionHeading(paragraph);
-                paragraph = paragraph.NextElementSibling)
+            for (var block = heading.NextElementSibling; block is not null; block = block.NextElementSibling)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                paragraphNumber++;
-                var text = Text(paragraph);
-                if (IsBold(paragraph) && SectionBoundaryLabel().IsMatch(text))
+                if (symbolLayout && block.LocalName == "ul")
+                {
+                    var item = block.ChildElementCount == 1 ? block.FirstElementChild : null;
+                    organization = null;
+                    if (item is { LocalName: "li" } && item.QuerySelector("ul, ol, p, a[id], a[name], a[href], br") is null)
+                    {
+                        var label = Text(item);
+                        if (SectionBoundaryLabel().IsMatch(label))
+                        {
+                            break;
+                        }
+
+                        if (!HearingDate().IsMatch(label))
+                        {
+                            organization = ReadOrganizationLabel(item, label);
+                        }
+                    }
+                    continue;
+                }
+
+                if (block.LocalName != "p" || IsSectionHeading(block) ||
+                    (symbolLayout && !string.IsNullOrWhiteSpace(block.Id)))
                 {
                     break;
                 }
 
-                if (paragraph.QuerySelector("a[href], br") is not null)
+                paragraphNumber++;
+                var text = Text(block);
+                if (SectionBoundaryLabel().IsMatch(text) && (symbolLayout || IsBold(block)))
+                {
+                    break;
+                }
+
+                if (block.QuerySelector("a[href], br") is not null || (symbolLayout && HearingDate().IsMatch(text)))
                 {
                     organization = null;
                     continue;
                 }
 
-                var person = PersonLine().Match(text);
+                var personText = symbolLayout ? ReadSymbolPersonText(block, text) : text;
+                var person = PersonLine().Match(personText);
                 if (person.Success)
                 {
                     var role = person.Groups["role"].Value;
-                    if (organization is not null && !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role))
+                    if (organization is not null && !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role) &&
+                        (!symbolLayout || !CapitalizedRoleEnding().IsMatch(role)))
                     {
                         affiliations.Add(new AssembleeHearingAffiliation(organization, person.Groups["name"].Value, role,
                             $"{section} / paragraphe {paragraphNumber}", text));
@@ -251,14 +287,35 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                     continue;
                 }
 
-                var label = text.TrimEnd(' ', '*');
-                organization = OrganizationLabel().IsMatch(label) && !GroupLabel().IsMatch(label) &&
-                    !CompositeLabel().IsMatch(label) && IsBold(paragraph)
-                    ? label : null;
+                organization = ReadOrganizationLabel(block, text);
             }
         }
 
         return affiliations;
+    }
+
+    private static string? ReadOrganizationLabel(IElement element, string text)
+    {
+        var label = text.TrimEnd(' ', '*');
+        return OrganizationLabel().IsMatch(label) && !GroupLabel().IsMatch(label) &&
+            !CompositeLabel().IsMatch(label) && IsBold(element) ? label : null;
+    }
+
+    private static string ReadSymbolPersonText(IElement block, string text)
+    {
+        if (!text.StartsWith(SymbolBullet))
+        {
+            return "";
+        }
+
+        var marker = block;
+        while (marker.ChildNodes.FirstOrDefault(node => !string.IsNullOrWhiteSpace(node.TextContent)) is IElement child)
+        {
+            marker = child;
+        }
+
+        return marker.LocalName == "span" && Text(marker) == SymbolBullet.ToString() &&
+            SymbolFont().IsMatch(marker.GetAttribute("style") ?? "") ? text[1..].TrimStart() : "";
     }
 
     private static bool IsSectionHeading(IElement element) =>
@@ -351,11 +408,22 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AppendixLabel();
 
+    [GeneratedRegex(@"\Apersonnes entendues par (?:les rapporteurs|la commission spéciale) *:?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SymbolAppendixLabel();
+
     [GeneratedRegex(@"(?:\A|\s)assnatAN(?:[1-9]PARTIE|Titre[1-9])(?:\s|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SectionStyle();
 
     [GeneratedRegex(@"(?:\A|;)\s*font-weight\s*:\s*(?:bold|[6-9]00)\s*(?:;|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BoldStyle();
+
+    [GeneratedRegex(@"(?:\A|;)\s*font-family\s*:\s*Symbol\s*(?:;|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SymbolFont();
+
+    [GeneratedRegex(@"\A(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche) [0-9]{1,2}(?:er)? \p{L}+ [0-9]{4}\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HearingDate();
 
     [GeneratedRegex(@"\A(?:M\.|Mme) (?<name>\p{Lu}[\p{L}\p{M}’'‐‑-]*(?: (?:d['’]\p{Lu}[\p{L}\p{M}’'‐‑-]*|de|du|des|la|le|van|von|\p{Lu}[\p{L}\p{M}’'‐‑-]*)){1,7})\s*,\s*(?<role>\p{L}[^;.!?]{1,250}\.?)\z",
         RegexOptions.CultureInvariant)]
@@ -368,6 +436,10 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     [GeneratedRegex(@"\b(?i:d['’]|(?:de|du|des|pour|à|au|aux|of|at) (?:la |le |les |l['’])?)[«“""]?\p{Lu}",
         RegexOptions.CultureInvariant)]
     private static partial Regex NamedRoleAffiliation();
+
+    // A bare capitalized suffix can identify the person's employer within an umbrella organization's delegation.
+    [GeneratedRegex(@" \p{Lu}[\p{L}\p{M}’'‐‑-]*(?: \p{Lu}[\p{L}\p{M}’'‐‑-]*)*\.?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex CapitalizedRoleEnding();
 
     [GeneratedRegex(@"\A[\p{Lu}\p{N}][^:;.!?–—/]{0,179}\z", RegexOptions.CultureInvariant)]
     private static partial Regex OrganizationLabel();

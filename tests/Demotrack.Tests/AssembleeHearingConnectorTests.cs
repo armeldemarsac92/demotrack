@@ -110,6 +110,78 @@ public sealed class AssembleeHearingConnectorTests
     }
 
     [Fact]
+    public async Task Report_ReadsTheAnchoredRapporteurAndSpecialCommissionAppendices()
+    {
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="old"></a><a id="rapporteurs">PERSONNES ENTENDUES PAR LES RAPPORTEURS</a></p>
+            <p><span style="font-weight:bold; text-decoration:underline">Mercredi 27 novembre 2024</span></p>
+            <ul><li><span style="font-family:'Times New Roman'; font-weight:bold">Fédération professionnelle fictive</span></li></ul>
+            <p><span><span><span style="font-family:Symbol">&#xF0BE;</span></span><span>&nbsp;&nbsp; </span></span>Mme&nbsp;Marie Laurent, directrice juridique</p>
+            <p><span><span style="font-family:Symbol">&#xF0BE;</span><span>&nbsp; </span></span><span>Mme</span>&nbsp;Louise Brun, directrice des affaires publiques</p>
+            <h2 id="commission">PERSONNES ENTENDUES PAR LA COMMISSION SPÉCIALE</h2>
+            <ul><li><strong>Table ronde des syndicats de salariés</strong></li></ul>
+            <p><span style="font-weight:bold">Union professionnelle fictive</span></p>
+            <p><span style="font-family:Symbol">&#xF0BE;</span> M. Robin Renard, secrétaire confédéral</p>
+            """);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))),
+            TimeProvider.System);
+        const string key = "AVISANR5L17B0101";
+        var observed = new AssembleeHearingReport(key, "Avis fictif", new DateOnly(2024, 10, 16), null);
+
+        var result = await connector.ReadReportAsync(key, observed, CancellationToken.None);
+
+        Assert.Collection(result.Affiliations,
+            affiliation => Assert.Equal(
+                new AssembleeHearingAffiliation("Fédération professionnelle fictive", "Marie Laurent", "directrice juridique",
+                    $"{key}#rapporteurs / annexe 1 / paragraphe 2", "\uF0BE Mme Marie Laurent, directrice juridique"), affiliation),
+            affiliation => Assert.Equal(
+                new AssembleeHearingAffiliation("Fédération professionnelle fictive", "Louise Brun", "directrice des affaires publiques",
+                    $"{key}#rapporteurs / annexe 1 / paragraphe 3", "\uF0BE Mme Louise Brun, directrice des affaires publiques"), affiliation),
+            affiliation => Assert.Equal(
+                new AssembleeHearingAffiliation("Union professionnelle fictive", "Robin Renard", "secrétaire confédéral",
+                    $"{key}#commission / annexe 2 / paragraphe 2", "\uF0BE M. Robin Renard, secrétaire confédéral"), affiliation));
+    }
+
+    [Fact]
+    public async Task Report_RejectsUnscopedPeopleAndEndsSymbolAppendixAtWrittenContributions()
+    {
+        const string person = "<p><span style=\"font-family:Symbol\">&#xF0BE;</span> Mme Marie Laurent, directrice juridique</p>";
+        const string organization = "<ul><li><strong>France Datacenter</strong></li></ul>";
+        var html = ReportHtml($"""
+            <p class="assnatAN1PARTIE"><a href="#rapporteurs">PERSONNES ENTENDUES PAR LES RAPPORTEURS</a></p>
+            {organization}{person}
+            <h2>PERSONNES ENTENDUES PAR LA COMMISSION SPÉCIALE</h2>
+            {organization}{person}
+            <p class="assnatAN1PARTIE"><a id="rapporteurs">PERSONNES ENTENDUES PAR LES RAPPORTEURS</a></p>
+            {organization}
+            <p><span style="font-family:Arial">&#xF0BE;</span> Mme Marie Laurent, directrice juridique</p>
+            {organization}
+            <p><span style="font-family:Symbol">—</span> Mme Marie Laurent, directrice juridique</p>
+            {organization}
+            <p>Mme Marie Laurent, directrice juridique</p>
+            {organization}
+            <p><span style="font-family:Symbol">&#xF0BE;</span> M. Régis Castagné, membre du conseil d’administration de France Datacenter, directeur général de France Equinix</p>
+            <p><span style="font-family:Symbol">&#xF0BE;</span> M. Jean Robert, chargé des relations institutionnelles, cabinet Extérieur</p>
+            <p><span style="font-family:Symbol">&#xF0BE;</span> M. Jean Robert, responsable des affaires publiques Société Extérieure</p>
+            <p><strong>Mercredi 27 novembre 2024</strong></p>{person}
+            {organization}
+            <ul><li><strong>Table ronde des entreprises</strong></li></ul>{person}
+            {organization}
+            <ul><li><strong>Société Alpha</strong></li><li><strong>Société Bêta</strong></li></ul>{person}
+            <p><strong>Contributions écrites</strong></p>
+            {organization}{person}
+            """);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))),
+            TimeProvider.System);
+        const string key = "AVISANR5L17B0101";
+        var observed = new AssembleeHearingReport(key, "Avis fictif", new DateOnly(2024, 10, 16), null);
+
+        var result = await connector.ReadReportAsync(key, observed, CancellationToken.None);
+
+        Assert.Empty(result.Affiliations);
+    }
+
+    [Fact]
     public async Task Report_AcceptsACompleteReportWithNoApplicableAppendix()
     {
         var html = ReportHtml("<p>La commission a examiné le projet de loi.</p>", kind: "RAPPORT", laterBody: true,

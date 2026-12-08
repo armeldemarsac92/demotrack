@@ -7,7 +7,7 @@ namespace Demotrack.Canonical;
 
 internal static class AssembleeHearingObservations
 {
-    private const string MappingVersion = "rules:1";
+    private const string MappingVersion = "rules:2";
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
     public static ObservationSnapshot BuildSnapshot(AssembleeHearingReportRead result)
