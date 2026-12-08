@@ -92,7 +92,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                         SELECT read_model.refresh_career_facts(@Source);
                         """,
                         new { message.Source, previousRevision = current.Revision }, transaction, cancellationToken: token));
-                await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, message.Source, token);
+                await DeclaredParliamentaryEmployment.RefreshPublicationAsync(connection, transaction,
+                    message.Source, message.Revision, current.Revision, rebuild, token);
                 var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
                     connection, transaction, message.Source, token);
                 if (nominalAffected || parliamentAffected || message.Source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)

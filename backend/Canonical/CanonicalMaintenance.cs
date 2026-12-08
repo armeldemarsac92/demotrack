@@ -297,7 +297,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             var nominalAffected = await NominalDecisionProjection.RefreshWithdrawalsAsync(
                 connection, transaction, source, scope, key, cancellationToken);
             await AssemblyIdentityRule.RefreshAsync(connection, transaction, source, cancellationToken, scope, key);
-            await DeclaredParliamentaryEmployment.RefreshAsync(connection, transaction, source, cancellationToken);
+            await DeclaredParliamentaryEmployment.RefreshWithdrawalAsync(connection, transaction, source, scope, key, cancellationToken);
             var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
                 connection, transaction, source, cancellationToken);
             upstreamIdentityChanged = nominalAffected || parliamentAffected;
