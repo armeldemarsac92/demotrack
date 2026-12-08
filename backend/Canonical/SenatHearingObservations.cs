@@ -315,33 +315,39 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     }
 
     private static ObservationSnapshot BuildSnapshot(string scope, ObservationDocument document, Uri reportUrl,
-        Uri anchor, List<Affiliation> affiliations, DateOnly editionDate)
+        Uri anchor, List<Affiliation> affiliations, DateOnly? depositedOn)
     {
         var observations = new List<Observation>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var uniquePositions = 0;
-        var date = editionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var date = depositedOn?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         string[] withdrawalAliases = document.Url == reportUrl.AbsoluteUri
             ? [document.Url] : [document.Url, reportUrl.AbsoluteUri];
         var withdrawals = withdrawalAliases.Select(alias => new ObservationWithdrawalKey("document", alias)).ToArray();
         var positions = affiliations.GroupBy(affiliation => (
             Organization: ObservationNames.Normalize(affiliation.Organization),
             Person: ObservationNames.Normalize(affiliation.Name),
-            Role: ObservationNames.Normalize(affiliation.Role)));
+            Role: ObservationNames.Normalize(affiliation.Role),
+            ProofOn: depositedOn.HasValue ? null : affiliation.HearingOn));
         foreach (var group in positions)
         {
             var affiliation = group.MaxBy(item => item.HearingOn)!;
             var organizationHash = Hash(group.Key.Organization);
             var personHash = Hash(group.Key.Person);
-            var organizationKey = $"{scope}:organization:{organizationHash}";
-            var personKey = $"{scope}:person:{organizationHash}:{personHash}";
-            var positionKey = $"{scope}:affiliation:{organizationHash}:{personHash}:{Hash(group.Key.Role)}";
+            // Minutes supply one observed date for each hearing. Its proof can only share observations from that day.
+            var proofScope = group.Key.ProofOn is { } proofOn
+                ? $"{scope}:hearing:{proofOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : scope;
+            var organizationKey = $"{proofScope}:organization:{organizationHash}";
+            var personKey = $"{proofScope}:person:{organizationHash}:{personHash}";
+            var positionKey = $"{proofScope}:affiliation:{organizationHash}:{personHash}:{Hash(group.Key.Role)}";
 
-            var locator = $"{anchor.AbsoluteUri} / dépôt du {date} / paragraphe {affiliation.Paragraph}";
+            var locator = affiliation.HearingReference?.AbsoluteUri ??
+                $"{anchor.AbsoluteUri} / dépôt du {date} / paragraphe {affiliation.Paragraph}";
             if (affiliation.HearingOn is { } hearingOn)
                 locator += $" / audition du {hearingOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
             var evidence = new ObservationEvidence(positionKey, locator,
-                "official_record", editionDate, [], SourceRecordId: scope, WithdrawalKeys: withdrawals, Document: document);
+                "official_record", depositedOn ?? affiliation.HearingOn, [], SourceRecordId: scope,
+                WithdrawalKeys: withdrawals, Document: document);
             if (keys.Add(personKey))
             {
                 // The Senate gives a display name without separately labelled family and given names.
@@ -434,5 +440,6 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
 
-    private sealed record Affiliation(string Organization, string Name, string Role, int Paragraph, DateOnly? HearingOn);
+    private sealed record Affiliation(string Organization, string Name, string Role, int Paragraph, DateOnly? HearingOn,
+        Uri? HearingReference = null);
 }

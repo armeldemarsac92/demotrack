@@ -28,15 +28,20 @@ internal sealed class SenateAffiliationEnrichment(NpgsqlDataSource dataSource, S
         if (lead is null)
             return new EnrichmentResult("lead-unavailable");
 
-        var reports = await senate.SearchReportsAsync(lead.GivenName, lead.FamilyName, token);
+        var search = await senate.SearchAffiliationsAsync(lead.GivenName, lead.FamilyName, token);
         var found = false;
-        var incomplete = false;
-        foreach (var report in reports)
+        var incomplete = search.Incomplete;
+        foreach (var result in search.Matches)
         {
             SenateHearingEdition edition;
             try
             {
-                edition = await senate.ReadCatalogueReportAsync(report, token);
+                edition = result.Kind switch
+                {
+                    SenateHearingSearchKind.Report => await senate.ReadCatalogueReportAsync(new SenateHearingReport(result.Url), token),
+                    SenateHearingSearchKind.CommissionMinutes => await senate.ReadCommissionMinutesAsync(result.Url, token),
+                    _ => throw new ArgumentOutOfRangeException(nameof(result))
+                };
             }
             catch (Exception error) when (error is InvalidDataException or HttpRequestException
                 { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.Gone })
@@ -55,14 +60,14 @@ internal sealed class SenateAffiliationEnrichment(NpgsqlDataSource dataSource, S
             if (!mentionsLead && !await snapshots.HasCurrentSenateHearingAsync(edition.Scope, token))
                 continue;
 
-            var stored = await snapshots.AcceptSenateSearchResultAsync(snapshot, report.Url, claim, token);
+            var stored = await snapshots.AcceptSenateSearchResultAsync(snapshot, result.Url, claim, token);
             if (stored.Outcome == "superseded")
                 return new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1));
 
             found |= mentionsLead && (stored.Outcome is "accepted" or "unchanged");
         }
 
-        return found ? new EnrichmentResult("report-found", TimeSpan.FromDays(30))
+        return found && !search.Incomplete ? new EnrichmentResult("report-found", TimeSpan.FromDays(30))
             : incomplete ? new EnrichmentResult("incomplete-search", TimeSpan.FromDays(30))
             : new EnrichmentResult("no-documentary-claim", TimeSpan.FromDays(90));
     }
