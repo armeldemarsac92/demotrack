@@ -36,7 +36,8 @@ internal sealed class CanonicalImports(
         DilaConnector.Source or SenatConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or
         AssembleeConnector.Source or AssembleeConnector.ArchiveSource or
         EcologieBiographyConnector.Source or BercyBiographyConnector.Source or EthicsConnector.Source or
-        RecusalConnector.Source or RecusalArchiveObservations.Source or CanonicalHatvpMunicipalRegistry.Source => selector == "",
+        RecusalConnector.Source or RecusalArchiveObservations.Source or CanonicalHatvpMunicipalRegistry.Source or
+        IleDeFranceCouncillorObservations.Source => selector == "",
         _ => false
     };
 

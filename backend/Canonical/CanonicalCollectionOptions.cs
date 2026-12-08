@@ -84,6 +84,7 @@ internal sealed record CanonicalCollectionOptions(
         Recurring(EthicsConnector.Source, 24),
         Recurring(RecusalConnector.Source, 24),
         Recurring(RecusalArchiveObservations.Source, 168),
+        Recurring(IleDeFranceCouncillorObservations.Source, 24),
         Recurring(AssembleeConnector.ArchiveSource, 168),
         Recurring(JorfConnector.Source, 24, "auto")
     ];

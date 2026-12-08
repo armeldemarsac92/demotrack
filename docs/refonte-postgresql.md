@@ -400,6 +400,12 @@ Le stock officiel JORF du 8 novembre 2026 a fourni 80 740 observations, dont 4
 
 Sur une copie des lots réels de mobilité, la projection de carrière a repris les six fonctions toujours publiables. La preuve retirée reste filtrée. Un scénario sur PostgreSQL 18 a aussi exercé la recherche existante de carrières avec un début ou une fin de précision partielle, un retrait et le remplacement d’un lot par une édition vide. Une collaboration parlementaire sans employeur nommé n’est pas assimilée à un emploi déclaré.
 
+## Annuaire du Conseil régional d’Île-de-France
+
+Le connecteur `idf-regional-councillors` lit l’export JSON de la Région sous Licence ouverte 2.0. Il fournit l’identifiant technique, la mandature, le prénom, le nom, le début du mandat et la fonction exécutive quand elle est renseignée. Les adresses, coordonnées, réseaux sociaux et dates de naissance restent hors de l’import. La collecte est prévue toutes les 24 heures et peut être lancée par `import idf-regional-councillors`. Chaque pièce indique la mandature et le numéro de ligne du jeu de données. [Jeu de données de la Région](https://data.iledefrance.fr/explore/dataset/liste-des-conseillers-regionaux/)
+
+L’instantané officiel a fourni 209 personnes, une institution, 209 mandats et 45 fonctions exécutives. Le lot validé a obtenu son reçu RabbitMQ. Les 254 fonctions ont produit des arêtes à travers la projection existante. L’API a restitué la fonction, l’arête et sa pièce localisée. Une seconde collecte a conservé la révision. Après retrait d’une ligne et reconstruction, sa pièce était toujours inaccessible. L’identifiant technique est limité à la mandature dans la clé de la personne. Le début du mandat est repris quand il figure dans l’annuaire. Les dates propres aux fonctions exécutives et les fins de mandat restent inconnues. L’annuaire établit des fonctions régionales et ne suffit pas à fusionner une identité avec une mention homonyme d’une autre source.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

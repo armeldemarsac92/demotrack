@@ -338,7 +338,7 @@ internal static class CanonicalHost
             AssembleeConnector.ArchiveSource,
             DecpConnector.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
             EcologieBiographyConnector.Source, BercyBiographyConnector.Source, EthicsConnector.Source,
-            RecusalConnector.Source, CanonicalHatvpMunicipalRegistry.Source })
+            RecusalConnector.Source, CanonicalHatvpMunicipalRegistry.Source, IleDeFranceCouncillorObservations.Source })
             RegisterProviderClient(services, source, scheduled);
 
         services.AddSingleton<DilaConnector>();
@@ -379,6 +379,7 @@ internal static class CanonicalHost
         services.AddSingleton<ISourceConnector, EthicsObservations>();
         services.AddSingleton<ISourceConnector, RecusalObservations>();
         services.AddSingleton<ISourceConnector, RecusalArchiveObservations>();
+        services.AddSingleton<ISourceConnector, IleDeFranceCouncillorObservations>();
         services.AddSingleton<JorfCatalogueReader>();
         services.AddSingleton<CanonicalImports>();
     }
