@@ -33,7 +33,8 @@ internal static class IdentityResolution
         string method, int version, Guid[] affectedClaimants, IReadOnlyList<EvaluatedIdentityCandidate> candidates,
         CancellationToken token,
         IReadOnlyDictionary<(long ClaimId, long DecisionId), string?>? competitionScopes = null,
-        Guid[]? affectedSubjects = null)
+        Guid[]? affectedSubjects = null,
+        Guid[]? deferredClaimants = null)
     {
         if (affectedClaimants.Length == 0 || affectedSubjects is { Length: 0 })
             return;
@@ -58,6 +59,7 @@ internal static class IdentityResolution
                 method, version, affectedClaimants,
                 SubjectScoped = affectedSubjects is not null,
                 AffectedSubjects = affectedSubjects ?? [],
+                DeferredClaimants = deferredClaimants ?? [],
                 Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
                 Subjects = candidates.Select(candidate => candidate.SubjectId).ToArray(),
                 ClaimIds = candidates.Select(candidate => candidate.ClaimObservationId).ToArray(),
@@ -176,6 +178,7 @@ internal static class IdentityResolution
                 ON (rule.method, rule.rule_version) = (candidate.method, candidate.rule_version)
             WHERE (candidate.method, candidate.rule_version) = (@method, @version)
               AND candidate.state IN ('eligible', 'confirmed', 'ambiguous')
+              AND candidate.claimant_id <> ALL(@DeferredClaimants)
               AND (candidate.subject_id = ANY(@AffectedSubjects)
                    OR candidate.claimant_id IN (SELECT id FROM resolution_affected)
                    OR candidate.subject_id IN (SELECT id FROM resolution_affected))

@@ -1450,6 +1450,16 @@ Sur une base PostgreSQL vierge, le binaire Release a appliqué les migrations et
 
 Après application de la migration sur le corpus restauré, `quality` a contrôlé 643 décisions confirmées sans écart. Le bilan conserve trois candidats ambigus, zéro publication en attente d’acquittement et zéro écart sur les preuves de nomination projetées.
 
+## Réexamen des affiliations officielles après retrait
+
+La migration 241 réutilise la même recherche de clés de retrait pour les identifiants attestés et les affiliations officielles. Un retrait peut atteindre la fonction, la personne, l’organisation ou un document rattaché à l’une de ces observations. Seuls les dossiers dont une de ces pièces a perdu sa visibilité sont soumis au réexamen. Les contrôles de disponibilité des éditions et la lecture des candidats utilisent le même instantané PostgreSQL. Un dossier garde ses décisions et reste en file tant qu’une édition dont il dépend attend sa projection.
+
+Sur le corpus restauré, avec une édition DILA simulée en attente de projection, un retrait hors périmètre sélectionnait neuf affiliations avant la correction. Il en sélectionne zéro. Le retrait d’une pièce d’audition a retenu un seul dossier, qui est redevenu traitable au retour d’une édition courante. Sur les neuf liens initiaux, huit restaient lisibles après le retrait. Le retrait d’un document rattaché à une observation de personne depuis une autre source a produit le même résultat. Le contrôle par alias de retrait d’un identifiant attesté a retrouvé la même référence qu’avant. Les essais ont été annulés.
+
+Un essai avec deux candidats en concurrence a vérifié que la perte de la preuve du premier ne déclenche pas la confirmation du second tant qu’un dossier de ce dernier attend une projection. Le second reste ambigu et inscrit pour réexamen.
+
+La mise à niveau de la pile locale a arrêté l’ancien worker avant de lancer celui qui applique la migration. Ce passage évite que l’ancienne version vide la file des affiliations différées. Le nouveau worker a rejoint RabbitMQ et les neuf affiliations de référence sont restées publiques.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

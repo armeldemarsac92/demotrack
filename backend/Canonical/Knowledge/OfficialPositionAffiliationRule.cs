@@ -15,15 +15,13 @@ internal static class OfficialPositionAffiliationRule
         var edition = new { Method, Version, message.ImportId, message.Source, scope };
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasAffiliationPositions, edition,
             transaction, cancellationToken: token)))
-        {
             await RefreshAsync(connection, transaction, ChangedEdition, edition, token);
-            await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.official_affiliation_recheck",
-                transaction: transaction, cancellationToken: token));
-        }
     }
 
     public static Task RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
-        CancellationToken token) => RefreshAsync(connection, transaction, MissingProof, new { Method, Version, source }, token);
+        string scope, string key, CancellationToken token) => RefreshAsync(connection, transaction, """
+            SELECT * FROM knowledge.official_affiliation_withdrawal_claimants(@Method, @Version, @source, @scope, @key)
+            """, new { Method, Version, source, scope, key }, token);
 
     public static Task RefreshCompetingLinksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid[] aliases,
         CancellationToken token) => aliases.Length > 0
@@ -39,20 +37,79 @@ internal static class OfficialPositionAffiliationRule
         if (claimants.Length == 0)
             return;
 
-        var candidates = (await connection.QueryAsync<Affiliation>(new CommandDefinition("""
-            SELECT claimant_id AS ClaimantId, subject_id AS SubjectId, claim_observation_id AS ClaimObservationId,
-                   decision_observation_id AS DecisionObservationId, competition_scope AS Scope
-            FROM knowledge.official_position_affiliation_candidates(NULL, @claimants) AS candidate
-            WHERE NOT knowledge.official_position_has_competing_link(candidate.claimant_id, candidate.subject_id)
-            """, new { claimants }, transaction, cancellationToken: token))).AsList();
-        var competitionScopes = candidates.ToDictionary(candidate => (candidate.ClaimObservationId, candidate.DecisionObservationId),
-            candidate => (string?)candidate.Scope);
-        await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, claimants,
-            candidates.Select(candidate => new EvaluatedIdentityCandidate(candidate.ClaimantId, candidate.SubjectId,
-                candidate.ClaimObservationId, candidate.DecisionObservationId, "")).ToArray(), token, competitionScopes);
+        // Check the editions and read their candidates in the same PostgreSQL snapshot.
+        var evaluated = (await connection.QueryAsync<Affiliation>(new CommandDefinition(EvaluateReadyClaimants,
+            new { Method, Version, claimants }, transaction, cancellationToken: token))).AsList();
+        if (evaluated.Count == 0)
+            return;
+
+        var ready = evaluated.Select(row => row.ClaimantId).Distinct().ToArray();
+        var candidates = new List<EvaluatedIdentityCandidate>();
+        var competitionScopes = new Dictionary<(long ClaimId, long DecisionId), string?>();
+        foreach (var row in evaluated)
+        {
+            if (row.SubjectId is { } subject && row.ClaimObservationId is { } claim && row.DecisionObservationId is { } decision)
+            {
+                candidates.Add(new EvaluatedIdentityCandidate(row.ClaimantId, subject, claim, decision, ""));
+                competitionScopes.Add((claim, decision), row.Scope);
+            }
+        }
+        var deferredCompetitors = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadDeferredCompetitors,
+            new { Method, Version, ready, subjects = candidates.Select(candidate => candidate.SubjectId).Distinct().ToArray() },
+            transaction, cancellationToken: token))).ToArray();
+        await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, ready,
+            candidates, token, competitionScopes, deferredClaimants: deferredCompetitors);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            DELETE FROM knowledge.official_affiliation_recheck WHERE claimant_id = ANY(@ready)
+            """, new { ready }, transaction, cancellationToken: token));
     }
 
-    private sealed record Affiliation(Guid ClaimantId, Guid SubjectId, long ClaimObservationId, long DecisionObservationId, string Scope);
+    private sealed record Affiliation(Guid ClaimantId, Guid? SubjectId, long? ClaimObservationId, long? DecisionObservationId, string? Scope);
+
+    private const string EvaluateReadyClaimants = """
+        WITH waiting AS MATERIALIZED (
+            SELECT pending.claimant_id FROM knowledge.official_affiliation_pending_claimants(@Method, @Version, @claimants)
+                AS pending(claimant_id)
+        ), queued AS (
+            INSERT INTO knowledge.official_affiliation_recheck (claimant_id)
+            SELECT claimant_id FROM waiting ON CONFLICT DO NOTHING
+        ), ready AS MATERIALIZED (
+            SELECT requested.claimant_id FROM unnest(@claimants) AS requested(claimant_id)
+            WHERE NOT EXISTS (SELECT FROM waiting WHERE waiting.claimant_id = requested.claimant_id)
+        ), evaluated AS MATERIALIZED (
+            SELECT candidate.*
+            FROM (SELECT array_agg(claimant_id) AS ids FROM ready HAVING count(*) > 0) AS selection
+            CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(NULL, selection.ids) AS candidate
+            WHERE NOT knowledge.official_position_has_competing_link(candidate.claimant_id, candidate.subject_id)
+        )
+        SELECT ready.claimant_id AS ClaimantId, evaluated.subject_id AS SubjectId, evaluated.claim_observation_id AS ClaimObservationId,
+               evaluated.decision_observation_id AS DecisionObservationId, evaluated.competition_scope AS Scope
+        FROM ready LEFT JOIN evaluated USING (claimant_id)
+        """;
+
+    // The shared resolver can also change the state of competitors with a common endpoint.
+    private const string ReadDeferredCompetitors = """
+        WITH affected(id) AS (
+            SELECT unnest(@ready)
+            UNION
+            SELECT unnest(@subjects)
+            UNION
+            SELECT subject_id FROM knowledge.identity_candidate
+            WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded' AND claimant_id = ANY(@ready)
+        ), competitors AS (
+            SELECT DISTINCT candidate.claimant_id
+            FROM affected JOIN knowledge.identity_candidate AS candidate ON affected.id IN (candidate.claimant_id, candidate.subject_id)
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version)
+              AND candidate.state IN ('eligible', 'confirmed', 'ambiguous') AND candidate.claimant_id <> ALL(@ready)
+        ), deferred AS MATERIALIZED (
+            SELECT pending.claimant_id FROM knowledge.official_affiliation_pending_claimants(
+                @Method, @Version, ARRAY(SELECT claimant_id FROM competitors)) AS pending(claimant_id)
+        ), queued AS (
+            INSERT INTO knowledge.official_affiliation_recheck (claimant_id)
+            SELECT claimant_id FROM deferred ON CONFLICT DO NOTHING
+        )
+        SELECT claimant_id FROM deferred
+        """;
 
     private const string EditionLinks = """
         SELECT candidate.claimant_id FROM knowledge.identity_candidate AS candidate
@@ -95,21 +152,6 @@ internal static class OfficialPositionAffiliationRule
         SELECT claimant_id FROM knowledge.official_affiliation_recheck
         UNION
         """ + "\n" + EditionLinks;
-
-    private const string MissingProof = """
-        SELECT DISTINCT candidate.claimant_id FROM knowledge.identity_candidate AS candidate
-        JOIN ingestion.position_observation AS reference ON reference.observation_id = candidate.claim_observation_id
-        JOIN ingestion.position_observation AS mention ON mention.observation_id = candidate.decision_observation_id
-        WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
-          AND EXISTS (SELECT FROM ingestion.batch AS batch WHERE batch.source = @source AND batch.id IN (reference.batch_id, mention.batch_id))
-          AND (NOT EXISTS (
-                SELECT FROM knowledge.official_public_position_proof AS proof
-                WHERE proof.observation_id = candidate.claim_observation_id AND proof.person_id = candidate.claimant_id
-            ) OR NOT EXISTS (
-                SELECT FROM knowledge.official_public_position_proof AS proof
-                WHERE proof.observation_id = candidate.decision_observation_id AND proof.person_id = candidate.subject_id
-            ))
-        """;
 
     private const string ChangedCompetingLinks = """
         SELECT claimant_id FROM knowledge.official_position_affiliation_candidates(NULL, NULL, @aliases)
