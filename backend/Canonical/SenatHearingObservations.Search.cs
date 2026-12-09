@@ -40,44 +40,57 @@ internal sealed partial class SenatHearingObservations
             return new([], Incomplete: false);
 
         var matches = new List<SenateHearingSearchResult>(SearchReportLimit + SearchMinutesLimit);
-        if (reports.Length != 0)
-            matches.AddRange(ReadReportSearchResults(reports, url, timeout.Token));
-        var incomplete = minutes.Length != 0 && !ReadMinutesSearchResults(minutes, matches, url, timeout.Token);
+        var incomplete = reports.Length != 0 && !ReadReportSearchResults(reports, matches, url, timeout.Token);
+        if (minutes.Length != 0 && !ReadMinutesSearchResults(minutes, matches, url, timeout.Token))
+            incomplete = true;
         return new(matches, incomplete);
     }
 
-    private static List<SenateHearingSearchResult> ReadReportSearchResults(
-        IHtmlCollection<IElement> reports, Uri url, CancellationToken token)
+    private static bool ReadReportSearchResults(IHtmlCollection<IElement> reports, List<SenateHearingSearchResult> matches,
+        Uri url, CancellationToken token)
     {
         if (reports is not [var section] || section.QuerySelectorAll(":scope > ol") is not [var results])
             throw new InvalidDataException("La liste des résultats de rapports du Sénat est introuvable.");
 
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        var matches = new List<SenateHearingSearchResult>(SearchReportLimit);
-        foreach (var link in results.QuerySelectorAll(":scope > li a[href]"))
+        var complete = true;
+        foreach (var row in results.Children)
         {
             token.ThrowIfCancellationRequested();
-            if (!TryReadOfficialLink(url, link.GetAttribute("href"), out var report))
-                continue;
+            var recognized = false;
+            if (row.LocalName == "li")
+            {
+                foreach (var link in row.QuerySelectorAll("a[href]"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!TryReadOfficialLink(url, link.GetAttribute("href"), out var report))
+                        continue;
 
-            var path = report.AbsolutePath;
-            var match = CoverPath().Match(path);
-            if (!match.Success)
-                match = AppendixPath().Match(path);
-            if (!match.Success)
-                match = NoticePath().Match(path);
+                    var path = report.AbsolutePath;
+                    var match = CoverPath().Match(path);
+                    if (!match.Success)
+                        match = AppendixPath().Match(path);
+                    if (!match.Success)
+                        match = NoticePath().Match(path);
+                    if (!match.Success)
+                        continue;
 
-            var key = match.Groups["report"].Value;
-            if (!match.Success || !keys.Add(key))
-                continue;
+                    recognized = true;
+                    var key = match.Groups["report"].Value;
+                    if (!keys.Add(key))
+                        continue;
+                    if (keys.Count > SearchReportLimit)
+                        return false;
 
-            matches.Add(new SenateHearingSearchResult(new Uri(Origin, $"/rap/{key}/{key}.html"), SenateHearingSearchKind.Report));
-            if (matches.Count == SearchReportLimit)
-                break;
+                    matches.Add(new SenateHearingSearchResult(new Uri(Origin, $"/rap/{key}/{key}.html"), SenateHearingSearchKind.Report));
+                }
+            }
+            complete &= recognized;
         }
 
-        return matches.Count > 0 ? matches
-            : throw new InvalidDataException("Aucun lien officiel n’est reconnaissable dans les résultats de rapports du Sénat.");
+        if (keys.Count == 0)
+            throw new InvalidDataException("Aucun lien officiel n’est reconnaissable dans les résultats de rapports du Sénat.");
+        return complete;
     }
 
     private static bool ReadMinutesSearchResults(IHtmlCollection<IElement> sections, List<SenateHearingSearchResult> matches,
@@ -111,10 +124,10 @@ internal sealed partial class SenatHearingObservations
             }
             if (!paths.Add(id[1..]))
                 continue;
+            if (paths.Count > SearchMinutesLimit)
+                return false;
 
             matches.Add(new SenateHearingSearchResult(new Uri(Origin, id[1..]), SenateHearingSearchKind.CommissionMinutes));
-            if (paths.Count == SearchMinutesLimit)
-                break;
         }
         return complete;
     }

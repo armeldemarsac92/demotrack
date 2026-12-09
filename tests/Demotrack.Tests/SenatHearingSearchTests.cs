@@ -52,6 +52,29 @@ public sealed class SenatHearingSearchTests
     }
 
     [Theory]
+    [InlineData(3, 3, false)]
+    [InlineData(4, 3, true)]
+    [InlineData(3, 4, true)]
+    public async Task MarksSearchIncompleteWhenASectionExceedsItsDistinctDocumentLimit(int reportCount, int minutesCount,
+        bool incomplete)
+    {
+        var reports = string.Concat(Enumerable.Range(1, reportCount).Append(1).Select(number =>
+            $"<li><a href=\"/rap/r25-70{number}/r25-70{number}.html\">Rapport</a></li>"));
+        var minutes = string.Concat(Enumerable.Range(1, minutesCount).Append(1).Select(number =>
+            $"<li><h3><a href=\"visio.do?id=c/compte-rendu-commissions/20250512/com{number}.html\">Compte rendu</a></h3></li>"));
+        using var provider = new SearchPage(Page(Results + $"""
+            <section id="RapportsInfo"><ol>{reports}</ol></section>
+            <section id="AutresCRCom"><ol>{minutes}</ol></section>
+            """));
+
+        var search = await SearchAsync(provider);
+
+        Assert.Equal(incomplete, search.Incomplete);
+        Assert.Equal(3, search.Matches.Count(result => result.Kind == SenateHearingSearchKind.Report));
+        Assert.Equal(3, search.Matches.Count(result => result.Kind == SenateHearingSearchKind.CommissionMinutes));
+    }
+
+    [Theory]
     [InlineData(NoResults)]
     [InlineData(Results + "<section id=\"DosLeg\"><a href=\"/rap/r25-701/r25-701.html\">Dossier</a></section>")]
     [InlineData(Results + "<section id=\"AutresCRCom\"><p>0 compte rendu des commissions</p><nav><a href=\"?off=10\">Suivant</a></nav></section>")]
@@ -63,6 +86,22 @@ public sealed class SenatHearingSearchTests
 
         Assert.Empty(search.Matches);
         Assert.False(search.Incomplete);
+    }
+
+    [Fact]
+    public async Task KeepsRecognizedReportsWhenAnotherResultRowCannotBeRead()
+    {
+        using var provider = new SearchPage(Page(Results + """
+            <section id="RapportsInfo"><ol>
+            <li><a href="/rap/r25-702/r25-702.html">Rapport</a></li>
+            <li><a href="/basile/visio.do?id=1">Détail</a></li>
+            </ol></section>
+            """));
+
+        var search = await SearchAsync(provider);
+
+        Assert.True(search.Incomplete);
+        Assert.Equal("https://www.senat.fr/rap/r25-702/r25-702.html", Assert.Single(search.Matches).Url.AbsoluteUri);
     }
 
     [Fact]

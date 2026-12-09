@@ -56,8 +56,8 @@ internal sealed class SenateAffiliationEnrichment(NpgsqlDataSource dataSource, S
             found |= mentionsLead && (stored.Outcome is "accepted" or "unchanged");
         }
 
-        return found && !search.Incomplete ? new EnrichmentResult("report-found", TimeSpan.FromDays(30))
-            : incomplete ? new EnrichmentResult("incomplete-search", TimeSpan.FromDays(30))
+        return incomplete ? new EnrichmentResult("incomplete-search", TimeSpan.FromDays(30))
+            : found ? new EnrichmentResult("report-found", TimeSpan.FromDays(30))
             : new EnrichmentResult("no-documentary-claim", TimeSpan.FromDays(90));
     }
 }
