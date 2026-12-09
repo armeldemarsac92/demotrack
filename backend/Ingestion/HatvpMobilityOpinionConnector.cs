@@ -259,17 +259,29 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             }
 
             if (index > 0 && !quotedIntroduction && applicantRemainsSubject && lastApplicantOfficeSentence == index - 1 &&
-                offices is [.., { Kind: "ministerial_cabinet" } precedingOffice] && HasCompleteCabinetAuthority(precedingOffice) &&
+                offices is [.., var precedingOffice] && CanContinueApplicantFrom(precedingOffice) &&
                 continuedSubject.Match(sentence) is { Success: true } continued &&
-                !NamesCompetingPerson(introductionText, honorific, given, family) &&
-                ReadSuccessiveCabinetChiefs($"{continued.Groups["period"].Value}, {sentence[continued.Length..]}",
-                    opinionOn, sentenceLocator, introductionText, offices, preserveComposite: false) is { } continuedOffices)
+                !NamesCompetingPerson(introductionText, honorific, given, family))
             {
                 var subjectLocator = $"Page 1, paragraphe 1, phrase {index}";
-                offices.Add(continuedOffices.First with { Locator = $"{continuedOffices.First.Locator} ; {subjectLocator}" });
-                offices.Add(continuedOffices.Second with { Locator = $"{continuedOffices.Second.Locator} ; {subjectLocator}" });
-                lastApplicantOfficeSentence = index;
-                continue;
+                var period = continued.Groups["period"].Value;
+                var statement = sentence[continued.Length..];
+                if (precedingOffice.Kind == "ministerial_cabinet" && ReadSuccessiveCabinetChiefs($"{period}, {statement}",
+                    opinionOn, sentenceLocator, introductionText, offices, preserveComposite: false) is { } continuedOffices)
+                {
+                    offices.Add(continuedOffices.First with { Locator = $"{continuedOffices.First.Locator} ; {subjectLocator}" });
+                    offices.Add(continuedOffices.Second with { Locator = $"{continuedOffices.Second.Locator} ; {subjectLocator}" });
+                    lastApplicantOfficeSentence = index;
+                    continue;
+                }
+
+                if (ReadContinuedCabinetAssignment(period, statement, precedingOffice, opinionOn,
+                    $"{sentenceLocator} ; {subjectLocator}") is { } continuedOffice)
+                {
+                    offices.Add(continuedOffice);
+                    lastApplicantOfficeSentence = index;
+                    continue;
+                }
             }
 
             var clauses = ConsecutiveOffice().Split(sentence);
@@ -356,6 +368,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             !MoveIntent().IsMatch(introductionText) && !NominalProject().IsMatch(introductionText))
         {
             var planned = MatchPlannedSentence(paginatedSecondParagraph, allowRoleBeforeCompany: true);
+            if (!planned.Success && PlannedSingleMemberCompanyProject().Match(paginatedSecondParagraph) is { Success: true } subsidiary &&
+                IsUnqualifiedSingleMemberCompanyProject(subsidiary))
+                planned = subsidiary;
+
             var plannedSubject = planned.Groups["subject"].Value;
             if ((fullApplicant.IsMatch(plannedSubject) ||
                  (exactApplicant.IsMatch(plannedSubject) && !NamesCompetingPerson(introductionText, honorific, given, family))) &&
@@ -864,7 +880,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             (match.Groups["groupDescription"].Success && organizationType != "groupement d'intérêt économique") ||
             (match.Groups["companyDescription"].Success && !typedCompany) ||
             (match.Groups["coordinatedTitle"].Success && (!typedCompany || !match.Groups["specialization"].Success)) ||
-            (IsDescribedCompanyProject(match) && (GenericOrganizationName().IsMatch(company) ||
+            (IsDescribedCompanyProject(match) && (GenericOrganizationName().IsMatch(company.TrimEnd('+').TrimEnd()) ||
                 DescribedProjectQualification().IsMatch($"{company} {scopedTitle} {description.Value}") ||
                 MultipleOfficeTitles().IsMatch(title) || SequentialProjectTitles().IsMatch(title))) ||
             (sectorLink.Success && MultipleOfficeTitles().IsMatch(description.Value)) ||
@@ -965,6 +981,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             datedOfficeRole = role;
 
         var cabinet = Cabinet().Match(role);
+        if (!cabinet.Success && start is { Precision: "day" } && end is { Precision: "day" } &&
+            EditorialCabinetAssignment().Match(role) is { Success: true } editorial && IsUnqualifiedContinuedCabinet(editorial))
+            cabinet = editorial;
+
         var parliament = Parliamentary().Match(role);
         var administration = Administration().Match(role);
         if (!administration.Success && end is not null)
@@ -1171,10 +1191,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SameNamedCabinetFunctions();
 
-    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} {PlannedOrganization}|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization}|le {PlannedCollectiveType} {PlannedOrganization})" +
+    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} (?<company>{OrganizationName}(?: ?\+)?)|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization}|le {PlannedCollectiveType} {PlannedOrganization})" +
         $@"(?<acronym> \((?<employerFirstAcronym>{Acronym})\))?(?:, (?<description>(?:(?<specialization>(?:agence )?spécialisée (?:dans|en))|dont l'objet social est|" +
         $@"(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}|" +
-        $@"(?<companyDescription>intervenant dans le secteur du conseil en {CompanySector})|" +
+        $@"(?<companyDescription>intervenant dans le secteur (?:du conseil en )?{CompanySector})|" +
         $@"(?<groupDescription>regroupant (?:divers|des) organismes {Portfolio})), |,? )en qualité de (?:{PlannedTitle}|{CoordinatedDirectorTitle})\.\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedSentence();
