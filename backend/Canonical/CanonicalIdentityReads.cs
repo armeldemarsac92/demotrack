@@ -65,18 +65,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
 
     private const string EntityScope = """
         WITH entity_scope AS (
-            SELECT requested.entity_id AS requested_id, coalesce(anchor.canonical_id, requested.entity_id) AS canonical_id
+            SELECT requested.entity_id AS requested_id, read_model.identity_anchor(requested.entity_id) AS canonical_id
             FROM read_model.identity AS requested
-            LEFT JOIN LATERAL (
-                SELECT (array_agg(canonical_id))[1] AS canonical_id
-                FROM (
-                    SELECT DISTINCT canonical_id
-                    FROM read_model.identity_link
-                    WHERE alias_id = requested.entity_id
-                    LIMIT 2
-                ) AS anchors
-                HAVING count(*) = 1
-            ) AS anchor ON true
             WHERE requested.entity_id = @id
         )
         """;

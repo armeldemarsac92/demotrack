@@ -73,11 +73,8 @@ internal sealed class CanonicalBodaccReads(NpgsqlDataSource dataSource)
 
     private const string ForPerson = """
         WITH person_scope AS (
-            SELECT coalesce(anchor.canonical_id, entry.entity_id) AS canonical_id
+            SELECT read_model.identity_anchor(entry.entity_id) AS canonical_id
             FROM read_model.identity AS entry
-            LEFT JOIN LATERAL (
-                SELECT canonical_id FROM read_model.identity_link WHERE alias_id = entry.entity_id LIMIT 1
-            ) AS anchor ON true
             WHERE entry.entity_id = @id AND entry.kind = 'person'
         ), person_members AS (
             SELECT canonical_id AS person_id FROM person_scope

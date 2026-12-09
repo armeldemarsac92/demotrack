@@ -127,23 +127,10 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
     private static object Page<T, TKey>(List<T> rows, int limit, Func<T, TKey> cursor) where TKey : struct =>
         new { items = rows.Take(limit), next = rows.Count > limit ? cursor(rows[limit - 1]) : (TKey?)null };
 
-    // A confirmed identity pair may have multiple proofs with the same anchor.
-    private const string ActiveAnchor = """
-        LEFT JOIN LATERAL (
-            SELECT canonical_id
-            FROM read_model.identity_link
-            WHERE alias_id = entry.entity_id
-            LIMIT 1
-        ) AS anchor ON true
-        """;
-
     private const string EntityScope = """
         WITH entity_scope AS (
-            SELECT coalesce(anchor.canonical_id, entry.entity_id) AS canonical_id
+            SELECT read_model.identity_anchor(entry.entity_id) AS canonical_id
             FROM read_model.identity AS entry
-
-        """ + ActiveAnchor + """
-
             WHERE entry.entity_id = @id
         )
         """;
@@ -182,15 +169,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         """ + IdentityState + """
 
         FROM (
-            SELECT DISTINCT coalesce(anchor.canonical_id, entry.entity_id) AS entity_id
+            SELECT DISTINCT anchor.entity_id
             FROM read_model.identity AS entry
-
-        """ + ActiveAnchor + """
-
+            CROSS JOIN LATERAL (SELECT read_model.identity_anchor(entry.entity_id) AS entity_id) AS anchor
             WHERE (@kind::text IS NULL OR entry.kind = @kind)
               AND entry.normalized_name LIKE @name || '%'
-              AND (@after::uuid IS NULL OR coalesce(anchor.canonical_id, entry.entity_id) > @after)
-            ORDER BY entity_id LIMIT @limit
+              AND (@after::uuid IS NULL OR anchor.entity_id > @after)
+            ORDER BY anchor.entity_id LIMIT @limit
         ) AS matches
         JOIN read_model.identity AS identity USING (entity_id)
         ORDER BY identity.entity_id
