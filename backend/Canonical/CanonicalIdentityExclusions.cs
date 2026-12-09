@@ -53,6 +53,9 @@ internal sealed class CanonicalIdentityExclusions(NpgsqlDataSource dataSource)
             parameters, transaction, cancellationToken: token));
         if (changed > 0)
         {
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SELECT set_config('demotrack.fact_origin', 'identity_exclusion', true)",
+                transaction: transaction, cancellationToken: token));
             var sources = parameters.LeftSources.Concat(parameters.RightSources).OfType<string>()
                 .Distinct(StringComparer.Ordinal).ToArray();
             if (sources.Any(source => source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source))

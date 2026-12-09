@@ -1350,6 +1350,14 @@ Le retrait d’un PDF de mobilité ou d’une ligne du catalogue HATVP limite le
 
 Sur le corpus restauré, l’amorçage a retrouvé un groupe supprimé pour l’essai. La rupture d’un lien réel a séparé les deux périodes en conservant les 81 preuves de nomination. Le rétablissement du lien a retrouvé les deux membres et leur identifiant de fait commun. Une modification simulée d’un lien JORF a mis en file les dossiers qui dépendaient de la nomination. Les retraits du PDF et de la ligne du catalogue ont ciblé chacun un périmètre et masqué la preuve publique avant réexamen. Le retrait d’un doublon simulé a repris les deux périmètres et retrouvé la citation valide. Avec une édition en attente, une clé historique sans successeur a laissé la citation hors du réexamen. L’ajout d’un alias transmis a ciblé le périmètre courant. Ces essais ont été annulés sur le corpus restauré.
 
+## Journal des faits réconciliés
+
+La migration 230 journalise la création, la modification et la révocation des preuves de nomination et des périodes de cabinet corroborées. Une preuve de nomination est rattachée à l’identifiant de l’observation de fonction. Une période corroborée garde son identifiant de fait du graphe. Le journal conserve les preuves avant et après la transaction. Un aller-retour à l’état initial s’annule, et deux transactions qui modifient le même fait se succèdent dans le journal.
+
+Une transition référence le lot accepté ou la clé de retrait quand l’opération fournit cette origine. Le reçu permet de retrouver le lot avec le worker précédent. Les reconstructions, réexamens au démarrage et exclusions opérateur ont leur propre origine sur le binaire courant. Une ancienne reconstruction sans reçu est enregistrée comme réconciliation de base. La commande `quality` agrège les transitions par type de fait et de changement.
+
+Sur des preuves réelles du corpus restauré, des essais annulés ont vérifié le remplacement d’une date, les retraits directs et en cascade, le rattachement au lot par le reçu et la neutralisation d’un retrait suivi d’une restauration. Dans une base dédiée, deux transactions ont retiré chacune une preuve du même fait. Le journal a enregistré la création à deux preuves, puis le passage à une preuve et enfin la révocation. L’essai des verrous de migration et de retrait concurrent a abouti. Le binaire Release applique la migration et exécute `quality` sur une base vierge.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

@@ -14,7 +14,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
-        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock,
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock +
+            "SELECT set_config('demotrack.fact_origin', 'startup_recheck', true);",
             transaction: transaction, cancellationToken: token));
         var pending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "DELETE FROM knowledge.identity_proof_recheck RETURNING requested",
@@ -193,6 +194,11 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             GROUP BY method, rule_version, reason, candidate_budget
             ORDER BY method, rule_version, reason, candidate_budget;
 
+            SELECT fact_kind AS FactKind, change_kind AS ChangeKind, count(*) AS Count
+            FROM events.reconciled_fact_transition
+            GROUP BY fact_kind, change_kind
+            ORDER BY fact_kind, change_kind;
+
             SELECT request.kind, coalesce(request.outcome, 'pending') AS Outcome, count(*) AS Count,
                    count(*) FILTER (WHERE request.lease_expires_at > statement_timestamp()) AS Leased,
                    count(*) FILTER (WHERE ready.due) AS Due,
@@ -210,6 +216,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var report = await results.ReadSingleAsync<IntegrityReport>();
         var decisionCounts = (await results.ReadAsync<IdentityDecisionCount>()).AsList();
         var deferrals = (await results.ReadAsync<IdentityDeferralCount>()).AsList();
+        var factTransitions = (await results.ReadAsync<FactTransitionCount>()).AsList();
         var enrichment = (await results.ReadAsync<EnrichmentOutcomeCount>()).AsList();
 
         var corpus = await connection.QuerySingleAsync<CorpusCounts>(new CommandDefinition("""
@@ -247,7 +254,11 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             FROM canonical_sources;
             """, transaction: transaction, commandTimeout: 120, cancellationToken: token));
         await transaction.CommitAsync(token);
-        return report with { IdentityDecisions = decisionCounts, IdentityDeferrals = deferrals, Enrichment = enrichment, Corpus = corpus };
+        return report with
+        {
+            IdentityDecisions = decisionCounts, IdentityDeferrals = deferrals, FactTransitions = factTransitions,
+            Enrichment = enrichment, Corpus = corpus
+        };
     }
 
     public async Task<IReadOnlyList<DocumentaryReviewCount>> DocumentaryReviewStatusAsync(CancellationToken token)
@@ -285,7 +296,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
         await using var facts = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await facts.BeginTransactionAsync(cancellationToken);
-        await facts.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
+        await facts.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock +
+            "SELECT set_config('demotrack.fact_origin', 'rebuild_repair', true);", transaction: transaction,
             cancellationToken: cancellationToken));
         await facts.ExecuteAsync(new CommandDefinition("""
             SELECT knowledge.reconcile_position_appointment_evidence(ARRAY(
@@ -467,11 +479,14 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     {
         public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
         public IReadOnlyList<IdentityDeferralCount> IdentityDeferrals { get; init; } = [];
+        public IReadOnlyList<FactTransitionCount> FactTransitions { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
         public CorpusCounts Corpus { get; init; } = new(0, 0, 0, 0, 0, 0, 0, 0);
     }
 
     public sealed record IdentityDeferralCount(string Method, int RuleVersion, string Reason, int CandidateBudget, long Count);
+
+    public sealed record FactTransitionCount(string FactKind, string ChangeKind, long Count);
 
     public sealed record CorpusCounts(long StoredObservationRowsAllEditions, long StoredPersonObservationRowsAllEditions,
         long StoredNominalDecisionObservationRowsAllEditions, long PublicSourceIdentities, long PublicCanonicalIdentities,

@@ -57,6 +57,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         var apply = rebuild ? current.Revision <= message.Revision : current.Revision < message.Revision && !current.Received;
         if (apply)
         {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                SELECT set_config('demotrack.projection_event_id', @EventId::text, true),
+                       set_config('demotrack.fact_origin', @Origin, true)
+                """, new { message.EventId, Origin = rebuild ? "batch_rebuild" : "observation_batch" },
+                transaction, cancellationToken: token));
             Guid[] projectedBatchIds = [];
             if (scope.Length != 0)
             {
