@@ -150,15 +150,8 @@ internal static class SenateBiographyIdentityProjection
                proof.biography_organization_observation_id, proof.biography_position_observation_id,
                proof.first_mandate_observation_id, proof.last_mandate_observation_id, proof.mandate_observation_ids
         FROM senate_biography_evidence AS proof
-        CROSS JOIN LATERAL (
-            SELECT event.id, event.current_state, event.proof_fingerprint
-            FROM knowledge.identity_resolution_transition AS event
-            WHERE (event.claim_observation_id, event.decision_observation_id, event.rule_version, event.method) =
-                  (proof.canonical_observation_id, proof.alias_observation_id, @Version, @Method)
-            ORDER BY event.id DESC LIMIT 1
-        ) AS transition
-        WHERE transition.current_state IN ('confirmed', 'ambiguous')
-          AND transition.proof_fingerprint = proof.proof_fingerprint
+        CROSS JOIN LATERAL knowledge.identity_proof_transition(@Method, @Version,
+            proof.canonical_observation_id, proof.alias_observation_id, proof.proof_fingerprint) AS transition
         ON CONFLICT DO NOTHING;
         """;
 

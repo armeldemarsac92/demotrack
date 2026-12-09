@@ -532,15 +532,8 @@ internal static class LobbyingDocumentaryIdentityProjection
         CREATE TEMP TABLE lobbying_documentary_transitions ON COMMIT DROP AS
         SELECT transition.id, staged.*
         FROM lobbying_documentary_evidence AS staged
-        CROSS JOIN LATERAL (
-            SELECT event.id, event.current_state, event.proof_fingerprint
-            FROM knowledge.identity_resolution_transition AS event
-            WHERE (event.claim_observation_id, event.decision_observation_id, event.method, event.rule_version) =
-                  (staged.canonical_observation_id, staged.alias_observation_id, @Method, @Version)
-            ORDER BY event.id DESC LIMIT 1
-        ) AS transition
-        WHERE transition.current_state IN ('confirmed', 'ambiguous')
-          AND transition.proof_fingerprint = staged.proof_fingerprint;
+        CROSS JOIN LATERAL knowledge.identity_proof_transition(@Method, @Version,
+            staged.canonical_observation_id, staged.alias_observation_id, staged.proof_fingerprint) AS transition;
 
         INSERT INTO knowledge.lobbying_documented_decision_evidence (transition_id, proof)
         SELECT id, proof FROM lobbying_documentary_transitions

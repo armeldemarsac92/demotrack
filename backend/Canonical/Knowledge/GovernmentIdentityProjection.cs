@@ -563,16 +563,9 @@ internal static class GovernmentIdentityProjection
         FROM government_evidence AS proof
         JOIN government_candidate_evidence AS candidate
             USING (canonical_id, hatvp_id, dila_observation_id, hatvp_declaration_observation_id)
-        CROSS JOIN LATERAL (
-            SELECT event.id, event.current_state, event.proof_fingerprint
-            FROM knowledge.identity_resolution_transition AS event
-            WHERE (event.claim_observation_id, event.decision_observation_id, event.rule_version, event.method) =
-                  (proof.dila_observation_id, proof.hatvp_declaration_observation_id, @version, @method)
-            ORDER BY event.id DESC LIMIT 1
-        ) AS transition
+        CROSS JOIN LATERAL knowledge.identity_proof_transition(@Method, @Version,
+            proof.dila_observation_id, proof.hatvp_declaration_observation_id, candidate.proof_fingerprint) AS transition
         WHERE proof.canonical_id = ANY(@affected)
-          AND transition.current_state IN ('confirmed', 'ambiguous')
-          AND transition.proof_fingerprint = candidate.proof_fingerprint
         ON CONFLICT DO NOTHING;
         """;
 }

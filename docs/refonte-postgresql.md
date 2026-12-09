@@ -1692,6 +1692,14 @@ Six contrôles PostgreSQL ont exercé la comparaison sur une preuve conservée. 
 
 Un contrôle distinct sur deux adaptateurs simulés a présenté deux ancres incompatibles pour le même alias. Le retrait d’une des pièces a rendu l’autre ancre visible avant même le recalcul de projection. Le rétablissement de la concurrence a rendu son autonomie à l’alias.
 
+### Sélection commune de la transition qui porte une preuve
+
+La migration 262 partage la recherche de la dernière transition entre la révision des empreintes, l’archivage des pièces et les vues du gouvernement, de HATVP–Parlement, du Sénat et du lobbying. L’archivage exige que cette transition soit confirmée ou ambiguë et porte l’empreinte des pièces préparées. Les vues continuent d’appliquer leurs critères de publication.
+
+Le corpus restauré conserve les mêmes 55 preuves parlementaires, 11 preuves gouvernementales, 15 preuves de carrière et 814 liens projetés. Le contrôle a comparé 263 versions de preuves à l’ancienne sélection. Une pièce retirée pour l’essai a été rétablie sous la même transition pour chaque famille. Pour le lobbying, l’essai a rétabli à la fois la pièce principale et celle de mobilité. Le Sénat a été vérifié sur une copie de sa base historique de régression. Les transactions des essais de retrait et de rétablissement ont été annulées. Un contrôle distinct a vérifié qu’une transition remplacée ne permet pas de réutiliser une empreinte historique.
+
+La migration a été appliquée par le binaire Release. Le contrôle ciblé du corpus trouve 932 premières confirmations, zéro confirmation dépourvue de preuve courante et zéro publication en attente de reçu. La collecte du rapport `canonical quality` a dépassé son délai local de 120 secondes. Les 673 tests .NET passent.
+
 ### Recherche commune des décisions par référence
 
 La migration 258 fait passer la préparation des candidats nominaux et celle des nominations gouvernementales par la même recherche sur les références indexées. Elle reconnaît le texte, l’article ou la combinaison des deux avec le nom normalisé attesté. Le parcours gouvernemental exige toujours un article du texte JORF cité et conserve les contrôles d’édition, de date et de fonction.
