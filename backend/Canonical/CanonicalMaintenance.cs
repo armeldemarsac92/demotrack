@@ -119,7 +119,11 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 SELECT transition_id,
                        bool_or(operator_input IS TRUE) AS has_operator_input,
                        bool_or(operator_input IS NULL) AS has_unknown_origin
-                FROM knowledge.identity_first_confirmation_batches
+                FROM (
+                    SELECT transition_id, operator_input FROM knowledge.identity_first_confirmation_batches
+                    UNION ALL
+                    SELECT transition_id, operator_input FROM knowledge.identity_first_confirmation_documents
+                ) AS recorded_input
                 GROUP BY transition_id
             )
             SELECT first.method, first.origin, first.triggering_source AS TriggeringSource,

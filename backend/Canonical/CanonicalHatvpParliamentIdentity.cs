@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -88,7 +89,7 @@ internal sealed class CanonicalHatvpParliamentIdentity(
 
         // Re-evaluate the membership of unchanged CSV bytes when stricter parsing rules are introduced.
         var indexId = await StoreDocumentAsync(connection, transaction, document.Id, $"{document.Filename}:v{IndexMappingVersion}", document,
-            document.Title, document.Url, ParseTime(document.CollectedAt), document.Sha256, token);
+            document.Title, document.Url, ParseTime(document.CollectedAt), document.Sha256, lease, token);
         if (indexId != previous?.DocumentId)
         {
             var references = index.References;
@@ -233,7 +234,7 @@ internal sealed class CanonicalHatvpParliamentIdentity(
             {
                 var url = "https://www.hatvp.fr/livraison/dossiers/" + Uri.EscapeDataString(reference.XmlFilename);
                 xmlId = await StoreDocumentAsync(connection, transaction, xmlKey, reference.Id, index,
-                    "Déclaration d’intérêts parlementaire", url, ParseTime(proof.CollectedAt), proof.Sha256, token);
+                    "Déclaration d’intérêts parlementaire", url, ParseTime(proof.CollectedAt), proof.Sha256, lease, token);
                 await connection.ExecuteAsync(new CommandDefinition("""
                     INSERT INTO ingestion.hatvp_parliament_xml_proof (reference_id, document_id, declaration_id, declaration_version)
                     VALUES (@Id, @xmlId, @tupleId, @version) ON CONFLICT (reference_id, document_id) DO NOTHING
@@ -313,15 +314,21 @@ internal sealed class CanonicalHatvpParliamentIdentity(
 
     private static Task<long> StoreDocumentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string key, string version, SourceDocument provenance, string title, string url, DateTime collectedAt, string sha256,
-        CancellationToken token) => connection.QuerySingleAsync<long>(new CommandDefinition("""
+        CollectionLease? lease, CancellationToken token) => connection.QuerySingleAsync<long>(new CommandDefinition("""
             WITH inserted AS (
-                INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
-                VALUES (@Source, @key, @version, @Producer, @title, @url, @License, @collectedAt, @sha256)
+                INSERT INTO ingestion.document (
+                    source, external_id, version, producer, title, url, license, collected_at, sha256, introduction_origin
+                )
+                VALUES (@Source, @key, @version, @Producer, @title, @url, @License, @collectedAt, @sha256, @introductionOrigin)
                 ON CONFLICT (source, external_id, version, sha256) DO NOTHING RETURNING id
             )
             SELECT id FROM inserted UNION ALL
             SELECT id FROM ingestion.document WHERE (source, external_id, version, sha256) = (@Source, @key, @version, @sha256)
-            """, new { Source, key, version, provenance.Producer, title, url, provenance.License, collectedAt, sha256 },
+            """, new
+        {
+            Source, key, version, provenance.Producer, title, url, provenance.License, collectedAt, sha256,
+            introductionOrigin = SnapshotStore.ExecutionOrigin(null, scheduled: lease is not null, operatorSelected: false)
+        },
         transaction, cancellationToken: token));
 
     private static DateTime ParseTime(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture).UtcDateTime;
