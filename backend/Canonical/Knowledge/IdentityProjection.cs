@@ -136,6 +136,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 """, parameters, transaction, cancellationToken: token));
             await NamedDocumentCitationRule.RefreshPublicationAsync(connection, transaction, message.Source, scope, rebuild, token);
             await CabinetPositionCorroboration.RefreshSourceAsync(connection, transaction, message.Source, scope, token);
+            if (rebuild)
+                await connection.ExecuteAsync(new CommandDefinition(
+                    "SELECT knowledge.rebuild_dated_official_position_facts(@ImportId);", parameters,
+                    transaction, cancellationToken: token));
         }
 
         if (!rebuild)

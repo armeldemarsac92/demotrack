@@ -14,11 +14,15 @@ internal static class CanonicalPositionFactReads
             return;
 
         var ids = positions.Select(position => position.EvidenceId).Distinct().ToArray();
-        var cabinetIds = positions.Where(position => position.PositionKind == "ministerial_cabinet")
-            .Select(position => position.EvidenceId).Distinct().ToArray();
-        var corroboratingEvidence = cabinetIds.Length == 0 ? [] :
+        var corroborationRequests = positions.Where(position => position.PositionKind is "ministerial_cabinet" or "elected_mandate")
+            .Select(position => (position.EvidenceId, position.PositionKind)).Distinct().ToArray();
+        var corroboratingEvidence = corroborationRequests.Length == 0 ? [] :
             await connection.QueryAsync<CorroborationMember, Evidence, (CorroborationMember Member, Evidence Proof)>(
-                Command(CorroborationEvidence, cabinetIds, transaction, token), (member, proof) => (member, proof),
+                new CommandDefinition(CorroborationEvidence, new
+                {
+                    ids = corroborationRequests.Select(position => position.EvidenceId).ToArray(),
+                    kinds = corroborationRequests.Select(position => position.PositionKind).ToArray()
+                }, transaction, commandTimeout: 2, cancellationToken: token), (member, proof) => (member, proof),
                 splitOn: "PositionEvidenceId");
         var corroboration = corroboratingEvidence.ToLookup(row => row.Member.RequestedObservationId);
         var candidates = (await connection.QueryAsync<FactCandidate>(Command(Candidates,
@@ -113,8 +117,8 @@ internal static class CanonicalPositionFactReads
                document.license, proof.document_references AS OtherReferences, NULL::text AS RecordUrl,
                coalesce(position.source_published_on, document.published_on)::text AS PublishedOn,
                document.collected_at AS CollectedAt, NULL::text AS Nature, proof.observed_on::text AS ObservedOn
-        FROM unnest(@ids::bigint[]) AS request(id)
-        CROSS JOIN LATERAL read_model.current_cabinet_position_corroboration(request.id) AS member
+        FROM unnest(@ids::bigint[], @kinds::text[]) AS request(id, kind)
+        CROSS JOIN LATERAL read_model.current_position_corroboration(request.id, request.kind) AS member
         JOIN ingestion.position_observation AS position ON position.observation_id = member.evidence_observation_id
         JOIN ingestion.observation AS proof ON proof.id = position.observation_id
         JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
@@ -124,11 +128,19 @@ internal static class CanonicalPositionFactReads
         """;
 
     private const string Candidates = """
-        -- Both types keep their fact identifiers when the supporting proof is withdrawn.
+        -- Keep the ordinary fact identifier when supporting proof is withdrawn.
         SELECT DISTINCT claim_observation_id AS EvidenceId, 'appointment' AS Kind, NULL::uuid AS MandateBatchId,
                NULL::uuid AS LegalUnitId, NULL::text AS LegalUnitName, NULL::text AS Siren
         FROM knowledge.identity_candidate
         WHERE claim_observation_id = ANY(@ids) AND (method, rule_version) = ('nominal_document', 2)
+        UNION ALL
+        SELECT term.observation_id, 'elected_mandate', NULL::uuid, NULL::uuid, NULL::text, NULL::text
+        FROM ingestion.position_observation AS term
+        WHERE term.observation_id = ANY(@ids) AND term.position_kind = 'elected_mandate'
+          AND EXISTS (
+              SELECT FROM knowledge.official_public_affiliation_by_id(term.observation_id) AS affiliation
+              WHERE affiliation.elected_mandate
+          )
         UNION ALL
         SELECT position.observation_id, 'corporate_mandate', mandate.batch_id,
                unit.entity_id, unit.display_name, binding.siren

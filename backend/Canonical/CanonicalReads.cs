@@ -390,9 +390,10 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                                       @CanonicalId, candidate.person_id, candidate.observation_id)
                                   ELSE true END
                               AND CASE WHEN @Kind = 'person' AND candidate.person_id = member.entity_id
-                                            AND visible.position_kind = 'ministerial_cabinet'
+                                            AND visible.position_kind IN ('ministerial_cabinet', 'elected_mandate')
                                   THEN NOT EXISTS (
-                                      SELECT FROM read_model.current_cabinet_position_corroboration(candidate.observation_id) AS fact
+                                      SELECT FROM read_model.current_position_corroboration(
+                                          candidate.observation_id, visible.position_kind) AS fact
                                       WHERE fact.representative_observation_id <> candidate.observation_id
                                   )
                                   ELSE true END
