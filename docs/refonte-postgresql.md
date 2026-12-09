@@ -1174,6 +1174,10 @@ Le contrôle transactionnel sur le corpus a retrouvé les 617 liens publics sans
 
 La migration 204 vérifie la publication d’une paire déjà identifiée et limite la lecture de la preuve à son ancre lorsqu’elle est unique. Sur le corpus complet de qualification, les trois fiches d’identité testées, les voisins du graphe et les fonctions d’un parcours ont renvoyé exactement les mêmes réponses HTTP 200 qu’avant la migration. Deux autres requêtes témoins, la liste des décisions d’un profil gouvernemental et les mandats BODACC d’un profil de carrière, ont renvoyé HTTP 500 avant comme après. La projection active contenait 617 couples publiés et aucune divergence avec ses entrées.
 
+La migration 224 exige que chaque adaptateur enregistré fournisse la vue de preuve à utiliser pour parcourir les voisins. Le graphe et les exclusions partent des couples projetés, puis vérifient la preuve courante dans cette vue. L’arbitrage d’une nouvelle édition de carrière consulte les autres liens et les candidats entrants de cette édition. Il écarte les liens de carrière de l’édition remplacée.
+
+Sur le corpus restauré, le contrôle transactionnel retrouve les mêmes voisins et les mêmes pièces publiques sur les six méthodes échantillonnées. Un adaptateur ajouté dans la transaction confirme que les parcours directs et les exclusions indirectes suivent ses liens sans modification de la fonction centrale. Le retrait d’une preuve interrompt le parcours même lorsque le couple reste projeté.
+
 ### Lecture des décisions et des mandats BODACC depuis un profil
 
 La migration 205 publie les deux membres d’un rapprochement gouvernemental à partir de la preuve vérifiée du même dossier. Elle consulte les identifiants de décisions portés par les rapprochements nominaux et gouvernementaux avant de charger leurs pièces publiques. La migration 206 associe les méthodes de rattachement à des vues de preuve de même forme. Les liens gouvernementaux et de carrière peuvent ainsi retrouver la preuve de leur paire dans la vue enregistrée pour leur méthode.
