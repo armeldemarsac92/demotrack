@@ -36,6 +36,7 @@ public sealed class EcologieBiographyConnectorTests
     [InlineData("Directrice de projet à La Rochelle")]
     [InlineData("Directrice chez Horizon et secrétaire chez Rivages")]
     [InlineData("Louis Durand est directeur chez Horizon (2010-2012) et secrétaire chez Rivages")]
+    [InlineData("Louis de Saint-Rive est directeur chez Horizon (2010-2012) et secrétaire chez Rivages")]
     public void Ignores_ambiguous_or_unnamed_affiliations(string clause)
     {
         Assert.Empty(EcologieBiographyConnector.ReadPositions(

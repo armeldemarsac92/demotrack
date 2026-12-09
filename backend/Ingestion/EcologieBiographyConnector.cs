@@ -236,10 +236,10 @@ internal sealed partial class EcologieBiographyConnector(
             var end = dates.Index + dates.Length;
             var proofLocator = trailing.Count == 1 ? locator : $"{locator}, proposition {++ordinal}";
             var position = ReadPosition(claim, item[offset..end], dates, person, proofLocator);
-            if (position is not null)
-            {
-                yield return position;
-            }
+            if (position is null)
+                yield break;
+
+            yield return position;
             offset = end;
         }
     }
