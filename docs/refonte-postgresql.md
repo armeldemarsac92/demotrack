@@ -1190,7 +1190,13 @@ La migration 207 utilise les mêmes preuves de représentation et de direction d
 
 La comparaison avant et après migration sur le corpus complet a retrouvé les 9 pistes du registre, les 8 preuves issues des rapports de représentation, les 2 preuves de direction de branche et les 15 candidats du résolveur, avec les mêmes données. Les résultats par déclarant concordent avec les résultats complets. La publication du rapport du Sénat `l24-401:hearings` est écartée malgré un nom commun. L’annexe `RAPPANR5L17B0468-tIII-a31` de l’Assemblée donne toujours lieu au réexamen et conserve sa preuve publique de direction de branche. Sur une base vierge, les 206 scripts disponibles, jusqu’à la migration 207, sont passés et l’API a répondu HTTP 200 sur `/health`.
 
-Une publication pertinente déclenche encore la composition commune des candidats et le réexamen des demandes de documentation. Le réexamen par dossier exige d’inclure les dossiers dont les preuves sont concurrentes ou dont les demandes portent sur la même entreprise.
+### Réutilisation des preuves des autres déclarants
+
+Les migrations 208 et 209 conservent les preuves brutes des rapports avant l’arbitrage. Deux pièces qui se neutralisent restent ainsi disponibles si l’une est remplacée. Lorsqu’une seule publication documentaire a changé depuis la dernière projection, les deux éditions indiquent quels déclarants réexaminer. La projection régénère leurs preuves et soumet l’ensemble des pièces à la même règle d’arbitrage. La vérification des révisions acceptées et projetées se fait dans la même instruction PostgreSQL que la lecture des preuves. Une autre édition acceptée entre-temps, un changement amont ou une exclusion active déclenche une régénération complète des preuves.
+
+Sur le corpus de qualification, la publication de l’annexe `RAPPANR5L17B0468-tIII-a31` a conservé les huit preuves brutes des autres dossiers. Le chemin de publication a produit les 15 candidats attendus et conservé les deux preuves publiques de l’annexe. Un remplacement simulé par une édition vide a masqué ces deux preuves dès son acceptation. La projection a ensuite retiré leurs deux rapprochements, conservé les huit autres preuves brutes et produit les mêmes 13 candidats qu’un calcul complet. L’acceptation simultanée d’une nouvelle édition sénatoriale avant sa projection a déclenché la régénération complète et produit les mêmes 11 candidats que la vue calculée depuis les sources courantes. Les 269 tests ciblés passent. Les 208 scripts disponibles jusqu’à la migration 209 s’appliquent sur une base vierge, où `/health` renvoie HTTP 200.
+
+La régénération ciblée couvre les preuves de représentation et de direction tirées des rapports. L’arbitrage de l’ensemble des candidats et le regroupement des demandes de documentation par clé restent à cibler.
 
 ## Suites de la livraison
 

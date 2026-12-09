@@ -31,10 +31,13 @@ internal static class LobbyingDocumentaryIdentityProjection
         var changes = await connection.QuerySingleAsync<PublicationChanges>(new CommandDefinition(ReadPublicationChanges,
             new { message.ImportId, message.Source, message.Revision, scope, previousRevision, Method, Version, EmployerLookupPriority },
             transaction, cancellationToken: token));
-        if (changes.Recheck || (changes.MentionObservationIds.Length != 0 &&
-            await HasMatchingDocumentaryMentionsAsync(connection, transaction, changes.MentionObservationIds,
-                previousRevision != 0, token)))
+        if (changes.Recheck)
             await RefreshAsync(connection, transaction, token, rebuild);
+        else if (changes.MentionObservationIds.Length != 0 &&
+            await HasMatchingDocumentaryMentionsAsync(connection, transaction, changes.MentionObservationIds,
+                previousRevision != 0, token))
+            await RefreshAsync(connection, transaction, token, rebuild,
+                new ReportPublication(message.Source, scope, message.Revision, previousRevision, changes.MentionObservationIds));
     }
 
     private static async Task<bool> HasMatchingDocumentaryMentionsAsync(NpgsqlConnection connection,
@@ -56,10 +59,21 @@ internal static class LobbyingDocumentaryIdentityProjection
             await RefreshAsync(connection, transaction, token);
     }
 
-    public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token,
-        bool rebuild = false)
+    public static Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token,
+        bool rebuild = false) => RefreshAsync(connection, transaction, token, rebuild, null);
+
+    private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token, bool rebuild, ReportPublication? publication)
     {
-        var parameters = new { Method, Version, EmployerLookupPriority, EmployerAffiliationConnector.Source };
+        var parameters = new
+        {
+            Method, Version, EmployerLookupPriority, EmployerAffiliationConnector.Source,
+            PublicationSource = publication?.Source,
+            PublicationScope = publication?.Scope,
+            PublicationRevision = publication?.Revision ?? 0,
+            PreviousRevision = publication?.PreviousRevision ?? 0,
+            Mentions = publication?.Mentions ?? []
+        };
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
         using (var stage = Telemetry.Activities.StartActivity("canonical.resolve.documentary_candidates"))
         {
@@ -101,6 +115,7 @@ internal static class LobbyingDocumentaryIdentityProjection
         public long[] MentionObservationIds { get; set; } = [];
     }
 
+    private sealed record ReportPublication(string Source, string Scope, long Revision, long PreviousRevision, long[] Mentions);
     private sealed record StagedProofCounts(long StagedCandidates, long MissingLegalProofs, long EmployerLeads);
 
     private const string ReadPublicationChanges = """
@@ -240,14 +255,16 @@ internal static class LobbyingDocumentaryIdentityProjection
 
     private const string StageProofs = """
         CREATE TEMP TABLE lobbying_documentary_evidence ON COMMIT DROP AS
-        SELECT proof.evidence AS proof, proof.canonical_id, proof.alias_id,
-               proof.canonical_observation_id, proof.alias_observation_id, proof.siren, proof.competition_scope,
+        SELECT proof.evidence AS proof, (proof.evidence).canonical_id, (proof.evidence).alias_id,
+               (proof.evidence).canonical_observation_id, (proof.evidence).alias_observation_id,
+               (proof.evidence).siren, proof.competition_scope,
                proof.planned_position_observation_id, proof.planned_organization_observation_id,
                proof.legal_organization_observation_id, proof.branch_relationship_observation_id,
                knowledge.lobbying_identity_proof_fingerprint(proof.evidence, proof.planned_position_observation_id,
                    proof.planned_organization_observation_id, proof.legal_organization_observation_id,
                    proof.branch_relationship_observation_id) AS proof_fingerprint
-        FROM knowledge.lobbying_documented_candidate AS proof;
+        FROM knowledge.stage_lobbying_career_candidates(
+            @PublicationSource, @PublicationScope, @PublicationRevision, @PreviousRevision, @Mentions) AS proof;
 
         CREATE TEMP TABLE employer_affiliation_to_check ON COMMIT DROP AS
         SELECT request_key, siren, registry_document_id, planned_role, registry_organization_proof, registry_position_proof,
