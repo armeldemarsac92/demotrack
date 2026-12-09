@@ -1690,6 +1690,14 @@ Six contrôles PostgreSQL ont exercé la comparaison sur une preuve conservée. 
 
 Un contrôle distinct sur deux adaptateurs simulés a présenté deux ancres incompatibles pour le même alias. Le retrait d’une des pièces a rendu l’autre ancre visible avant même le recalcul de projection. Le rétablissement de la concurrence a rendu son autonomie à l’alias.
 
+### Recherche commune des décisions par référence
+
+La migration 258 fait passer la préparation des candidats nominaux et celle des nominations gouvernementales par la même recherche sur les références indexées. Elle reconnaît le texte, l’article ou la combinaison des deux avec le nom normalisé attesté. Le parcours gouvernemental exige toujours un article du texte JORF cité et conserve les contrôles d’édition, de date et de fonction.
+
+Sur le corpus restauré, la comparaison ancienne et nouvelle a couvert 7 443 combinaisons de référence et de nom, dont des contrôles de références absentes et de valeurs nulles. Elle a retrouvé les mêmes 1 159 lignes de recherche commune et les mêmes 19 lignes du parcours gouvernemental. Le binaire Release a appliqué la migration et réexaminé les 11 décisions gouvernementales dans une transaction annulée. Les 33 transitions et les décisions sont restées identiques.
+
+Le contrôle du budget sur une base vierge a utilisé des observations synthétiques et une limite d’un candidat. Deux décisions ont déclenché un report pour une demande, et l’autre demande a conservé son candidat prêt à être évalué. Les 125 tests ciblés passent.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

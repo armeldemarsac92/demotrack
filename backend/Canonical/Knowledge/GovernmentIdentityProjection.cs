@@ -369,12 +369,9 @@ internal static class GovernmentIdentityProjection
                decision.published_on AS PublishedOn, decision.signed_on AS SignedOn,
                decision.effective_on AS EffectiveOn, decision.government_act_silent AS GovernmentActSilent
         FROM knowledge.government_identity_claim AS claim
-        CROSS JOIN LATERAL (
-            SELECT observation_id FROM read_model.projected_nominal_decision
-            WHERE text_id = split_part(claim.reference_id, '#', 1) AND normalized_name = claim.normalized_name
-              AND source = 'jorf' AND article_id <> ''
-              AND (strpos(claim.reference_id, '#') = 0 OR article_id = split_part(claim.reference_id, '#', 2))
-        ) AS subject
+        JOIN LATERAL read_model.nominal_decisions_by_reference(claim.reference_id, claim.normalized_name) AS subject
+            ON subject.source = 'jorf' AND subject.article_id <> ''
+            AND subject.text_id = split_part(claim.reference_id, '#', 1)
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.government_nominal_decision_proof
             WHERE observation_id = subject.observation_id
