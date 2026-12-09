@@ -285,10 +285,13 @@ internal static class LobbyingDocumentaryIdentityProjection
                    proof.branch_relationship_observation_id) AS proof_fingerprint
         FROM knowledge.stage_lobbying_career_candidates(
             @PublicationSource, @PublicationScope, @PublicationRevision, @PreviousRevision, @Mentions,
-            @governmentRefresh) AS proof;
+            @governmentRefresh, scope_government_requests => true) AS proof;
 
         WITH request_scope AS MATERIALIZED (
-            SELECT * FROM knowledge.lobbying_employer_request_scope()
+            SELECT scope.*, CASE WHEN scope.stage_is_current AND stage.arbitration_initialized
+                                 THEN stage.government_request_keys END AS government_request_keys
+            FROM knowledge.lobbying_employer_request_scope() AS scope
+            LEFT JOIN knowledge.lobbying_report_projection_state AS stage ON stage.singleton
         ), roster_names AS MATERIALIZED (
             SELECT names.normalized_name FROM request_scope AS scope
             CROSS JOIN LATERAL knowledge.lobbying_roster_names_for_sirens(scope.sirens) AS names
@@ -428,12 +431,15 @@ internal static class LobbyingDocumentaryIdentityProjection
               AND existing.outcome IS DISTINCT FROM 'withdrawn'
               AND (scope.sirens IS NULL OR CASE WHEN existing.kind = 'entreprises' THEN existing.request_key = ANY(scope.sirens)
                                               ELSE EXISTS (SELECT FROM employer_lookup AS lead
-                                                           WHERE lead.request_key = existing.request_key) END)
+                                                           WHERE lead.request_key = existing.request_key)
+                                                OR EXISTS (SELECT FROM unnest(scope.government_request_keys) AS key
+                                                           WHERE key.employer_request_key = existing.request_key) END)
               AND NOT EXISTS (SELECT FROM inputs WHERE (inputs.kind, inputs.request_key) = (existing.kind, existing.request_key))
         ), invalidated AS (
             -- A live queue refresh may consume a different evidence edition than the staged arbitration.
             UPDATE knowledge.lobbying_report_projection_state
-            SET arbitration_initialized = false, scoped_applicants = NULL, employer_request_sirens = NULL
+            SET arbitration_initialized = false, request_keys_initialized = false, scoped_applicants = NULL,
+                employer_request_sirens = NULL, government_request_keys = NULL
             WHERE singleton AND EXISTS (SELECT FROM request_scope WHERE NOT stage_is_current)
         ), missing_proofs AS (
             DELETE FROM lobbying_documentary_evidence

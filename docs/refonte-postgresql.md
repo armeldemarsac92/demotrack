@@ -1248,6 +1248,10 @@ Sur le corpus de qualification, une preuve parlementaire ajoutée pour l’essai
 
 La réconciliation des recherches professionnelles à partir des candidats préparés a retrouvé les mêmes besoins qu’une lecture complète et retiré une demande devenue obsolète. Avec une exclusion active, le contrôle a écarté le cache et repris les preuves courantes. Les transactions de qualification ont été annulées. Les 219 scripts disponibles jusqu’à la migration 220 s’appliquent sur une base vierge.
 
+La migration 221 conserve les clés de recherche de chaque piste de mobilité avant l’arbitrage. Quand seul le rattachement gouvernemental change, le projecteur réunit les anciennes et les nouvelles clés des dossiers concernés. Cela permet de retirer une demande employeur, nominative ou par SIREN après la disparition complète de la piste. Pour une clé partagée, les pistes encore courantes déterminent la demande. Le projecteur reprend l’ensemble des demandes au premier passage ou si les entrées préparées deviennent périmées. Des pièces concurrentes incomplètes imposent un réexamen complet des recherches professionnelles.
+
+Sur le corpus de qualification, un état antérieur simulé portait des clés qui avaient perdu leur piste. La réconciliation a retiré ces demandes et rétabli les clés des pistes encore visibles. La demande du SIREN partagé est restée active grâce à un second déclarant. L’employeur dont la demande était devenue obsolète a conservé son bail en cours, et deux demandes indépendantes ont gardé leurs entrées. Le remplacement simulé d’un rapport a conservé les clés des pistes déjà enregistrées. Une nouvelle révision après préparation a invalidé le périmètre et déclenché une reprise complète au passage suivant. Les essais ont été annulés. Les 220 scripts disponibles jusqu’à la migration 221 s’appliquent sur une base vierge.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
