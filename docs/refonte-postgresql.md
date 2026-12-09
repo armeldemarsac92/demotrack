@@ -1278,6 +1278,46 @@ Après le rejeu, `quality` a compté 148 009 identités sources publiques, 147
 
 Le voisinage du graphe a répondu HTTP 503 pour l’alias dans cet essai. Un appel direct à froid à la fiche a également répondu HTTP 500 après expiration du délai SQL. La fiche a répondu HTTP 200 lors du parcours de vérification qui a précédé le rendu Next.js. Les mesures de performance restent en pause.
 
+## Contrôle des rapprochements sur le corpus restauré
+
+Le tirage du 9 décembre 2026 porte sur le corpus à la migration 225. Il prend une décision confirmée par méthode à partir d’un ordre déterministe sur les clés d’observation. Il retient aussi toutes les décisions ambiguës ou contredites. La relecture part des observations et de leurs localisateurs, puis compare les identifiants, les parties, les fonctions et la période selon la preuve attendue. Quand une source publique a remplacé son export, la vérification distingue la concordance du contenu accessible et l’égalité de l’empreinte de l’édition importée.
+
+```sql
+WITH draw AS (
+    SELECT c.method, c.rule_version, c.state, c.claim_observation_id, c.decision_observation_id,
+           row_number() OVER (PARTITION BY c.method, c.state ORDER BY
+               md5(c.method || '/' || a.external_id || '/' || b.external_id),
+               c.claim_observation_id, c.decision_observation_id, c.rule_version) AS ordinal
+    FROM knowledge.identity_candidate AS c
+    JOIN ingestion.observation AS a ON a.id = c.claim_observation_id
+    JOIN ingestion.observation AS b ON b.id = c.decision_observation_id
+    WHERE c.state IN ('confirmed', 'ambiguous', 'contradicted')
+)
+SELECT method, rule_version, state, claim_observation_id, decision_observation_id
+FROM draw
+WHERE (state = 'confirmed' AND ordinal = 1) OR state IN ('ambiguous', 'contradicted')
+ORDER BY method, state, ordinal;
+```
+
+| Méthode | Vérification | Pièces consultées |
+| --- | --- | --- |
+| Identifiant parlementaire | Les deux exports contiennent Elsa Faucillon sous `PA721896`, au même chemin d’acteur. | [Export courant](https://data.assemblee-nationale.fr/static/openData/repository/17/amo/deputes_senateurs_ministres_legislature/AMO20_dep_sen_min_tous_mandats_et_organes.json.zip) · [Export historique](https://data.assemblee-nationale.fr/static/openData/repository/17/amo/tous_acteurs_mandats_organes_xi_legislature/AMO30_tous_acteurs_tous_mandats_tous_organes_historique.json.zip) |
+| Déclaration HATVP et Parlement | L’export de l’Assemblée rattache Iñaki Echaniz à `PA794854`. Le XML individuel porte le même nom et son empreinte correspond à la preuve enregistrée. | [Fiche de l’Assemblée](https://questions.assemblee-nationale.fr/dyn/deputes/PA794854/fonctions) · [Déclaration XML](https://www.hatvp.fr/livraison/dossiers/echaniz-i%C3%B1aki-diam31399-depute-64.xml) |
+| Unité légale | Le registre HATVP et la réponse de l’Annuaire renvoient le SIREN `532572112` pour Image 7. | [Registre HATVP](https://www.hatvp.fr/fiche-organisation/?organisation=532572112) · [Réponse de l’Annuaire](https://recherche-entreprises.api.gouv.fr/search?q=532572112) |
+| Nomination gouvernementale | L’édition DILA originale cite le décret pour Laurent Panifous. Le décret et sa déclaration individuelle concordent sur la nomination du 12 octobre 2025 et le portefeuille des relations avec le Parlement. | [Édition DILA](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_20261207.zip) · [Décret](https://www.legifrance.gouv.fr/loda/id/JORFTEXT000052382035/2026-11-15) · [Déclaration](https://www.hatvp.fr/livraison/dossiers/panifous-laurent-di34862-gouvernement.pdf) |
+| Acte nominatif | L’affectation DILA de Marie-Laure Pairon cite l’arrêté qui la nomme à la fonction de conseillère financement de l’économie et outre-mer, avec effet au 16 décembre 2025. | [Édition DILA](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_20261207.zip) · [Arrêté](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000053044148) |
+| Affiliation officielle | L’édition DILA et l’annexe d’audition désignent Pierre Cunéo comme directeur général de l’Anah. Les deux fichiers relus ont les empreintes des éditions importées. | [Édition DILA](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_20261207.zip) · [Annexe de l’Assemblée](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3559.html#_Toc256000022) |
+| Carrière et représentation d’intérêts | L’arrêté nomme Jules Lobry-Deblyck au cabinet. L’avis décrit son projet de rejoindre Image 7. La fiche de l’employeur atteste son activité de consultant depuis janvier 2026 et le registre le cite pour la même société. | [Arrêté](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050335790) · [Avis](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/02/2025-A-459-Jules-Lobry-Deblyck.pdf) · [Employeur](https://www.image7.fr/equipe/jules-lobry-deblyck/) · [Registre HATVP](https://www.hatvp.fr/fiche-organisation/?organisation=532572112) |
+| Citation entre avis | L’avis HATVP de 2025 cite explicitement celui de 2023 pour Justine Soussan et les deux donnent la même période de cabinet. | [Avis de 2025](https://www.hatvp.fr/wordpress/wp-content/uploads/2025/06/2025-A-167-Justine-Soussan.pdf) · [Avis de 2023](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/04/2023-A-232-Justine-Soussan.pdf) |
+
+Aucune discordance d’identité n’a été relevée parmi ces huit confirmations. Les ZIP de l’Assemblée relus sont les fichiers servis au moment du contrôle. La vérification des déclarations HATVP s’appuie sur les pièces individuelles accessibles. Les fichiers XML agrégés d’origine des deux observations n’ont pas été relus intégralement.
+
+Les trois décisions ambiguës opposent plusieurs avis au même arrêté de nomination. Les avis de 2023 et 2025 donnent le 8 novembre 2023 comme fin de fonction, et celui de 2026 donne le 7 novembre. Le rattachement entre les deux premiers repose sur leur citation explicite. L’alias JORF reste non résolu et la période divergente reste consultable séparément. [Avis de 2026](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/10/2026-A-175-Justine-Soussan.pdf)
+
+Aucune décision du corpus n’est à l’état `contradicted`. Les 543 candidats remplacés relèvent de l’historique des réévaluations. Un contrôle négatif utilise les deux chambres de métiers qui ont la même dénomination normalisée. L’Annuaire vérifie deux SIREN, `183100056` à Toulouse et `189100035` à Évry-Courcouronnes. Le résolveur n’a enregistré aucun rapprochement entre ces deux unités. Ce cas est écarté à la génération des candidats. [Annuaire de Toulouse](https://recherche-entreprises.api.gouv.fr/search?q=183100056) · [Annuaire d’Évry-Courcouronnes](https://recherche-entreprises.api.gouv.fr/search?q=189100035)
+
+L’état courant compte 640 candidats, dont 637 confirmés, soit 99,5 % des candidats actifs. Les 447 correspondances par identifiant parlementaire pèsent dans cette proportion. La file HATVP compte 815 demandes, dont 41 documentées, 99 sans passage admis par le lecteur, 674 en attente d’un premier résultat et une dont la tentative a expiré. Sur les huit personnes qui portent un lien de carrière vers le registre des représentants d’intérêts, deux découvertes autonomes disposent d’un parcours de qualification documenté. Les rejeux ciblés et les biographies historiques sont comptés séparément. La mesure du coût des traitements reste en pause.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
