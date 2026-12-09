@@ -1426,6 +1426,8 @@ Sur le corpus restauré, ce rejeu borné a publié trois mises à jour de l’An
 
 Une demande HATVP en cours à l’arrêt du worker est redevenue éligible après l’expiration de son bail de 120 secondes, sans intervention sur la file. Les 576 événements de publication de la copie disposaient d’un reçu au contrôle final.
 
+Le lecteur HATVP 30 lit une période de cabinet dont l’année est commune aux deux dates et n’apparaît qu’à la fin. Il exige le jour et le mois à chaque borne, une période ordonnée et une attribution explicite au cabinet du ministre qui a saisi la Haute Autorité. La relecture des deux PDF choisis par la file a vérifié leurs empreintes. Le premier a fourni une fonction de cabinet du 2 janvier au 18 juillet 2025. Le second demeure hors du périmètre documentaire du lecteur. Cette relecture a été effectuée dans le connecteur, sans publication ni nouveau rapprochement d’identité. [Avis HATVP n° 2026-A-86](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/07/2026-A-86-Rachel-Thannberger.pdf) · [Délibération HATVP n° 2025-64](https://www.hatvp.fr/wordpress/wp-content/uploads/2025/04/2025-64-Antoine-Pellion-I-Idex-Energies.pdf)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

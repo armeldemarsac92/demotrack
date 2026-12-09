@@ -34,7 +34,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string Month = "(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)";
     private const string Year = "[12][0-9]{3}";
     private const string CalendarDate = $@"(?:(?:[0-9]{{1,2}}(?:er)? )?{Month}(?: {Year})?|{Year})";
-    private const string FullDate = $@"(?:[0-9]{{1,2}}|1er) {Month} {Year}";
+    private const string DayAndMonth = $@"(?:[0-9]{{1,2}}|1er) {Month}";
+    private const string FullDate = $@"{DayAndMonth} {Year}";
     private const string Period = $@"(?:du|de) (?<start>{CalendarDate}) (?:au|à) (?<end>{CalendarDate})(?![\p{{L}}0-9])";
     private const string BetweenPeriod = $@"entre le (?<start>{FullDate}) et le (?<end>{FullDate})";
     private const string HeadingPurpose = @"(?:(?:à la|au projet de) (?:mobilité|reconversion) professionnelle)";
@@ -58,6 +59,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string ReferringPortfolio = $@"{ReferringPortfolioPart}(?:(?:,| et) {ReferringPortfolioPart}){{0,6}}";
     private const string ReferringMinistry = $@"(?:du|de la) ministre (?<portfolio>{ReferringPortfolio})";
     private const string ExactCabinetPeriod = $@"du {FullDate} au {FullDate}";
+    private const string ReferringCabinetPeriod = $@"du {DayAndMonth}(?: {Year})? au {FullDate}";
     // Bare coordinated terms must identify duties for a single adviser position.
     private const string AdviserDuty = @"(?:affaires publiques|communication|culture|discours|élus|parlementaire|presse|protocole|relations institutionnelles|territoires)";
     private const string AppointmentAdviserDuty = $@"(?:{AdviserDuty}|orientation|enseignement professionnel|apprentissage)";
@@ -953,9 +955,9 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         $@"{ReferralRequest}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ReferringCabinetAuthority();
 
-    [GeneratedRegex($@"\A(?:(?:(?:, )?qui |, ){OfficeVerb}(?:, (?<leadingPeriod>{ExactCabinetPeriod}),)? {OfficeNoun} |, )" +
+    [GeneratedRegex($@"\A(?:(?:(?:, )?qui |, ){OfficeVerb}(?:, (?<leadingPeriod>{ReferringCabinetPeriod}),)? {OfficeNoun} |, )" +
         $@"(?<title>conseill(?:er|ère) {AdviserDuty}(?:, {AdviserDuty}){{0,6}} et {AdviserDuty}|{CabinetTitle}) " +
-        $@"au sein de son cabinet(?(leadingPeriod)|(?<trailingPeriod>,? {ExactCabinetPeriod}))\z",
+        $@"au sein de son cabinet(?(leadingPeriod)|(?<trailingPeriod>,? {ReferringCabinetPeriod}))\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ReferringCabinetApposition();
 

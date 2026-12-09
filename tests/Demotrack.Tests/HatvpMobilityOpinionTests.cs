@@ -317,13 +317,28 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData(", conseillère technique au sein de son cabinet du 1er août au 9 septembre 2024")]
+    [InlineData(" qui a exercé, du 1er août au 9 septembre 2024, les fonctions de conseillère technique au sein de son cabinet")]
+    [InlineData(", qui a occupé le poste de conseillère technique au sein de son cabinet du 1er août au 9 septembre 2024")]
+    public void ReadsTheSharedYearOfAnExactlyDatedCabinetRole(string apposition)
+    {
+        var page = ReferringCabinetPage("La ministre des transports", "Madame Jeanne Durand", apposition);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var office = Assert.Single(subject.Offices);
+
+        Assert.Equal(new HatvpOfficeDate(new DateOnly(2024, 8, 1), "day", "1er août"), office.StartsOn);
+        Assert.Equal(new HatvpOfficeDate(new DateOnly(2024, 9, 9), "day", "9 septembre 2024"), office.EndsOn);
+        Assert.Equal("cabinet de la ministre des transports", office.Organization);
+    }
+
+    [Theory]
     [InlineData("Le ministre des transports", "Madame Claire Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
     [InlineData("Le ministre des transports et la ministre de la justice", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
     [InlineData("Le ministre des transports ou de la justice", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
     [InlineData("Le directeur du cabinet du ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
     [InlineData("Le ministre des transports", "Madame Jeanne Durand", "qui a assisté Madame Claire Durand, conseillère parlementaire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
     [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août 2022 au septembre 2024")]
-    [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 1er août au 9 septembre 2024")]
+    [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire au sein de son cabinet du 9 septembre au 1er août 2024")]
     [InlineData("Le ministre des transports", "Madame Jeanne Durand", "consultante au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
     [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère du maire au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]
     [InlineData("Le ministre des transports", "Madame Jeanne Durand", "conseillère parlementaire pressentie mais jamais nommée au sein de son cabinet du 1er août 2022 au 9 septembre 2024")]

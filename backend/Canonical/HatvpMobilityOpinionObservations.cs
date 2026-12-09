@@ -8,7 +8,7 @@ namespace Demotrack.Canonical;
 internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConnector connector)
 {
     public const string Source = HatvpMobilityOpinionConnector.Source;
-    internal const int MappingVersion = 29;
+    internal const int MappingVersion = 30;
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
     public static bool IsCandidate(EthicsOpinionObservation opinion) =>
