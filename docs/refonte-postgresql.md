@@ -1567,6 +1567,16 @@ Le passage ordinaire documenté ci-dessus a produit cinq lots acquittés. Les tr
 
 L’instantané compte 144 demandes d’avis de mobilité avec un résultat enregistré sur 815. Ce stock mesure les demandes et leurs derniers résultats. Le volume total d’appels aux fournisseurs et leur coût restent à chiffrer. Les mesures de performance PostgreSQL restent en pause.
 
+### Formes d’intitulé et périodes successives de cabinet
+
+L’examen des six fonctions a retrouvé sept couples avec des actes signés, dont deux pour une même fonction. Trois couples présentent une graphie différente du nom de la personne nommée. Un autre acte présente une graphie différente du nom de l’autorité signataire. Un intitulé ajoute des attributions politiques à celles déclarées. Ces écarts gardent les rapprochements concernés ouverts.
+
+Le résolveur reconnaît l’intitulé de chef ou de cheffe du cabinet lorsque son complément désigne exactement le cabinet déjà vérifié. Il rapproche aussi « chargé de » et « en charge de » quand le titre de chef de cabinet et l’intégralité des attributions concordent. Les mêmes formulations sont reconnues pour une cessation explicite au cours de la période. La migration 251 inscrit un réexamen des fonctions de cabinet. Le nouveau worker le traite au démarrage dans la même transaction que les décisions. La mise à niveau a été qualifiée par remplacement du consommateur, avec arrêt de l’ancien avant la reprise.
+
+Le lecteur 33 sépare deux périodes au jour près lorsque l’avis réattribue explicitement les mêmes fonctions dans un autre cabinet. Chaque observation conserve son institution et son repère dans la phrase. Une période imprécise ou un chevauchement laisse le passage sans fonction publiée. Lors d’un essai annulé, le retrait par la clé de l’ancienne fonction composite a masqué les deux observations publiques. Le retrait par la nouvelle clé d’une seule fonction a laissé l’autre observation publique.
+
+Le réexamen a confirmé une nomination à partir des pièces déjà stockées. Le rejeu complet du périmètre présentant la fonction composite a retrouvé deux périodes, du 23 septembre au 23 décembre 2024 puis du 24 décembre 2024 au 12 octobre 2025. Le PDF correspond à son empreinte archivée et la révision 330 a reçu son acquittement. Le premier poste a obtenu une nomination confirmée. Le second conserve sa période attestée par l’avis et reste sans rapprochement à un acte. Pour chacune des deux nouvelles confirmations, la route locale des décisions a répondu HTTP 200 et le contrôle de pagination a retrouvé l’acte attendu. Ce passage qualifie la régression sur des observations déjà présentes dans le corpus.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

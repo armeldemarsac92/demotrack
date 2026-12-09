@@ -18,7 +18,8 @@ internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName,
     public string[] PriorOpinionReferences { get; init; } = [];
 }
 internal sealed record HatvpFormerOffice(string Title, string Organization, string Kind, string Locator,
-    HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References, bool HadCommaBeforePeriod = false);
+    HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References, bool HadCommaBeforePeriod = false,
+    HatvpFormerOffice? SupersededComposite = null);
 internal sealed record HatvpOfficeDate(DateOnly Value, string Precision, string Raw);
 internal sealed record HatvpPlannedMove(string Title, string Organization, string Locator, string? OrganizationType = null,
     string? OrganizationAcronym = null, string? FormerOrganizationLabel = null);
@@ -692,7 +693,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     {
         var terms = SuccessiveCabinetTerms().Match(statement);
         if (!terms.Success)
-            return null;
+            return ReadSuccessiveNamedCabinetOffices(statement, opinionOn, locator);
 
         var firstMandate = terms.Groups["firstMandate"].Value;
         var secondMandate = terms.Groups["secondMandate"].Value;
@@ -708,6 +709,31 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var second = ReadOffice($"{role}, alors {secondMandate} {terms.Groups["secondPeriod"].Value}",
             opinionOn, $"{locator}, proposition 2", out _);
         return OrderedDayPreciseOffices(first, second);
+    }
+
+    private static (HatvpFormerOffice First, HatvpFormerOffice Second)? ReadSuccessiveNamedCabinetOffices(
+        string statement, DateOnly opinionOn, string locator)
+    {
+        var terms = SuccessiveNamedCabinetTerms().Match(statement);
+        if (!terms.Success)
+            return null;
+
+        var title = terms.Groups["title"].Value;
+        if (MultipleOfficeTitles().IsMatch(title) || PortfolioContinuation().IsMatch(title) ||
+            terms.Groups["portfolio"].Captures.Any(portfolio =>
+                OtherReferringCabinetAttribution().IsMatch(portfolio.Value) || PortfolioContinuation().IsMatch(portfolio.Value)))
+            return null;
+
+        var first = ReadOffice($"{title} au sein du {terms.Groups["firstCabinet"].Value} {terms.Groups["firstPeriod"].Value}",
+            opinionOn, $"{locator}, proposition 1", out _);
+        var second = ReadOffice($"{title} au sein du {terms.Groups["secondCabinet"].Value} {terms.Groups["secondPeriod"].Value}",
+            opinionOn, $"{locator}, proposition 2", out _);
+        if (OrderedDayPreciseOffices(first, second) is not { } offices)
+            return null;
+
+        var superseded = ReadOffice(statement, opinionOn, locator, out _, allowCompositeCabinet: true);
+        return (offices.First with { SupersededComposite = superseded },
+            offices.Second with { SupersededComposite = superseded });
     }
 
     private static (HatvpFormerOffice First, HatvpFormerOffice Second)? ReadSuccessiveCabinetAppointments(
@@ -831,7 +857,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             opinionOn, locator, out _) is { } cabinet ? cabinet with { Title = title } : null;
     }
 
-    private static HatvpFormerOffice? ReadOffice(string sentence, DateOnly opinionOn, string locator, out string? datedOfficeRole)
+    private static HatvpFormerOffice? ReadOffice(string sentence, DateOnly opinionOn, string locator,
+        out string? datedOfficeRole, bool allowCompositeCabinet = false)
     {
         datedOfficeRole = null;
         var reference = AttachedReferences().Match(sentence);
@@ -861,7 +888,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
         if (role is null && FormerWithoutDates().Match(sentence) is { Success: true } former)
             role = former.Groups["role"].Value;
-        if (role is null || role.Length > 450 || OtherActivity().IsMatch(role))
+        if (role is null || role.Length > 450 || OtherActivity().IsMatch(role) ||
+            (!allowCompositeCabinet && SuccessiveNamedCabinetContinuation().IsMatch(role)))
             return null;
 
         if (explicitlyOccupied)
@@ -1147,6 +1175,18 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         $@"puis, (?<secondPeriod>{Period}), lorsqu'\k<ministerPronoun> exerçait celles de (?<secondMandate>ministre délégué\k<gender> {Delegation})\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SuccessiveCabinetTerms();
+
+    [GeneratedRegex($@"\A{OfficeVerb}, (?<firstPeriod>{ReferringCabinetPeriod}), {OfficeNoun} " +
+        $@"(?<title>{CabinetTitle}(?: {PortfolioWord}){{0,14}}) au sein du " +
+        $@"(?<firstCabinet>cabinet de {NamedMinister}, alors ministre (?<portfolio>{Portfolio})) " +
+        $@"puis, (?<secondPeriod>{ReferringCabinetPeriod}), les mêmes fonctions au sein du " +
+        $@"(?<secondCabinet>cabinet de {NamedMinister}, alors ministre (?<portfolio>{Portfolio}))\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex SuccessiveNamedCabinetTerms();
+
+    [GeneratedRegex(@"\bles mêmes fonctions au sein du cabinet\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex SuccessiveNamedCabinetContinuation();
 
     [GeneratedRegex(@"\A, administrat(?:eur|rice) de l'État qui a occupé plusieurs emplois de membre de cabinet ministériel\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]

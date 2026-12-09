@@ -839,6 +839,82 @@ public sealed class HatvpMobilityOpinionTests
     }
 
     [Theory]
+    [InlineData("11 janvier 2024", "du 9 février au 21 septembre 2024", "", true)]
+    [InlineData("11 mars 2024", "du 9 février au 21 septembre 2024", "", false)]
+    [InlineData("11 janvier 2024", "du 9 février au 21 septembre 2024", " ou au sein du cabinet de Monsieur Louis Martin, alors ministre des finances", false)]
+    [InlineData("11 janvier 2024", "de février à septembre 2024", "", false)]
+    [InlineData("11 janvier 2024", "à compter du 9 février 2024", "", false)]
+    public void SeparatesSuccessiveNamedCabinetsWhenTheApplicantHeldTheSameDatedFunctions(
+        string firstEnd, string secondPeriod, string continuation, bool accepted)
+    {
+        var page = $"""
+            Avis n° 2026-203 du 22 septembre 2026
+            relatif à la mobilité professionnelle de Monsieur Jules Leclerc
+            LE PRESIDENT DE LA HAUTE AUTORITE,
+            Rend l’avis suivant :
+            1. Le ministre des finances a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle de
+            Monsieur Jules Leclerc, qui a exercé, du 8 juillet 2022 au {firstEnd}, les fonctions de
+            directeur de cabinet chargé des relations avec les élus au sein du cabinet de Madame Louise Martin,
+            alors ministre de l’économie, des finances et de l’industrie puis, {secondPeriod},
+            les mêmes fonctions au sein du cabinet de Madame Jeanne Durand, alors ministre des transports et de la mer{continuation}.
+            I. La saisine
+            """;
+
+        var subject = HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn);
+        if (!accepted)
+        {
+            Assert.Null(subject);
+            return;
+        }
+
+        const string title = "directeur de cabinet chargé des relations avec les élus";
+        const string firstCabinet = "cabinet de Madame Louise Martin, alors ministre de l'économie, des finances et de l'industrie";
+        const string secondCabinet = "cabinet de Madame Jeanne Durand, alors ministre des transports et de la mer";
+        var applicant = Assert.IsType<HatvpMobilitySubject>(subject);
+        var offices = applicant.Offices;
+        Assert.Collection(offices, first =>
+        {
+            Assert.Equal($"{title} au sein du {firstCabinet}", first.Title);
+            Assert.Equal(firstCabinet, first.Organization);
+            Assert.Equal((new DateOnly(2022, 7, 8), "day"), (first.StartsOn!.Value, first.StartsOn.Precision));
+            Assert.Equal((new DateOnly(2024, 1, 11), "day"), (first.EndsOn!.Value, first.EndsOn.Precision));
+            Assert.Equal("Page 1, paragraphe 1, phrase 1, proposition 1", first.Locator);
+        }, second =>
+        {
+            Assert.Equal($"{title} au sein du {secondCabinet}", second.Title);
+            Assert.Equal(secondCabinet, second.Organization);
+            Assert.Equal((new DateOnly(2024, 2, 9), "day"), (second.StartsOn!.Value, second.StartsOn.Precision));
+            Assert.Equal((new DateOnly(2024, 9, 21), "day"), (second.EndsOn!.Value, second.EndsOn.Precision));
+            Assert.Equal("Page 1, paragraphe 1, phrase 1, proposition 2", second.Locator);
+        });
+        var composite = Assert.IsType<HatvpFormerOffice>(offices[0].SupersededComposite);
+        Assert.Same(composite, offices[1].SupersededComposite);
+        var previousOrganization = $"{firstCabinet} puis, {secondPeriod}, les mêmes fonctions au sein du {secondCabinet}";
+        Assert.Equal(previousOrganization, composite.Organization);
+        Assert.Equal($"{title} au sein du {previousOrganization}", composite.Title);
+        Assert.Equal((offices[0].StartsOn, offices[0].EndsOn), (composite.StartsOn, composite.EndsOn));
+
+        var opinion = CatalogueOpinion();
+        var result = new HatvpMobilityOpinion("pdf-sha256", DateTimeOffset.UtcNow, applicant);
+        var previous = HatvpMobilityOpinionObservations.BuildSnapshot(opinion, result with
+        {
+            Subject = applicant with { Offices = [composite] }
+        });
+        var previousPosition = Assert.Single(previous.Observations.OfType<PositionObservation>());
+        var previousOrganizationKey = Assert.Single(previous.Observations.OfType<OrganizationObservation>()).Evidence.ExternalId;
+        var current = HatvpMobilityOpinionObservations.BuildSnapshot(opinion, result);
+        Assert.All(current.Observations.OfType<PositionObservation>(), position =>
+        {
+            Assert.Contains(new ObservationWithdrawalKey("observation", previousPosition.Evidence.ExternalId),
+                position.Evidence.WithdrawalKeys!);
+            Assert.Contains(new ObservationWithdrawalKey("observation", previousOrganizationKey),
+                position.Evidence.WithdrawalKeys!);
+            Assert.All(previousPosition.Evidence.WithdrawalKeys!, key =>
+                Assert.Contains(key, position.Evidence.WithdrawalKeys!));
+        });
+    }
+
+    [Theory]
     [InlineData("consultante (périmètre international)", true)]
     [InlineData("salariée (périmètre international)", false)]
     [InlineData("consultante (périmètre international ou national)", false)]

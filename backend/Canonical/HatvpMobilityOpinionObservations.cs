@@ -8,7 +8,7 @@ namespace Demotrack.Canonical;
 internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConnector connector)
 {
     public const string Source = HatvpMobilityOpinionConnector.Source;
-    internal const int MappingVersion = 32;
+    internal const int MappingVersion = 33;
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
     public static bool IsCandidate(EthicsOpinionObservation opinion) =>
@@ -55,7 +55,7 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
             var positions = new HashSet<string>(StringComparer.Ordinal);
             foreach (var office in subject.Offices)
             {
-                var organizationKey = $"{documentKey}:organization:{Hash(ObservationNames.Normalize(office.Organization))}";
+                var organizationKey = OfficeOrganizationKey(documentKey, office);
                 if (organizations.Add(organizationKey))
                 {
                     observations.Add(new OrganizationObservation(new ObservationEvidence(organizationKey, office.Locator,
@@ -64,14 +64,17 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
                         office.Kind == "ministerial_cabinet" ? "cabinet ministériel" : null, [], []));
                 }
 
-                var normalizedTitle = ObservationNames.Normalize(office.Title);
-                var positionKey = $"{documentKey}:office:{Hash($"{normalizedTitle}|{DateKey(office.StartsOn)}|{DateKey(office.EndsOn)}")}";
+                var positionKey = OfficeKey(documentKey, office);
                 if (positions.Add(positionKey))
                 {
-                    var legacyTitle = office.HadCommaBeforePeriod ? office.Title + "," : office.Title;
-                    var legacyKey = $"{documentKey}:office:{Hash($"{legacyTitle}|{office.StartsOn?.Raw}|{office.EndsOn?.Raw}")}";
+                    ObservationWithdrawalKey[] withdrawalKeys = office.SupersededComposite is { } composite
+                        ? [..officeKeys, new("observation", LegacyOfficeKey(documentKey, office)),
+                            new("observation", OfficeKey(documentKey, composite)),
+                            new("observation", LegacyOfficeKey(documentKey, composite)),
+                            new("observation", OfficeOrganizationKey(documentKey, composite))]
+                        : [..officeKeys, new("observation", LegacyOfficeKey(documentKey, office))];
                     var evidence = new ObservationEvidence(positionKey, office.Locator, "official_record", opinion.OpinionOn,
-                        office.References, WithdrawalKeys: [..officeKeys, new("observation", legacyKey)]);
+                        office.References, WithdrawalKeys: withdrawalKeys);
                     observations.Add(new PositionObservation(evidence, personKey, organizationKey, office.Title,
                         office.Kind, "ended", office.StartsOn?.Value, office.EndsOn?.Value, office.StartsOn?.Precision,
                         office.EndsOn?.Precision, office.StartsOn?.Raw, office.EndsOn?.Raw));
@@ -130,6 +133,18 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
 
         return new ObservationSnapshot(Source, document, observations, observations.Count, 0, NoMinimumCoverage,
             PublicationScope: scope);
+    }
+
+    private static string OfficeOrganizationKey(string documentKey, HatvpFormerOffice office) =>
+        $"{documentKey}:organization:{Hash(ObservationNames.Normalize(office.Organization))}";
+
+    private static string OfficeKey(string documentKey, HatvpFormerOffice office) =>
+        $"{documentKey}:office:{Hash($"{ObservationNames.Normalize(office.Title)}|{DateKey(office.StartsOn)}|{DateKey(office.EndsOn)}")}";
+
+    private static string LegacyOfficeKey(string documentKey, HatvpFormerOffice office)
+    {
+        var title = office.HadCommaBeforePeriod ? office.Title + "," : office.Title;
+        return $"{documentKey}:office:{Hash($"{title}|{office.StartsOn?.Raw}|{office.EndsOn?.Raw}")}";
     }
 
     private static string? DateKey(HatvpOfficeDate? date) => date is null
