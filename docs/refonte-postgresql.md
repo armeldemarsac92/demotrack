@@ -1266,6 +1266,18 @@ La migration 221 conserve les clés de recherche de chaque piste de mobilité av
 
 Sur le corpus de qualification, un état antérieur simulé portait des clés qui avaient perdu leur piste. La réconciliation a retiré ces demandes et rétabli les clés des pistes encore visibles. La demande du SIREN partagé est restée active grâce à un second déclarant. L’employeur dont la demande était devenue obsolète a conservé son bail en cours, et deux demandes indépendantes ont gardé leurs entrées. Le remplacement simulé d’un rapport a conservé les clés des pistes déjà enregistrées. Une nouvelle révision après préparation a invalidé le périmètre et déclenché une reprise complète au passage suivant. Les essais ont été annulés. Les 220 scripts disponibles jusqu’à la migration 221 s’appliquent sur une base vierge.
 
+## Rejeu de la pile locale du 9 décembre 2026
+
+Le binaire Release a repris le corpus restauré à la migration 221. Le worker a terminé le réexamen des preuves au démarrage et le relais RabbitMQ a repris avec la planification désactivée. Trois exécutions de la commande d’enrichissement, sans numéro d’avis fourni, ont sélectionné les avis 2025-394, 2025-395 et 2026-A-172. Les lots 310 à 312 sont vides et chacun a obtenu son reçu. Ces trois avis n’ont produit aucune nouvelle fonction exploitable par le lecteur.
+
+L’avis 2025-A-167 a ensuite été rejoué comme contrôle ciblé d’un cas connu. La file a sélectionné cet avis, le connecteur a téléchargé le PDF officiel, et le worker a reçu le lot 313 par RabbitMQ. La projection a enregistré un lien nominatif et une fonction de cabinet corroborée par deux avis. Le contrôle ciblé ne compte pas dans l’échantillon sélectionné par la file ordinaire. [Avis HATVP de 2025](https://www.hatvp.fr/wordpress/wp-content/uploads/2025/06/2025-A-167-Justine-Soussan.pdf)
+
+La lecture d’identité part désormais des paires projetées et consulte les vues de preuve enregistrées. Les fonctions et la chronologie identifient les profils membres avant de lire leurs positions, dans le même instantané PostgreSQL. L’API a restitué la référence et les deux pièces depuis le profil canonique et son alias, ainsi qu’une seule fonction pour la période commune. Next.js a rendu la chronologie avec la date de fin. La route des fonctions a aussi restitué le mandat d’un conseiller régional du jeu de données francilien.
+
+Après le rejeu, `quality` a compté 148 009 identités sources publiques, 147 391 identités canoniques publiques, 637 décisions confirmées, trois candidates ambiguës et 81 positions avec une preuve de nomination courante. Il a relevé zéro décision confirmée sans preuve courante, zéro écart entre les preuves de nomination attendues et projetées et aucun lot en attente de reçu. Les 224 scripts jusqu’à la migration 225 ont été appliqués sur une base vierge avec le binaire Release.
+
+Le voisinage du graphe a répondu HTTP 503 pour l’alias dans cet essai. Un appel direct à froid à la fiche a également répondu HTTP 500 après expiration du délai SQL. La fiche a répondu HTTP 200 lors du parcours de vérification qui a précédé le rendu Next.js. Les mesures de performance restent en pause.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

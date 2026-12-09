@@ -84,6 +84,16 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
             cancellationToken: cancellationToken));
         var rows = (await connection.QueryAsync<IdentityLinkRow>(new CommandDefinition("""
+            WITH pairs AS MATERIALIZED (
+                SELECT canonical_id, alias_id FROM knowledge.identity_publication_link WHERE canonical_id = @id
+                UNION
+                SELECT canonical_id, alias_id FROM knowledge.identity_publication_link WHERE alias_id = @id
+            ), public_links AS MATERIALIZED (
+                SELECT proof.*
+                FROM pairs
+                CROSS JOIN LATERAL read_model.visible_identity_links_for_pair(pairs.canonical_id, pairs.alias_id) AS proof
+                WHERE read_model.identity_link_allows_publication(pairs.canonical_id, pairs.alias_id)
+            )
             SELECT coalesce(proof.canonical_id, requested.entity_id) AS CanonicalId, proof.alias_id AS AliasId,
                    proof.claim_observation_id AS ClaimEvidenceId, proof.decision_observation_id AS DecisionEvidenceId,
                    CASE WHEN proof.claim_observation_id IS NOT NULL THEN proof.canonical_locator END AS ClaimLocator,
@@ -106,7 +116,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                        alias_doc.id AS alias_document_id, alias_doc.external_id AS alias_document_key,
                        alias_doc.source AS alias_source, documentary.proof_json AS hatvp_proof_json,
                        NULL::text AS documentary_proofs_json
-                FROM read_model.identity_link AS link
+                FROM public_links AS link
                 JOIN ingestion.observation AS canonical ON canonical.id = link.canonical_observation_id
                 JOIN ingestion.batch AS canonical_batch ON canonical_batch.id = canonical.batch_id
                 LEFT JOIN ingestion.observation_document AS canonical_piece ON canonical_piece.observation_id = canonical.id
@@ -134,7 +144,6 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                       AND (document.canonical_id, document.alias_id) = (link.canonical_id, link.alias_id)
                     LIMIT 1
                 ) AS documentary ON true
-                WHERE link.canonical_id = @id OR link.alias_id = @id
             ) AS proof ON true
             WHERE requested.entity_id = @id
             ORDER BY proof.alias_id, proof.canonical_observation_id, proof.alias_observation_id, proof.rule_version

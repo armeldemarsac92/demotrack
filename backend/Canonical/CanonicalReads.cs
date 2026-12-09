@@ -326,6 +326,29 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         // A single profile does not benefit from compiling all the documentary view branches.
         await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
             cancellationToken: cancellationToken));
+        var members = (await connection.QueryAsync<PositionMember>(new CommandDefinition("""
+            WITH root AS MATERIALIZED (
+                SELECT * FROM read_model.resolve_graph_node(@id)
+            )
+            SELECT member.entity_id AS MemberId, root.entity_id AS CanonicalId, root.kind
+            FROM root CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
+            UNION
+            SELECT member.entity_id, root.entity_id, root.kind
+            FROM root CROSS JOIN LATERAL read_model.legal_unit_graph_registrant(
+                CASE WHEN root.kind = 'organization' THEN root.entity_id END
+            ) AS member(entity_id)
+            WHERE member.entity_id IS NOT NULL
+            UNION
+            SELECT member.entity_id, root.entity_id, root.kind
+            FROM root CROSS JOIN LATERAL read_model.lobbying_graph_legal_unit(
+                CASE WHEN root.kind = 'organization' THEN root.entity_id END
+            ) AS member(entity_id)
+            WHERE member.entity_id IS NOT NULL
+            """, new { id }, transaction, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+        if (members.Count == 0)
+            return [];
+
+        var root = members[0];
         const string startDate = "coalesce(visible.effective_from, DATE '0001-01-01')";
         const string observedDate = "coalesce(visible.observed_on, DATE '0001-01-01')";
         // Keep the cursor floor as text until PostgreSQL casts it. Npgsql maps DateOnly.MinValue to infinity.
@@ -343,33 +366,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
               to_char(coalesce(position.observed_on, DATE '0001-01-01'), 'YYYY-MM-DD') || '/' || position.observation_id AS ChronologyCursor
             """;
         var command = new CommandDefinition(
-            """
-            WITH root AS MATERIALIZED (
-                SELECT * FROM read_model.resolve_graph_node(@id)
-            ), entity_members AS MATERIALIZED (
-                SELECT member.entity_id, root.entity_id AS canonical_id, root.kind FROM root
-                CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
-                UNION
-                SELECT member.entity_id, root.entity_id, root.kind FROM root
-                CROSS JOIN LATERAL read_model.legal_unit_graph_registrant(
-                    CASE WHEN root.kind = 'organization' THEN root.entity_id END
-                ) AS member(entity_id)
-                WHERE member.entity_id IS NOT NULL
-                UNION
-                SELECT member.entity_id, root.entity_id, root.kind FROM root
-                CROSS JOIN LATERAL read_model.lobbying_graph_legal_unit(
-                    CASE WHEN root.kind = 'organization' THEN root.entity_id END
-                ) AS member(entity_id)
-                WHERE member.entity_id IS NOT NULL
-            )
-
-            """ + "\n" + PositionEvidenceFields + (chronological ? cursorProjection : "") + "\n" + $$"""
+            PositionEvidenceFields + (chronological ? cursorProjection : "") + "\n" + $$"""
             FROM (
                 SELECT position.* FROM (
                     SELECT DISTINCT ON (evidence.observation_id) evidence.*
                     FROM (
                         SELECT direct.*
-                        FROM entity_members AS member
+                        FROM unnest(@memberIds::uuid[]) AS member(entity_id)
                         JOIN LATERAL (
                             SELECT visible.*
                             FROM read_model.projected_position AS candidate
@@ -384,9 +387,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                               AND CASE WHEN candidate.source IN ('lobbying', 'documented-transitions')
                                           AND candidate.person_id = member.entity_id
                                   THEN NOT read_model.is_redundant_documented_position(
-                                      member.canonical_id, candidate.person_id, candidate.observation_id)
+                                      @CanonicalId, candidate.person_id, candidate.observation_id)
                                   ELSE true END
-                              AND CASE WHEN member.kind = 'person' AND candidate.person_id = member.entity_id
+                              AND CASE WHEN @Kind = 'person' AND candidate.person_id = member.entity_id
                                             AND visible.position_kind = 'ministerial_cabinet'
                                   THEN NOT EXISTS (
                                       SELECT FROM read_model.current_cabinet_position_corroboration(candidate.observation_id) AS fact
@@ -400,8 +403,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                         UNION ALL
 
                         SELECT bound.*
-                        FROM root
-                        JOIN entity_members AS member ON root.kind = 'organization'
+                        FROM unnest(@memberIds::uuid[]) AS member(entity_id)
                         JOIN LATERAL (
                             SELECT visible.*
                             FROM read_model.corporate_mandate_organization AS mandate
@@ -414,7 +416,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                                   AND person_id = candidate.person_id AND organization_id IS NOT DISTINCT FROM candidate.organization_id
                                 LIMIT 1
                             ) AS visible ON true
-                            WHERE mandate.legal_unit_id = member.entity_id
+                            WHERE @Kind = 'organization' AND mandate.legal_unit_id = member.entity_id
                               AND {{mandateAfterFilter}}
                             ORDER BY {{mandateOrder}} LIMIT @limit
                         ) AS bound ON true
@@ -424,7 +426,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                 ORDER BY {{resultOrder}} LIMIT @limit
             ) AS position
             """ + "\n" + PositionEvidenceJoins + "\nORDER BY " + resultOrder,
-            new { id, after, limit, start, observation }, transaction, commandTimeout: 2, cancellationToken: cancellationToken);
+            new { memberIds = members.Select(member => member.MemberId).ToArray(), root.CanonicalId, root.Kind, after, limit, start, observation },
+            transaction, commandTimeout: 2, cancellationToken: cancellationToken);
         var rows = chronological
             ? await connection.QueryAsync<PositionDetail, string, PositionDetail>(command,
                 (position, cursor) => position with { ChronologyCursor = cursor }, splitOn: "ChronologyCursor")
@@ -638,6 +641,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         public string? ChronologyCursor { get; init; }
     }
     internal sealed record CorporateMandateOrganization(Guid LegalUnitId, string Name, string Siren);
+    private sealed record PositionMember(Guid MemberId, Guid CanonicalId, string Kind);
     private sealed record CollaborationDetail(long EvidenceId, Guid PersonId, string PersonName, Guid EmployerPersonId,
         Guid OrganizationId, long EmployerPositionEvidenceId, string PositionKind, string TemporalStatus,
         DateOnly? ObservedOn, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, string Source, long Revision,
