@@ -1577,6 +1577,21 @@ Le lecteur 33 sépare deux périodes au jour près lorsque l’avis réattribue 
 
 Le réexamen a confirmé une nomination à partir des pièces déjà stockées. Le rejeu complet du périmètre présentant la fonction composite a retrouvé deux périodes, du 23 septembre au 23 décembre 2024 puis du 24 décembre 2024 au 12 octobre 2025. Le PDF correspond à son empreinte archivée et la révision 330 a reçu son acquittement. Le premier poste a obtenu une nomination confirmée. Le second conserve sa période attestée par l’avis et reste sans rapprochement à un acte. Pour chacune des deux nouvelles confirmations, la route locale des décisions a répondu HTTP 200 et le contrôle de pagination a retrouvé l’acte attendu. Ce passage qualifie la régression sur des observations déjà présentes dans le corpus.
 
+## Qualification de la proposition de fusion consolidée
+
+L’arbre applicatif `01ac78e` reprend la bascule PostgreSQL de `7ed1dddefd23a55dd0f32cc2ac0149ffee42d473` et les changements de résolution, de collecte et de lecture décrits dans ce rapport. La qualification locale couvre la proposition de fusion de la branche de refonte. [PR #84](https://github.com/armeldemarsac92/demotrack/pull/84)
+
+| Domaine | Qualification |
+|---|---|
+| Composants conservés | PostgreSQL, stockage des observations et des éditions, journal d’événements, outbox, consommateur RabbitMQ, modèles de lecture et interface Next.js. |
+| Résolution et faits | Les règles enregistrent les candidats, leurs preuves et leurs transitions dans le registre commun. Les projections utilisent les décisions et les pièces courantes. Les tests de retrait couvrent aussi les fonctions consolidées qui possèdent plusieurs pièces. |
+| Intégration modulaire | Le Répertoire national des élus et l’annuaire régional sont passés par les mêmes observations de mandat et de fonction. Dans le périmètre commun, 182 mandats corroborés conservent leurs identifiants. |
+| Découverte autonome | Trois premières confirmations par SIREN sont attribuées au passage ordinaire du worker qui a introduit les pièces. Les deux parcours professionnels indépendants déjà décrits disposent de niveaux de traçabilité différents. La provenance du plus ancien précède son enregistrement par lot. |
+| Qualification logicielle | Les 544 tests .NET du dépôt passent et le build de production Next.js aboutit. Le binaire Release applique la migration 251 sur une base PostgreSQL 18 vierge et `/health` répond HTTP 200. |
+| Qualification intégrée | Sur la copie restaurée, l’API, le worker RabbitMQ et le frontend de production ont utilisé les mêmes projections. La fiche de décisions a rendu l’article JORF attendu. Les exports JSON et CSV ont répondu HTTP 200 avec une ligne pour la recherche par SIREN. |
+
+La qualification des exports couvre la recherche par SIREN. Le contrôle par source seule est resté sans réponse dans le délai de huit secondes du client de test. La consultation du rapprochement depuis un déclarant reste également à qualifier. Les essais de performance PostgreSQL sur le corpus complet restent en pause.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
