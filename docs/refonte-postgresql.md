@@ -1485,6 +1485,12 @@ Après application de la migration par le binaire Release, l’API locale a renv
 
 La commande `quality` a terminé sur le corpus restauré avec zéro décision contrôlée sans preuve courante, zéro publication en attente d’acquittement et zéro écart entre les preuves de nomination attendues et projetées.
 
+### Liste des décisions depuis une fiche d’identité
+
+La migration 250 fait partir la lecture des décisions des liens déjà projetés pour l’identité demandée. Chaque règle peut indiquer la vue qui associe ses liens aux décisions qu’elle atteste. L’adaptateur gouvernemental vérifie les dossiers du seul ancrage demandé, conserve l’exclusion des deux membres et accepte une décision si au moins un lien du dossier reste publiable. La lecture déduplique les actes et conserve le curseur exclusif.
+
+La comparaison sur le corpus restauré retrouve les 87 décisions liées aux 83 fiches et les mêmes résultats sur 166 lectures avec ou sans curseur. L’exclusion du déclarant a masqué la décision même lorsque le lien vers le JORF restait projeté. Le retrait de l’acte l’a aussi masquée. Dans un essai annulé, un adaptateur temporaire a fourni une seule décision pour deux liens, sans modifier la lecture commune. L’API locale a renvoyé HTTP 200 et le résultat attendu avec et sans curseur pour un dossier gouvernemental et un rattachement nominal sélectionnés par leur type de preuve.
+
 ## Contrôle des preuves d’identité par règle et version
 
 La migration 240 fait partir le contrôle `quality` de toutes les décisions d’identité confirmées. Chaque version de règle peut enregistrer la vue qui vérifie ses pièces courantes. Une preuve doit correspondre aux deux identités et aux deux observations de la décision. Le rapport indique la méthode, la version, le nombre de décisions concernées et le motif. Il distingue une vérification indisponible d’une preuve courante manquante.
