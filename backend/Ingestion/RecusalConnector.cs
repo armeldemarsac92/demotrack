@@ -1,6 +1,4 @@
-using System.Formats.Tar;
 using System.Globalization;
-using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,10 +13,15 @@ internal sealed record RegisteredRecusal(string Id, string ActNumber, string Rol
     SourceDocument Document, string Locator, string ReferenceUrl);
 
 internal sealed record RecusalRegister(RegisteredRecusal[] Decrees, int Rejected, int Duplicates,
-    DateTimeOffset ProviderUpdatedAt);
+    DateTimeOffset ProviderUpdatedAt, SourceDocument Document);
 
 internal sealed record HistoricalRecusal(string Id, string ActNumber, string Role, string Scope, string TransferTo,
-    string SignedAt, SourceDocument Document, string Locator, string ReferenceUrl, string? EffectiveAt, string Passage);
+    string SignedAt, SourceDocument Document, string Locator, string ReferenceUrl, string RegisteredReferenceUrl,
+    string? EffectiveAt, string Passage, string LegalBasis);
+
+internal sealed record HistoricalRecusalCollection(string ArchiveName, DateTime EditionOrder, string CollectedAt,
+    DateTimeOffset ProviderUpdatedAt, string RegisterSha256, IReadOnlyList<HistoricalRecusal> Measures,
+    int RegisteredEligible, int Ambiguous, int Missing, int Unsupported, int RegisterRejected, int RegisterDuplicates);
 
 internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -28,37 +31,6 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
     private const int MaxRegisterBytes = 2 * 1024 * 1024;
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly string[] DecreeTags = ["Decret_conflit_2", "Decret_conflit_2_1", "Decret_conflit_2_2"];
-    private static readonly RecusalSelection[] Selections =
-    [
-        new("JORFTEXT000052473212", "JORFARTI000052473216", "2025-1039",
-            "Le ministre de l'Europe et des affaires étrangères",
-            "ne connaît pas des actes de toute nature relatifs spécifiquement au groupe Uber ou à la société eXplain.",
-            LegacyArticleId: true),
-        new("JORFTEXT000052473424", "JORFARTI000052473428", "2025-1042",
-            "Le ministre de l'enseignement supérieur, de la recherche et de l'espace",
-            "ne connaît pas des actes de toute nature relatifs à la société CNES Participations.",
-            LegacyArticleId: true),
-        new("JORFTEXT000053626013", "JORFARTI000053626017", "2026-165",
-            "Le ministre des transports",
-            "ne connaît pas de toute décision concernant directement l'association « Avenir Transports ».",
-            TransferQualifier: " du ministre des transports à l'égard de cette association", LegacyArticleId: true),
-        new("JORFTEXT000051672401", "JORFARTI000051672405", "2025-475",
-            "Le ministre auprès de la ministre d'État, ministre de l'éducation nationale, de l'enseignement supérieur et de la recherche, chargé de l'enseignement supérieur et de la recherche",
-            "ne connaît pas des actes de toute nature relatifs à la société CNES Participations.",
-            TransferTo: "ministre d'État, ministre de l'éducation nationale, de l'enseignement supérieur et de la recherche",
-            RecipientArticle: "la", LegalBasis: "2-2"),
-        new("JORFTEXT000051745498", "JORFARTI000051745501", "2025-543",
-            "La ministre auprès de la ministre du travail, de la santé, des solidarités et des familles, chargée du travail et de l'emploi",
-            "ne connaît pas des actes de toute nature relatifs à la société Unibail-Rodamco-Westfield.",
-            TransferTo: "ministre du travail, de la santé, des solidarités et des familles",
-            RecipientArticle: "la", LegalBasis: "2-2", ScopeSeparator: ", "),
-        new("JORFTEXT000052820347", "JORFARTI000052820350", "2025-1104",
-            "La ministre déléguée auprès de la ministre de la transition écologique, de la biodiversité et des négociations internationales sur le climat et la nature, chargée de la mer et de la pêche",
-            "ne connaît pas des actes de toute nature relatifs : - au Yacht Club de France ; - à l'Institut français de la mer ; - à l'Académie de marine.",
-            TransferTo: "ministre de la transition écologique, de la biodiversité et des négociations internationales sur le climat et la nature",
-            RecipientArticle: "la", LegalBasis: "2-2", ScopeSeparator: ", ",
-            TransferQualifier: " de la ministre déléguée à l'égard de ces entités")
-    ];
 
     public async Task<RecusalRegister> ReadAsync(CancellationToken cancellationToken)
     {
@@ -147,8 +119,7 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
                 }
 
                 var header = DecreeTitle().Match(title);
-                if (!header.Success || !DateOnly.TryParseExact(header.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal),
-                        "d MMMM yyyy", French, DateTimeStyles.None, out var date) || role.Length == 0 ||
+                if (ReadSignatureDate(header) is not { } date || role.Length == 0 ||
                     !Uri.TryCreate(link, UriKind.Absolute, out var reference) ||
                     reference is not { Scheme: "https", IsDefaultPort: true, Host: "www.legifrance.gouv.fr", UserInfo.Length: 0,
                         Fragment.Length: 0, Query: "" or "?isSuggest=true" } || !DecreePath().IsMatch(reference.AbsolutePath))
@@ -158,10 +129,9 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
                 }
 
                 var number = header.Groups["number"].Value;
-                var historical = Selections.SingleOrDefault(selection => selection.ActNumber == number);
-                var id = historical?.Id ?? RegisterId(number);
-                records.Add(new RegisteredRecusal(id, number, role, date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    document, $"Export XML du registre, décret n° {number}", reference.AbsoluteUri));
+                records.Add(new RegisteredRecusal($"{Source}:decret:{number}", number, role,
+                    date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    document, $"Export XML du registre, décret n° {number}", reference.OriginalString));
             }
         }
 
@@ -175,158 +145,100 @@ internal sealed partial class RecusalConnector(IHttpClientFactory clients, TimeP
 
             return decree with { Role = string.Join(" · ", group.Select(record => record.Role).Distinct(StringComparer.Ordinal)) };
         }).ToArray();
-        return new RecusalRegister(decrees, rejected, records.Count - decrees.Length, providerUpdatedAt);
+        return new RecusalRegister(decrees, rejected, records.Count - decrees.Length, providerUpdatedAt, document);
     }
 
     [GeneratedRegex(@"\ADécret n[°º] (?<number>[0-9]{4}-[0-9]+) du (?<date>[0-9]{1,2}(?:er)? [\p{L}]+ [0-9]{4})(?:\s|\.|\z)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex DecreeTitle();
 
-    [GeneratedRegex(@"\A/(?:eli/decret/[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}/[A-Z0-9-]+/jo/texte/?|(?:jorf|loda)/id/JORFTEXT[0-9]{12}/?)\z",
+    [GeneratedRegex(@"\A/(?:eli/decret/(?<year>[0-9]{4})/(?<month>[0-9]{1,2})/(?<day>[0-9]{1,2})/(?<reference>[A-Z0-9-]+)/jo/texte/?|(?:jorf|loda)/id/(?<cid>JORFTEXT[0-9]{12})/?)\z",
         RegexOptions.CultureInvariant, 1000)]
     private static partial Regex DecreePath();
 
-    public async Task<IReadOnlyList<HistoricalRecusal>> ReadHistoricalAsync(CancellationToken cancellationToken)
+    public async Task<HistoricalRecusalCollection> ReadHistoricalAsync(CancellationToken cancellationToken)
     {
+        var register = await ReadAsync(cancellationToken);
         using var client = clients.CreateClient(Source);
-        var articleIds = Selections.Select(selection => selection.ArticleId).ToHashSet(StringComparer.Ordinal);
-        var (archiveName, articles) = await JorfConnector.ReadStockArticlesAsync(client, articleIds, cancellationToken);
-        using var parse = Telemetry.Activities.StartActivity("ingestion.parse");
-        parse?.SetTag("source", Source);
-        return Selections.Select(selection => ReadMeasure(selection, archiveName, articles[selection.ArticleId])).ToArray();
+        return await JorfConnector.ReadStockRecusalsAsync(client, register,
+            clock.GetUtcNow().ToString("O"), cancellationToken);
     }
 
-    private HistoricalRecusal ReadMeasure(RecusalSelection selection, string archiveName, byte[] payload)
+    internal static bool MatchesArchiveReference(RegisteredRecusal decree, string cid, string? nor)
     {
-        using var stream = new MemoryStream(payload, writable: false);
-        using var reader = XmlReader.Create(stream, new XmlReaderSettings
+        var link = DecreePath().Match(new Uri(decree.ReferenceUrl).AbsolutePath);
+        if (link.Groups["cid"].Success)
         {
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null,
-            MaxCharactersInDocument = 64 * 1024
-        });
-        var article = XElement.Load(reader);
-        var metadata = article.Element("META");
-        var common = metadata?.Element("META_COMMUN");
-        var context = article.Element("CONTEXTE")?.Element("TEXTE");
-        var title = context?.Elements("TITRE_TXT").FirstOrDefault(element => (string?)element.Attribute("id_txt") == selection.ActId)?.Value;
-        var content = article.Element("BLOC_TEXTUEL")?.Element("CONTENU");
-        var passage = CollapseWhitespace(string.Join(' ', content?.DescendantNodes().OfType<XText>().Select(node => node.Value) ?? []));
-        var expectedText = $"{selection.Role}{selection.ScopeSeparator}{selection.Scope} " +
-            $"Conformément à l'article {selection.LegalBasis} du décret du 22 janvier 1959 susvisé, les attributions correspondantes" +
-            $"{selection.TransferQualifier} sont exercées par {selection.RecipientArticle} {selection.TransferTo}.";
-        if (article.Name != "ARTICLE" || (string?)common?.Element("ORIGINE") != "JORF" ||
-            (string?)common?.Element("ID") != selection.ArticleId ||
-            (string?)metadata?.Element("META_SPEC")?.Element("META_ARTICLE")?.Element("NUM") != "1" ||
-            (string?)context?.Attribute("cid") != selection.ActId || (string?)context?.Attribute("nature") != "DECRET" ||
-            (string?)context?.Attribute("num") != selection.ActNumber ||
-            title is null || !title.StartsWith($"Décret n° {selection.ActNumber} du ", StringComparison.Ordinal) ||
-            Normalize(passage) != Normalize(expectedText))
-        {
-            throw new InvalidDataException($"L’article {selection.ArticleId} ne confirme pas la sélection du registre ({selection.ActNumber}).");
+            return cid == link.Groups["cid"].Value;
         }
 
-        var signedAt = ReadDate(context, "date_signature");
-        var publishedAt = ReadDate(context, "date_publi");
-        var effectiveDates = article.Elements("VERSIONS").Elements("VERSION").Elements("LIEN_ART")
-            .Where(link => (string?)link.Attribute("origine") == "LEGI" && (string?)link.Attribute("num") == "1")
-            .Select(link => (string?)link.Attribute("debut")).Where(IsDocumentedDate).Distinct().ToArray();
-        var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
-        var articleUrl = $"https://www.legifrance.gouv.fr/jorf/article_jo/{selection.ArticleId}";
-        var document = new SourceDocument($"{Source}:{selection.ArticleId}:{hash}",
-            "Direction de l’information légale et administrative (DILA)", "JORF – Lois et décrets",
-            selection.ArticleId, articleUrl, title, clock.GetUtcNow().ToString("O"), publishedAt,
-            archiveName, "Licence ouverte Etalab 2.0", hash);
-        var locator = $"Article 1 · {selection.ArticleId} ({archiveName})";
-        return new HistoricalRecusal(selection.Id, selection.ActNumber, selection.Role, selection.Scope,
-            selection.TransferTo, signedAt, document, locator, $"https://www.legifrance.gouv.fr/jorf/id/{selection.ActId}",
-            effectiveDates.Length == 1 ? effectiveDates[0] : null, passage);
+        if (!link.Success)
+        {
+            return false;
+        }
+
+        var year = link.Groups["year"].Value;
+        var month = link.Groups["month"].Value.PadLeft(2, '0');
+        var day = link.Groups["day"].Value.PadLeft(2, '0');
+        var reference = link.Groups["reference"].Value;
+        return $"{year}-{month}-{day}" == decree.SignedAt &&
+            (reference.Contains('-') ? reference == decree.ActNumber : reference == nor);
     }
 
-    private static string ReadDate(XElement context, string attribute)
+    internal static (string Role, string Scope, string TransferTo, string Basis)? ReadArchiveMeasure(
+        string title, RegisteredRecusal decree, string passage)
     {
-        var value = (string?)context.Attribute(attribute);
-        return IsDocumentedDate(value)
-            ? value!
-            : throw new InvalidDataException($"La date {attribute} de l’article de déport est invalide.");
+        var normalizedTitle = Normalize(title);
+        var heading = DecreeTitle().Match(normalizedTitle);
+        if (ReadSignatureDate(heading)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) != decree.SignedAt ||
+            heading.Groups["number"].Value != decree.ActNumber)
+        {
+            return null;
+        }
+
+        var basis = DecreeBasis().Match(normalizedTitle[heading.Length..]);
+        var clause = MeasureClause().Match(Normalize(passage));
+        var role = clause.Groups["role"].Value.TrimEnd(',');
+        var recipient = clause.Groups["recipient"].Value;
+        if (!basis.Success || !clause.Success || clause.Groups["basis"].Value != basis.Groups["basis"].Value ||
+            MultipleOfficeholders().IsMatch(role) || MultipleOfficeholders().IsMatch(recipient))
+        {
+            return null;
+        }
+
+        var holder = clause.Groups["holder"].Value;
+        var office = role[3..];
+        if (holder.Length > 0 && !office.Equals(holder, StringComparison.OrdinalIgnoreCase) &&
+            !office.StartsWith(holder + " ", StringComparison.OrdinalIgnoreCase) &&
+            !office.StartsWith(holder + ",", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return (role, clause.Groups["scope"].Value, recipient, basis.Groups["basis"].Value);
     }
 
-    private static bool IsDocumentedDate(string? value) =>
-        DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) &&
-        date.Year is >= 1990 and < 2999;
+    [GeneratedRegex(@"\Apris en application de l'article (?<basis>2-[12]) du décret n[°º] 59-178 du 22 janvier 1959\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex DecreeBasis();
+
+    private const string Office = @"(?:(?:premier |première )?ministre|secrétaire d'[ÉE]tat|garde des sceaux)";
+
+    [GeneratedRegex(@"\A(?<role>(?:le|la) " + Office + @"\b[^.:;]*?) (?<scope>ne conna[îi]t pas (?:des actes de toute nature relatifs|de toute décision concernant) [^.]+\.) " +
+        @"(?:Conformément à|En application de) l'article (?<basis>2-[12]) du décret (?:n[°º] 59-178 )?du 22 janvier 1959 susvisé, les attributions correspondantes" +
+        @"(?: (?:du|de la) (?<holder>" + Office + @"\b[^.:;]*?)(?: à l'égard de [^.:;]+?)?)? sont exercées par (?:le|la) (?<recipient>" + Office + @"(?: [^.:;]+)?)\.\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex MeasureClause();
+
+    [GeneratedRegex(@"(?:\b(?:et|ou|par)|[,/]) (?:le|la|les|un|une) " + Office + @"\b|\b(?:respectivement|alternativement|conjointement)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex MultipleOfficeholders();
+
+    private static DateOnly? ReadSignatureDate(Match heading) =>
+        heading.Success && DateOnly.TryParseExact(heading.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal),
+            "d MMMM yyyy", French, DateTimeStyles.None, out var date) ? date : null;
 
     private static string Normalize(string value) =>
-        CollapseWhitespace(value.Replace('’', '\'')).Normalize(NormalizationForm.FormC);
-
-    private static string CollapseWhitespace(string value) =>
-        string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-    private static string RegisterId(string actNumber) => $"{Source}:decret:{actNumber}";
-
-    private sealed record RecusalSelection(string ActId, string ArticleId, string ActNumber, string Role, string Scope,
-        string TransferTo = "Premier ministre", string RecipientArticle = "le", string LegalBasis = "2-1",
-        string ScopeSeparator = " ", string? TransferQualifier = null, bool LegacyArticleId = false)
-    {
-        // Les trois déports vérifiés initialement conservent les identifiants utilisés par leurs retraits.
-        public string Id => LegacyArticleId ? $"{Source}:{ArticleId}" : RegisterId(ActNumber);
-    }
-}
-
-internal sealed partial class JorfConnector
-{
-    internal static async Task<(string ArchiveName, IReadOnlyDictionary<string, byte[]> Articles)> ReadStockArticlesAsync(
-        HttpClient client, IReadOnlySet<string> articleIds, CancellationToken cancellationToken)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        var (archiveName, _) = await FindLatestStockAsync(client, timeout.Token);
-        using var download = Telemetry.Activities.StartActivity("ingestion.download");
-        download?.SetTag("source", RecusalConnector.Source);
-        using var response = await OpenStockResponseAsync(client, ExportBaseUrl + archiveName, timeout.Token);
-        if (response.Content.Headers.ContentLength is <= 0 or > MaxStockBytes)
-        {
-            throw new InvalidDataException("Le fichier de stock JORF a une taille invalide.");
-        }
-
-        await using var input = await response.Content.ReadAsStreamAsync(timeout.Token);
-        using var archive = new StockReadStream(input, MaxStockBytes, timeout.Token);
-        using var gzip = new GZipStream(archive, CompressionMode.Decompress, leaveOpen: true);
-        using var tar = new StockReadStream(gzip, MaxStockTarBytes, timeout.Token);
-        using var reader = new TarReader(tar, leaveOpen: true);
-        const string prefix = "jorf/global/article/JORF/ARTI/";
-        var articles = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        while (articles.Count < articleIds.Count && await reader.GetNextEntryAsync(cancellationToken: timeout.Token) is { } entry)
-        {
-            timeout.Token.ThrowIfCancellationRequested();
-            if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile) ||
-                !entry.Name.StartsWith(prefix, StringComparison.Ordinal) ||
-                !entry.Name.EndsWith(".xml", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var id = Path.GetFileNameWithoutExtension(entry.Name);
-            if (!articleIds.Contains(id))
-            {
-                continue;
-            }
-
-            if (entry.Length is <= 0 or > 64 * 1024 || entry.DataStream is not { } entryData)
-            {
-                throw new InvalidDataException($"L’article JORF {id} a une taille invalide.");
-            }
-
-            var payload = new byte[(int)entry.Length];
-            await entryData.ReadExactlyAsync(payload, timeout.Token);
-            articles.Add(id, payload);
-        }
-
-        Telemetry.DownloadBytes.Add(archive.BytesRead, new KeyValuePair<string, object?>("source", RecusalConnector.Source));
-        if (articles.Count != articleIds.Count)
-        {
-            throw new InvalidDataException($"Des articles de déport manquent dans le stock JORF {archiveName}.");
-        }
-
-        return (archiveName, articles);
-    }
+        string.Join(' ', value.Replace('’', '\'').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Normalize(NormalizationForm.FormC);
 }

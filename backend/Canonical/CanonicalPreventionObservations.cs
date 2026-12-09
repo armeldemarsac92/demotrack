@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Dapper;
 using Demotrack.Ingestion;
+using Npgsql;
 
 namespace Demotrack.Canonical;
 
@@ -39,7 +41,7 @@ internal sealed class EthicsObservations(EthicsConnector connector) : ISourceCon
     }
 }
 
-internal sealed class RecusalObservations(RecusalConnector connector) : ISourceConnector
+internal sealed class RecusalObservations(RecusalConnector connector, NpgsqlDataSource dataSource) : ISourceConnector
 {
     public string SourceKey => RecusalConnector.Source;
 
@@ -51,53 +53,95 @@ internal sealed class RecusalObservations(RecusalConnector connector) : ISourceC
         if (register.Decrees.Length == 0 || register.Rejected > received * 0.2)
             throw new InvalidDataException("La couverture du registre des déports est anormalement réduite.");
 
+        var knownKeys = await RecusalLegacyKeys.ReadAsync(dataSource, cancellationToken);
         var source = register.Decrees[0].Document;
         var updatedAt = register.ProviderUpdatedAt.ToUniversalTime();
         var document = new ObservationDocument(
-            source.ExternalId, updatedAt.ToString("O", CultureInfo.InvariantCulture), source.Producer,
+            source.ExternalId, updatedAt.ToString("O", CultureInfo.InvariantCulture) + ":rules:2", source.Producer,
             source.Title, source.Url, source.License, PreventionDocuments.CollectedAt(source),
             PublishedOn: null, source.Sha256, updatedAt);
-        var observations = register.Decrees.Select(decree => new RecusalObservation(
-            new ObservationEvidence(decree.Id, decree.Locator, "official_record", DateOnly.FromDateTime(updatedAt.UtcDateTime),
-                [decree.ReferenceUrl]), decree.ActNumber, decree.Role, PreventionDocuments.Date(decree.SignedAt),
-            decree.ReferenceUrl)).ToArray();
+        var observations = register.Decrees.Select(decree =>
+        {
+            var signedOn = PreventionDocuments.Date(decree.SignedAt);
+            var key = knownKeys.GetValueOrDefault((decree.ActNumber, signedOn), decree.Id);
+            var evidence = new ObservationEvidence(key, decree.Locator, "official_record", DateOnly.FromDateTime(updatedAt.UtcDateTime),
+                [decree.ReferenceUrl], WithdrawalKeys: RecusalLegacyKeys.WithdrawalAliases(key, decree.Id));
+            return new RecusalObservation(evidence, decree.ActNumber, decree.Role, signedOn, decree.ReferenceUrl);
+        }).ToArray();
         return new ObservationSnapshot(SourceKey, document, observations, received, register.Rejected,
             new Dictionary<string, int> { ["recusal"] = 1 });
     }
 }
 
-internal sealed class RecusalArchiveObservations(RecusalConnector connector) : ISourceConnector
+internal sealed class RecusalArchiveObservations(RecusalConnector connector, NpgsqlDataSource dataSource) : ISourceConnector
 {
     public const string Source = "recusals-stock";
     public string SourceKey => Source;
 
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
-        var measures = await connector.ReadHistoricalAsync(cancellationToken);
+        var archiveRead = await connector.ReadHistoricalAsync(cancellationToken);
+        var measures = archiveRead.Measures;
         using var activity = Telemetry.Activities.StartActivity("canonical.normalize");
-        if (measures.Count == 0 || !JorfConnector.TryStockEditionOrder(measures[0].Document.Filename, out var edition))
-            throw new InvalidDataException("L’édition du stock JORF des déports est invalide.");
+        if (measures.Count == 0 || measures.Count + archiveRead.Ambiguous + archiveRead.Missing + archiveRead.Unsupported !=
+            archiveRead.RegisteredEligible)
+            throw new InvalidDataException("Aucun ensemble cohérent de déports n’a pu être documenté dans le stock JORF.");
 
+        var knownKeys = await RecusalLegacyKeys.ReadAsync(dataSource, cancellationToken);
         var firstArticle = measures[0].Document;
-        var archive = firstArticle.Filename;
+        var archive = archiveRead.ArchiveName;
+        var version = archive + ":rules:2:" + archiveRead.RegisterSha256;
         var manifest = measures.OrderBy(measure => measure.Document.ExternalId, StringComparer.Ordinal)
             .Select(measure => new { measure.Document.ExternalId, measure.Document.Sha256 });
-        var document = new ObservationDocument("recusals-stock:manifest", archive, firstArticle.Producer,
+        var document = new ObservationDocument("recusals-stock:manifest", version, firstArticle.Producer,
             "JORF – articles de déport vérifiés dans le stock", JorfConnector.ExportBaseUrl + archive,
-            firstArticle.License, PreventionDocuments.CollectedAt(firstArticle), DateOnly.FromDateTime(edition),
-            PreventionDocuments.Digest(manifest), new DateTimeOffset(edition, TimeSpan.Zero));
+            firstArticle.License, DateTimeOffset.Parse(archiveRead.CollectedAt, CultureInfo.InvariantCulture),
+            DateOnly.FromDateTime(archiveRead.EditionOrder), PreventionDocuments.Digest(manifest), archiveRead.ProviderUpdatedAt);
         var observations = measures.Select(measure =>
         {
-            var article = PreventionDocuments.From(measure.Document, archive);
-            var evidence = new ObservationEvidence(measure.Id, measure.Locator, "official_decision", article.PublishedOn,
-                [measure.ReferenceUrl], Document: article);
-            return new RecusalObservation(evidence, measure.ActNumber, measure.Role, PreventionDocuments.Date(measure.SignedAt),
+            var signedOn = PreventionDocuments.Date(measure.SignedAt);
+            var key = knownKeys.GetValueOrDefault((measure.ActNumber, signedOn), measure.Id);
+            var article = PreventionDocuments.From(measure.Document, version);
+            var articleId = new Uri(article.Url).Segments[^1];
+            var evidence = new ObservationEvidence(key, measure.Locator, "official_decision", article.PublishedOn,
+                [measure.ReferenceUrl, measure.RegisteredReferenceUrl],
+                WithdrawalKeys: RecusalLegacyKeys.WithdrawalAliases(key, measure.Id, RecusalConnector.Source + ":" + articleId),
+                Document: article);
+            return new RecusalObservation(evidence, measure.ActNumber, measure.Role, signedOn,
                 article.Url, measure.Scope, measure.TransferTo, PreventionDocuments.OptionalDate(measure.EffectiveAt),
                 measure.Passage);
         }).ToArray();
-        return new ObservationSnapshot(SourceKey, document, observations, measures.Count, 0,
-            new Dictionary<string, int> { ["recusal"] = 1 });
+        return new ObservationSnapshot(SourceKey, document, observations, archiveRead.RegisteredEligible,
+            archiveRead.Ambiguous + archiveRead.Missing + archiveRead.Unsupported,
+            new Dictionary<string, int> { ["recusal"] = 1 }, EditionOrder: archiveRead.EditionOrder);
     }
+}
+
+internal static class RecusalLegacyKeys
+{
+    public static async Task<IReadOnlyDictionary<(string ActNumber, DateOnly SignedOn), string>> ReadAsync(
+        NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        // Old public IDs remain valid even if the source observation that introduced one was withdrawn.
+        var rows = await connection.QueryAsync<LegacyKey>(new CommandDefinition("""
+            SELECT detail.act_number AS ActNumber, detail.signed_on AS SignedOn,
+                   min(observation.external_id) AS ExternalId
+            FROM ingestion.recusal_observation AS detail
+            JOIN ingestion.observation AS observation ON observation.id = detail.observation_id
+            JOIN ingestion.batch AS batch ON batch.id = observation.batch_id AND batch.source IN ('recusals', 'recusals-stock')
+            WHERE observation.external_id ~ '^recusals:JORFARTI[0-9]{12}$'
+            GROUP BY detail.act_number, detail.signed_on
+            HAVING count(DISTINCT observation.external_id) = 1
+            """, cancellationToken: token));
+        return rows.ToDictionary(row => (row.ActNumber, row.SignedOn), row => row.ExternalId);
+    }
+
+    public static ObservationWithdrawalKey[] WithdrawalAliases(string publicKey, params string[] aliases) =>
+        aliases.Where(alias => alias != publicKey).Distinct(StringComparer.Ordinal)
+            .Select(alias => new ObservationWithdrawalKey("observation", alias)).ToArray();
+
+    private sealed record LegacyKey(string ActNumber, DateOnly SignedOn, string ExternalId);
 }
 
 internal static class PreventionDocuments

@@ -811,6 +811,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 return previous;
             }
 
+            if (snapshot.Source == RecusalArchiveObservations.Source)
+            {
+                await ValidateRecusalArchiveReplacementAsync(snapshot, current, connection, transaction, cancellationToken);
+                return previous;
+            }
+
             if (current.CoverageStart is { } start &&
                 (!(snapshot.CoverageStart <= start) || !(snapshot.CoverageEnd >= current.CoverageEnd)))
             {

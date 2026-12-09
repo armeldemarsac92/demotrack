@@ -70,7 +70,7 @@ internal sealed class CanonicalPreventionReads(NpgsqlDataSource dataSource)
     // The register sets the coverage. The exact JORF article supplies only the documented scope and transfer.
     private const string Recusals = """
         WITH archive AS (
-            SELECT proof.external_id, detail.*
+            SELECT proof.external_id, proof.document_references AS verified_decree_links, detail.*
             FROM read_model.prevention_proof AS proof
             JOIN ingestion.recusal_observation AS detail ON detail.observation_id = proof.id
             WHERE proof.source = 'recusals-stock'
@@ -83,6 +83,7 @@ internal sealed class CanonicalPreventionReads(NpgsqlDataSource dataSource)
             JOIN ingestion.recusal_observation AS register ON register.observation_id = proof.id
             LEFT JOIN archive ON (archive.external_id, archive.act_number, archive.signed_on)
                               = (proof.external_id, register.act_number, register.signed_on)
+                              AND register.reference_url = ANY(archive.verified_decree_links)
             WHERE proof.source = 'recusals'
         )
         """;

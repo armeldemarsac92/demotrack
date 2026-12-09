@@ -1119,6 +1119,12 @@ Sur l’arbre `12e7151`, la commande de migration a appliqué 199 fichiers jusqu
 
 La base de qualification conserve deux lots historiques issus du manifeste de biographies sélectionnées. Ces lots comprennent 55 observations de visibilité publique, dont 11 fonctions projetées dans l’édition courante. Ils relèvent des contrôles historiques sur des documents sélectionnés et sont écartés du décompte des découvertes autonomes.
 
+### Déports recherchés dans le stock du Journal officiel
+
+Le collecteur tire désormais ses demandes du registre public des déports. Dans le stock JORF, il vérifie la référence du décret, le numéro et la date de signature avant de lire l’article premier et d’en extraire la portée et l’autorité destinataire. Une référence modifiée au registre rend indisponible le détail lié à l’ancienne référence. Les identifiants historiques sont repris à partir des observations déjà enregistrées. [Registre public des déports](https://www.data.gouv.fr/datasets/registre-de-prevention-des-conflits-dinterets/)
+
+En qualification, le même stock du 8 novembre 2026 a fourni 64 articles documentés sur 108 décrets examinés. La révision 2 a reçu son acquittement RabbitMQ. Elle retrouve les six articles de la révision précédente et conserve les trois identifiants hérités. Chacune des deux formes de retrait a été contrôlée en transaction annulée. La simulation d’une correction de référence a masqué le détail antérieur. L’API présente le périmètre, le destinataire et les deux pièces pour le décret 2025-1160, sélectionné par le registre. [Décret n° 2025-1160](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052993290)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
