@@ -107,17 +107,23 @@ internal static class LobbyingDocumentaryIdentityProjection
         {
             searchApplicants = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadSearchApplicants,
                 new { affected, Method, Version }, transaction, cancellationToken: token))).ToArray();
+            await connection.ExecuteAsync(new CommandDefinition(CaptureConfirmedProofs,
+                new { affected, Method, Version }, transaction, cancellationToken: token));
             using var evaluated = await connection.QueryMultipleAsync(new CommandDefinition(ReadCandidates,
                 new { affected }, transaction, cancellationToken: token));
             var candidates = (await evaluated.ReadAsync<EvaluatedIdentityCandidate>()).AsList();
             var competitionScopes = (await evaluated.ReadAsync<(long ClaimId, long DecisionId, string? CompetitionScope)>())
                 .ToDictionary(row => (row.ClaimId, row.DecisionId), row => row.CompetitionScope);
             await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, affected, candidates, token, competitionScopes);
-            var affiliationAliases = (await connection.QueryAsync<Guid>(new CommandDefinition(RecordProofs + PrepareProofs,
+            var changedAliases = (await connection.QueryAsync<Guid>(new CommandDefinition(RecordProofs + ReadChangedProofAliases,
                 parameters, transaction, cancellationToken: token))).ToArray();
-            await connection.ExecuteAsync(new CommandDefinition(PublishProofs,
-                parameters, transaction, cancellationToken: token));
-            await OfficialPositionAffiliationRule.RefreshCompetingLinksAsync(connection, transaction, affiliationAliases, token);
+            if (changedAliases.Length != 0)
+            {
+                await connection.ExecuteAsync(new CommandDefinition(
+                    ReconcileChangedProofs,
+                    new { changedAliases }, transaction, cancellationToken: token));
+                await OfficialPositionAffiliationRule.RefreshCompetingLinksAsync(connection, transaction, changedAliases, token);
+            }
         }
 
         await connection.ExecuteAsync(new CommandDefinition(RefreshSearchRequests,
@@ -467,8 +473,8 @@ internal static class LobbyingDocumentaryIdentityProjection
            OR knowledge.identity_proof_needs_revision(@Method, @Version, staged.canonical_observation_id,
                 staged.alias_observation_id, staged.proof_fingerprint)
            OR (decision.state = 'confirmed' AND NOT EXISTS (
-            SELECT FROM knowledge.lobbying_documented_identity_link AS link
-            WHERE (link.canonical_id, link.alias_id) = (staged.canonical_id, staged.alias_id) AND link = staged.proof
+            SELECT FROM knowledge.lobbying_confirmed_decision_evidence AS link
+            WHERE (link.canonical_id, link.alias_id) = (staged.canonical_id, staged.alias_id) AND link.proof = staged.proof
         ))
         UNION
         SELECT decision.claimant_id FROM active AS decision
@@ -552,51 +558,44 @@ internal static class LobbyingDocumentaryIdentityProjection
         ON CONFLICT DO NOTHING;
         """;
 
-    private const string PrepareProofs = """
-        CREATE TEMP TABLE lobbying_documentary_confirmed ON COMMIT DROP AS
-        SELECT staged.proof, staged.canonical_id, staged.alias_id
-        FROM lobbying_documentary_evidence AS staged
-        JOIN knowledge.identity_candidate AS decision
-            ON (decision.claim_observation_id, decision.decision_observation_id, decision.claimant_id, decision.subject_id) =
-               (staged.canonical_observation_id, staged.alias_observation_id, staged.canonical_id, staged.alias_id)
-        WHERE (decision.method, decision.rule_version) = (@Method, @Version) AND decision.state = 'confirmed';
-
-        SELECT changed.alias_id FROM (
-            SELECT published.alias_id FROM knowledge.lobbying_documented_identity_link AS published
-            WHERE NOT EXISTS (
-                SELECT FROM lobbying_documentary_confirmed AS staged
-                WHERE (staged.canonical_id, staged.alias_id) = (published.canonical_id, published.alias_id)
-                  AND staged.proof = published
-            )
+    private const string CaptureConfirmedProofs = """
+        CREATE TEMP TABLE lobbying_rechecked_aliases ON COMMIT DROP AS
+        WITH endpoints AS MATERIALIZED (
+            SELECT unnest(@affected) AS id
             UNION
-            SELECT staged.alias_id FROM lobbying_documentary_confirmed AS staged
-            WHERE NOT EXISTS (
-                SELECT FROM knowledge.lobbying_documented_identity_link AS published
-                WHERE (staged.canonical_id, staged.alias_id) = (published.canonical_id, published.alias_id)
-                  AND staged.proof = published
-            )
-        ) AS changed
-        WHERE EXISTS (
-            SELECT FROM knowledge.official_public_position_input AS position
-            WHERE position.person_id = changed.alias_id AND position.affiliation_identity_role = 'mention'
-        ) OR EXISTS (
-            SELECT FROM knowledge.identity_candidate AS candidate
-            WHERE candidate.subject_id = changed.alias_id AND candidate.method = 'official_position_affiliation'
-              AND candidate.state <> 'superseded'
-        );
+            SELECT staged.alias_id FROM lobbying_documentary_evidence AS staged WHERE staged.canonical_id = ANY(@affected)
+            UNION
+            SELECT prior.subject_id FROM knowledge.identity_candidate AS prior
+            WHERE (prior.method, prior.rule_version) = (@Method, @Version) AND prior.state <> 'superseded'
+              AND prior.claimant_id = ANY(@affected)
+        )
+        SELECT alias_id FROM lobbying_documentary_evidence WHERE canonical_id = ANY(@affected)
+        UNION
+        SELECT prior.subject_id FROM knowledge.identity_candidate AS prior
+        WHERE (prior.method, prior.rule_version) = (@Method, @Version) AND prior.state <> 'superseded'
+          AND (prior.claimant_id IN (SELECT id FROM endpoints) OR prior.subject_id IN (SELECT id FROM endpoints));
+
+        CREATE TEMP TABLE lobbying_confirmed_before ON COMMIT DROP AS
+        SELECT canonical_id, alias_id, proof_fingerprint FROM knowledge.lobbying_confirmed_decision_evidence
+        WHERE alias_id IN (SELECT alias_id FROM lobbying_rechecked_aliases);
         """;
 
-    private const string PublishProofs = """
-        -- Documentary graph pairs follow the deletion and insertion of changed proof rows.
-        DELETE FROM knowledge.lobbying_documented_identity_link AS published
-        WHERE NOT EXISTS (
-            SELECT FROM lobbying_documentary_confirmed AS staged
-            WHERE (staged.canonical_id, staged.alias_id) = (published.canonical_id, published.alias_id)
-              AND staged.proof = published
-        );
+    private const string ReadChangedProofAliases = """
+        WITH current AS MATERIALIZED (
+            SELECT canonical_id, alias_id, proof_fingerprint FROM knowledge.lobbying_confirmed_decision_evidence
+            WHERE alias_id IN (SELECT alias_id FROM lobbying_rechecked_aliases)
+        ), changed AS (
+            (SELECT * FROM lobbying_confirmed_before EXCEPT SELECT * FROM current)
+            UNION
+            (SELECT * FROM current EXCEPT SELECT * FROM lobbying_confirmed_before)
+        )
+        SELECT DISTINCT alias_id FROM changed;
+        """;
 
-        INSERT INTO knowledge.lobbying_documented_identity_link
-        SELECT (proof).* FROM lobbying_documentary_confirmed
-        ON CONFLICT (canonical_id, alias_id) DO NOTHING;
+    private const string ReconcileChangedProofs = """
+        -- An older worker compares its copy with the newly confirmed proofs.
+        -- Invalidate changed aliases so it also reconciles facts on restoration.
+        DELETE FROM knowledge.lobbying_documented_identity_link WHERE alias_id = ANY(@changedAliases);
+        SELECT knowledge.reconcile_graph_documentary_position_pairs(@changedAliases);
         """;
 }
