@@ -68,14 +68,15 @@ internal static class LobbyingDocumentaryIdentityProjection
             await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
                 "SELECT EXISTS (SELECT FROM knowledge.identity_exclusion WHERE restored_at IS NULL)",
                 transaction: transaction, cancellationToken: token)))
-            await RefreshAsync(connection, transaction, token);
+            await RefreshAsync(connection, transaction, token, rebuild: false, publication: null,
+                governmentRefresh: governmentDependency);
     }
 
     public static Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token,
         bool rebuild = false) => RefreshAsync(connection, transaction, token, rebuild, null);
 
     private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        CancellationToken token, bool rebuild, ReportPublication? publication)
+        CancellationToken token, bool rebuild, ReportPublication? publication, bool governmentRefresh = false)
     {
         var parameters = new
         {
@@ -84,7 +85,8 @@ internal static class LobbyingDocumentaryIdentityProjection
             PublicationScope = publication?.Scope,
             PublicationRevision = publication?.Revision ?? 0,
             PreviousRevision = publication?.PreviousRevision ?? 0,
-            Mentions = publication?.Mentions ?? []
+            Mentions = publication?.Mentions ?? [],
+            governmentRefresh
         };
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
         using (var stage = Telemetry.Activities.StartActivity("canonical.resolve.documentary_candidates"))
@@ -282,7 +284,8 @@ internal static class LobbyingDocumentaryIdentityProjection
                    proof.planned_organization_observation_id, proof.legal_organization_observation_id,
                    proof.branch_relationship_observation_id) AS proof_fingerprint
         FROM knowledge.stage_lobbying_career_candidates(
-            @PublicationSource, @PublicationScope, @PublicationRevision, @PreviousRevision, @Mentions) AS proof;
+            @PublicationSource, @PublicationScope, @PublicationRevision, @PreviousRevision, @Mentions,
+            @governmentRefresh) AS proof;
 
         WITH request_scope AS MATERIALIZED (
             SELECT * FROM knowledge.lobbying_employer_request_scope()
