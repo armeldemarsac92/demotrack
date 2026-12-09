@@ -86,8 +86,11 @@ internal static class LobbyingDocumentaryIdentityProjection
         }
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
             parameters, transaction, cancellationToken: token))).ToArray();
+        Guid[] searchApplicants = [];
         if (affected.Length > 0)
         {
+            searchApplicants = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadSearchApplicants,
+                new { affected, Method, Version }, transaction, cancellationToken: token))).ToArray();
             using var evaluated = await connection.QueryMultipleAsync(new CommandDefinition(ReadCandidates,
                 new { affected }, transaction, cancellationToken: token));
             var candidates = (await evaluated.ReadAsync<EvaluatedIdentityCandidate>()).AsList();
@@ -101,8 +104,8 @@ internal static class LobbyingDocumentaryIdentityProjection
             await OfficialPositionAffiliationRule.RefreshCompetingLinksAsync(connection, transaction, affiliationAliases, token);
         }
 
-        await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.refresh_professional_affiliation_search_requests()",
-            transaction: transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(RefreshSearchRequests,
+            new { searchApplicants }, transaction, cancellationToken: token));
 
         if (rebuild)
             await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.repair_graph_documentary_position_pairs()",
@@ -403,6 +406,41 @@ internal static class LobbyingDocumentaryIdentityProjection
 
         SELECT canonical_observation_id, alias_observation_id, competition_scope
         FROM lobbying_documentary_evidence WHERE canonical_id = ANY(@affected);
+        """;
+
+    private const string ReadSearchApplicants = """
+        WITH claimants AS MATERIALIZED (
+            SELECT unnest(@affected) AS id
+            WHERE EXISTS (SELECT FROM knowledge.lobbying_report_projection_state WHERE scoped_applicants IS NOT NULL)
+        ), endpoints AS MATERIALIZED (
+            SELECT id FROM claimants
+            UNION
+            SELECT staged.alias_id FROM lobbying_documentary_evidence AS staged
+            WHERE staged.canonical_id IN (SELECT id FROM claimants)
+            UNION
+            SELECT prior.subject_id FROM knowledge.identity_candidate AS prior
+            WHERE (prior.method, prior.rule_version) = (@Method, @Version) AND prior.state <> 'superseded'
+              AND prior.claimant_id IN (SELECT id FROM claimants)
+        )
+        SELECT id FROM claimants
+        UNION
+        SELECT staged.canonical_id FROM lobbying_documentary_evidence AS staged
+        WHERE staged.canonical_id IN (SELECT id FROM endpoints) OR staged.alias_id IN (SELECT id FROM endpoints)
+        UNION
+        SELECT prior.claimant_id FROM knowledge.identity_candidate AS prior
+        WHERE (prior.method, prior.rule_version) = (@Method, @Version) AND prior.state <> 'superseded'
+          AND (prior.claimant_id IN (SELECT id FROM endpoints) OR prior.subject_id IN (SELECT id FROM endpoints));
+        """;
+
+    private const string RefreshSearchRequests = """
+        SELECT knowledge.refresh_staged_professional_affiliation_search_requests(
+            ARRAY(
+                SELECT ROW((staged.proof).*, staged.proof, staged.competition_scope, staged.planned_position_observation_id,
+                           staged.planned_organization_observation_id, staged.legal_organization_observation_id,
+                           staged.branch_relationship_observation_id)::knowledge.lobbying_documented_candidate
+                FROM lobbying_documentary_evidence AS staged
+            ), @searchApplicants
+        );
         """;
 
     private const string RecordProofs = """

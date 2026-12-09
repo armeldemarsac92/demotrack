@@ -1196,7 +1196,15 @@ Les migrations 208 et 209 conservent les preuves brutes des rapports avant l’a
 
 Sur le corpus de qualification, la publication de l’annexe `RAPPANR5L17B0468-tIII-a31` a conservé les huit preuves brutes des autres dossiers. Le chemin de publication a produit les 15 candidats attendus et conservé les deux preuves publiques de l’annexe. Un remplacement simulé par une édition vide a masqué ces deux preuves dès son acceptation. La projection a ensuite retiré leurs deux rapprochements, conservé les huit autres preuves brutes et produit les mêmes 13 candidats qu’un calcul complet. L’acceptation simultanée d’une nouvelle édition sénatoriale avant sa projection a déclenché la régénération complète et produit les mêmes 11 candidats que la vue calculée depuis les sources courantes. Les 269 tests ciblés passent. Les 208 scripts disponibles jusqu’à la migration 209 s’appliquent sur une base vierge, où `/health` renvoie HTTP 200.
 
-La migration 210 demande au worker d’initialiser les preuves brutes au démarrage si des avis de mobilité ont déjà été projetés. La régénération ciblée couvre les preuves de représentation et de direction tirées des rapports. L’arbitrage de l’ensemble des candidats et le regroupement des demandes de documentation par clé restent à cibler.
+La migration 210 demande au worker d’initialiser les preuves brutes au démarrage si des avis de mobilité ont déjà été projetés. La régénération ciblée couvre les preuves de représentation et de direction tirées des rapports.
+
+### Réexamen des demandes de documentation par personne et par SIREN
+
+Les migrations 211 et 212 ciblent les recherches de documents du Sénat, de l’Assemblée et de Groupe SOS après une publication traitée par déclarant. Elles réutilisent les candidats déjà préparés, repèrent les dossiers dont les preuves peuvent changer et réunissent tous les déclarants d’une même demande. Pour une demande au nom d’une personne, la clé est l’empreinte de son nom normalisé. Pour une recherche Groupe SOS, la clé est le SIREN. Les pièces de tous les déclarants concernés contribuent à la même empreinte. Une demande qui conserve ses pièces peut être relancée quand le worker n’a momentanément trouvé aucune piste. La projection relit les pièces courantes si une autre édition est acceptée après la préparation des candidats ou si une preuve sans unité légale peut encore compter comme preuve concurrente.
+
+Sur le corpus de qualification, le remplacement simulé de l’avis `AVISANR5L17B0462-tIX` a rouvert trois demandes sans toucher à une demande indépendante. Sur un SIREN partagé du corpus, le réexamen a inclus les pièces d’un autre déclarant et conservé le bail du traitement en cours. L’acceptation d’une édition sénatoriale après la préparation des candidats a déclenché la lecture complète des pièces courantes. Les deux besoins documentaires de référence sont identiques avant et après migration. Les 211 scripts disponibles jusqu’à la migration 212 s’appliquent sur une base vierge, où `/health` renvoie HTTP 200.
+
+L’arbitrage de l’ensemble des candidats et le calcul des demandes de vérification auprès des employeurs et du registre des entreprises restent à cibler.
 
 ## Suites de la livraison
 
