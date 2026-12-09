@@ -110,7 +110,7 @@ internal sealed partial class EmployerAffiliationConnector
         return TeamCardRole().IsMatch(title) && !OtherAffiliation().IsMatch(title) ? title : null;
     }
 
-    private static IElement? FindTeamSection(IDocument document, string fragment)
+    private static IElement? FindTeamSection(IDocument document, string fragment, out bool historicalTeam)
     {
         IElement? team;
         if (fragment.Length == 0)
@@ -127,9 +127,9 @@ internal sealed partial class EmployerAffiliationConnector
                 ? section : null;
         }
 
-        return team is not null && !team.QuerySelectorAll($"{Headings}, [role='heading']").Any(heading =>
-            IsTeamContent(team, heading) && heading.Closest("article") is null && FormerTeamHeading().IsMatch(Normalize(heading.TextContent)))
-            ? team : null;
+        historicalTeam = team is not null && team.QuerySelectorAll($"{Headings}, [role='heading']").Any(heading =>
+            IsTeamContent(team, heading) && heading.Closest("article") is null && FormerTeamHeading().IsMatch(Normalize(heading.TextContent)));
+        return historicalTeam ? null : team;
     }
 
     private static bool IsTeamContent(IElement team, IElement element) => team.Contains(element) && IsEditorial(element) &&

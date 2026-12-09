@@ -11,6 +11,8 @@ internal sealed record EmployerAffiliationEvidence(SourceDocument PublisherDocum
     SourceDocument ProfileDocument, string ProfileLocator, string Role, DateOnly? StartedOn,
     string? StartPrecision, string? StartRaw);
 
+internal sealed record EmployerAffiliationSearch(EmployerAffiliationEvidence? Evidence, bool Incomplete = false);
+
 internal sealed partial class EmployerAffiliationConnector
 {
     public const string Source = "employer-affiliation";
@@ -31,7 +33,7 @@ internal sealed partial class EmployerAffiliationConnector
         this.clock = clock;
     }
 
-    public async Task<EmployerAffiliationEvidence?> ReadAsync(Uri website, string siren, string givenName,
+    public async Task<EmployerAffiliationSearch> ReadAsync(Uri website, string siren, string givenName,
         string familyName, string employerName, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -39,7 +41,7 @@ internal sealed partial class EmployerAffiliationConnector
             website.Scheme is not ("http" or "https") || !website.IdnHost.Contains('.') ||
             siren.Length != 9 || !siren.All(char.IsAsciiDigit) || string.IsNullOrWhiteSpace(employerName) ||
             string.IsNullOrWhiteSpace(givenName) || string.IsNullOrWhiteSpace(familyName))
-            return null;
+            return new(null, Incomplete: true);
 
         var origin = new UriBuilder(Uri.UriSchemeHttps, website.IdnHost).Uri;
         var fullName = Normalize($"{givenName} {familyName}");
@@ -48,22 +50,25 @@ internal sealed partial class EmployerAffiliationConnector
         try
         {
             var home = await ReadPageAsync(origin, origin, timeout.Token);
-            if (home is null ||
-                FindLink(home, origin, IsLegalLabel) is not { } legalLink ||
+            if (home is null || FindLink(home, origin, IsLegalLabel) is not { } legalLink ||
                 FindLink(home, origin, IsTeamLabel, allowSection: true) is not { } teamLink)
-                return null;
+                return new(null, Incomplete: true);
 
             var teamPage = WithoutFragment(teamLink);
             if (legalLink == teamPage)
-                return null;
+                return new(null, Incomplete: true);
 
             var legal = await ReadPageAsync(legalLink, origin, timeout.Token);
-            if (legal is null || FindPublisher(legal.Document, siren) is not { } publisherLocator)
-                return null;
+            if (legal is null)
+                return new(null, Incomplete: true);
+            if (FindPublisher(legal.Document, siren) is not { } publisherLocator)
+                return new(null);
 
             var team = teamPage == home.Url ? home : await ReadPageAsync(teamPage, origin, timeout.Token);
-            if (team is null || team.Url == legal.Url || FindTeamSection(team.Document, teamLink.Fragment) is not { } teamSection)
-                return null;
+            if (team is null || team.Url == legal.Url)
+                return new(null, Incomplete: true);
+            if (FindTeamSection(team.Document, teamLink.Fragment, out var historicalTeam) is not { } teamSection)
+                return new(null, Incomplete: !historicalTeam);
 
             var publisher = Reference(legal, siren, employerName, "mentions-legales", "Mentions légales");
             var profileAnchors = teamSection.QuerySelectorAll("a[href]").Where(anchor =>
@@ -71,26 +76,27 @@ internal sealed partial class EmployerAffiliationConnector
             if (profileAnchors.Length == 0)
             {
                 if (FindTeamCardRole(teamSection, fullName) is not { } title)
-                    return null;
+                    return new(null);
 
                 var location = team with { Url = new UriBuilder(team.Url) { Fragment = teamLink.Fragment }.Uri };
-                return new EmployerAffiliationEvidence(publisher, publisherLocator,
+                return new(new EmployerAffiliationEvidence(publisher, publisherLocator,
                     Reference(location, siren, employerName, "carte-equipe", "Notre équipe", includePublishedAt: false),
-                    $"Rubrique « Notre équipe », carte « {fullName} », fonction", title, null, null, null);
+                    $"Rubrique « Notre équipe », carte « {fullName} », fonction", title, null, null, null));
             }
 
             if (FindLink(team.Url, origin, profileAnchors) is not { } profileLink)
-                return null;
+                return new(null, Incomplete: true);
 
             var profile = profileLink == team.Url ? team : await ReadPageAsync(profileLink, origin, timeout.Token);
-            if (profile is null || profile.Url == legal.Url ||
-                FindRole(profile.Document, fullName, Normalize(givenName), profile.CollectedAt) is not { } role)
-                return null;
+            if (profile is null || profile.Url == legal.Url)
+                return new(null, Incomplete: true);
+            if (FindRole(profile.Document, fullName, Normalize(givenName), profile.CollectedAt) is not { } role)
+                return new(null);
 
-            return new EmployerAffiliationEvidence(publisher, publisherLocator,
+            return new(new EmployerAffiliationEvidence(publisher, publisherLocator,
                 Reference(profile, siren, employerName, "profil-professionnel", fullName),
                 "Titre du profil et premier paragraphe", role.Title, role.StartedOn,
-                role.StartedOn.HasValue ? "month" : null, role.StartRaw);
+                role.StartedOn.HasValue ? "month" : null, role.StartRaw));
         }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested && timeout.IsCancellationRequested)
         {
@@ -98,7 +104,11 @@ internal sealed partial class EmployerAffiliationConnector
         }
         catch (HttpRequestException error) when (error.InnerException is NonPublicAddressException)
         {
-            return null;
+            return new(null, Incomplete: true);
+        }
+        catch (IOException) when (!token.IsCancellationRequested)
+        {
+            return new(null, Incomplete: true);
         }
     }
 
@@ -133,13 +143,15 @@ internal sealed partial class EmployerAffiliationConnector
             using var body = await response.Content.ReadAsStreamAsync(token);
             var bytes = new byte[MaxHtmlBytes + 1];
             var length = await body.ReadAtLeastAsync(bytes, bytes.Length, false, token);
-            if (length == bytes.Length)
+            if (length == bytes.Length || response.Content.Headers.ContentLength is long expectedLength && length != expectedLength)
                 return null;
 
             var collectedAt = clock.GetUtcNow();
             using var html = new MemoryStream(bytes, 0, length, writable: false);
             var document = await new HtmlParser().ParseDocumentAsync(html, token);
-            return new Page(url, document, Digest(bytes.AsSpan(0, length)), collectedAt);
+            return string.IsNullOrWhiteSpace(document.Body?.TextContent)
+                ? null
+                : new Page(url, document, Digest(bytes.AsSpan(0, length)), collectedAt);
         }
     }
 

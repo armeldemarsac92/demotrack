@@ -1734,6 +1734,12 @@ Après la projection des deux exports, une collecte ordinaire a lu l’index ent
 
 Un import manuel ultérieur a relu le même index et confirmé une treizième paire. Le CSV a conservé l’origine du premier archivage et le nouveau XML enregistre l’origine manuelle. `canonical quality` signale une confirmation appuyée par un opérateur, aucune origine d’entrée inconnue et aucune décision confirmée dépourvue de preuve courante sur cette base. Sur le corpus restauré, les origines anciennes des documents de 55 confirmations parlementaires restent inconnues et les 919 premières confirmations sont conservées. Les 667 tests .NET passent.
 
+### Reprise des vérifications sur les sites des employeurs
+
+Une page requise qui reste inaccessible, vide ou interrompue en cours de lecture produit un résultat `incomplete-search`. L’enrichissement laisse la dernière édition documentaire en vigueur et programme un nouvel essai après sept jours. Une recherche aboutie sans rôle admissible peut toujours publier une édition sans preuve. Les contrôles du SIREN, de l’identité, de la fonction et des dates continuent de s’appliquer.
+
+Sur la copie restaurée, une demande documentée sélectionnée par empreinte de sa clé a été rendue échue. La file ordinaire l’a reprise avec une page employeur répondant HTTP 403 dans l’essai. Elle a conservé la révision publique et le nombre de lots et d’événements, libéré le bail et enregistré l’échéance de sept jours. Les trois périmètres documentés du corpus sont restés actifs.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

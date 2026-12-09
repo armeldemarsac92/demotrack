@@ -105,8 +105,8 @@ public sealed class EmployerAffiliationConnectorTests
         var (connector, _) = CreateTeamSite(TeamCard + otherCard);
 
         var first = Assert.IsType<EmployerAffiliationEvidence>(await ReadAsync(connector));
-        var second = Assert.IsType<EmployerAffiliationEvidence>(await connector.ReadAsync(DeclaredWebsite, Siren,
-            "Camille", "Dubois", Employer, CancellationToken.None));
+        var secondSearch = await connector.ReadAsync(DeclaredWebsite, Siren, "Camille", "Dubois", Employer, CancellationToken.None);
+        var second = Assert.IsType<EmployerAffiliationEvidence>(secondSearch.Evidence);
 
         Assert.Equal(first.ProfileDocument, second.ProfileDocument);
         Assert.Equal("Notre équipe", second.ProfileDocument.Title);
@@ -126,7 +126,9 @@ public sealed class EmployerAffiliationConnectorTests
     {
         var (connector, _) = CreateTeamSite(cards);
 
-        Assert.Null(await ReadAsync(connector));
+        var search = await SearchAsync(connector);
+        Assert.False(search.Incomplete);
+        Assert.Null(search.Evidence);
     }
 
     [Theory]
@@ -203,8 +205,48 @@ public sealed class EmployerAffiliationConnectorTests
         site.Redirects["/equipe/"] = new Uri("/equipe/annuaire/", UriKind.Relative);
         site.Redirects["/equipe/annuaire/"] = new Uri(target);
 
-        Assert.Null(await ReadAsync(connector));
+        var search = await SearchAsync(connector);
+        Assert.True(search.Incomplete);
+        Assert.Null(search.Evidence);
         Assert.Equal(["/", "/legal/", "/equipe/", "/equipe/annuaire/"], site.RequestedPaths);
+    }
+
+    [Theory]
+    [InlineData("/", HttpStatusCode.Forbidden)]
+    [InlineData("/personne/fiche/", HttpStatusCode.NotFound)]
+    public async Task UnreadableEmployerPageLeavesTheSearchIncomplete(string path, HttpStatusCode status)
+    {
+        var (connector, site) = CreateSite();
+        site.Statuses[path] = status;
+
+        var search = await SearchAsync(connector);
+
+        Assert.True(search.Incomplete);
+        Assert.Null(search.Evidence);
+        Assert.Equal(path, site.RequestedPaths.Last());
+    }
+
+    [Fact]
+    public async Task EmptyProfileLeavesTheSearchIncomplete()
+    {
+        var (connector, _) = CreateSite(profile: "  ");
+
+        var search = await SearchAsync(connector);
+
+        Assert.True(search.Incomplete);
+        Assert.Null(search.Evidence);
+    }
+
+    [Fact]
+    public async Task InterruptedProfileResponseLeavesTheSearchIncomplete()
+    {
+        var (connector, site) = CreateSite();
+        site.InterruptedPath = "/personne/fiche/";
+
+        var search = await SearchAsync(connector);
+
+        Assert.True(search.Incomplete);
+        Assert.Null(search.Evidence);
     }
 
     [Fact]
@@ -212,7 +254,9 @@ public sealed class EmployerAffiliationConnectorTests
     {
         var (connector, site) = CreateSite(legal: Legal + new string(' ', 512 * 1024));
 
-        Assert.Null(await ReadAsync(connector));
+        var search = await SearchAsync(connector);
+        Assert.True(search.Incomplete);
+        Assert.Null(search.Evidence);
         Assert.Equal(["/", "/legal/"], site.RequestedPaths);
     }
 
@@ -227,7 +271,10 @@ public sealed class EmployerAffiliationConnectorTests
     public void PublicTransportRejectsLocalAndNonPublicAddressForms(string ip, bool expected) =>
         Assert.Equal(expected, EmployerAffiliationConnector.IsPublicAddress(IPAddress.Parse(ip)));
 
-    private static Task<EmployerAffiliationEvidence?> ReadAsync(EmployerAffiliationConnector connector) =>
+    private static async Task<EmployerAffiliationEvidence?> ReadAsync(EmployerAffiliationConnector connector) =>
+        (await SearchAsync(connector)).Evidence;
+
+    private static Task<EmployerAffiliationSearch> SearchAsync(EmployerAffiliationConnector connector) =>
         connector.ReadAsync(DeclaredWebsite, Siren, "Maëlle", "d'Arcy-Durand", Employer, CancellationToken.None);
 
     private static (EmployerAffiliationConnector Connector, FixtureSite Site) CreateSite(string legal = Legal, string profile = ExactProfile)
@@ -277,6 +324,8 @@ public sealed class EmployerAffiliationConnectorTests
     private sealed class FixtureSite(Dictionary<string, string> pages) : HttpMessageHandler
     {
         public Dictionary<string, Uri> Redirects { get; } = [];
+        public Dictionary<string, HttpStatusCode> Statuses { get; } = [];
+        public string? InterruptedPath { get; set; }
         public List<string> RequestedPaths { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -288,11 +337,26 @@ public sealed class EmployerAffiliationConnectorTests
             Assert.False(request.Headers.Contains("Cookie"));
             RequestedPaths.Add(url.AbsolutePath);
 
-            var response = Redirects.TryGetValue(url.AbsolutePath, out var redirect)
-                ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = redirect } }
-                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(pages[url.AbsolutePath], Encoding.UTF8, "text/html") };
+            HttpResponseMessage response;
+            if (Statuses.TryGetValue(url.AbsolutePath, out var status))
+                response = new HttpResponseMessage(status);
+            else if (Redirects.TryGetValue(url.AbsolutePath, out var redirect))
+                response = new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = redirect } };
+            else if (url.AbsolutePath == InterruptedPath)
+                response = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new InterruptedStream()) { Headers = { ContentType = new("text/html") } }
+                };
+            else
+                response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(pages[url.AbsolutePath], Encoding.UTF8, "text/html") };
             response.RequestMessage = request;
             return Task.FromResult(response);
         }
+    }
+
+    private sealed class InterruptedStream : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new IOException("Transfert interrompu."));
     }
 }

@@ -33,7 +33,11 @@ internal sealed class EmployerAffiliationEnrichment(NpgsqlDataSource dataSource,
             return new EnrichmentResult("lead-unavailable");
 
         var website = new Uri(lead.WebsiteOrigin, UriKind.Absolute);
-        var evidence = await connector.ReadAsync(website, lead.Siren, lead.GivenName, lead.FamilyName, lead.EmployerName, token);
+        var search = await connector.ReadAsync(website, lead.Siren, lead.GivenName, lead.FamilyName, lead.EmployerName, token);
+        if (search.Incomplete)
+            return new EnrichmentResult("incomplete-search", TimeSpan.FromDays(7));
+
+        var evidence = search.Evidence;
         var snapshot = BuildSnapshot(claim.RequestKey, lead, evidence, clock.GetUtcNow());
         var stored = await snapshots.AcceptEnrichmentAsync(snapshot, claim, token);
         return stored.Outcome switch
