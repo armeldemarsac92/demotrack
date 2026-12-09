@@ -22,9 +22,6 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var nominalBudgetPending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT EXISTS (SELECT FROM knowledge.nominal_candidate_budget_recheck)",
             transaction: transaction, cancellationToken: token));
-        if (!pending && !nominalBudgetPending)
-            return;
-
         var nominalAffected = false;
         if (nominalBudgetPending)
         {
@@ -41,11 +38,14 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await NamedDocumentCitationRule.RefreshAsync(connection, transaction, null, token);
             await CabinetPositionCorroboration.RefreshAsync(connection, transaction, null, token);
         }
-        else if (nominalAffected)
+        else
         {
-            await GovernmentIdentityProjection.RecheckNominalChangesAsync(connection, transaction, token);
-            await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction, [],
-                upstreamChanged: true, token);
+            if (nominalAffected)
+            {
+                await GovernmentIdentityProjection.RecheckNominalChangesAsync(connection, transaction, token);
+                await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction, [],
+                    upstreamChanged: true, token);
+            }
             await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, token);
         }
         await transaction.CommitAsync(token);
@@ -425,8 +425,12 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
                     [source], upstreamIdentityChanged, cancellationToken);
             await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, cancellationToken);
-            await NamedDocumentCitationRule.RefreshWithdrawalAsync(connection, transaction, source, cancellationToken);
-            await CabinetPositionCorroboration.RefreshSourceAsync(connection, transaction, source, null, cancellationToken);
+            var opinionScopes = await NamedDocumentCitationRule.RefreshWithdrawalAsync(
+                connection, transaction, source, scope, key, cancellationToken);
+            if (opinionScopes is not null)
+                await CabinetPositionCorroboration.RefreshOpinionScopesAsync(connection, transaction, opinionScopes, cancellationToken);
+            else
+                await CabinetPositionCorroboration.RefreshSourceAsync(connection, transaction, source, null, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);

@@ -1342,6 +1342,14 @@ Sur le corpus restauré, 14 identités ont été présélectionnées pour le ré
 
 Un cas synthétique au seuil de 32 a différé une observation et celle d’un homonyme susceptible de lui faire concurrence. La capture de l’ancien périmètre a conservé l’identité sortante. Après suppression de son observation du périmètre, les deux épisodes se sont clos et le dossier concurrent a retrouvé ses candidats. Cette vérification a été annulée sur le corpus restauré.
 
+## Réexamen des périodes de cabinet après un changement de preuve
+
+L’ajout ou la suppression d’un lien d’identité inscrit les dossiers de mobilité concernés dans la file de réconciliation des périodes de cabinet. Le projecteur reprend les personnes reliées, les dossiers qui s’appuient sur le même acte de nomination et les membres des groupes déjà projetés. Il traite cette file avec la publication du lot. La migration 229 amorce le réexamen des actes et groupes existants. Au démarrage, le projecteur reprend aussi les demandes qui restent enregistrées.
+
+Le retrait d’un PDF de mobilité ou d’une ligne du catalogue HATVP limite le réexamen des citations et des périodes à leurs périmètres. Pour une ligne de catalogue, il inclut les autres entrées qui portent le même numéro et la même date. Le retrait d’un doublon peut en effet rendre de nouveau admissible la citation de l’entrée conservée. Les anciennes éditions servent à retrouver les clés transmises aux pièces actuelles et les observations qui étayent encore une décision ou un groupe.
+
+Sur le corpus restauré, l’amorçage a retrouvé un groupe supprimé pour l’essai. La rupture d’un lien réel a séparé les deux périodes en conservant les 81 preuves de nomination. Le rétablissement du lien a retrouvé les deux membres et leur identifiant de fait commun. Une modification simulée d’un lien JORF a mis en file les dossiers qui dépendaient de la nomination. Les retraits du PDF et de la ligne du catalogue ont ciblé chacun un périmètre et masqué la preuve publique avant réexamen. Le retrait d’un doublon simulé a repris les deux périmètres et retrouvé la citation valide. Avec une édition en attente, une clé historique sans successeur a laissé la citation hors du réexamen. L’ajout d’un alias transmis a ciblé le périmètre courant. Ces essais ont été annulés sur le corpus restauré.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

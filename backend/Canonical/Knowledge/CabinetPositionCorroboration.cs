@@ -23,6 +23,24 @@ internal static class CabinetPositionCorroboration
             await RefreshAsync(connection, transaction, null, token, pendingOnly: true);
     }
 
+    public static async Task RefreshOpinionScopesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string[] scopes, CancellationToken token)
+    {
+        if (scopes.Length != 0)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + """
+
+                SELECT knowledge.queue_cabinet_position_members(ARRAY(
+                    SELECT subject.id FROM unnest(@scopes) AS opinion(scope)
+                    JOIN knowledge.identity AS subject ON (subject.source, subject.kind, subject.source_entity_id) =
+                        (@Source, 'person', @Source || ':' || opinion.scope || ':subject')
+                ));
+                """, new { Source = HatvpMobilityOpinionObservations.Source, scopes },
+                transaction, cancellationToken: token));
+        }
+        await RefreshPendingAsync(connection, transaction, token);
+    }
+
     public static Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string? scope, CancellationToken token, bool pendingOnly = false) => connection.ExecuteAsync(new CommandDefinition(
         IdentityResolution.Lock + "SELECT knowledge.refresh_cabinet_position_corroboration(@scope::text, @pendingOnly);",
