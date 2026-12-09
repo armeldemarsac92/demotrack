@@ -1452,6 +1452,19 @@ Deux avis contenant des périodes de cabinet reconnues décrivaient aussi un pro
 
 Les quatre demandes de ce lot ont été rendues éligibles ensemble sur la copie de qualification, sans modifier leurs priorités. La commande d’enrichissement a repris la file sans nom ni identifiant fourni. Les révisions 324 à 327 ont toutes reçu leur acquittement. Elles conservent les trois fonctions de cabinet et ajoutent deux projets restreints absents du premier passage. La vue publique expose zéro projet. Les concordances de noms avec le registre restent des pistes à vérifier. Le rejeu du lecteur ne compte aucune nouvelle carrière confirmée.
 
+### Vérification des preuves sur les deux projets extraits
+
+Le contrôle a repris en lecture seule tous les projets des quatre révisions, sélectionnés par le lot et le type d’observation. Il a relié chaque fonction de cabinet aux candidats portant sur son acte de nomination, puis vérifié les éditions, les citations entre avis et les déclarations du registre. Aucun nom ni employeur n’a servi de filtre de sélection.
+
+| Dossier | Nomination de cabinet | Registre des représentants d’intérêts | Décision |
+|---|---|---|---|
+| 1 | Un seul dossier revendique l’acte signé. Le lien d’identité est confirmé. | Le nom figure au registre auprès d’un autre organisme. Aucun organisme déclaré ne correspond à l’employeur du projet. | Aucune piste admissible. |
+| 2 | Trois dossiers en cours revendiquent le même acte signé. Une citation officielle relie deux avis qui déclarent la même période. Le troisième dossier donne une autre date de fin et reste distinct. | Le nom et l’employeur du projet concordent avec une déclaration du registre. | Le lien d’identité vers l’acte reste ambigu. Aucune piste admissible. |
+
+La projection conserve une preuve de nomination pour chaque dossier et un groupe de périodes corroborées pour les deux avis reliés du deuxième dossier. La concordance au registre ne suffit pas à attester l’exercice du poste envisagé. Le contrôle a trouvé zéro piste admissible et zéro nouvelle carrière confirmée.
+
+Dans le même instantané de qualification, le registre du résolveur comptait 830 candidats confirmés, 3 ambigus et 552 remplacés. Aucune décision courante n’avait le statut contradictoire. Ce décompte porte sur les candidats conservés, toutes méthodes confondues. Il ne mesure ni les rejets avant génération d’un candidat ni le nombre de carrières découvertes automatiquement.
+
 ## Lecture des rapprochements depuis le registre de preuves
 
 La migration 239 utilise les adaptateurs de preuve enregistrés pour la fiche d’identité et le graphe. Les lectures partent des paires déjà projetées. Elles vérifient les pièces de la paire, les exclusions, les ancrages concurrents et les cycles. Une méthode peut fournir des preuves de voisinage sans publier de lien. Le contrôle `quality` vérifie chaque preuve de carrière par paire dans le même registre.
