@@ -1418,6 +1418,14 @@ L’Annuaire des Entreprises a fourni l’observation acceptée en révision 38 
 
 L’API issue du même binaire a renvoyé HTTP 200 pour `GET /api/canonical/legal-units/130027923` avec la preuve DINUM en révision 38 et son [document source](https://recherche-entreprises.api.gouv.fr/search?q=130027923). Une lecture bornée à cinq fonctions sur une fiche avec une période de cabinet corroborée a également renvoyé HTTP 200. La qualification vérifie un enrichissement sélectionné par la file et deux lectures publiques sur le corpus complet. Les mesures de performance PostgreSQL restent suspendues.
 
+## Enrichissement planifié avec la collecte désactivée
+
+Avec l’enrichissement planifié activé et la collecte désactivée, le worker échouait au démarrage parce que le connecteur des auditions de l’Assemblée dépendait de l’enregistrement des services de collecte. Le connecteur et son client HTTP sont désormais enregistrés avec les services d’enrichissement. Le worker corrigé a démarré avec les mêmes réglages et a choisi ses demandes dans l’ordre de la file, sans nom ni identifiant fourni pour le rejeu.
+
+Sur le corpus restauré, ce rejeu borné a publié trois mises à jour de l’Annuaire des entreprises et deux lots d’avis de mobilité HATVP. Les cinq lots portent l’origine `worker_enrichment` et disposent d’un reçu RabbitMQ. L’API locale a renvoyé HTTP 200 pour `GET /api/canonical/legal-units/130027931`, avec la preuve de l’Annuaire en révision 39. Les deux avis HATVP n’ont produit aucune observation admissible. Le bilan reste de quinze liens confirmés pour huit parcours de représentation d’intérêts.
+
+Une demande HATVP en cours à l’arrêt du worker est redevenue éligible après l’expiration de son bail de 120 secondes, sans intervention sur la file. Les 576 événements de publication de la copie disposaient d’un reçu au contrôle final.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

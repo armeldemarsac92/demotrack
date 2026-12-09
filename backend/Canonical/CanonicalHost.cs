@@ -397,8 +397,6 @@ internal static class CanonicalHost
         services.AddSingleton<DecpConnector>();
         services.AddSingleton<DecpObservations>();
         services.AddSingleton<AssembleeConnector>();
-        RegisterProviderClient(services, AssembleeHearingConnector.Source, scheduled: true);
-        services.AddSingleton<AssembleeHearingConnector>();
         services.AddSingleton<FranceInvestStudiesConnector>();
         services.AddSingleton<AssembleeVotes>();
         services.AddSingleton<SenatVotes>();
@@ -435,6 +433,7 @@ internal static class CanonicalHost
         RegisterProviderClient(services, CanonicalBodaccMandates.Source);
         services.AddTransient<CollectionRateLimitHandler>();
         RegisterProviderClient(services, HatvpMobilityOpinionObservations.Source, scheduled: true);
+        RegisterProviderClient(services, AssembleeHearingConnector.Source, scheduled: true);
         RegisterProviderClient(services, SenatHearingObservations.Source, scheduled: true);
         RegisterProviderClient(services, GroupeSosNewsConnector.Source, scheduled: true);
         services.AddSingleton<TimeProvider>(TimeProvider.System);
@@ -444,6 +443,7 @@ internal static class CanonicalHost
         services.AddSingleton<HatvpMobilityOpinionConnector>();
         services.AddSingleton<HatvpMobilityOpinionObservations>();
         services.AddSingleton<EmployerAffiliationConnector>();
+        services.AddSingleton<AssembleeHearingConnector>();
         services.AddSingleton<SenatHearingObservations>();
         services.AddSingleton<GroupeSosNewsConnector>();
         services.AddSingleton<SnapshotStore>();
