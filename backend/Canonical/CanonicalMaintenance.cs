@@ -68,90 +68,6 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             ), unproved_decisions AS MATERIALIZED (
                 SELECT observation_id FROM read_model.projected_nominal_decision AS decision
                 WHERE NOT EXISTS (SELECT FROM readable_proofs AS proof WHERE proof.id = decision.observation_id)
-            ), unproved_identity_decisions AS (
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('nominal_document', 2)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.nominal_identity_link_evidence AS proof
-                      WHERE (proof.claim_observation_id, proof.decision_observation_id, proof.rule_version) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.rule_version)
-                  )
-                UNION ALL
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('exact_provider_id', 1)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.assemblee_identity_link_evidence AS proof
-                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
-                  )
-                UNION ALL
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed'
-                  AND (candidate.method, candidate.rule_version) = ('exact_hatvp_parliament_declaration', 1)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.hatvp_parliament_identity_link_evidence AS proof
-                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
-                  )
-                UNION ALL
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('government_appointment', 1)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.government_identity_proof_evidence AS proof
-                      WHERE (proof.dila_observation_id, proof.hatvp_declaration_observation_id, proof.canonical_id, proof.hatvp_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
-                  )
-                UNION ALL
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('exact_legal_unit_siren', 1)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.lobbying_legal_unit_identity_evidence AS proof
-                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
-                  )
-                UNION ALL
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('senate_biography_mandates', 1)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.senate_biography_identity_link_evidence AS proof
-                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
-                  )
-                UNION ALL
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('official_position_affiliation', 1)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.official_position_affiliation_link_evidence AS proof
-                      WHERE (proof.claim_observation_id, proof.decision_observation_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id)
-                  )
-                UNION ALL
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('named_document_citation', 1)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.named_document_citation_link_evidence AS proof
-                      WHERE (proof.claim_observation_id, proof.decision_observation_id, proof.rule_version, proof.reference_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.rule_version, candidate.reference_id)
-                  )
-                UNION ALL
-                SELECT candidate.claim_observation_id
-                FROM knowledge.identity_candidate AS candidate
-                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('documented_lobbying_career', 1)
-                  AND NOT EXISTS (
-                      SELECT FROM read_model.visible_identity_links_for_pair(candidate.claimant_id, candidate.subject_id) AS proof
-                      WHERE (proof.canonical_observation_id, proof.alias_observation_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id)
-                        AND proof.method IN ('documented_parliamentary_career', 'lobbying_documented_management', 'lobbying_documented_cabinet')
-                        AND read_model.identity_link_allows_publication(candidate.claimant_id, candidate.subject_id)
-                  )
             )
             SELECT clock_timestamp() AS CheckedAt,
                    (SELECT count(*) FROM unproved_relationships AS edge
@@ -172,7 +88,6 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                         SELECT FROM events.consumer_receipts AS receipt
                         WHERE receipt.event_id = envelope.event_id AND receipt.consumer_name = @ConsumerName
                     )) AS PublishedImportsAwaitingReceipt,
-                   (SELECT count(*) FROM unproved_identity_decisions) AS ConfirmedIdentityDecisionsWithoutCurrentProof,
                    (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'ambiguous') AS AmbiguousIdentityCandidates,
                    (SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'contradicted') AS ContradictedIdentityCandidates,
                    (SELECT count(*) FROM knowledge.position_fact_evidence) AS PositionFactEvidence,
@@ -188,6 +103,10 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             FROM knowledge.identity_candidate
             GROUP BY method, rule_version, state
             ORDER BY method, rule_version, state;
+
+            SELECT method, rule_version AS RuleVersion, reason, count AS Count
+            FROM read_model.identity_decision_proof_gaps()
+            ORDER BY method, rule_version, reason;
 
             SELECT method, rule_version AS RuleVersion, reason, candidate_budget AS CandidateBudget, count(*) AS Count
             FROM knowledge.identity_resolution_deferral
@@ -216,6 +135,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             commandTimeout: 45, cancellationToken: token));
         var report = await results.ReadSingleAsync<IntegrityReport>();
         var decisionCounts = (await results.ReadAsync<IdentityDecisionCount>()).AsList();
+        var proofGaps = (await results.ReadAsync<IdentityProofGapCount>()).AsList();
         var deferrals = (await results.ReadAsync<IdentityDeferralCount>()).AsList();
         var factTransitions = (await results.ReadAsync<FactTransitionCount>()).AsList();
         var enrichment = (await results.ReadAsync<EnrichmentOutcomeCount>()).AsList();
@@ -257,7 +177,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         await transaction.CommitAsync(token);
         return report with
         {
-            IdentityDecisions = decisionCounts, IdentityDeferrals = deferrals, FactTransitions = factTransitions,
+            IdentityDecisions = decisionCounts, IdentityProofGaps = proofGaps,
+            IdentityDeferrals = deferrals, FactTransitions = factTransitions,
             Enrichment = enrichment, Corpus = corpus
         };
     }
@@ -469,16 +390,20 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record IdentityDecisionCount(string Method, int RuleVersion, string State, long Count);
 
+    public sealed record IdentityProofGapCount(string Method, int RuleVersion, string Reason, long Count);
+
     public sealed record EnrichmentOutcomeCount(string Kind, string Outcome, long Count, long Leased, long Due,
         long WithoutScheduledRetry, DateTime? OldestDueAt, DateTime? ProviderBlockedUntil);
 
     public sealed record IntegrityReport(DateTime CheckedAt, long ReadableRelationshipsWithoutProof,
         long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
-        long PublishedImportsAwaitingReceipt, long ConfirmedIdentityDecisionsWithoutCurrentProof,
+        long PublishedImportsAwaitingReceipt,
         long AmbiguousIdentityCandidates, long ContradictedIdentityCandidates,
         long PositionFactEvidence, long PendingGovernmentIdentityRechecks, long PositionFactEvidenceDrift)
     {
+        public long ConfirmedIdentityDecisionsWithoutCurrentProof => IdentityProofGaps.Sum(gap => gap.Count);
         public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
+        public IReadOnlyList<IdentityProofGapCount> IdentityProofGaps { get; init; } = [];
         public IReadOnlyList<IdentityDeferralCount> IdentityDeferrals { get; init; } = [];
         public IReadOnlyList<FactTransitionCount> FactTransitions { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];

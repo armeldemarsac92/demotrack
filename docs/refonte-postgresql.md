@@ -1438,6 +1438,18 @@ Après application de la migration par le binaire Release, l’API locale a renv
 
 La commande `quality` a terminé sur le corpus restauré avec zéro décision contrôlée sans preuve courante, zéro publication en attente d’acquittement et zéro écart entre les preuves de nomination attendues et projetées.
 
+## Contrôle des preuves d’identité par règle et version
+
+La migration 240 fait partir le contrôle `quality` de toutes les décisions d’identité confirmées. Chaque version de règle peut enregistrer la vue qui vérifie ses pièces courantes. Une preuve doit correspondre aux deux identités et aux deux observations de la décision. Le rapport indique la méthode, la version, le nombre de décisions concernées et le motif. Il distingue une vérification indisponible d’une preuve courante manquante.
+
+Sur le corpus restauré, un contrôle annulé a reproduit une confirmation ignorée par l’ancienne liste. Avec la migration, enregistrer la vérification d’une version précédente laisse la confirmation signalée. Une vérification de la bonne version écarte une observation différente et reconnaît les observations attendues. Le retrait d’une observation signale la preuve manquante, même si la décision est toujours confirmée.
+
+Le contrôle des identifiants parlementaires relit les attestations de la version évaluée. Dans un essai annulé, l’activation d’une nouvelle version de publication a conservé la preuve valide de l’ancienne. La modification de la référence de l’ancienne décision a ensuite signalé la preuve manquante pour sa version, malgré la référence valide enregistrée par la nouvelle.
+
+Sur une base PostgreSQL vierge, le binaire Release a appliqué les migrations et la route `/health` a répondu HTTP 200 avec l’état `ready`. La commande `quality` y a compté zéro observation et zéro écart de preuve.
+
+Après application de la migration sur le corpus restauré, `quality` a contrôlé 643 décisions confirmées sans écart. Le bilan conserve trois candidats ambigus, zéro publication en attente d’acquittement et zéro écart sur les preuves de nomination projetées.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
