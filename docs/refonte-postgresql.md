@@ -1150,6 +1150,8 @@ Sur le corpus peuplé, la réévaluation a journalisé des pièces courantes pou
 
 Le remplacement simulé de l’index HATVP dans PostgreSQL a créé une transition portant la nouvelle édition CSV et le même XML. Le rejeu du même index a conservé cette transition. Toutes les simulations sur le corpus peuplé ont été annulées.
 
+Le worker de qualification a ensuite appliqué la migration et achevé la reprise au démarrage sur le corpus conservé. Il a journalisé 48 décisions HATVP–Parlement avec leur édition d’index et 11 décisions gouvernementales avec leurs justificatifs courants. Les preuves de carrière déjà exactes ont conservé leur historique. Le worker a démarré avec RabbitMQ et la demande de reprise a été consommée. Les 15, 19 et 48 liens publics des trois familles sont restés visibles.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
