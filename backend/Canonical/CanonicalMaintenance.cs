@@ -115,6 +115,12 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             GROUP BY method, rule_version, state
             ORDER BY method, rule_version, state;
 
+            SELECT method, origin, triggering_source AS TriggeringSource,
+                   triggering_batch_origin AS TriggeringBatchOrigin, count(*) AS Count
+            FROM knowledge.identity_first_confirmation
+            GROUP BY method, origin, triggering_source, triggering_batch_origin
+            ORDER BY method, origin, triggering_source, triggering_batch_origin;
+
             SELECT method, rule_version AS RuleVersion, reason, count AS Count
             FROM read_model.identity_decision_proof_gaps()
             ORDER BY method, rule_version, reason;
@@ -146,6 +152,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             commandTimeout: 45, cancellationToken: token));
         var report = await results.ReadSingleAsync<IntegrityReport>();
         var decisionCounts = (await results.ReadAsync<IdentityDecisionCount>()).AsList();
+        var firstConfirmations = (await results.ReadAsync<IdentityFirstConfirmationCount>()).AsList();
         var proofGaps = (await results.ReadAsync<IdentityProofGapCount>()).AsList();
         var deferrals = (await results.ReadAsync<IdentityDeferralCount>()).AsList();
         var factTransitions = (await results.ReadAsync<FactTransitionCount>()).AsList();
@@ -188,7 +195,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         await transaction.CommitAsync(token);
         return report with
         {
-            IdentityDecisions = decisionCounts, IdentityProofGaps = proofGaps,
+            IdentityDecisions = decisionCounts, IdentityFirstConfirmations = firstConfirmations, IdentityProofGaps = proofGaps,
             IdentityDeferrals = deferrals, FactTransitions = factTransitions,
             Enrichment = enrichment, Corpus = corpus
         };
@@ -401,6 +408,9 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record IdentityDecisionCount(string Method, int RuleVersion, string State, long Count);
 
+    public sealed record IdentityFirstConfirmationCount(string Method, string? Origin, string? TriggeringSource,
+        string? TriggeringBatchOrigin, long Count);
+
     public sealed record IdentityProofGapCount(string Method, int RuleVersion, string Reason, long Count);
 
     public sealed record EnrichmentOutcomeCount(string Kind, string Outcome, long Count, long Leased, long Due,
@@ -414,6 +424,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     {
         public long ConfirmedIdentityDecisionsWithoutCurrentProof => IdentityProofGaps.Sum(gap => gap.Count);
         public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
+        public IReadOnlyList<IdentityFirstConfirmationCount> IdentityFirstConfirmations { get; init; } = [];
         public IReadOnlyList<IdentityProofGapCount> IdentityProofGaps { get; init; } = [];
         public IReadOnlyList<IdentityDeferralCount> IdentityDeferrals { get; init; } = [];
         public IReadOnlyList<FactTransitionCount> FactTransitions { get; init; } = [];
