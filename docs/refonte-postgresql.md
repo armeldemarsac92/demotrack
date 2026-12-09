@@ -1354,6 +1354,14 @@ Sur le corpus restauré, la comparaison avant et après migration a retrouvé le
 
 Sur la copie de qualification, les commandes `canonical identity revoke` et `canonical identity restore` ont exercé la chaîne complète sur un rapprochement sélectionné par empreinte des identifiants. La preuve était visible avant le retrait, absente après le retrait et visible après la restauration. La ligne de compatibilité avait été invalidée et aucune exclusion du test n’est restée active. Cette vérification porte sur un rapprochement existant.
 
+## Publication des rapprochements entre le Sénat et les biographies
+
+La migration 237 publie ces rapprochements à partir de la décision commune. La lecture vérifie que les deux observations appartiennent aux identités désignées, que les éditions sont courantes et que l’empreinte couvre l’ensemble des mandats archivés. Le réexamen des retraits utilise les preuves confirmées et ambiguës. Les versions précédentes peuvent encore écrire dans la table historique pendant la mise à niveau.
+
+Une copie du corpus de rejeu existant a conservé le rapprochement et ses trois mandats après la bascule. Les vérifications annulées ont masqué la preuve après une ambiguïté, une exclusion, une nouvelle édition en attente, le retrait d’un mandat intermédiaire ou une modification non attestée de la liste des mandats. En substituant un identifiant sans observation correspondante à l’une des deux extrémités, la lecture a refusé la preuve. L’identifiant substitué a continué à désigner sa propre identité.
+
+Sur cette copie dédiée, l’API locale a renvoyé le rapprochement et ses pièces en HTTP 200. La commande de retrait a pris la clé d’un mandat intermédiaire dans la preuve déjà enregistrée. L’API a ensuite renvoyé la fiche en HTTP 200 sans ce rapprochement. La reconstruction du Sénat a conservé sa révocation. Le retrait a été qualifié sur un dossier historique de régression. Sur le corpus complet, l’application de la migration a conservé les 620 liens d’identité.
+
 ## Rapprochements par identifiant attesté
 
 La migration 227 enregistre les preuves d’identifiant parlementaire et de SIREN comme entrées du générateur commun. Chaque adaptateur vérifie sa pièce d’origine et indique si elle fournit l’identité de référence ou l’identité à rapprocher. Le générateur joint les clés exactes au sein de chaque règle. Le résolveur commun conserve la décision, arbitre les ambiguïtés et journalise les transitions. Les imports de l’Annuaire recherchent le seul SIREN de leur lot par sa clé complète dans les deux sources. Le retrait d’une pièce parlementaire reprend les références de cette pièce, y compris ses clés de retrait héritées. Le retrait d’une preuve SIREN réexamine les deux sources du rapprochement.
