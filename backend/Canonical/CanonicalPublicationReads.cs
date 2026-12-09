@@ -64,11 +64,12 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
 
     private const string PublishedHatvpProof = """
         SELECT 1
-        FROM knowledge.hatvp_parliament_identity_link AS mapped
+        FROM knowledge.hatvp_parliament_active_decision_evidence AS mapped
         JOIN LATERAL (
             SELECT 1 FROM read_model.hatvp_parliament_identity_proof
             WHERE reference_id = mapped.reference_id LIMIT 1
         ) AS visible ON true
+        WHERE mapped.state = 'confirmed'
         LIMIT 1
         """;
 

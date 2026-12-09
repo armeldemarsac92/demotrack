@@ -1326,6 +1326,16 @@ La table d’origine sert pendant le chevauchement des versions pour que le work
 
 Sur une base dédiée à la migration 226, les exports officiels courant et historique ont apporté 25 458 et 5 203 observations. Le binaire précédent a projeté les archives sur ce schéma et publié 448 liens. Un rejeu concurrent a expiré en attendant le verrou commun après la publication du catalogue courant. Le nouveau binaire a ensuite traité le retrait d’une observation d’archive. Il a journalisé le remplacement de la décision et ramené les liens publics à 447, alors que la table de transition conservait encore la copie de cette paire. La reconstruction séquentielle du catalogue courant a abouti et le retrait est resté effectif.
 
+## Publication des rapprochements HATVP–Parlement
+
+La migration 233 fait publier les rapprochements HATVP–Parlement à partir de la décision commune et des pièces de sa dernière transition. La vérification du document XML, du registre de références, des éditions, des conflits et des retraits reste appliquée. Le worker courant enregistre les pièces évaluées. La table de liens d’origine est conservée pendant le chevauchement des versions.
+
+Sur le corpus restauré, la comparaison avant et après migration a retrouvé les mêmes 48 preuves HATVP–Parlement et les mêmes 618 liens d’identité. Une décision rendue ambiguë a retiré le lien public. Le retrait du XML a masqué sa preuve alors que la décision attendait son réexamen. Une référence non principale ajoutée à l’historique d’un autre déclarant a ciblé les deux déclarants sans publier la pièce historique. Ces essais ont été annulés.
+
+La migration 234 exige que la décision ait validé la référence, le XML et l’édition courante de l’index. Une pièce historique sans édition d’index enregistrée attend sa réévaluation. Un essai avec un nouveau CSV et le même XML a retrouvé la preuve après l’enregistrement de la nouvelle transition. L’annulation de cette transaction a masqué la preuve à nouveau.
+
+La commande `canonical import hatvp-parliament-proofs 1` a traité le réexamen et vérifié un XML réel dans un catalogue de 1 574 références. Une preuve supplémentaire a intégré la lecture publique. Après les deux migrations, la copie compte 49 preuves publiques et 48 lignes dans la table de compatibilité. La file de réexamen était vide. L’API de la pile locale a renvoyé la nouvelle preuve sur la fiche du déclarant avec HTTP 200.
+
 ## Rapprochements par identifiant attesté
 
 La migration 227 enregistre les preuves d’identifiant parlementaire et de SIREN comme entrées du générateur commun. Chaque adaptateur vérifie sa pièce d’origine et indique si elle fournit l’identité de référence ou l’identité à rapprocher. Le générateur joint les clés exactes au sein de chaque règle. Le résolveur commun conserve la décision, arbitre les ambiguïtés et journalise les transitions. Les imports de l’Annuaire recherchent le seul SIREN de leur lot par sa clé complète dans les deux sources. Le retrait d’une pièce parlementaire reprend les références de cette pièce, y compris ses clés de retrait héritées. Le retrait d’une preuve SIREN réexamine les deux sources du rapprochement.

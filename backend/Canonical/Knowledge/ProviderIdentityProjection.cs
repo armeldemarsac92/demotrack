@@ -71,7 +71,7 @@ internal static class ProviderIdentityProjection
         await IdentityResolution.RefreshAsync(connection, transaction, method, version, affected.Claimants, candidates.AsList(),
             token, affectedSubjects: subjects);
 
-        await connection.ExecuteAsync(new CommandDefinition(RecordProofs + ProjectProofs, new { subjects, method, version },
+        await connection.ExecuteAsync(new CommandDefinition(RecordProofs, new { subjects, method, version },
             transaction, cancellationToken: token));
 
         return dependentSubjects.Length == 0 ? subjects : subjects.Union(dependentSubjects).ToArray();
@@ -114,23 +114,16 @@ internal static class ProviderIdentityProjection
         WITH pending AS (
             DELETE FROM knowledge.hatvp_parliament_recheck RETURNING reference_id
         ), expired AS (
-            SELECT proof.reference_id FROM knowledge.identity_candidate AS decision
-            CROSS JOIN LATERAL (
-                SELECT event.id FROM knowledge.identity_resolution_transition AS event
-                WHERE (event.claim_observation_id, event.decision_observation_id, event.rule_version, event.method) =
-                      (decision.claim_observation_id, decision.decision_observation_id, decision.rule_version, decision.method)
-                ORDER BY event.id DESC LIMIT 1
-            ) AS latest
-            JOIN knowledge.hatvp_parliament_decision_evidence AS proof ON proof.transition_id = latest.id
+            SELECT proof.reference_id FROM knowledge.hatvp_parliament_active_decision_evidence AS proof
             JOIN ingestion.hatvp_parliament_reference AS reference ON reference.id = proof.reference_id
-            WHERE (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded'
-              AND reference.valid_until <= statement_timestamp()
+            WHERE reference.valid_until <= statement_timestamp()
         ), catalogue AS (
             SELECT EXISTS (SELECT FROM pending WHERE reference_id IS NULL) AS whole
         )
         SELECT whole AS WholeCatalogue,
                CASE WHEN whole THEN ARRAY(
-                   SELECT DISTINCT alias_id FROM knowledge.hatvp_parliament_identity_link
+                   SELECT DISTINCT subject_id FROM knowledge.identity_candidate
+                   WHERE (method, rule_version) = (@method, @version) AND state <> 'superseded'
                ) ELSE ARRAY(
                    SELECT * FROM knowledge.hatvp_parliament_reference_subjects(ARRAY(
                        SELECT reference_id FROM pending WHERE reference_id IS NOT NULL
@@ -151,10 +144,6 @@ internal static class ProviderIdentityProjection
             JOIN knowledge.identity AS canonical ON canonical.id = decision.claimant_id
             WHERE @chamberScoped AND canonical.source = ANY(@chamberSources)
               AND (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded'
-            UNION
-            SELECT published.alias_id FROM knowledge.hatvp_parliament_identity_link AS published
-            JOIN knowledge.identity AS canonical ON canonical.id = published.canonical_id
-            WHERE @chamberScoped AND canonical.source = ANY(@chamberSources)
         ), subject_scope(alias_id) AS (
             (
                 SELECT alias_id FROM chamber_subjects
@@ -164,15 +153,15 @@ internal static class ProviderIdentityProjection
             -- A corrected XML can move a reference to another declarant before the collector publishes links.
             SELECT moved.alias_id FROM subject_scope AS current
             CROSS JOIN LATERAL (
-                SELECT published.alias_id
+                SELECT previous.alias_id
                 FROM read_model.hatvp_parliament_identity_candidate AS proof
-                JOIN knowledge.hatvp_parliament_identity_link AS published USING (reference_id)
-                WHERE proof.alias_id = current.alias_id AND published.alias_id <> current.alias_id
+                JOIN knowledge.hatvp_parliament_active_reference_subjects AS previous USING (reference_id)
+                WHERE proof.alias_id = current.alias_id AND previous.alias_id <> current.alias_id
                 UNION
                 SELECT proof.alias_id
-                FROM knowledge.hatvp_parliament_identity_link AS published
+                FROM knowledge.hatvp_parliament_active_reference_subjects AS previous
                 JOIN read_model.hatvp_parliament_identity_candidate AS proof USING (reference_id)
-                WHERE published.alias_id = current.alias_id AND proof.alias_id <> current.alias_id
+                WHERE previous.alias_id = current.alias_id AND proof.alias_id <> current.alias_id
             ) AS moved
         )
         SELECT alias_id FROM subject_scope;
@@ -203,11 +192,11 @@ internal static class ProviderIdentityProjection
             SELECT reference_id, canonical_id, alias_id, canonical_observation_id, alias_observation_id,
                    declaration_observation_id, xml_document_id
             FROM hatvp_identity_evidence
-        ), published AS (
+        ), recorded AS (
             SELECT reference_id, canonical_id, alias_id, canonical_observation_id, alias_observation_id,
                    declaration_observation_id, xml_document_id
-            FROM knowledge.hatvp_parliament_identity_link
-            WHERE NOT @scoped OR alias_id IN (SELECT alias_id FROM hatvp_identity_subjects)
+            FROM knowledge.hatvp_parliament_active_decision_evidence
+            WHERE state = 'confirmed' AND (NOT @scoped OR alias_id IN (SELECT alias_id FROM hatvp_identity_subjects))
         ), active_decisions AS (
             SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id, state
             FROM knowledge.identity_candidate
@@ -220,9 +209,9 @@ internal static class ProviderIdentityProjection
                    (staged.canonical_observation_id, staged.alias_observation_id)
             WHERE decision.state = 'confirmed'
         ), changed AS (
-            (SELECT * FROM expected EXCEPT SELECT * FROM published)
+            (SELECT * FROM expected EXCEPT SELECT * FROM recorded)
             UNION
-            (SELECT * FROM published EXCEPT SELECT * FROM expected)
+            (SELECT * FROM recorded EXCEPT SELECT * FROM expected)
         ), affected AS (
             SELECT alias_id FROM changed
             UNION
@@ -241,7 +230,7 @@ internal static class ProviderIdentityProjection
                ARRAY(
                    SELECT canonical_id FROM staged JOIN affected USING (alias_id)
                    UNION
-                   SELECT canonical_id FROM published JOIN affected USING (alias_id)
+                   SELECT canonical_id FROM recorded JOIN affected USING (alias_id)
                    UNION
                    SELECT decision.claimant_id FROM active_decisions AS decision
                    JOIN affected ON affected.alias_id = decision.subject_id
@@ -275,36 +264,5 @@ internal static class ProviderIdentityProjection
           AND transition.current_state IN ('confirmed', 'ambiguous')
           AND transition.proof_fingerprint = candidate.proof_fingerprint
         ON CONFLICT DO NOTHING;
-        """;
-
-    private const string ProjectProofs = """
-        CREATE TEMP TABLE hatvp_confirmed_evidence ON COMMIT DROP AS
-        SELECT proof.* FROM hatvp_identity_evidence AS proof
-        JOIN knowledge.identity_candidate AS decision
-            ON (decision.claimant_id, decision.subject_id, decision.claim_observation_id, decision.decision_observation_id) =
-               (proof.canonical_id, proof.alias_id, proof.canonical_observation_id, proof.alias_observation_id)
-        WHERE proof.alias_id = ANY(@subjects) AND decision.state = 'confirmed'
-          AND (decision.method, decision.rule_version) = (@method, @version);
-
-        DELETE FROM knowledge.hatvp_parliament_identity_link AS published
-        WHERE published.alias_id = ANY(@subjects) AND NOT EXISTS (
-            SELECT FROM hatvp_confirmed_evidence AS proof WHERE proof.reference_id = published.reference_id
-        );
-
-        INSERT INTO knowledge.hatvp_parliament_identity_link AS published (
-            reference_id, canonical_id, alias_id, canonical_observation_id, alias_observation_id,
-            declaration_observation_id, xml_document_id)
-        SELECT reference_id, canonical_id, alias_id, canonical_observation_id, alias_observation_id,
-               declaration_observation_id, xml_document_id
-        FROM hatvp_confirmed_evidence
-        ON CONFLICT (reference_id) DO UPDATE SET
-            canonical_id = EXCLUDED.canonical_id, alias_id = EXCLUDED.alias_id,
-            canonical_observation_id = EXCLUDED.canonical_observation_id, alias_observation_id = EXCLUDED.alias_observation_id,
-            declaration_observation_id = EXCLUDED.declaration_observation_id, xml_document_id = EXCLUDED.xml_document_id
-        WHERE published.alias_id = ANY(@subjects)
-          AND (published.canonical_id, published.alias_id, published.canonical_observation_id, published.alias_observation_id,
-               published.declaration_observation_id, published.xml_document_id) IS DISTINCT FROM
-              (EXCLUDED.canonical_id, EXCLUDED.alias_id, EXCLUDED.canonical_observation_id, EXCLUDED.alias_observation_id,
-               EXCLUDED.declaration_observation_id, EXCLUDED.xml_document_id);
         """;
 }
