@@ -22,6 +22,7 @@ internal static class Telemetry
     public static readonly Histogram<double> ResolutionDuration =
         Meter.CreateHistogram<double>("demotrack.resolution.duration", "s", advice: ProjectionLatencyBuckets);
     public static readonly Counter<long> ResolutionCandidates = Meter.CreateCounter<long>("demotrack.resolution.candidates.evaluated");
+    public static readonly Counter<long> ResolutionDeferrals = Meter.CreateCounter<long>("demotrack.resolution.deferrals");
     public static readonly Counter<long> Records = Meter.CreateCounter<long>("demotrack.import.records");
     public static readonly Counter<long> DownloadBytes = Meter.CreateCounter<long>("demotrack.download.bytes", "By");
     public static readonly Counter<long> ProviderErrors = Meter.CreateCounter<long>("demotrack.provider.errors");

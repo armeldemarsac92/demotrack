@@ -31,6 +31,13 @@ internal static class GovernmentIdentityProjection
     public static async Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
         (await ResolvePendingAsync(connection, transaction, [], [], reconsiderAll: true, token)).DecisionsChanged;
 
+    public static async Task RecheckNominalChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token)
+    {
+        var names = (await ReadChangedNominalNamesAsync(connection, transaction, token)).ToArray();
+        await ResolvePendingAsync(connection, transaction, names, [], reconsiderAll: false, token);
+    }
+
     public static Task<RecheckResult> RecheckParliamentarySubjectsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid[] subjects, CancellationToken token) =>
         ResolvePendingAsync(connection, transaction, [], subjects, reconsiderAll: false, token);

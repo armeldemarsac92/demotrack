@@ -1334,6 +1334,12 @@ Sur le corpus restauré, la comparaison avant et après migration a retrouvé le
 
 Sur la base de qualification dédiée, le registre officiel HATVP a fourni 203 099 observations. La projection de la réponse réelle de l’Annuaire pour le SIREN 532572112 a confirmé la paire et rendu sa preuve visible dans le graphe. Les commandes de retrait ont ensuite journalisé le remplacement de cette décision et celle d’une paire parlementaire testée séparément. Le lien SIREN a disparu, et le nombre de preuves parlementaires est passé de 447 à 446. Le premier rejeu complet du registre et le premier retrait parlementaire avaient expiré pendant les étapes de projection. Les reprises ont abouti avec un délai de commande augmenté pour les commandes locales de qualification.
 
+## Groupes de candidats nominaux trop nombreux
+
+La migration 228 borne la résolution nominale à 32 décisions distinctes par observation après les filtres de source, de date et de preuve. Deux citations de la même décision comptent pour une seule. Le projecteur détecte un dépassement avant de charger les textes documentaires. Il diffère alors la décision et les concurrents qui partagent le même nom ou la même identité, puis les réexamine lorsque les observations changent. La commande `quality` compte les épisodes ouverts par motif et conserve la distinction entre dépassement et concurrence. La base conserve les épisodes clos.
+
+Sur le corpus restauré, 14 identités ont été présélectionnées pour le réexamen de mise à jour. La comparaison ciblée sur 96 identités, dont toutes celles portant une décision nominale confirmée ou ambiguë, a retrouvé les 63 entrées documentaires et les 30 entrées datées. Un seuil réduit pour l’essai a ouvert un épisode, le rejeu l’a conservé sans le dupliquer et le seuil rétabli l’a clos. Les essais ont été annulés. Le binaire Release applique la migration et exécute `quality` sur une base vierge.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

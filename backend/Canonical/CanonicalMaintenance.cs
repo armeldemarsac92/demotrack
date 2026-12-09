@@ -19,16 +19,35 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var pending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "DELETE FROM knowledge.identity_proof_recheck RETURNING requested",
             transaction: transaction, cancellationToken: token));
-        if (!pending)
+        var nominalBudgetPending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT FROM knowledge.nominal_candidate_budget_recheck)",
+            transaction: transaction, cancellationToken: token));
+        if (!pending && !nominalBudgetPending)
             return;
 
-        await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction,
-            CanonicalHatvpParliamentIdentity.Source, token);
-        await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
-        await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, SenatConnector.Source, token);
-        await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
-        await NamedDocumentCitationRule.RefreshAsync(connection, transaction, null, token);
-        await CabinetPositionCorroboration.RefreshAsync(connection, transaction, null, token);
+        var nominalAffected = false;
+        if (nominalBudgetPending)
+        {
+            await NominalDecisionProjection.BeginAsync(connection, transaction, token);
+            nominalAffected = await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
+        }
+        if (pending)
+        {
+            await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction,
+                CanonicalHatvpParliamentIdentity.Source, token);
+            await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
+            await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, SenatConnector.Source, token);
+            await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
+            await NamedDocumentCitationRule.RefreshAsync(connection, transaction, null, token);
+            await CabinetPositionCorroboration.RefreshAsync(connection, transaction, null, token);
+        }
+        else if (nominalAffected)
+        {
+            await GovernmentIdentityProjection.RecheckNominalChangesAsync(connection, transaction, token);
+            await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction, [],
+                upstreamChanged: true, token);
+            await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, token);
+        }
         await transaction.CommitAsync(token);
     }
 
@@ -168,6 +187,12 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             GROUP BY method, rule_version, state
             ORDER BY method, rule_version, state;
 
+            SELECT method, rule_version AS RuleVersion, reason, candidate_budget AS CandidateBudget, count(*) AS Count
+            FROM knowledge.identity_resolution_deferral
+            WHERE closed_at IS NULL
+            GROUP BY method, rule_version, reason, candidate_budget
+            ORDER BY method, rule_version, reason, candidate_budget;
+
             SELECT request.kind, coalesce(request.outcome, 'pending') AS Outcome, count(*) AS Count,
                    count(*) FILTER (WHERE request.lease_expires_at > statement_timestamp()) AS Leased,
                    count(*) FILTER (WHERE ready.due) AS Due,
@@ -184,6 +209,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             commandTimeout: 45, cancellationToken: token));
         var report = await results.ReadSingleAsync<IntegrityReport>();
         var decisionCounts = (await results.ReadAsync<IdentityDecisionCount>()).AsList();
+        var deferrals = (await results.ReadAsync<IdentityDeferralCount>()).AsList();
         var enrichment = (await results.ReadAsync<EnrichmentOutcomeCount>()).AsList();
 
         var corpus = await connection.QuerySingleAsync<CorpusCounts>(new CommandDefinition("""
@@ -221,7 +247,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             FROM canonical_sources;
             """, transaction: transaction, commandTimeout: 120, cancellationToken: token));
         await transaction.CommitAsync(token);
-        return report with { IdentityDecisions = decisionCounts, Enrichment = enrichment, Corpus = corpus };
+        return report with { IdentityDecisions = decisionCounts, IdentityDeferrals = deferrals, Enrichment = enrichment, Corpus = corpus };
     }
 
     public async Task<IReadOnlyList<DocumentaryReviewCount>> DocumentaryReviewStatusAsync(CancellationToken token)
@@ -436,9 +462,12 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         long PositionFactEvidence, long PendingGovernmentIdentityRechecks, long PositionFactEvidenceDrift)
     {
         public IReadOnlyList<IdentityDecisionCount> IdentityDecisions { get; init; } = [];
+        public IReadOnlyList<IdentityDeferralCount> IdentityDeferrals { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
         public CorpusCounts Corpus { get; init; } = new(0, 0, 0, 0, 0, 0, 0, 0);
     }
+
+    public sealed record IdentityDeferralCount(string Method, int RuleVersion, string Reason, int CandidateBudget, long Count);
 
     public sealed record CorpusCounts(long StoredObservationRowsAllEditions, long StoredPersonObservationRowsAllEditions,
         long StoredNominalDecisionObservationRowsAllEditions, long PublicSourceIdentities, long PublicCanonicalIdentities,

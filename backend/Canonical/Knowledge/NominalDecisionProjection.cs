@@ -22,7 +22,7 @@ internal static class NominalDecisionProjection
 
         await IndexReferencesAsync(connection, transaction, importId, token);
         await connection.ExecuteAsync(new CommandDefinition(
-            CaptureScopeClaims + CaptureScopeDatedClaimants + CaptureSourceReferences + CaptureDecisionNames +
+            CaptureScopeClaims + CaptureScopeClaimants + CaptureSourceReferences + CaptureDecisionNames +
             RemoveSnapshot + WriteDecisions + WriteReferenceClaims + WriteDatedClaims +
             CaptureScopeClaims + CaptureSourceReferences + CaptureDecisionNames,
             parameters, transaction, cancellationToken: token));
@@ -32,7 +32,7 @@ internal static class NominalDecisionProjection
         Guid importId, string source, string scope, CancellationToken token)
     {
         await IndexReferencesAsync(connection, transaction, importId, token);
-        await connection.ExecuteAsync(new CommandDefinition(CaptureScopeClaims + CaptureScopeDatedClaimants + ReplaceScopeClaims +
+        await connection.ExecuteAsync(new CommandDefinition(CaptureScopeClaims + CaptureScopeClaimants + ReplaceScopeClaims +
             WriteReferenceClaims + WriteDatedClaims + CaptureScopeClaims, new { importId, source, scope }, transaction, cancellationToken: token));
     }
 
@@ -121,13 +121,17 @@ internal static class NominalDecisionProjection
         ON CONFLICT DO NOTHING;
         """;
 
-    private const string CaptureScopeDatedClaimants = """
+    private const string CaptureScopeClaimants = """
         INSERT INTO nominal_changed_claimant (id)
         SELECT claim.claimant_id
-        FROM knowledge.dated_appointment_claim AS claim
+        FROM (
+            SELECT claimant_id, observation_id FROM knowledge.identity_reference_claim WHERE source = @source
+            UNION
+            SELECT claimant_id, observation_id FROM knowledge.dated_appointment_claim WHERE source = @source
+        ) AS claim
         JOIN ingestion.observation AS observation ON observation.id = claim.observation_id
         JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
-        WHERE claim.source = @source AND batch.publication_scope = @scope
+        WHERE batch.publication_scope = @scope
         ON CONFLICT DO NOTHING;
         """;
 

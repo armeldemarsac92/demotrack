@@ -8,7 +8,7 @@ internal sealed record NominalDocumentCandidate(
     Guid ClaimantId, Guid SubjectId, long ClaimObservationId, long DecisionObservationId,
     string ReferenceId, string ClaimantName, string SubjectName, string ClaimedRole, string ClaimedOrganization,
     DateOnly ObservedOn, string DecisionKind, string Excerpt, DateOnly PublishedOn, DateOnly? EffectiveOn,
-    DateOnly? ClaimedStart = null, DateOnly? ClaimedEnd = null);
+    DateOnly? ClaimedStart = null, DateOnly? ClaimedEnd = null, bool KeepsPreviousCitation = false);
 
 internal static partial class NominalDocumentRule
 {

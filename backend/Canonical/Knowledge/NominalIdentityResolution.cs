@@ -6,6 +6,8 @@ namespace Demotrack.Canonical.Knowledge;
 
 internal static class NominalIdentityResolution
 {
+    private const int CandidateBudget = 32;
+
     public static async Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.nominal_reference");
@@ -13,6 +15,17 @@ internal static class NominalIdentityResolution
             cancellationToken: token))).ToArray();
         if (affected.Length == 0)
             return false;
+
+        var deferred = await connection.QuerySingleAsync<long>(new CommandDefinition(
+            "SELECT knowledge.stage_nominal_candidate_evidence(@CandidateBudget)",
+            new { CandidateBudget }, transaction, cancellationToken: token));
+        if (deferred > 0)
+        {
+            activity?.SetTag("demotrack.resolution.new_deferrals", deferred);
+            Telemetry.ResolutionDeferrals.Add(deferred,
+                new KeyValuePair<string, object?>("method", IdentityResolution.NominalDocument),
+                new KeyValuePair<string, object?>("cause", "candidate_budget"));
+        }
 
         var candidates = await connection.QueryAsync<NominalDocumentCandidate>(new CommandDefinition(ReadCandidates,
             transaction: transaction, cancellationToken: token));
@@ -58,6 +71,8 @@ internal static class NominalIdentityResolution
             // A directory may cite both the act and its article. Keep the more precise citation.
             var nominations = claim.Where(NominalDocumentRule.Corroborates)
                 .OrderByDescending(candidate => candidate.ReferenceId.Contains("JORFARTI", StringComparison.Ordinal))
+                .ThenByDescending(candidate => candidate.KeepsPreviousCitation)
+                .ThenBy(candidate => candidate.ReferenceId, StringComparer.Ordinal)
                 .DistinctBy(candidate => candidate.DecisionObservationId);
             foreach (var nomination in nominations)
             {
@@ -73,6 +88,12 @@ internal static class NominalIdentityResolution
 
     private const string Prepare = """
         CREATE TEMP TABLE nominal_affected_claimant (id uuid PRIMARY KEY) ON COMMIT DROP;
+
+        WITH pending AS (
+            DELETE FROM knowledge.nominal_candidate_budget_recheck RETURNING claimant_id
+        )
+        INSERT INTO nominal_changed_claimant (id)
+        SELECT claimant_id FROM pending ON CONFLICT DO NOTHING;
 
         WITH pending AS (
             UPDATE knowledge.dated_appointment_claim SET pending = false WHERE pending
@@ -101,6 +122,32 @@ internal static class NominalIdentityResolution
         JOIN knowledge.identity_candidate AS candidate ON candidate.reference_id = changed.id
         WHERE candidate.method = 'nominal_document' AND candidate.state <> 'superseded';
 
+        -- Reconsider every claim that could compete with a deferred namesake.
+        WITH RECURSIVE related(id) AS (
+            SELECT id FROM nominal_affected_claimant
+            UNION
+            SELECT peer.claimant_id FROM related
+            CROSS JOIN LATERAL (
+                SELECT normalized_name FROM knowledge.identity_reference_claim WHERE claimant_id = related.id
+                UNION
+                SELECT normalized_name FROM knowledge.dated_appointment_claim WHERE claimant_id = related.id
+                UNION
+                SELECT normalized_name FROM knowledge.identity_resolution_deferral WHERE claimant_id = related.id
+                  AND method = 'nominal_document' AND closed_at IS NULL
+            ) AS names
+            CROSS JOIN LATERAL (
+                SELECT claimant_id FROM knowledge.identity_reference_claim WHERE normalized_name = names.normalized_name
+                UNION
+                SELECT claimant_id FROM knowledge.dated_appointment_claim WHERE normalized_name = names.normalized_name
+            ) AS peer
+        )
+        INSERT INTO nominal_affected_claimant (id)
+        SELECT id FROM related
+        ON CONFLICT DO NOTHING;
+
+        INSERT INTO nominal_changed_claimant (id)
+        SELECT id FROM nominal_affected_claimant ON CONFLICT DO NOTHING;
+
         SELECT affected.id FROM nominal_affected_claimant AS affected
         WHERE EXISTS (SELECT FROM read_model.projected_nominal_decision)
            OR EXISTS (
@@ -108,36 +155,14 @@ internal static class NominalIdentityResolution
                WHERE candidate.claimant_id = affected.id AND candidate.method = 'nominal_document'
                  AND candidate.state <> 'superseded'
            )
+           OR EXISTS (
+               SELECT FROM knowledge.identity_resolution_deferral AS deferred
+               WHERE deferred.claimant_id = affected.id AND deferred.method = 'nominal_document'
+                 AND deferred.closed_at IS NULL
+           )
         """;
 
     private const string ReadCandidates = """
-        WITH claims AS MATERIALIZED (
-            SELECT claim.observation_id, claim.reference_id, claim.claimant_id, claim.normalized_name, claim.source
-            FROM nominal_affected_claimant AS affected
-            JOIN knowledge.identity_reference_claim AS claim ON claim.claimant_id = affected.id
-            WHERE claim.rule_version = 2
-        ), claims_and_decisions AS MATERIALIZED (
-            SELECT claim.*, target.observation_id AS decision_id, claim.reference_id AS citation
-            FROM claims AS claim
-            JOIN LATERAL (
-                SELECT observation_id FROM read_model.projected_nominal_decision
-                WHERE text_id = claim.reference_id AND normalized_name = claim.normalized_name
-                UNION ALL
-                SELECT observation_id FROM read_model.projected_nominal_decision
-                WHERE article_id = claim.reference_id AND normalized_name = claim.normalized_name
-                UNION ALL
-                SELECT observation_id FROM read_model.projected_nominal_decision
-                WHERE text_id = split_part(claim.reference_id, '#', 1)
-                  AND article_id = split_part(claim.reference_id, '#', 2)
-                  AND article_id <> '' AND normalized_name = claim.normalized_name
-            ) AS target ON true
-            UNION ALL
-            SELECT claim.*, target.observation_id, ''
-            FROM claims AS claim
-            JOIN read_model.projected_nominal_decision AS target ON target.normalized_name = claim.normalized_name
-            JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = target.observation_id
-            WHERE detail.decision_kind = 'fin_fonctions'
-        )
         SELECT DISTINCT claim.claimant_id AS ClaimantId, decision.subject_id AS SubjectId,
                claim.observation_id AS ClaimObservationId, decision.observation_id AS DecisionObservationId,
                claim.citation AS ReferenceId, names.person_name AS ClaimantName, decision.subject_name AS SubjectName,
@@ -145,8 +170,9 @@ internal static class NominalIdentityResolution
                assignment.observed_on AS ObservedOn, decision.decision_kind AS DecisionKind, decision.excerpt,
                decision.published_on AS PublishedOn, decision.effective_on AS EffectiveOn,
                CASE WHEN assignment.temporal_status = 'ended' THEN assignment.effective_from END AS ClaimedStart,
-               CASE WHEN assignment.temporal_status = 'ended' THEN assignment.effective_to END AS ClaimedEnd
-        FROM claims_and_decisions AS claim
+               CASE WHEN assignment.temporal_status = 'ended' THEN assignment.effective_to END AS ClaimedEnd,
+               coalesce(previous.reference_id = claim.citation, false) AS KeepsPreviousCitation
+        FROM nominal_candidate_evidence AS claim
         CROSS JOIN LATERAL (
             SELECT organization_id, title, observed_on, temporal_status, effective_from, effective_to
             FROM read_model.position
@@ -157,48 +183,25 @@ internal static class NominalIdentityResolution
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.nominal_decision WHERE observation_id = claim.decision_id LIMIT 1
         ) AS decision
-        WHERE names.person_name IS NOT NULL AND names.organization_name IS NOT NULL
-          AND claim.source <> decision.source AND claim.claimant_id <> decision.subject_id
-          AND (claim.citation <> '' OR decision.effective_on <= assignment.observed_on)
+        LEFT JOIN knowledge.identity_candidate AS previous
+            ON (previous.claim_observation_id, previous.decision_observation_id, previous.method, previous.rule_version) =
+               (claim.observation_id, claim.decision_id, 'nominal_document', 2)
+        WHERE NOT claim.dated AND NOT EXISTS (
+            SELECT FROM nominal_candidate_blocked AS blocked WHERE blocked.observation_id = claim.observation_id
+        )
         """;
 
     private const string ReadDatedCandidates = """
-        WITH claims AS MATERIALIZED (
-            SELECT claim.*, assignment.title, assignment.position_kind, assignment.effective_to, assignment.observed_on,
-                   names.person_name AS claimant_name, names.organization_name
-            FROM nominal_affected_claimant AS affected
-            JOIN knowledge.dated_appointment_claim AS claim ON claim.claimant_id = affected.id
-            CROSS JOIN LATERAL (
-                SELECT position.title, position.position_kind, position.effective_to, position.observed_on, position.organization_id
-                FROM read_model.position AS position
-                WHERE position.observation_id = claim.observation_id AND position.person_id = claim.claimant_id
-                LIMIT 1
-            ) AS assignment
-            JOIN read_model.position_documentary_names AS names ON names.observation_id = claim.observation_id
-            WHERE names.person_name IS NOT NULL AND names.organization_name IS NOT NULL
-        ), candidates AS MATERIALIZED (
-            SELECT claim.*, nominal.subject_id, nominal.observation_id AS decision_id, detail.government_act_silent
-            FROM claims AS claim
-            JOIN read_model.projected_nominal_decision AS nominal ON nominal.normalized_name = claim.normalized_name
-                AND nominal.source <> claim.source AND nominal.subject_id <> claim.claimant_id
-            JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = nominal.observation_id
-            WHERE detail.published_on <= claim.observed_on AND (
-                (detail.decision_kind = 'nomination' AND (detail.effective_on = claim.starts_on
-                    OR (detail.government_act_silent AND detail.signed_on = claim.starts_on)))
-                OR (detail.decision_kind = 'fin_fonctions' AND detail.effective_on >= claim.starts_on
-                    AND detail.effective_on < claim.effective_to)
-            )
-        )
-        SELECT candidate.claimant_id AS ClaimantId, candidate.subject_id AS SubjectId,
+        SELECT candidate.claimant_id AS ClaimantId, decision.subject_id AS SubjectId,
                candidate.observation_id AS ClaimObservationId, candidate.decision_id AS DecisionObservationId,
-               candidate.claimant_name AS ClaimantName, decision.subject_name AS SubjectName,
-               candidate.title AS ClaimedRole, candidate.organization_name AS ClaimedOrganization,
-               candidate.position_kind AS PositionKind, candidate.starts_on AS ClaimedStart,
-               candidate.effective_to AS ClaimedEnd, candidate.observed_on AS ObservedOn,
+               names.person_name AS ClaimantName, decision.subject_name AS SubjectName,
+               assignment.title AS ClaimedRole, names.organization_name AS ClaimedOrganization,
+               assignment.position_kind AS PositionKind, claim.starts_on AS ClaimedStart,
+               assignment.effective_to AS ClaimedEnd, assignment.observed_on AS ObservedOn,
                decision.decision_kind AS DecisionKind, decision.article_id AS ArticleId,
                decision.title, decision.excerpt, decision.locator, decision.context_excerpt AS ContextExcerpt,
                decision.context_locator AS ContextLocator, decision.published_on AS PublishedOn, decision.signed_on AS SignedOn,
-               decision.effective_on AS EffectiveOn, candidate.government_act_silent AND EXISTS (
+               decision.effective_on AS EffectiveOn, detail.government_act_silent AND EXISTS (
                    SELECT FROM read_model.dated_appointment_signature AS signature
                    WHERE signature.observation_id = candidate.decision_id
                ) AS GovernmentActSilent, decision.text_id AS TextId,
@@ -206,18 +209,28 @@ internal static class NominalIdentityResolution
                issuer.cabinet_issuer->>'authorityLocator' AS AuthorityLocator,
                issuer.cabinet_issuer->>'signatureExcerpt' AS SignatureExcerpt,
                issuer.cabinet_issuer->>'signatureLocator' AS SignatureLocator
-        FROM candidates AS candidate
+        FROM nominal_candidate_evidence AS candidate
+        JOIN knowledge.dated_appointment_claim AS claim ON claim.observation_id = candidate.observation_id
+        JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = candidate.decision_id
+        JOIN read_model.position_documentary_names AS names ON names.observation_id = candidate.observation_id
+        CROSS JOIN LATERAL (
+            SELECT position.title, position.position_kind, position.effective_to, position.observed_on
+            FROM read_model.position AS position
+            WHERE position.observation_id = candidate.observation_id AND position.person_id = candidate.claimant_id
+            LIMIT 1
+        ) AS assignment
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.nominal_decision AS decision
-            WHERE decision.observation_id = candidate.decision_id AND EXISTS (
-                SELECT FROM ingestion.public_observation AS proof WHERE proof.id = decision.observation_id
-            )
+            WHERE decision.observation_id = candidate.decision_id
             LIMIT 1
         ) AS decision
         LEFT JOIN LATERAL (
             SELECT cabinet_issuer FROM read_model.cabinet_appointment_issuer
             WHERE observation_id = candidate.decision_id LIMIT 1
         ) AS issuer ON true
+        WHERE candidate.dated AND NOT EXISTS (
+            SELECT FROM nominal_candidate_blocked AS blocked WHERE blocked.observation_id = candidate.observation_id
+        )
         """;
 
 }
