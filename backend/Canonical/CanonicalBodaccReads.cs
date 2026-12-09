@@ -71,19 +71,42 @@ internal sealed class CanonicalBodaccReads(NpgsqlDataSource dataSource)
         ORDER BY mandate.position_observation_id, proof.ordinal
         """;
 
+    // Locate candidate mandates before checking which identity links and mandate proofs are still public.
     private const string ForPerson = """
-        WITH person_scope AS (
-            SELECT read_model.identity_anchor(entry.entity_id) AS canonical_id
+        WITH requested_person AS (
+            SELECT entry.entity_id
             FROM read_model.identity AS entry
             WHERE entry.entity_id = @id AND entry.kind = 'person'
-        ), person_members AS (
-            SELECT canonical_id AS person_id FROM person_scope
+        ), candidate_anchors AS (
+            SELECT entity_id AS canonical_id FROM requested_person
             UNION
-            SELECT link.alias_id FROM person_scope JOIN read_model.identity_link AS link USING (canonical_id)
+            SELECT link.canonical_id FROM requested_person AS requested
+            JOIN knowledge.identity_link_candidate_endpoints AS link ON link.alias_id = requested.entity_id
+        ), candidate_members AS (
+            SELECT canonical_id, canonical_id AS person_id FROM candidate_anchors
+            UNION
+            SELECT anchor.canonical_id, link.alias_id FROM candidate_anchors AS anchor
+            JOIN knowledge.identity_link_candidate_endpoints AS link USING (canonical_id)
+        ), candidate_mandates AS MATERIALIZED (
+            SELECT member.canonical_id, member.person_id, role.observation_id, batch.id AS batch_id
+            FROM candidate_members AS member
+            JOIN read_model.projected_position AS role ON role.person_id = member.person_id
+            JOIN ingestion.source_scope AS scope ON scope.source = 'bodacc' AND scope.scope = role.external_id
+            JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
+                (scope.source, scope.scope, scope.revision)
+            WHERE role.source = 'hatvp' AND role.observation_id > @after
         ), matches AS MATERIALIZED (
             SELECT mandate.*
-            FROM read_model.bodacc_mandate AS mandate JOIN person_members AS member USING (person_id)
-            WHERE mandate.position_observation_id > @after
+            FROM candidate_mandates AS candidate
+            CROSS JOIN LATERAL (
+                SELECT mandate.* FROM read_model.bodacc_mandate AS mandate
+                WHERE mandate.batch_id = candidate.batch_id AND mandate.position_observation_id = candidate.observation_id
+                  AND mandate.person_id = candidate.person_id
+                LIMIT 1
+            ) AS mandate
+            WHERE candidate.canonical_id = (SELECT read_model.identity_anchor(entity_id) FROM requested_person)
+              AND (candidate.person_id IN (@id, candidate.canonical_id)
+                OR read_model.identity_anchor(candidate.person_id) = candidate.canonical_id)
             ORDER BY mandate.position_observation_id LIMIT @limit
         )
 
