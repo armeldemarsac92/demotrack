@@ -263,7 +263,7 @@ internal sealed partial class JorfConnector
         }
 
         var job = nominee.Groups["job"].Value;
-        return !job.EndsWith(',') && !OtherCabinetSubject().IsMatch(job) && !OtherIndividualCabinetJob().IsMatch(job)
+        return job[^1] is not (',' or ' ') && !OtherCabinetSubject().IsMatch(job) && !OtherIndividualCabinetJob().IsMatch(job)
             && !CabinetConditionalOrFixedTerm().IsMatch(statement)
             && ParseFrenchDate(nominee.Groups["date"].Value.ToLowerInvariant()) is { } effectiveOn
             ? new JorfCabinetAppointment(nominee.Groups["name"].Value, job, authority, effectiveOn)
@@ -372,7 +372,7 @@ internal sealed partial class JorfConnector
     private static partial Regex PrimeMinisterCabinetCompositionTitle();
 
     [GeneratedRegex(@"\A(?<salutation>M\.|Mme) " + PersonNamePattern + @" est nommé(?<gender>e?) " +
-        @"(?<job>" + CabinetMemberRolePattern + @"\b[^;.:!?]*?) au cabinet (?<article>du|de la) " +
+        @"(?<job>" + CabinetMemberRolePattern + @"\b[^;.:!?]*?),? au cabinet (?<article>du|de la) " +
         @"(?<role>ministre [^;.:!?]+?), à compter du (?<date>" + CalendarDatePattern + @")\.\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex IndividualCabinetMember();

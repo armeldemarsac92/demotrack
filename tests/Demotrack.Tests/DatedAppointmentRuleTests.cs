@@ -148,6 +148,53 @@ public sealed class DatedAppointmentRuleTests
     }
 
     [Theory]
+    [InlineData("cabinet du ")]
+    [InlineData("cabinet de Monsieur Jules Perrin, alors ")]
+    public void CorroboratesTheSamePairedPortfolioWithOrWithoutTheRepeatedArticle(string cabinet)
+    {
+        const string signedAuthority = "ministre délégué auprès du ministre de la cohésion, chargé de la coordination entre les régions et les départements";
+        const string claimedAuthority = "ministre délégué auprès du ministre de la cohésion, chargé de la coordination entre les régions et départements";
+        var nomination = CabinetNomination();
+        nomination = nomination with
+        {
+            ClaimedRole = CabinetRole,
+            ClaimedOrganization = cabinet + claimedAuthority,
+            Title = nomination.Title.Replace(CabinetAuthority, signedAuthority, StringComparison.Ordinal),
+            ContextExcerpt = nomination.ContextExcerpt!.Replace(CabinetAuthority, signedAuthority, StringComparison.Ordinal),
+            AuthorityExcerpt = nomination.AuthorityExcerpt!.Replace(CabinetAuthority, signedAuthority, StringComparison.Ordinal)
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = cabinet + claimedAuthority.Replace("départements", "communes", StringComparison.Ordinal)
+        }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheOptionalPortfolioArticleCannotMaskAnEarlierCessation(bool qualifiedRole)
+    {
+        const string signedCabinet = "cabinet du ministre chargé de la coordination entre les régions et les départements";
+        const string claimedCabinet = "cabinet du ministre chargé de la coordination entre les régions et départements";
+        var cessation = CabinetNomination() with
+        {
+            ClaimedRole = qualifiedRole ? CabinetRole + " au " + claimedCabinet : CabinetRole,
+            ClaimedOrganization = claimedCabinet,
+            DecisionKind = "fin_fonctions",
+            EffectiveOn = new DateOnly(2025, 1, 15),
+            Excerpt = $"Il est mis fin aux fonctions de Mme Camille ROBIN en qualité de {CabinetRole} au {signedCabinet}, à compter du 15 janvier 2025."
+        };
+
+        Assert.True(DatedAppointmentRule.Contradicts(cessation));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            Excerpt = cessation.Excerpt.Replace("départements", "communes", StringComparison.Ordinal)
+        }));
+    }
+
+    [Theory]
     [InlineData("directeur de cabinet, à compter du 8 janvier 2025", "")]
     [InlineData("directeur du cabinet", ", à compter du 8 janvier 2025")]
     public void CorroboratesTheNamedCabinetDirectorUsingTheExactAppointmentDate(string member, string headingDate)

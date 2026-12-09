@@ -169,14 +169,15 @@ internal static partial class DatedAppointmentRule
                 pronoun.Value.Equals("elle", StringComparison.OrdinalIgnoreCase)))
                 return false;
 
-            var claimedOffice = ObservationNames.Normalize(namedCabinet.Groups["office"].Value);
+            var claimedOffice = ObservationNames.Normalize(JorfAppointmentEvidence.ExpandSharedPortfolioArticle(namedCabinet.Groups["office"].Value));
             return JorfAppointmentEvidence.SameName(namedCabinet.Groups["name"].Value, signatory.Name)
-                && (claimedOffice == ObservationNames.Normalize(signatory.Portfolio)
-                    || claimedOffice == ObservationNames.Normalize(signedOffice));
+                && (claimedOffice == ObservationNames.Normalize(JorfAppointmentEvidence.ExpandSharedPortfolioArticle(signatory.Portfolio))
+                    || claimedOffice == ObservationNames.Normalize(JorfAppointmentEvidence.ExpandSharedPortfolioArticle(signedOffice)));
         }
 
         var article = signatory.AuthorityRole.StartsWith("Le ", StringComparison.Ordinal) ? "du" : "de la";
-        return JorfConnector.SameCabinetAuthorityRole(organization, $"cabinet {article} {signedOffice}");
+        return JorfConnector.SameCabinetAuthorityRole(JorfAppointmentEvidence.ExpandSharedPortfolioArticle(organization),
+            JorfAppointmentEvidence.ExpandSharedPortfolioArticle($"cabinet {article} {signedOffice}"));
     }
 
     private static bool HasCabinetLocators(DatedAppointmentCandidate candidate)

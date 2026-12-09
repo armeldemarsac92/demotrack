@@ -32,6 +32,13 @@ internal static partial class JorfAppointmentEvidence
     internal static string NormalizeChiefOfCabinetRemit(string role) =>
         ChiefOfCabinetRemit().Replace(role, "${chief} charge ${preposition} ");
 
+    internal static string ExpandSharedPortfolioArticle(string office) =>
+        SharedPortfolioArticle().Replace(office, "entre les ${first} et les ${second}");
+
+    [GeneratedRegex(@"\bentre les (?<first>[\p{L}\p{M}'’‐‑-]+) et (?:les )?(?<second>(?!les\b)[\p{L}\p{M}'’‐‑-]+)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex SharedPortfolioArticle();
+
     [GeneratedRegex(@"\A(?<chief>chef(?:fe)? de cabinet) (?:en charge|chargee?) (?<preposition>de|du|des) ",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ChiefOfCabinetRemit();
@@ -84,10 +91,13 @@ internal static partial class JorfAppointmentEvidence
         var remit = datedCabinetCessation
             ? ParliamentaryElectedOfficials().Match(role) : Match.Empty;
         var rolePattern = remit.Success ? Regex.Escape(remit.Groups["adviser"].Value) + ElectedOfficialsRemit : Regex.Escape(role);
-        var expectedPattern = cabinet && !qualifiedRole
-            ? rolePattern + @",? au " + Regex.Escape(organization)
-            : Regex.Escape(qualifiedRole ? role : expected);
-        if (datedCabinetCessation && ChiefOfCabinetCessationPattern(role, organization) is { } chiefPattern)
+        var organizationPattern = datedCabinetCessation ? CabinetCessationPortfolioPattern(organization) : Regex.Escape(organization);
+        var expectedPattern = cabinet
+            ? qualifiedRole
+                ? Regex.Escape(role[..^organization.Length]) + organizationPattern
+                : rolePattern + @",? au " + organizationPattern
+            : Regex.Escape(expected);
+        if (datedCabinetCessation && ChiefOfCabinetCessationPattern(role, organization, organizationPattern) is { } chiefPattern)
             expectedPattern = $"(?:{expectedPattern}|{chiefPattern})";
         // The dated nomination must end with the assignment and its administrative location.
         var assignmentEnd = requireDatedAppointment
@@ -105,7 +115,23 @@ internal static partial class JorfAppointmentEvidence
         return new JorfAppointmentClause(clause, effective);
     }
 
-    private static string? ChiefOfCabinetCessationPattern(string role, string organization)
+    private static string CabinetCessationPortfolioPattern(string organization)
+    {
+        var pattern = new StringBuilder();
+        var consumed = 0;
+        foreach (Match pair in SharedPortfolioArticle().Matches(organization))
+        {
+            pattern.Append(Regex.Escape(organization[consumed..pair.Index]));
+            pattern.Append(Regex.Escape($"entre les {pair.Groups["first"].Value} et "));
+            pattern.Append(@"(?:les\ )?");
+            pattern.Append(Regex.Escape(pair.Groups["second"].Value));
+            consumed = pair.Index + pair.Length;
+        }
+
+        return pattern.Append(Regex.Escape(organization[consumed..])).ToString();
+    }
+
+    private static string? ChiefOfCabinetCessationPattern(string role, string organization, string organizationPattern)
     {
         var attachedOffice = new[] { " au sein du ", " au ", " du " }
             .Select(prefix => prefix + organization)
@@ -113,9 +139,9 @@ internal static partial class JorfAppointmentEvidence
         var title = attachedOffice is null ? role : role[..^attachedOffice.Length];
         title = title == "chef de " + organization ? "chef de cabinet"
             : title == "cheffe de " + organization ? "cheffe de cabinet" : title;
-        var inCabinet = Regex.Escape(title) + @",? (?:au |au sein du )" + Regex.Escape(organization);
+        var inCabinet = Regex.Escape(title) + @",? (?:au |au sein du )" + organizationPattern;
         return title is "chef de cabinet" or "cheffe de cabinet"
-            ? $"(?:{inCabinet}|{Regex.Escape(title[..title.IndexOf(' ')] + " de " + organization)})"
+            ? $"(?:{inCabinet}|{Regex.Escape(title[..title.IndexOf(' ')] + " de ")}{organizationPattern})"
             : ChiefOfCabinetRemit().IsMatch(title) ? inCabinet : null;
     }
 

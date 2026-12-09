@@ -235,20 +235,22 @@ public sealed class JorfCabinetIssuerTests
         Assert.Null(decision.CabinetIssuer);
     }
 
-    [Fact]
-    public async Task MapsPublisherProofForAnIndividualCabinetAppointment()
+    [Theory]
+    [InlineData(IndividualNominee)]
+    [InlineData(IndividualStart + "," + IndividualAssignment + IndividualEffectiveDate)]
+    public async Task MapsPublisherProofForAnIndividualCabinetAppointment(string excerpt)
     {
         const string authority = "La " + IndividualOffice + ",";
         var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading: null, IndividualTitle, IndividualTitle,
-            authority: authority, articleBody: IndividualNominee);
+            authority: authority, articleBody: excerpt);
         var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>());
         var person = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
 
         Assert.Equal(new JorfCabinetAppointment("Camille ROBIN", IndividualJob, "La " + IndividualOffice,
-            new DateOnly(2025, 1, 8)), JorfConnector.ReadIndividualCabinetAppointment(IndividualNominee));
+            new DateOnly(2025, 1, 8)), JorfConnector.ReadIndividualCabinetAppointment(excerpt));
         Assert.Equal("Camille ROBIN", person.FamilyName);
         Assert.Equal("nomination", decision.DecisionKind);
-        Assert.Equal(IndividualNominee, decision.Excerpt);
+        Assert.Equal(excerpt, decision.Excerpt);
         Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
         Assert.Null(decision.ContextExcerpt);
         Assert.Null(decision.ContextLocator);
@@ -317,6 +319,7 @@ public sealed class JorfCabinetIssuerTests
     [InlineData(IndividualStart + " en remplacement de Mme Noémie VERT" + IndividualAssignment + IndividualEffectiveDate)]
     [InlineData(IndividualStart + " et directrice" + IndividualAssignment + IndividualEffectiveDate)]
     [InlineData(IndividualStart + ", également directrice de la communication" + IndividualAssignment + IndividualEffectiveDate)]
+    [InlineData(IndividualStart + ",," + IndividualAssignment + IndividualEffectiveDate)]
     [InlineData(IndividualStart + IndividualAssignment + ", pour une durée de six mois" + IndividualEffectiveDate)]
     public void RejectsAnIndividualClauseWithUncertainScope(string excerpt)
     {
