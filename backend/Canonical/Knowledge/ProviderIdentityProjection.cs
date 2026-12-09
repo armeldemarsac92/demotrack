@@ -6,12 +6,12 @@ namespace Demotrack.Canonical.Knowledge;
 
 internal static class ProviderIdentityProjection
 {
-    public static async Task<bool> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
+    public static async Task<Guid[]> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
         CancellationToken token, bool rebuild = false)
     {
         if (source is not (AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source
             or HatvpConnector.Source or CanonicalHatvpParliamentIdentity.Source))
-            return false;
+            return [];
 
         const string method = IdentityResolution.HatvpParliamentDeclaration;
         const int version = 1;
@@ -32,7 +32,7 @@ internal static class ProviderIdentityProjection
         var affected = await connection.QuerySingleAsync<ResolutionScope>(new CommandDefinition(ReadScope, parameters,
             transaction, cancellationToken: token));
         if (affected.Subjects.Length == 0)
-            return false;
+            return [];
 
         var subjects = affected.Subjects;
         var candidates = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
@@ -43,7 +43,7 @@ internal static class ProviderIdentityProjection
         await connection.ExecuteAsync(new CommandDefinition(RecordProofs + ProjectProofs, new { subjects, method, version },
             transaction, cancellationToken: token));
 
-        return true;
+        return subjects;
     }
 
     // Npgsql exposes array columns as System.Array when Dapper matches constructor parameters.

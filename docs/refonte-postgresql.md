@@ -1174,6 +1174,14 @@ Sur le corpus complet de qualification, l’alias JORF et son profil gouvernemen
 
 Dans des transactions annulées, le retrait de l’arrêté a masqué la décision liée et le retrait de la fonction déclarée à la HATVP a masqué le mandat BODACC. Les deux pièces ont retrouvé leur visibilité après annulation. Une base vierge a reçu les 205 migrations et l’API a répondu HTTP 200 sur `/health`.
 
+### Réexamen ciblé des dossiers gouvernementaux
+
+La projection HATVP–Parlement transmet les identifiants des déclarants touchés lors de la publication d’un lien, du remplacement de sa preuve ou de son retrait. Le rapprochement gouvernemental cherche les noms correspondants dans la dernière projection HATVP et dans les décisions gouvernementales actives. Les noms restent en file tant que les éditions DILA, JORF et HATVP sont désynchronisées. Les publications des autres sources consultent les changements nominaux lorsqu’il y en a. Les reconstructions explicites et les retraits directs qui touchent les sources gouvernementales disposent toujours du réexamen général.
+
+Sur la base de qualification, l’expiration simulée d’une preuve parlementaire a transmis l’identifiant de l’ancien déclarant et supprimé son lien. Une publication simulée pendant le retard de la projection DILA a mis en file le seul nom gouvernemental pertinent parmi les deux déclarants fournis. Le retour des éditions courantes a réexaminé ce dossier, conservé la transition d’un dossier indépendant et vidé la file. Le retrait simulé de la fiche HATVP projetée a déclenché la révocation par le nom enregistré avec la décision. Les essais ont été exécutés dans des transactions annulées sur PostgreSQL. Cinquante tests ciblés sur les nominations et les preuves documentaires ont passé.
+
+Le réexamen des parcours professionnels utilise encore un recalcul commun plus large. Sa mise en portée exige d’inclure les preuves concurrentes et de recomposer chaque demande documentaire dont la clé est partagée entre plusieurs dossiers.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

@@ -71,9 +71,10 @@ internal sealed class CanonicalHatvpParliamentIdentity(
         await using var transaction = await connection.BeginTransactionAsync(token);
         if (lease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
-        if (await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, Source, token))
+        var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, Source, token);
+        if (parliamentarySubjects.Length != 0)
         {
-            await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
+            await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(connection, transaction, parliamentarySubjects, token);
             await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
         }
         await transaction.CommitAsync(token);

@@ -96,13 +96,13 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                         new { message.Source, previousRevision = current.Revision }, transaction, cancellationToken: token));
                 await DeclaredParliamentaryEmployment.RefreshPublicationAsync(connection, transaction,
                     message.Source, message.Revision, current.Revision, rebuild, token);
-                var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
+                var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
                     connection, transaction, message.Source, token, rebuild);
                 var governmentAffected = await GovernmentIdentityProjection.RefreshPublicationAsync(connection, transaction,
-                    message, scope, current.Revision, refreshReferences, parliamentAffected, token);
+                    message, scope, current.Revision, refreshReferences, parliamentarySubjects, token, rebuild);
                 await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, message.Source, token);
                 await LobbyingDocumentaryIdentityProjection.RefreshPublicationAsync(connection, transaction, message, scope,
-                    current.Revision, nominalAffected || parliamentAffected || governmentAffected, token, rebuild);
+                    current.Revision, nominalAffected || parliamentarySubjects.Length != 0 || governmentAffected, token, rebuild);
             }
             await OfficialPositionAffiliationRule.RefreshPublicationAsync(connection, transaction, message, scope, token);
             if (message.Source is DilaConnector.Source or LobbyingConnector.Source or EntrepriseConnector.Source
@@ -211,7 +211,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             nominalAffected = await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
         }
         var governmentAffected = await GovernmentIdentityProjection.RefreshPublicationAsync(connection, transaction,
-            message, scope, previousRevision, hasNominalClaims, parliamentaryLinksChanged: false, token);
+            message, scope, previousRevision, hasNominalClaims, [], token);
         await LobbyingDocumentaryIdentityProjection.RefreshPublicationAsync(connection, transaction,
             message, scope, previousRevision, nominalAffected || governmentAffected, token);
     }

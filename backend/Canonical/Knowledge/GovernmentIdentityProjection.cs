@@ -14,32 +14,43 @@ internal static class GovernmentIdentityProjection
 
     public static async Task<bool> RefreshPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationBatchAccepted message, string scope, long previousRevision, bool nominalChangesStaged,
-        bool parliamentaryLinksChanged, CancellationToken token)
+        Guid[] parliamentarySubjects, CancellationToken token, bool rebuild = false)
     {
-        var names = (await connection.QueryAsync<string>(new CommandDefinition(PublishedDeclarations,
-            new { Method, Version, message.ImportId, message.Source, scope, previousRevision }, transaction, cancellationToken: token))).AsList();
-        if (nominalChangesStaged)
+        var names = new List<string>();
+        if (message.Source == HatvpConnector.Source)
+            names.AddRange(await connection.QueryAsync<string>(new CommandDefinition(PublishedDeclarations,
+                new { Method, Version, message.ImportId, message.Source, scope, previousRevision }, transaction, cancellationToken: token)));
+        if (nominalChangesStaged && await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasNominalChanges,
+                transaction: transaction, cancellationToken: token)))
             names.AddRange(await connection.QueryAsync<string>(new CommandDefinition(ChangedNominalInputs,
                 new { Method, Version }, transaction, cancellationToken: token)));
 
         return await ResolvePendingAsync(connection, transaction, names.Distinct(StringComparer.Ordinal).ToArray(),
-            reconsiderAll: parliamentaryLinksChanged, token);
+            parliamentarySubjects, reconsiderAll: rebuild && parliamentarySubjects.Length != 0, token);
     }
 
     public static Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
-        ResolvePendingAsync(connection, transaction, [], reconsiderAll: true, token);
+        ResolvePendingAsync(connection, transaction, [], [], reconsiderAll: true, token);
+
+    public static Task<bool> RecheckParliamentarySubjectsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid[] subjects, CancellationToken token) =>
+        ResolvePendingAsync(connection, transaction, [], subjects, reconsiderAll: false, token);
 
     private static async Task<bool> ResolvePendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        string[] changedNames, bool reconsiderAll, CancellationToken token)
+        string[] changedNames, Guid[] parliamentarySubjects, bool reconsiderAll, CancellationToken token)
     {
-        if (!reconsiderAll && changedNames.Length == 0 && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-            "SELECT EXISTS (SELECT FROM knowledge.government_identity_recheck)", transaction: transaction, cancellationToken: token)))
+        if (!reconsiderAll && changedNames.Length == 0 && parliamentarySubjects.Length == 0
+            && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                "SELECT EXISTS (SELECT FROM knowledge.government_identity_recheck)", transaction: transaction, cancellationToken: token)))
             return false;
 
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.government_appointment");
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
         if (reconsiderAll)
             await connection.ExecuteAsync(new CommandDefinition(QueueAll, new { Method, Version }, transaction, cancellationToken: token));
+        else if (parliamentarySubjects.Length != 0)
+            await connection.ExecuteAsync(new CommandDefinition(QueueParliamentaryChanges,
+                new { parliamentarySubjects, Method, Version }, transaction, cancellationToken: token));
         if (changedNames.Length != 0)
         {
             await connection.ExecuteAsync(new CommandDefinition("""
@@ -249,6 +260,12 @@ internal static class GovernmentIdentityProjection
           AND mandate.effective_from_precision = 'day'
         """;
 
+    private const string HasNominalChanges = """
+        SELECT EXISTS (SELECT FROM nominal_changed_name)
+            OR EXISTS (SELECT FROM nominal_changed_claimant)
+            OR EXISTS (SELECT FROM nominal_changed_reference)
+        """;
+
     private const string ChangedNominalInputs = """
         WITH government_claims AS (
             SELECT claim.normalized_name, claim.claimant_id, claim.reference_id
@@ -266,6 +283,23 @@ internal static class GovernmentIdentityProjection
                SELECT FROM nominal_changed_reference AS reference
                WHERE reference.id IN (claim.reference_id, split_part(claim.reference_id, '#', 1), split_part(claim.reference_id, '#', 2))
            )
+        """;
+
+    private const string QueueParliamentaryChanges = """
+        INSERT INTO knowledge.government_identity_recheck (normalized_name)
+        SELECT person.normalized_name
+        FROM read_model.projected_identity AS person
+        WHERE person.source = 'hatvp' AND person.kind = 'person' AND person.entity_id = ANY(@parliamentarySubjects)
+          AND EXISTS (
+              SELECT FROM knowledge.government_identity_claim AS claim WHERE claim.normalized_name = person.normalized_name
+          )
+        UNION
+        SELECT name.normalized_name
+        FROM knowledge.government_identity_decision_name AS name
+        JOIN knowledge.identity_candidate AS decision USING (claim_observation_id, decision_observation_id)
+        WHERE (decision.method, decision.rule_version) = (@Method, @Version)
+          AND decision.subject_id = ANY(@parliamentarySubjects) AND decision.state <> 'superseded'
+        ON CONFLICT DO NOTHING
         """;
 
     private const string QueueAll = """

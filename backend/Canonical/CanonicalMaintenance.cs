@@ -354,18 +354,24 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 connection, transaction, source, scope, key, cancellationToken);
             await AssemblyIdentityRule.RefreshAsync(connection, transaction, source, cancellationToken, scope, key);
             await DeclaredParliamentaryEmployment.RefreshWithdrawalAsync(connection, transaction, source, scope, key, cancellationToken);
-            var parliamentAffected = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
+            var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
                 connection, transaction, source, cancellationToken);
-            upstreamIdentityChanged = nominalAffected || parliamentAffected;
-            if (upstreamIdentityChanged || source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
+            upstreamIdentityChanged = nominalAffected || parliamentarySubjects.Length != 0;
+            if (nominalAffected || source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
                 await GovernmentIdentityProjection.ResolveAsync(connection, transaction, cancellationToken);
+            else if (parliamentarySubjects.Length != 0)
+                await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(
+                    connection, transaction, parliamentarySubjects, cancellationToken);
         }
         else if (inserted > 0 && scope == "observation" && source is AssembleeVotes.Source or SenatVotes.Source)
         {
             var actorSource = source == AssembleeVotes.Source ? AssembleeConnector.Source : SenatConnector.Source;
-            upstreamIdentityChanged = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, actorSource, cancellationToken);
+            var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
+                connection, transaction, actorSource, cancellationToken);
+            upstreamIdentityChanged = parliamentarySubjects.Length != 0;
             if (upstreamIdentityChanged)
-                await GovernmentIdentityProjection.ResolveAsync(connection, transaction, cancellationToken);
+                await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(
+                    connection, transaction, parliamentarySubjects, cancellationToken);
         }
         if (inserted > 0 && source is EntrepriseConnector.Source or LobbyingConnector.Source)
             await LegalUnitIdentityResolution.RefreshAsync(connection, transaction, null, cancellationToken);
