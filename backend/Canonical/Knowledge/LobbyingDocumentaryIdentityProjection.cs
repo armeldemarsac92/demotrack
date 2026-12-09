@@ -22,11 +22,28 @@ internal static class LobbyingDocumentaryIdentityProjection
         ObservationBatchAccepted message, string scope, long previousRevision, bool upstreamChanged,
         CancellationToken token, bool rebuild = false)
     {
-        if (upstreamChanged || (scope.Length == 0 && UsesSource(message.Source)) ||
-            await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasPublicationProofChanges,
-                new { message.ImportId, message.Source, message.Revision, scope, previousRevision, Method, Version, EmployerLookupPriority },
-                transaction, cancellationToken: token)))
+        if (upstreamChanged || (scope.Length == 0 && UsesSource(message.Source)))
+        {
             await RefreshAsync(connection, transaction, token, rebuild);
+            return;
+        }
+
+        var changes = await connection.QuerySingleAsync<PublicationChanges>(new CommandDefinition(ReadPublicationChanges,
+            new { message.ImportId, message.Source, message.Revision, scope, previousRevision, Method, Version, EmployerLookupPriority },
+            transaction, cancellationToken: token));
+        if (changes.Recheck || (changes.MentionObservationIds.Length != 0 &&
+            await HasMatchingDocumentaryMentionsAsync(connection, transaction, changes.MentionObservationIds, token)))
+            await RefreshAsync(connection, transaction, token, rebuild);
+    }
+
+    private static async Task<bool> HasMatchingDocumentaryMentionsAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, long[] mentions, CancellationToken token)
+    {
+        // A concurrent opinion may have projected the applicant while this report was being published.
+        // Under Read Committed, the query after the lock takes a new snapshot.
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
+        return await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasMatchingDocumentaryMentions,
+            new { mentions }, transaction, cancellationToken: token));
     }
 
     public static async Task RefreshSourceChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -77,9 +94,15 @@ internal static class LobbyingDocumentaryIdentityProjection
                 transaction: transaction, cancellationToken: token));
     }
 
+    private sealed class PublicationChanges
+    {
+        public bool Recheck { get; set; }
+        public long[] MentionObservationIds { get; set; } = [];
+    }
+
     private sealed record StagedProofCounts(long StagedCandidates, long MissingLegalProofs, long EmployerLeads);
 
-    private const string HasPublicationProofChanges = """
+    private const string ReadPublicationChanges = """
         WITH editions AS MATERIALIZED (
             SELECT @ImportId::uuid AS id
             UNION
@@ -87,6 +110,24 @@ internal static class LobbyingDocumentaryIdentityProjection
             WHERE (batch.source, batch.publication_scope) = (@Source, @scope)
               AND (batch.revision = @previousRevision OR (@Source = 'entreprises'
                    AND batch.revision > @previousRevision AND batch.revision < @Revision))
+        ), career_roles AS MATERIALIZED (
+            SELECT role.observation_id,
+                   @scope <> '' AND @Source NOT IN ('documented-transitions', 'hatvp-mobility-opinions', 'employer-affiliation')
+                       AND role.affiliation_identity_role IS NOT DISTINCT FROM 'mention'
+                       AND role.position_kind IN ('institutional_relations', 'professional_affiliation')
+                       AND role.temporal_status IN ('unknown', 'observed_current') AS documentary_mention
+            FROM editions
+            JOIN ingestion.position_observation AS role ON role.batch_id = editions.id
+            WHERE role.position_kind IN ('ministerial_cabinet', 'institutional_relations',
+                                         'lobbying_representative', 'registered_management')
+               OR (role.position_kind = 'professional_affiliation' AND role.temporal_status IN ('planned', 'observed_current'))
+               OR (role.position_kind = 'professional_affiliation' AND role.temporal_status = 'unknown'
+                   AND role.affiliation_identity_role = 'mention' AND role.source_published_on IS NOT NULL
+                   AND EXISTS (SELECT FROM ingestion.observation AS assertion
+                               WHERE assertion.id = role.observation_id AND assertion.assertion_kind = 'declaration'))
+               OR (role.affiliation_identity_role = 'mention' AND role.affiliation_hearing_on IS NOT NULL
+                   AND role.position_kind = 'professional_affiliation'
+                   AND role.normalized_title IN ('directeur general', 'directrice generale'))
         ), usage_name_changes AS MATERIALIZED (
             SELECT registry.alias_observation_id, registry.canonical_observation_id, registry.siren,
                    unit.normalized_name AS changed_legal_name,
@@ -102,19 +143,8 @@ internal static class LobbyingDocumentaryIdentityProjection
             JOIN read_model.lobbying_legal_unit_identity_evidence AS registry ON registry.alias_observation_id = registration.observation_id
             WHERE @Source = 'entreprises'
         )
-        SELECT EXISTS (
-            SELECT FROM editions
-            JOIN ingestion.position_observation AS role ON role.batch_id = editions.id
-            WHERE role.position_kind IN ('ministerial_cabinet', 'institutional_relations',
-                                         'lobbying_representative', 'registered_management')
-               OR (role.position_kind = 'professional_affiliation' AND role.temporal_status IN ('planned', 'observed_current'))
-               OR (role.position_kind = 'professional_affiliation' AND role.temporal_status = 'unknown'
-                   AND role.affiliation_identity_role = 'mention' AND role.source_published_on IS NOT NULL
-                   AND EXISTS (SELECT FROM ingestion.observation AS assertion
-                               WHERE assertion.id = role.observation_id AND assertion.assertion_kind = 'declaration'))
-               OR (role.affiliation_identity_role = 'mention' AND role.affiliation_hearing_on IS NOT NULL
-                   AND role.position_kind = 'professional_affiliation'
-                   AND role.normalized_title IN ('directeur general', 'directrice generale'))
+        SELECT (EXISTS (
+            SELECT FROM career_roles AS role WHERE role.documentary_mention IS NOT TRUE
         ) OR (EXISTS (
             SELECT FROM editions
             JOIN ingestion.organization_observation AS unit ON unit.batch_id = editions.id
@@ -156,7 +186,31 @@ internal static class LobbyingDocumentaryIdentityProjection
                   AND read_model.mobility_employer_label_key(position.affiliation_organization_label) = changed.label
                 LIMIT 1
             ) AS affected
-        )));
+        )))) AS Recheck,
+        ARRAY(SELECT observation_id FROM career_roles WHERE documentary_mention) AS MentionObservationIds;
+        """;
+
+    private const string HasMatchingDocumentaryMentions = """
+        -- Both report rules join first by the name in the opinion, including for branch managers.
+        -- A previous proof or an exclusion can still affect links after the opinion is no longer projected.
+        SELECT EXISTS (
+            SELECT FROM ingestion.position_observation AS role
+            LEFT JOIN ingestion.person_observation AS mentioned
+                ON (mentioned.batch_id, mentioned.source_entity_id) = (role.batch_id, role.person_key)
+            WHERE role.observation_id = ANY(@mentions) AND (
+                mentioned.observation_id IS NULL
+                OR EXISTS (
+                    SELECT FROM read_model.projected_identity AS applicant
+                    WHERE applicant.source = 'hatvp-mobility-opinions' AND applicant.kind = 'person'
+                      AND applicant.normalized_name = mentioned.normalized_name
+                ) OR EXISTS (
+                    SELECT FROM knowledge.lobbying_documented_decision_evidence AS archived
+                    WHERE (archived.proof).publisher_position_observation_id = role.observation_id
+                ) OR EXISTS (
+                    SELECT FROM knowledge.identity_exclusion WHERE restored_at IS NULL
+                )
+            )
+        );
         """;
 
     private const string HasDocumentaryAffiliations = """

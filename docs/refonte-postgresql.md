@@ -1180,7 +1180,13 @@ La projection HATVP–Parlement transmet les identifiants des déclarants touch�
 
 Sur la base de qualification, l’expiration simulée d’une preuve parlementaire a transmis l’identifiant de l’ancien déclarant et supprimé son lien. Une publication simulée pendant le retard de la projection DILA a mis en file le seul nom gouvernemental pertinent parmi les deux déclarants fournis. Le retour des éditions courantes a réexaminé ce dossier, conservé la transition d’un dossier indépendant et vidé la file. Le retrait simulé de la fiche HATVP projetée a déclenché la révocation par le nom enregistré avec la décision. Les essais ont été exécutés dans des transactions annulées sur PostgreSQL. Cinquante tests ciblés sur les nominations et les preuves documentaires ont passé.
 
-Le réexamen des parcours professionnels utilise encore un recalcul commun plus large. Sa mise en portée exige d’inclure les preuves concurrentes et de recomposer chaque demande documentaire dont la clé est partagée entre plusieurs dossiers.
+### Sélection des publications qui déclenchent un réexamen de carrière
+
+Une publication documentaire par dossier recherche les noms de ses mentions d’affiliation dans les avis de mobilité déjà projetés. Le contrôle considère l’édition publiée et celle qu’elle remplace. Une mention liée à une preuve archivée déclenche aussi un réexamen lorsque la fiche de l’intéressé a disparu de la projection. Une exclusion active peut modifier les liens entre plusieurs dossiers et conserve le réexamen général. Les changements de nomination, de registre et de preuve directe chez un employeur suivent leur chemin de réexamen existant.
+
+Sur le corpus complet de qualification, le rapport `RAPPANR5L17B1191-tI` de l’Assemblée et le rapport `r24-156:hearings` du Sénat n’ont pas déclenché le rapprochement des carrières du registre. La publication de l’avis `AVISANR5L17B0462-tIX` a déclenché le réexamen et sa preuve est restée publique. Le contrôle des éditions précédentes a aussi confirmé qu’un remplacement sans nouvelle mention déclenche le réexamen après la disparition simulée de la fiche de l’intéressé. Un essai avec deux transactions a vérifié que la recherche de correspondances attend le verrou du résolveur. La lecture prend ensuite son propre instantané PostgreSQL pour tenir compte des publications concurrentes validées. Les 269 tests ciblés sur les auditions, les avis de mobilité et la recherche d’affiliation chez les employeurs sont passés.
+
+Une publication pertinente déclenche encore la composition commune des candidats et le réexamen des demandes de documentation. Le réexamen par dossier exige d’inclure les dossiers dont les preuves sont concurrentes ou dont les demandes portent sur la même entreprise.
 
 ## Suites de la livraison
 
