@@ -436,6 +436,7 @@ internal static class CanonicalHost
         services.AddSingleton<SenatHearingObservations>();
         services.AddSingleton<GroupeSosNewsConnector>();
         services.AddSingleton<SnapshotStore>();
+        services.AddSingleton<ParliamentaryAffiliationSearch>();
         services.AddSingleton<EnrichmentQueue>();
         services.AddSingleton<IEnrichmentProvider, LegalUnitEnrichment>();
         services.AddSingleton<IEnrichmentProvider, BodaccMandateEnrichment>();

@@ -1750,6 +1750,12 @@ Le worker a repris la demande, publié 53 mentions d’affiliation et enregistr�
 
 Les deux passages ordinaires ont aussi publié treize nouveaux rapprochements d’organisations par concordance du SIREN, avec les reçus de projection correspondants. Les 673 tests .NET passent.
 
+### Recherches parlementaires partiellement abouties
+
+L’Assemblée et le Sénat partagent le traitement des résultats de recherche. Leurs lecteurs vérifient les publications et produisent les observations. Le traitement commun admet une pièce lisible, réexamine les périmètres déjà suivis et conserve le statut `incomplete-search` si une pièce attendue reste illisible. Le worker reprogramme le contrôle à trente jours.
+
+Sur une base initialement vierge, le processeur d’enrichissement de l’Assemblée a reçu deux rapports de test. L’un contenait une affiliation fictive et l’autre a répondu HTTP 404. La file a libéré son bail, enregistré `incomplete-search` et fixé le nouvel essai à trente jours. Quand le second rapport est devenu lisible, le rejeu a enregistré `report-found` et conservé un seul lot. Le worker RabbitMQ a projeté l’affiliation et enregistré le reçu du lot. L’essai utilise des réponses HTTP simulées pour qualifier la reprise et la projection.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
