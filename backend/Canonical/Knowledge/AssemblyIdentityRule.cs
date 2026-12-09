@@ -12,6 +12,8 @@ internal static class AssemblyIdentityRule
         if (source is not (AssembleeConnector.Source or AssembleeConnector.ArchiveSource))
             return;
 
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
+            cancellationToken: token));
         var method = IdentityResolution.ExactProviderId;
         const int version = 1;
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(
@@ -24,8 +26,6 @@ internal static class AssemblyIdentityRule
         var candidates = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
             new { affected }, transaction, cancellationToken: token));
         await IdentityResolution.RefreshAsync(connection, transaction, method, version, affected, candidates.AsList(), token);
-        await connection.ExecuteAsync(new CommandDefinition(ProjectLinks, new { affected, method, version },
-            transaction, cancellationToken: token));
     }
 
     private const string EditionClaimants = """
@@ -99,29 +99,5 @@ internal static class AssemblyIdentityRule
             AND archive_actor.source = 'assemblee-archives'
             AND archive_actor.source_record_id = current_actor.source_record_id
         WHERE current_actor.entity_id = ANY(@affected) AND current_actor.source = 'assemblee'
-        """;
-
-    private const string ProjectLinks = """
-        DELETE FROM knowledge.assemblee_identity_link AS link
-        WHERE link.canonical_id = ANY(@affected) AND NOT EXISTS (
-            SELECT FROM knowledge.identity_candidate AS candidate
-            WHERE (candidate.method, candidate.rule_version) = (@method, @version)
-              AND candidate.state = 'confirmed'
-              AND (candidate.claimant_id, candidate.subject_id, candidate.reference_id) =
-                  (link.canonical_id, link.alias_id, link.source_entity_id)
-        );
-
-        INSERT INTO knowledge.assemblee_identity_link AS link (
-            source_entity_id, canonical_id, alias_id, canonical_observation_id, alias_observation_id)
-        SELECT candidate.reference_id, candidate.claimant_id, candidate.subject_id,
-               candidate.claim_observation_id, candidate.decision_observation_id
-        FROM knowledge.identity_candidate AS candidate
-        WHERE (candidate.method, candidate.rule_version) = (@method, @version)
-          AND candidate.claimant_id = ANY(@affected) AND candidate.state = 'confirmed'
-        ON CONFLICT (source_entity_id) DO UPDATE
-        SET canonical_observation_id = EXCLUDED.canonical_observation_id,
-            alias_observation_id = EXCLUDED.alias_observation_id
-        WHERE (link.canonical_observation_id, link.alias_observation_id)
-            IS DISTINCT FROM (EXCLUDED.canonical_observation_id, EXCLUDED.alias_observation_id);
         """;
 }

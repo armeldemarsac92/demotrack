@@ -1318,6 +1318,12 @@ Aucune décision du corpus n’est à l’état `contradicted`. Les 543 candidat
 
 L’état courant compte 640 candidats, dont 637 confirmés, soit 99,5 % des candidats actifs. Les 447 correspondances par identifiant parlementaire pèsent dans cette proportion. La file HATVP compte 815 demandes, dont 41 documentées, 99 sans passage admis par le lecteur, 674 en attente d’un premier résultat et une dont la tentative a expiré. Sur les huit personnes qui portent un lien de carrière vers le registre des représentants d’intérêts, deux découvertes autonomes disposent d’un parcours de qualification documenté. Les rejeux ciblés et les biographies historiques sont comptés séparément. La mesure du coût des traitements reste en pause.
 
+## Publication des identifiants de l’Assemblée
+
+Depuis la migration 226, les décisions confirmées entre l’Assemblée et ses archives alimentent directement le projecteur commun. Les lectures de preuves, de carrières et d’emplois parlementaires utilisent ces décisions. Une décision ambiguë retire le lien publié. Le retrait d’une observation rend sa preuve indisponible dès son enregistrement, même si la projection attend encore sa mise à jour.
+
+La table d’origine sert pendant le chevauchement des versions pour que le worker précédent puisse terminer ses écritures. Ces écritures ne pilotent plus la publication. La comparaison transactionnelle sur le corpus restauré a retrouvé les mêmes 447 preuves Assemblée–archives et les mêmes 618 arêtes et ancrages d’identité. Le contrôle a masqué puis republié un lien lors du changement de décision. Le retrait de sa pièce d’archive l’a masqué avant reprojection.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
