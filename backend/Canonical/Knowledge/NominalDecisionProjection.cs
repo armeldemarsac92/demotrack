@@ -54,8 +54,9 @@ internal static class NominalDecisionProjection
             return false;
 
         await BeginAsync(connection, transaction, token);
-        await connection.ExecuteAsync(new CommandDefinition(CaptureWithdrawal, parameters, transaction,
-            cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(
+            CaptureWithdrawal + (source == JorfConnector.Source ? QueueWithdrawnCabinetAppointments : ""),
+            parameters, transaction, cancellationToken: token));
         if (source == EthicsConnector.Source)
             await connection.ExecuteAsync(new CommandDefinition(CatalogueWithdrawal + CaptureDependentClaims,
                 new { scope, key }, transaction, cancellationToken: token));
@@ -352,7 +353,8 @@ internal static class NominalDecisionProjection
         """;
 
     private const string AffectedWithdrawalDecisions = """
-        SELECT decision.text_id, decision.article_id, decision.normalized_name, detail.decision_kind
+        SELECT decision.observation_id, decision.subject_id, decision.text_id, decision.article_id,
+               decision.normalized_name, detail.decision_kind
         FROM read_model.projected_nominal_decision AS decision
         LEFT JOIN read_model.projected_identity AS subject ON subject.entity_id = decision.subject_id
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
@@ -430,6 +432,24 @@ internal static class NominalDecisionProjection
             SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
         )
         ON CONFLICT DO NOTHING;
+        """;
+
+    private const string QueueWithdrawnCabinetAppointments = """
+
+        -- Visibility can change even when arbitration keeps the same recorded decision.
+        SELECT knowledge.queue_cabinet_position_members(ARRAY(
+            SELECT subject_id FROM nominal_withdrawn_decision
+            UNION
+            SELECT position.person_id
+            FROM nominal_withdrawn_decision AS decision
+            JOIN knowledge.position_fact_evidence AS proof
+                ON proof.supporting_observation_id = decision.observation_id AND proof.kind = 'appointment'
+            JOIN knowledge.position AS position ON position.observation_id = proof.position_observation_id
+            UNION
+            SELECT member.person_id
+            FROM nominal_withdrawn_decision AS decision
+            JOIN read_model.cabinet_position_corroboration AS member ON member.appointment_id = decision.observation_id
+        ));
         """;
 
     private const string SelectTouchedArticles = """

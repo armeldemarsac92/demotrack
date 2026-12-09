@@ -403,7 +403,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             if (opinionScopes is not null)
                 await CabinetPositionCorroboration.RefreshOpinionScopesAsync(connection, transaction, opinionScopes, cancellationToken);
             else
-                await CabinetPositionCorroboration.RefreshSourceAsync(connection, transaction, source, null, cancellationToken);
+                await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
