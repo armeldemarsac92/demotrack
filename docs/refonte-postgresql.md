@@ -1334,6 +1334,14 @@ Sur le corpus restauré, la comparaison avant et après migration a retrouvé le
 
 Sur la base de qualification dédiée, le registre officiel HATVP a fourni 203 099 observations. La projection de la réponse réelle de l’Annuaire pour le SIREN 532572112 a confirmé la paire et rendu sa preuve visible dans le graphe. Les commandes de retrait ont ensuite journalisé le remplacement de cette décision et celle d’une paire parlementaire testée séparément. Le lien SIREN a disparu, et le nombre de preuves parlementaires est passé de 447 à 446. Le premier rejeu complet du registre et le premier retrait parlementaire avaient expiré pendant les étapes de projection. Les reprises ont abouti avec un délai de commande augmenté pour les commandes locales de qualification.
 
+### Retrait ciblé d’une preuve d’identifiant
+
+La migration 231 applique la même sélection des preuves aux retraits d’identifiants parlementaires et de SIREN. Le retrait réexamine les références dont une pièce est visée. Sur le corpus restauré, avec une édition du registre HATVP simulée en attente de projection, un retrait hors périmètre aurait sélectionné les 28 décisions SIREN déjà confirmées. La sélection commune n’en retient aucune. Le contrôle a été annulé sur cette copie.
+
+Dans une base dédiée avec le registre HATVP, deux réponses réelles de l’Annuaire ont confirmé deux rapprochements. La commande de retrait d’une observation sans lien avec ces rapprochements les a conservés pendant l’attente d’une nouvelle édition simulée. Le retrait du document associé à l’un des SIREN a remplacé sa seule décision. Après retrait du lot simulé, la preuve de l’autre SIREN était de nouveau accessible. La migration désactive aussi le réexamen du catalogue pour les anciens workers qui lisent encore cette option.
+
+La migration 232 retrouve aussi les preuves d’un même groupe dans les autres éditions de la source. Un essai annulé sur le corpus restauré a associé deux preuves réelles à un groupe de retrait et a conservé l’une d’elles. Le sélecteur a retrouvé uniquement la preuve masquée, via la clé d’origine et via un alias. La preuve conservée produisait toujours son candidat.
+
 ## Groupes de candidats nominaux trop nombreux
 
 La migration 228 borne la résolution nominale à 32 décisions distinctes par observation après les filtres de source, de date et de preuve. Deux citations de la même décision comptent pour une seule. Le projecteur détecte un dépassement avant de charger les textes documentaires. Il diffère alors la décision et les concurrents qui partagent le même nom ou la même identité, puis les réexamine lorsque les observations changent. La commande `quality` compte les épisodes ouverts par motif et conserve la distinction entre dépassement et concurrence. La base conserve les épisodes clos.

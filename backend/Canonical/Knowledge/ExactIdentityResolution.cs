@@ -16,7 +16,7 @@ internal static class ExactIdentityResolution
         string? scope, Withdrawal? withdrawal, CancellationToken token)
     {
         var rules = (await connection.QueryAsync<Rule>(new CommandDefinition("""
-            SELECT method AS Method, rule_version AS Version, recheck_catalogue_on_withdrawal AS RecheckCatalogueOnWithdrawal
+            SELECT method AS Method, rule_version AS Version
             FROM knowledge.exact_identity_adapter
             WHERE source = @source AND (@scope::text IS NULL OR scope_is_reference = (@scope::text <> ''))
             ORDER BY Method, Version
@@ -29,7 +29,7 @@ internal static class ExactIdentityResolution
         foreach (var rule in rules)
         {
             string[]? references = scope is { Length: > 0 } ? [scope] : null;
-            if (withdrawal is not null && !rule.RecheckCatalogueOnWithdrawal)
+            if (withdrawal is not null)
             {
                 references = (await connection.QueryAsync<string>(new CommandDefinition("""
                     SELECT reference_id
@@ -57,6 +57,6 @@ internal static class ExactIdentityResolution
         }
     }
 
-    private sealed record Rule(string Method, int Version, bool RecheckCatalogueOnWithdrawal);
+    private sealed record Rule(string Method, int Version);
     private sealed record Withdrawal(string Scope, string Key);
 }
