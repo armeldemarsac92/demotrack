@@ -1563,7 +1563,7 @@ Les trois rapprochements SIREN des révisions 46 à 48 ont été revus en entier
 
 ### Provenance et volume de travail
 
-Le passage ordinaire documenté ci-dessus a produit cinq lots acquittés. Les trois premières confirmations de paires, toutes par SIREN, portent l’origine `worker_enrichment`. Les deux autres lots ont renouvelé des preuves de nominations déjà établies. La part de premières confirmations autonomes est de trois sur trois pour ce passage. Le chiffre global sur l’historique des méthodes reste indéterminé, notamment pour les lots antérieurs à l’enregistrement de la provenance. Les dossiers choisis pour les essais de régression restent hors de ce décompte.
+Le passage ordinaire documenté ci-dessus a produit cinq lots acquittés. Les trois premières confirmations de paires, toutes par SIREN, portent l’origine `worker_enrichment` pour leur déclenchement. Les deux autres lots ont renouvelé des preuves de nominations déjà établies. Les trois nouvelles confirmations de ce passage ont donc été déclenchées automatiquement. La provenance du lot déclencheur ne renseigne pas celle des pièces déjà présentes. La part de découvertes autonomes sur l’historique des méthodes reste indéterminée. Les dossiers choisis pour les essais de régression restent hors de ce décompte.
 
 L’instantané compte 144 demandes d’avis de mobilité avec un résultat enregistré sur 815. Ce stock mesure les demandes et leurs derniers résultats. Le volume total d’appels aux fournisseurs et leur coût restent à chiffrer. Les mesures de performance PostgreSQL restent en pause.
 
