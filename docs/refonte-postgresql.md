@@ -1780,6 +1780,8 @@ La qualification a utilisé 125 fichiers XML du stock officiel, sélectionnés p
 
 En qualification, le rejeu hors ligne de l’édition DILA complète du 8 novembre 2026 couvre la période du 1er janvier 1990 au 8 novembre 2026. La comparaison des versions 22 et 23 conserve à l’identique les 40 413 décisions, leurs extraits et leurs dates. Le lecteur ajoute 436 preuves signées et en écarte 55 lorsque la même ligne collective attribue plusieurs fonctions, ce qui porte le total à 2 600. L’opération est enregistrée comme import manuel de l’édition.
 
+La base de qualification a accepté le lot en révision 10. Lors de sa projection, la requête qui prépare les candidats au rapprochement a dépassé le délai de lecture de 20 minutes du worker local. Le lot et son événement sont conservés. La révision 9 reste servie et la publication de la révision 10 reste à qualifier.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
