@@ -50,7 +50,7 @@ internal sealed partial class CanonicalImports(
         AssembleeConnector.Source or AssembleeConnector.ArchiveSource or
         EcologieBiographyConnector.Source or BercyBiographyConnector.Source or EthicsConnector.Source or
         RecusalConnector.Source or RecusalArchiveObservations.Source or CanonicalHatvpMunicipalRegistry.Source or
-        IleDeFranceCouncillorObservations.Source => selector == "",
+        IleDeFranceCouncillorObservations.Source or RneRegionalCouncillorObservations.Source => selector == "",
         _ => false
     };
 

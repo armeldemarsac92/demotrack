@@ -16,7 +16,8 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         HistoricalManualSources.Biographies, EcologieBiographyConnector.Source, BercyBiographyConnector.Source,
         HistoricalManualSources.DocumentedTransitions,
         EthicsConnector.Source, HatvpMobilityOpinionObservations.Source, RecusalConnector.Source,
-        RecusalArchiveObservations.Source, CanonicalHatvpParliamentIdentity.Source
+        RecusalArchiveObservations.Source, CanonicalHatvpParliamentIdentity.Source,
+        IleDeFranceCouncillorObservations.Source, RneRegionalCouncillorObservations.Source
     ];
 
     public static void MapRoutes(WebApplication app)

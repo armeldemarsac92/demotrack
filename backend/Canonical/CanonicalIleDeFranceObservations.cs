@@ -32,11 +32,12 @@ internal sealed class IleDeFranceCouncillorObservations(IHttpClientFactory clien
 
         using var activity = Telemetry.Activities.StartActivity("canonical.normalize");
         var collectedAt = clock.GetUtcNow();
+        var observedOn = DateOnly.FromDateTime(collectedAt.UtcDateTime);
         var observations = new List<Observation>(1 + rows.Length * 3)
         {
             new OrganizationObservation(
                 new ObservationEvidence(CouncilKey, "Notice du jeu de données", "official_record", null, [DatasetUrl]),
-                CouncilKey, "Conseil régional d’Île-de-France", "regional_council", "public", null, [], [])
+                CouncilKey, "Conseil régional d’Île-de-France", "regional_council", "public", null, [], ["insee:region:11"])
         };
 
         int? previousId = null;
@@ -62,9 +63,10 @@ internal sealed class IleDeFranceCouncillorObservations(IHttpClientFactory clien
                 SourceRecordId: sourceRecordId);
 
             observations.Add(new PersonObservation(evidence, personKey, row.GivenName.Trim(), row.FamilyName.Trim()));
-            observations.Add(new PositionObservation(evidence with { ExternalId = personKey + ":mandate" },
+            observations.Add(new PositionObservation(evidence with { ExternalId = personKey + ":mandate", ObservedOn = observedOn },
                 personKey, CouncilKey, "Conseiller régional", "elected_mandate", "unknown", mandateStart,
-                EffectiveFromPrecision: "day", EffectiveFromRaw: row.MandateStart));
+                EffectiveFromPrecision: "day", EffectiveFromRaw: row.MandateStart,
+                AffiliationIdentityRole: AffiliationIdentityRole.Mention));
 
             if (!string.IsNullOrWhiteSpace(row.ExecutiveRole))
             {
@@ -74,11 +76,12 @@ internal sealed class IleDeFranceCouncillorObservations(IHttpClientFactory clien
         }
 
         return new ObservationSnapshot(Source,
-            new ObservationDocument(Dataset, "json-export-v1", "Région Île-de-France",
+            new ObservationDocument(Dataset, "json-export-v2", "Région Île-de-France",
                 "Liste des conseillers régionaux", DatasetUrl, "Licence ouverte 2.0", collectedAt, null,
                 Convert.ToHexStringLower(SHA256.HashData(content))),
             observations, rows.Length, 0,
-            new Dictionary<string, int> { ["person"] = 1, ["organization"] = 1, ["position"] = 1 });
+            new Dictionary<string, int> { ["person"] = 1, ["organization"] = 1, ["position"] = 1 },
+            TrackDocumentCorrections: true);
     }
 
     private sealed record CouncillorRow(

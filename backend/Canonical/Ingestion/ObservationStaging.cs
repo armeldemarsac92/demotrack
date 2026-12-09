@@ -13,7 +13,7 @@ internal static class ObservationStaging
             external_id text PRIMARY KEY, source_record_id text NOT NULL, kind text NOT NULL, locator text NOT NULL,
             assertion_kind text NOT NULL,
             visibility text NOT NULL, observed_on date, document_references text[] NOT NULL,
-            entity_key text, first_label text, second_label text, normalized_label text, business_kind text,
+            entity_key text, first_label text, second_label text, normalized_label text, normalized_name_parts text[], business_kind text,
             sector text, original_type text, former_names text[], identifiers text[], invalid_siret boolean, acronym text,
             usage_name text,
             subject_key text, object_key text, temporal_status text, effective_from date, effective_to date,
@@ -150,8 +150,9 @@ internal static class ObservationStaging
         FROM observation_stage WHERE NOT suppressed;
 
         INSERT INTO ingestion.person_observation (
-            observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name)
-        SELECT stage.observation_id, @id, stage.entity_key, stage.first_label, stage.second_label, stage.normalized_label
+            observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name, normalized_name_parts)
+        SELECT stage.observation_id, @id, stage.entity_key, stage.first_label, stage.second_label,
+               stage.normalized_label, stage.normalized_name_parts
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'person';
 
@@ -299,7 +300,7 @@ internal static class ObservationStaging
             """
             COPY observation_stage (
                 external_id, source_record_id, kind, locator, assertion_kind, visibility, observed_on, document_references,
-                entity_key, first_label, second_label, normalized_label, business_kind, sector, original_type,
+                entity_key, first_label, second_label, normalized_label, normalized_name_parts, business_kind, sector, original_type,
                 former_names, identifiers, invalid_siret, acronym, usage_name, subject_key, object_key, temporal_status,
                 effective_from, effective_to, text_id, article_id, excerpt, published_on, signed_on,
                 context_locator, context_excerpt, government_act_silent, government_act_article_ids, cabinet_issuer,
@@ -335,6 +336,9 @@ internal static class ObservationStaging
             await WriteTextAsync(attributes.FirstLabel);
             await WriteTextAsync(attributes.SecondLabel);
             await WriteTextAsync(attributes.NormalizedLabel);
+            await WriteListAsync(observation is PersonObservation person
+                ? [ObservationNames.Normalize(person.GivenName), ObservationNames.Normalize(person.FamilyName)]
+                : null);
             await WriteTextAsync(attributes.BusinessKind);
             await WriteTextAsync(attributes.Sector);
             await WriteTextAsync(attributes.OriginalType);

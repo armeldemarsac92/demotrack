@@ -11,6 +11,7 @@ const sources = [
   ["ecologie-biographies", "Notices de la Transition écologique"],
   ["bercy-biographies", "Nominations de Bercy"],
   ["idf-regional-councillors", "Conseil régional d’Île-de-France"],
+  ["rne-regional-councillors", "Conseillers régionaux (RNE)"],
   ["documented-transitions", "Parcours professionnels documentés"],
 ] as const;
 

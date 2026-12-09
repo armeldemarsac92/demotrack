@@ -1,0 +1,133 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Demotrack.Canonical;
+using Xunit;
+
+namespace Demotrack.Tests;
+
+public sealed class RneRegionalCouncillorObservationsTests
+{
+    private const string Header =
+        "Code de la région;Libellé de la région;Code de la section départementale;Nom de l'élu;Prénom de l'élu;" +
+        "Date de début du mandat;Libellé de la fonction;Date de début de la fonction;Date de naissance\n";
+
+    [Fact]
+    public async Task MapsRegionalMandatesAndExecutiveFunctionWithoutCollapsingHomonyms()
+    {
+        var export = Encoding.UTF8.GetBytes("\ufeff" + Header + """
+            01;Guadeloupe;971;Durand;Camille;2021-07-02;Président du conseil régional;2023-02-14;1981-12-01
+            01;Guadeloupe;971;Durand;Camille;2021-07-02;;;1985-01-02
+            53;Bretagne;22;Le Gall;Alix;2021-07-01;Vice-présidente du conseil régional;;1980-04-04
+            """);
+        using var provider = new ExportResponse(export);
+        var source = new RneRegionalCouncillorObservations(provider, TimeProvider.System);
+
+        var snapshot = await source.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(3, snapshot.Received);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(export)), snapshot.Document.Sha256);
+        Assert.Equal(ExportResponse.LastModified, snapshot.Document.ProviderUpdatedAt);
+        Assert.Equal(["insee:region:01", "insee:region:53"],
+            snapshot.Observations.OfType<OrganizationObservation>().SelectMany(council => council.RegistryIdentifiers));
+        var homonyms = snapshot.Observations.OfType<PersonObservation>().Where(person => person.GivenName == "Camille").ToArray();
+        Assert.Equal(2, homonyms.Length);
+        Assert.NotEqual(homonyms[0].SourceEntityId, homonyms[1].SourceEntityId);
+        Assert.Equal("csv:row:2", homonyms[0].Evidence.Locator);
+        Assert.Equal(DateOnly.FromDateTime(snapshot.Document.CollectedAt.UtcDateTime), homonyms[0].Evidence.ObservedOn);
+
+        var positions = snapshot.Observations.OfType<PositionObservation>()
+            .Where(position => position.PersonKey == homonyms[0].SourceEntityId).ToArray();
+        var mandate = Assert.Single(positions, position => position.PositionKind == "elected_mandate");
+        Assert.Equal("Conseiller régional", mandate.Title);
+        Assert.Equal("observed_current", mandate.TemporalStatus);
+        Assert.Equal(AffiliationIdentityRole.Reference, mandate.AffiliationIdentityRole);
+        Assert.Equal(new DateOnly(2021, 7, 2), mandate.EffectiveFrom);
+        Assert.Equal("day", mandate.EffectiveFromPrecision);
+        var executive = Assert.Single(positions, position => position.PositionKind == "documented_position");
+        Assert.Equal(new DateOnly(2023, 2, 14), executive.EffectiveFrom);
+        Assert.Null(executive.AffiliationIdentityRole);
+        var undatedExecutive = Assert.Single(snapshot.Observations.OfType<PositionObservation>(),
+            position => position.Title == "Vice-présidente du conseil régional");
+        Assert.Equal("observed_current", undatedExecutive.TemporalStatus);
+        Assert.Null(undatedExecutive.EffectiveFrom);
+    }
+
+    [Fact]
+    public async Task KeepsWithdrawalKeysWhenIndistinguishableRowsAreReordered()
+    {
+        const string mandate = "01;Guadeloupe;971;Durand;Camille;2021-07-02;";
+        const string withFunction = mandate + "Président du conseil régional;2023-02-14;1981-12-01\n";
+        const string withoutFunction = mandate + ";;1985-01-02\n";
+        using var firstEdition = new ExportResponse(Encoding.UTF8.GetBytes(Header + withFunction + withoutFunction));
+        using var secondEdition = new ExportResponse(Encoding.UTF8.GetBytes(Header + withoutFunction + withFunction));
+        var first = await new RneRegionalCouncillorObservations(firstEdition, TimeProvider.System).ReadAsync(CancellationToken.None);
+        var second = await new RneRegionalCouncillorObservations(secondEdition, TimeProvider.System).ReadAsync(CancellationToken.None);
+
+        var firstRows = first.Observations.Where(observation => observation is PersonObservation or PositionObservation).ToArray();
+        var secondRows = second.Observations.Where(observation => observation is PersonObservation or PositionObservation).ToArray();
+        Assert.Equal(5, firstRows.Length);
+        Assert.Equal(5, secondRows.Length);
+        Assert.Equal(5, firstRows.Select(observation => observation.Evidence.ExternalId).Distinct().Count());
+        Assert.Equal(5, secondRows.Select(observation => observation.Evidence.ExternalId).Distinct().Count());
+        Assert.Equal(
+            Assert.Single(firstRows.Select(observation => observation.Evidence.SourceRecordId).Distinct()),
+            Assert.Single(secondRows.Select(observation => observation.Evidence.SourceRecordId).Distinct()));
+
+        var firstPerson = Assert.Single(firstRows.OfType<PersonObservation>().Select(WithdrawalKey).Distinct());
+        var firstMandate = Assert.Single(firstRows.OfType<PositionObservation>()
+            .Where(position => position.PositionKind == "elected_mandate").Select(WithdrawalKey).Distinct());
+        var firstExecutive = Assert.Single(firstRows.OfType<PositionObservation>(),
+            position => position.PositionKind == "documented_position");
+        var secondExecutive = Assert.Single(secondRows.OfType<PositionObservation>(),
+            position => position.PositionKind == "documented_position");
+        Assert.NotEqual(firstExecutive.Evidence.ExternalId, secondExecutive.Evidence.ExternalId);
+        Assert.Equal(firstPerson, Assert.Single(secondRows.OfType<PersonObservation>().Select(WithdrawalKey).Distinct()));
+        Assert.Equal(firstMandate, Assert.Single(secondRows.OfType<PositionObservation>()
+            .Where(position => position.PositionKind == "elected_mandate").Select(WithdrawalKey).Distinct()));
+        Assert.Equal(WithdrawalKey(firstExecutive), WithdrawalKey(secondExecutive));
+        var keys = new[] { firstPerson, firstMandate, WithdrawalKey(firstExecutive) };
+        Assert.Equal(3, keys.Distinct().Count());
+        Assert.All(keys, key =>
+        {
+            Assert.Equal("observation", key.Scope);
+            Assert.True(key.CarryForward);
+        });
+
+        static ObservationWithdrawalKey WithdrawalKey(Observation observation) =>
+            Assert.Single(Assert.IsType<ObservationWithdrawalKey[]>(observation.Evidence.WithdrawalKeys));
+    }
+
+    [Fact]
+    public async Task RejectsAFunctionWithAnInvalidDate()
+    {
+        var export = Encoding.UTF8.GetBytes(Header +
+            "53;Bretagne;22;Le Gall;Alix;2021-07-01;Président du conseil régional;2021-02-30;1980-04-04");
+        using var provider = new ExportResponse(export);
+        var source = new RneRegionalCouncillorObservations(provider, TimeProvider.System);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadAsync(CancellationToken.None));
+    }
+
+    private sealed class ExportResponse(byte[] export) : HttpMessageHandler, IHttpClientFactory
+    {
+        public static readonly DateTimeOffset LastModified = new(2026, 11, 20, 10, 46, 19, TimeSpan.Zero);
+        private static readonly Uri DownloadUrl = new("https://static.data.gouv.fr/resources/regional-councillors.csv");
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri == DownloadUrl)
+            {
+                var content = new ByteArrayContent(export);
+                content.Headers.LastModified = LastModified;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+            }
+
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = DownloadUrl;
+            return Task.FromResult(redirect);
+        }
+    }
+}
