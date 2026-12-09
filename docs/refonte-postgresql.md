@@ -1766,6 +1766,12 @@ L’Assemblée et le Sénat partagent le traitement des résultats de recherche.
 
 Sur une base initialement vierge, le processeur d’enrichissement de l’Assemblée a reçu deux rapports de test. L’un contenait une affiliation fictive et l’autre a répondu HTTP 404. La file a libéré son bail, enregistré `incomplete-search` et fixé le nouvel essai à trente jours. Quand le second rapport est devenu lisible, le rejeu a enregistré `report-found` et conservé un seul lot. Le worker RabbitMQ a projeté l’affiliation et enregistré le reçu du lot. L’essai utilise des réponses HTTP simulées pour qualifier la reprise et la projection.
 
+### Fonctions territoriales dans les avis de mobilité
+
+Sur le corpus restauré, le worker a traité 14 avis sélectionnés par la file ordinaire. Trois ont produit des observations. Les 14 lots ont reçu leur acquittement. Pendant ce passage, l’Annuaire a confirmé 14 nouvelles paires d’organisations par concordance du SIREN, avec 14 reçus et sans révocation. Une vérification séparée du catalogue de l’Assemblée a renvoyé « Aucun résultat » pour chacune des quatre pistes en attente. [Catalogue des avis HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/) · [Données de l’Assemblée nationale](https://data.assemblee-nationale.fr/travaux-parlementaires/dossiers-legislatifs)
+
+Parmi les avis classés sans affirmation exploitable, un PDF attribue à l’agent concerné une ancienne direction générale des services régionaux. Il indique les dates au jour près et nomme la région dans la saisine du président du conseil régional. Le lecteur reconnaît cette forme et identifie l’agent même lorsque le titre n’indique que son nom de famille, si le premier paragraphe fournit un nom complet unique. La migration 263 a rouvert 24 vérifications vides de la version précédente pour la catégorie des agents publics. Le rejeu par l’opérateur du PDF d’origine a rendu publique une fonction administrative terminée, datée du 1er avril 2022 au 31 janvier 2026. Le nouveau lot a reçu son acquittement. Les 680 tests .NET passent.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

@@ -641,6 +641,43 @@ public sealed class HatvpMobilityOpinionTests
         """;
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReadsFormerRegionalDirectorFromTheApplicantAndNamedRegionalCouncil(bool headingOmitsGivenName)
+    {
+        var page = ReferringCabinetPage("Le président du conseil régional de Val-des-Ormes", "Madame Jeanne Durand",
+            ", administratrice générale, qui a exercé les fonctions de directrice générale des services de la région du 1er avril 2022 au 31 janvier 2026");
+        if (headingOmitsGivenName)
+            page = page.Replace("professionnelle de Madame Jeanne Durand\n", "professionnelle de Madame Durand\n", StringComparison.Ordinal);
+
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(), new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+        Assert.Equal("directrice générale des services", position.Title);
+        Assert.Equal("administrative_assignment", position.PositionKind);
+        Assert.Equal("ended", position.TemporalStatus);
+        Assert.Equal((new DateOnly(2022, 4, 1), "day"), (position.EffectiveFrom, position.EffectiveFromPrecision));
+        Assert.Equal((new DateOnly(2026, 1, 31), "day"), (position.EffectiveTo, position.EffectiveToPrecision));
+        Assert.True(position.Evidence.IsPublic);
+        Assert.Equal("Page 1, paragraphe 1, phrase 1", position.Evidence.Locator);
+        Assert.Equal("région de Val-des-Ormes", Assert.Single(snapshot.Observations.OfType<OrganizationObservation>()).DisplayName);
+    }
+
+    [Theory]
+    [InlineData("Le président du conseil régional", "Madame Jeanne Durand", "de la région", "au 31 janvier 2026")]
+    [InlineData("Le président du conseil régional de Val-des-Ormes et la présidente du conseil régional de Rive", "Madame Jeanne Durand", "de la région", "au 31 janvier 2026")]
+    [InlineData("Le président du conseil régional de Val-des-Ormes", "Madame Louise Durand", "de la région", "au 31 janvier 2026")]
+    [InlineData("Le président du conseil régional de Val-des-Ormes", "Madame Jeanne Durand", "du département", "au 31 janvier 2026")]
+    [InlineData("Le président du conseil régional de Val-des-Ormes", "Madame Jeanne Durand", "de la région", "au 31 janvier 2027")]
+    public void RequiresAnExplicitCompatibleRegionalReferralAndValidDates(string authority, string applicant, string territory, string end)
+    {
+        var page = ReferringCabinetPage(authority, applicant,
+            $", administratrice générale, qui a exercé les fonctions de directrice générale des services {territory} du 1er avril 2022 {end}");
+
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+    }
+
+    [Theory]
     [InlineData("Madame Durand", "a rejoint", "", "", true)]
     [InlineData("Madame Durand", "souhaite rejoindre", "", "", false)]
     [InlineData("Madame Martin", "a rejoint", "", "", false)]

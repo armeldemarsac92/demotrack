@@ -325,7 +325,11 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                     locator += $", proposition {clause + 1}";
                 var office = ReadOffice(statement, opinionOn, locator, out var datedOfficeRole);
                 if (index == 0 && clauses.Length == 1)
+                {
                     office ??= ReadReferringCabinet(referral, clauses[0].Trim(), opinionOn, locator);
+                    if (!quotedIntroduction)
+                        office ??= ReadRegionalDirector(referral, clauses[0].Trim(), opinionOn, locator);
+                }
                 if (office is not null)
                 {
                     offices.Add(office);
@@ -495,8 +499,11 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     {
         var referrals = CaseInsensitive($@"\b(?:sur |à )la mobilité professionnelle de {honorific} " +
             $@"(?<given>(?-i:{NamePart})) {Regex.Escape(family)}(?=,|\s|$)").Matches(introduction);
-        if (referrals.Count != 1 || QuotedSpeech().IsMatch(introduction) ||
-            !ReferringCabinetAuthority().IsMatch(introduction[..referrals[0].Index]))
+        if (referrals.Count != 1 || QuotedSpeech().IsMatch(introduction))
+            return null;
+
+        var referral = introduction[..referrals[0].Index];
+        if (!ReferringCabinetAuthority().IsMatch(referral) && !RegionalCouncilReferral().IsMatch(referral))
             return null;
 
         var given = referrals[0].Groups["given"].Value;
@@ -1003,6 +1010,22 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
     private static string JorfUrl(string id) => $"https://www.legifrance.gouv.fr/jorf/id/{id}";
 
+    private static HatvpFormerOffice? ReadRegionalDirector(string referral, string apposition, DateOnly opinionOn, string locator)
+    {
+        var authority = RegionalCouncilReferral().Match(referral);
+        var office = RegionalDirectorApposition().Match(apposition);
+        if (!authority.Success || !office.Success)
+            return null;
+
+        var start = ReadDate(office.Groups["start"].Value);
+        var end = ReadDate(office.Groups["end"].Value);
+        return start is { Precision: "day" } && end is { Precision: "day" }
+            && start.Value <= end.Value && end.Value <= opinionOn
+            ? new HatvpFormerOffice(office.Groups["title"].Value, "région " + authority.Groups["territory"].Value,
+                "administrative_assignment", locator, start, end, [])
+            : null;
+    }
+
     private static DateOnly LatestPossibleDate(HatvpOfficeDate date) => date.Precision switch
     {
         "year" => new DateOnly(date.Value.Year, 12, 31),
@@ -1109,6 +1132,16 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex($@"\A(?:Le|La) ministre {Portfolio} {ReferralRequest}\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex MinisterialReferral();
+
+    [GeneratedRegex($@"\A(?:Le président|La présidente) du conseil régional " +
+        $@"(?<territory>(?:de l'|de la |du |des |de |d')(?-i:{NamePart}(?: (?:de l'|de la |du |de |d')?{NamePart}){{0,3}})) " +
+        $@"{ReferralRequest}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex RegionalCouncilReferral();
+
+    [GeneratedRegex($@"\A, (?:administrat(?:eur général|rice générale), )?qui a exercé les fonctions de " +
+        $@"(?<title>direct(?:eur général|rice générale) des services) de la région du (?<start>{FullDate}) au (?<end>{FullDate})\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex RegionalDirectorApposition();
 
     [GeneratedRegex($@"\A(?<article>Le|La) (?<office>ministre (?<portfolio>{Portfolio})|" +
         $@"(?:ministre délégué(?<delegationGender>e?)|secrétaire d'État) auprès " +
