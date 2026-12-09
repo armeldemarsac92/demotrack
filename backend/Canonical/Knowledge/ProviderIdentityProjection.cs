@@ -6,8 +6,18 @@ namespace Demotrack.Canonical.Knowledge;
 
 internal static class ProviderIdentityProjection
 {
-    public static async Task<Guid[]> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
-        CancellationToken token, bool rebuild = false)
+    public static Task<Guid[]> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
+        CancellationToken token, bool rebuild = false) =>
+        RefreshHatvpParliamentAsync(connection, transaction, source, rebuild, null, null, token);
+
+    public static Task<Guid[]> RefreshHatvpParliamentWithdrawalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string source, string scope, string key, CancellationToken token) =>
+        source == CanonicalHatvpParliamentIdentity.Source
+            ? RefreshHatvpParliamentAsync(connection, transaction, source, false, scope, key, token)
+            : RefreshHatvpParliamentAsync(connection, transaction, source, token);
+
+    private static async Task<Guid[]> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string source, bool rebuild, string? scope, string? key, CancellationToken token)
     {
         if (source is not (AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source
             or HatvpConnector.Source or CanonicalHatvpParliamentIdentity.Source))
@@ -22,12 +32,25 @@ internal static class ProviderIdentityProjection
             _ => []
         };
         var chamberScoped = chamberSources.Length > 0;
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
+            cancellationToken: token));
+        WithdrawalScope? withdrawal = null;
+        if (key is not null)
+        {
+            withdrawal = await connection.QuerySingleAsync<WithdrawalScope>(new CommandDefinition(ReadWithdrawalScope,
+                new { scope, key, method, version }, transaction, cancellationToken: token));
+            if (!withdrawal.WholeCatalogue && withdrawal.Subjects.Length == 0)
+                return [];
+        }
+
         var parameters = new
         {
             method, version, rebuild, chamberScoped, chamberSources,
+            scoped = chamberScoped || withdrawal is { WholeCatalogue: false },
+            withdrawalSubjects = withdrawal?.Subjects ?? [],
             actorPrefix = source == SenatConnector.Source ? "senat:person:" : "assemblee:person:PA"
         };
-        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + Prepare, parameters,
+        await connection.ExecuteAsync(new CommandDefinition(Prepare, parameters,
             transaction, cancellationToken: token));
         var affected = await connection.QuerySingleAsync<ResolutionScope>(new CommandDefinition(ReadScope, parameters,
             transaction, cancellationToken: token));
@@ -53,6 +76,56 @@ internal static class ProviderIdentityProjection
         public Guid[] Claimants { get; set; } = [];
     }
 
+    private sealed class WithdrawalScope
+    {
+        public bool WholeCatalogue { get; set; }
+        public Guid[] Subjects { get; set; } = [];
+    }
+
+    private const string ReadWithdrawalScope = """
+        WITH touched_references AS (
+            SELECT reference.id FROM ingestion.hatvp_parliament_reference AS reference
+            WHERE @scope = 'observation' AND @key IN (reference.id, reference.actor_key, 'canonical:person:' || reference.actor_key)
+            UNION
+            SELECT xml.reference_id FROM ingestion.hatvp_parliament_xml_proof AS xml
+            JOIN ingestion.hatvp_parliament_reference AS reference ON reference.id = xml.reference_id
+            JOIN ingestion.document AS document ON document.id = xml.document_id
+            WHERE @scope = 'document' AND @key = ANY(ingestion.hatvp_parliament_xml_withdrawal_keys(
+                document.external_id, reference.xml_filename, document.sha256, xml.declaration_id, xml.declaration_version))
+        ), touched_tuples AS MATERIALIZED (
+            -- A check can move a reference to another declarant before the next publication.
+            SELECT DISTINCT xml.declaration_id, xml.declaration_version FROM touched_references AS reference
+            JOIN ingestion.hatvp_parliament_xml_proof AS xml ON xml.reference_id = reference.id
+        ), related_references AS MATERIALIZED (
+            SELECT DISTINCT xml.reference_id FROM touched_tuples
+            JOIN ingestion.hatvp_parliament_xml_proof AS xml USING (declaration_id, declaration_version)
+        )
+        SELECT EXISTS (
+            SELECT FROM ingestion.hatvp_parliament_index AS catalogue
+            JOIN ingestion.document AS document ON document.id = catalogue.document_id
+            WHERE @scope = 'document' AND document.external_id = @key
+        ) AS WholeCatalogue, ARRAY(
+            SELECT mapped.person_id
+            FROM ingestion.current_hatvp_parliament_export AS export
+            JOIN ingestion.declaration_observation AS filing ON filing.batch_id = export.batch_id
+            JOIN touched_tuples AS tuple ON (tuple.declaration_id, tuple.declaration_version) =
+                                          (filing.provider_id, filing.provider_version)
+            JOIN knowledge.declaration AS mapped ON mapped.observation_id = filing.observation_id
+            UNION
+            SELECT published.alias_id FROM knowledge.hatvp_parliament_identity_link AS published
+            JOIN related_references USING (reference_id)
+            UNION
+            SELECT decision.subject_id FROM knowledge.identity_candidate AS decision
+            WHERE (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded'
+              AND (decision.reference_id IN (SELECT reference_id FROM related_references) OR EXISTS (
+                  SELECT FROM knowledge.hatvp_parliament_decision_evidence AS proof
+                  JOIN related_references USING (reference_id)
+                  WHERE (proof.canonical_observation_id, proof.alias_observation_id) =
+                        (decision.claim_observation_id, decision.decision_observation_id)
+              ))
+        ) AS Subjects;
+        """;
+
     private const string Prepare = """
 
         CREATE TEMP TABLE hatvp_identity_subjects ON COMMIT DROP AS
@@ -69,7 +142,10 @@ internal static class ProviderIdentityProjection
             JOIN knowledge.identity AS canonical ON canonical.id = published.canonical_id
             WHERE @chamberScoped AND canonical.source = ANY(@chamberSources)
         ), subject_scope(alias_id) AS (
-            SELECT alias_id FROM chamber_subjects
+            (
+                SELECT alias_id FROM chamber_subjects
+                UNION SELECT unnest(@withdrawalSubjects::uuid[])
+            )
             UNION
             -- A corrected XML can move a reference to another declarant before the collector publishes links.
             SELECT moved.alias_id FROM subject_scope AS current
@@ -87,12 +163,12 @@ internal static class ProviderIdentityProjection
         )
         SELECT alias_id FROM subject_scope;
 
-        -- Every live parliamentary anchor can compete for a declarant in the chamber scope.
+        -- Every live parliamentary anchor can compete for a declarant in scope.
         CREATE TEMP TABLE hatvp_identity_evidence ON COMMIT DROP AS
         SELECT reference_id, canonical_id, alias_id, canonical_observation_id, alias_observation_id,
                declaration_observation_id, xml_document_id, index_document_id
         FROM read_model.hatvp_parliament_identity_candidate
-        WHERE NOT @chamberScoped OR alias_id IN (SELECT alias_id FROM hatvp_identity_subjects);
+        WHERE NOT @scoped OR alias_id IN (SELECT alias_id FROM hatvp_identity_subjects);
 
         CREATE TEMP TABLE hatvp_identity_candidates ON COMMIT DROP AS
         SELECT canonical_id, alias_id, canonical_observation_id, alias_observation_id, min(reference_id) AS reference_id,
@@ -117,16 +193,22 @@ internal static class ProviderIdentityProjection
             SELECT reference_id, canonical_id, alias_id, canonical_observation_id, alias_observation_id,
                    declaration_observation_id, xml_document_id
             FROM knowledge.hatvp_parliament_identity_link
-            WHERE NOT @chamberScoped OR alias_id IN (SELECT alias_id FROM hatvp_identity_subjects)
+            WHERE NOT @scoped OR alias_id IN (SELECT alias_id FROM hatvp_identity_subjects)
         ), active_decisions AS (
-            SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id
+            SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id, state
             FROM knowledge.identity_candidate
             WHERE (method, rule_version) = (@method, @version) AND state <> 'superseded'
-              AND (NOT @chamberScoped OR subject_id IN (SELECT alias_id FROM hatvp_identity_subjects))
+              AND (NOT @scoped OR subject_id IN (SELECT alias_id FROM hatvp_identity_subjects))
+        ), expected AS (
+            SELECT staged.* FROM staged
+            JOIN active_decisions AS decision
+                ON (decision.claim_observation_id, decision.decision_observation_id) =
+                   (staged.canonical_observation_id, staged.alias_observation_id)
+            WHERE decision.state = 'confirmed'
         ), changed AS (
-            (SELECT * FROM staged EXCEPT SELECT * FROM published)
+            (SELECT * FROM expected EXCEPT SELECT * FROM published)
             UNION
-            (SELECT * FROM published EXCEPT SELECT * FROM staged)
+            (SELECT * FROM published EXCEPT SELECT * FROM expected)
         ), affected AS (
             SELECT alias_id FROM changed
             UNION
