@@ -1682,6 +1682,14 @@ Le résolveur a confirmé une paire de conseils régionaux et 182 paires d’ide
 
 Le retrait de la pièce régionale sur la base de qualification a masqué le rapprochement et fait répondre HTTP 404 à la route de la pièce. Après reconstruction de la source, le rapprochement est resté masqué. Les 181 autres mandats sont restés visibles et les décisions encore confirmées disposent toutes de leur preuve courante. Les deux imports ont été lancés par l’opérateur sur les exports complets. Cette mesure qualifie le traitement commun, la reprise et le retrait sur des données officielles.
 
+### Réexamen des candidats documentaires
+
+Les règles de nomination gouvernementale, de rattachement HATVP–Parlement, de carrière du lobbying et de biographie du Sénat utilisent la même comparaison des paires évaluées et des décisions actives. Elle sélectionne les nouvelles paires, les paires rétablies, celles dont la preuve a disparu et celles dont l’empreinte ou le périmètre de concurrence a changé. Chaque règle conserve son périmètre documentaire, sa vérification des pièces archivées et ses conditions d’élargissement aux candidats concurrents.
+
+Six contrôles PostgreSQL ont exercé la comparaison sur une preuve conservée. Le rejeu de l’ancien et du nouveau code, avec annulation des transactions, a produit les mêmes décisions et transitions sur le corpus restauré et sur la copie des biographies du Sénat. Les 77 confirmations couvraient 11 nominations gouvernementales, 50 rattachements HATVP–Parlement, 15 liens de carrière du lobbying et un lien du Sénat. Le retrait simulé d’une ligne d’archive du Sénat a été réparé sans nouvelle transition de décision.
+
+Un contrôle distinct sur deux adaptateurs simulés a présenté deux ancres incompatibles pour le même alias. Le retrait d’une des pièces a rendu l’autre ancre visible avant même le recalcul de projection. Le rétablissement de la concurrence a rendu son autonomie à l’alias.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

@@ -29,6 +29,23 @@ internal static class IdentityResolution
     // Callers acquire the lock before reading evidence from multiple editions.
     public const string Lock = "SELECT pg_advisory_xact_lock(501794120947239668);";
 
+    // Documentary rules supply the evaluated and active candidates for the same
+    // complete scope. The rules still check their own archived supporting pieces.
+    public const string DocumentaryCandidateChanges = """
+        , changed_documentary_candidates AS (
+            SELECT coalesce(evidence.claimant_id, decision.claimant_id) AS claimant_id,
+                   coalesce(evidence.subject_id, decision.subject_id) AS subject_id
+            FROM evaluated_candidates AS evidence
+            FULL JOIN active_candidates AS decision USING (claim_observation_id, decision_observation_id)
+            WHERE decision.claim_observation_id IS NULL
+               OR evidence.claim_observation_id IS NULL
+               OR evidence.force_recheck
+               OR decision.competition_scope IS DISTINCT FROM evidence.competition_scope
+               OR knowledge.identity_proof_needs_revision(@Method, @Version,
+                    evidence.claim_observation_id, evidence.decision_observation_id, evidence.proof_fingerprint)
+        )
+        """;
+
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string method, int version, Guid[] affectedClaimants, IReadOnlyList<EvaluatedIdentityCandidate> candidates,
         CancellationToken token,

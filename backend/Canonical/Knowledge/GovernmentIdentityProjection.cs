@@ -501,13 +501,23 @@ internal static class GovernmentIdentityProjection
         GROUP BY canonical_id, hatvp_id, dila_observation_id, hatvp_declaration_observation_id;
         """;
 
-    private const string ReadAffected = """
+    private static readonly string ReadAffected = $"""
         WITH scoped_decisions AS MATERIALIZED (
-            SELECT candidate.*
+            SELECT candidate.claimant_id, candidate.subject_id, candidate.claim_observation_id,
+                   candidate.decision_observation_id, candidate.competition_scope, candidate.state
             FROM knowledge.government_identity_decision_name AS name
             JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
             WHERE (candidate.method, candidate.rule_version) = (@Method, @Version)
               AND name.normalized_name = ANY(@scopeNames)
+        ), active_candidates AS (
+            SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id, competition_scope
+            FROM scoped_decisions
+            WHERE state <> 'superseded'
+        ), evaluated_candidates AS (
+            SELECT canonical_id AS claimant_id, hatvp_id AS subject_id, dila_observation_id AS claim_observation_id,
+                   hatvp_declaration_observation_id AS decision_observation_id, proof_fingerprint,
+                   NULL::text AS competition_scope, false AS force_recheck
+            FROM government_candidate_evidence
         ), recorded AS (
             SELECT proof.hatvp_id, proof.canonical_id, proof.jorf_id, proof.dila_observation_id, proof.jorf_observation_id,
                    proof.hatvp_observation_id, proof.hatvp_declaration_observation_id, proof.reference_id,
@@ -522,19 +532,12 @@ internal static class GovernmentIdentityProjection
             (SELECT * FROM government_evidence EXCEPT SELECT * FROM recorded)
             UNION
             (SELECT * FROM recorded EXCEPT SELECT * FROM government_evidence)
-        ), decision_scope AS (
+        )
+        {IdentityResolution.DocumentaryCandidateChanges}
+        , decision_scope AS (
             SELECT canonical_id, hatvp_id FROM changed
             UNION
-            SELECT canonical_id, hatvp_id FROM government_candidate_evidence AS proof
-            WHERE knowledge.identity_proof_needs_revision(@Method, @Version,
-                proof.dila_observation_id, proof.hatvp_declaration_observation_id, proof.proof_fingerprint)
-            UNION
-            SELECT decision.claimant_id, decision.subject_id FROM scoped_decisions AS decision
-            WHERE decision.state <> 'superseded' AND NOT EXISTS (
-                  SELECT FROM government_candidate_evidence AS proof
-                  WHERE (proof.dila_observation_id, proof.hatvp_declaration_observation_id) =
-                        (decision.claim_observation_id, decision.decision_observation_id)
-              )
+            SELECT claimant_id, subject_id FROM changed_documentary_candidates
         )
         SELECT canonical_id FROM decision_scope
         UNION

@@ -104,13 +104,18 @@ internal static class SenateBiographyIdentityProjection
         """;
 
     private static readonly string ReadAffected = $"""
-        WITH active AS MATERIALIZED (
-            SELECT claimant_id, claim_observation_id, decision_observation_id, state
+        WITH active_candidates AS MATERIALIZED (
+            SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id, competition_scope, state
             FROM knowledge.identity_candidate
             WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded'
+        ), evaluated_candidates AS (
+            SELECT canonical_id AS claimant_id, alias_id AS subject_id, canonical_observation_id AS claim_observation_id,
+                   alias_observation_id AS decision_observation_id, proof_fingerprint,
+                   NULL::text AS competition_scope, false AS force_recheck
+            FROM senate_biography_evidence
         ), expected AS (
             SELECT {ProofColumns} FROM senate_biography_evidence AS proof
-            JOIN active AS decision
+            JOIN active_candidates AS decision
                 ON (decision.claim_observation_id, decision.decision_observation_id) =
                    (proof.canonical_observation_id, proof.alias_observation_id)
             WHERE decision.state = 'confirmed'
@@ -121,22 +126,10 @@ internal static class SenateBiographyIdentityProjection
             UNION
             (SELECT * FROM recorded EXCEPT SELECT * FROM expected)
         )
+        {IdentityResolution.DocumentaryCandidateChanges}
         SELECT canonical_id FROM changed
         UNION
-        SELECT proof.canonical_id FROM senate_biography_evidence AS proof
-        WHERE NOT EXISTS (
-            SELECT FROM active AS decision
-            WHERE (decision.claim_observation_id, decision.decision_observation_id) =
-                  (proof.canonical_observation_id, proof.alias_observation_id)
-        ) OR knowledge.identity_proof_needs_revision(@Method, @Version,
-            proof.canonical_observation_id, proof.alias_observation_id, proof.proof_fingerprint)
-        UNION
-        SELECT decision.claimant_id FROM active AS decision
-        WHERE NOT EXISTS (
-              SELECT FROM senate_biography_evidence AS proof
-              WHERE (proof.canonical_observation_id, proof.alias_observation_id) =
-                    (decision.claim_observation_id, decision.decision_observation_id)
-          );
+        SELECT claimant_id FROM changed_documentary_candidates;
         """;
 
     private const string ReadCandidates = """

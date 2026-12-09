@@ -51,7 +51,7 @@ internal static class ProviderIdentityProjection
 
         var parameters = new
         {
-            method, version, rebuild, chamberScoped, chamberSources,
+            Method = method, Version = version, rebuild, chamberScoped, chamberSources,
             scoped = chamberScoped || proofScope is { WholeCatalogue: false },
             proofSubjects = proofScope is { WholeCatalogue: false } ? proofScope.Subjects : [],
             actorPrefix = source == SenatConnector.Source ? "senat:person:" : "assemblee:person:PA"
@@ -143,7 +143,7 @@ internal static class ProviderIdentityProjection
             SELECT decision.subject_id FROM knowledge.identity_candidate AS decision
             JOIN knowledge.identity AS canonical ON canonical.id = decision.claimant_id
             WHERE @chamberScoped AND canonical.source = ANY(@chamberSources)
-              AND (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded'
+              AND (decision.method, decision.rule_version) = (@Method, @Version) AND decision.state <> 'superseded'
         ), subject_scope(alias_id) AS (
             (
                 SELECT alias_id FROM chamber_subjects
@@ -197,34 +197,32 @@ internal static class ProviderIdentityProjection
                    declaration_observation_id, xml_document_id
             FROM knowledge.hatvp_parliament_active_decision_evidence
             WHERE state = 'confirmed' AND (NOT @scoped OR alias_id IN (SELECT alias_id FROM hatvp_identity_subjects))
-        ), active_decisions AS (
-            SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id, state
+        ), active_candidates AS (
+            SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id, state, competition_scope
             FROM knowledge.identity_candidate
-            WHERE (method, rule_version) = (@method, @version) AND state <> 'superseded'
+            WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded'
               AND (NOT @scoped OR subject_id IN (SELECT alias_id FROM hatvp_identity_subjects))
+        ), evaluated_candidates AS (
+            SELECT canonical_id AS claimant_id, alias_id AS subject_id,
+                   canonical_observation_id AS claim_observation_id, alias_observation_id AS decision_observation_id,
+                   proof_fingerprint, NULL::text AS competition_scope, @rebuild AS force_recheck
+            FROM hatvp_identity_candidates
         ), expected AS (
             SELECT staged.* FROM staged
-            JOIN active_decisions AS decision
+            JOIN active_candidates AS decision
                 ON (decision.claim_observation_id, decision.decision_observation_id) =
                    (staged.canonical_observation_id, staged.alias_observation_id)
             WHERE decision.state = 'confirmed'
-        ), changed AS (
+        ), changed_archived_evidence AS (
             (SELECT * FROM expected EXCEPT SELECT * FROM recorded)
             UNION
             (SELECT * FROM recorded EXCEPT SELECT * FROM expected)
-        ), affected AS (
-            SELECT alias_id FROM changed
+        )
+        """ + IdentityResolution.DocumentaryCandidateChanges + """
+        , affected AS (
+            SELECT alias_id FROM changed_archived_evidence
             UNION
-            SELECT alias_id FROM hatvp_identity_candidates AS proof
-            WHERE @rebuild OR knowledge.identity_proof_needs_revision(
-                @method, @version, proof.canonical_observation_id, proof.alias_observation_id, proof.proof_fingerprint)
-            UNION
-            SELECT decision.subject_id FROM active_decisions AS decision
-            WHERE @rebuild OR NOT EXISTS (
-                SELECT FROM staged AS proof
-                WHERE (proof.canonical_observation_id, proof.alias_observation_id) =
-                      (decision.claim_observation_id, decision.decision_observation_id)
-            )
+            SELECT subject_id FROM changed_documentary_candidates
         )
         SELECT ARRAY(SELECT alias_id FROM affected) AS Subjects,
                ARRAY(
@@ -232,7 +230,7 @@ internal static class ProviderIdentityProjection
                    UNION
                    SELECT canonical_id FROM recorded JOIN affected USING (alias_id)
                    UNION
-                   SELECT decision.claimant_id FROM active_decisions AS decision
+                   SELECT decision.claimant_id FROM active_candidates AS decision
                    JOIN affected ON affected.alias_id = decision.subject_id
                ) AS Claimants;
         """;

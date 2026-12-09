@@ -460,28 +460,26 @@ internal static class LobbyingDocumentaryIdentityProjection
         """;
 
     private const string ReadAffected = """
-        WITH active AS MATERIALIZED (
-            SELECT claimant_id, claim_observation_id, decision_observation_id, state, competition_scope
+        WITH active_candidates AS MATERIALIZED (
+            SELECT claimant_id, subject_id, claim_observation_id, decision_observation_id, state, competition_scope
             FROM knowledge.identity_candidate
             WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded'
+        ), evaluated_candidates AS (
+            SELECT canonical_id AS claimant_id, alias_id AS subject_id,
+                   canonical_observation_id AS claim_observation_id, alias_observation_id AS decision_observation_id,
+                   proof_fingerprint, competition_scope, false AS force_recheck
+            FROM lobbying_documentary_evidence
         )
+        """ + IdentityResolution.DocumentaryCandidateChanges + """
+
+        SELECT claimant_id FROM changed_documentary_candidates
+        UNION
         SELECT staged.canonical_id FROM lobbying_documentary_evidence AS staged
-        LEFT JOIN active AS decision ON (decision.claim_observation_id, decision.decision_observation_id) =
+        JOIN active_candidates AS decision ON (decision.claim_observation_id, decision.decision_observation_id) =
             (staged.canonical_observation_id, staged.alias_observation_id)
-        WHERE decision.claimant_id IS NULL
-           OR decision.competition_scope IS DISTINCT FROM staged.competition_scope
-           OR knowledge.identity_proof_needs_revision(@Method, @Version, staged.canonical_observation_id,
-                staged.alias_observation_id, staged.proof_fingerprint)
-           OR (decision.state = 'confirmed' AND NOT EXISTS (
+        WHERE decision.state = 'confirmed' AND NOT EXISTS (
             SELECT FROM knowledge.lobbying_confirmed_decision_evidence AS link
             WHERE (link.canonical_id, link.alias_id) = (staged.canonical_id, staged.alias_id) AND link.proof = staged.proof
-        ))
-        UNION
-        SELECT decision.claimant_id FROM active AS decision
-        WHERE NOT EXISTS (
-            SELECT FROM lobbying_documentary_evidence AS staged
-            WHERE (staged.canonical_observation_id, staged.alias_observation_id) =
-                  (decision.claim_observation_id, decision.decision_observation_id)
         );
         """;
 
