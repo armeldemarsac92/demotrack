@@ -216,6 +216,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var interestedParty = honorificText == "Madame" ? "l'intéressée" : "l'intéressé";
         var subject = $@"(?:{interestedParty}|{namedApplicant})";
         var explicitSubject = CaseInsensitive($@"\A(?:(?<period>{Period}),? )?(?<subject>{subject}) ");
+        var continuedSubject = CaseInsensitive($@"\A(?<period>{Period}), {(honorificText == "Madame" ? "elle" : "il")} ");
         var offices = new List<HatvpFormerOffice>();
         var sentences = SentenceBoundary().Split(roles);
         var quotedIntroduction = QuotedSpeech().IsMatch(introductionText);
@@ -257,6 +258,20 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 continue;
             }
 
+            if (index > 0 && !quotedIntroduction && applicantRemainsSubject && lastApplicantOfficeSentence == index - 1 &&
+                offices is [.., { Kind: "ministerial_cabinet" } precedingOffice] && HasCompleteCabinetAuthority(precedingOffice) &&
+                continuedSubject.Match(sentence) is { Success: true } continued &&
+                !NamesCompetingPerson(introductionText, honorific, given, family) &&
+                ReadSuccessiveCabinetChiefs($"{continued.Groups["period"].Value}, {sentence[continued.Length..]}",
+                    opinionOn, sentenceLocator, introductionText, offices, preserveComposite: false) is { } continuedOffices)
+            {
+                var subjectLocator = $"Page 1, paragraphe 1, phrase {index}";
+                offices.Add(continuedOffices.First with { Locator = $"{continuedOffices.First.Locator} ; {subjectLocator}" });
+                offices.Add(continuedOffices.Second with { Locator = $"{continuedOffices.Second.Locator} ; {subjectLocator}" });
+                lastApplicantOfficeSentence = index;
+                continue;
+            }
+
             var clauses = ConsecutiveOffice().Split(sentence);
             for (var clause = 0; clause < clauses.Length; clause++)
             {
@@ -282,7 +297,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 }
 
                 var locator = sentenceLocator;
-                if (clauses.Length == 1 && ReadSuccessiveCabinetOffices(statement, opinionOn, locator) is { } cabinetOffices)
+                if (clauses.Length == 1 &&
+                    (ReadSuccessiveCabinetOffices(statement, opinionOn, locator) ??
+                        (quotedIntroduction ? null : ReadSuccessiveCabinetChiefs(
+                            statement, opinionOn, locator, introductionText, offices))) is { } cabinetOffices)
                 {
                     offices.Add(cabinetOffices.First);
                     offices.Add(cabinetOffices.Second);
@@ -309,7 +327,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                       lastApplicantOfficeSentence == index - 1 && exactApplicant.IsMatch(namedParty.Groups["subject"].Value) &&
                       ContinuesEarlierNamedCabinetSubject(statement, offices[^1], opinionOn) &&
                       !NominalProject().IsMatch(introductionText[..^sentences[^1].Length]) &&
-                      !NamesCompetingApplicant(introductionText, honorific, given, family)));
+                      !NamesCompetingPerson(introductionText, honorific, given, family)));
                 if ((clauses.Length == 1 && office is not null) || (clause == 0 && index == sentences.Length - 2 &&
                     (previousCabinet || NamesApplicantInEarlierOffice(sentences[index], namedApplicant))))
                     lastApplicantOfficeSentence = index;
@@ -331,7 +349,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var employment = !quotedIntroduction && introduction.Groups["saisine"].Success && ReferringCabinetAuthority().IsMatch(referral) &&
             sentences.Length == 2 && lastApplicantOfficeSentence == 0 && offices.Count == 1 &&
             offices[0].StartsOn is { Precision: "day" } && offices[0].EndsOn is { Precision: "day" } &&
-            !NamesCompetingApplicant(introductionText, honorific, given, family)
+            !NamesCompetingPerson(introductionText, honorific, given, family)
                 ? ReadStartedEmployment(sentences[1].Trim(), interestedParty, fullApplicant, opinionOn)
                 : null;
         if (!quotedIntroduction && paginatedSecondParagraph is not null &&
@@ -340,7 +358,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             var planned = MatchPlannedSentence(paginatedSecondParagraph, allowRoleBeforeCompany: true);
             var plannedSubject = planned.Groups["subject"].Value;
             if ((fullApplicant.IsMatch(plannedSubject) ||
-                 (exactApplicant.IsMatch(plannedSubject) && !NamesCompetingApplicant(introductionText, honorific, given, family))) &&
+                 (exactApplicant.IsMatch(plannedSubject) && !NamesCompetingPerson(introductionText, honorific, given, family))) &&
                 !SequentialProjectTitles().IsMatch(planned.Groups["title"].Value))
                 move = ReadPlannedMove(planned, "Page 2, paragraphe 2, phrase 1");
         }
@@ -353,7 +371,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             {
                 var name = currentEmployment.Groups["subject"].Value;
                 var hasContinuity = applicantRemainsSubject && lastApplicantOfficeSentence == sentences.Length - 1 &&
-                    !NamesCompetingApplicant(introductionText, honorific, given, family);
+                    !NamesCompetingPerson(introductionText, honorific, given, family);
                 var future = GieEmploymentProject().Match(text, secondStart + currentEmployment.Length);
                 if (future.Success && (fullApplicant.IsMatch(name) ||
                     (hasContinuity && (exactApplicant.IsMatch(name) || name.Equals(interestedParty, StringComparison.OrdinalIgnoreCase)))))
@@ -399,7 +417,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 if (describedCompany)
                     anchored = (anchored || (!namesApplicant &&
                         ContinuesDatedNamedCabinetSubject(sentences[^1], explicitSubject, exactApplicant, offices[^1], opinionOn))) &&
-                        !NamesCompetingApplicant(introductionText, honorific, given, family);
+                        !NamesCompetingPerson(introductionText, honorific, given, family);
                 if (!MoveIntent().IsMatch(introductionText) &&
                     (!(describedCompany || secondProject.Groups["collective"].Success) || !NominalProject().IsMatch(introductionText)) &&
                     (fullApplicant.IsMatch(secondSubject) || anchored))
@@ -415,13 +433,13 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 var plannedSubject = planned.Groups["subject"].Value;
                 var continuesCollective = planned.Groups["collective"].Success &&
                     lastEllipticCabinetSentence == sentences.Length - 2 &&
-                    !NamesCompetingApplicant(introductionText, honorific, given, family);
+                    !NamesCompetingPerson(introductionText, honorific, given, family);
                 var anchored = (applicantBeforeLastSentence && exactApplicant.IsMatch(plannedSubject)) ||
                     (plannedSubject.Equals(interestedParty, StringComparison.OrdinalIgnoreCase) &&
                      (lastApplicantOfficeSentence == sentences.Length - 2 || continuesCollective));
                 var describedCompany = IsDescribedCompanyProject(planned);
                 if (describedCompany)
-                    anchored = anchored && !NamesCompetingApplicant(introductionText, honorific, given, family);
+                    anchored = anchored && !NamesCompetingPerson(introductionText, honorific, given, family);
                 if ((fullApplicant.IsMatch(plannedSubject) || anchored) &&
                     (!describedCompany || !NominalProject().IsMatch(introductionText[..^sentences[^1].Length])) &&
                     (!planned.Groups["collective"].Success || !NominalProject().IsMatch(introductionText)))
@@ -450,7 +468,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             applicant.IsMatch(opening.Groups["subject"].Value) ? SecondParagraph().Match(text, marker.Length).Value : null;
     }
 
-    private static bool NamesCompetingApplicant(string introduction, string honorific, string given, string family)
+    private static bool NamesCompetingPerson(string introduction, string honorific, string given, string family)
     {
         var surname = $@"{Regex.Escape(family)}(?![\p{{L}}\p{{M}}'-])";
         return CaseInsensitive($@"\b{honorific} (?!{Regex.Escape(given)} {surname})(?-i:{NamePart}(?: {NamePart}){{0,2}}) {surname}")
@@ -466,7 +484,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             return null;
 
         var given = referrals[0].Groups["given"].Value;
-        return NamesCompetingApplicant(introduction, honorific, given, family) ? null : given;
+        return NamesCompetingPerson(introduction, honorific, given, family) ? null : given;
     }
 
     private static bool ContinuesDatedNamedCabinetSubject(string sentence, Regex explicitSubject, Regex applicant,
@@ -1247,7 +1265,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SuccessiveNamedCabinetTerms();
 
-    [GeneratedRegex(@"\bles mêmes fonctions au sein du cabinet\b",
+    [GeneratedRegex(@"\b(?:les mêmes fonctions au sein du cabinet\b|puis\s*,)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SuccessiveNamedCabinetContinuation();
 
