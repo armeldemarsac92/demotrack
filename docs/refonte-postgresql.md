@@ -1465,6 +1465,12 @@ La projection conserve une preuve de nomination pour chaque dossier et un groupe
 
 Dans le même instantané de qualification, le registre du résolveur comptait 830 candidats confirmés, 3 ambigus et 552 remplacés. Aucune décision courante n’avait le statut contradictoire. Ce décompte porte sur les candidats conservés, toutes méthodes confondues. Il ne mesure ni les rejets avant génération d’un candidat ni le nombre de carrières découvertes automatiquement.
 
+### Rapprochements issus du passage suivant de la file
+
+Le worker a repris les demandes échues dans leur ordre normal, sans modifier la file. Il a accepté trois réponses de l’Annuaire des entreprises en révisions 46 à 48 et deux avis HATVP en révisions 328 et 329. Les cinq lots portent l’origine `worker_enrichment` et disposent d’un reçu RabbitMQ. Les trois réponses de l’Annuaire ont apporté chacune une nouvelle confirmation par SIREN, avec une preuve courante du registre des représentants d’intérêts et une preuve de l’Annuaire. Aucune de ces trois paires n’avait déjà été confirmée dans l’historique. Les deux avis ont rejoué des rattachements nominaux déjà établis et n’ont confirmé aucune carrière.
+
+L’API locale a renvoyé HTTP 200 pour les trois fiches d’unité légale consultées par SIREN. La route qui part de la fiche du déclarant pour joindre les pièces des deux sources a réussi sur une fiche lors d’un premier contrôle. Le contrôle des deux routes a ensuite renvoyé HTTP 500 pour les trois lectures par déclarant, au délai d’exécution SQL de deux secondes. Les trois décisions et leurs pièces ont été vérifiées en base. La consultation du rapprochement depuis un déclarant reste à qualifier.
+
 ## Lecture des rapprochements depuis le registre de preuves
 
 La migration 239 utilise les adaptateurs de preuve enregistrés pour la fiche d’identité et le graphe. Les lectures partent des paires déjà projetées. Elles vérifient les pièces de la paire, les exclusions, les ancrages concurrents et les cycles. Une méthode peut fournir des preuves de voisinage sans publier de lien. Le contrôle `quality` vérifie chaque preuve de carrière par paire dans le même registre.
