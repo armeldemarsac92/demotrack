@@ -65,7 +65,8 @@ internal static class CanonicalBiographyObservations
             {
                 Evidence = observation.Evidence with { Document = observation.Evidence.Document! with { CollectedAt = default } }
             })));
-        var document = new ObservationDocument($"{source}:collection", $"biography-snapshot-v2:{projectionDigest}",
+        var format = source == EcologieBiographyConnector.Source ? "ecologie-biography-snapshot-v3" : "biography-snapshot-v2";
+        var document = new ObservationDocument($"{source}:collection", $"{format}:{projectionDigest}",
             producer, title, url, license, collectedAt, PublishedOn: null, sourceDigest);
 
         // The readers check bounded, complete indices. Only Bercy guarantees continuity of the eligible cohort.
@@ -247,13 +248,13 @@ internal static class CanonicalBiographyObservations
         if (urls.Length == 0)
             return (snapshot, []);
 
-        var historicalPositions = (await connection.QueryAsync<PriorBiographyPosition>(new CommandDefinition(
+        var historicalPositions = (await connection.QueryAsync<EcologieProof>(new CommandDefinition(
             """
             SELECT document.url AS Url, proof.locator AS Locator,
                    position.person_key AS PersonKey, position.title AS Title,
                    position.effective_from_raw AS StartsAt, position.effective_to_raw AS EndsAt,
                    proof.external_id AS TermKey, position.organization_key AS OrganizationKey, organization.display_name AS OrganizationName,
-                   batch.revision AS Revision
+                   organization.original_type AS OrganizationType, batch.revision AS Revision
             FROM ingestion.document AS document
             JOIN ingestion.observation_document AS linked ON linked.document_id = document.id
             JOIN ingestion.observation AS proof ON proof.id = linked.observation_id AND proof.kind = 'position'
@@ -262,26 +263,35 @@ internal static class CanonicalBiographyObservations
               ON (organization.batch_id, organization.source_entity_id) = (position.batch_id, position.organization_key)
             JOIN ingestion.batch AS batch ON batch.id = proof.batch_id AND batch.source = @Source
             WHERE document.source = @Source AND document.url = ANY (@urls)
-            """, new { snapshot.Source, urls }, transaction, cancellationToken: token))).ToLookup(position =>
-            (position.Url, position.Locator, position.PersonKey, LabelKey(position.Title), position.StartsAt, position.EndsAt,
-                LabelKey(position.OrganizationName)));
+            """, new { snapshot.Source, urls }, transaction, cancellationToken: token))).AsList();
 
         // A template change may alter the full-page digest. The locator, role, period and observed employer
         // must agree before the old term is associated with a group produced by the new parser.
         var organizations = snapshot.Observations.OfType<OrganizationObservation>()
-            .ToDictionary(organization => organization.SourceEntityId, organization => LabelKey(organization.DisplayName), StringComparer.Ordinal);
-        var candidates = snapshot.Observations.OfType<PositionObservation>().GroupBy(position =>
-            (position.Evidence.Document!.Url, position.Evidence.Locator, position.PersonKey,
-                LabelKey(position.Title), position.EffectiveFromRaw, position.EffectiveToRaw, organizations[position.OrganizationKey!]));
+            .ToDictionary(organization => organization.SourceEntityId, StringComparer.Ordinal);
+        var positions = snapshot.Observations.OfType<PositionObservation>()
+            .ToDictionary(position => position.Evidence.ExternalId, StringComparer.Ordinal);
+        var candidates = positions.Values.Select(position =>
+        {
+            var employer = organizations[position.OrganizationKey!];
+            return new EcologieProof(position.Evidence.Document!.Url, position.Evidence.Locator, position.PersonKey, position.Title,
+                position.EffectiveFromRaw, position.EffectiveToRaw, position.Evidence.ExternalId, employer.SourceEntityId,
+                employer.DisplayName, employer.OriginalType, Revision: 0);
+        });
+        var uniqueMatches = MatchEcologieProofHistory(candidates, historicalPositions);
+
+        var competingOrganizations = uniqueMatches.SelectMany(match => match.Value.Select(prior =>
+                (Former: prior.OrganizationKey, Current: positions[match.Key].OrganizationKey)))
+            .Distinct().GroupBy(pair => pair.Former).Where(group => group.Count() > 1)
+            .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
         var aliasesByOrganization = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var priorTerms = new List<EcologiePeriod>();
-        foreach (var group in candidates.Where(group => group.Count() == 1))
+        foreach (var (positionKey, matches) in uniqueMatches)
         {
-            var position = group.Single();
-            var matches = historicalPositions[group.Key].ToArray();
-            if (matches.Length == 0 || matches.GroupBy(match => match.Revision).Any(revision => revision.Count() > 1))
+            if (matches.Any(match => competingOrganizations.Contains(match.OrganizationKey)))
                 continue;
 
+            var position = positions[positionKey];
             var organizationKey = position.OrganizationKey!;
             if (!aliasesByOrganization.TryGetValue(organizationKey, out var organizationAliases))
                 aliasesByOrganization.Add(organizationKey, organizationAliases = new(StringComparer.Ordinal));
@@ -307,7 +317,108 @@ internal static class CanonicalBiographyObservations
         return (snapshot with { Observations = observations }, priorTerms.ToArray());
     }
 
+    internal static Dictionary<string, EcologieProof[]> MatchEcologieProofHistory(IEnumerable<EcologieProof> current,
+        IEnumerable<EcologieProof> previous)
+    {
+        var history = previous.ToArray();
+        var byAnchor = history.ToLookup(proof => proof.Anchor);
+        var byTerm = history.ToLookup(proof => proof.TermKey, StringComparer.Ordinal);
+        var byOrganization = history.ToLookup(proof => proof.OrganizationKey, StringComparer.Ordinal);
+        var proposals = new List<(string Current, EcologieProof Prior, bool Exact)>();
+        foreach (var candidate in current)
+        {
+            var anchor = candidate.Anchor;
+            var hasPeriod = candidate.StartsAt is not null || candidate.EndsAt is not null;
+            var eligible = byAnchor[anchor].Where(prior => ComparableEcologieLocation(candidate.Locator, prior.Locator, hasPeriod) &&
+                (candidate.Qualifier is null || prior.Qualifier is null || candidate.Qualifier == prior.Qualifier)).ToArray();
+            if (candidate.Qualifier is null && eligible.SelectMany(prior => byTerm[prior.TermKey].Concat(byOrganization[prior.OrganizationKey]))
+                .Select(prior => prior.Qualifier).OfType<string>().Distinct(StringComparer.Ordinal).Skip(1).Any())
+                continue;
+            if (candidate.Locator == anchor.Element && eligible.Select(prior => prior.Locator)
+                .Where(locator => locator != anchor.Element).Distinct(StringComparer.Ordinal).Skip(1).Any())
+                continue;
+
+            foreach (var prior in eligible)
+            {
+                var termHistory = byTerm[prior.TermKey];
+                var qualifiers = termHistory.Concat(byOrganization[prior.OrganizationKey]).Select(item => item.Qualifier)
+                    .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+                if (qualifiers.Length > 1 || candidate.Qualifier is not null && qualifiers.Length == 1 && qualifiers[0] != candidate.Qualifier)
+                    continue;
+
+                var clauses = termHistory.Where(item => item.Anchor == anchor && item.Locator != anchor.Element)
+                    .Select(item => item.Locator).Distinct(StringComparer.Ordinal).ToArray();
+                if (clauses.Length > 1 || clauses.Length == 1 && !ComparableEcologieLocation(candidate.Locator, clauses[0], hasPeriod))
+                    continue;
+
+                proposals.Add((candidate.TermKey, prior, candidate.Locator == prior.Locator && candidate.Qualifier == prior.Qualifier));
+            }
+        }
+
+        var attributed = new List<(string Current, EcologieProof Prior, bool Exact)>();
+        foreach (var term in proposals.GroupBy(proposal => proposal.Prior.TermKey, StringComparer.Ordinal))
+        {
+            // An exact locator and designation take precedence over a legacy match with fewer details.
+            var owners = (term.Any(proposal => proposal.Exact) ? term.Where(proposal => proposal.Exact) : term)
+                .Select(proposal => proposal.Current).Distinct(StringComparer.Ordinal).Take(2).ToArray();
+            if (owners.Length == 1)
+                attributed.AddRange(term.Where(proposal => proposal.Current == owners[0]));
+        }
+
+        var matches = new Dictionary<string, EcologieProof[]>(StringComparer.Ordinal);
+        foreach (var group in attributed.GroupBy(proposal => proposal.Current, StringComparer.Ordinal))
+        {
+            var editions = group.GroupBy(proposal => proposal.Prior.Revision)
+                .Select(edition => (edition.Any(proposal => proposal.Exact) ? edition.Where(proposal => proposal.Exact) : edition)
+                    .Select(proposal => proposal.Prior).ToArray()).ToArray();
+            if (editions.All(edition => edition.Length == 1))
+                matches.Add(group.Key, editions.Select(edition => edition[0]).ToArray());
+        }
+        return matches;
+    }
+
     private static string LabelKey(string label) => label.Replace('’', '\'').ToUpperInvariant();
+
+    private static string EcologieElement(string locator)
+    {
+        const string separator = ", proposition ";
+        var end = locator.LastIndexOf(separator, StringComparison.Ordinal);
+        return end >= 0 && int.TryParse(locator.AsSpan(end + separator.Length), NumberStyles.None, CultureInfo.InvariantCulture, out _)
+            ? locator[..end] : locator;
+    }
+
+    internal static bool ComparableEcologieLocation(string current, string prior, bool isDated) =>
+        current == prior || isDated && (EcologieElement(current) == prior || EcologieElement(prior) == current);
+
+    internal static (string Name, string? Qualifier) EcologieEmployerLabel(string title, string name, string? type)
+    {
+        var role = ObservationNames.Normalize(title);
+        if (type is not ("Commune" or "Région" or "Collectivité territoriale"))
+            return (LabelKey(name), null);
+
+        switch (role)
+        {
+            case "maire" or "conseiller municipal" or "conseillere municipale":
+                var separator = name.LastIndexOf(" (", StringComparison.Ordinal);
+                return separator > 0 && name.EndsWith(')')
+                    ? (ObservationNames.Normalize(name[..separator]), ObservationNames.Normalize(name[(separator + 2)..^1]))
+                    : (ObservationNames.Normalize(name), null);
+            case "conseiller regional" or "conseillere regionale":
+                return (ObservationNames.Normalize(name), null);
+            case "conseiller departemental" or "conseillere departementale":
+                var canton = name.IndexOf(", canton ", StringComparison.OrdinalIgnoreCase);
+                var territory = ObservationNames.Normalize(canton < 0 ? name : name[..canton]);
+                foreach (var prefix in new[] { "departement de l ", "departement de la ", "departement du ",
+                    "departement des ", "departement d ", "departement de " })
+                {
+                    if (territory.StartsWith(prefix, StringComparison.Ordinal))
+                        return (territory[prefix.Length..], null);
+                }
+                return (territory, null);
+            default:
+                return (LabelKey(name), null);
+        }
+    }
 
     private static async Task<ObservationSnapshot> ReconcileEcologieAsync(ObservationSnapshot snapshot, Guid? previousBatchId,
         EcologiePeriod[] priorTerms,
@@ -404,8 +515,16 @@ internal static class CanonicalBiographyObservations
 
     private sealed record PriorBercyOrganization(string PersonKey, string OrganizationKey);
 
-    private sealed record PriorBiographyPosition(string Url, string Locator, string PersonKey, string Title,
-        string? StartsAt, string? EndsAt, string TermKey, string OrganizationKey, string OrganizationName, long Revision);
+    internal sealed record EcologieProof(string Url, string Locator, string PersonKey, string Title,
+        string? StartsAt, string? EndsAt, string TermKey, string OrganizationKey, string OrganizationName, string? OrganizationType,
+        long Revision)
+    {
+        public (string Url, string Element, string PersonKey, string Title, string? StartsAt, string? EndsAt, string Employer) Anchor =>
+            (Url, EcologieElement(Locator), PersonKey, LabelKey(Title), StartsAt, EndsAt,
+                EcologieEmployerLabel(Title, OrganizationName, OrganizationType).Name);
+
+        public string? Qualifier => EcologieEmployerLabel(Title, OrganizationName, OrganizationType).Qualifier;
+    }
 
     private static Dictionary<string, EcologieTerm> MatchEcologieTerms(PositionObservation[] candidates, EcologieTerm[] history,
         HashSet<string> withdrawals)

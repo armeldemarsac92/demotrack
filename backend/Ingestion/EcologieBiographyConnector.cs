@@ -20,6 +20,7 @@ internal sealed partial class EcologieBiographyConnector(
     private const string Start = $"(?<start>{Date})";
     private const string End = $"(?<end>{Date})";
     private const string Range = $@"{Start} *(?:[-–—/]|(?:à|et)) *{End}";
+    private const string CabinetResponsibility = @"charg(?:é|ée) (?:de l'|de |du |des )(?!.*\b(?:au|aux|auprès|cabinet|ministre|et|pour|sur)\b)[\p{Ll}\p{M}'‐‑-]+(?: [\p{Ll}\p{M}'‐‑-]+)*";
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly Regex LeadingDates = new(
         $@"^(?:De {Range},|{Range} *:|{Start} \(depuis\) *:) (?<claim>.+)$",
@@ -265,7 +266,7 @@ internal sealed partial class EcologieBiographyConnector(
         claim = NarrativePrefix().Replace(claim.TrimEnd('.'), "");
 
         var comparable = CompareText(claim);
-        var relationship = FindRelationship(claim, comparable);
+        var relationship = FindRelationship(claim, comparable, dates is not null);
         if (relationship is null || UnsafeTitleContext().IsMatch(relationship.Title))
         {
             return null;
@@ -296,13 +297,14 @@ internal sealed partial class EcologieBiographyConnector(
         };
     }
 
-    private static Relationship? FindRelationship(string claim, string comparable)
+    private static Relationship? FindRelationship(string claim, string comparable, bool hasPeriod)
     {
-        if (!Role().IsMatch(comparable) || AmbiguousRelationship().IsMatch(comparable))
+        if (!Role().IsMatch(comparable))
         {
             return null;
         }
 
+        var ambiguous = AmbiguousRelationship().IsMatch(comparable);
         Relationship? unnamedType = null;
         foreach (Match separator in OrganizationSeparator().Matches(comparable))
         {
@@ -319,6 +321,15 @@ internal sealed partial class EcologieBiographyConnector(
             var company = ExplicitCompany().Match(label);
             var publicInstitution = PublicInstitution().IsMatch(label);
             var cabinet = CabinetInstitution().IsMatch(label);
+            // These title forms carry one explicit cabinet complement and one documented period.
+            if (ambiguous && (!hasPeriod || link != "au" || !cabinet || !SharedCabinetTitle().IsMatch(CompareText(title)) ||
+                !MinisterialPortfolio().IsMatch(label) || AmbiguousRelationship().IsMatch(label)))
+            {
+                continue;
+            }
+            if (cabinet && CoordinatedClauses().Split(label).Skip(1).Any(part => Role().IsMatch(part)))
+                continue;
+
             var territorial = TerritorialRole().Match(title);
             if (media && !MediaRole().IsMatch(title) ||
                 !company.Success && !publicInstitution && !cabinet && !ProperLabel().IsMatch(label) &&
@@ -416,6 +427,19 @@ internal sealed partial class EcologieBiographyConnector(
 
     [GeneratedRegex(@"\Acabinet (?:du|de la) ministre\b|\Acabinet ministériel\b", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex CabinetInstitution();
+
+    [GeneratedRegex(@"\A(?:[Cc]onseill(?:er|ère)(?: spécial(?:e)?)? (?:du|de la) ministre, " + CabinetResponsibility +
+        @"|[Cc]hef(?:fe)? (?:de|du) cabinet et conseill(?:er|ère)(?: spécial(?:e)?| " + CabinetResponsibility + @")?)\z", RegexOptions.None, 1000)]
+    private static partial Regex SharedCabinetTitle();
+
+    [GeneratedRegex(@"\s+et\s+", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex CoordinatedClauses();
+
+    [GeneratedRegex(@"\Acabinet (?:du|de la) ministre(?: délégué(?:e)?)? (?:de l'|de |du |des |d')" +
+        @"(?!.*\b(?:cabinet|ministère|ministre)\b|.*\bet (?:au |aux |à |chez |pour |sur |auprès ))" +
+        @"(?!.*\bet (?:de la |de l'|de |du |des |d')(?:association|entreprise|fondation|fonds|groupe|institut|société)\b)[\p{L}\p{M}' ‐‑-]+\z",
+        RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex MinisterialPortfolio();
 
     [GeneratedRegex(@"\Achef(?:fe)? (?:de|du) cabinet\b", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex ChiefOfCabinet();
