@@ -1358,6 +1358,14 @@ Une transition référence le lot accepté ou la clé de retrait quand l’opér
 
 Sur des preuves réelles du corpus restauré, des essais annulés ont vérifié le remplacement d’une date, les retraits directs et en cascade, le rattachement au lot par le reçu et la neutralisation d’un retrait suivi d’une restauration. Dans une base dédiée, deux transactions ont retiré chacune une preuve du même fait. Le journal a enregistré la création à deux preuves, puis le passage à une preuve et enfin la révocation. L’essai des verrous de migration et de retrait concurrent a abouti. Le binaire Release applique la migration et exécute `quality` sur une base vierge.
 
+## Publication d’un enrichissement sur le corpus restauré
+
+Le 9 décembre 2026, le worker compilé depuis `5a73178` a appliqué les migrations 226 à 230 sur la copie locale qui contenait 1 721 101 observations. Il a démarré sur RabbitMQ, puis l’ancien worker a été arrêté avant l’enrichissement. La collecte et l’ordonnancement automatiques sont désactivés dans cette pile. La commande `canonical enrich entreprises`, lancée sans SIREN, a pris une demande existante de priorité 20 pour la chambre de métiers et de l’artisanat de Nouvelle-Aquitaine.
+
+L’Annuaire des Entreprises a fourni l’observation acceptée en révision 38 du périmètre `130027923`. La transaction a créé l’événement `observation_batch_accepted` `1eb9b0cf-8770-8993-9bf4-f4c2365f22c0`. L’outbox l’a publié en une tentative. Le consommateur `canonical_identity` a enregistré son reçu et la projection du périmètre est passée à la révision 38. Le nombre d’événements publiés est passé de 570 à 571. Les 571 avaient leur reçu et l’outbox ne contenait aucun événement en attente ou en échec.
+
+L’API issue du même binaire a renvoyé HTTP 200 pour `GET /api/canonical/legal-units/130027923` avec la preuve DINUM en révision 38 et son [document source](https://recherche-entreprises.api.gouv.fr/search?q=130027923). Une lecture bornée à cinq fonctions sur une fiche avec une période de cabinet corroborée a également renvoyé HTTP 200. La qualification vérifie un enrichissement sélectionné par la file et deux lectures publiques sur le corpus complet. Les mesures de performance PostgreSQL restent suspendues.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
