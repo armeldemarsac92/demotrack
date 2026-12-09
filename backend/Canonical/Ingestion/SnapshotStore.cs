@@ -37,6 +37,16 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
     private sealed record SenateHearingCollection(string Mode, string Selector);
 
+    internal static string ExecutionOrigin(EnrichmentExecution? enrichment, bool scheduled, bool operatorSelected) =>
+        enrichment switch
+        {
+            EnrichmentExecution.Worker => "worker_enrichment",
+            EnrichmentExecution.CommandLine => "cli_enrichment",
+            null when scheduled && !operatorSelected => "scheduled_collection",
+            null => "manual_import",
+            _ => throw new ArgumentException("L’origine de la demande d’enrichissement est absente.", nameof(enrichment))
+        };
+
     public Task<SnapshotResult> AcceptAssembleeSearchResultAsync(ObservationSnapshot snapshot,
         EnrichmentClaim claim, CancellationToken token)
     {
@@ -236,13 +246,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (collectionLease is not null && collectionLease.Source != snapshot.Source)
             throw new ArgumentException("La source du bail diffère de celle de l’observation.", nameof(collectionLease));
 
-        var executionOrigin = claim?.Execution switch
-        {
-            EnrichmentExecution.Worker => "worker_enrichment",
-            EnrichmentExecution.CommandLine => "cli_enrichment",
-            null => collectionLease is null ? "manual_import" : "scheduled_collection",
-            _ => throw new ArgumentException("L’origine de la demande d’enrichissement est absente.", nameof(claim))
-        };
+        var executionOrigin = ExecutionOrigin(claim?.Execution, scheduled: collectionLease is not null,
+            operatorSelected: senateHearing is { Mode: "manual" });
         var scope = snapshot.PublicationScope ?? "";
         var documentaryReview = DocumentaryReviewStaging.IsSource(snapshot.Source);
         var rne = snapshot.Source == InpiConnector.Source;

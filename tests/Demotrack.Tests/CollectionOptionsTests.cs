@@ -1,4 +1,5 @@
 using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 using Microsoft.Extensions.Configuration;
 using Xunit;
@@ -7,6 +8,15 @@ namespace Demotrack.Tests;
 
 public sealed class CollectionOptionsTests
 {
+    [Theory]
+    [InlineData(true, true, "manual_import")]
+    [InlineData(true, false, "scheduled_collection")]
+    [InlineData(false, false, "manual_import")]
+    public void SenateHearingIntroPreservesWhoSelectedTheDocument(bool scheduled, bool operatorSelected, string origin)
+    {
+        Assert.Equal(origin, SnapshotStore.ExecutionOrigin(null, scheduled, operatorSelected));
+    }
+
     [Fact]
     public void CompanyLookupRemainsManualOrOnTheEnrichmentQueue()
     {

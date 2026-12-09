@@ -1590,7 +1590,11 @@ L’arbre applicatif `01ac78e` reprend la bascule PostgreSQL de `7ed1dddefd23a55
 | Qualification logicielle | Les 544 tests .NET du dépôt passent et le build de production Next.js aboutit. Le binaire Release applique la migration 251 sur une base PostgreSQL 18 vierge et `/health` répond HTTP 200. |
 | Qualification intégrée | Sur la copie restaurée, l’API, le worker RabbitMQ et le frontend de production ont utilisé les mêmes projections. La fiche de décisions a rendu l’article JORF attendu. Les exports JSON et CSV ont répondu HTTP 200 avec une ligne pour la recherche par SIREN. |
 
+Le dernier passage de `quality` sur cet arbre a contrôlé les 835 rapprochements confirmés. Il a trouvé zéro preuve courante manquante, zéro écart entre les 83 preuves de nomination attendues et projetées et zéro publication en attente de reçu.
+
 La qualification des exports couvre la recherche par SIREN. Le contrôle par source seule est resté sans réponse dans le délai de huit secondes du client de test. La consultation du rapprochement depuis un déclarant reste également à qualifier. Les essais de performance PostgreSQL sur le corpus complet restent en pause.
+
+La revue des règles de production a relevé deux listes d’employeurs dans les collectes biographiques Écologie et Bercy. Il reste à faire porter l’admission et la qualification de l’employeur sur les mentions attestées dans les notices et sur les preuves associées. La même revue a relevé une provenance imprécise pour les annexes du Sénat choisies par un opérateur. Lorsqu’une annexe choisie manuellement est lue par une tâche planifiée, le lot enregistre désormais `manual_import` et garde le mode de sélection `manual`. Les documents découverts dans le catalogue gardent leur provenance planifiée. Pour les lots antérieurs, le mode de sélection conservé dans `ingestion.senate_hearing_collection` doit être vérifié avant de compter une découverte autonome. Le contrôle du corpus restauré n’a trouvé aucune première introduction planifiée portant un mode de sélection manuel pour cette source.
 
 ## Suites de la livraison
 
