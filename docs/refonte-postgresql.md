@@ -1658,6 +1658,30 @@ Le flux complet de Bercy a fourni 116 communiqués et trois nominations vérifia
 
 La revue des annexes du Sénat a relevé une provenance imprécise pour les pièces choisies par un opérateur. Lorsqu’une annexe choisie manuellement est lue par une tâche planifiée, le lot enregistre désormais `manual_import` et garde le mode de sélection `manual`. Les documents découverts dans le catalogue gardent leur provenance planifiée. Pour les lots antérieurs, le mode de sélection conservé dans `ingestion.senate_hearing_collection` doit être vérifié avant de compter une découverte autonome. Le contrôle du corpus restauré n’a trouvé aucune première introduction planifiée portant un mode de sélection manuel pour cette source.
 
+## État des critères de clôture au 9 décembre 2026
+
+| Critère | Éléments vérifiés et portée |
+|---|---|
+| Fondations PostgreSQL et observations communes | Les imports officiels du RNE et de l’annuaire régional sont admis par le même magasin. Au démarrage, le worker dépile les événements créés avant son lancement. Le corpus restauré conserve les décisions et les faits documentés après la migration 257. |
+| Pipeline et dette des rapprochements spécialisés | Les vérifications partagent le registre de candidats, l’arbitrage, les transitions et la publication des preuves. Les décisions nominatives par périmètre utilisent le même résolveur que les éditions globales. La préparation des candidats gouvernementaux, sénatoriaux et du lobbying garde des chemins de sélection propres à ces familles. |
+| Réconciliation, preuves et retraits | Les mandats régionaux conservent leurs deux attestations et le journal des faits. Les scénarios de remplacement, de reconstruction et de retrait par périmètre sont vérifiés sur base vierge. Le contrôle de tous les lecteurs spécialisés et de leurs combinaisons de retrait reste à compléter. |
+| Incrémentalité et enrichissement | Les reprises ordinaires sur le corpus restauré ont qualifié l’admission des demandes, la corroboration juridique et les reçus de projection. Le réexamen des preuves après de nouvelles éditions est vérifié sur plusieurs familles, avec une couverture différente selon la source. |
+| Parcours individuels et origine | La recherche ciblée des anciens parcours dans le code et les configurations n’a retrouvé aucun de leurs sélecteurs en production. La collecte des sources historiques manuelles est arrêtée et leurs lots restent lisibles. Un lot déclencheur du worker peut s’appuyer sur d’autres pièces dont l’origine reste inconnue. |
+| Intégration d’une source officielle | La règle d’affiliation typée `836bec8` précède l’ajout des annexes du Sénat `ae5596f`. L’ajout a porté sur le lecteur, le mapping, l’admission et la commande. Il a réutilisé la projection d’identités et la règle déjà enregistrées. Les résultats officiels historiques et le contrôle courant des registres régionaux sont documentés séparément. |
+| Découverte, qualité et couverture | Les passages ordinaires ont confirmé des unités légales et des liens HATVP–JORF à partir de pièces traitées dans la file. Les essais de régression qui reprennent des documents inspectés sont identifiés. Le taux de faux rapprochements à l’échelle de toutes les méthodes, les refus précédant la candidature et le coût complet des lectures externes restent à qualifier. |
+| Lectures et intégration | L’API sert les pièces des projections persistées. Les parcours vérifiés couvrent notamment les preuves nominatives, les fonctions et leurs mandats, le graphe et les exports de la proposition précédente. Le contrôle global des chemins de lecture et la revue finale de l’ensemble de la branche restent ouverts. |
+| Performances finales | Les essais de performance PostgreSQL sur le corpus complet restent suspendus. |
+
+La proposition de fusion reste ouverte. La qualification distingue le démarrage sur base vierge, le passage par RabbitMQ, les contrôles du corpus restauré et les essais sur des appels de fournisseurs réels.
+
+### Qualification intégrée de `b8451ea`
+
+Les 667 tests .NET passent. Le démarrage sur une base PostgreSQL vierge a appliqué 255 migrations et `/health` a répondu HTTP 200. Les importations ont lu les deux exports officiels complets. Le répertoire national a fourni 1 749 personnes, 14 conseils et 1 951 fonctions. L’annuaire régional a fourni 209 personnes, un conseil et 254 fonctions. Les deux événements sont restés dans l’outbox tant que le worker était arrêté. Au démarrage, le worker RabbitMQ a projeté les deux lots et enregistré deux reçus. [Répertoire national des élus](https://www.data.gouv.fr/datasets/repertoire-national-des-elus-1?resource_id=430e13f9-834b-4411-a1a8-da0b4b6e715c) · [Annuaire de la Région](https://data.iledefrance.fr/explore/dataset/liste-des-conseillers-regionaux/)
+
+Le résolveur a confirmé une paire de conseils régionaux et 182 paires d’identités. Il a réconcilié 182 mandats. Le contrôle a choisi une paire par empreinte des identifiants d’observation. Sa fiche a affiché deux pièces aux empreintes distinctes, chacune avec son localisateur. Le réimport de l’annuaire a conservé les deux lots. La simulation d’un reçu absent pour un événement déjà publié a permis de vérifier la commande de remise en file. Le worker a rétabli le reçu et conservé les 182 mandats.
+
+Le retrait de la pièce régionale sur la base de qualification a masqué le rapprochement et fait répondre HTTP 404 à la route de la pièce. Après reconstruction de la source, le rapprochement est resté masqué. Les 181 autres mandats sont restés visibles et les décisions encore confirmées disposent toutes de leur preuve courante. Les deux imports ont été lancés par l’opérateur sur les exports complets. Cette mesure qualifie le traitement commun, la reprise et le retrait sur des données officielles.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
