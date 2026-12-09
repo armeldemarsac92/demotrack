@@ -17,6 +17,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock +
             "SELECT set_config('demotrack.fact_origin', 'startup_recheck', true);",
             transaction: transaction, cancellationToken: token));
+        await ExactIdentityResolution.RecheckRegisteredRulesAsync(connection, transaction, token);
         var pending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "DELETE FROM knowledge.identity_proof_recheck RETURNING requested",
             transaction: transaction, cancellationToken: token));

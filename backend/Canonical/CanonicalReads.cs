@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Dapper;
 using Npgsql;
 
@@ -276,7 +277,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
 
     internal const string PositionEvidenceFields = """
         SELECT position.observation_id AS EvidenceId, position.person_id AS PersonId,
-               position.organization_id AS OrganizationId, position.title, position.position_kind AS PositionKind,
+               coalesce(canonical_organization.entity_id, position.organization_id) AS OrganizationId,
+               position.title, position.position_kind AS PositionKind,
                position.temporal_status AS TemporalStatus, position.observed_on::text AS ObservedOn,
                original.affiliation_hearing_on::text AS AffiliationHearingOn,
                original.source_published_on::text AS PublishedOn,
@@ -302,7 +304,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                coalesce(position.employer_person_id, declared_employment.employer_person_id) AS EmployerPersonId,
                coalesce(position.employer_position_observation_id, declared_employment.employer_position_observation_id)
                    AS EmployerPositionEvidenceId,
-               organization.display_name AS OrganizationName, employer.display_name AS EmployerPersonName
+               coalesce(canonical_organization.display_name, organization.display_name) AS OrganizationName,
+               employer.display_name AS EmployerPersonName,
+               CASE WHEN canonical_organization.entity_id IS NOT NULL THEN organization.display_name END AS SourceOrganizationName
         """;
 
     internal const string PositionEvidenceJoins = """
@@ -311,6 +315,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         JOIN ingestion.position_observation AS original ON original.observation_id = position.observation_id
         JOIN read_model.projected_identity AS person ON person.entity_id = position.person_id
         LEFT JOIN read_model.projected_identity AS organization ON organization.entity_id = position.organization_id
+        LEFT JOIN read_model.projected_identity AS canonical_organization
+            ON canonical_organization.entity_id = read_model.equivalent_organization_anchor(position.organization_id)
         LEFT JOIN LATERAL read_model.declared_parliamentary_employer_at(
             CASE WHEN position.source = 'hatvp' THEN position.observation_id END
         ) AS declared_employment ON true
@@ -328,10 +334,15 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             cancellationToken: cancellationToken));
         var members = (await connection.QueryAsync<PositionMember>(new CommandDefinition("""
             WITH root AS MATERIALIZED (
-                SELECT * FROM read_model.resolve_graph_node(@id)
+                SELECT * FROM read_model.resolve_graph_node(coalesce(read_model.equivalent_organization_anchor(@id), @id))
             )
             SELECT member.entity_id AS MemberId, root.entity_id AS CanonicalId, root.kind
             FROM root CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
+            UNION
+            SELECT member.entity_id, root.entity_id, root.kind
+            FROM root CROSS JOIN LATERAL read_model.equivalent_organization_members(
+                CASE WHEN root.kind = 'organization' THEN root.entity_id END
+            ) AS member(entity_id)
             UNION
             SELECT member.entity_id, root.entity_id, root.kind
             FROM root CROSS JOIN LATERAL read_model.legal_unit_graph_registrant(
@@ -356,6 +367,31 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             ? $"(@after::bigint IS NULL OR ({startDate}, {observedDate}, visible.observation_id) < (@start::text::date, @observation::text::date, @after::bigint))"
             : "candidate.observation_id > coalesce(@after::bigint, 0)";
         var candidateOrder = chronological ? $"{startDate} DESC, {observedDate} DESC, visible.observation_id DESC" : "candidate.observation_id";
+        const string directMembership = "(candidate.person_id = member.entity_id OR candidate.organization_id = member.entity_id)";
+        // The dates used by the public position come from these same two
+        // observations. Sort the candidates first, then check visibility as
+        // the page is filled instead of checking every older proof up front.
+        var directCandidates = chronological
+            ? """
+              (
+                  SELECT projected.*, coalesce(detail.effective_from, DATE '0001-01-01') AS cursor_start,
+                         coalesce(observation.observed_on, DATE '0001-01-01') AS cursor_observation
+                  FROM read_model.projected_position AS projected
+                  JOIN ingestion.position_observation AS detail ON detail.observation_id = projected.observation_id
+                  JOIN ingestion.observation AS observation ON observation.id = projected.observation_id
+                  WHERE (projected.person_id = member.entity_id OR projected.organization_id = member.entity_id)
+                    AND (@after::bigint IS NULL OR (coalesce(detail.effective_from, DATE '0001-01-01'),
+                        coalesce(observation.observed_on, DATE '0001-01-01'), projected.observation_id) <
+                        (@start::text::date, @observation::text::date, @after::bigint))
+                  ORDER BY cursor_start DESC, cursor_observation DESC, projected.observation_id DESC
+                  OFFSET 0
+              )
+              """
+            : "read_model.projected_position";
+        var directFilter = chronological ? "true" : $"{directMembership} AND {afterFilter}";
+        var directOrder = chronological
+            ? "candidate.cursor_start DESC, candidate.cursor_observation DESC, candidate.observation_id DESC"
+            : candidateOrder;
         var mandateAfterFilter = chronological ? afterFilter : "mandate.position_observation_id > coalesce(@after::bigint, 0)";
         var mandateOrder = chronological ? candidateOrder : "mandate.position_observation_id";
         var resultOrder = chronological
@@ -375,7 +411,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                         FROM unnest(@memberIds::uuid[]) AS member(entity_id)
                         JOIN LATERAL (
                             SELECT visible.*
-                            FROM read_model.projected_position AS candidate
+                            FROM {{directCandidates}} AS candidate
                             JOIN LATERAL (
                                 SELECT *
                                 FROM read_model.position
@@ -383,7 +419,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                                   AND person_id = candidate.person_id AND organization_id IS NOT DISTINCT FROM candidate.organization_id
                                 LIMIT 1
                             ) AS visible ON true
-                            WHERE (candidate.person_id = member.entity_id OR candidate.organization_id = member.entity_id)
+                            WHERE {{directFilter}}
                               AND CASE WHEN candidate.source IN ('lobbying', 'documented-transitions')
                                           AND candidate.person_id = member.entity_id
                                   THEN NOT read_model.is_redundant_documented_position(
@@ -397,8 +433,14 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                                       WHERE fact.representative_observation_id <> candidate.observation_id
                                   )
                                   ELSE true END
-                              AND {{afterFilter}}
-                            ORDER BY {{candidateOrder}} LIMIT @limit
+                              AND CASE WHEN @Kind = 'organization' AND visible.position_kind = 'elected_mandate'
+                                  THEN NOT EXISTS (
+                                      SELECT FROM read_model.current_dated_official_position_fact AS fact
+                                      WHERE fact.supporting_observation_id = candidate.observation_id
+                                        AND fact.organization_anchor_id = ANY(@memberIds::uuid[])
+                                  )
+                                  ELSE true END
+                            ORDER BY {{directOrder}} LIMIT @limit
                         ) AS direct ON true
 
                         UNION ALL
@@ -631,7 +673,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         string Source, long Revision, string AssertionKind, string ObservationKey, string Locator, string Producer, string Document,
         string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,
         Array OtherReferences, string PersonName, Guid? EmployerPersonId, long? EmployerPositionEvidenceId,
-        string? OrganizationName, string? EmployerPersonName)
+        string? OrganizationName, string? EmployerPersonName,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceOrganizationName)
     {
         public long? FactId { get; init; }
         public CanonicalPositionFactReads.Evidence[]? FactEvidence { get; init; }

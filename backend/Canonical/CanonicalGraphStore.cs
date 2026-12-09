@@ -118,7 +118,10 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
 
     private const string DatedPositionScope = """
         ((@RootKind = 'person' AND pair.canonical_id = @id)
-         OR (@RootKind = 'organization' AND @id IN (pair.organization_anchor_id, pair.organization_alias_id)))
+         OR EXISTS (
+            SELECT FROM equivalent_organizations AS organization
+            WHERE organization.entity_id IN (pair.organization_anchor_id, pair.organization_alias_id)
+         ))
         """;
 
     private static readonly string GraphPositionPublication = $$"""
@@ -126,11 +129,11 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             SELECT FROM corroboration AS pair
             WHERE (pair.supporting_edge_id, pair.canonical_id) = (edge.edge_id, origin.id)
         )
-        AND CASE WHEN edge.fact_kind = 'position' THEN NOT EXISTS (
+        AND CASE WHEN edge.fact_kind = 'position' AND EXISTS (
             SELECT FROM read_model.current_dated_official_position_fact AS pair
             WHERE (pair.supporting_observation_id, pair.supporting_edge_id) = (edge.observation_id, edge.edge_id)
               AND {{DatedPositionScope}}
-        ) ELSE true END
+        ) THEN false ELSE read_model.ordinary_graph_edge_is_public(edge) END
         AND CASE WHEN edge.source = 'hatvp' AND edge.relationship_type = 'MANAGES' THEN NOT EXISTS (
             SELECT FROM read_model.corporate_mandate_graph_proof AS mandate
             WHERE (mandate.edge_id, mandate.claim_observation_id) = (edge.edge_id, edge.observation_id)
@@ -149,7 +152,8 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             FROM {{edgeSource}} AS edge
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(coalesce(
                 (SELECT DISTINCT pair.organization_anchor_id FROM corroboration AS pair
-                 WHERE pair.organization_alias_id = edge.{{otherEnd}}), edge.{{otherEnd}}
+                 WHERE pair.organization_alias_id = edge.{{otherEnd}}
+                   AND read_model.equivalent_organization_anchor(pair.organization_alias_id) IS NULL), edge.{{otherEnd}}
             )) AS neighbor
             CROSS JOIN LATERAL (VALUES ({{(outgoing ? "@id::uuid" : "neighbor.entity_id")}})) AS origin(id)
             CROSS JOIN LATERAL (VALUES ({{(ordinary ? "read_model.public_graph_relationship_type(edge)" : "edge.relationship_type")}})) AS kind(value)
@@ -159,7 +163,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                 AND EXISTS (
                     SELECT FROM read_model.current_dated_official_position_fact AS pair
                     WHERE (pair.primary_edge_id, pair.primary_observation_id) = (edge.edge_id, edge.observation_id)
-                      AND pair.organization_alias_id = @id
+                      AND pair.organization_alias_id IN (SELECT entity_id FROM equivalent_organizations)
                 )
                 """ : $"edge.{localEnd} = members.entity_id")}}
               AND edge.edge_id > @after
@@ -186,13 +190,18 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                        WHEN 'month' THEN (date_trunc('month', edge.effective_to) + interval '1 month - 1 day')::date
                        ELSE edge.effective_to
                    END, CASE WHEN edge.effective_from IS NULL THEN edge.observed_on END, 'infinity'::date) >= @FromDate::date)
-              {{(ordinary ? OrdinaryEdgePublication + "\n" + GraphPositionPublication : "")}}
+              {{(ordinary ? GraphPositionPublication : "")}}
             ORDER BY edge.edge_id LIMIT @limit
         ) AS matched
         """;
 
     private static string NeighborQuery(string incidentEdges) => $$"""
-        WITH corroboration AS MATERIALIZED (
+        WITH equivalent_organizations(entity_id) AS MATERIALIZED (
+            SELECT @id::uuid WHERE @RootKind = 'organization'
+            UNION ALL
+            SELECT member.entity_id
+            FROM read_model.equivalent_organization_members(CASE WHEN @RootKind = 'organization' THEN @id END) AS member(entity_id)
+        ), corroboration AS MATERIALIZED (
             SELECT * FROM read_model.consolidated_graph_position AS pair
             WHERE NOT pair.organization_position_only
               AND ((@RootKind = 'person' AND pair.canonical_id = @id)
@@ -207,12 +216,16 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             FROM read_model.lobbying_graph_legal_unit(CASE WHEN @RootKind = 'organization' THEN @id END) AS member(entity_id)
             WHERE member.entity_id IS NOT NULL
             UNION
+            SELECT entity_id FROM equivalent_organizations
+            UNION
             SELECT pair.organization_alias_id FROM corroboration AS pair
             WHERE pair.organization_anchor_id = @id
         ), supporting_organization_positions AS (
-            SELECT DISTINCT pair.primary_edge_id FROM knowledge.dated_official_position_fact AS pair
-            WHERE @RootKind = 'organization' AND pair.primary_edge_id > @after
-              AND pair.organization_alias_id = @id AND pair.organization_anchor_id <> @id
+            SELECT DISTINCT pair.primary_edge_id
+            FROM equivalent_organizations AS organization
+            JOIN knowledge.dated_official_position_fact AS pair ON pair.organization_alias_id = organization.entity_id
+            WHERE pair.primary_edge_id > @after AND pair.organization_anchor_id <> organization.entity_id
+              AND NOT EXISTS (SELECT FROM members WHERE members.entity_id = pair.organization_anchor_id)
         ), page AS MATERIALIZED (
             SELECT * FROM ({{incidentEdges}}) AS incident ORDER BY edge_id LIMIT @limit
         )
