@@ -81,8 +81,10 @@ internal static class LobbyingDocumentaryIdentityProjection
                 StageProofs, parameters, transaction, cancellationToken: token));
             stage?.SetTag("demotrack.resolution.method", Method);
             stage?.SetTag("demotrack.resolution.staged_candidates", counts.StagedCandidates);
-            stage?.SetTag("demotrack.resolution.missing_legal_proofs", counts.MissingLegalProofs);
+            stage?.SetTag("demotrack.resolution.missing_candidate_legal_proofs", counts.MissingCandidateLegalProofs);
+            stage?.SetTag("demotrack.resolution.missing_attested_legal_proofs", counts.MissingAttestedLegalProofs);
             stage?.SetTag("demotrack.resolution.employer_leads", counts.EmployerLeads);
+            stage?.SetTag("demotrack.resolution.company_requests_scoped", counts.CompanyRequestsScoped);
         }
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
             parameters, transaction, cancellationToken: token))).ToArray();
@@ -119,7 +121,8 @@ internal static class LobbyingDocumentaryIdentityProjection
     }
 
     private sealed record ReportPublication(string Source, string Scope, long Revision, long PreviousRevision, long[] Mentions);
-    private sealed record StagedProofCounts(long StagedCandidates, long MissingLegalProofs, long EmployerLeads);
+    private sealed record StagedProofCounts(long StagedCandidates, long MissingCandidateLegalProofs,
+        long MissingAttestedLegalProofs, long EmployerLeads, bool CompanyRequestsScoped);
 
     private const string ReadPublicationChanges = """
         WITH editions AS MATERIALIZED (
@@ -269,33 +272,79 @@ internal static class LobbyingDocumentaryIdentityProjection
         FROM knowledge.stage_lobbying_career_candidates(
             @PublicationSource, @PublicationScope, @PublicationRevision, @PreviousRevision, @Mentions) AS proof;
 
-        CREATE TEMP TABLE employer_affiliation_to_check ON COMMIT DROP AS
-        SELECT request_key, siren, registry_document_id, planned_role, registry_organization_proof, registry_position_proof,
-               legal_organization_observation_id
-        FROM knowledge.employer_affiliation_lookup AS lead
-        WHERE NOT EXISTS (
-            SELECT FROM lobbying_documentary_evidence AS evidence
-            JOIN ingestion.observation AS publisher ON publisher.id = (evidence.proof).publisher_position_observation_id
-            JOIN ingestion.batch AS publication ON publication.id = publisher.batch_id
-            WHERE ((evidence.planned_position_observation_id, evidence.siren) = (lead.planned_role, lead.siren)
-                   AND publication.source <> @Source)
-               OR (publication.source = 'hatvp-mobility-opinions' AND
-                   (evidence.canonical_id, evidence.alias_id, (evidence.proof).cabinet_decision_observation_id,
-                    (evidence.proof).registry_position_observation_id) =
-                   (lead.canonical_id, lead.registry_person, lead.appointment_proof, lead.registry_position_proof))
-        );
-
-        CREATE TEMP TABLE attested_employment_missing_legal_unit ON COMMIT DROP AS
-        SELECT (lead.proof).siren, lead.registry_document_id,
-               ARRAY[(lead.proof).publisher_position_observation_id, (lead.proof).registry_organization_observation_id,
-                     (lead.proof).registry_position_observation_id] AS proofs
-        FROM knowledge.lobbying_attested_employment_leads() AS lead
-        WHERE (lead.proof).publisher_organization_observation_id IS NULL;
-
-        WITH mobility_leads AS MATERIALIZED (
-            SELECT siren, registry_document_id, planned_role, planned_company, registry_organization_proof,
-                   registry_position_proof, legal_organization_observation_id
-            FROM knowledge.lobbying_mobility_leads()
+        WITH request_scope AS MATERIALIZED (
+            SELECT * FROM knowledge.lobbying_employer_request_scope()
+        ), roster_names AS MATERIALIZED (
+            SELECT names.normalized_name FROM request_scope AS scope
+            CROSS JOIN LATERAL knowledge.lobbying_roster_names_for_sirens(scope.sirens) AS names
+            WHERE scope.sirens IS NOT NULL
+        ), applicants AS MATERIALIZED (
+            SELECT DISTINCT applicant.entity_id
+            FROM roster_names AS roster
+            JOIN read_model.projected_identity AS applicant USING (normalized_name)
+            WHERE applicant.source = 'hatvp-mobility-opinions' AND applicant.kind = 'person'
+        ), mobility_leads AS MATERIALIZED (
+            SELECT lead.* FROM knowledge.lobbying_mobility_leads() AS lead
+            WHERE EXISTS (SELECT FROM request_scope WHERE sirens IS NULL)
+            UNION ALL
+            SELECT lead.*
+            FROM applicants CROSS JOIN request_scope AS scope
+            CROSS JOIN LATERAL knowledge.lobbying_mobility_leads(applicants.entity_id) AS lead
+            WHERE lead.siren = ANY(scope.sirens)
+        ), employer_lookup AS MATERIALIZED (
+            SELECT lead.*, request.key AS request_key
+            FROM mobility_leads AS lead
+            CROSS JOIN LATERAL (VALUES (knowledge.employer_affiliation_request_key(lead.plan_key, lead.siren,
+                lead.website_origin, lead.registry_title, lead.proposed_title, lead.legal_organization_observation_id))) AS request(key)
+            WHERE request.key IS NOT NULL
+        ), request_evidence AS MATERIALIZED (
+            SELECT staged.proof, staged.canonical_id, staged.alias_id, staged.siren, staged.planned_position_observation_id,
+                   staged.legal_organization_observation_id, staged.branch_relationship_observation_id
+            FROM lobbying_documentary_evidence AS staged
+            WHERE EXISTS (SELECT FROM request_scope WHERE stage_is_current)
+            UNION ALL
+            SELECT live.evidence, live.canonical_id, live.alias_id, live.siren, live.planned_position_observation_id,
+                   live.legal_organization_observation_id, live.branch_relationship_observation_id
+            FROM knowledge.lobbying_documented_candidate AS live
+            WHERE EXISTS (SELECT FROM request_scope WHERE NOT stage_is_current)
+        ), employer_affiliation_to_check AS MATERIALIZED (
+            SELECT request_key, siren, registry_document_id, planned_role, registry_organization_proof, registry_position_proof,
+                   legal_organization_observation_id
+            FROM employer_lookup AS lead
+            WHERE NOT EXISTS (
+                SELECT FROM request_evidence AS evidence
+                JOIN ingestion.observation AS publisher ON publisher.id = (evidence.proof).publisher_position_observation_id
+                JOIN ingestion.batch AS publication ON publication.id = publisher.batch_id
+                WHERE ((evidence.planned_position_observation_id, evidence.siren) = (lead.planned_role, lead.siren)
+                       AND publication.source <> @Source)
+                   OR (publication.source = 'hatvp-mobility-opinions' AND
+                       (evidence.canonical_id, evidence.alias_id, (evidence.proof).cabinet_decision_observation_id,
+                        (evidence.proof).registry_position_observation_id) =
+                       (lead.canonical_id, lead.registry_person, lead.appointment_proof, lead.registry_position_proof))
+            )
+        ), attested_positions AS MATERIALIZED (
+            SELECT DISTINCT assignment.observation_id
+            FROM read_model.projected_position AS assignment
+            JOIN ingestion.position_observation AS employment ON employment.observation_id = assignment.observation_id
+                AND employment.position_kind = 'professional_affiliation' AND employment.temporal_status = 'observed_current'
+            JOIN ingestion.person_observation AS applicant ON (applicant.batch_id, applicant.source_entity_id) =
+                (employment.batch_id, employment.person_key)
+            JOIN roster_names AS roster USING (normalized_name)
+            WHERE assignment.source = 'hatvp-mobility-opinions'
+        ), attested_leads AS (
+            SELECT lead.* FROM knowledge.lobbying_attested_employment_leads() AS lead
+            WHERE EXISTS (SELECT FROM request_scope WHERE sirens IS NULL)
+            UNION ALL
+            SELECT lead.*
+            FROM attested_positions AS position CROSS JOIN request_scope AS scope
+            CROSS JOIN LATERAL knowledge.lobbying_attested_employment_leads(position.observation_id) AS lead
+            WHERE (lead.proof).siren = ANY(scope.sirens)
+        ), attested_employment_missing_legal_unit AS MATERIALIZED (
+            SELECT (lead.proof).siren, lead.registry_document_id,
+                   ARRAY[(lead.proof).publisher_position_observation_id, (lead.proof).registry_organization_observation_id,
+                         (lead.proof).registry_position_observation_id] AS proofs
+            FROM attested_leads AS lead
+            WHERE (lead.proof).publisher_organization_observation_id IS NULL
         ), missing_legal_acronyms AS MATERIALIZED (
             SELECT lead.siren, lead.registry_document_id,
                    ARRAY[lead.planned_role, lead.registry_organization_proof, lead.registry_position_proof,
@@ -309,11 +358,13 @@ internal static class LobbyingDocumentaryIdentityProjection
                    array_remove(ARRAY[candidate.planned_position_observation_id, organization.observation_id,
                          (candidate.proof).registry_position_observation_id, candidate.branch_relationship_observation_id],
                        NULL) AS proofs
-            FROM lobbying_documentary_evidence AS candidate
+            FROM request_evidence AS candidate
+            CROSS JOIN request_scope AS scope
             JOIN ingestion.organization_observation AS organization
                 ON organization.observation_id = (candidate.proof).registry_organization_observation_id
             JOIN ingestion.batch AS batch ON batch.id = organization.batch_id
             WHERE candidate.planned_position_observation_id IS NOT NULL AND candidate.legal_organization_observation_id IS NULL
+              AND (scope.sirens IS NULL OR candidate.siren = ANY(scope.sirens))
             UNION ALL
             SELECT siren, registry_document_id, ARRAY[planned_role, registry_organization_proof, registry_position_proof]
             FROM mobility_leads
@@ -349,27 +400,36 @@ internal static class LobbyingDocumentaryIdentityProjection
             )
             WHERE existing.documentary_input IS DISTINCT FROM EXCLUDED.documentary_input
               AND existing.outcome IS DISTINCT FROM 'withdrawn'
-        )
-        -- A shared SIREN request can still be needed by another source.
-        UPDATE knowledge.enrichment_request AS existing
-        SET documentary_input = NULL,
-            documentary_generation = documentary_generation + (kind = @Source)::integer,
-            next_attempt_at = CASE WHEN kind = @Source AND lease_token IS NULL THEN NULL ELSE next_attempt_at END,
-            attempts = CASE WHEN kind = @Source THEN 0 ELSE attempts END,
-            outcome = CASE WHEN kind = @Source AND lease_token IS NULL THEN 'lead-unavailable' ELSE outcome END
-        WHERE existing.kind IN ('entreprises', @Source) AND existing.documentary_input IS NOT NULL
-          AND existing.outcome IS DISTINCT FROM 'withdrawn'
-          AND NOT EXISTS (SELECT FROM inputs WHERE (inputs.kind, inputs.request_key) = (existing.kind, existing.request_key));
-
-        WITH missing_proofs AS (
+        ), cleared AS (
+            -- A shared SIREN request can still be needed by another source.
+            UPDATE knowledge.enrichment_request AS existing
+            SET documentary_input = NULL,
+                documentary_generation = documentary_generation + (kind = @Source)::integer,
+                next_attempt_at = CASE WHEN kind = @Source AND lease_token IS NULL THEN NULL ELSE next_attempt_at END,
+                attempts = CASE WHEN kind = @Source THEN 0 ELSE attempts END,
+                outcome = CASE WHEN kind = @Source AND lease_token IS NULL THEN 'lead-unavailable' ELSE outcome END
+            FROM request_scope AS scope
+            WHERE existing.kind IN ('entreprises', @Source) AND existing.documentary_input IS NOT NULL
+              AND existing.outcome IS DISTINCT FROM 'withdrawn'
+              AND (scope.sirens IS NULL OR CASE WHEN existing.kind = 'entreprises' THEN existing.request_key = ANY(scope.sirens)
+                                              ELSE EXISTS (SELECT FROM employer_lookup AS lead
+                                                           WHERE lead.request_key = existing.request_key) END)
+              AND NOT EXISTS (SELECT FROM inputs WHERE (inputs.kind, inputs.request_key) = (existing.kind, existing.request_key))
+        ), invalidated AS (
+            -- A live queue refresh may consume a different evidence edition than the staged arbitration.
+            UPDATE knowledge.lobbying_report_projection_state
+            SET arbitration_initialized = false, scoped_applicants = NULL, employer_request_sirens = NULL
+            WHERE singleton AND EXISTS (SELECT FROM request_scope WHERE NOT stage_is_current)
+        ), missing_proofs AS (
             DELETE FROM lobbying_documentary_evidence
             WHERE planned_position_observation_id IS NOT NULL AND legal_organization_observation_id IS NULL
             RETURNING 1
         )
         SELECT (SELECT count(*) FROM lobbying_documentary_evidence) AS StagedCandidates,
-               (SELECT count(*) FROM missing_proofs) +
-               (SELECT count(*) FROM attested_employment_missing_legal_unit) AS MissingLegalProofs,
-               (SELECT count(*) FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL) AS EmployerLeads;
+               (SELECT count(*) FROM missing_proofs) AS MissingCandidateLegalProofs,
+               (SELECT count(*) FROM attested_employment_missing_legal_unit) AS MissingAttestedLegalProofs,
+               (SELECT count(*) FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL) AS EmployerLeads,
+               (SELECT sirens IS NOT NULL FROM request_scope) AS CompanyRequestsScoped;
         """;
 
     private const string ReadAffected = """

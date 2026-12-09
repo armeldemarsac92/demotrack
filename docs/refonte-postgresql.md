@@ -1210,7 +1210,11 @@ Les migrations 213 et 214 préparent les pièces selon leurs règles de priorit�
 
 Sur le corpus complet de qualification, l’ajout de l’annexe `RAPPANR5L17B0468-tIII-a31` retrouve exactement les 15 candidats du calcul complet et conserve les 13 candidats des autres groupes. Son remplacement par une édition vide retire les deux rapprochements et conserve ces mêmes 13 lignes. Une duplication simulée d’une pièce de l’annexe donne le même résultat dans le groupe concerné que dans le calcul complet. Un contrôle distinct vérifie que l’ajout ou la suppression d’un lien entre deux groupes réexamine les deux côtés. Les 213 scripts disponibles jusqu’à la migration 214 s’appliquent sur une base vierge, où `/health` renvoie HTTP 200.
 
-Le calcul des demandes de vérification auprès des employeurs et du registre des entreprises reste à cibler.
+### Réexamen des demandes aux employeurs et au registre des entreprises
+
+La migration 215 relève les SIREN des candidats ajoutés, retirés ou modifiés pendant l’arbitrage. Pour une publication documentaire isolée, la projection recompose les demandes de ces entreprises à partir de toutes les carrières concernées. Elle utilise le nom dans l’observation d’origine lorsque l’avis de mobilité atteste directement un emploi. Si une nouvelle édition rend la préparation obsolète, les demandes sont recalculées depuis les preuves courantes. La projection suivante réexamine toutes les clés pour faire correspondre la file et le dernier arbitrage.
+
+Sur le corpus complet de qualification, le remplacement simulé de l’avis `AVISANR5L17B0462-tIX` a rouvert la demande adressée à son employeur. La demande d’un autre employeur est restée intacte. La suppression d’une pièce documentaire pour la recherche d’entreprise a conservé le bail, l’échéance et les tentatives de la demande partagée avec les autres traitements. Pour un SIREN lié à deux déclarants, la suspension simulée du lien vers l’unité légale a permis de vérifier que le calcul ciblé réunit les deux jeux de pièces et produit la même empreinte que le calcul complet. La demande issue d’une attestation directe d’emploi a elle aussi conservé son empreinte. Une révision intervenue après la préparation a déclenché le réexamen complet. Les 214 scripts disponibles jusqu’à la migration 215 s’appliquent sur une base vierge, où `/health` renvoie HTTP 200.
 
 ## Suites de la livraison
 
