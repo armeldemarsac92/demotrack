@@ -70,9 +70,11 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
 
     private const string EntityScope = """
         WITH entity_scope AS MATERIALIZED (
-            SELECT requested.entity_id AS requested_id, read_model.identity_anchor(requested.entity_id) AS canonical_id
-            FROM read_model.identity AS requested
-            WHERE requested.entity_id = @id
+            SELECT @id::uuid AS requested_id, (
+                SELECT read_model.identity_anchor(requested.entity_id)
+                FROM read_model.identity AS requested
+                WHERE requested.entity_id = @id
+            ) AS canonical_id
         )
         """;
 
@@ -264,7 +266,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                    decision.decision_kind AS DecisionKind, decision.text_id AS TextId, decision.article_id AS ArticleId,
                    decision.title, decision.excerpt, decision.published_on AS PublishedOn, decision.signed_on AS SignedOn,
                    decision.effective_on AS EffectiveOn, decision.context_locator AS ContextLocator,
-                   decision.context_excerpt AS ContextExcerpt, decision.source, decision.revision, decision.document_key AS DocumentKey,
+                   decision.context_excerpt AS ContextExcerpt, decision.source, decision.revision, document.external_id AS DocumentKey,
                    decision.external_id AS ObservationKey, decision.locator, document.producer,
                    document.title AS Document, document.url AS DocumentUrl, document.version AS DocumentVersion,
                    document.license, proof.assertion_kind AS AssertionKind, proof.document_references AS OtherReferences
@@ -283,13 +285,21 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                 CROSS JOIN LATERAL (
                     SELECT visible.* FROM read_model.nominal_decision AS visible
                     WHERE visible.observation_id = evidence.observation_id
+                      AND (visible.publication_scope <> '' OR entity_scope.canonical_id IS NOT NULL)
                     LIMIT 1
                 ) AS decision
                 ORDER BY evidence.observation_id
                 LIMIT @limit
             ) AS decision ON true
             LEFT JOIN ingestion.observation AS proof ON proof.id = decision.observation_id
-            LEFT JOIN ingestion.document AS document ON document.id = decision.document_id
+            LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = decision.observation_id
+            LEFT JOIN ingestion.document AS document ON (document.source, document.id) =
+                (decision.source, coalesce(linked.document_id, decision.document_id))
+            WHERE entity_scope.canonical_id IS NOT NULL OR decision.observation_id IS NOT NULL OR (@after > 0 AND EXISTS (
+                SELECT FROM read_model.nominal_decision AS visible
+                WHERE visible.subject_id = entity_scope.requested_id AND visible.publication_scope <> ''
+                  AND visible.observation_id <= @after
+            ))
             ORDER BY decision.observation_id
             """, new { id, after, limit }, transaction, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
         await transaction.CommitAsync(cancellationToken);

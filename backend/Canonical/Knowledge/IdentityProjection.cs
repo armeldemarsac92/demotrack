@@ -79,6 +79,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     INSERT INTO knowledge.source_projection (source, revision) VALUES (@Source, @Revision)
                     ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision
                     """, parameters, transaction, cancellationToken: token));
+                if (projectsIdentities)
+                    await connection.ExecuteAsync(new CommandDefinition("""
+                        SELECT read_model.refresh_scoped_identity_projection(@Source, '', @previousRevision)
+                        WHERE EXISTS (SELECT FROM knowledge.scope_projection WHERE source = @Source);
+                        """, new { message.Source, previousRevision = current.Revision }, transaction, cancellationToken: token));
+                if (refreshReferences)
+                    await connection.ExecuteAsync(new CommandDefinition(RestoreScopedRepresentatives,
+                        transaction: transaction, cancellationToken: token));
                 await ExactIdentityResolution.RefreshPublicationAsync(connection, transaction, message.Source, scope, token);
 
                 var nominalAffected = false;
@@ -91,12 +99,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 }
                 if (projectsIdentities)
                     await connection.ExecuteAsync(new CommandDefinition("""
-                        SELECT read_model.refresh_scoped_identity_projection(@Source, '', @previousRevision)
-                        WHERE EXISTS (SELECT FROM knowledge.scope_projection WHERE source = @Source);
                         SELECT read_model.refresh_graph_edges(@Source);
                         SELECT read_model.refresh_career_facts(@Source);
-                        """,
-                        new { message.Source, previousRevision = current.Revision }, transaction, cancellationToken: token));
+                        """, parameters, transaction, cancellationToken: token));
                 await DeclaredParliamentaryEmployment.RefreshPublicationAsync(connection, transaction,
                     message.Source, message.Revision, current.Revision, rebuild, token);
                 var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
@@ -194,32 +199,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             );
             """, parameters, transaction, cancellationToken: token));
 
-        var hasNominalClaims = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT EXISTS (
-                SELECT FROM ingestion.position_observation AS position
-                JOIN ingestion.observation AS proof ON proof.id = position.observation_id
-                WHERE position.batch_id = @ImportId AND (cardinality(proof.document_references) > 0 OR EXISTS (
-                    SELECT FROM knowledge.dated_appointment_claim_input AS claim
-                    WHERE claim.observation_id = position.observation_id
-                ))
-                UNION ALL
-                SELECT FROM ingestion.batch AS batch
-                JOIN ingestion.position_observation AS position ON position.batch_id = batch.id
-                WHERE batch.source = @Source AND batch.publication_scope = @scope AND batch.revision = @previousRevision
-                  AND (EXISTS (SELECT FROM knowledge.identity_reference_claim AS claim WHERE claim.observation_id = position.observation_id)
-                    OR EXISTS (SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.observation_id = position.observation_id))
-            )
-            """, parameters, transaction, cancellationToken: token));
-        var nominalAffected = false;
-        if (hasNominalClaims)
-        {
-            await NominalDecisionProjection.BeginAsync(connection, transaction, token);
-            await NominalDecisionProjection.ApplyScopedClaimsAsync(connection, transaction, message.ImportId,
-                message.Source, scope, token);
-            nominalAffected = await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
-        }
+        var nominalChangesStaged = await NominalDecisionProjection.StageScopeAsync(connection, transaction,
+            message.ImportId, message.Source, scope, message.Revision, previousRevision, token);
+        var nominalAffected = nominalChangesStaged && await NominalIdentityResolution.ResolveAsync(connection, transaction, token);
         var governmentAffected = await GovernmentIdentityProjection.RefreshPublicationAsync(connection, transaction,
-            message, scope, previousRevision, hasNominalClaims, [], token);
+            message, scope, previousRevision, nominalChangesStaged, [], token);
         await LobbyingDocumentaryIdentityProjection.RefreshPublicationAsync(connection, transaction,
             message, scope, previousRevision, nominalAffected || governmentAffected, token);
     }
@@ -233,6 +217,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         if (batches.Count == 0)
             return [];
 
+        await connection.ExecuteAsync(new CommandDefinition("""
+            CREATE TEMP TABLE removed_source_representative (id uuid PRIMARY KEY) ON COMMIT DROP;
+            """, transaction: transaction, cancellationToken: token));
         var nominalStarted = false;
         foreach (var batch in batches)
         {
@@ -393,10 +380,25 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         USING ingestion.batch AS batch
         WHERE (batch.source, batch.revision) = (projection.source, projection.revision)
           AND projection.source = @Source AND batch.publication_scope = '';
-        DELETE FROM read_model.projected_identity AS projection
-        USING ingestion.batch AS batch
-        WHERE (batch.source, batch.revision) = (projection.source, projection.revision)
-          AND projection.source = @Source AND batch.publication_scope = '';
+        WITH removed AS (
+            DELETE FROM read_model.projected_identity AS projection
+            USING ingestion.batch AS batch
+            WHERE (batch.source, batch.revision) = (projection.source, projection.revision)
+              AND projection.source = @Source AND batch.publication_scope = ''
+            RETURNING projection.entity_id
+        )
+        INSERT INTO removed_source_representative (id)
+        SELECT entity_id FROM removed
+        WHERE EXISTS (SELECT FROM knowledge.scope_projection WHERE source = @Source)
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string RestoreScopedRepresentatives = """
+        SELECT read_model.refresh_scoped_identity_representatives(ARRAY(
+            SELECT removed.id FROM removed_source_representative AS removed
+            WHERE NOT EXISTS (SELECT FROM read_model.projected_identity AS present WHERE present.entity_id = removed.id)
+        ))
+        WHERE EXISTS (SELECT FROM removed_source_representative);
         """;
 
     private const string PublishSourceIdentities = """

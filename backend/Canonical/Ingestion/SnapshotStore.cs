@@ -383,11 +383,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                            coalesce(batch.edition_order > (
                                SELECT stock.edition_order FROM ingestion.batch AS stock
                                WHERE stock.source = batch.source AND stock.publication_mode = 'snapshot'
+                                 AND stock.publication_scope = ''
                                ORDER BY stock.revision DESC LIMIT 1
                            ), false)
                            AND NOT EXISTS (
                                SELECT FROM ingestion.batch AS remapped
                                WHERE remapped.source = batch.source AND remapped.publication_mode = 'incremental'
+                                 AND remapped.publication_scope = ''
                                  AND remapped.edition_order = batch.edition_order AND remapped.revision > batch.revision
                            )
                        WHEN @scope <> '' THEN EXISTS (
@@ -755,16 +757,19 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var status = await connection.QuerySingleAsync<IncrementalStatus>(new CommandDefinition(
             """
             SELECT (SELECT edition_order FROM ingestion.batch
-                    WHERE source = @Source AND publication_mode = 'snapshot' ORDER BY revision DESC LIMIT 1) AS StockOrder,
+                    WHERE source = @Source AND publication_mode = 'snapshot' AND publication_scope = ''
+                    ORDER BY revision DESC LIMIT 1) AS StockOrder,
                    EXISTS (SELECT FROM ingestion.batch AS batch
                            JOIN ingestion.document AS publisher ON publisher.id = batch.document_id
                            WHERE batch.source = @Source AND batch.publication_mode = 'incremental'
+                             AND batch.publication_scope = ''
                              AND batch.edition_order = @editionOrder
                              AND (publisher.external_id, publisher.sha256) <> (@ExternalId, @Sha256)) AS EditionConflict,
                    (SELECT max(substring(publisher.version FROM '^rules:([0-9]{1,9}):daily$')::integer)
                     FROM ingestion.batch AS batch
                     JOIN ingestion.document AS publisher ON publisher.id = batch.document_id
                     WHERE batch.source = @Source AND batch.publication_mode = 'incremental'
+                      AND batch.publication_scope = ''
                       AND batch.edition_order = @editionOrder) AS AcceptedMappingRevision
             """, new { snapshot.Source, editionOrder, snapshot.Document.ExternalId, snapshot.Document.Sha256 },
             transaction, cancellationToken: cancellationToken));

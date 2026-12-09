@@ -263,14 +263,14 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var withdrawalIsIndependent = source is AssembleeVotes.Source or SenatVotes.Source or DecpConnector.Source
             or EntrepriseConnector.Source or CanonicalBodaccMandates.Source
             or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource;
-        if (!withdrawalIsIndependent)
-        {
-            await connection.ExecuteAsync(new CommandDefinition(
-                """
-                INSERT INTO ingestion.source (key) VALUES (@source) ON CONFLICT DO NOTHING;
-                SELECT revision FROM ingestion.source WHERE key = @source FOR UPDATE
-                """, new { source }, transaction, cancellationToken: cancellationToken));
-        }
+        // A withdrawal must observe any projection already in flight for this source.
+        // Independent withdrawals only need to prevent a source publication from advancing.
+        var sourceLock = withdrawalIsIndependent ? " FOR SHARE" : " FOR UPDATE";
+        await connection.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO ingestion.source (key) VALUES (@source) ON CONFLICT DO NOTHING;
+            SELECT revision FROM ingestion.source WHERE key = @source
+            """ + sourceLock, new { source }, transaction, cancellationToken: cancellationToken));
         if (source == HatvpConnector.Source)
             await GovernmentIdentityProjection.CaptureHatvpWithdrawalAsync(connection, transaction, scope, key, cancellationToken);
 
@@ -368,7 +368,11 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                     connection, transaction, parliamentarySubjects, cancellationToken);
         }
         if (inserted > 0 && withdrawalIsIndependent)
+        {
+            upstreamIdentityChanged |= await NominalDecisionProjection.RefreshWithdrawalsAsync(
+                connection, transaction, source, scope, key, cancellationToken, requireAffectedEvidence: true);
             await ExactIdentityResolution.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
+        }
 
         if (inserted > 0)
         {

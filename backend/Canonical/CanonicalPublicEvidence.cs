@@ -178,11 +178,13 @@ internal sealed class CanonicalPublicEvidence(NpgsqlDataSource dataSource)
     private const string DecisionPublication = """
         AND EXISTS (
             SELECT FROM read_model.nominal_decision AS decision
-            CROSS JOIN LATERAL read_model.resolve_graph_node(decision.subject_id) AS subject
-            JOIN knowledge.source_projection AS published ON published.source = candidate.source
             WHERE (decision.observation_id, decision.source, decision.revision) =
                 (candidate.id, candidate.source, candidate.revision)
-              AND candidate.publication_scope = '' AND candidate.revision <= published.revision
+              AND CASE WHEN candidate.publication_scope <> '' THEN true ELSE EXISTS (
+                  SELECT FROM knowledge.source_projection AS published
+                  CROSS JOIN LATERAL read_model.resolve_graph_node(decision.subject_id) AS subject
+                  WHERE published.source = candidate.source AND candidate.revision <= published.revision
+              ) END
         )
         """;
 

@@ -9,7 +9,7 @@ internal static class NominalDecisionProjection
     public static async Task ApplyBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid importId, string source, long revision, bool incremental, Guid baselineId, CancellationToken token)
     {
-        var parameters = new { importId, source, revision, incremental, baselineId, scope = "" };
+        var parameters = new { importId, source, revision, incremental, baselineId, scope = "", previousRevision = revision };
         if (incremental)
         {
             await connection.ExecuteAsync(new CommandDefinition(
@@ -28,19 +28,33 @@ internal static class NominalDecisionProjection
             parameters, transaction, cancellationToken: token));
     }
 
-    public static async Task ApplyScopedClaimsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid importId, string source, string scope, CancellationToken token)
+    public static async Task<bool> StageScopeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid importId, string source, string scope, long revision, long previousRevision, CancellationToken token)
     {
+        var parameters = new { importId, source, scope, revision, previousRevision, incremental = false };
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasScopedNominalWork,
+                parameters, transaction, cancellationToken: token)))
+            return false;
+
+        await BeginAsync(connection, transaction, token);
         await IndexReferencesAsync(connection, transaction, importId, token);
-        await connection.ExecuteAsync(new CommandDefinition(CaptureScopeClaims + CaptureScopeClaimants + ReplaceScopeClaims +
-            WriteReferenceClaims + WriteDatedClaims + CaptureScopeClaims, new { importId, source, scope }, transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(
+            CaptureScopeClaims + CaptureScopeClaimants + CaptureScopedDecisions +
+            ReplaceScopeClaims + RemoveScopedDecisions + WriteDecisions + WriteReferenceClaims + WriteDatedClaims +
+            CaptureScopeClaims + CaptureScopedDecisions, parameters, transaction, cancellationToken: token));
+        return true;
     }
 
     public static async Task<bool> RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        string source, string scope, string key, CancellationToken token)
+        string source, string scope, string key, CancellationToken token, bool requireAffectedEvidence = false)
     {
+        var parameters = new { source, scope, key };
+        if (requireAffectedEvidence && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                HasAffectedWithdrawal, parameters, transaction, cancellationToken: token)))
+            return false;
+
         await BeginAsync(connection, transaction, token);
-        await connection.ExecuteAsync(new CommandDefinition(CaptureWithdrawal, new { source, scope, key }, transaction,
+        await connection.ExecuteAsync(new CommandDefinition(CaptureWithdrawal, parameters, transaction,
             cancellationToken: token));
         if (source == EthicsConnector.Source)
             await connection.ExecuteAsync(new CommandDefinition(CatalogueWithdrawal + CaptureDependentClaims,
@@ -100,14 +114,62 @@ internal static class NominalDecisionProjection
 
     private sealed record ReferenceArray(long Id, Array References);
 
+    private const string HasScopedNominalWork = """
+        SELECT EXISTS (
+            SELECT FROM ingestion.batch AS batch
+            JOIN ingestion.nominal_decision_observation AS decision ON decision.batch_id = batch.id
+            WHERE batch.source = @source AND batch.publication_scope = @scope
+              AND batch.revision IN (@previousRevision, @revision)
+            UNION ALL
+            SELECT FROM ingestion.position_observation AS position
+            JOIN ingestion.observation AS proof ON proof.id = position.observation_id
+            WHERE position.batch_id = @importId AND (cardinality(proof.document_references) > 0 OR EXISTS (
+                SELECT FROM knowledge.dated_appointment_claim_input AS claim
+                WHERE claim.observation_id = position.observation_id
+            ))
+            UNION ALL
+            SELECT FROM ingestion.batch AS batch
+            JOIN ingestion.position_observation AS position ON position.batch_id = batch.id
+            WHERE batch.source = @source AND batch.publication_scope = @scope AND batch.revision = @previousRevision
+              AND (EXISTS (SELECT FROM knowledge.identity_reference_claim AS claim WHERE claim.observation_id = position.observation_id)
+                OR EXISTS (SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.observation_id = position.observation_id))
+        );
+        """;
+
     private const string CaptureSourceReferences = """
         INSERT INTO nominal_changed_reference (id)
-        SELECT text_id FROM read_model.projected_nominal_decision WHERE source = @source
-        UNION
-        SELECT article_id FROM read_model.projected_nominal_decision WHERE source = @source AND article_id <> ''
-        UNION
-        SELECT text_id || '#' || article_id
-        FROM read_model.projected_nominal_decision WHERE source = @source AND article_id <> ''
+        SELECT DISTINCT reference.id
+        FROM read_model.projected_nominal_decision AS decision
+        JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (decision.source, decision.revision)
+        CROSS JOIN LATERAL (VALUES (decision.text_id), (decision.article_id),
+            (decision.text_id || '#' || NULLIF(decision.article_id, ''))) AS reference(id)
+        WHERE decision.source = @source AND batch.publication_scope = '' AND reference.id <> ''
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string CaptureScopedDecisions = """
+        WITH decisions AS MATERIALIZED (
+            SELECT decision.text_id, decision.article_id, decision.normalized_name, detail.decision_kind
+            FROM ingestion.batch AS batch
+            JOIN ingestion.nominal_decision_observation AS detail ON detail.batch_id = batch.id
+            JOIN read_model.projected_nominal_decision AS decision ON decision.observation_id = detail.observation_id
+            WHERE batch.source = @source AND batch.publication_scope = @scope
+              AND batch.revision IN (@previousRevision, @revision)
+        ), captured_references AS (
+            INSERT INTO nominal_changed_reference (id)
+            SELECT DISTINCT reference.id
+            FROM decisions AS decision
+            CROSS JOIN LATERAL (VALUES (decision.text_id), (decision.article_id),
+                (decision.text_id || '#' || NULLIF(decision.article_id, ''))) AS reference(id)
+            WHERE reference.id <> ''
+            ON CONFLICT DO NOTHING
+        )
+        INSERT INTO nominal_changed_name (name)
+        SELECT DISTINCT decision.normalized_name
+        FROM decisions AS decision
+        WHERE decision.decision_kind = 'fin_fonctions' OR EXISTS (
+            SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
+        )
         ON CONFLICT DO NOTHING;
         """;
 
@@ -117,7 +179,8 @@ internal static class NominalDecisionProjection
         FROM knowledge.identity_reference_claim AS claim
         JOIN ingestion.observation AS observation ON observation.id = claim.observation_id
         JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
-        WHERE claim.source = @source AND batch.publication_scope = @scope
+        WHERE claim.source = @source AND batch.source = @source AND batch.publication_scope = @scope
+          AND (@scope = '' OR batch.revision IN (@previousRevision, @revision))
         ON CONFLICT DO NOTHING;
         """;
 
@@ -131,7 +194,8 @@ internal static class NominalDecisionProjection
         ) AS claim
         JOIN ingestion.observation AS observation ON observation.id = claim.observation_id
         JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
-        WHERE batch.publication_scope = @scope
+        WHERE batch.source = @source AND batch.publication_scope = @scope
+          AND (@scope = '' OR batch.revision IN (@previousRevision, @revision))
         ON CONFLICT DO NOTHING;
         """;
 
@@ -207,20 +271,23 @@ internal static class NominalDecisionProjection
         DELETE FROM knowledge.identity_reference_claim AS claim
         USING ingestion.observation AS observation, ingestion.batch AS batch
         WHERE claim.source = @source AND claim.observation_id = observation.id
-          AND batch.id = observation.batch_id AND batch.publication_scope = @scope;
+          AND batch.id = observation.batch_id AND batch.source = @source AND batch.publication_scope = @scope
+          AND (@scope = '' OR batch.revision = @previousRevision);
 
         DELETE FROM knowledge.dated_appointment_claim AS claim
         USING ingestion.observation AS observation, ingestion.batch AS batch
         WHERE claim.source = @source AND claim.observation_id = observation.id
-          AND batch.id = observation.batch_id AND batch.publication_scope = @scope;
+          AND batch.id = observation.batch_id AND batch.source = @source AND batch.publication_scope = @scope
+          AND (@scope = '' OR batch.revision = @previousRevision);
         """;
 
     private const string CaptureDecisionNames = """
         INSERT INTO nominal_changed_name (name)
         SELECT DISTINCT decision.normalized_name
         FROM read_model.projected_nominal_decision AS decision
+        JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (decision.source, decision.revision)
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
-        WHERE decision.source = @source AND (detail.decision_kind = 'fin_fonctions' OR EXISTS (
+        WHERE decision.source = @source AND batch.publication_scope = '' AND (detail.decision_kind = 'fin_fonctions' OR EXISTS (
             SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
         ))
         ON CONFLICT DO NOTHING;
@@ -231,74 +298,63 @@ internal static class NominalDecisionProjection
         SELECT DISTINCT decision.normalized_name
         FROM nominal_touched_article AS article
         JOIN read_model.projected_nominal_decision AS decision ON decision.text_id = article.text_id
+        JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (decision.source, decision.revision)
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
-        WHERE decision.source = @source AND ((detail.decision_kind = 'fin_fonctions' AND decision.article_id = article.article_id)
+        WHERE decision.source = @source AND batch.publication_scope = ''
+          AND ((detail.decision_kind = 'fin_fonctions' AND decision.article_id = article.article_id)
             OR ((decision.article_id = article.article_id OR detail.government_act_silent) AND EXISTS (
                 SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
             )))
         ON CONFLICT DO NOTHING;
         """;
 
-    private const string CaptureWithdrawal = """
+    private const string AffectedWithdrawalClaims = """
         WITH claims AS (
             SELECT observation_id, source, reference_id, NULL::uuid AS claimant_id FROM knowledge.identity_reference_claim
             UNION ALL
             SELECT observation_id, source, NULL::text, claimant_id FROM knowledge.dated_appointment_claim
-        ), affected AS MATERIALIZED (
-            SELECT claim.reference_id, claim.claimant_id
-            FROM claims AS claim
-            JOIN read_model.projected_position AS assignment ON assignment.observation_id = claim.observation_id
-            JOIN ingestion.position_observation AS detail ON detail.observation_id = assignment.observation_id
-            JOIN ingestion.batch AS edition ON edition.id = detail.batch_id
-            WHERE claim.source = @source AND EXISTS (
-                SELECT FROM (
-                    SELECT assignment.observation_id
-                    UNION ALL
-                    SELECT local.observation_id
-                    FROM knowledge.identity_evidence AS local
-                    JOIN ingestion.observation AS endpoint ON (endpoint.id, endpoint.batch_id) = (local.observation_id, edition.id)
-                    WHERE local.entity_id IN (assignment.person_id, assignment.organization_id)
-                    UNION ALL
-                    SELECT representative.observation_id
-                    FROM read_model.projected_identity AS representative
-                    JOIN ingestion.batch AS represented ON (represented.source, represented.revision) =
-                        (representative.source, representative.revision) AND represented.publication_scope = ''
-                    WHERE edition.publication_scope = ''
-                      AND representative.entity_id IN (assignment.person_id, assignment.organization_id)
-                ) AS supporting
-                JOIN ingestion.observation AS proof ON proof.id = supporting.observation_id
-                JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
-                LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
-                WHERE (@scope = 'document' AND EXISTS (
-                          SELECT FROM ingestion.withdrawn_document AS withdrawal
-                          WHERE withdrawal.id IN (batch.document_id, linked.document_id)
-                            AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
-                      ))
-                   OR (@scope = 'observation' AND @key IN (proof.external_id, proof.source_record_id))
-                   OR EXISTS (
-                       SELECT FROM ingestion.observation_withdrawal_key AS alias
-                       WHERE alias.observation_id = proof.id AND (alias.scope, alias.external_id) = (@scope, @key)
-                   )
-            )
-        ), captured_references AS (
-            INSERT INTO nominal_changed_reference (id)
-            SELECT reference_id FROM affected WHERE reference_id IS NOT NULL
-            ON CONFLICT DO NOTHING
         )
-        INSERT INTO nominal_changed_claimant (id)
-        SELECT claimant_id FROM affected WHERE claimant_id IS NOT NULL
-        UNION ALL
-        SELECT identity.id FROM knowledge.identity AS identity
-        WHERE @source = 'dila' AND @scope = 'observation'
-          AND starts_with(@key, 'canonical:person:')
-          AND (identity.source, identity.kind, identity.source_entity_id) =
-              (@source, 'person', substr(@key, length('canonical:person:') + 1))
-        ON CONFLICT DO NOTHING;
+        SELECT claim.reference_id, claim.claimant_id
+        FROM claims AS claim
+        JOIN read_model.projected_position AS assignment ON assignment.observation_id = claim.observation_id
+        JOIN ingestion.position_observation AS detail ON detail.observation_id = assignment.observation_id
+        JOIN ingestion.batch AS edition ON edition.id = detail.batch_id
+        WHERE claim.source = @source AND EXISTS (
+            SELECT FROM (
+                SELECT assignment.observation_id
+                UNION ALL
+                SELECT local.observation_id
+                FROM knowledge.identity_evidence AS local
+                JOIN ingestion.observation AS endpoint ON (endpoint.id, endpoint.batch_id) = (local.observation_id, edition.id)
+                WHERE local.entity_id IN (assignment.person_id, assignment.organization_id)
+                UNION ALL
+                SELECT representative.observation_id
+                FROM read_model.projected_identity AS representative
+                JOIN ingestion.batch AS represented ON (represented.source, represented.revision) =
+                    (representative.source, representative.revision) AND represented.publication_scope = ''
+                WHERE edition.publication_scope = ''
+                  AND representative.entity_id IN (assignment.person_id, assignment.organization_id)
+            ) AS supporting
+            JOIN ingestion.observation AS proof ON proof.id = supporting.observation_id
+            JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
+            LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+            WHERE (@scope = 'document' AND EXISTS (
+                      SELECT FROM ingestion.withdrawn_document AS withdrawal
+                      WHERE withdrawal.id IN (batch.document_id, linked.document_id)
+                        AND withdrawal.source = @source AND withdrawal.withdrawal_key = @key
+                  ))
+               OR (@scope = 'observation' AND @key IN (proof.external_id, proof.source_record_id))
+               OR EXISTS (
+                   SELECT FROM ingestion.observation_withdrawal_key AS alias
+                   WHERE alias.observation_id = proof.id AND (alias.scope, alias.external_id) = (@scope, @key)
+               )
+        )
+        """;
 
-        CREATE TEMP TABLE nominal_withdrawn_decision ON COMMIT DROP AS
+    private const string AffectedWithdrawalDecisions = """
         SELECT decision.text_id, decision.article_id, decision.normalized_name, detail.decision_kind
         FROM read_model.projected_nominal_decision AS decision
-        JOIN read_model.projected_identity AS subject ON subject.entity_id = decision.subject_id
+        LEFT JOIN read_model.projected_identity AS subject ON subject.entity_id = decision.subject_id
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
         WHERE decision.source = @source AND (
             (@scope = 'document' AND (@key IN (decision.text_id, decision.article_id)
@@ -318,8 +374,48 @@ internal static class NominalDecisionProjection
                 WHERE alias.observation_id IN (decision.observation_id, subject.observation_id)
                   AND (alias.scope, alias.external_id) = (@scope, @key)
             )
-        );
+            OR EXISTS (
+                SELECT FROM ingestion.batch AS batch
+                JOIN ingestion.person_observation AS person ON (person.batch_id, person.source_entity_id) = (batch.id, detail.person_key)
+                JOIN ingestion.observation AS endpoint ON endpoint.id = person.observation_id
+                WHERE batch.id = detail.batch_id AND batch.publication_scope <> '' AND (
+                    (@scope = 'observation' AND @key IN (endpoint.external_id, endpoint.source_record_id))
+                    OR EXISTS (
+                        SELECT FROM ingestion.observation_withdrawal_key AS alias
+                        WHERE alias.observation_id = endpoint.id AND (alias.scope, alias.external_id) = (@scope, @key)
+                    )
+                    OR (@scope = 'document' AND EXISTS (
+                        SELECT FROM ingestion.observation_document AS linked
+                        JOIN ingestion.withdrawn_document AS withdrawal ON withdrawal.id = linked.document_id
+                        WHERE linked.observation_id IN (decision.observation_id, endpoint.id)
+                          AND (withdrawal.source, withdrawal.withdrawal_key) = (@source, @key)
+                    ))
+                )
+            )
+        )
+        """;
 
+    private const string HasAffectedWithdrawal = "SELECT EXISTS (SELECT FROM (\n" + AffectedWithdrawalClaims +
+        ") AS claim UNION ALL SELECT FROM (\n" + AffectedWithdrawalDecisions + ") AS decision);";
+
+    private const string CaptureWithdrawal = "WITH affected AS MATERIALIZED (\n" + AffectedWithdrawalClaims + """
+        ), captured_references AS (
+            INSERT INTO nominal_changed_reference (id)
+            SELECT reference_id FROM affected WHERE reference_id IS NOT NULL
+            ON CONFLICT DO NOTHING
+        )
+        INSERT INTO nominal_changed_claimant (id)
+        SELECT claimant_id FROM affected WHERE claimant_id IS NOT NULL
+        UNION ALL
+        SELECT identity.id FROM knowledge.identity AS identity
+        WHERE @source = 'dila' AND @scope = 'observation'
+          AND starts_with(@key, 'canonical:person:')
+          AND (identity.source, identity.kind, identity.source_entity_id) =
+              (@source, 'person', substr(@key, length('canonical:person:') + 1))
+        ON CONFLICT DO NOTHING;
+
+        CREATE TEMP TABLE nominal_withdrawn_decision ON COMMIT DROP AS
+        """ + "\n" + AffectedWithdrawalDecisions + ";\n" + """
         INSERT INTO nominal_changed_reference (id)
         SELECT reference.id
         FROM nominal_withdrawn_decision AS decision
@@ -353,7 +449,7 @@ internal static class NominalDecisionProjection
                         SELECT FROM ingestion.nominal_article_scope AS later_article
                         JOIN ingestion.batch AS later_batch ON later_batch.id = later_article.batch_id
                         WHERE (later_article.text_id, later_article.article_id) = (article.text_id, article.article_id)
-                          AND later_article.published_on IS NULL AND later_batch.source = @source
+                          AND later_article.published_on IS NULL AND later_batch.source = @source AND later_batch.publication_scope = ''
                           AND later_batch.revision < baseline.revision
                           AND later_batch.edition_order > batch.edition_order
                           AND later_batch.edition_order <= baseline.edition_order
@@ -397,8 +493,9 @@ internal static class NominalDecisionProjection
         SELECT DISTINCT decision.normalized_name
         FROM advanced
         JOIN read_model.projected_nominal_decision AS decision ON decision.source = @source AND decision.text_id = advanced.text_id
+        JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (decision.source, decision.revision)
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
-        WHERE detail.cabinet_issuer IS NOT NULL AND EXISTS (
+        WHERE batch.publication_scope = '' AND detail.cabinet_issuer IS NOT NULL AND EXISTS (
             SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
         )
         ON CONFLICT DO NOTHING;
@@ -413,12 +510,12 @@ internal static class NominalDecisionProjection
         JOIN read_model.projected_nominal_decision AS decision ON decision.source = edition.source
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
         JOIN ingestion.batch AS proof ON proof.id = detail.batch_id
-        WHERE edition.id = @importId AND edition.source = 'jorf' AND detail.cabinet_issuer IS NOT NULL
+        WHERE edition.id = @importId AND edition.source = 'jorf' AND proof.publication_scope = '' AND detail.cabinet_issuer IS NOT NULL
           AND (edition.edition_order, edition.revision) > (proof.edition_order, proof.revision)
           AND (NOT edition.nominal_text_scope_complete OR EXISTS (
               SELECT FROM ingestion.batch AS legacy
               WHERE legacy.source = edition.source AND legacy.edition_order = edition.edition_order
-                AND legacy.publication_mode = 'incremental' AND NOT legacy.nominal_text_scope_complete
+                AND legacy.publication_scope = '' AND legacy.publication_mode = 'incremental' AND NOT legacy.nominal_text_scope_complete
           ))
           AND EXISTS (
               SELECT FROM knowledge.dated_appointment_claim AS claim WHERE claim.normalized_name = decision.normalized_name
@@ -436,31 +533,51 @@ internal static class NominalDecisionProjection
         ON CONFLICT DO NOTHING;
         """;
 
-    // Both deletes read the same snapshot. Ignore the articles removed by the first delete when checking for another use.
+    // Both deletes read the same snapshot. Exclude the retired decisions when checking for remaining whole-source support.
     private const string RemoveTouchedDecisions = """
         WITH removed AS (
             DELETE FROM read_model.projected_nominal_decision AS decision
-            USING nominal_touched_article AS article
+            USING nominal_touched_article AS article, ingestion.batch AS batch
             WHERE decision.source = @source
               AND (decision.text_id, decision.article_id) = (article.text_id, article.article_id)
-            RETURNING decision.subject_id
+              AND (batch.source, batch.revision) = (decision.source, decision.revision) AND batch.publication_scope = ''
+            RETURNING decision.observation_id, decision.subject_id
+        ), retired AS (
+            DELETE FROM read_model.projected_identity AS person
+            USING ingestion.batch AS batch
+            WHERE person.source = @source AND person.entity_id IN (SELECT subject_id FROM removed)
+              AND (batch.source, batch.revision) = (person.source, person.revision) AND batch.publication_scope = ''
+              AND NOT EXISTS (
+                  SELECT FROM read_model.projected_nominal_decision AS decision
+                  JOIN ingestion.batch AS proof ON (proof.source, proof.revision) = (decision.source, decision.revision)
+                  WHERE decision.subject_id = person.entity_id AND proof.publication_scope = ''
+                    AND NOT EXISTS (SELECT FROM removed WHERE removed.observation_id = decision.observation_id)
+              )
+              AND NOT EXISTS (
+                  SELECT FROM read_model.projected_position AS position
+                  JOIN ingestion.batch AS proof ON (proof.source, proof.revision) = (position.source, position.revision)
+                  WHERE position.person_id = person.entity_id AND proof.publication_scope = ''
+              )
+            RETURNING person.entity_id
         )
-        DELETE FROM read_model.projected_identity AS person
-        WHERE person.source = @source AND person.entity_id IN (SELECT subject_id FROM removed)
-          AND NOT EXISTS (
-              SELECT FROM read_model.projected_nominal_decision AS decision
-              WHERE decision.subject_id = person.entity_id AND (decision.source <> @source OR NOT EXISTS (
-                  SELECT FROM nominal_touched_article AS article
-                  WHERE (article.text_id, article.article_id) = (decision.text_id, decision.article_id)
-              ))
-          )
-          AND NOT EXISTS (
-              SELECT FROM read_model.projected_position AS position WHERE position.person_id = person.entity_id
-          );
+        INSERT INTO removed_source_representative (id)
+        SELECT entity_id FROM retired
+        WHERE EXISTS (SELECT FROM knowledge.scope_projection WHERE source = @source)
+        ON CONFLICT DO NOTHING;
+        """;
+
+    private const string RemoveScopedDecisions = """
+        DELETE FROM read_model.projected_nominal_decision AS decision
+        USING ingestion.batch AS batch, ingestion.nominal_decision_observation AS detail
+        WHERE (batch.source, batch.publication_scope, batch.revision) = (@source, @scope, @previousRevision)
+          AND detail.batch_id = batch.id AND decision.observation_id = detail.observation_id;
         """;
 
     private const string RemoveSnapshot = ReplaceScopeClaims + """
-        DELETE FROM read_model.projected_nominal_decision WHERE source = @source;
+        DELETE FROM read_model.projected_nominal_decision AS decision
+        USING ingestion.batch AS batch
+        WHERE (batch.source, batch.revision) = (decision.source, decision.revision)
+          AND decision.source = @source AND batch.publication_scope = '';
         DELETE FROM knowledge.nominal_article_revision WHERE source = @source;
         DELETE FROM knowledge.nominal_text_revision WHERE source = @source;
         """;
@@ -504,7 +621,7 @@ internal static class NominalDecisionProjection
         """;
 
     private const string PublishTouchedPeople = """
-        INSERT INTO read_model.projected_identity (
+        INSERT INTO read_model.projected_identity AS present (
             entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
             source, source_entity_id, revision, document_id, document_key)
         SELECT DISTINCT projected.subject_id, 'person', btrim(concat_ws(' ', person.given_name, person.family_name)),
@@ -516,7 +633,15 @@ internal static class NominalDecisionProjection
         JOIN ingestion.person_observation AS person ON person.batch_id = detail.batch_id AND person.source_entity_id = detail.person_key
         JOIN ingestion.observation AS observation ON observation.id = person.observation_id
         WHERE detail.batch_id = @importId AND observation.visibility = 'public'
-        ON CONFLICT (entity_id) DO NOTHING;
+        ON CONFLICT (entity_id) DO UPDATE
+        SET display_name = EXCLUDED.display_name, normalized_name = EXCLUDED.normalized_name,
+            observation_id = EXCLUDED.observation_id, external_id = EXCLUDED.external_id,
+            source_record_id = EXCLUDED.source_record_id, revision = EXCLUDED.revision,
+            document_id = EXCLUDED.document_id, document_key = EXCLUDED.document_key
+        WHERE EXISTS (
+            SELECT FROM ingestion.batch AS batch
+            WHERE (batch.source, batch.revision) = (present.source, present.revision) AND batch.publication_scope <> ''
+        ) AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = EXCLUDED.observation_id);
         """;
 
     private const string WriteReferenceClaims = """
