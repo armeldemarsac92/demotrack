@@ -1592,13 +1592,23 @@ L’arbre applicatif `01ac78e` reprend la bascule PostgreSQL de `7ed1dddefd23a55
 
 Le dernier passage de `quality` sur cet arbre a contrôlé les 835 rapprochements confirmés. Il a trouvé zéro preuve courante manquante, zéro écart entre les 83 preuves de nomination attendues et projetées et zéro publication en attente de reçu.
 
-La qualification des exports couvre la recherche par SIREN. Le contrôle par source seule est resté sans réponse dans le délai de huit secondes du client de test. La consultation du rapprochement depuis un déclarant reste également à qualifier. Les essais de performance PostgreSQL sur le corpus complet restent en pause.
+La qualification des exports couvre la recherche par SIREN. Le contrôle par source seule est resté sans réponse dans le délai de huit secondes du client de test. Les essais de performance PostgreSQL sur le corpus complet restent en pause.
+
+### Accès aux preuves depuis une fiche de déclarant
+
+Sur l’arbre `7cc47e5` et la copie restaurée, le contrôle a sélectionné deux rapprochements HATVP avec une fiche parlementaire et un rapprochement entre un avis de mobilité et une nomination JORF. Les paires déjà publiées ont été ordonnées dans chaque groupe par l’empreinte de leurs identifiants. Pour chaque paire, les deux fiches renvoient à la même identité canonique dans l’API. Un identifiant de fiche inconnu renvoie HTTP 404.
+
+Depuis les trois fiches de déclarants, le volet de rapprochement s’ouvre dans le navigateur. Sur chacun des deux rapprochements parlementaires, il affiche quatre pièces et pointe vers le XML correspondant. Les deux XML ont répondu HTTP 200 et leurs empreintes concordent avec celles conservées. Sur la fiche de mobilité, le volet affiche l’avis HATVP, l’article de nomination et le passage qui identifie l’autorité signataire. Le PDF de l’avis a répondu HTTP 200 et son empreinte concorde. Les deux URL Légifrance ont répondu HTTP 403 lors de l’accès direct depuis l’environnement de qualification. L’onglet « Décisions officielles » de la fiche donne accès au permalien public où le même extrait JORF archivé est lisible.
+
+### Continuité des preuves biographiques
 
 Les collectes biographiques Écologie et Bercy utilisent les désignations attestées dans les notices. La collecte des sept notices de l’index Écologie a publié 31 fonctions et 23 organismes. Vingt des 23 clés de la première collecte ont été reprises. Un ancien localisateur d’élément peut être relié à une proposition datée si le rôle et l’organisme concordent et que la correspondance est unique. Pour un mandat territorial, le rapprochement tient compte du libellé de la collectivité et des précisions de lieu attestées. L’ensemble de l’historique doit rester compatible avec les précisions explicites.
 
 Le nom développé d’un sigle doit être attesté sans ambiguïté dans la même édition de la notice. Une désignation locale conserve son propre organisme. Les preuves conservent les localisateurs des différentes mentions d’une même fonction. En qualification, un retrait par ancienne clé d’organisme a masqué les quatre fonctions de l’organisme et celle de l’antenne que cette clé couvrait. Un retrait par ancienne clé de la fonction locale a masqué cette seule fonction. Trois clés historiques demandent encore une preuve de continuité.
 
 Le flux complet de Bercy a fourni 116 communiqués et trois nominations vérifiables. Un retrait simulé par ancienne clé d’organisme a masqué la fonction correspondante et laissé les deux autres fonctions visibles.
+
+### Provenance des annexes du Sénat
 
 La revue des annexes du Sénat a relevé une provenance imprécise pour les pièces choisies par un opérateur. Lorsqu’une annexe choisie manuellement est lue par une tâche planifiée, le lot enregistre désormais `manual_import` et garde le mode de sélection `manual`. Les documents découverts dans le catalogue gardent leur provenance planifiée. Pour les lots antérieurs, le mode de sélection conservé dans `ingestion.senate_hearing_collection` doit être vérifié avant de compter une découverte autonome. Le contrôle du corpus restauré n’a trouvé aucune première introduction planifiée portant un mode de sélection manuel pour cette source.
 
