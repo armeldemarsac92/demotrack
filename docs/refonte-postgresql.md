@@ -1109,6 +1109,10 @@ Le lecteur HATVP 28 extrait les projets auprès d’une société décrite dans 
 
 Le contrôle du stock JORF a confirmé la présence du texte signé et de l’article de nomination du premier dossier. Le lecteur 21 reconnaît la casse du titre de composition du cabinet et les intertitres « Pôle » dans un article où le contexte signé a été établi. La migration 200 prolonge l’application des clés de retrait aux mêmes octets. [Arrêté de composition du cabinet du Premier ministre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000049171712)
 
+Le rejeu fonctionnel de l’archive officielle du 8 novembre 2026 a publié 80 826 observations en révision 8 et reçu l’acquittement RabbitMQ. Après reconstruction avec le worker corrigé, le résolveur a relié l’avis 2024-A-275 à l’article signé `JORFARTI000049171714`, qui fixe la prise de fonction au 5 février 2024. Un contrôle a retrouvé les clés de retrait des lecteurs 20 et 21 pour les mêmes octets et la même année. [Article de nomination](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000049171714)
+
+La migration 201 permet de rechercher une attestation sur le site d’un employeur dont l’unité légale est vérifiée quand le projet et le poste déclaré utilisent des intitulés différents. La file a sélectionné une demande et lu la carte d’équipe de Taddeo, dont les mentions légales confirment le SIREN 534389309. La révision 7 a été acquittée. L’API présente le poste de consultant senior observé le 9 décembre 2026, avec des dates de début et de fin inconnues. L’avis, la carte d’équipe et le registre publient trois intitulés distincts. Le rapprochement avec la mention de représentation d’intérêts reste en attente. [Page d’équipe](https://www.taddeo.fr/#collaborateurs) · [Mentions légales](https://www.taddeo.fr/mentions-legales/) · [Fiche du registre](https://www.hatvp.fr/fiche-organisation/?organisation=534389309)
+
 ### Démarrage sur base vierge et vérification des anciens imports
 
 Sur l’arbre `12e7151`, la commande de migration a appliqué 199 fichiers jusqu’à `200_jorf_reader_21_withdrawal_keys.sql` sur une base PostgreSQL vierge. L’API a démarré et sa route `/health` a répondu HTTP 200 avec l’état `ready`.
