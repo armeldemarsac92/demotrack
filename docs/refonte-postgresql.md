@@ -1138,6 +1138,12 @@ Le décompte de deux porte sur les parcours dont toutes les étapes de découver
 
 Le registre partagé conserve les décisions et leurs pièces. La projection appelle encore des traitements distincts pour les rapprochements parlementaires, gouvernementaux et documentaires. Le bilan des carrières valide la découverte répétée sur des sources réelles. La convergence de ces autres traitements et la revue d’ensemble restent à qualifier.
 
+### Références entre avis successifs
+
+Le lecteur HATVP conserve les références nominatives aux avis antérieurs dans les pièces de la personne. Il exige un numéro d’avis, une date antérieure et le nom complet du même demandeur dans les visas. Il rapproche les deux graphies du numéro avec ou sans le code `A`. Le numéro et la date du visa restent consultables avec la pièce source. Les références aux arrêtés restent portées par la fonction qu’ils concernent.
+
+Le connecteur a relu trois PDF officiels. L’avis de 2025 porte une référence à celui du 23 novembre 2023. Les deux avis donnent le 8 novembre 2023 comme fin de fonction, et celui de 2026 donne le 7 novembre. Le corpus contient trois candidats ambigus vers le même arrêté de nomination. Le résolveur doit encore exploiter cette référence et la réconciliation des faits doit conserver la divergence des dates. [Avis de 2023](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/04/2023-A-232-Justine-Soussan.pdf) · [Avis de 2025](https://www.hatvp.fr/wordpress/wp-content/uploads/2025/06/2025-A-167-Justine-Soussan.pdf) · [Avis de 2026](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/10/2026-A-175-Justine-Soussan.pdf)
+
 ### Historique partagé des changements de preuve d’identité
 
 Les rapprochements gouvernementaux, HATVP–Parlement, Sénat–biographies et de carrière dans le lobbying transmettent au résolveur commun l’empreinte des pièces qui soutiennent chaque paire. Si cet ensemble change, le résolveur journalise une transition même quand le statut reste confirmé. Chaque ensemble de pièces est archivé sur la transition qui le porte. Un candidat concurrent peut modifier le statut d’une paire en conservant l’empreinte de ses pièces. Les règles propres aux documents gardent leurs critères d’admission et de retrait.

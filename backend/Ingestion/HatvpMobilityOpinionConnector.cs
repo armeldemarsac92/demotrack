@@ -13,7 +13,10 @@ namespace Demotrack.Ingestion;
 internal sealed record HatvpMobilityOpinion(string Sha256, DateTimeOffset CollectedAt, HatvpMobilitySubject? Subject,
     bool IsAvailable = true);
 internal sealed record HatvpMobilitySubject(string GivenName, string FamilyName, HatvpFormerOffice[] Offices,
-    HatvpPlannedMove? PlannedMove = null, HatvpDocumentedEmployment? Employment = null, HatvpDocumentedBranch? Branch = null);
+    HatvpPlannedMove? PlannedMove = null, HatvpDocumentedEmployment? Employment = null, HatvpDocumentedBranch? Branch = null)
+{
+    public string[] PriorOpinionReferences { get; init; } = [];
+}
 internal sealed record HatvpFormerOffice(string Title, string Organization, string Kind, string Locator,
     HatvpOfficeDate? StartsOn, HatvpOfficeDate? EndsOn, string[] References, bool HadCommaBeforePeriod = false);
 internal sealed record HatvpOfficeDate(DateOnly Value, string Precision, string Raw);
@@ -37,6 +40,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string HeadingPurpose = @"(?:(?:à la|au projet de) (?:mobilité|reconversion) professionnelle)";
     private const string IntroductionOpening = @"\bRend\s+l['’]avis\s+suivant\s*:\s*1\.\s+";
     private const string NamePart = @"\p{Lu}[\p{Ll}\p{M}]+(?:[-']\p{Lu}?[\p{Ll}\p{M}]+)*";
+    private const string ApplicantFamilyName = $@"(?:\p{{Lu}}')?{NamePart}";
     private const string OfficeVerb = "(?:a (?:exercé|occupé)|exerçait|occupait)";
     private const string OfficeNoun = "(?:les fonctions|le poste|l'emploi) de";
     private const string Director = @"direct(?:eur|rice)(?:(?:-| )(?:adjoint(?:e)?|général(?:e)?))?";
@@ -154,11 +158,13 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var honorific = Regex.Escape(honorificText);
         var namedApplicant = $@"{honorific} (?:{Regex.Escape(given)} )?{Regex.Escape(family)}";
         var exactApplicant = CaseInsensitive($@"\A{namedApplicant}\z");
+        var fullApplicant = CaseInsensitive($@"\A{honorific} {Regex.Escape(given)} {Regex.Escape(family)}\z");
         var secondPage = new Lazy<string?>(() => readEvidencePage?.Invoke(2));
         var introductionStart = heading.Index + heading.Length;
         var introduction = Introduction().Match(text, introductionStart);
         var usesNextPageBoundary = !introduction.Success;
         var introductionText = introduction.Groups["body"].Value;
+        var preamble = usesNextPageBoundary ? "" : text[introductionStart..introduction.Index];
         string? paginatedSecondParagraph = null;
         if (usesNextPageBoundary)
         {
@@ -168,7 +174,9 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
             introductionText = NormalizePage(paginated.Groups["body"].Value);
             paginatedSecondParagraph = paragraph;
+            preamble = NormalizePage(page[..paginated.Index]);
         }
+        var priorOpinionReferences = ReadPriorOpinionReferences(preamble, fullApplicant, number, opinionOn);
 
         var applicant = $"{honorificText} {given} {family}, ";
         if (introductionText.StartsWith(applicant, StringComparison.Ordinal) &&
@@ -177,7 +185,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         {
             var plannedMove = usesNextPageBoundary ? null : ReadPlannedMove(
                 RequestedMove().Match(introductionText[(applicant.Length + applicantOffice.Length)..]), "Page 1, paragraphe 1, phrase 1");
-            return new HatvpMobilitySubject(given, family, [publicOffice], plannedMove);
+            return new HatvpMobilitySubject(given, family, [publicOffice], plannedMove)
+            {
+                PriorOpinionReferences = priorOpinionReferences
+            };
         }
 
         var namedSubject = CaseInsensitive($@"\b(?:sur |à )la mobilité professionnelle de {honorific} {Regex.Escape(given)} {Regex.Escape(family)}(?=,|\s|$)");
@@ -187,7 +198,6 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
         var roles = introductionText[(named[0].Index + named[0].Length)..];
         var interestedParty = honorificText == "Madame" ? "l'intéressée" : "l'intéressé";
-        var fullApplicant = CaseInsensitive($@"\A{honorific} {Regex.Escape(given)} {Regex.Escape(family)}\z");
         var subject = $@"(?:{interestedParty}|{namedApplicant})";
         var explicitSubject = CaseInsensitive($@"\A(?:(?<period>{Period}),? )?(?<subject>{subject}) ");
         var offices = new List<HatvpFormerOffice>();
@@ -322,7 +332,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                 if (future.Success && (fullApplicant.IsMatch(name) ||
                     (hasContinuity && (exactApplicant.IsMatch(name) || name.Equals(interestedParty, StringComparison.OrdinalIgnoreCase)))))
                 {
-                    employment = ReadCurrentGieEmployment(currentEmployment, text[..introduction.Index], fullApplicant, number, opinionOn);
+                    employment = ReadCurrentGieEmployment(currentEmployment, preamble, fullApplicant, number, opinionOn);
                     if (employment is not null)
                     {
                         var futureSubject = future.Groups["subject"].Value;
@@ -333,7 +343,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                         {
                             move = nextRole with { OrganizationType = employment.OrganizationType, OrganizationAcronym = employment.OrganizationAcronym };
                         }
-                        return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment);
+                        return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment)
+                        {
+                            PriorOpinionReferences = priorOpinionReferences
+                        };
                     }
                 }
             }
@@ -393,7 +406,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             }
         }
         var branch = move is null ? null : ReadDocumentedBranch(project, move, text, secondPage);
-        return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment, branch);
+        return new HatvpMobilitySubject(given, family, offices.ToArray(), move, employment, branch)
+        {
+            PriorOpinionReferences = priorOpinionReferences
+        };
     }
 
     private static string? ReadPaginatedSecondParagraph(string? page, Regex applicant)
@@ -576,6 +592,29 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         return new HatvpDocumentedEmployment(scopedTitle, employer, match.Groups["type"].Value.ToLowerInvariant(), null,
             "Page 1, visas et paragraphe 2, phrases 1 et 2", acronym.Success ? acronym.Value : null);
     }
+
+    private static string[] ReadPriorOpinionReferences(string preamble, Regex fullApplicant, string number, DateOnly opinionOn)
+    {
+        var visa = VisasStart().Match(preamble);
+        if (!visa.Success)
+            return [];
+
+        var currentNumber = NormalizeOpinionNumber(number);
+        var references = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match citation in PriorApplicantOpinion().Matches(preamble, visa.Index))
+        {
+            var citedNumber = NormalizeOpinionNumber(citation.Groups["number"].Value);
+            if (citedNumber == currentNumber || !fullApplicant.IsMatch(citation.Groups["applicant"].Value) ||
+                ReadDate(citation.Groups["date"].Value) is not { Precision: "day" } date || date.Value >= opinionOn)
+                continue;
+
+            references.Add(FormattableString.Invariant($"hatvp-mobility-opinion:{citedNumber}:{date.Value:yyyy-MM-dd}"));
+        }
+        return references.Order(StringComparer.Ordinal).ToArray();
+    }
+
+    private static string NormalizeOpinionNumber(string number) =>
+        number.ToUpperInvariant().Replace("-A-", "-", StringComparison.Ordinal);
 
     private static HatvpDocumentedBranch? ReadDocumentedBranch(Match project, HatvpPlannedMove move, string firstPage,
         Lazy<string?> secondPage)
@@ -840,7 +879,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private static Regex CaseInsensitive(string pattern) =>
         new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) {HeadingPurpose} de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>(?:\p{{Lu}}')?{NamePart}) (?=(?:LE PR[ÉE]SIDENT(?: PAR INT[ÉE]RIM)? DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A(?:1 )?(?<kind>Avis|Délibération) n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) du (?<date>{CalendarDate}) relati(?:f|ve) {HeadingPurpose} de (?<honorific>Madame|Monsieur) (?<given>{NamePart}) (?<family>{ApplicantFamilyName}) (?=(?:LE PR[ÉE]SIDENT(?: PAR INT[ÉE]RIM)? DE LA HAUTE AUTORIT[ÉE]|LA HAUTE AUTORIT[ÉE] POUR LA TRANSPARENCE))", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Heading();
 
     [GeneratedRegex(IntroductionOpening + @"(?<body>.+?) (?:(?<second>2\. )|(?<saisine>I\. La saisine)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
@@ -885,6 +924,11 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         $@"du (?<date>{FullDate}) relatif à la mobilité professionnelle de (?<applicant>{NamedMinister})\s*;",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PriorMobilityOpinion();
+
+    [GeneratedRegex($@"(?:\bVu\s*:\s*|(?<=; ))- l'avis n[°º] ?(?<number>{Year}-(?:[A-Z0-9]+-)?[0-9]{{1,6}}) " +
+        $@"du (?<date>{FullDate}) relatif {HeadingPurpose} de (?<applicant>(?:Madame|Monsieur) (?-i:{NamePart} {ApplicantFamilyName}))\s*;",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PriorApplicantOpinion();
 
     [GeneratedRegex($@"\G(?: (?<subject>l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) " +
         @"souhaite désormais exercer les fonctions de [\p{L}\p{M}' &,–-]{2,170} au sein de la même société\.)?" +

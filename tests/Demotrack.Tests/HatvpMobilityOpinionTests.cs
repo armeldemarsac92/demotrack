@@ -58,6 +58,36 @@ public sealed class HatvpMobilityOpinionTests
 
     private const string ExactCabinetDates = "du 1er août 2022 au 9 septembre 2024";
 
+    [Theory]
+    [InlineData("Durand", "à la")]
+    [InlineData("D’Auger", "au projet de")]
+    public void PreservesPriorOpinionsThatTheVisasAttributeToTheSameApplicant(string family, string purpose)
+    {
+        var page = $$"""
+            Avis n° 2026-203 du 22 septembre 2026 relatif {{purpose}} mobilité professionnelle de Madame Jeanne {{family}}
+            LE PRESIDENT DE LA HAUTE AUTORITE,
+            Vu :
+            - le code général de la fonction publique ;
+            - l’avis n° 2024-12 du 2 février 2024 relatif {{purpose}} mobilité professionnelle de Madame Jeanne {{family}} ;
+            - l’avis n° 2024-a-12 du 2 février 2024 relatif {{purpose}} mobilité professionnelle de Madame Jeanne {{family}} ;
+            - l’avis n° 2025-23 du 3 mars 2025 relatif à la mobilité professionnelle de Madame Claire {{family}} ;
+            - l’avis n° 2026-a-203 du 21 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne {{family}} ;
+            - l’avis n° 2026-208 du 25 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne {{family}} ;
+            Rend l’avis suivant :
+            1. La ministre des transports a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+            de Madame Jeanne {{family}}, qui a exercé les fonctions de conseillère technique au sein de son cabinet du 1er août 2022 au 9 septembre 2024.
+            2. La Haute Autorité a publié l’avis n° 2025-42 du 6 mars 2025 relatif à la mobilité professionnelle de Madame Jeanne {{family}}.
+            I. La saisine
+            """;
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(), new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+
+        var person = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
+        Assert.Equal(["hatvp-mobility-opinion:2024-12:2024-02-02"], person.Evidence.References);
+        Assert.Equal("Page 1, titre, visas et paragraphe 1", person.Evidence.Locator);
+        Assert.Empty(Assert.Single(snapshot.Observations.OfType<PositionObservation>()).Evidence.References);
+    }
+
     private const string PaginatedCabinetIntroduction = """
         1
         Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne Durand
@@ -1300,8 +1330,8 @@ public sealed class HatvpMobilityOpinionTests
         var legacyKey = $"{first.Document.ExternalId}:office:{legacyHash}";
         Assert.NotEqual(legacyKey, firstPosition.Evidence.ExternalId);
         Assert.Contains(new ObservationWithdrawalKey("observation", legacyKey), firstPosition.Evidence.WithdrawalKeys!);
-        Assert.Equal("rules:28:2026-09-22", first.Document.Version);
-        Assert.Equal("rules:28:2026-09-23", second.Document.Version);
+        Assert.Equal($"rules:{HatvpMobilityOpinionObservations.MappingVersion}:2026-09-22", first.Document.Version);
+        Assert.Equal($"rules:{HatvpMobilityOpinionObservations.MappingVersion}:2026-09-23", second.Document.Version);
         Assert.Equal(first.Document.Sha256, second.Document.Sha256);
     }
 

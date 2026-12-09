@@ -8,7 +8,7 @@ namespace Demotrack.Canonical;
 internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConnector connector)
 {
     public const string Source = HatvpMobilityOpinionConnector.Source;
-    internal const int MappingVersion = 28;
+    internal const int MappingVersion = 29;
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
     public static bool IsCandidate(EthicsOpinionObservation opinion) =>
@@ -45,8 +45,10 @@ internal sealed class HatvpMobilityOpinionObservations(HatvpMobilityOpinionConne
                 new("observation", scope)
             };
             ObservationWithdrawalKey[] officeKeys = [..documentKeys, new("observation", personKey)];
-            observations.Add(new PersonObservation(new ObservationEvidence(personKey, "Page 1, titre et paragraphe 1",
-                "official_record", opinion.OpinionOn, [], WithdrawalKeys: documentKeys), personKey,
+            var subjectLocator = subject.PriorOpinionReferences.Length == 0 ? "Page 1, titre et paragraphe 1"
+                : "Page 1, titre, visas et paragraphe 1";
+            observations.Add(new PersonObservation(new ObservationEvidence(personKey, subjectLocator,
+                "official_record", opinion.OpinionOn, subject.PriorOpinionReferences, WithdrawalKeys: documentKeys), personKey,
                 subject.GivenName, subject.FamilyName));
 
             var organizations = new HashSet<string>(StringComparer.Ordinal);
