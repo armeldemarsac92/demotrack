@@ -1750,6 +1750,12 @@ Une page requise qui reste inaccessible, vide ou interrompue en cours de lecture
 
 Sur la copie restaurée, une demande documentée sélectionnée par empreinte de sa clé a été rendue échue. La file ordinaire l’a reprise avec une page employeur répondant HTTP 403 dans l’essai. Elle a conservé la révision publique et le nombre de lots et d’événements, libéré le bail et enregistré l’échéance de sept jours. Les trois périmètres documentés du corpus sont restés actifs.
 
+Quand les mentions légales sont lisibles mais ne permettent pas de rattacher l’éditeur au SIREN attendu, la file enregistre `publisher-unverified`. Ce résultat indique que le contrôle s’est arrêté avant la lecture de l’équipe ou du profil. Le lot vide et le réexamen à 60 jours suivent les règles existantes. Les anciens résultats gardent leur libellé jusqu’à leur réexamen.
+
+Une demande fictive a exercé la file ordinaire sur une base isolée contre le site réel de CARBON. Ses mentions légales nomment l’éditeur sans publier son SIREN. La commande a libéré le bail, programmé le réexamen et accepté un lot vide. Le projecteur commun a traité directement l’événement d’origine, écrit son reçu et conservé zéro observation pour ce lot. Le rapport `canonical quality` affiche le motif enregistré. Les 696 tests .NET passent. [Mentions légales de CARBON](https://carbon-solar.com/mentions-legales/)
+
+Le croisement de l’export AMF du 9 décembre 2026 avec les 3 800 SIREN publics du registre du lobbying a comparé 109 SIREN distincts associés à un site HTTP(S) dans l’export. La seule concordance concernait une organisation qui déclarait déjà un site dans le registre. Ce contrôle n’a fourni aucune adresse supplémentaire pour les organisations du corpus. [Export officiel de l’AMF](https://www.data.gouv.fr/datasets/liste-des-societes-de-gestion-de-portefeuille-sgp-agreees-par-lamf)
+
 ### Reprise d’une annexe retrouvée par la recherche du Sénat
 
 Sur le corpus restauré, 16 projets disposent d’une nomination corroborée. Le registre fournit 11 pistes pour dix personnes, toutes assorties d’une preuve d’unité légale. Quatre pistes attendent encore une pièce attestant la fonction. Un projet de direction absent de cette liste possède déjà une preuve par le parcours de direction de branche.

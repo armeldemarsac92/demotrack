@@ -34,7 +34,7 @@ internal sealed class EmployerAffiliationEnrichment(NpgsqlDataSource dataSource,
 
         var website = new Uri(lead.WebsiteOrigin, UriKind.Absolute);
         var search = await connector.ReadAsync(website, lead.Siren, lead.GivenName, lead.FamilyName, lead.EmployerName, token);
-        if (search.Incomplete)
+        if (search.Status == EmployerAffiliationSearchStatus.Incomplete)
             return new EnrichmentResult("incomplete-search", TimeSpan.FromDays(7));
 
         var evidence = search.Evidence;
@@ -43,7 +43,9 @@ internal sealed class EmployerAffiliationEnrichment(NpgsqlDataSource dataSource,
         return stored.Outcome switch
         {
             "accepted" or "unchanged" when evidence is not null => new EnrichmentResult("documented", TimeSpan.FromDays(30)),
-            "accepted" or "unchanged" => new EnrichmentResult("no-documentary-claim", TimeSpan.FromDays(60)),
+            "accepted" or "unchanged" => new EnrichmentResult(
+                search.Status == EmployerAffiliationSearchStatus.PublisherUnverified
+                    ? "publisher-unverified" : "no-documentary-claim", TimeSpan.FromDays(60)),
             "superseded" => new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1)),
             _ => new EnrichmentResult(stored.Outcome)
         };

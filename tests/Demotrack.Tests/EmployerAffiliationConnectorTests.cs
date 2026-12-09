@@ -127,7 +127,7 @@ public sealed class EmployerAffiliationConnectorTests
         var (connector, _) = CreateTeamSite(cards);
 
         var search = await SearchAsync(connector);
-        Assert.False(search.Incomplete);
+        Assert.Equal(EmployerAffiliationSearchStatus.Complete, search.Status);
         Assert.Null(search.Evidence);
     }
 
@@ -178,7 +178,22 @@ public sealed class EmployerAffiliationConnectorTests
             """;
         var (connector, site) = CreateSite(legal);
 
-        Assert.Null(await ReadAsync(connector));
+        var search = await SearchAsync(connector);
+        Assert.Equal(EmployerAffiliationSearchStatus.PublisherUnverified, search.Status);
+        Assert.Null(search.Evidence);
+        Assert.Equal(["/", "/legal/"], site.RequestedPaths);
+    }
+
+    [Fact]
+    public async Task PublisherWithoutRegistrationPreventsTheRoleLookup()
+    {
+        const string legal = "<h1>Mentions légales</h1><h2>Éditeur du site</h2><p>Atelier fictif, Paris.</p>";
+        var (connector, site) = CreateSite(legal);
+
+        var search = await SearchAsync(connector);
+
+        Assert.Equal(EmployerAffiliationSearchStatus.PublisherUnverified, search.Status);
+        Assert.Null(search.Evidence);
         Assert.Equal(["/", "/legal/"], site.RequestedPaths);
     }
 
@@ -206,7 +221,7 @@ public sealed class EmployerAffiliationConnectorTests
         site.Redirects["/equipe/annuaire/"] = new Uri(target);
 
         var search = await SearchAsync(connector);
-        Assert.True(search.Incomplete);
+        Assert.Equal(EmployerAffiliationSearchStatus.Incomplete, search.Status);
         Assert.Null(search.Evidence);
         Assert.Equal(["/", "/legal/", "/equipe/", "/equipe/annuaire/"], site.RequestedPaths);
     }
@@ -221,7 +236,7 @@ public sealed class EmployerAffiliationConnectorTests
 
         var search = await SearchAsync(connector);
 
-        Assert.True(search.Incomplete);
+        Assert.Equal(EmployerAffiliationSearchStatus.Incomplete, search.Status);
         Assert.Null(search.Evidence);
         Assert.Equal(path, site.RequestedPaths.Last());
     }
@@ -233,7 +248,7 @@ public sealed class EmployerAffiliationConnectorTests
 
         var search = await SearchAsync(connector);
 
-        Assert.True(search.Incomplete);
+        Assert.Equal(EmployerAffiliationSearchStatus.Incomplete, search.Status);
         Assert.Null(search.Evidence);
     }
 
@@ -245,7 +260,7 @@ public sealed class EmployerAffiliationConnectorTests
 
         var search = await SearchAsync(connector);
 
-        Assert.True(search.Incomplete);
+        Assert.Equal(EmployerAffiliationSearchStatus.Incomplete, search.Status);
         Assert.Null(search.Evidence);
     }
 
@@ -255,7 +270,7 @@ public sealed class EmployerAffiliationConnectorTests
         var (connector, site) = CreateSite(legal: Legal + new string(' ', 512 * 1024));
 
         var search = await SearchAsync(connector);
-        Assert.True(search.Incomplete);
+        Assert.Equal(EmployerAffiliationSearchStatus.Incomplete, search.Status);
         Assert.Null(search.Evidence);
         Assert.Equal(["/", "/legal/"], site.RequestedPaths);
     }
