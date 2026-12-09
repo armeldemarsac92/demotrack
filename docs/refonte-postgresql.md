@@ -1602,6 +1602,10 @@ La lecture de l’unité légale depuis trois des quatre nouvelles fiches du ré
 
 Après projection, le registre compte 839 rapprochements confirmés. `quality` relève zéro preuve courante manquante pour ces confirmations, zéro écart entre les 83 preuves de nomination attendues et projetées et zéro publication en attente de reçu.
 
+À 13 h 16 UTC, le worker a repris la même file sur le corpus restauré. Il a confirmé sept nouvelles paires par concordance du SIREN, renouvelé les preuves de deux avis de mobilité déjà documentés et terminé cinq autres relectures sans observation. Les quatorze lots introduits portent l’origine `worker_enrichment` et disposent de leur reçu. Les sept paires portent le total des confirmations de 839 à 846. Le contrôle `quality` a retrouvé les 83 preuves de nomination et zéro confirmation sans preuve courante.
+
+Le lecteur 34 reconnaît le prénom donné dans la saisine lorsque le titre contient le même nom de famille seul. Il retient le portefeuille antérieur lorsqu’un avis le désigne explicitement pour une fonction datée. Il extrait aussi un emploi associatif que l’avis dit déjà commencé à une date précise. Le rejeu des cinq PDF sans observation, après contrôle de leurs empreintes, a retrouvé deux anciennes fonctions de cabinet et un emploi commencé dans deux avis. Ces relectures qualifient le lecteur sur des avis déjà inspectés.
+
 ### Accès aux preuves depuis une fiche de déclarant
 
 Sur l’arbre `7cc47e5` et la copie restaurée, le contrôle a sélectionné deux rapprochements HATVP avec une fiche parlementaire et un rapprochement entre un avis de mobilité et une nomination JORF. Les paires déjà publiées ont été ordonnées dans chaque groupe par l’empreinte de leurs identifiants. Pour chaque paire, les deux fiches renvoient à la même identité canonique dans l’API. Un identifiant de fiche inconnu renvoie HTTP 404.

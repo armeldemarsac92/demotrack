@@ -356,6 +356,94 @@ public sealed class HatvpMobilityOpinionTests
         Assert.Null(HatvpMobilityOpinionConnector.Extract(ReferringCabinetPage(authority, applicant, $", {apposition}"), Number, OpinionOn));
     }
 
+    private const string StartedReferralEmployment = """
+        Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame du Val
+        LE PRESIDENT DE LA HAUTE AUTORITE,
+        Rend l’avis suivant :
+        1. La ministre déléguée auprès du ministre des sports, chargée de la lecture a saisi la Haute Autorité d’une demande
+        d’avis sur la mobilité professionnelle de Madame Jeanne du Val, conseillère chargée du protocole et de la presse
+        au sein de son cabinet, du 1er août 2022 au 9 septembre 2024.
+        L’intéressée a commencé à exercer une activité dans le secteur privé, depuis le 4 mars 2025, en qualité de
+        responsable des publications au sein de la Fédération des Ateliers du Livre, association professionnelle
+        regroupant des artisans du livre.
+        I. La saisine
+        """;
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" (périmètre régional)")]
+    public void ReadsTheFullApplicantFromTheReferralAndPublishesHerStartedEmployment(string scope)
+    {
+        var page = StartedReferralEmployment.Replace("responsable des publications", "responsable des publications" + scope,
+            StringComparison.Ordinal);
+        var subject = Assert.IsType<HatvpMobilitySubject>(
+            HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Equal(("Jeanne", "du Val"), (subject.GivenName, subject.FamilyName));
+
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        Assert.Collection(snapshot.Observations.OfType<PositionObservation>(), cabinet =>
+        {
+            Assert.Equal(("conseillère chargée du protocole et de la presse", "ended"), (cabinet.Title, cabinet.TemporalStatus));
+            Assert.Equal(new DateOnly(2024, 9, 9), cabinet.EffectiveTo);
+        }, employment =>
+        {
+            Assert.Equal(("responsable des publications" + scope, "observed_current"), (employment.Title, employment.TemporalStatus));
+            Assert.Equal((new DateOnly(2025, 3, 4), "day", "4 mars 2025"),
+                (employment.EffectiveFrom, employment.EffectiveFromPrecision, employment.EffectiveFromRaw));
+            Assert.Equal("Page 1, paragraphe 1, phrase 2", employment.Evidence.Locator);
+            Assert.True(employment.Evidence.IsPublic);
+            Assert.Equal("Fédération des Ateliers du Livre",
+                Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), office =>
+                    office.SourceEntityId == employment.OrganizationKey).DisplayName);
+        });
+    }
+
+    [Theory]
+    [InlineData("L’intéressée", "Madame Claire du Pré")]
+    [InlineData("a commencé à exercer", "souhaite exercer")]
+    [InlineData("4 mars 2025", "4 mars 2027")]
+    [InlineData("regroupant des artisans du livre.", "regroupant des artisans du livre. Elle a ensuite quitté cet emploi.")]
+    [InlineData("regroupant des artisans du livre.", "regroupant des artisans du livre et dont elle a démissionné en juin.")]
+    [InlineData("Fédération des Ateliers du Livre,", "Fédération des Ateliers du Livre pour le compte de l’Association des Libraires,")]
+    public void KeepsTheDocumentedOfficeWhenTheAdjacentEmploymentIsNotEstablished(string original, string replacement)
+    {
+        var page = StartedReferralEmployment.Replace(original, replacement, StringComparison.Ordinal);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.Employment);
+    }
+
+    [Fact]
+    public void DoesNotPublishStartedEmploymentWithAnUncertainSentenceLocator()
+    {
+        var page = StartedReferralEmployment
+            .Replace("de Madame du Val\n", "de Madame Jeanne du Val\n", StringComparison.Ordinal)
+            .Replace("1. La ministre", "1. Le dossier contient les pièces utiles. La ministre", StringComparison.Ordinal)
+            .Replace("au sein de son cabinet,", "au sein du cabinet de la ministre de la culture,", StringComparison.Ordinal);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.Employment);
+    }
+
+    [Fact]
+    public void KeepsTheDocumentedOfficeWhenALaterSentenceContainsAQuote()
+    {
+        var page = ReferringCabinetPage("La ministre des transports", "Madame Jeanne Durand",
+            $", conseillère technique au sein de son cabinet {ExactCabinetDates}. L’intéressée mentionne « son projet »");
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Single(subject.Offices);
+    }
+
+    [Theory]
+    [InlineData("Madame du Val")]
+    [InlineData("Madame Jeanne du Pré")]
+    public void DoesNotCompleteTheHeadingFromAnUncorroboratedApplicant(string applicant)
+    {
+        var page = StartedReferralEmployment.Replace("Madame Jeanne du Val,", applicant + ",", StringComparison.Ordinal);
+        Assert.Null(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+    }
+
     [Fact]
     public void ReadsASecondOfficeAndKeepsTheApplicantsLaterProjectRestricted()
     {
