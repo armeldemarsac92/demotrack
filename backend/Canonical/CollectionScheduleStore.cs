@@ -21,9 +21,19 @@ internal sealed record CollectionScheduleStatus(string Source, string Selector, 
     DateTime? LastSucceededAt, long? SourceAcceptedRevision, long? SourceProjectedRevision, DateOnly? ArchiveEnd,
     DateOnly? RecentThrough);
 
+internal sealed record CollectionProjectionBacklog(long PendingProjections, long ActivePendingProjections);
+
 internal sealed class CollectionScheduleStore(NpgsqlDataSource dataSource)
 {
     private const string ProjectionConsumer = "canonical_identity";
+    private const string ActivePublication = "outbox.status IN ('pending', 'published')";
+    private const string UnacknowledgedProjections = """
+        FROM events.outbox AS outbox
+        JOIN events.event_journal AS journal USING (event_id)
+        WHERE journal.event_type = @EventType AND NOT EXISTS (
+            SELECT FROM events.consumer_receipts AS receipt
+            WHERE receipt.event_id = journal.event_id AND receipt.consumer_name = @Consumer)
+        """;
 
     public async Task SeedAsync(IReadOnlyCollection<CollectionSchedule> schedules, CancellationToken cancellationToken)
     {
@@ -76,7 +86,7 @@ internal sealed class CollectionScheduleStore(NpgsqlDataSource dataSource)
         var keys = ScheduleKeys(schedules);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         // Lock the provider first. Its lease row serializes claims across different schedules.
-        return await connection.QuerySingleOrDefaultAsync<CollectionLease>(new CommandDefinition("""
+        return await connection.QuerySingleOrDefaultAsync<CollectionLease>(new CommandDefinition($"""
             WITH configured AS MATERIALIZED (
                 SELECT * FROM unnest(@Sources::text[], @Selectors::text[], @Providers::text[])
                     AS enabled(source, selector, provider)
@@ -102,11 +112,8 @@ internal sealed class CollectionScheduleStore(NpgsqlDataSource dataSource)
                   AND (
                       SELECT count(*) FROM (
                           SELECT 1
-                          FROM events.outbox AS outbox
-                          JOIN events.event_journal AS journal USING (event_id)
-                          WHERE journal.event_type = @EventType AND NOT EXISTS (
-                              SELECT FROM events.consumer_receipts AS receipt
-                              WHERE receipt.event_id = journal.event_id AND receipt.consumer_name = @Consumer)
+                          {UnacknowledgedProjections}
+                          AND {ActivePublication}
                           LIMIT @MaxPendingProjections
                       ) AS pending
                   ) < @MaxPendingProjections
@@ -268,16 +275,13 @@ internal sealed class CollectionScheduleStore(NpgsqlDataSource dataSource)
             "SELECT min(after_on) FROM knowledge.pending_professional_affiliation", cancellationToken: cancellationToken));
     }
 
-    public async Task<long> PendingProjectionsAsync(CancellationToken cancellationToken)
+    public async Task<CollectionProjectionBacklog> ProjectionBacklogAsync(CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        return await connection.ExecuteScalarAsync<long>(new CommandDefinition("""
-            SELECT count(*)
-            FROM events.outbox AS outbox
-            JOIN events.event_journal AS journal USING (event_id)
-            WHERE journal.event_type = @EventType AND NOT EXISTS (
-                SELECT FROM events.consumer_receipts AS receipt
-                WHERE receipt.event_id = journal.event_id AND receipt.consumer_name = @Consumer)
+        return await connection.QuerySingleAsync<CollectionProjectionBacklog>(new CommandDefinition($"""
+            SELECT count(*) AS "PendingProjections",
+                   count(*) FILTER (WHERE {ActivePublication}) AS "ActivePendingProjections"
+            {UnacknowledgedProjections}
             """, new { ObservationBatchAccepted.EventType, Consumer = ProjectionConsumer }, cancellationToken: cancellationToken));
     }
 

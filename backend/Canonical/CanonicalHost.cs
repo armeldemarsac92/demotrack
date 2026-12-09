@@ -190,7 +190,7 @@ internal static class CanonicalHost
             {
                 var store = app.Services.GetRequiredService<CollectionScheduleStore>();
                 var schedules = await store.StatusAsync(stopping.Token);
-                var pendingProjections = await store.PendingProjectionsAsync(stopping.Token);
+                var backlog = await store.ProjectionBacklogAsync(stopping.Token);
                 var documentaryReview = await app.Services.GetRequiredService<CanonicalMaintenance>()
                     .DocumentaryReviewStatusAsync(stopping.Token);
                 var outbox = app.Services.GetRequiredService<PostgreSqlOutbox>();
@@ -198,7 +198,8 @@ internal static class CanonicalHost
                 var publishedWithoutReceipt = await outbox.PublishedWithoutReceiptAsync(stopping.Token);
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
-                    schedules, pendingProjections, failedObservations, documentaryReview, publishedWithoutReceipt
+                    schedules, backlog.PendingProjections, backlog.ActivePendingProjections,
+                    failedObservations, documentaryReview, publishedWithoutReceipt
                 }, JsonSerializerOptions.Web));
                 return 0;
             }
