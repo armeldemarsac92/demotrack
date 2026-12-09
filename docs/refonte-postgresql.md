@@ -1740,6 +1740,16 @@ Une page requise qui reste inaccessible, vide ou interrompue en cours de lecture
 
 Sur la copie restaurée, une demande documentée sélectionnée par empreinte de sa clé a été rendue échue. La file ordinaire l’a reprise avec une page employeur répondant HTTP 403 dans l’essai. Elle a conservé la révision publique et le nombre de lots et d’événements, libéré le bail et enregistré l’échéance de sept jours. Les trois périmètres documentés du corpus sont restés actifs.
 
+### Reprise d’une annexe retrouvée par la recherche du Sénat
+
+Sur le corpus restauré, 16 projets disposent d’une nomination corroborée. Le registre fournit 11 pistes pour dix personnes, toutes assorties d’une preuve d’unité légale. Quatre pistes attendent encore une pièce attestant la fonction. Un projet de direction absent de cette liste possède déjà une preuve par le parcours de direction de branche.
+
+Une recherche incomplète avait retrouvé le rapport sur le commerce physique. L’annexe place le tiret devant la balise en italique de l’employeur. Le lecteur reconnaît désormais cette variante et maintient les contrôles sur les noms, les libellés, les employeurs et les dates. Il efface le contexte précédent lorsqu’un début de ligne ambigu peut désigner un autre employeur. La migration 261 avance l’échéance des recherches incomplètes qui disposent encore d’une entrée documentaire et qui sont sans bail.
+
+Le worker a repris la demande, publié 53 mentions d’affiliation et enregistré leur reçu de projection. Trente-neuf mentions portent une date d’audition explicite. Pour la piste qui a déclenché la recherche, le nom et l’employeur concordent, tandis que l’intitulé de fonction diffère de celui du projet. Le contrôle ne confirme aucun nouveau rapprochement de carrière avec cette pièce. Un rejeu de l’annexe a conservé la révision 14 et son origine par le worker. [Annexe officielle du Sénat](https://www.senat.fr/rap/r25-821/r25-82123.html)
+
+Les deux passages ordinaires ont aussi publié treize nouveaux rapprochements d’organisations par concordance du SIREN, avec les reçus de projection correspondants. Les 673 tests .NET passent.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

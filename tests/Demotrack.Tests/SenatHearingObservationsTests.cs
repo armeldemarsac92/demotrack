@@ -42,7 +42,7 @@ public sealed class SenatHearingObservationsTests
         Assert.Equal("l25-520:hearings", snapshot.PublicationScope);
         Assert.Equal([AppendixUrl, CoverUrl], Assert.IsType<string[]>(snapshot.DocumentWithdrawalAliases));
         Assert.True(snapshot.TrackDocumentCorrections);
-        Assert.Equal("rules:5:2026-03-05", snapshot.Document.Version);
+        Assert.Equal("rules:6:2026-03-05", snapshot.Document.Version);
         Assert.Null(snapshot.Document.PublishedOn);
         Assert.Equal(date, position.Evidence.ObservedOn);
         Assert.Null(position.SourcePublishedOn);
@@ -123,6 +123,46 @@ public sealed class SenatHearingObservationsTests
             Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 2 / audition du 2026-02-17",
                 position.Evidence.Locator);
         });
+    }
+
+    [Fact]
+    public async Task MapsInlineWitnessesWhenTheBulletPrecedesTheEmployerFormatting()
+    {
+        const string body = """
+            <p class="sh_justify"><u>Mardi 17 février 2026</u></p>
+            <p class="sh_justify"><span id="toc12"></span>-&nbsp;<em>Agence des conventions&nbsp;:</em>
+            <strong>MM.&nbsp;Paul LENOIR</strong>, délégué général, et <strong>Hugo MAILLET</strong>,
+            responsable des affaires publiques.</p>
+            <p>Un préambule - <em>Autre société&nbsp;:</em><strong>M. Marc DUPONT</strong>, directeur.</p>
+            """;
+        var source = new SenatHearingObservations(new Pages(Heading, body), TimeProvider.System);
+
+        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+
+        Assert.Equal("Agence des conventions", Assert.Single(snapshot.Observations.OfType<OrganizationObservation>()).DisplayName);
+        Assert.Equal(["Paul LENOIR", "Hugo MAILLET"],
+            snapshot.Observations.OfType<PersonObservation>().Select(person => person.FamilyName));
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
+        Assert.Equal(["délégué général", "responsable des affaires publiques"], positions.Select(position => position.Title));
+        Assert.All(positions, position => Assert.Equal(new DateOnly(2026, 2, 17), position.AffiliationHearingOn));
+    }
+
+    [Fact]
+    public async Task RejectedInlineHeadingDoesNotCarryThePreviousEmployerToTheNextWitness()
+    {
+        const string body = """
+            <p><u>Mardi 17 février 2026</u></p>
+            <p><strong>Agence des conventions</strong></p>
+            <p>- M. Marc DUPONT, directeur.</p>
+            <p>Mme Alice ROBERT, <em>- Fédération des conventions :</em><strong>M. Paul LENOIR</strong>, président.</p>
+            <p>- Mme Anne MARTIN, directrice.</p>
+            """;
+        var source = new SenatHearingObservations(new Pages(Heading, body), TimeProvider.System);
+
+        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+
+        Assert.Equal("Marc DUPONT", Assert.Single(snapshot.Observations.OfType<PersonObservation>()).FamilyName);
+        Assert.Equal(new DateOnly(2026, 2, 17), Assert.Single(snapshot.Observations.OfType<PositionObservation>()).AffiliationHearingOn);
     }
 
     [Fact]

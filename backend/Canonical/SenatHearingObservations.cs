@@ -12,6 +12,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
 {
     public const string Source = "senat-hearings";
     private const string MappingVersion = "rules:5";
+    private const string AppendixMappingVersion = "rules:6";
     private const int MaxPageBytes = 2 * 1024 * 1024;
     private const string OfficialSite = "https://www.senat.fr";
     private const string License = "Conditions de reproduction du Sénat (https://www.senat.fr/mentions-legales.html)";
@@ -75,15 +76,15 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             return null;
 
         var scope = $"{path.Groups["report"].Value}:hearings";
-        var document = SenateDocument(scope, edition, $"{edition.Title} — {title}", appendixUrl, appendixBytes);
+        var document = SenateDocument(scope, edition, $"{edition.Title} — {title}", appendixUrl, appendixBytes, AppendixMappingVersion);
         return BuildSnapshot(scope, document, reportUrl, linked, affiliations, edition.Date);
     }
 
     private ObservationDocument SenateDocument(string scope, (string Title, DateOnly Date) edition,
-        string title, Uri url, byte[] bytes)
+        string title, Uri url, byte[] bytes, string mappingVersion = MappingVersion)
     {
         var depositedOn = edition.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        return new ObservationDocument(scope, $"{MappingVersion}:{depositedOn}", "Sénat", title,
+        return new ObservationDocument(scope, $"{mappingVersion}:{depositedOn}", "Sénat", title,
             url.AbsoluteUri, License, clock.GetUtcNow(), PublishedOn: null, Convert.ToHexStringLower(SHA256.HashData(bytes)));
     }
 
@@ -214,10 +215,12 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
                 continue;
             }
 
-            if (block.FirstElementChild is { LocalName: "em" } emphasis && Text(emphasis).StartsWith("- ", StringComparison.Ordinal))
+            if (ReadInlineOrganizationHeading(block) is { } inline)
             {
                 organization = null;
-                var witnesses = ReadInlineAffiliations(block, emphasis, paragraph, hearingOn);
+                var witnesses = inline.Label is { } inlineLabel
+                    ? ReadInlineAffiliations(inline.Emphasis, inlineLabel, paragraph, hearingOn)
+                    : [];
                 result.AddRange(witnesses);
                 if (witnesses.Count == 0)
                     hearingOn = null;
@@ -257,12 +260,24 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             DateTimeStyles.None, out var date) && date <= depositedOn ? date : null;
     }
 
-    private static List<Affiliation> ReadInlineAffiliations(
-        IElement block, IElement emphasis, int paragraph, DateOnly? hearingOn)
+    private static (IElement Emphasis, string? Label)? ReadInlineOrganizationHeading(IElement block)
     {
-        var heading = Text(emphasis);
-        if (!heading.EndsWith(':') || ReadOrganization(heading[2..].TrimEnd(' ', ':')) is not { } organization ||
-            block.ChildNodes.FirstOrDefault(node => !string.IsNullOrWhiteSpace(node.TextContent)) != emphasis)
+        var first = block.ChildNodes.FirstOrDefault(node => !string.IsNullOrWhiteSpace(node.TextContent));
+        if (block.FirstElementChild is { LocalName: "em" } emphasis)
+        {
+            var label = Text(emphasis);
+            if (label.StartsWith("- ", StringComparison.Ordinal))
+                return (emphasis, first == emphasis ? label[2..] : null);
+        }
+        if (first is IText marker && Text(marker) == "-" && marker.NextSibling is IElement { LocalName: "em" } organization)
+            return (organization, Text(organization));
+        return null;
+    }
+
+    private static List<Affiliation> ReadInlineAffiliations(
+        IElement emphasis, string heading, int paragraph, DateOnly? hearingOn)
+    {
+        if (!heading.EndsWith(':') || ReadOrganization(heading.TrimEnd(' ', ':')) is not { } organization)
             return [];
 
         var affiliations = new List<Affiliation>();
