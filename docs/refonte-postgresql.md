@@ -1521,6 +1521,12 @@ Un essai avec deux candidats en concurrence a vérifié que la perte de la preuv
 
 La mise à niveau de la pile locale a arrêté l’ancien worker avant de lancer celui qui applique la migration. Ce passage évite que l’ancienne version vide la file des affiliations différées. Le nouveau worker a rejoint RabbitMQ et les neuf affiliations de référence sont restées publiques.
 
+### Réexamen après un changement de lien d’identité
+
+La migration 268 déclenche le réexamen des affiliations depuis le registre commun des liens d’identité. Une méthode peut enregistrer la vue qui établit qu’une de ses preuves peut l’emporter sur une affiliation. La règle des carrières documentées conserve ce rôle. L’ajout, la disparition ou l’exclusion d’un lien met l’identité concernée en file. Si une édition susceptible d’influer sur l’affiliation est acceptée mais pas encore projetée, la demande reste en file, y compris si aucun candidat n’a encore été confirmé.
+
+Sur PostgreSQL vierge, deux sources de test ont publié une même affiliation officielle. Une troisième preuve, inscrite au registre pour l’essai, a suspendu cette affiliation. Son exclusion a rétabli l’affiliation et sa restauration l’a de nouveau masquée. Après le retrait du lien concurrent, le résolveur a attendu la projection d’une deuxième référence officielle. Les deux candidatures sont alors restées ambiguës jusqu’au retrait de l’une des pièces. Un changement de lien avec une autre identité a également réactivé une exclusion par transitivité. Le rejeu et les changements de preuve ont conservé la décision et l’historique d’un dossier indépendant. En fin d’essai, les deux affiliations et les deux faits de mandat étaient publics et la file de réexamen était vide. Un contrôle annulé sur le corpus restauré a comparé 191 décisions d’affiliation courantes avant et après la migration. La vérification des preuves concurrentes a donné le même résultat pour ces 191 décisions.
+
 ## Reprise des publications sans reçu de projection
 
 `collection-status` indique les événements publiés en attente d’un reçu de projection. `retry-outbox` accepte désormais leur UUID lorsque le contrat correspond à la version courante. L’outbox republie le même événement. Le projecteur conserve tout reçu déjà écrit.

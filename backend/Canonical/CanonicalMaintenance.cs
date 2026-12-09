@@ -48,18 +48,18 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, SenatConnector.Source, token);
             await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
             await NamedDocumentCitationRule.RefreshAsync(connection, transaction, null, token);
-            await CabinetPositionCorroboration.RefreshAsync(connection, transaction, null, token);
         }
-        else
+        else if (nominalAffected)
         {
-            if (nominalAffected)
-            {
-                await GovernmentIdentityProjection.RecheckNominalChangesAsync(connection, transaction, token);
-                await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction, [],
-                    upstreamChanged: true, token);
-            }
-            await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, token);
+            await GovernmentIdentityProjection.RecheckNominalChangesAsync(connection, transaction, token);
+            await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction, [],
+                upstreamChanged: true, token);
         }
+        await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token);
+        if (pending)
+            await CabinetPositionCorroboration.RefreshAsync(connection, transaction, null, token);
+        else
+            await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, token);
         await transaction.CommitAsync(token);
     }
 

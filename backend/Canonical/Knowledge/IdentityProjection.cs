@@ -36,6 +36,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await LobbyingDocumentaryIdentityProjection.RefreshParliamentaryProofChangesAsync(connection, transaction,
                 government.RequiresDependentRecheck, parliamentaryChange: true, token);
         }
+        await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token);
 
         await transaction.CommitAsync(token);
         return true;

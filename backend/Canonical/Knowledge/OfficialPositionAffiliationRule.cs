@@ -23,23 +23,31 @@ internal static class OfficialPositionAffiliationRule
             SELECT * FROM knowledge.official_affiliation_withdrawal_claimants(@Method, @Version, @source, @scope, @key)
             """, new { Method, Version, source, scope, key }, token);
 
-    public static Task RefreshCompetingLinksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid[] aliases,
-        CancellationToken token) => aliases.Length > 0
-        ? RefreshAsync(connection, transaction, ChangedCompetingLinks, new { Method, Version, aliases }, token)
-        : Task.CompletedTask;
+    public static async Task RefreshPendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token)
+    {
+        if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                "SELECT EXISTS (SELECT FROM knowledge.official_affiliation_link_recheck)",
+                transaction: transaction, cancellationToken: token)))
+            await RefreshAsync(connection, transaction, null, null, token);
+    }
 
-    private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string affectedQuery,
-        object affectedParameters, CancellationToken token)
+    private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string? affectedQuery,
+        object? affectedParameters, CancellationToken token)
     {
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
-        var claimants = (await connection.QueryAsync<Guid>(new CommandDefinition(affectedQuery,
-            affectedParameters, transaction, cancellationToken: token))).ToArray();
-        if (claimants.Length == 0)
+        var linkChanges = await connection.QuerySingleAsync<CompetingLinks>(new CommandDefinition(ReadPendingCompetingLinks,
+            new { Method, Version }, transaction, cancellationToken: token));
+        var claimants = linkChanges.Claimants.ToHashSet();
+        if (affectedQuery is not null)
+            claimants.UnionWith(await connection.QueryAsync<Guid>(new CommandDefinition(affectedQuery,
+                affectedParameters, transaction, cancellationToken: token)));
+        if (claimants.Count == 0 && linkChanges.Aliases.Length == 0)
             return;
 
         // Check the editions and read their candidates in the same PostgreSQL snapshot.
         var evaluated = (await connection.QueryAsync<Affiliation>(new CommandDefinition(EvaluateReadyClaimants,
-            new { Method, Version, claimants }, transaction, cancellationToken: token))).AsList();
+            new { Method, Version, claimants = claimants.ToArray(), linkChanges.Aliases }, transaction, cancellationToken: token))).AsList();
         if (evaluated.Count == 0)
             return;
 
@@ -66,10 +74,32 @@ internal static class OfficialPositionAffiliationRule
 
     private sealed record Affiliation(Guid ClaimantId, Guid? SubjectId, long? ClaimObservationId, long? DecisionObservationId, string? Scope);
 
+    private sealed class CompetingLinks
+    {
+        public Guid[] Aliases { get; set; } = [];
+        public Guid[] Claimants { get; set; } = [];
+    }
+
     private const string EvaluateReadyClaimants = """
-        WITH waiting AS MATERIALIZED (
+        WITH waiting_aliases AS MATERIALIZED (
+            SELECT alias_id FROM unnest(@Aliases) AS alias(alias_id)
+            WHERE knowledge.official_affiliation_link_waits_for_projection(alias_id)
+        ), completed AS (
+            DELETE FROM knowledge.official_affiliation_link_recheck AS request
+            WHERE request.alias_id = ANY(@Aliases)
+              AND NOT EXISTS (SELECT FROM waiting_aliases AS retained WHERE retained.alias_id = request.alias_id)
+        ), waiting AS MATERIALIZED (
             SELECT pending.claimant_id FROM knowledge.official_affiliation_pending_claimants(@Method, @Version, @claimants)
                 AS pending(claimant_id)
+            UNION
+            SELECT candidate.claimant_id
+            FROM (SELECT array_agg(alias_id) AS ids FROM waiting_aliases HAVING count(*) > 0) AS affected
+            CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(NULL, @claimants, affected.ids) AS candidate
+            UNION
+            SELECT candidate.claimant_id FROM waiting_aliases
+            JOIN knowledge.identity_candidate AS candidate ON candidate.subject_id = waiting_aliases.alias_id
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version)
+              AND candidate.claimant_id = ANY(@claimants) AND candidate.state <> 'superseded'
         ), queued AS (
             INSERT INTO knowledge.official_affiliation_recheck (claimant_id)
             SELECT claimant_id FROM waiting ON CONFLICT DO NOTHING
@@ -104,6 +134,9 @@ internal static class OfficialPositionAffiliationRule
         ), deferred AS MATERIALIZED (
             SELECT pending.claimant_id FROM knowledge.official_affiliation_pending_claimants(
                 @Method, @Version, ARRAY(SELECT claimant_id FROM competitors)) AS pending(claimant_id)
+            UNION
+            SELECT competitor.claimant_id FROM competitors AS competitor
+            JOIN knowledge.official_affiliation_recheck AS queued USING (claimant_id)
         ), queued AS (
             INSERT INTO knowledge.official_affiliation_recheck (claimant_id)
             SELECT claimant_id FROM deferred ON CONFLICT DO NOTHING
@@ -130,6 +163,8 @@ internal static class OfficialPositionAffiliationRule
         ) OR EXISTS (
             SELECT FROM knowledge.official_affiliation_recheck
         ) OR EXISTS (
+            SELECT FROM knowledge.official_affiliation_link_recheck
+        ) OR EXISTS (
         """ + EditionLinks + ")";
 
     private const string ChangedEdition = """
@@ -153,10 +188,20 @@ internal static class OfficialPositionAffiliationRule
         UNION
         """ + "\n" + EditionLinks;
 
-    private const string ChangedCompetingLinks = """
-        SELECT claimant_id FROM knowledge.official_position_affiliation_candidates(NULL, NULL, @aliases)
-        UNION
-        SELECT claimant_id FROM knowledge.identity_candidate
-        WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded' AND subject_id = ANY(@aliases)
+    private const string ReadPendingCompetingLinks = """
+        WITH pending AS MATERIALIZED (
+            SELECT alias_id FROM knowledge.official_affiliation_link_recheck
+        ), aliases AS MATERIALIZED (
+            SELECT array_agg(alias_id) AS ids FROM pending HAVING count(*) > 0
+        ), claimants AS (
+            SELECT candidate.claimant_id FROM aliases
+            CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(NULL, NULL, aliases.ids) AS candidate
+            UNION
+            SELECT candidate.claimant_id FROM pending
+            JOIN knowledge.identity_candidate AS candidate ON candidate.subject_id = pending.alias_id
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
+        )
+        SELECT ARRAY(SELECT alias_id FROM pending) AS Aliases,
+               ARRAY(SELECT claimant_id FROM claimants) AS Claimants
         """;
 }

@@ -118,12 +118,9 @@ internal static class LobbyingDocumentaryIdentityProjection
             var changedAliases = (await connection.QueryAsync<Guid>(new CommandDefinition(RecordProofs + ReadChangedProofAliases,
                 parameters, transaction, cancellationToken: token))).ToArray();
             if (changedAliases.Length != 0)
-            {
                 await connection.ExecuteAsync(new CommandDefinition(
                     ReconcileChangedProofs,
                     new { changedAliases }, transaction, cancellationToken: token));
-                await OfficialPositionAffiliationRule.RefreshCompetingLinksAsync(connection, transaction, changedAliases, token);
-            }
         }
 
         await connection.ExecuteAsync(new CommandDefinition(RefreshSearchRequests,
@@ -588,5 +585,8 @@ internal static class LobbyingDocumentaryIdentityProjection
         -- Invalidate changed aliases so it also reconciles facts on restoration.
         DELETE FROM knowledge.lobbying_documented_identity_link WHERE alias_id = ANY(@changedAliases);
         SELECT knowledge.reconcile_graph_documentary_position_pairs(@changedAliases);
+        -- New evidence can change a pair's admissibility without changing the registered edge.
+        INSERT INTO knowledge.official_affiliation_link_recheck (alias_id)
+        SELECT unnest(@changedAliases) ORDER BY 1 ON CONFLICT DO NOTHING;
         """;
 }
