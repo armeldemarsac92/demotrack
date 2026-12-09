@@ -1332,6 +1332,8 @@ La migration 227 enregistre les preuves d’identifiant parlementaire et de SIRE
 
 Sur le corpus restauré, la comparaison avant et après migration a retrouvé les mêmes 447 paires et pièces parlementaires et les mêmes 27 paires et pièces SIREN. Une nouvelle édition d’archives simulée a masqué les anciennes preuves avant projection. Le retrait d’une pièce a néanmoins sélectionné la seule clé visée. Le retrait d’une pièce de l’Annuaire a aussi empêché le SIREN de produire à nouveau un candidat. Ces essais ont été annulés sur le corpus restauré.
 
+Sur la base de qualification dédiée, le registre officiel HATVP a fourni 203 099 observations. La projection de la réponse réelle de l’Annuaire pour le SIREN 532572112 a confirmé la paire et rendu sa preuve visible dans le graphe. Les commandes de retrait ont ensuite journalisé le remplacement de cette décision et celle d’une paire parlementaire testée séparément. Le lien SIREN a disparu, et le nombre de preuves parlementaires est passé de 447 à 446. Le premier rejeu complet du registre et le premier retrait parlementaire avaient expiré pendant les étapes de projection. Les reprises ont abouti avec un délai de commande augmenté pour les commandes locales de qualification.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
