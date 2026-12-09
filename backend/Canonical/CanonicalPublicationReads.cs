@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -35,7 +36,7 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         {
             PublicSources,
             HistoricalSources = new[] { HistoricalManualSources.Biographies, HistoricalManualSources.DocumentedTransitions },
-            ObservationBatchAccepted.EventType
+            ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName
         }, commandTimeout: 5, cancellationToken: token));
         var imports = (await rows.ReadAsync<Publication>()).AsList();
         var checks = (await rows.ReadAsync<SourceCheck>()).AsList();
@@ -186,13 +187,16 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
             UNION
             SELECT source, revision FROM ingestion.source_scope WHERE source = ANY (@PublicSources)
         ), pending AS (
-            SELECT batch.source, bool_or(EXISTS (
-                SELECT FROM events.event_journal AS journal
-                JOIN events.outbox AS outbox USING (event_id)
-                WHERE journal.import_id = batch.id AND journal.event_type = @EventType AND outbox.status = 'failed'
-            )) AS failed
+            SELECT batch.source, min(batch.accepted_at) AS since,
+                   bool_or(outbox.status = 'failed') AS failed,
+                   bool_or(coalesce(outbox.status, 'pending') = 'pending') AS awaiting_send,
+                   bool_or(outbox.status = 'published' AND receipt.event_id IS NULL) AS awaiting_receipt
             FROM targets
             JOIN ingestion.batch AS batch USING (source, revision)
+            LEFT JOIN events.event_journal AS journal ON journal.import_id = batch.id AND journal.event_type = @EventType
+            LEFT JOIN events.outbox AS outbox ON outbox.event_id = journal.event_id
+            LEFT JOIN events.consumer_receipts AS receipt
+                ON receipt.event_id = journal.event_id AND receipt.consumer_name = @ConsumerName
             WHERE NOT EXISTS (SELECT FROM projected WHERE (source, revision) = (batch.source, batch.revision))
             GROUP BY batch.source
         )
@@ -202,6 +206,9 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
                coalesce((document.provider_updated_at AT TIME ZONE 'UTC')::date, document.published_on) AS EditionOn,
                pending.source IS NOT NULL AS ProjectionPending,
                coalesce(pending.failed, false) AS PublicationFailed,
+               pending.since AS ProjectionPendingSince,
+               coalesce(pending.awaiting_send, false) AS PublicationAwaitingSend,
+               coalesce(pending.awaiting_receipt, false) AS ProjectionAwaitingReceipt,
                latest.received, latest.rejected
         FROM ingestion.source AS active
         JOIN ingestion.batch AS latest ON (latest.source, latest.revision) = (active.key, active.revision)
@@ -210,7 +217,8 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         LEFT JOIN pending ON pending.source = active.key
         WHERE active.key = ANY (@PublicSources)
         UNION ALL
-        SELECT source, observed_at, NULL::timestamptz, true, NULL::date, false, false, NULL::integer, NULL::integer
+        SELECT source, observed_at, NULL::timestamptz, true, NULL::date, false, false, NULL::timestamptz, false, false,
+               NULL::integer, NULL::integer
         FROM ingestion.hatvp_parliament_index
         WHERE EXISTS ({{PublishedHatvpProof}})
         ORDER BY Source;
@@ -264,6 +272,9 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         public DateOnly? EditionOn { get; set; }
         public bool ProjectionPending { get; set; }
         public bool PublicationFailed { get; set; }
+        public DateTime? ProjectionPendingSince { get; set; }
+        public bool PublicationAwaitingSend { get; set; }
+        public bool ProjectionAwaitingReceipt { get; set; }
         public int? Received { get; set; }
         public int? Rejected { get; set; }
     }

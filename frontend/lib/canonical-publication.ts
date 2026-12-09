@@ -19,6 +19,9 @@ export type Publication = {
   editionOn: string | null;
   projectionPending: boolean;
   publicationFailed: boolean;
+  projectionPendingSince: string | null;
+  publicationAwaitingSend: boolean;
+  projectionAwaitingReceipt: boolean;
   received: number | null;
   rejected: number | null;
 };

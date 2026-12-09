@@ -1782,10 +1782,16 @@ En qualification, le rejeu hors ligne de l’édition DILA complète du 8 novemb
 
 La base de qualification a accepté le lot en révision 10. Lors de sa projection, la requête qui prépare les candidats au rapprochement a dépassé le délai de lecture de 20 minutes du worker local. Le lot et son événement sont conservés. La révision 9 reste servie et la publication de la révision 10 reste à qualifier.
 
+### Suivi public des éditions en attente
+
+La page « Sources et méthode » indique depuis quand une édition validée attend sa publication. Elle distingue l’attente d’un envoi de l’attente d’un reçu après envoi. Pour une source qui publie par période, la date correspond à la plus ancienne édition active encore en attente. La page affiche les deux étapes si elles concernent des périodes distinctes et signale en priorité un échec d’envoi.
+
+Sur la base restaurée, l’API et la page ont affiché l’attente de mise à jour du lot JORF accepté ainsi que la date de la dernière publication. DILA a conservé son état publié. Un contrôle SQL sur deux périodes DECP a vérifié la coexistence des deux étapes, l’indicateur d’échec et le retour à l’état initial après annulation de la transaction. Les 695 tests .NET, la vérification des types et le lint des fichiers Next.js modifiés passent.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
 2. Étendre les rapprochements qui permettent de retrouver les fonctions antérieures des représentants d’intérêts. Poursuivre la qualification des homonymes, des corrections de périodes et de l’annulation des rapprochements lorsque leurs preuves disparaissent.
-3. Étendre aux autres familles de rapprochements le réexamen automatique des observations et des preuves qui les affectent. Qualifier les mises à jour automatiques sur plusieurs éditions de chaque source prioritaire et rendre visibles les retards de collecte et de publication.
+3. Étendre aux autres familles de rapprochements le réexamen automatique des observations et des preuves qui les affectent. Qualifier les mises à jour automatiques sur plusieurs éditions de chaque source prioritaire et leur reprise après un retard de collecte ou de publication.
 4. Étendre la recherche d’employeurs communs aux entreprises à partir de pièces attestant à la fois l’emploi et le SIREN. Compléter les transitions professionnelles et les activités nominatives de représentation d’intérêts lorsque les sources les attestent.
 5. Étendre les liens publics aux autres preuves spécialisées. Qualifier les parcours et les retraits après reconstruction, puis réunir les changements et le rapport de qualification dans la proposition de fusion consolidée. Les essais de performance PostgreSQL sur le corpus complet sont en pause.

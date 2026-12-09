@@ -38,6 +38,8 @@ const sourceNames: Record<string, string> = {
   "documented-transitions": "Parcours professionnels documentés",
 };
 
+const utcDateTime = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
+
 export function Indicators({ statistics }: { statistics: Statistics }) {
   return (
     <dl className="indicators">
@@ -67,11 +69,15 @@ export function Publications({ items }: { items: Publication[] }) {
       {items.map((item) => (
         <li key={item.source}>
           <div className="card-title"><h3>{sourceNames[item.source] ?? item.source}</h3>
-            <span className="tag">{item.projectionPending
-              ? item.publicationFailed ? "Publication en échec" : "En attente de publication"
-              : "Publié"}</span></div>
+            <span className="tag">{item.publicationFailed ? "Publication en échec"
+              : item.publicationAwaitingSend && item.projectionAwaitingReceipt ? "Envoi et mise à jour en attente"
+              : item.projectionAwaitingReceipt ? "Mise à jour des données en attente"
+                : item.projectionPending ? "En attente de publication" : "Publié"}</span></div>
           <dl className="metadata">
             <div><dt>Dernière édition validée</dt><dd>{formatDate(item.acceptedAt)}</dd></div>
+            {item.projectionPendingSince && <div><dt>Publication en attente depuis</dt><dd>
+              <time dateTime={item.projectionPendingSince}>{utcDateTime.format(new Date(item.projectionPendingSince))} UTC</time>
+            </dd></div>}
             {item.editionOn && <div><dt>Date de cette édition à la source</dt><dd>{formatDate(item.editionOn)}</dd></div>}
             {item.publishedAt && <div><dt>Dernière publication sur Demotrack</dt><dd>{formatDate(item.publishedAt)}</dd></div>}
             {item.received != null && <div><dt>Lignes reçues</dt><dd>{formatNumber(item.received)}</dd></div>}
@@ -97,7 +103,6 @@ const checkStatuses: Record<SourceCheck["status"], string> = {
 
 export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
   if (checks.length === 0) return <Empty>Aucun contrôle de source enregistré.</Empty>;
-  const dateTime = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
   return (
     <dl className="definitions">
       {checks.map((check) => (
@@ -110,7 +115,7 @@ export function SourceChecks({ checks }: { checks: SourceCheck[] }) {
               <> · Dernier contrôle réussi le <time dateTime={check.lastSuccessAt}>{formatDate(check.lastSuccessAt)}</time></>
             )}
             {check.nextDueAt && Number.isFinite(Date.parse(check.nextDueAt)) && (
-              <> · Prochaine échéance <time dateTime={check.nextDueAt}>{dateTime.format(new Date(check.nextDueAt))} UTC</time></>
+              <> · Prochaine échéance <time dateTime={check.nextDueAt}>{utcDateTime.format(new Date(check.nextDueAt))} UTC</time></>
             )}
           </dd>
         </div>
