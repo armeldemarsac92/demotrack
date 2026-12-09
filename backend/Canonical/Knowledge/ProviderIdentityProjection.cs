@@ -8,16 +8,21 @@ internal static class ProviderIdentityProjection
 {
     public static Task<Guid[]> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
         CancellationToken token, bool rebuild = false) =>
-        RefreshHatvpParliamentAsync(connection, transaction, source, rebuild, null, null, token);
+        RefreshHatvpParliamentAsync(connection, transaction, source, rebuild, null, null, publishChecks: false, token);
 
     public static Task<Guid[]> RefreshHatvpParliamentWithdrawalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string source, string scope, string key, CancellationToken token) =>
         source == CanonicalHatvpParliamentIdentity.Source
-            ? RefreshHatvpParliamentAsync(connection, transaction, source, false, scope, key, token)
+            ? RefreshHatvpParliamentAsync(connection, transaction, source, false, scope, key, publishChecks: false, token)
             : RefreshHatvpParliamentAsync(connection, transaction, source, token);
 
+    public static Task<Guid[]> PublishHatvpParliamentChecksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token) =>
+        RefreshHatvpParliamentAsync(connection, transaction, CanonicalHatvpParliamentIdentity.Source,
+            false, null, null, publishChecks: true, token);
+
     private static async Task<Guid[]> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        string source, bool rebuild, string? scope, string? key, CancellationToken token)
+        string source, bool rebuild, string? scope, string? key, bool publishChecks, CancellationToken token)
     {
         if (source is not (AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source
             or HatvpConnector.Source or CanonicalHatvpParliamentIdentity.Source))
@@ -34,20 +39,21 @@ internal static class ProviderIdentityProjection
         var chamberScoped = chamberSources.Length > 0;
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
             cancellationToken: token));
-        WithdrawalScope? withdrawal = null;
-        if (key is not null)
+        var scopeQuery = publishChecks ? ReadPendingChecks : key is not null ? ReadWithdrawalScope : null;
+        ProofScope? proofScope = null;
+        if (scopeQuery is not null)
         {
-            withdrawal = await connection.QuerySingleAsync<WithdrawalScope>(new CommandDefinition(ReadWithdrawalScope,
+            proofScope = await connection.QuerySingleAsync<ProofScope>(new CommandDefinition(scopeQuery,
                 new { scope, key, method, version }, transaction, cancellationToken: token));
-            if (!withdrawal.WholeCatalogue && withdrawal.Subjects.Length == 0)
+            if (!proofScope.WholeCatalogue && proofScope.Subjects.Length == 0)
                 return [];
         }
 
         var parameters = new
         {
             method, version, rebuild, chamberScoped, chamberSources,
-            scoped = chamberScoped || withdrawal is { WholeCatalogue: false },
-            withdrawalSubjects = withdrawal?.Subjects ?? [],
+            scoped = chamberScoped || proofScope is { WholeCatalogue: false },
+            proofSubjects = proofScope?.Subjects ?? [],
             actorPrefix = source == SenatConnector.Source ? "senat:person:" : "assemblee:person:PA"
         };
         await connection.ExecuteAsync(new CommandDefinition(Prepare, parameters,
@@ -76,7 +82,7 @@ internal static class ProviderIdentityProjection
         public Guid[] Claimants { get; set; } = [];
     }
 
-    private sealed class WithdrawalScope
+    private sealed class ProofScope
     {
         public bool WholeCatalogue { get; set; }
         public Guid[] Subjects { get; set; } = [];
@@ -92,38 +98,42 @@ internal static class ProviderIdentityProjection
             JOIN ingestion.document AS document ON document.id = xml.document_id
             WHERE @scope = 'document' AND @key = ANY(ingestion.hatvp_parliament_xml_withdrawal_keys(
                 document.external_id, reference.xml_filename, document.sha256, xml.declaration_id, xml.declaration_version))
-        ), touched_tuples AS MATERIALIZED (
-            -- A check can move a reference to another declarant before the next publication.
-            SELECT DISTINCT xml.declaration_id, xml.declaration_version FROM touched_references AS reference
-            JOIN ingestion.hatvp_parliament_xml_proof AS xml ON xml.reference_id = reference.id
-        ), related_references AS MATERIALIZED (
-            SELECT DISTINCT xml.reference_id FROM touched_tuples
-            JOIN ingestion.hatvp_parliament_xml_proof AS xml USING (declaration_id, declaration_version)
         )
         SELECT EXISTS (
             SELECT FROM ingestion.hatvp_parliament_index AS catalogue
             JOIN ingestion.document AS document ON document.id = catalogue.document_id
             WHERE @scope = 'document' AND document.external_id = @key
         ) AS WholeCatalogue, ARRAY(
-            SELECT mapped.person_id
-            FROM ingestion.current_hatvp_parliament_export AS export
-            JOIN ingestion.declaration_observation AS filing ON filing.batch_id = export.batch_id
-            JOIN touched_tuples AS tuple ON (tuple.declaration_id, tuple.declaration_version) =
-                                          (filing.provider_id, filing.provider_version)
-            JOIN knowledge.declaration AS mapped ON mapped.observation_id = filing.observation_id
-            UNION
-            SELECT published.alias_id FROM knowledge.hatvp_parliament_identity_link AS published
-            JOIN related_references USING (reference_id)
-            UNION
-            SELECT decision.subject_id FROM knowledge.identity_candidate AS decision
-            WHERE (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded'
-              AND (decision.reference_id IN (SELECT reference_id FROM related_references) OR EXISTS (
-                  SELECT FROM knowledge.hatvp_parliament_decision_evidence AS proof
-                  JOIN related_references USING (reference_id)
-                  WHERE (proof.canonical_observation_id, proof.alias_observation_id) =
-                        (decision.claim_observation_id, decision.decision_observation_id)
-              ))
+            SELECT * FROM knowledge.hatvp_parliament_reference_subjects(ARRAY(SELECT id FROM touched_references))
         ) AS Subjects;
+        """;
+
+    private const string ReadPendingChecks = """
+        WITH pending AS (
+            DELETE FROM knowledge.hatvp_parliament_recheck RETURNING reference_id
+        ), expired AS (
+            SELECT proof.reference_id FROM knowledge.identity_candidate AS decision
+            CROSS JOIN LATERAL (
+                SELECT event.id FROM knowledge.identity_resolution_transition AS event
+                WHERE (event.claim_observation_id, event.decision_observation_id, event.rule_version, event.method) =
+                      (decision.claim_observation_id, decision.decision_observation_id, decision.rule_version, decision.method)
+                ORDER BY event.id DESC LIMIT 1
+            ) AS latest
+            JOIN knowledge.hatvp_parliament_decision_evidence AS proof ON proof.transition_id = latest.id
+            JOIN ingestion.hatvp_parliament_reference AS reference ON reference.id = proof.reference_id
+            WHERE (decision.method, decision.rule_version) = (@method, @version) AND decision.state <> 'superseded'
+              AND reference.valid_until <= statement_timestamp()
+        ), catalogue AS (
+            SELECT EXISTS (SELECT FROM pending WHERE reference_id IS NULL) AS whole
+        )
+        SELECT whole AS WholeCatalogue,
+               CASE WHEN whole THEN ARRAY[]::uuid[] ELSE ARRAY(
+                   SELECT * FROM knowledge.hatvp_parliament_reference_subjects(ARRAY(
+                       SELECT reference_id FROM pending WHERE reference_id IS NOT NULL
+                       UNION SELECT reference_id FROM expired
+                   ))
+               ) END AS Subjects
+        FROM catalogue;
         """;
 
     private const string Prepare = """
@@ -144,7 +154,7 @@ internal static class ProviderIdentityProjection
         ), subject_scope(alias_id) AS (
             (
                 SELECT alias_id FROM chamber_subjects
-                UNION SELECT unnest(@withdrawalSubjects::uuid[])
+                UNION SELECT unnest(@proofSubjects::uuid[])
             )
             UNION
             -- A corrected XML can move a reference to another declarant before the collector publishes links.

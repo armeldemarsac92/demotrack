@@ -26,6 +26,7 @@ internal sealed class CanonicalHatvpParliamentIdentity(
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, BatchLimit);
 
+        await PublishLinksAsync(lease, token);
         var observedAt = clock.GetUtcNow().UtcDateTime;
         var index = await provider.ReadListAsync(token);
         var indexId = await StoreIndexAsync(index, observedAt, lease, token);
@@ -69,9 +70,10 @@ internal sealed class CanonicalHatvpParliamentIdentity(
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
-        if (lease is not null)
-            await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
-        var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction, Source, token);
+        if (await LockIndexAsync(connection, transaction, lease, token) is null)
+            return;
+
+        var parliamentarySubjects = await ProviderIdentityProjection.PublishHatvpParliamentChecksAsync(connection, transaction, token);
         if (parliamentarySubjects.Length != 0)
         {
             await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(connection, transaction, parliamentarySubjects, token);
