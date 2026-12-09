@@ -69,11 +69,12 @@ internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
                     attempts = LEAST(attempts + 1, @MaxAttempts)
                 FROM candidate
                 WHERE pending.event_id = candidate.event_id
-                RETURNING pending.event_id, pending.lease_token, pending.attempts
+                RETURNING pending.event_id, pending.lease_token, pending.attempts, pending.projection_generation
             )
             SELECT journal.event_id AS "EventId", journal.import_id AS "ImportId", journal.source AS "Source",
                 journal.revision AS "Revision", journal.contract_version AS "ContractVersion",
-                journal.event_type AS "EventType", claimed.lease_token AS "LeaseToken", claimed.attempts AS "Attempts"
+                journal.event_type AS "EventType", claimed.lease_token AS "LeaseToken", claimed.attempts AS "Attempts",
+                claimed.projection_generation AS "ProjectionGeneration"
             FROM claimed
             JOIN events.event_journal AS journal USING (event_id)
             """, new { MaxAttempts, LeaseSeconds, LeaseToken = Guid.NewGuid() }, cancellationToken: cancellationToken));
@@ -141,9 +142,47 @@ internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
                 outbox.attempts AS "Attempts"
             FROM events.outbox AS outbox
             JOIN events.event_journal AS journal USING (event_id)
-            WHERE outbox.status = 'published' AND journal.event_type = @EventType
+            WHERE outbox.status = 'published' AND outbox.projection_failed_at IS NULL
+                AND journal.event_type = @EventType
                 AND {MissingProjectionReceipt}
             ORDER BY outbox.published_at, journal.event_id
+            LIMIT 20
+            """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName },
+            cancellationToken: cancellationToken))).AsList();
+    }
+
+    public async Task RecordProjectionFailureAsync(ObservationBatchAccepted message, long generation, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await connection.ExecuteAsync(new CommandDefinition($"""
+            UPDATE events.outbox AS outbox
+            SET status = 'published', published_at = coalesce(outbox.published_at, statement_timestamp()),
+                lease_token = NULL, failed_at = NULL, last_failure = NULL,
+                projection_failed_at = statement_timestamp()
+            FROM events.event_journal AS journal
+            WHERE outbox.event_id = @EventId AND journal.event_id = outbox.event_id
+                AND (journal.import_id, journal.source, journal.revision, journal.contract_version, journal.event_type) =
+                    (@ImportId, @Source, @Revision, @ContractVersion, @EventType)
+                AND outbox.projection_generation = @Generation AND outbox.projection_failed_at IS NULL
+                AND {MissingProjectionReceipt}
+            """, new
+        {
+            message.EventId, message.ImportId, message.Source, message.Revision, message.ContractVersion,
+            ObservationBatchAccepted.EventType, Generation = generation, IdentityProjection.ConsumerName
+        }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<IReadOnlyList<FailedProjection>> RecentFailedProjectionsAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return (await connection.QueryAsync<FailedProjection>(new CommandDefinition($"""
+            SELECT journal.event_id AS "EventId", journal.source AS "Source", journal.revision AS "Revision",
+                journal.contract_version AS "ContractVersion", outbox.projection_failed_at AS "FailedAt"
+            FROM events.outbox AS outbox
+            JOIN events.event_journal AS journal USING (event_id)
+            WHERE journal.event_type = @EventType AND outbox.projection_failed_at IS NOT NULL
+                AND {MissingProjectionReceipt}
+            ORDER BY outbox.projection_failed_at DESC, journal.event_id
             LIMIT 20
             """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName },
             cancellationToken: cancellationToken))).AsList();
@@ -155,7 +194,8 @@ internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
         var updated = await connection.ExecuteAsync(new CommandDefinition($"""
             UPDATE events.outbox AS outbox
             SET status = 'pending', attempts = 0, available_at = clock_timestamp(),
-                published_at = NULL, failed_at = NULL, last_failure = NULL
+                published_at = NULL, failed_at = NULL, last_failure = NULL,
+                projection_failed_at = NULL, projection_generation = outbox.projection_generation + 1
             FROM events.event_journal AS journal
             WHERE outbox.event_id = @EventId AND journal.event_id = outbox.event_id
                 AND journal.event_type = @EventType AND journal.contract_version = @CurrentVersion
@@ -170,10 +210,12 @@ internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
 }
 
 internal sealed record OutboxClaim(Guid EventId, Guid ImportId, string Source, long Revision,
-    int ContractVersion, string EventType, Guid? LeaseToken, int Attempts);
+    int ContractVersion, string EventType, Guid? LeaseToken, int Attempts, long ProjectionGeneration);
 
 internal sealed record FailedObservation(Guid EventId, string Source, long Revision, int ContractVersion,
     DateTime FailedAt, int Attempts, string LastFailure);
 
 internal sealed record PublishedObservationWithoutReceipt(Guid EventId, string Source, long Revision,
     int ContractVersion, DateTime PublishedAt, int Attempts);
+
+internal sealed record FailedProjection(Guid EventId, string Source, long Revision, int ContractVersion, DateTime FailedAt);

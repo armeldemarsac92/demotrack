@@ -98,6 +98,7 @@ internal sealed class ObservationOutboxRelay(
             {
                 context.MessageId = message.EventId;
                 context.CorrelationId = message.ImportId;
+                context.Headers.Set(ObservationProjectionErrorFilter.GenerationHeader, claim.ProjectionGeneration);
                 context.Durable = true;
                 context.Mandatory = true;
             }, timeout.Token);

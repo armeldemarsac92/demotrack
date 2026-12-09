@@ -7,6 +7,7 @@ using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using MassTransit;
 using MassTransit.Logging;
+using MassTransit.Middleware;
 using Npgsql;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -48,6 +49,14 @@ internal static class CanonicalHost
                         {
                             retry.Handle<NpgsqlException>(error => error.IsTransient);
                             retry.Interval(3, TimeSpan.FromSeconds(2));
+                        });
+                        endpoint.ConfigureError(error =>
+                        {
+                            error.UseFilter(new ObservationProjectionErrorFilter(
+                                context.GetRequiredService<PostgreSqlOutbox>(),
+                                context.GetRequiredService<ILogger<ObservationProjectionErrorFilter>>()));
+                            error.UseFilter(new GenerateFaultFilter());
+                            error.UseFilter(new ErrorTransportFilter());
                         });
                         endpoint.ConfigureConsumer<ObservationBatchConsumer>(context);
                     });
@@ -195,11 +204,12 @@ internal static class CanonicalHost
                     .DocumentaryReviewStatusAsync(stopping.Token);
                 var outbox = app.Services.GetRequiredService<PostgreSqlOutbox>();
                 var failedObservations = await outbox.RecentFailedObservationsAsync(stopping.Token);
+                var failedProjections = await outbox.RecentFailedProjectionsAsync(stopping.Token);
                 var publishedWithoutReceipt = await outbox.PublishedWithoutReceiptAsync(stopping.Token);
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
                     schedules, backlog.PendingProjections, backlog.ActivePendingProjections,
-                    failedObservations, documentaryReview, publishedWithoutReceipt
+                    failedObservations, failedProjections, documentaryReview, publishedWithoutReceipt
                 }, JsonSerializerOptions.Web));
                 return 0;
             }
@@ -515,7 +525,13 @@ internal static class CanonicalHost
 
     private sealed class ObservationBatchConsumer(IdentityProjection projection) : IConsumer<ObservationBatchAccepted>
     {
-        public Task Consume(ConsumeContext<ObservationBatchAccepted> context) =>
-            projection.ProjectAsync(context.Message, context.CancellationToken);
+        public Task Consume(ConsumeContext<ObservationBatchAccepted> context)
+        {
+            // Messages published before generation tracking belong to generation zero.
+            context.ReceiveContext.GetOrAddPayload(() => new ObservationProjectionDelivery(
+                context.Message, context.Headers.Get<long>(ObservationProjectionErrorFilter.GenerationHeader) ?? 0,
+                context.CancellationToken));
+            return projection.ProjectAsync(context.Message, context.CancellationToken);
+        }
     }
 }

@@ -26,7 +26,7 @@ internal sealed record CollectionProjectionBacklog(long PendingProjections, long
 internal sealed class CollectionScheduleStore(NpgsqlDataSource dataSource)
 {
     private const string ProjectionConsumer = "canonical_identity";
-    private const string ActivePublication = "outbox.status IN ('pending', 'published')";
+    private const string ActivePublication = "outbox.status IN ('pending', 'published') AND outbox.projection_failed_at IS NULL";
     private const string UnacknowledgedProjections = """
         FROM events.outbox AS outbox
         JOIN events.event_journal AS journal USING (event_id)

@@ -188,9 +188,10 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
             SELECT source, revision FROM ingestion.source_scope WHERE source = ANY (@PublicSources)
         ), pending AS (
             SELECT batch.source, min(batch.accepted_at) AS since,
-                   bool_or(outbox.status = 'failed') AS failed,
+                   bool_or((outbox.status = 'failed' OR outbox.projection_failed_at IS NOT NULL) AND receipt.event_id IS NULL) AS failed,
                    bool_or(coalesce(outbox.status, 'pending') = 'pending') AS awaiting_send,
-                   bool_or(outbox.status = 'published' AND receipt.event_id IS NULL) AS awaiting_receipt
+                   bool_or(outbox.status = 'published' AND outbox.projection_failed_at IS NULL
+                       AND receipt.event_id IS NULL) AS awaiting_receipt
             FROM targets
             JOIN ingestion.batch AS batch USING (source, revision)
             LEFT JOIN events.event_journal AS journal ON journal.import_id = batch.id AND journal.event_type = @EventType
