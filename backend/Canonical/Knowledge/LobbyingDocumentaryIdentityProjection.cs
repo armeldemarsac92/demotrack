@@ -59,9 +59,9 @@ internal static class LobbyingDocumentaryIdentityProjection
             using var evaluated = await connection.QueryMultipleAsync(new CommandDefinition(ReadCandidates,
                 new { affected }, transaction, cancellationToken: token));
             var candidates = (await evaluated.ReadAsync<EvaluatedIdentityCandidate>()).AsList();
-            var proofEvaluations = (await evaluated.ReadAsync<(long ClaimId, long DecisionId, bool Changed, string? CompetitionScope)>())
-                .ToDictionary(row => (row.ClaimId, row.DecisionId), row => new IdentityProofEvaluation(row.Changed, row.CompetitionScope));
-            await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, affected, candidates, token, proofEvaluations);
+            var competitionScopes = (await evaluated.ReadAsync<(long ClaimId, long DecisionId, string? CompetitionScope)>())
+                .ToDictionary(row => (row.ClaimId, row.DecisionId), row => row.CompetitionScope);
+            await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, affected, candidates, token, competitionScopes);
             var affiliationAliases = (await connection.QueryAsync<Guid>(new CommandDefinition(RecordProofs + PrepareProofs,
                 parameters, transaction, cancellationToken: token))).ToArray();
             await connection.ExecuteAsync(new CommandDefinition(PublishProofs,
@@ -183,23 +183,10 @@ internal static class LobbyingDocumentaryIdentityProjection
                proof.canonical_observation_id, proof.alias_observation_id, proof.siren, proof.competition_scope,
                proof.planned_position_observation_id, proof.planned_organization_observation_id,
                proof.legal_organization_observation_id, proof.branch_relationship_observation_id,
-               archive.transition_id IS NOT NULL AND (
-                   archive.proof <> proof.evidence OR
-                   (mobility.planned_position_observation_id, mobility.planned_organization_observation_id,
-                    mobility.legal_organization_observation_id, mobility.branch_relationship_observation_id) IS DISTINCT FROM
-                   (proof.planned_position_observation_id, proof.planned_organization_observation_id,
-                    proof.legal_organization_observation_id, proof.branch_relationship_observation_id)
-               ) AS proof_changed
-        FROM knowledge.lobbying_documented_candidate AS proof
-        LEFT JOIN LATERAL (
-            SELECT event.id
-            FROM knowledge.identity_resolution_transition AS event
-            WHERE (event.claim_observation_id, event.decision_observation_id, event.method, event.rule_version) =
-                  (proof.canonical_observation_id, proof.alias_observation_id, @Method, @Version)
-            ORDER BY event.id DESC LIMIT 1
-        ) AS transition ON true
-        LEFT JOIN knowledge.lobbying_documented_decision_evidence AS archive ON archive.transition_id = transition.id
-        LEFT JOIN knowledge.lobbying_mobility_decision_evidence AS mobility ON mobility.transition_id = transition.id;
+               knowledge.lobbying_identity_proof_fingerprint(proof.evidence, proof.planned_position_observation_id,
+                   proof.planned_organization_observation_id, proof.legal_organization_observation_id,
+                   proof.branch_relationship_observation_id) AS proof_fingerprint
+        FROM knowledge.lobbying_documented_candidate AS proof;
 
         CREATE TEMP TABLE employer_affiliation_to_check ON COMMIT DROP AS
         SELECT request_key, siren, registry_document_id, planned_role, registry_organization_proof, registry_position_proof,
@@ -306,14 +293,18 @@ internal static class LobbyingDocumentaryIdentityProjection
 
     private const string ReadAffected = """
         WITH active AS MATERIALIZED (
-            SELECT claimant_id, claim_observation_id, decision_observation_id, state
+            SELECT claimant_id, claim_observation_id, decision_observation_id, state, competition_scope
             FROM knowledge.identity_candidate
             WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded'
         )
         SELECT staged.canonical_id FROM lobbying_documentary_evidence AS staged
         LEFT JOIN active AS decision ON (decision.claim_observation_id, decision.decision_observation_id) =
             (staged.canonical_observation_id, staged.alias_observation_id)
-        WHERE decision.claimant_id IS NULL OR staged.proof_changed OR (decision.state = 'confirmed' AND NOT EXISTS (
+        WHERE decision.claimant_id IS NULL
+           OR decision.competition_scope IS DISTINCT FROM staged.competition_scope
+           OR knowledge.identity_proof_needs_revision(@Method, @Version, staged.canonical_observation_id,
+                staged.alias_observation_id, staged.proof_fingerprint)
+           OR (decision.state = 'confirmed' AND NOT EXISTS (
             SELECT FROM knowledge.lobbying_documented_identity_link AS link
             WHERE (link.canonical_id, link.alias_id) = (staged.canonical_id, staged.alias_id) AND link = staged.proof
         ))
@@ -329,10 +320,10 @@ internal static class LobbyingDocumentaryIdentityProjection
     private const string ReadCandidates = """
         SELECT canonical_id AS ClaimantId, alias_id AS SubjectId, canonical_observation_id AS ClaimObservationId,
                alias_observation_id AS DecisionObservationId, 'siren:' || siren AS ReferenceId,
-               NULL::bigint AS ContradictionObservationId
+               NULL::bigint AS ContradictionObservationId, proof_fingerprint AS ProofFingerprint
         FROM lobbying_documentary_evidence WHERE canonical_id = ANY(@affected);
 
-        SELECT canonical_observation_id, alias_observation_id, proof_changed, competition_scope
+        SELECT canonical_observation_id, alias_observation_id, competition_scope
         FROM lobbying_documentary_evidence WHERE canonical_id = ANY(@affected);
         """;
 
@@ -341,13 +332,14 @@ internal static class LobbyingDocumentaryIdentityProjection
         SELECT transition.id, staged.*
         FROM lobbying_documentary_evidence AS staged
         CROSS JOIN LATERAL (
-            SELECT event.id, event.current_state
+            SELECT event.id, event.current_state, event.proof_fingerprint
             FROM knowledge.identity_resolution_transition AS event
             WHERE (event.claim_observation_id, event.decision_observation_id, event.method, event.rule_version) =
                   (staged.canonical_observation_id, staged.alias_observation_id, @Method, @Version)
             ORDER BY event.id DESC LIMIT 1
         ) AS transition
-        WHERE transition.current_state IN ('confirmed', 'ambiguous');
+        WHERE transition.current_state IN ('confirmed', 'ambiguous')
+          AND transition.proof_fingerprint = staged.proof_fingerprint;
 
         INSERT INTO knowledge.lobbying_documented_decision_evidence (transition_id, proof)
         SELECT id, proof FROM lobbying_documentary_transitions

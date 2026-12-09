@@ -90,9 +90,19 @@ internal static class ProviderIdentityProjection
         -- Every live parliamentary anchor can compete for a declarant in the chamber scope.
         CREATE TEMP TABLE hatvp_identity_evidence ON COMMIT DROP AS
         SELECT reference_id, canonical_id, alias_id, canonical_observation_id, alias_observation_id,
-               declaration_observation_id, xml_document_id
+               declaration_observation_id, xml_document_id, index_document_id
         FROM read_model.hatvp_parliament_identity_candidate
         WHERE NOT @chamberScoped OR alias_id IN (SELECT alias_id FROM hatvp_identity_subjects);
+
+        CREATE TEMP TABLE hatvp_identity_candidates ON COMMIT DROP AS
+        SELECT canonical_id, alias_id, canonical_observation_id, alias_observation_id, min(reference_id) AS reference_id,
+               knowledge.identity_proof_fingerprint(jsonb_agg(DISTINCT proof.item ORDER BY proof.item)) AS proof_fingerprint
+        FROM hatvp_identity_evidence
+        CROSS JOIN LATERAL (
+            SELECT knowledge.hatvp_parliament_identity_proof_item(
+                reference_id, declaration_observation_id, xml_document_id, index_document_id) AS item
+        ) AS proof
+        GROUP BY canonical_id, alias_id, canonical_observation_id, alias_observation_id;
         """;
 
     private const string ReadScope = """
@@ -120,7 +130,9 @@ internal static class ProviderIdentityProjection
         ), affected AS (
             SELECT alias_id FROM changed
             UNION
-            SELECT alias_id FROM staged WHERE @rebuild
+            SELECT alias_id FROM hatvp_identity_candidates AS proof
+            WHERE @rebuild OR knowledge.identity_proof_needs_revision(
+                @method, @version, proof.canonical_observation_id, proof.alias_observation_id, proof.proof_fingerprint)
             UNION
             SELECT decision.subject_id FROM active_decisions AS decision
             WHERE @rebuild OR NOT EXISTS (
@@ -142,27 +154,30 @@ internal static class ProviderIdentityProjection
 
     private const string ReadCandidates = """
         SELECT canonical_id AS ClaimantId, alias_id AS SubjectId, canonical_observation_id AS ClaimObservationId,
-               alias_observation_id AS DecisionObservationId, min(reference_id) AS ReferenceId,
-               NULL::bigint AS ContradictionObservationId
-        FROM hatvp_identity_evidence
-        WHERE alias_id = ANY(@subjects)
-        GROUP BY canonical_id, alias_id, canonical_observation_id, alias_observation_id;
+               alias_observation_id AS DecisionObservationId, reference_id AS ReferenceId,
+               NULL::bigint AS ContradictionObservationId, proof_fingerprint AS ProofFingerprint
+        FROM hatvp_identity_candidates
+        WHERE alias_id = ANY(@subjects);
         """;
 
     private const string RecordProofs = """
         INSERT INTO knowledge.hatvp_parliament_decision_evidence (
-            canonical_observation_id, alias_observation_id, reference_id, declaration_observation_id, xml_document_id, transition_id
+            canonical_observation_id, alias_observation_id, reference_id, declaration_observation_id, xml_document_id,
+            index_document_id, transition_id
         )
         SELECT proof.canonical_observation_id, proof.alias_observation_id, proof.reference_id,
-               proof.declaration_observation_id, proof.xml_document_id, transition.id
+               proof.declaration_observation_id, proof.xml_document_id, proof.index_document_id, transition.id
         FROM hatvp_identity_evidence AS proof
+        JOIN hatvp_identity_candidates AS candidate USING (canonical_observation_id, alias_observation_id)
         CROSS JOIN LATERAL (
-            SELECT event.id FROM knowledge.identity_resolution_transition AS event
+            SELECT event.id, event.current_state, event.proof_fingerprint FROM knowledge.identity_resolution_transition AS event
             WHERE (event.claim_observation_id, event.decision_observation_id, event.rule_version, event.method) =
                   (proof.canonical_observation_id, proof.alias_observation_id, @version, @method)
             ORDER BY event.id DESC LIMIT 1
         ) AS transition
         WHERE proof.alias_id = ANY(@subjects)
+          AND transition.current_state IN ('confirmed', 'ambiguous')
+          AND transition.proof_fingerprint = candidate.proof_fingerprint
         ON CONFLICT DO NOTHING;
         """;
 

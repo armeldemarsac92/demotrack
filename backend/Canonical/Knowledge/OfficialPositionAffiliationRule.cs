@@ -45,11 +45,11 @@ internal static class OfficialPositionAffiliationRule
             FROM knowledge.official_position_affiliation_candidates(NULL, @claimants) AS candidate
             WHERE NOT knowledge.official_position_has_competing_link(candidate.claimant_id, candidate.subject_id)
             """, new { claimants }, transaction, cancellationToken: token))).AsList();
-        var evidence = candidates.ToDictionary(candidate => (candidate.ClaimObservationId, candidate.DecisionObservationId),
-            candidate => new IdentityProofEvaluation(false, candidate.Scope));
+        var competitionScopes = candidates.ToDictionary(candidate => (candidate.ClaimObservationId, candidate.DecisionObservationId),
+            candidate => (string?)candidate.Scope);
         await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, claimants,
             candidates.Select(candidate => new EvaluatedIdentityCandidate(candidate.ClaimantId, candidate.SubjectId,
-                candidate.ClaimObservationId, candidate.DecisionObservationId, "")).ToArray(), token, evidence);
+                candidate.ClaimObservationId, candidate.DecisionObservationId, "")).ToArray(), token, competitionScopes);
     }
 
     private sealed record Affiliation(Guid ClaimantId, Guid SubjectId, long ClaimObservationId, long DecisionObservationId, string Scope);

@@ -27,6 +27,7 @@ internal static class CanonicalHost
             Configure(worker, "demotrack-canonical-worker", maxPoolSize: 8);
             worker.Services.AddSingleton<PostgreSqlOutbox>();
             worker.Services.AddSingleton<IdentityProjection>();
+            worker.Services.AddSingleton<CanonicalMaintenance>();
             worker.Services.AddMassTransit(transport =>
             {
                 transport.AddConsumer<ObservationBatchConsumer>();
@@ -67,6 +68,7 @@ internal static class CanonicalHost
 
             using var host = worker.Build();
             await host.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(CancellationToken.None);
+            await host.Services.GetRequiredService<CanonicalMaintenance>().RecheckIdentityProofsAsync(CancellationToken.None);
             await host.RunAsync();
             return 0;
         }

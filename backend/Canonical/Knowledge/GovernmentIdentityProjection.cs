@@ -112,7 +112,7 @@ internal static class GovernmentIdentityProjection
             await connection.ExecuteAsync(new CommandDefinition(RecordProofs + WriteProofs, new { affected, Method, Version },
                 transaction, cancellationToken: token));
         }
-        await connection.ExecuteAsync(new CommandDefinition("DROP TABLE government_evidence", transaction: transaction,
+        await connection.ExecuteAsync(new CommandDefinition("DROP TABLE government_evidence, government_candidate_evidence", transaction: transaction,
             cancellationToken: token));
         return affected.Length != 0;
     }
@@ -378,6 +378,16 @@ internal static class GovernmentIdentityProjection
             SELECT FROM evaluated AS competing WHERE competing.hatvp_id = proof.hatvp_id
               AND competing.canonical_id <> proof.canonical_id
         ) OR read_model.government_identity_allows_members(proof.canonical_id, proof.jorf_id, proof.hatvp_id);
+
+        CREATE TEMP TABLE government_candidate_evidence ON COMMIT DROP AS
+        SELECT canonical_id, hatvp_id, dila_observation_id, hatvp_declaration_observation_id,
+               min(reference_id) AS reference_id,
+               knowledge.identity_proof_fingerprint(jsonb_agg(DISTINCT item ORDER BY item)) AS proof_fingerprint
+        FROM government_evidence AS proof
+        CROSS JOIN LATERAL knowledge.government_identity_proof_item(
+            proof.jorf_observation_id, proof.hatvp_observation_id, proof.jorf_id,
+            proof.reference_id, proof.official_reference, proof.starts_on, proof.uses_signature) AS support(item)
+        GROUP BY canonical_id, hatvp_id, dila_observation_id, hatvp_declaration_observation_id;
         """;
 
     private const string ReadAffected = """
@@ -404,16 +414,20 @@ internal static class GovernmentIdentityProjection
         ), decision_scope AS (
             SELECT canonical_id, hatvp_id FROM changed
             UNION
+            SELECT canonical_id, hatvp_id FROM government_candidate_evidence AS proof
+            WHERE knowledge.identity_proof_needs_revision(@Method, @Version,
+                proof.dila_observation_id, proof.hatvp_declaration_observation_id, proof.proof_fingerprint)
+            UNION
             SELECT decision.claimant_id, decision.subject_id FROM scoped_decisions AS decision
             WHERE decision.state <> 'superseded' AND NOT EXISTS (
-                  SELECT FROM government_evidence AS proof
+                  SELECT FROM government_candidate_evidence AS proof
                   WHERE (proof.dila_observation_id, proof.hatvp_declaration_observation_id) =
                         (decision.claim_observation_id, decision.decision_observation_id)
               )
         )
         SELECT canonical_id FROM decision_scope
         UNION
-        SELECT proof.canonical_id FROM government_evidence AS proof JOIN decision_scope USING (hatvp_id)
+        SELECT proof.canonical_id FROM government_candidate_evidence AS proof JOIN decision_scope USING (hatvp_id)
         UNION
         SELECT decision.claimant_id FROM knowledge.identity_candidate AS decision
         JOIN decision_scope AS affected ON affected.hatvp_id = decision.subject_id
@@ -422,11 +436,10 @@ internal static class GovernmentIdentityProjection
 
     private const string ReadCandidates = """
         SELECT canonical_id AS ClaimantId, hatvp_id AS SubjectId, dila_observation_id AS ClaimObservationId,
-               hatvp_declaration_observation_id AS DecisionObservationId, min(reference_id) AS ReferenceId,
-               NULL::bigint AS ContradictionObservationId
-        FROM government_evidence
-        WHERE canonical_id = ANY(@affected)
-        GROUP BY canonical_id, hatvp_id, dila_observation_id, hatvp_declaration_observation_id;
+               hatvp_declaration_observation_id AS DecisionObservationId, reference_id AS ReferenceId,
+               NULL::bigint AS ContradictionObservationId, proof_fingerprint AS ProofFingerprint
+        FROM government_candidate_evidence
+        WHERE canonical_id = ANY(@affected);
         """;
 
     private const string RecordProofs = """
@@ -437,13 +450,18 @@ internal static class GovernmentIdentityProjection
             proof.hatvp_declaration_observation_id, proof.jorf_id, proof.reference_id, proof.official_reference,
             proof.starts_on, proof.uses_signature
         FROM government_evidence AS proof
+        JOIN government_candidate_evidence AS candidate
+            USING (canonical_id, hatvp_id, dila_observation_id, hatvp_declaration_observation_id)
         CROSS JOIN LATERAL (
-            SELECT event.id FROM knowledge.identity_resolution_transition AS event
+            SELECT event.id, event.current_state, event.proof_fingerprint
+            FROM knowledge.identity_resolution_transition AS event
             WHERE (event.claim_observation_id, event.decision_observation_id, event.rule_version, event.method) =
                   (proof.dila_observation_id, proof.hatvp_declaration_observation_id, @version, @method)
             ORDER BY event.id DESC LIMIT 1
         ) AS transition
         WHERE proof.canonical_id = ANY(@affected)
+          AND transition.current_state IN ('confirmed', 'ambiguous')
+          AND transition.proof_fingerprint = candidate.proof_fingerprint
         ON CONFLICT DO NOTHING;
         """;
 

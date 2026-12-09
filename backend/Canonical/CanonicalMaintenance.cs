@@ -10,6 +10,26 @@ namespace Demotrack.Canonical;
 
 internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, IdentityProjection projection)
 {
+    public async Task RecheckIdentityProofsAsync(CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock,
+            transaction: transaction, cancellationToken: token));
+        var pending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "DELETE FROM knowledge.identity_proof_recheck RETURNING requested",
+            transaction: transaction, cancellationToken: token));
+        if (!pending)
+            return;
+
+        await ProviderIdentityProjection.RefreshHatvpParliamentAsync(connection, transaction,
+            CanonicalHatvpParliamentIdentity.Source, token);
+        await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
+        await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, SenatConnector.Source, token);
+        await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
+        await transaction.CommitAsync(token);
+    }
+
     public async Task<IntegrityReport> CheckIntegrityAsync(CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.quality");

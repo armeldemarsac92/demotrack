@@ -39,7 +39,11 @@ internal static class SenateBiographyIdentityProjection
     private const string StageProofs = """
 
         CREATE TEMP TABLE senate_biography_evidence ON COMMIT DROP AS
-        SELECT * FROM read_model.senate_biography_identity_candidate;
+        SELECT proof.*, knowledge.senate_biography_proof_fingerprint(
+            senate_batch_id, biography_batch_id, senate_organization_observation_id, biography_organization_observation_id,
+            biography_position_observation_id, first_mandate_observation_id, last_mandate_observation_id,
+            mandate_observation_ids) AS proof_fingerprint
+        FROM read_model.senate_biography_identity_candidate AS proof;
         """;
 
     private static readonly string ReadAffected = $"""
@@ -67,7 +71,8 @@ internal static class SenateBiographyIdentityProjection
             SELECT FROM active AS decision
             WHERE (decision.claim_observation_id, decision.decision_observation_id) =
                   (proof.canonical_observation_id, proof.alias_observation_id)
-        )
+        ) OR knowledge.identity_proof_needs_revision(@Method, @Version,
+            proof.canonical_observation_id, proof.alias_observation_id, proof.proof_fingerprint)
         UNION
         SELECT decision.claimant_id FROM active AS decision
         WHERE NOT EXISTS (
@@ -80,7 +85,7 @@ internal static class SenateBiographyIdentityProjection
     private const string ReadCandidates = """
         SELECT canonical_id AS ClaimantId, alias_id AS SubjectId, canonical_observation_id AS ClaimObservationId,
                alias_observation_id AS DecisionObservationId, actor_key AS ReferenceId,
-               NULL::bigint AS ContradictionObservationId
+               NULL::bigint AS ContradictionObservationId, proof_fingerprint AS ProofFingerprint
         FROM senate_biography_evidence
         WHERE canonical_id = ANY(@affected);
         """;
@@ -96,11 +101,14 @@ internal static class SenateBiographyIdentityProjection
                proof.first_mandate_observation_id, proof.last_mandate_observation_id, proof.mandate_observation_ids
         FROM senate_biography_evidence AS proof
         CROSS JOIN LATERAL (
-            SELECT event.id FROM knowledge.identity_resolution_transition AS event
+            SELECT event.id, event.current_state, event.proof_fingerprint
+            FROM knowledge.identity_resolution_transition AS event
             WHERE (event.claim_observation_id, event.decision_observation_id, event.rule_version, event.method) =
                   (proof.canonical_observation_id, proof.alias_observation_id, @Version, @Method)
             ORDER BY event.id DESC LIMIT 1
         ) AS transition
+        WHERE transition.current_state IN ('confirmed', 'ambiguous')
+          AND transition.proof_fingerprint = proof.proof_fingerprint
         ON CONFLICT DO NOTHING;
         """;
 

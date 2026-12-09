@@ -21,16 +21,15 @@ internal static class NominalIdentityResolution
         // A direct citation remains the basis for a pair supported by both paths.
         var evaluated = Evaluate(candidates)
             .ToDictionary(candidate => (candidate.ClaimObservationId, candidate.DecisionObservationId));
-        var proofEvaluations = new Dictionary<(long ClaimId, long DecisionId), IdentityProofEvaluation>();
+        var competitionScopes = new Dictionary<(long ClaimId, long DecisionId), string?>();
         foreach (var (candidate, startsOn) in EvaluateDated(datedCandidates))
         {
             var pair = (candidate.ClaimObservationId, candidate.DecisionObservationId);
             if (evaluated.TryAdd(pair, candidate))
-                proofEvaluations.Add(pair, new IdentityProofEvaluation(false,
-                    startsOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+                competitionScopes.Add(pair, startsOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         }
         await IdentityResolution.RefreshAsync(connection, transaction, IdentityResolution.NominalDocument, 2,
-            affected, evaluated.Values.ToArray(), token, proofEvaluations);
+            affected, evaluated.Values.ToArray(), token, competitionScopes);
         return true;
     }
 

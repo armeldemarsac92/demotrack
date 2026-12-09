@@ -6,9 +6,16 @@ namespace Demotrack.Canonical.Knowledge;
 
 internal sealed record EvaluatedIdentityCandidate(
     Guid ClaimantId, Guid SubjectId, long ClaimObservationId, long DecisionObservationId, string ReferenceId,
-    long? ContradictionObservationId = null);
-
-internal sealed record IdentityProofEvaluation(bool ProofChanged, string? CompetitionScope);
+    long? ContradictionObservationId = null, byte[]? ProofFingerprint = null)
+{
+    // Dapper also materializes candidates whose two endpoints carry all the proof.
+    public EvaluatedIdentityCandidate(
+        Guid claimantId, Guid subjectId, long claimObservationId, long decisionObservationId, string referenceId,
+        long? contradictionObservationId)
+        : this(claimantId, subjectId, claimObservationId, decisionObservationId, referenceId, contradictionObservationId, null)
+    {
+    }
+}
 
 internal static class IdentityResolution
 {
@@ -25,7 +32,7 @@ internal static class IdentityResolution
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string method, int version, Guid[] affectedClaimants, IReadOnlyList<EvaluatedIdentityCandidate> candidates,
         CancellationToken token,
-        IReadOnlyDictionary<(long ClaimId, long DecisionId), IdentityProofEvaluation>? proofEvaluations = null,
+        IReadOnlyDictionary<(long ClaimId, long DecisionId), string?>? competitionScopes = null,
         Guid[]? affectedSubjects = null)
     {
         if (affectedClaimants.Length == 0 || affectedSubjects is { Length: 0 })
@@ -36,8 +43,6 @@ internal static class IdentityResolution
         activity?.SetTag("demotrack.resolution.method", method);
         activity?.SetTag("demotrack.resolution.claimants", affectedClaimants.Length);
         activity?.SetTag("demotrack.resolution.candidates", candidates.Count);
-        var evaluated = candidates.Select(candidate => proofEvaluations?.GetValueOrDefault(
-            (candidate.ClaimObservationId, candidate.DecisionObservationId))).ToArray();
         var transitions = await connection.QueryAsync<TransitionCount>(new CommandDefinition(
             Prepare + UpdateCandidates + DetermineState + RecordTransitions,
             new
@@ -54,8 +59,9 @@ internal static class IdentityResolution
                 DecisionIds = candidates.Select(candidate => candidate.DecisionObservationId).ToArray(),
                 References = candidates.Select(candidate => candidate.ReferenceId).ToArray(),
                 Contradictions = candidates.Select(candidate => candidate.ContradictionObservationId).ToArray(),
-                ProofChanges = evaluated.Select(proof => proof?.ProofChanged == true).ToArray(),
-                CompetitionScopes = evaluated.Select(proof => proof?.CompetitionScope).ToArray()
+                ProofFingerprints = candidates.Select(candidate => candidate.ProofFingerprint).ToArray(),
+                CompetitionScopes = candidates.Select(candidate => competitionScopes?.GetValueOrDefault(
+                    (candidate.ClaimObservationId, candidate.DecisionObservationId))).ToArray()
             }, transaction, cancellationToken: token));
         if (activity is not null)
         {
@@ -78,10 +84,10 @@ internal static class IdentityResolution
     private const string Prepare = """
         CREATE TEMP TABLE resolution_evaluated ON COMMIT DROP AS
         SELECT evidence.*
-        FROM unnest(@Claimants, @Subjects, @ClaimIds, @DecisionIds, @References, @Contradictions::bigint[], @ProofChanges,
-                    @CompetitionScopes::text[])
+        FROM unnest(@Claimants, @Subjects, @ClaimIds, @DecisionIds, @References, @Contradictions::bigint[],
+                    @CompetitionScopes::text[], @ProofFingerprints::bytea[])
             AS evidence(claimant_id, subject_id, claim_observation_id, decision_observation_id,
-                        reference_id, contradiction_observation_id, proof_changed, competition_scope);
+                        reference_id, contradiction_observation_id, competition_scope, proof_fingerprint);
 
         CREATE UNIQUE INDEX ON resolution_evaluated (claim_observation_id, decision_observation_id);
 
@@ -184,12 +190,16 @@ internal static class IdentityResolution
         ), recorded AS (
             INSERT INTO knowledge.identity_resolution_transition (
                 claim_observation_id, decision_observation_id, method, rule_version, previous_state, current_state,
-                contradiction_observation_id, evidence_basis)
+                contradiction_observation_id, evidence_basis, proof_fingerprint)
             SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.method,
                    candidate.rule_version, previous.state, candidate.state, candidate.contradiction_observation_id,
                    CASE WHEN candidate.method = 'nominal_document' THEN
                        CASE WHEN candidate.reference_id = '' THEN 'independent_appointment' ELSE 'document_reference' END
-                   END
+                   END,
+                   CASE WHEN candidate.rule_version = @version AND candidate.state IN ('confirmed', 'ambiguous')
+                        THEN coalesce(evidence.proof_fingerprint,
+                            knowledge.identity_latest_proof_fingerprint(candidate.method, candidate.rule_version,
+                                candidate.claim_observation_id, candidate.decision_observation_id)) END
             FROM tracked
             JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id, rule_version)
             LEFT JOIN resolution_previous AS previous USING (claim_observation_id, decision_observation_id, rule_version)
@@ -198,7 +208,9 @@ internal static class IdentityResolution
               AND (candidate.state IS DISTINCT FROM previous.state
                    OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id
                    OR (candidate.method = 'nominal_document' AND candidate.reference_id IS DISTINCT FROM previous.reference_id)
-                   OR (candidate.rule_version = @version AND evidence.proof_changed))
+                   OR (candidate.rule_version = @version AND candidate.state IN ('confirmed', 'ambiguous')
+                       AND knowledge.identity_proof_needs_revision(candidate.method, candidate.rule_version,
+                           candidate.claim_observation_id, candidate.decision_observation_id, evidence.proof_fingerprint)))
             RETURNING previous_state, current_state
         )
         SELECT previous_state AS PreviousState, current_state AS CurrentState, count(*) AS Count

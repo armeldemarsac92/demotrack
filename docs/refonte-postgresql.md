@@ -1138,6 +1138,18 @@ Le décompte de deux porte sur les parcours dont toutes les étapes de découver
 
 Le registre partagé conserve les décisions et leurs pièces. La projection appelle encore des traitements distincts pour les rapprochements parlementaires, gouvernementaux et documentaires. Le bilan des carrières valide la découverte répétée sur des sources réelles. La convergence de ces autres traitements et la revue d’ensemble restent à qualifier.
 
+### Historique partagé des changements de preuve d’identité
+
+Les rapprochements gouvernementaux, HATVP–Parlement, Sénat–biographies et de carrière dans le lobbying transmettent au résolveur commun l’empreinte des pièces qui soutiennent chaque paire. Si cet ensemble change, le résolveur journalise une transition même quand le statut reste confirmé. Chaque ensemble de pièces est archivé sur la transition qui le porte. Un candidat concurrent peut modifier le statut d’une paire en conservant l’empreinte de ses pièces. Les règles propres aux documents gardent leurs critères d’admission et de retrait.
+
+La migration 202 calcule les empreintes à partir des ensembles historiques qui peuvent être reconstitués. L’empreinte reste inconnue quand l’édition de l’index HATVP manque ou que l’archive gouvernementale rassemble des pièces de plusieurs éditions. Le worker réévalue les décisions existantes dès son démarrage, même si les éditions des sources sont identiques. Il retire la demande de réévaluation dans la même transaction que les nouvelles décisions.
+
+Sur PostgreSQL vierge, les 201 migrations ont été appliquées et l’API a répondu HTTP 200 sur `/health`. Un scénario transactionnel sur le résolveur a vérifié le changement d’une preuve à statut égal, le rejeu sans doublon, l’arrivée puis le retrait d’un concurrent, et la réactivation après révocation.
+
+Sur le corpus peuplé, la réévaluation a journalisé des pièces courantes pour les rapprochements gouvernementaux et HATVP–Parlement. Un cas gouvernemental conserve huit éditions JORF dans son ancien historique et une seule pièce, celle de la révision 8, dans la nouvelle décision. Un écart simulé dans un rapprochement de carrière a également produit une nouvelle décision. Les 15 liens de carrière, les 19 liens gouvernementaux et les 48 liens HATVP–Parlement sont restés visibles. La base ne contenait aucun rapprochement Sénat–biographies actif.
+
+Le remplacement simulé de l’index HATVP dans PostgreSQL a créé une transition portant la nouvelle édition CSV et le même XML. Le rejeu du même index a conservé cette transition. Toutes les simulations sur le corpus peuplé ont été annulées.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
