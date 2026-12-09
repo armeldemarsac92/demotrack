@@ -1324,6 +1324,8 @@ Depuis la migration 226, les décisions confirmées entre l’Assemblée et ses 
 
 La table d’origine sert pendant le chevauchement des versions pour que le worker précédent puisse terminer ses écritures. Ces écritures ne pilotent plus la publication. La comparaison transactionnelle sur le corpus restauré a retrouvé les mêmes 447 preuves Assemblée–archives et les mêmes 618 arêtes et ancrages d’identité. Le contrôle a masqué puis republié un lien lors du changement de décision. Le retrait de sa pièce d’archive l’a masqué avant reprojection.
 
+Sur une base dédiée à la migration 226, les exports officiels courant et historique ont apporté 25 458 et 5 203 observations. Le binaire précédent a projeté les archives sur ce schéma et publié 448 liens. Un rejeu concurrent a expiré en attendant le verrou commun après la publication du catalogue courant. Le nouveau binaire a ensuite traité le retrait d’une observation d’archive. Il a journalisé le remplacement de la décision et ramené les liens publics à 447, alors que la table de transition conservait encore la copie de cette paire. La reconstruction séquentielle du catalogue courant a abouti et le retrait est resté effectif.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
