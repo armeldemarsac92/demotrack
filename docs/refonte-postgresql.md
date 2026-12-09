@@ -1362,6 +1362,14 @@ Une copie du corpus de rejeu existant a conservé le rapprochement et ses trois 
 
 Sur cette copie dédiée, l’API locale a renvoyé le rapprochement et ses pièces en HTTP 200. La commande de retrait a pris la clé d’un mandat intermédiaire dans la preuve déjà enregistrée. L’API a ensuite renvoyé la fiche en HTTP 200 sans ce rapprochement. La reconstruction du Sénat a conservé sa révocation. Le retrait a été qualifié sur un dossier historique de régression. Sur le corpus complet, l’application de la migration a conservé les 620 liens d’identité.
 
+## Arbitrage et versions des règles d’identité
+
+La migration 238 enregistre les modes de concurrence et les libellés de preuve par méthode et par version. Le résolveur applique l’exclusivité, la concurrence au sein d’un même périmètre ou la concurrence étendue aux indices sans périmètre. Une version inconnue est refusée avant la modification des candidats. Les décisions référencent des observations présentes et les transitions valident leur libellé de preuve. Modifier une règle déjà utilisée passe par une nouvelle version.
+
+La copie restaurée contenait 1 186 candidats et 1 845 transitions avant la migration. Les comparaisons ont retrouvé ces lignes à l’identique. Des essais annulés ont enregistré quatre règles de test et vérifié les trois modes d’arbitrage. Ils ont journalisé un changement de référence à décision confirmée et conservé une version zéro historique. Les contrôles ont rejeté l’inscription d’une nouvelle version zéro, une observation manquante, un libellé appartenant à une autre règle et une modification en place d’une règle déjà utilisée.
+
+Sur le corpus complet, l’import HATVP a vérifié un XML réel et les 50 preuves publiques sont restées disponibles. Sur une copie de rejeu dédiée, la commande de retrait d’un mandat du Sénat a journalisé la révocation d’un rapprochement existant. L’API a cessé de renvoyer le lien.
+
 ## Rapprochements par identifiant attesté
 
 La migration 227 enregistre les preuves d’identifiant parlementaire et de SIREN comme entrées du générateur commun. Chaque adaptateur vérifie sa pièce d’origine et indique si elle fournit l’identité de référence ou l’identité à rapprocher. Le générateur joint les clés exactes au sein de chaque règle. Le résolveur commun conserve la décision, arbitre les ambiguïtés et journalise les transitions. Les imports de l’Annuaire recherchent le seul SIREN de leur lot par sa clé complète dans les deux sources. Le retrait d’une pièce parlementaire reprend les références de cette pièce, y compris ses clés de retrait héritées. Le retrait d’une preuve SIREN réexamine les deux sources du rapprochement.

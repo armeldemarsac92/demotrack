@@ -38,6 +38,14 @@ internal static class IdentityResolution
         if (affectedClaimants.Length == 0 || affectedSubjects is { Length: 0 })
             return;
 
+        var registered = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT true FROM knowledge.identity_resolution_rule
+            WHERE (method, rule_version) = (@method, @version)
+            FOR SHARE
+            """, new { method, version }, transaction, cancellationToken: token));
+        if (!registered)
+            throw new InvalidOperationException($"La règle d’identité {method} version {version} n’est pas enregistrée.");
+
         var started = Stopwatch.GetTimestamp();
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.identity");
         activity?.SetTag("demotrack.resolution.method", method);
@@ -50,9 +58,6 @@ internal static class IdentityResolution
                 method, version, affectedClaimants,
                 SubjectScoped = affectedSubjects is not null,
                 AffectedSubjects = affectedSubjects ?? [],
-                AllowMultipleSubjects = method is NominalDocument or HatvpParliamentDeclaration or GovernmentAppointment
-                    or DocumentedLobbyingCareer or OfficialPositionAffiliation or NamedDocumentCitation,
-                UnscopedCompetition = method == NominalDocument,
                 Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
                 Subjects = candidates.Select(candidate => candidate.SubjectId).ToArray(),
                 ClaimIds = candidates.Select(candidate => candidate.ClaimObservationId).ToArray(),
@@ -160,13 +165,15 @@ internal static class IdentityResolution
                        WHERE (other.method, other.rule_version) = (candidate.method, candidate.rule_version)
                          AND other.state IN ('eligible', 'confirmed', 'ambiguous') AND (
                            (other.claimant_id = candidate.claimant_id AND other.subject_id <> candidate.subject_id
-                               AND (NOT @AllowMultipleSubjects OR other.competition_scope = candidate.competition_scope
-                                 OR (@UnscopedCompetition AND (other.competition_scope IS NULL
+                               AND (rule.claimant_competition = 'all' OR other.competition_scope = candidate.competition_scope
+                                 OR (rule.claimant_competition = 'matching_scope_or_unscoped' AND (other.competition_scope IS NULL
                                      OR candidate.competition_scope IS NULL))))
                            OR (other.subject_id = candidate.subject_id AND other.claimant_id <> candidate.claimant_id)
                            OR other.claimant_id = candidate.subject_id OR other.subject_id = candidate.claimant_id)
                    ) THEN 'ambiguous' ELSE 'confirmed' END AS state
             FROM knowledge.identity_candidate AS candidate
+            JOIN knowledge.identity_resolution_rule AS rule
+                ON (rule.method, rule.rule_version) = (candidate.method, candidate.rule_version)
             WHERE (candidate.method, candidate.rule_version) = (@method, @version)
               AND candidate.state IN ('eligible', 'confirmed', 'ambiguous')
               AND (candidate.subject_id = ANY(@AffectedSubjects)
@@ -193,9 +200,8 @@ internal static class IdentityResolution
                 contradiction_observation_id, evidence_basis, proof_fingerprint)
             SELECT candidate.claim_observation_id, candidate.decision_observation_id, candidate.method,
                    candidate.rule_version, previous.state, candidate.state, candidate.contradiction_observation_id,
-                   CASE WHEN candidate.method = 'nominal_document' THEN
-                       CASE WHEN candidate.reference_id = '' THEN 'independent_appointment' ELSE 'document_reference' END
-                   END,
+                   CASE WHEN candidate.reference_id = '' THEN rule.unreferenced_evidence_basis
+                        ELSE rule.referenced_evidence_basis END,
                    CASE WHEN candidate.rule_version = @version AND candidate.state IN ('confirmed', 'ambiguous')
                         THEN coalesce(evidence.proof_fingerprint,
                             knowledge.identity_latest_proof_fingerprint(candidate.method, candidate.rule_version,
@@ -204,10 +210,12 @@ internal static class IdentityResolution
             JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id, rule_version)
             LEFT JOIN resolution_previous AS previous USING (claim_observation_id, decision_observation_id, rule_version)
             LEFT JOIN resolution_evaluated AS evidence USING (claim_observation_id, decision_observation_id)
+            JOIN knowledge.identity_resolution_rule AS rule
+                ON (rule.method, rule.rule_version) = (candidate.method, candidate.rule_version)
             WHERE candidate.method = @method
               AND (candidate.state IS DISTINCT FROM previous.state
                    OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id
-                   OR (candidate.method = 'nominal_document' AND candidate.reference_id IS DISTINCT FROM previous.reference_id)
+                   OR (rule.referenced_evidence_basis IS NOT NULL AND candidate.reference_id IS DISTINCT FROM previous.reference_id)
                    OR (candidate.rule_version = @version AND candidate.state IN ('confirmed', 'ambiguous')
                        AND knowledge.identity_proof_needs_revision(candidate.method, candidate.rule_version,
                            candidate.claim_observation_id, candidate.decision_observation_id, evidence.proof_fingerprint)))
