@@ -21,11 +21,21 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var pending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "DELETE FROM knowledge.identity_proof_recheck RETURNING requested",
             transaction: transaction, cancellationToken: token));
-        var nominalBudgetPending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-            "SELECT EXISTS (SELECT FROM knowledge.nominal_candidate_budget_recheck)",
-            transaction: transaction, cancellationToken: token));
+        var nominalRecheckPending = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            WITH changed_roles AS (
+                DELETE FROM knowledge.dated_appointment_rule_recheck RETURNING position_kind
+            ), queued AS (
+                UPDATE knowledge.dated_appointment_claim AS claim SET pending = true
+                FROM ingestion.position_observation AS position JOIN changed_roles USING (position_kind)
+                WHERE claim.observation_id = position.observation_id AND NOT claim.pending
+                RETURNING claim.observation_id
+            )
+            SELECT EXISTS (SELECT FROM queued)
+                OR EXISTS (SELECT FROM knowledge.dated_appointment_claim WHERE pending)
+                OR EXISTS (SELECT FROM knowledge.nominal_candidate_budget_recheck)
+            """, transaction: transaction, cancellationToken: token));
         var nominalAffected = false;
-        if (nominalBudgetPending)
+        if (nominalRecheckPending)
         {
             await NominalDecisionProjection.BeginAsync(connection, transaction, token);
             nominalAffected = await NominalIdentityResolution.ResolveAsync(connection, transaction, token);

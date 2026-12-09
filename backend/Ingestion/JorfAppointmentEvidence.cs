@@ -29,6 +29,13 @@ internal static partial class JorfAppointmentEvidence
         RegexOptions.CultureInvariant)]
     private static partial Regex ParliamentaryElectedOfficials();
 
+    internal static string NormalizeChiefOfCabinetRemit(string role) =>
+        ChiefOfCabinetRemit().Replace(role, "${chief} charge ${preposition} ");
+
+    [GeneratedRegex(@"\A(?<chief>chef(?:fe)? de cabinet) (?:en charge|chargee?) (?<preposition>de|du|des) ",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex ChiefOfCabinetRemit();
+
     public static JorfAppointmentClause? Read(string excerpt, string personName, string kind, string dilaRole, string dilaOrganization,
         bool requireDatedAppointment = false)
     {
@@ -64,20 +71,30 @@ internal static partial class JorfAppointmentEvidence
 
         // The organization has to qualify the appointed function, not a prior job or the signing authority.
         var cabinet = organization.StartsWith("cabinet ", StringComparison.Ordinal);
+        var datedCabinetCessation = cabinet && requireDatedAppointment && kind == "fin_fonctions";
+        var normalizedClause = Normalize(clause);
+        if (datedCabinetCessation)
+        {
+            role = NormalizeChiefOfCabinetRemit(role);
+            normalizedClause = NormalizeChiefOfCabinetRemit(normalizedClause);
+        }
+
         var qualifiedRole = cabinet && (role.EndsWith(" au " + organization, StringComparison.Ordinal)
             || role.EndsWith(" du " + organization, StringComparison.Ordinal));
-        var remit = cabinet && requireDatedAppointment && kind == "fin_fonctions"
+        var remit = datedCabinetCessation
             ? ParliamentaryElectedOfficials().Match(role) : Match.Empty;
         var rolePattern = remit.Success ? Regex.Escape(remit.Groups["adviser"].Value) + ElectedOfficialsRemit : Regex.Escape(role);
         var expectedPattern = cabinet && !qualifiedRole
             ? rolePattern + @",? au " + Regex.Escape(organization)
             : Regex.Escape(qualifiedRole ? role : expected);
+        if (datedCabinetCessation && ChiefOfCabinetCessationPattern(role, organization) is { } chiefPattern)
+            expectedPattern = $"(?:{expectedPattern}|{chiefPattern})";
         // The dated nomination must end with the assignment and its administrative location.
         var assignmentEnd = requireDatedAppointment
             ? @"(?: \(groupe [ivx]+\))?(?:,? " + AssignmentLocation + @"(?:, " + AssignmentLocation + @")*)?\z"
             : @"(?=\z|,| \(groupe [ivx]+\)| a l'administration centrale | a la direction generale | au sein d[eu] | du conseil d'etat\b)";
         var pattern = @"\A" + expectedPattern + assignmentEnd;
-        if (!Regex.IsMatch(Normalize(clause), pattern, RegexOptions.CultureInvariant))
+        if (!Regex.IsMatch(normalizedClause, pattern, RegexOptions.CultureInvariant))
         {
             return null;
         }
@@ -86,6 +103,20 @@ internal static partial class JorfAppointmentEvidence
             dates[0].Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal), "d MMMM yyyy",
             French, DateTimeStyles.None, out var date) ? (DateOnly?)date : null;
         return new JorfAppointmentClause(clause, effective);
+    }
+
+    private static string? ChiefOfCabinetCessationPattern(string role, string organization)
+    {
+        var attachedOffice = new[] { " au sein du ", " au ", " du " }
+            .Select(prefix => prefix + organization)
+            .FirstOrDefault(suffix => role.EndsWith(suffix, StringComparison.Ordinal));
+        var title = attachedOffice is null ? role : role[..^attachedOffice.Length];
+        title = title == "chef de " + organization ? "chef de cabinet"
+            : title == "cheffe de " + organization ? "cheffe de cabinet" : title;
+        var inCabinet = Regex.Escape(title) + @",? (?:au |au sein du )" + Regex.Escape(organization);
+        return title is "chef de cabinet" or "cheffe de cabinet"
+            ? $"(?:{inCabinet}|{Regex.Escape(title[..title.IndexOf(' ')] + " de " + organization)})"
+            : ChiefOfCabinetRemit().IsMatch(title) ? inCabinet : null;
     }
 
     private static string? ReadIndividualRole(string excerpt, string personName, string kind)

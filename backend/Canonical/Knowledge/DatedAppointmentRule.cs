@@ -130,7 +130,8 @@ internal static partial class DatedAppointmentRule
             return false;
         }
 
-        var officialRole = ObservationNames.Normalize(appointment.Role);
+        var officialRole = JorfAppointmentEvidence.NormalizeChiefOfCabinetRemit(ObservationNames.Normalize(appointment.Role));
+        claimedRole = JorfAppointmentEvidence.NormalizeChiefOfCabinetRemit(claimedRole);
         var organization = ObservationNames.Normalize(candidate.ClaimedOrganization);
         if (claimedRole == officialRole || claimedRole == officialRole + " au sein du " + organization)
             return true;
@@ -146,6 +147,8 @@ internal static partial class DatedAppointmentRule
                 claimedRole is "directeur de cabinet" or "directeur du cabinet" || claimedRole == "directeur du " + organization,
             "directrice de cabinet" or "directrice du cabinet" =>
                 claimedRole is "directrice de cabinet" or "directrice du cabinet" || claimedRole == "directrice du " + organization,
+            "chef de cabinet" => claimedRole == "chef de " + organization,
+            "cheffe de cabinet" => claimedRole == "cheffe de " + organization,
             "chef adjoint de cabinet" or "chef adjoint du cabinet" =>
                 claimedRole is "chef adjoint de cabinet" or "chef adjoint du cabinet" || claimedRole == "chef adjoint du " + organization,
             "cheffe adjointe de cabinet" or "cheffe adjointe du cabinet" =>
