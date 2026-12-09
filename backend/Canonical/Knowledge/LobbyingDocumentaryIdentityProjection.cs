@@ -59,6 +59,18 @@ internal static class LobbyingDocumentaryIdentityProjection
             await RefreshAsync(connection, transaction, token);
     }
 
+    public static async Task RefreshParliamentaryProofChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        bool governmentDependency, bool parliamentaryChange, CancellationToken token)
+    {
+        // A government dossier can change the appointment anchor. A parliamentary edge is also
+        // evidence for exclusion reachability when a manual identity exclusion is active.
+        if (governmentDependency || parliamentaryChange &&
+            await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                "SELECT EXISTS (SELECT FROM knowledge.identity_exclusion WHERE restored_at IS NULL)",
+                transaction: transaction, cancellationToken: token)))
+            await RefreshAsync(connection, transaction, token);
+    }
+
     public static Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token,
         bool rebuild = false) => RefreshAsync(connection, transaction, token, rebuild, null);
 

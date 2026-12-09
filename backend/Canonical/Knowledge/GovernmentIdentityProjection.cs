@@ -23,14 +23,15 @@ internal static class GovernmentIdentityProjection
         if (nominalChangesStaged)
             names.AddRange(await ReadChangedNominalNamesAsync(connection, transaction, token));
 
-        return await ResolvePendingAsync(connection, transaction, names.Distinct(StringComparer.Ordinal).ToArray(),
+        var result = await ResolvePendingAsync(connection, transaction, names.Distinct(StringComparer.Ordinal).ToArray(),
             parliamentarySubjects, reconsiderAll: rebuild && parliamentarySubjects.Length != 0, token);
+        return result.DecisionsChanged;
     }
 
-    public static Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
-        ResolvePendingAsync(connection, transaction, [], [], reconsiderAll: true, token);
+    public static async Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
+        (await ResolvePendingAsync(connection, transaction, [], [], reconsiderAll: true, token)).DecisionsChanged;
 
-    public static Task<bool> RecheckParliamentarySubjectsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    public static Task<RecheckResult> RecheckParliamentarySubjectsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid[] subjects, CancellationToken token) =>
         ResolvePendingAsync(connection, transaction, [], subjects, reconsiderAll: false, token);
 
@@ -39,7 +40,7 @@ internal static class GovernmentIdentityProjection
         connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + CaptureHatvpWithdrawal,
             new { Method, Version, scope, key }, transaction, cancellationToken: token));
 
-    public static async Task<bool> RefreshWithdrawalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    public static async Task<RecheckResult> RefreshWithdrawalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string source, Guid[] parliamentarySubjects, CancellationToken token)
     {
         var names = (await ReadChangedNominalNamesAsync(connection, transaction, token)).ToList();
@@ -62,20 +63,26 @@ internal static class GovernmentIdentityProjection
             new { Method, Version }, transaction, cancellationToken: token));
     }
 
-    private static async Task<bool> ResolvePendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    internal readonly record struct RecheckResult(bool DecisionsChanged, bool HasParliamentaryDossiers)
+    {
+        public bool RequiresDependentRecheck => DecisionsChanged || HasParliamentaryDossiers;
+    }
+
+    private static async Task<RecheckResult> ResolvePendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string[] changedNames, Guid[] parliamentarySubjects, bool reconsiderAll, CancellationToken token)
     {
         if (!reconsiderAll && changedNames.Length == 0 && parliamentarySubjects.Length == 0
             && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
                 "SELECT EXISTS (SELECT FROM knowledge.government_identity_recheck)", transaction: transaction, cancellationToken: token)))
-            return false;
+            return default;
 
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.government_appointment");
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
+        var hasParliamentaryDossiers = false;
         if (reconsiderAll)
             await connection.ExecuteAsync(new CommandDefinition(QueueAll, new { Method, Version }, transaction, cancellationToken: token));
         else if (parliamentarySubjects.Length != 0)
-            await connection.ExecuteAsync(new CommandDefinition(QueueParliamentaryChanges,
+            hasParliamentaryDossiers = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(QueueParliamentaryChanges,
                 new { parliamentarySubjects, Method, Version }, transaction, cancellationToken: token));
         if (changedNames.Length != 0)
         {
@@ -91,13 +98,13 @@ internal static class GovernmentIdentityProjection
               AND read_model.source_edition_is_current(edition.source, edition.revision)
             """, transaction: transaction, cancellationToken: token));
         if (!editionsAreCurrent)
-            return false;
+            return new(false, hasParliamentaryDossiers);
 
         var scopeNames = (await connection.QueryAsync<string>(new CommandDefinition(
             "DELETE FROM knowledge.government_identity_recheck RETURNING normalized_name",
             transaction: transaction, cancellationToken: token))).ToArray();
         if (scopeNames.Length == 0)
-            return false;
+            return new(false, hasParliamentaryDossiers);
 
         activity?.SetTag("demotrack.resolution.names", scopeNames.Length);
         var candidates = await connection.QueryAsync<AppointmentCandidate>(new CommandDefinition(ReadAppointments,
@@ -151,7 +158,7 @@ internal static class GovernmentIdentityProjection
         }
         await connection.ExecuteAsync(new CommandDefinition("DROP TABLE government_evidence, government_candidate_evidence", transaction: transaction,
             cancellationToken: token));
-        return affected.Length != 0;
+        return new(affected.Length != 0, hasParliamentaryDossiers);
     }
 
     private static Appointment? ReadAppointment(AppointmentCandidate candidate)
@@ -312,20 +319,24 @@ internal static class GovernmentIdentityProjection
         """;
 
     private const string QueueParliamentaryChanges = """
-        INSERT INTO knowledge.government_identity_recheck (normalized_name)
-        SELECT person.normalized_name
-        FROM read_model.projected_identity AS person
-        WHERE person.source = 'hatvp' AND person.kind = 'person' AND person.entity_id = ANY(@parliamentarySubjects)
-          AND EXISTS (
-              SELECT FROM knowledge.government_identity_claim AS claim WHERE claim.normalized_name = person.normalized_name
-          )
-        UNION
-        SELECT name.normalized_name
-        FROM knowledge.government_identity_decision_name AS name
-        JOIN knowledge.identity_candidate AS decision USING (claim_observation_id, decision_observation_id)
-        WHERE (decision.method, decision.rule_version) = (@Method, @Version)
-          AND decision.subject_id = ANY(@parliamentarySubjects) AND decision.state <> 'superseded'
-        ON CONFLICT DO NOTHING
+        WITH dossiers AS MATERIALIZED (
+            SELECT person.normalized_name
+            FROM read_model.projected_identity AS person
+            WHERE person.source = 'hatvp' AND person.kind = 'person' AND person.entity_id = ANY(@parliamentarySubjects)
+              AND EXISTS (
+                  SELECT FROM knowledge.government_identity_claim AS claim WHERE claim.normalized_name = person.normalized_name
+              )
+            UNION
+            SELECT name.normalized_name
+            FROM knowledge.government_identity_decision_name AS name
+            JOIN knowledge.identity_candidate AS decision USING (claim_observation_id, decision_observation_id)
+            WHERE (decision.method, decision.rule_version) = (@Method, @Version)
+              AND decision.subject_id = ANY(@parliamentarySubjects) AND decision.state <> 'superseded'
+        ), queued AS (
+            INSERT INTO knowledge.government_identity_recheck (normalized_name)
+            SELECT normalized_name FROM dossiers ON CONFLICT DO NOTHING
+        )
+        SELECT EXISTS (SELECT FROM dossiers);
         """;
 
     private const string DossierNames = """

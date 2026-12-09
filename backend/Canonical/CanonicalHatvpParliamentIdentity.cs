@@ -76,8 +76,10 @@ internal sealed class CanonicalHatvpParliamentIdentity(
         var parliamentarySubjects = await ProviderIdentityProjection.PublishHatvpParliamentChecksAsync(connection, transaction, token);
         if (parliamentarySubjects.Length != 0)
         {
-            await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(connection, transaction, parliamentarySubjects, token);
-            await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
+            var government = await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(
+                connection, transaction, parliamentarySubjects, token);
+            await LobbyingDocumentaryIdentityProjection.RefreshParliamentaryProofChangesAsync(connection, transaction,
+                government.RequiresDependentRecheck, parliamentaryChange: true, token);
         }
         await transaction.CommitAsync(token);
     }

@@ -53,15 +53,17 @@ internal static class ProviderIdentityProjection
         {
             method, version, rebuild, chamberScoped, chamberSources,
             scoped = chamberScoped || proofScope is { WholeCatalogue: false },
-            proofSubjects = proofScope?.Subjects ?? [],
+            proofSubjects = proofScope is { WholeCatalogue: false } ? proofScope.Subjects : [],
             actorPrefix = source == SenatConnector.Source ? "senat:person:" : "assemblee:person:PA"
         };
         await connection.ExecuteAsync(new CommandDefinition(Prepare, parameters,
             transaction, cancellationToken: token));
         var affected = await connection.QuerySingleAsync<ResolutionScope>(new CommandDefinition(ReadScope, parameters,
             transaction, cancellationToken: token));
+        // A renewal or the withdrawal of a competing reference can restore the same archived proof.
+        var dependentSubjects = proofScope?.Subjects ?? [];
         if (affected.Subjects.Length == 0)
-            return [];
+            return dependentSubjects;
 
         var subjects = affected.Subjects;
         var candidates = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
@@ -72,7 +74,7 @@ internal static class ProviderIdentityProjection
         await connection.ExecuteAsync(new CommandDefinition(RecordProofs + ProjectProofs, new { subjects, method, version },
             transaction, cancellationToken: token));
 
-        return subjects;
+        return dependentSubjects.Length == 0 ? subjects : subjects.Union(dependentSubjects).ToArray();
     }
 
     // Npgsql exposes array columns as System.Array when Dapper matches constructor parameters.
@@ -127,7 +129,9 @@ internal static class ProviderIdentityProjection
             SELECT EXISTS (SELECT FROM pending WHERE reference_id IS NULL) AS whole
         )
         SELECT whole AS WholeCatalogue,
-               CASE WHEN whole THEN ARRAY[]::uuid[] ELSE ARRAY(
+               CASE WHEN whole THEN ARRAY(
+                   SELECT DISTINCT alias_id FROM knowledge.hatvp_parliament_identity_link
+               ) ELSE ARRAY(
                    SELECT * FROM knowledge.hatvp_parliament_reference_subjects(ARRAY(
                        SELECT reference_id FROM pending WHERE reference_id IS NOT NULL
                        UNION SELECT reference_id FROM expired

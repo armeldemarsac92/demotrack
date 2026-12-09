@@ -359,9 +359,13 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await DeclaredParliamentaryEmployment.RefreshWithdrawalAsync(connection, transaction, source, scope, key, cancellationToken);
             var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentWithdrawalAsync(
                 connection, transaction, source, scope, key, cancellationToken);
-            var governmentAffected = await GovernmentIdentityProjection.RefreshWithdrawalAsync(
+            var government = await GovernmentIdentityProjection.RefreshWithdrawalAsync(
                 connection, transaction, source, parliamentarySubjects, cancellationToken);
-            upstreamIdentityChanged = nominalAffected || parliamentarySubjects.Length != 0 || governmentAffected;
+            if (source == CanonicalHatvpParliamentIdentity.Source)
+                await LobbyingDocumentaryIdentityProjection.RefreshParliamentaryProofChangesAsync(connection, transaction,
+                    nominalAffected || government.RequiresDependentRecheck, parliamentarySubjects.Length != 0, cancellationToken);
+            else
+                upstreamIdentityChanged = nominalAffected || parliamentarySubjects.Length != 0 || government.DecisionsChanged;
         }
         else if (inserted > 0 && scope == "observation" && source is AssembleeVotes.Source or SenatVotes.Source)
         {
@@ -379,8 +383,9 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         if (inserted > 0)
         {
             await SenateBiographyIdentityProjection.RefreshWithdrawalAsync(connection, transaction, source, scope, cancellationToken);
-            await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
-                [source], upstreamIdentityChanged, cancellationToken);
+            if (source != CanonicalHatvpParliamentIdentity.Source)
+                await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
+                    [source], upstreamIdentityChanged, cancellationToken);
             await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, cancellationToken);
         }
 
