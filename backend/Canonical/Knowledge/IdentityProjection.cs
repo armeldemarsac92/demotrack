@@ -74,13 +74,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     INSERT INTO knowledge.source_projection (source, revision) VALUES (@Source, @Revision)
                     ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision
                     """, parameters, transaction, cancellationToken: token));
-                if (message.Source == LobbyingConnector.Source)
-                    await LegalUnitIdentityResolution.RefreshAsync(connection, transaction, null, token);
+                await ExactIdentityResolution.RefreshPublicationAsync(connection, transaction, message.Source, scope, token);
 
                 var nominalAffected = false;
                 if (refreshReferences)
                 {
-                    await AssemblyIdentityRule.RefreshAsync(connection, transaction, message.Source, token);
                     if (message.Source == EthicsConnector.Source)
                         await NominalDecisionProjection.CaptureCatalogueEditionAsync(connection, transaction,
                             current.Revision, message.Revision, token);
@@ -168,8 +166,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
             SELECT read_model.refresh_scoped_identity_projection(@Source, @scope, @previousRevision);
             """, parameters, transaction, cancellationToken: token));
-        if (message.Source == EntrepriseConnector.Source)
-            await LegalUnitIdentityResolution.RefreshAsync(connection, transaction, scope, token);
+        await ExactIdentityResolution.RefreshPublicationAsync(connection, transaction, message.Source, scope, token);
 
         await connection.ExecuteAsync(new CommandDefinition("""
             SELECT read_model.refresh_scoped_graph_edges(@Source, @Revision, @previousRevision)

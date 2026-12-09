@@ -1326,6 +1326,12 @@ La table d’origine sert pendant le chevauchement des versions pour que le work
 
 Sur une base dédiée à la migration 226, les exports officiels courant et historique ont apporté 25 458 et 5 203 observations. Le binaire précédent a projeté les archives sur ce schéma et publié 448 liens. Un rejeu concurrent a expiré en attendant le verrou commun après la publication du catalogue courant. Le nouveau binaire a ensuite traité le retrait d’une observation d’archive. Il a journalisé le remplacement de la décision et ramené les liens publics à 447, alors que la table de transition conservait encore la copie de cette paire. La reconstruction séquentielle du catalogue courant a abouti et le retrait est resté effectif.
 
+## Rapprochements par identifiant attesté
+
+La migration 227 enregistre les preuves d’identifiant parlementaire et de SIREN comme entrées du générateur commun. Chaque adaptateur vérifie sa pièce d’origine et indique si elle fournit l’identité de référence ou l’identité à rapprocher. Le générateur joint les clés exactes au sein de chaque règle. Le résolveur commun conserve la décision, arbitre les ambiguïtés et journalise les transitions. Les imports de l’Annuaire recherchent le seul SIREN de leur lot par sa clé complète dans les deux sources. Le retrait d’une pièce parlementaire reprend les références de cette pièce, y compris ses clés de retrait héritées. Le retrait d’une preuve SIREN réexamine les deux sources du rapprochement.
+
+Sur le corpus restauré, la comparaison avant et après migration a retrouvé les mêmes 447 paires et pièces parlementaires et les mêmes 27 paires et pièces SIREN. Une nouvelle édition d’archives simulée a masqué les anciennes preuves avant projection. Le retrait d’une pièce a néanmoins sélectionné la seule clé visée. Le retrait d’une pièce de l’Annuaire a aussi empêché le SIREN de produire à nouveau un candidat. Ces essais ont été annulés sur le corpus restauré.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

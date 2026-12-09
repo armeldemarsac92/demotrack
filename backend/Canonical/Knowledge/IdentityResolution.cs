@@ -20,7 +20,6 @@ internal sealed record EvaluatedIdentityCandidate(
 internal static class IdentityResolution
 {
     public const string NominalDocument = "nominal_document";
-    public const string ExactProviderId = "exact_provider_id";
     public const string HatvpParliamentDeclaration = "exact_hatvp_parliament_declaration";
     public const string GovernmentAppointment = "government_appointment";
     public const string DocumentedLobbyingCareer = "documented_lobbying_career";

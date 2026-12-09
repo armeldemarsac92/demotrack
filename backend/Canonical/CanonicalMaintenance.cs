@@ -367,7 +367,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             }
             var nominalAffected = await NominalDecisionProjection.RefreshWithdrawalsAsync(
                 connection, transaction, source, scope, key, cancellationToken);
-            await AssemblyIdentityRule.RefreshAsync(connection, transaction, source, cancellationToken, scope, key);
+            await ExactIdentityResolution.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
             await DeclaredParliamentaryEmployment.RefreshWithdrawalAsync(connection, transaction, source, scope, key, cancellationToken);
             var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentWithdrawalAsync(
                 connection, transaction, source, scope, key, cancellationToken);
@@ -389,8 +389,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(
                     connection, transaction, parliamentarySubjects, cancellationToken);
         }
-        if (inserted > 0 && source is EntrepriseConnector.Source or LobbyingConnector.Source)
-            await LegalUnitIdentityResolution.RefreshAsync(connection, transaction, null, cancellationToken);
+        if (inserted > 0 && withdrawalIsIndependent)
+            await ExactIdentityResolution.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
 
         if (inserted > 0)
         {
