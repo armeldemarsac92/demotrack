@@ -1340,6 +1340,8 @@ La migration 228 borne la résolution nominale à 32 décisions distinctes par o
 
 Sur le corpus restauré, 14 identités ont été présélectionnées pour le réexamen de mise à jour. La comparaison ciblée sur 96 identités, dont toutes celles portant une décision nominale confirmée ou ambiguë, a retrouvé les 63 entrées documentaires et les 30 entrées datées. Un seuil réduit pour l’essai a ouvert un épisode, le rejeu l’a conservé sans le dupliquer et le seuil rétabli l’a clos. Les essais ont été annulés. Le binaire Release applique la migration et exécute `quality` sur une base vierge.
 
+Un cas synthétique au seuil de 32 a différé une observation et celle d’un homonyme susceptible de lui faire concurrence. La capture de l’ancien périmètre a conservé l’identité sortante. Après suppression de son observation du périmètre, les deux épisodes se sont clos et le dossier concurrent a retrouvé ses candidats. Cette vérification a été annulée sur le corpus restauré.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
