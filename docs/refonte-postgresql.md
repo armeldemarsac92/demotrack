@@ -1808,6 +1808,14 @@ Sur le corpus restauré, la migration a conservé les 15 dossiers et les identif
 
 L’essai a également reproduit le blocage puis la reprise avec un cycle qui passait par une preuve de carrière indépendante. Une nomination sans autre rattachement a conservé sa propre ancre. La migration s’applique sur une base PostgreSQL vierge et les 696 tests .NET passent.
 
+### Mise à jour planifiée du répertoire des représentants d’intérêts
+
+Sur une base initialement vierge, le lecteur courant a rejoué l’export JSON complet du 7 décembre 2026. Son empreinte concorde avec celle du lot original. Le planificateur a ensuite téléchargé l’export complet du 9 décembre depuis la HATVP, avec l’empreinte `53367199fa858956fde9539cdb8ee6a32c7d3c918cfd43f858eb29d40e804aa2`. Les deux événements ont reçu leur acquittement RabbitMQ. Les origines des deux lots sont respectivement `manual_import` et `scheduled_collection`. [Export officiel du répertoire](https://www.hatvp.fr/open-data-repertoire/)
+
+Les 4 129 organisations conservent leurs identifiants. Parmi les fonctions nominatives, quatre sont entrées dans la projection et treize en sont sorties. Les 18 925 fonctions conservées gardent le même rattachement entre personne et organisation. La lecture publique de la révision 2 contient les 18 929 fonctions attendues, sans ligne de l’ancienne édition. Le nouvel export ajoute 41 activités déclarées et en retire 12. Dix activités conservées changent de sujet, de domaine ou de date de publication. Pour une activité choisie par identifiant parmi ces dix, la révision 2 rend publique la nouvelle observation et masque l’ancienne.
+
+Un nouveau passage du planificateur sur l’export inchangé a enregistré `unchanged`, conservé les deux lots et les deux reçus, et laissé toutes les fonctions publiques en révision 2. La base dédiée à cette source qualifie le remplacement de l’édition et la stabilité des identifiants de registre.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
