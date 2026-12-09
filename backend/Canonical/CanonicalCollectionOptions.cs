@@ -56,14 +56,13 @@ internal sealed record CanonicalCollectionOptions(
 
     private static string ProviderFor(string source) => source switch
     {
-        DilaConnector.Source or JorfConnector.Source or RecusalArchiveObservations.Source => DilaConnector.Source,
-        HatvpConnector.Source or CanonicalHatvpParliamentIdentity.Source or LobbyingConnector.Source
-            or EthicsConnector.Source => HatvpConnector.Source,
-        AssembleeConnector.Source or AssembleeConnector.ArchiveSource or AssembleeVotes.Source or AssembleeHearingConnector.Source
+        JorfConnector.Source => DilaConnector.Source,
+        CanonicalHatvpParliamentIdentity.Source => HatvpConnector.Source,
+        AssembleeVotes.Source or AssembleeHearingConnector.Source
             or AmendmentsConnector.AssembleeSource => AssembleeConnector.Source,
-        SenatConnector.Source or SenatVotes.Source or SenatAgasConnector.Source
+        SenatVotes.Source or SenatAgasConnector.Source
             or AmendmentsConnector.SenatSource or SenatHearingObservations.Source => SenatConnector.Source,
-        _ => source
+        _ => CanonicalSnapshotSources.Find(source)?.Provider ?? source
     };
 
     private static CollectionSchedule Recurring(string source, int hours, string selector = "") =>
@@ -71,33 +70,22 @@ internal sealed record CanonicalCollectionOptions(
 
     private static readonly CollectionSchedule[] DefaultSchedules =
     [
-        Recurring(DilaConnector.Source, 24),
-        Recurring(AssembleeConnector.Source, 12),
+        ..CanonicalSnapshotSources.All.Select(source =>
+            new CollectionSchedule(source.Key, "", source.Provider, TimeSpan.FromHours(source.IntervalHours))),
         Recurring(AssembleeHearingConnector.Source, 24, "auto"),
         Recurring(AssembleeHearingConnector.Source, 24, ArchivedPublicationWindow.ScheduleSelector),
-        Recurring(SenatConnector.Source, 12),
         Recurring(SenatHearingObservations.Source, 24, "auto"),
         Recurring(FranceInvestStudiesConnector.Source, 168, "auto"),
         Recurring(FranceInvestStudiesConnector.Source, 24, ArchivedPublicationWindow.ScheduleSelector),
         Recurring(GroupeSosNewsConnector.Source, 168, "auto"),
         Recurring(GroupeSosNewsConnector.Source, 24, ArchivedPublicationWindow.ScheduleSelector),
-        Recurring(HatvpConnector.Source, 24),
         Recurring(CanonicalHatvpParliamentIdentity.Source, 1),
         new(CanonicalHatvpMunicipalRegistry.Source, "", CanonicalHatvpMunicipalRegistry.Source, TimeSpan.FromMinutes(15)),
-        Recurring(LobbyingConnector.Source, 24),
         Recurring(AssembleeVotes.Source, 12),
         Recurring(SenatVotes.Source, 12),
         Recurring(AmendmentsConnector.AssembleeSource, 12),
         Recurring(AmendmentsConnector.SenatSource, 12),
         Recurring(DecpConnector.Source, 24),
-        Recurring(EcologieBiographyConnector.Source, 168),
-        Recurring(BercyBiographyConnector.Source, 24),
-        Recurring(EthicsConnector.Source, 24),
-        Recurring(RecusalConnector.Source, 24),
-        Recurring(RecusalArchiveObservations.Source, 168),
-        Recurring(IleDeFranceCouncillorObservations.Source, 24),
-        Recurring(RneRegionalCouncillorObservations.Source, 168),
-        Recurring(AssembleeConnector.ArchiveSource, 168),
         Recurring(JorfConnector.Source, 24, "auto")
     ];
 }

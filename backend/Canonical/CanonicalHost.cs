@@ -377,30 +377,29 @@ internal static class CanonicalHost
     {
         if (scheduled)
             services.AddTransient<CollectionRateLimitHandler>();
-        foreach (var source in new[] { DilaConnector.Source, SenatConnector.Source, JorfConnector.Source,
-            HatvpConnector.Source, HatvpParliamentReferences.ClientName, LobbyingConnector.Source, AssembleeConnector.Source,
-            AssembleeConnector.ArchiveSource,
+        foreach (var source in new[] { JorfConnector.Source, HatvpParliamentReferences.ClientName,
             DecpConnector.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
-            EcologieBiographyConnector.Source, BercyBiographyConnector.Source, EthicsConnector.Source,
-            RecusalConnector.Source, CanonicalHatvpMunicipalRegistry.Source, IleDeFranceCouncillorObservations.Source,
-            RneRegionalCouncillorObservations.Source,
-            FranceInvestStudiesConnector.Source })
+            CanonicalHatvpMunicipalRegistry.Source, FranceInvestStudiesConnector.Source })
             RegisterProviderClient(services, source, scheduled);
 
-        services.AddSingleton<DilaConnector>();
-        services.AddSingleton<SenatConnector>();
+        foreach (var snapshot in CanonicalSnapshotSources.All)
+        {
+            if (snapshot.OwnHttpClient)
+                RegisterProviderClient(services, snapshot.Key, scheduled);
+            if (snapshot.Connector is { } connector)
+                services.AddSingleton(connector);
+            services.AddSingleton(typeof(ISourceConnector), snapshot.Observations);
+        }
+
         services.AddSingleton<SenatAgasConnector>();
         services.AddSingleton<CanonicalSenatAgas>();
         services.AddSingleton<JorfConnector>();
-        services.AddSingleton<HatvpConnector>();
         services.AddSingleton<HatvpParliamentReferences>();
         services.AddSingleton<CanonicalHatvpParliamentIdentity>();
         services.AddSingleton<HatvpMunicipalRegistryConnector>();
         services.AddSingleton<CanonicalHatvpMunicipalRegistry>();
-        services.AddSingleton<LobbyingConnector>();
         services.AddSingleton<DecpConnector>();
         services.AddSingleton<DecpObservations>();
-        services.AddSingleton<AssembleeConnector>();
         services.AddSingleton<FranceInvestStudiesConnector>();
         services.AddSingleton<AssembleeVotes>();
         services.AddSingleton<SenatVotes>();
@@ -408,26 +407,9 @@ internal static class CanonicalHost
         services.AddSingleton<AmendmentsConnector>();
         services.AddSingleton<ParliamentAmendmentObservations>();
         services.AddSingleton<JorfObservations>();
-        services.AddSingleton<EcologieBiographyConnector>();
-        services.AddSingleton<BercyBiographyConnector>();
-        services.AddSingleton<EthicsConnector>();
-        services.AddSingleton<RecusalConnector>();
         InpiConnector.AddClient(services);
         services.AddSingleton<InpiConnector>();
         services.AddSingleton<CanonicalRneObservations>();
-        services.AddSingleton<ISourceConnector, DilaObservations>();
-        services.AddSingleton<ISourceConnector, SenatObservations>();
-        services.AddSingleton<ISourceConnector, HatvpObservations>();
-        services.AddSingleton<ISourceConnector, LobbyingPeopleObservations>();
-        services.AddSingleton<ISourceConnector, AssembleeObservations>();
-        services.AddSingleton<ISourceConnector, AssembleeArchiveObservations>();
-        services.AddSingleton<ISourceConnector, EcologieBiographyObservations>();
-        services.AddSingleton<ISourceConnector, BercyBiographyObservations>();
-        services.AddSingleton<ISourceConnector, EthicsObservations>();
-        services.AddSingleton<ISourceConnector, RecusalObservations>();
-        services.AddSingleton<ISourceConnector, RecusalArchiveObservations>();
-        services.AddSingleton<ISourceConnector, IleDeFranceCouncillorObservations>();
-        services.AddSingleton<ISourceConnector, RneRegionalCouncillorObservations>();
         services.AddSingleton<JorfCatalogueReader>();
         services.AddSingleton<CanonicalImports>();
     }

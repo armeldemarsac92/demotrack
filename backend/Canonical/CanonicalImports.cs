@@ -46,12 +46,8 @@ internal sealed partial class CanonicalImports(
         AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => selector == "" ||
             TryAmendmentYear(source, selector, out _),
         SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source or
-        DilaConnector.Source or SenatConnector.Source or HatvpConnector.Source or LobbyingConnector.Source or
-        AssembleeConnector.Source or AssembleeConnector.ArchiveSource or
-        EcologieBiographyConnector.Source or BercyBiographyConnector.Source or EthicsConnector.Source or
-        RecusalConnector.Source or RecusalArchiveObservations.Source or CanonicalHatvpMunicipalRegistry.Source or
-        IleDeFranceCouncillorObservations.Source or RneRegionalCouncillorObservations.Source => selector == "",
-        _ => false
+        CanonicalHatvpMunicipalRegistry.Source => selector == "",
+        _ => selector == "" && CanonicalSnapshotSources.Find(source) is not null
     };
 
     public async Task<SnapshotResult> ImportAsync(string source, string selector, CancellationToken token,
