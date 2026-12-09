@@ -1706,6 +1706,18 @@ Sur une base vierge, le planificateur a collecté l’export national des élus 
 
 Sur le corpus restauré, les cinq premières confirmations attribuées au worker par le journal reposent sur deux observations d’organisation, issues de l’Annuaire et du répertoire des représentants d’intérêts. Le registre d’identité les rapproche par concordance du SIREN. Les deux lots historiques de biographies sélectionnées manuellement ne fournissent aucune de ces dix observations. Les premières confirmations d’origine inconnue et les essais sur dossiers choisis restent hors de ce décompte.
 
+### Origine des pièces à la première confirmation
+
+La migration 259 relie chaque première confirmation aux lots de ses deux observations principales et des observations complémentaires archivées pour cette transition. Un examen ultérieur du même lot laisse l’origine de sa première introduction intacte. Le retrait d’une pièce conserve la trace interne du lot utilisé à l’époque.
+
+`canonical quality` compte, dans chaque groupe existant de premières confirmations, celles dont les lots retrouvés comprennent une introduction par un opérateur et celles dont un lot garde une origine inconnue. Les deux compteurs peuvent inclure la même confirmation. Les biographies, transitions et notices Wikidata issues de la sélection historique portent une origine manuelle explicite lorsque leur introduction n’a pas été enregistrée.
+
+Pour les anciennes collectes planifiées des annexes du Sénat, le mode de sélection est attribué au lot quand un seul mode enregistré couvre l’instant de sa capture initiale. Un rejeu manuel plus tardif ne modifie pas une introduction par catalogue. Si le mode manque ou demeure ambigu, l’origine de la sélection reste inconnue. Les trois cas ont été vérifiés dans des transactions annulées sur la copie du corpus.
+
+Le corpus restauré compte 914 premières confirmations et 1 960 couples confirmation–lot. Parmi les 909 confirmations de déclenchement inconnu, 206 ont au moins un lot introduit par un opérateur et 718 gardent au moins une origine d’entrée inconnue. Les cinq confirmations déclenchées par le worker possèdent chacune un lot du registre d’origine inconnue. Sur la copie de régression des biographies du Sénat, le rattachement repose sur un lot historique explicitement manuel. Les 667 tests .NET passent.
+
+Le relevé couvre les observations principales et les pièces complémentaires reliées à des observations archivées. Le XML individuel et l’index parlementaire HATVP ont leur propre archivage documentaire. Les premières transitions gouvernementales peuvent aussi conserver plusieurs pièces successives sous un même identifiant de transition. L’évaluation de la découverte autonome exige toujours la vérification des pièces, du mode de sélection et de l’origine du déclenchement.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

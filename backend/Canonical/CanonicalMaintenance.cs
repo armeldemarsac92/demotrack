@@ -115,11 +115,21 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             GROUP BY method, rule_version, state
             ORDER BY method, rule_version, state;
 
-            SELECT method, origin, triggering_source AS TriggeringSource,
-                   triggering_batch_origin AS TriggeringBatchOrigin, count(*) AS Count
-            FROM knowledge.identity_first_confirmation
-            GROUP BY method, origin, triggering_source, triggering_batch_origin
-            ORDER BY method, origin, triggering_source, triggering_batch_origin;
+            WITH input_origins AS (
+                SELECT transition_id,
+                       bool_or(operator_input IS TRUE) AS has_operator_input,
+                       bool_or(operator_input IS NULL) AS has_unknown_origin
+                FROM knowledge.identity_first_confirmation_batches
+                GROUP BY transition_id
+            )
+            SELECT first.method, first.origin, first.triggering_source AS TriggeringSource,
+                   first.triggering_batch_origin AS TriggeringBatchOrigin, count(*) AS Count,
+                   count(*) FILTER (WHERE inputs.has_operator_input) AS CountWithOperatorInput,
+                   count(*) FILTER (WHERE coalesce(inputs.has_unknown_origin, true)) AS CountWithUnknownInputOrigin
+            FROM knowledge.identity_first_confirmation AS first
+            LEFT JOIN input_origins AS inputs USING (transition_id)
+            GROUP BY first.method, first.origin, first.triggering_source, first.triggering_batch_origin
+            ORDER BY first.method, first.origin, first.triggering_source, first.triggering_batch_origin;
 
             SELECT method, rule_version AS RuleVersion, reason, count AS Count
             FROM read_model.identity_decision_proof_gaps()
@@ -413,7 +423,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     public sealed record IdentityDecisionCount(string Method, int RuleVersion, string State, long Count);
 
     public sealed record IdentityFirstConfirmationCount(string Method, string? Origin, string? TriggeringSource,
-        string? TriggeringBatchOrigin, long Count);
+        string? TriggeringBatchOrigin, long Count, long CountWithOperatorInput, long CountWithUnknownInputOrigin);
 
     public sealed record IdentityProofGapCount(string Method, int RuleVersion, string Reason, long Count);
 
