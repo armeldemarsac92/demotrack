@@ -1,6 +1,7 @@
 using System.Data;
 using System.Text.Json;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -27,9 +28,13 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                 {
                     row.AliasId, row.ClaimEvidenceId, row.DecisionEvidenceId, row.ClaimLocator,
                     row.DecisionLocator, row.ReferenceId, row.RuleVersion, row.Method, row.ProviderEntityId,
-                    evidenceBasis = row.Method == "nominal_document"
-                        ? row.ReferenceId is null ? "independent_appointment" : "document_reference"
-                        : null,
+                    evidenceBasis = row.Method switch
+                    {
+                        IdentityResolution.NominalDocument =>
+                            row.ReferenceId is null ? "independent_appointment" : "document_reference",
+                        IdentityResolution.NamedDocumentCitation => IdentityResolution.NamedDocumentCitation,
+                        _ => null
+                    },
                     row.CanonicalEvidenceId, row.CanonicalLocator, row.CanonicalDocumentId, row.CanonicalDocumentKey,
                     row.CanonicalSource, row.AliasEvidenceId, row.AliasLocator, row.AliasDocumentId,
                     row.AliasDocumentKey, row.AliasSource,
@@ -208,6 +213,17 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                     (2, 'official_affiliation_mention', link.alias_observation_id)
                 ) AS piece(ordinal, kind, observation_id)
                 WHERE link.method = 'official_position_affiliation'
+                UNION ALL
+                SELECT piece.ordinal,
+                       CASE WHEN piece.ordinal = 1 THEN 'cited_opinion_subject' ELSE 'citing_opinion_subject' END,
+                       piece.observation_id
+                FROM (
+                    SELECT (row_number() OVER (ORDER BY observation.observed_on))::integer AS ordinal,
+                           observation.id AS observation_id
+                    FROM ingestion.observation AS observation
+                    WHERE observation.id IN (link.canonical_observation_id, link.alias_observation_id)
+                ) AS piece
+                WHERE link.method = 'named_document_citation'
             ) AS entry
             JOIN LATERAL (
                 SELECT * FROM ingestion.public_observation WHERE id = entry.observation_id LIMIT 1
@@ -222,7 +238,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
         ) AS pieces
         WHERE link.method IN ('government_appointment', 'senate_biography_mandates',
                 'lobbying_documented_management', 'documented_parliamentary_career', 'lobbying_documented_cabinet',
-                'official_position_affiliation')
+                'official_position_affiliation', 'named_document_citation')
             OR (link.method = 'nominal_document' AND link.reference_id IS NULL)
         """;
 

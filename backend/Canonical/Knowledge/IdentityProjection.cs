@@ -131,6 +131,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 INSERT INTO knowledge.batch_publication (batch_id) VALUES (@ImportId)
                 ON CONFLICT (batch_id) DO NOTHING
                 """, parameters, transaction, cancellationToken: token));
+            await NamedDocumentCitationRule.RefreshPublicationAsync(connection, transaction, message.Source, scope, rebuild, token);
         }
 
         if (!rebuild)

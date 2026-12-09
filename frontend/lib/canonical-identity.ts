@@ -24,7 +24,7 @@ type DocumentaryProof = {
 type IdentityLink = {
   aliasId: string;
   method: keyof typeof labels;
-  evidenceBasis?: "document_reference" | "independent_appointment" | null;
+  evidenceBasis?: "document_reference" | "independent_appointment" | "named_document_citation" | null;
   ruleVersion: number;
   referenceId: string | null;
   canonicalEvidenceId: number;
@@ -48,6 +48,7 @@ type IdentityLink = {
 
 const labels = {
   nominal_document: "Voir le rapprochement avec l’acte de nomination",
+  named_document_citation: "Voir les deux avis de mobilité liés",
   exact_provider_id: "Voir le rapprochement par identifiant parlementaire",
   exact_hatvp_parliament_declaration: "Voir le rapprochement avec la déclaration HATVP",
   government_appointment: "Voir les pièces du rapprochement gouvernemental",
@@ -81,6 +82,8 @@ const proofLabels = {
   former_ministerial_office: ["Fonction ministérielle aux Archives nationales", "administrative"],
   former_ministerial_cabinet: ["Période en cabinet documentée par la HATVP", "administrative"],
   cabinet_mobility_opinion: ["Avis de mobilité de la HATVP", "official-act"],
+  cited_opinion_subject: ["Avis de mobilité cité", "official-act"],
+  citing_opinion_subject: ["Avis de mobilité qui cite le précédent", "official-act"],
   cabinet_mobility_employment: ["Emploi attesté dans l’avis de la HATVP", "official-act"],
   cabinet_report_role: ["Fonction attestée dans le rapport parlementaire", "parliamentary-record"],
   cabinet_report_organization: ["Organisation citée dans le rapport parlementaire", "parliamentary-record"],
@@ -128,6 +131,7 @@ function identityEvidence(
 function identitySources(link: IdentityLink): Evidence[] {
   const { hatvpProof, method } = link;
   if ((method === "nominal_document" && link.evidenceBasis === "independent_appointment") ||
+      method === "named_document_citation" ||
       method === "government_appointment" || method === "senate_biography_mandates" ||
       method === "lobbying_documented_management" || method === "documented_parliamentary_career" ||
       method === "lobbying_documented_cabinet" || method === "official_position_affiliation") {

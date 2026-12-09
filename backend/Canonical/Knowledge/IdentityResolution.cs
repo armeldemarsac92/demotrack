@@ -25,6 +25,7 @@ internal static class IdentityResolution
     public const string GovernmentAppointment = "government_appointment";
     public const string DocumentedLobbyingCareer = "documented_lobbying_career";
     public const string OfficialPositionAffiliation = "official_position_affiliation";
+    public const string NamedDocumentCitation = "named_document_citation";
 
     // Callers acquire the lock before reading evidence from multiple editions.
     public const string Lock = "SELECT pg_advisory_xact_lock(501794120947239668);";
@@ -51,7 +52,7 @@ internal static class IdentityResolution
                 SubjectScoped = affectedSubjects is not null,
                 AffectedSubjects = affectedSubjects ?? [],
                 AllowMultipleSubjects = method is NominalDocument or HatvpParliamentDeclaration or GovernmentAppointment
-                    or DocumentedLobbyingCareer or OfficialPositionAffiliation,
+                    or DocumentedLobbyingCareer or OfficialPositionAffiliation or NamedDocumentCitation,
                 UnscopedCompetition = method == NominalDocument,
                 Claimants = candidates.Select(candidate => candidate.ClaimantId).ToArray(),
                 Subjects = candidates.Select(candidate => candidate.SubjectId).ToArray(),

@@ -27,6 +27,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
         await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, SenatConnector.Source, token);
         await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
+        await NamedDocumentCitationRule.RefreshAsync(connection, transaction, null, token);
         await transaction.CommitAsync(token);
     }
 
@@ -109,6 +110,15 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                       SELECT FROM read_model.official_position_affiliation_link_evidence AS proof
                       WHERE (proof.claim_observation_id, proof.decision_observation_id) =
                             (candidate.claim_observation_id, candidate.decision_observation_id)
+                  )
+                UNION ALL
+                SELECT candidate.claim_observation_id
+                FROM knowledge.identity_candidate AS candidate
+                WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('named_document_citation', 1)
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.named_document_citation_link_evidence AS proof
+                      WHERE (proof.claim_observation_id, proof.decision_observation_id, proof.rule_version, proof.reference_id) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.rule_version, candidate.reference_id)
                   )
                 UNION ALL
                 SELECT candidate.claim_observation_id
@@ -387,6 +397,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
                     [source], upstreamIdentityChanged, cancellationToken);
             await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, cancellationToken);
+            await NamedDocumentCitationRule.RefreshWithdrawalAsync(connection, transaction, source, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
