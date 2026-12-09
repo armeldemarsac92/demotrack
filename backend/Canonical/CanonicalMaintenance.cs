@@ -146,10 +146,11 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 FROM knowledge.identity_candidate AS candidate
                 WHERE candidate.state = 'confirmed' AND (candidate.method, candidate.rule_version) = ('documented_lobbying_career', 1)
                   AND NOT EXISTS (
-                      SELECT FROM read_model.identity_link AS proof
-                      WHERE (proof.canonical_observation_id, proof.alias_observation_id, proof.canonical_id, proof.alias_id) =
-                            (candidate.claim_observation_id, candidate.decision_observation_id, candidate.claimant_id, candidate.subject_id)
+                      SELECT FROM read_model.visible_identity_links_for_pair(candidate.claimant_id, candidate.subject_id) AS proof
+                      WHERE (proof.canonical_observation_id, proof.alias_observation_id) =
+                            (candidate.claim_observation_id, candidate.decision_observation_id)
                         AND proof.method IN ('documented_parliamentary_career', 'lobbying_documented_management', 'lobbying_documented_cabinet')
+                        AND read_model.identity_link_allows_publication(candidate.claimant_id, candidate.subject_id)
                   )
             )
             SELECT clock_timestamp() AS CheckedAt,

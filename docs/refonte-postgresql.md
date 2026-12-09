@@ -1428,6 +1428,16 @@ Une demande HATVP en cours à l’arrêt du worker est redevenue éligible aprè
 
 Le lecteur HATVP 30 lit une période de cabinet dont l’année est commune aux deux dates et n’apparaît qu’à la fin. Il exige le jour et le mois à chaque borne, une période ordonnée et une attribution explicite au cabinet du ministre qui a saisi la Haute Autorité. La relecture des deux PDF choisis par la file a vérifié leurs empreintes. Le premier a fourni une fonction de cabinet du 2 janvier au 18 juillet 2025. Le second demeure hors du périmètre documentaire du lecteur. Cette relecture a été effectuée dans le connecteur, sans publication ni nouveau rapprochement d’identité. [Avis HATVP n° 2026-A-86](https://www.hatvp.fr/wordpress/wp-content/uploads/2026/07/2026-A-86-Rachel-Thannberger.pdf) · [Délibération HATVP n° 2025-64](https://www.hatvp.fr/wordpress/wp-content/uploads/2025/04/2025-64-Antoine-Pellion-I-Idex-Energies.pdf)
 
+## Lecture des rapprochements depuis le registre de preuves
+
+La migration 239 utilise les adaptateurs de preuve enregistrés pour la fiche d’identité et le graphe. Les lectures partent des paires déjà projetées. Elles vérifient les pièces de la paire, les exclusions, les ancrages concurrents et les cycles. Une méthode peut fournir des preuves de voisinage sans publier de lien. Le contrôle `quality` vérifie chaque preuve de carrière par paire dans le même registre.
+
+Sur le corpus restauré, la comparaison a retrouvé les 620 liens publics et leurs ancrages à l’identique. Un contrôle annulé a enregistré un adaptateur de qualification sur une paire existante choisie par empreinte. Les deux lectures ont trouvé la nouvelle preuve. Une exclusion a masqué la paire et sa levée l’a rétablie. Le retrait d’une observation a masqué sa preuve alors que la décision restait confirmée en base. Ce contrôle vérifie le contrat d’enregistrement des preuves.
+
+Après application de la migration par le binaire Release, l’API locale a renvoyé HTTP 200 pour la fiche d’identité et le voisinage du graphe sur deux rapprochements existants, par identifiant parlementaire et par affiliation officielle. Les deux routes ont renvoyé le même ancrage pour chaque paire.
+
+La commande `quality` a terminé sur le corpus restauré avec zéro décision contrôlée sans preuve courante, zéro publication en attente d’acquittement et zéro écart entre les preuves de nomination attendues et projetées.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
