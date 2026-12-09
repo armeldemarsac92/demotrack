@@ -32,18 +32,19 @@ internal static class LobbyingDocumentaryIdentityProjection
             new { message.ImportId, message.Source, message.Revision, scope, previousRevision, Method, Version, EmployerLookupPriority },
             transaction, cancellationToken: token));
         if (changes.Recheck || (changes.MentionObservationIds.Length != 0 &&
-            await HasMatchingDocumentaryMentionsAsync(connection, transaction, changes.MentionObservationIds, token)))
+            await HasMatchingDocumentaryMentionsAsync(connection, transaction, changes.MentionObservationIds,
+                previousRevision != 0, token)))
             await RefreshAsync(connection, transaction, token, rebuild);
     }
 
     private static async Task<bool> HasMatchingDocumentaryMentionsAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, long[] mentions, CancellationToken token)
+        NpgsqlTransaction transaction, long[] mentions, bool replacesEdition, CancellationToken token)
     {
         // A concurrent opinion may have projected the applicant while this report was being published.
         // Under Read Committed, the query after the lock takes a new snapshot.
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
         return await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasMatchingDocumentaryMentions,
-            new { mentions }, transaction, cancellationToken: token));
+            new { mentions, replacesEdition }, transaction, cancellationToken: token));
     }
 
     public static async Task RefreshSourceChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -191,25 +192,31 @@ internal static class LobbyingDocumentaryIdentityProjection
         """;
 
     private const string HasMatchingDocumentaryMentions = """
-        -- Both report rules join first by the name in the opinion, including for branch managers.
-        -- A previous proof or an exclusion can still affect links after the opinion is no longer projected.
-        SELECT EXISTS (
-            SELECT FROM ingestion.position_observation AS role
+        WITH mentions AS MATERIALIZED (
+            SELECT role.observation_id, mentioned.normalized_name
+            FROM ingestion.position_observation AS role
             LEFT JOIN ingestion.person_observation AS mentioned
                 ON (mentioned.batch_id, mentioned.source_entity_id) = (role.batch_id, role.person_key)
-            WHERE role.observation_id = ANY(@mentions) AND (
-                mentioned.observation_id IS NULL
-                OR EXISTS (
-                    SELECT FROM read_model.projected_identity AS applicant
-                    WHERE applicant.source = 'hatvp-mobility-opinions' AND applicant.kind = 'person'
-                      AND applicant.normalized_name = mentioned.normalized_name
-                ) OR EXISTS (
-                    SELECT FROM knowledge.lobbying_documented_decision_evidence AS archived
-                    WHERE (archived.proof).publisher_position_observation_id = role.observation_id
-                ) OR EXISTS (
-                    SELECT FROM knowledge.identity_exclusion WHERE restored_at IS NULL
-                )
-            )
+            WHERE role.observation_id = ANY(@mentions)
+        ), applicants AS MATERIALIZED (
+            SELECT DISTINCT applicant.entity_id
+            FROM mentions
+            JOIN read_model.projected_identity AS applicant ON applicant.normalized_name = mentions.normalized_name
+            WHERE applicant.source = 'hatvp-mobility-opinions' AND applicant.kind = 'person'
+        )
+        -- A replacement can remove a competing proof that never became a decision.
+        -- An archived proof or an exclusion can still affect links after the opinion disappears.
+        SELECT EXISTS (
+            SELECT FROM mentions WHERE normalized_name IS NULL
+        ) OR EXISTS (
+            SELECT FROM knowledge.identity_exclusion WHERE restored_at IS NULL
+        ) OR EXISTS (
+            SELECT FROM knowledge.lobbying_documented_decision_evidence AS archived
+            WHERE (archived.proof).publisher_position_observation_id = ANY(@mentions)
+        ) OR (@replacesEdition AND EXISTS (SELECT FROM applicants)) OR EXISTS (
+            SELECT FROM applicants
+            CROSS JOIN LATERAL knowledge.lobbying_mobility_report_candidates(applicants.entity_id) AS evidence
+            JOIN mentions ON mentions.observation_id = (evidence.proof).publisher_position_observation_id
         );
         """;
 
