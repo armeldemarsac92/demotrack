@@ -1336,6 +1336,16 @@ La migration 234 exige que la décision ait validé la référence, le XML et l�
 
 La commande `canonical import hatvp-parliament-proofs 1` a traité le réexamen et vérifié un XML réel dans un catalogue de 1 574 références. Une preuve supplémentaire a intégré la lecture publique. Après les deux migrations, la copie compte 49 preuves publiques et 48 lignes dans la table de compatibilité. La file de réexamen était vide. L’API de la pile locale a renvoyé la nouvelle preuve sur la fiche du déclarant avec HTTP 200.
 
+## Publication des rapprochements issus des nominations gouvernementales
+
+La migration 235 publie le lien vers le déclarant HATVP et le lien compagnon vers le JORF depuis le dossier de preuve de la dernière décision commune confirmée. Les vérifications de visibilité portent toujours sur les observations, les trois éditions et les exclusions du dossier. Les anciennes et nouvelles preuves désignent les liens à réexaminer lors d’un changement. Le worker courant enregistre la preuve versionnée et la table d’origine sert aux versions précédentes pendant la mise à niveau.
+
+Dans un essai annulé sur le corpus restauré, les 11 dossiers gouvernementaux, leurs 19 liens et l’ensemble des 619 liens et ancrages d’identité sont identiques après la bascule. Les données utilisées par le réexamen des carrières de lobbying sont également identiques. Une décision ambiguë ou privée de sa preuve a retiré ses deux liens. Un lien JORF soutenu par un deuxième dossier a subsisté. Une pièce de remplacement a ciblé l’ancien et le nouvel alias. Le retrait d’une observation DILA a masqué le dossier alors que sa décision était encore confirmée.
+
+Deux dossiers concurrents pour un déclarant ont masqué ses liens, puis le retrait de l’un a republié les deux liens du dossier restant. Une date modifiée dans les pièces a masqué le dossier jusqu’à l’enregistrement d’une décision avec l’empreinte correspondante. Ces essais ont également été annulés.
+
+Pour qualifier la mise à niveau, un dossier gouvernemental et une référence HATVP existants ont été placés dans les files de réexamen de la copie. La commande `canonical import hatvp-parliament-proofs 1` a appliqué la migration, traité les deux demandes et vérifié un XML réel. La copie a conservé les 11 dossiers et 19 liens gouvernementaux, avec les deux files vides. L’API locale a renvoyé un des rapprochements avec sa preuve documentaire en HTTP 200.
+
 ## Rapprochements par identifiant attesté
 
 La migration 227 enregistre les preuves d’identifiant parlementaire et de SIREN comme entrées du générateur commun. Chaque adaptateur vérifie sa pièce d’origine et indique si elle fournit l’identité de référence ou l’identité à rapprocher. Le générateur joint les clés exactes au sein de chaque règle. Le résolveur commun conserve la décision, arbitre les ambiguïtés et journalise les transitions. Les imports de l’Annuaire recherchent le seul SIREN de leur lot par sa clé complète dans les deux sources. Le retrait d’une pièce parlementaire reprend les références de cette pièce, y compris ses clés de retrait héritées. Le retrait d’une preuve SIREN réexamine les deux sources du rapprochement.

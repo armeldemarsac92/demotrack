@@ -160,7 +160,7 @@ internal static class GovernmentIdentityProjection
             var decisions = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
                 new { affected }, transaction, cancellationToken: token));
             await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, affected, decisions.AsList(), token);
-            await connection.ExecuteAsync(new CommandDefinition(RecordProofs + WriteProofs, new { affected, Method, Version },
+            await connection.ExecuteAsync(new CommandDefinition(RecordProofs, new { affected, Method, Version },
                 transaction, cancellationToken: token));
         }
         await connection.ExecuteAsync(new CommandDefinition("DROP TABLE government_evidence, government_candidate_evidence", transaction: transaction,
@@ -508,20 +508,20 @@ internal static class GovernmentIdentityProjection
             JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
             WHERE (candidate.method, candidate.rule_version) = (@Method, @Version)
               AND name.normalized_name = ANY(@scopeNames)
-        ), published AS (
+        ), recorded AS (
             SELECT proof.hatvp_id, proof.canonical_id, proof.jorf_id, proof.dila_observation_id, proof.jorf_observation_id,
                    proof.hatvp_observation_id, proof.hatvp_declaration_observation_id, proof.reference_id,
                    proof.official_reference, proof.starts_on, proof.uses_signature
-            FROM knowledge.government_identity_proof AS proof
+            FROM knowledge.government_confirmed_decision_evidence AS proof
             WHERE EXISTS (
                 SELECT FROM scoped_decisions AS decision
                 WHERE (decision.claim_observation_id, decision.decision_observation_id) =
                       (proof.dila_observation_id, proof.hatvp_declaration_observation_id)
             )
         ), changed AS (
-            (SELECT * FROM government_evidence EXCEPT SELECT * FROM published)
+            (SELECT * FROM government_evidence EXCEPT SELECT * FROM recorded)
             UNION
-            (SELECT * FROM published EXCEPT SELECT * FROM government_evidence)
+            (SELECT * FROM recorded EXCEPT SELECT * FROM government_evidence)
         ), decision_scope AS (
             SELECT canonical_id, hatvp_id FROM changed
             UNION
@@ -574,37 +574,5 @@ internal static class GovernmentIdentityProjection
           AND transition.current_state IN ('confirmed', 'ambiguous')
           AND transition.proof_fingerprint = candidate.proof_fingerprint
         ON CONFLICT DO NOTHING;
-        """;
-
-    private const string WriteProofs = """
-        CREATE TEMP TABLE government_confirmed_evidence ON COMMIT DROP AS
-        SELECT proof.*
-        FROM government_evidence AS proof
-        JOIN knowledge.identity_candidate AS decision
-            ON (decision.claimant_id, decision.subject_id, decision.claim_observation_id, decision.decision_observation_id) =
-               (proof.canonical_id, proof.hatvp_id, proof.dila_observation_id, proof.hatvp_declaration_observation_id)
-        WHERE proof.canonical_id = ANY(@affected) AND decision.state = 'confirmed'
-          AND (decision.method, decision.rule_version) = (@method, @version);
-
-        DELETE FROM knowledge.government_identity_proof AS stored
-        WHERE stored.canonical_id = ANY(@affected) AND NOT EXISTS (
-            SELECT FROM government_confirmed_evidence AS proof WHERE proof.hatvp_id = stored.hatvp_id
-        );
-
-        INSERT INTO knowledge.government_identity_proof AS stored (
-            hatvp_id, canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
-            hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature)
-        SELECT hatvp_id, canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
-               hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature
-        FROM government_confirmed_evidence
-        ON CONFLICT (hatvp_id) DO UPDATE SET
-            (canonical_id, jorf_id, dila_observation_id, jorf_observation_id, hatvp_observation_id,
-             hatvp_declaration_observation_id, reference_id, official_reference, starts_on, uses_signature)
-            = (EXCLUDED.canonical_id, EXCLUDED.jorf_id, EXCLUDED.dila_observation_id, EXCLUDED.jorf_observation_id,
-               EXCLUDED.hatvp_observation_id, EXCLUDED.hatvp_declaration_observation_id, EXCLUDED.reference_id,
-               EXCLUDED.official_reference, EXCLUDED.starts_on, EXCLUDED.uses_signature)
-        WHERE stored IS DISTINCT FROM EXCLUDED;
-
-        DROP TABLE government_confirmed_evidence;
         """;
 }
