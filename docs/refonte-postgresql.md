@@ -1794,6 +1794,12 @@ La page « Sources et méthode » indique depuis quand une édition validée att
 
 Sur la base restaurée, l’API et la page ont affiché l’attente de mise à jour du lot JORF accepté ainsi que la date de la dernière publication. DILA a conservé son état publié. Un contrôle SQL sur deux périodes DECP a vérifié la coexistence des deux étapes, l’indicateur d’échec et le retour à l’état initial après annulation de la transaction. Les 695 tests .NET, la vérification des types et le lint des fichiers Next.js modifiés passent.
 
+### Mise à jour planifiée du référentiel DILA
+
+Sur une base initialement vierge, le lecteur a rejoué l’archive officielle du 7 décembre 2026 et l’a enregistrée comme import manuel. Le planificateur configuré pour le référentiel DILA a ensuite récupéré l’édition du 9 décembre sur le flux du producteur et l’a enregistrée comme collecte planifiée. Les empreintes des deux JSON décompressés correspondent aux archives datées. Les deux événements ont été publiés par l’outbox et reçus par le consommateur RabbitMQ. Le worker a repris le deuxième événement après un dépassement de son délai de lecture SQL. [Archives du référentiel DILA](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/)
+
+La révision 2 a ajouté un service et conservé les identifiants des 7 911 services communs aux deux éditions. Elle a ajouté 16 affectations et fait sortir 12 affectations de la projection. Les 11 074 affectations dont la clé est commune gardent le même rattachement entre personne et organisation. Les preuves d’identité de la révision 1 ne sont plus visibles dans la lecture courante. Sur cette même base, la remise à échéance du contrôle a relu l’édition du 9 décembre, enregistré `unchanged` et conservé les deux lots et leurs reçus.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
