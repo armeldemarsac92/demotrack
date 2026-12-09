@@ -121,7 +121,7 @@ internal static class CanonicalHost
         var retryEventId = Guid.Empty;
         if (args is ["retry-outbox", var eventId] && (!Guid.TryParse(eventId, out retryEventId) || retryEventId == Guid.Empty))
         {
-            Console.Error.WriteLine("Fournir l’identifiant UUID d’un événement d’observation en échec définitif.");
+            Console.Error.WriteLine("Fournir l’identifiant UUID de l’événement d’observation à remettre en attente de publication.");
             return 2;
         }
 
@@ -191,20 +191,23 @@ internal static class CanonicalHost
                 var pendingProjections = await store.PendingProjectionsAsync(stopping.Token);
                 var documentaryReview = await app.Services.GetRequiredService<CanonicalMaintenance>()
                     .DocumentaryReviewStatusAsync(stopping.Token);
-                var failedObservations = await app.Services.GetRequiredService<PostgreSqlOutbox>()
-                    .RecentFailedObservationsAsync(stopping.Token);
-                Console.WriteLine(JsonSerializer.Serialize(new { schedules, pendingProjections, failedObservations, documentaryReview },
-                    JsonSerializerOptions.Web));
+                var outbox = app.Services.GetRequiredService<PostgreSqlOutbox>();
+                var failedObservations = await outbox.RecentFailedObservationsAsync(stopping.Token);
+                var publishedWithoutReceipt = await outbox.PublishedWithoutReceiptAsync(stopping.Token);
+                Console.WriteLine(JsonSerializer.Serialize(new
+                {
+                    schedules, pendingProjections, failedObservations, documentaryReview, publishedWithoutReceipt
+                }, JsonSerializerOptions.Web));
                 return 0;
             }
 
             if (args is ["retry-outbox", _])
             {
                 var requeued = await app.Services.GetRequiredService<PostgreSqlOutbox>()
-                    .RetryFailedObservationAsync(retryEventId, stopping.Token);
+                    .RetryObservationAsync(retryEventId, stopping.Token);
                 if (!requeued)
                 {
-                    Console.Error.WriteLine("Aucun événement d’observation de la version courante en échec définitif pour cet identifiant.");
+                    Console.Error.WriteLine("Aucun événement d’observation de la version courante en échec définitif ou publié sans reçu de projection ne correspond à cet identifiant.");
                     return 1;
                 }
 

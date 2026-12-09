@@ -273,7 +273,7 @@ Les [sources historiques issues de sélections manuelles](exploitation.md#source
 rtk docker compose run --rm backend collection-status
 ```
 
-Cette commande affiche la prochaine échéance, le dernier résultat et le dernier contrôle réussi, les révisions acceptées et publiées, le nombre de projections en attente et les vingt dernières publications en échec définitif. Après rétablissement du service, `canonical retry-outbox <event-id>` remet l’événement indiqué dans la file PostgreSQL avec le même identifiant.
+Cette commande affiche la prochaine échéance, le dernier résultat et le dernier contrôle réussi, les révisions acceptées et publiées, le nombre de projections en attente et les vingt dernières publications en échec définitif. Elle indique aussi les vingt plus anciens événements publiés en attente d’un reçu de projection. `canonical retry-outbox <event-id>` permet de remettre un événement de la version courante dans la file PostgreSQL dans ces deux situations. L’identifiant reste le même pour la publication et le reçu.
 
 Sur une base initialement vierge avec PostgreSQL et RabbitMQ, deux workers ont partagé une collecte de l’édition officielle du référentiel national de la DILA. Un seul import a été accepté et projeté. Le test a simulé une réservation expirée, une projection en attente, puis un report imposé au fournisseur. Les workers ont repris après la levée des deux blocages. La deuxième tentative a reconnu la même édition et n’a créé aucune révision supplémentaire. Deux tests HTTP contrôlés vérifient l’interprétation du délai de reprise, en secondes et en date absolue. La reprise a été vérifiée sur DILA. La qualification des mises à jour successives reste à étendre aux autres fournisseurs. [Référentiel de l’organisation administrative de l’État](https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat)
 
@@ -1459,6 +1459,14 @@ Sur le corpus restauré, avec une édition DILA simulée en attente de projectio
 Un essai avec deux candidats en concurrence a vérifié que la perte de la preuve du premier ne déclenche pas la confirmation du second tant qu’un dossier de ce dernier attend une projection. Le second reste ambigu et inscrit pour réexamen.
 
 La mise à niveau de la pile locale a arrêté l’ancien worker avant de lancer celui qui applique la migration. Ce passage évite que l’ancienne version vide la file des affiliations différées. Le nouveau worker a rejoint RabbitMQ et les neuf affiliations de référence sont restées publiques.
+
+## Reprise des publications sans reçu de projection
+
+`collection-status` indique les événements publiés en attente d’un reçu de projection. `retry-outbox` accepte désormais leur UUID lorsque le contrat correspond à la version courante. L’outbox republie le même événement. Le projecteur conserve tout reçu déjà écrit.
+
+La qualification a utilisé PostgreSQL et RabbitMQ dans une pile isolée. La commande d’import CADA a accepté deux révisions d’une pièce fictive dans un même périmètre et a créé leurs événements. Le premier événement a été placé dans l’état « publié sans reçu » pour reproduire le blocage initial. Pour le second, RabbitMQ a confirmé la publication alors que le projecteur attendait le verrou de la source. Après l’arrêt du worker pendant ce traitement, RabbitMQ a remis le message à son successeur, qui a enregistré le reçu et publié la révision 2.
+
+Le rejeu opérateur a ensuite publié l’événement de la révision 1 avec son UUID d’origine. Le projecteur l’a acquitté en conservant la révision 2. Une livraison supplémentaire de la révision 2 a conservé son reçu initial et la même projection. En fin d’essai, les deux événements avaient chacun un reçu et `collection-status` indiquait zéro projection en attente.
 
 ## Suites de la livraison
 

@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical.Messaging;
@@ -7,6 +8,12 @@ internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
 {
     private const int LeaseSeconds = 30;
     private const int MaxAttempts = 8;
+    private const string MissingProjectionReceipt = """
+        NOT EXISTS (
+            SELECT FROM events.consumer_receipts AS receipt
+            WHERE receipt.consumer_name = @ConsumerName AND receipt.event_id = outbox.event_id
+        )
+        """;
 
     public static async Task RecordAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationBatchAccepted message, CancellationToken cancellationToken)
@@ -124,18 +131,40 @@ internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
             """, new { ObservationBatchAccepted.EventType }, cancellationToken: cancellationToken))).AsList();
     }
 
-    public async Task<bool> RetryFailedObservationAsync(Guid eventId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PublishedObservationWithoutReceipt>> PublishedWithoutReceiptAsync(
+        CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        var updated = await connection.ExecuteAsync(new CommandDefinition("""
+        return (await connection.QueryAsync<PublishedObservationWithoutReceipt>(new CommandDefinition($"""
+            SELECT journal.event_id AS "EventId", journal.source AS "Source", journal.revision AS "Revision",
+                journal.contract_version AS "ContractVersion", outbox.published_at AS "PublishedAt",
+                outbox.attempts AS "Attempts"
+            FROM events.outbox AS outbox
+            JOIN events.event_journal AS journal USING (event_id)
+            WHERE outbox.status = 'published' AND journal.event_type = @EventType
+                AND {MissingProjectionReceipt}
+            ORDER BY outbox.published_at, journal.event_id
+            LIMIT 20
+            """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName },
+            cancellationToken: cancellationToken))).AsList();
+    }
+
+    public async Task<bool> RetryObservationAsync(Guid eventId, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var updated = await connection.ExecuteAsync(new CommandDefinition($"""
             UPDATE events.outbox AS outbox
-            SET status = 'pending', attempts = 0, available_at = clock_timestamp(), failed_at = NULL, last_failure = NULL
+            SET status = 'pending', attempts = 0, available_at = clock_timestamp(),
+                published_at = NULL, failed_at = NULL, last_failure = NULL
             FROM events.event_journal AS journal
-            WHERE outbox.event_id = @eventId AND outbox.status = 'failed'
-              AND journal.event_id = outbox.event_id AND journal.event_type = @EventType
-              AND journal.contract_version = @CurrentVersion
-            """, new { eventId, ObservationBatchAccepted.EventType, ObservationBatchAccepted.CurrentVersion },
-            cancellationToken: cancellationToken));
+            WHERE outbox.event_id = @EventId AND journal.event_id = outbox.event_id
+                AND journal.event_type = @EventType AND journal.contract_version = @CurrentVersion
+                AND (outbox.status = 'failed' OR (outbox.status = 'published' AND {MissingProjectionReceipt}))
+            """, new
+        {
+            EventId = eventId, ObservationBatchAccepted.EventType, ObservationBatchAccepted.CurrentVersion,
+            IdentityProjection.ConsumerName
+        }, cancellationToken: cancellationToken));
         return updated == 1;
     }
 }
@@ -145,3 +174,6 @@ internal sealed record OutboxClaim(Guid EventId, Guid ImportId, string Source, l
 
 internal sealed record FailedObservation(Guid EventId, string Source, long Revision, int ContractVersion,
     DateTime FailedAt, int Attempts, string LastFailure);
+
+internal sealed record PublishedObservationWithoutReceipt(Guid EventId, string Source, long Revision,
+    int ContractVersion, DateTime PublishedAt, int Attempts);
