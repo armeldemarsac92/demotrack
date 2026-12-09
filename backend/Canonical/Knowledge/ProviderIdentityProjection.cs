@@ -17,9 +17,9 @@ internal static class ProviderIdentityProjection
             : RefreshHatvpParliamentAsync(connection, transaction, source, token);
 
     public static Task<Guid[]> PublishHatvpParliamentChecksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        CancellationToken token) =>
+        CancellationToken token, bool rebuild) =>
         RefreshHatvpParliamentAsync(connection, transaction, CanonicalHatvpParliamentIdentity.Source,
-            false, null, null, publishChecks: true, token);
+            rebuild, null, null, publishChecks: true, token);
 
     private static async Task<Guid[]> RefreshHatvpParliamentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string source, bool rebuild, string? scope, string? key, bool publishChecks, CancellationToken token)
@@ -44,7 +44,7 @@ internal static class ProviderIdentityProjection
         if (scopeQuery is not null)
         {
             proofScope = await connection.QuerySingleAsync<ProofScope>(new CommandDefinition(scopeQuery,
-                new { scope, key, method, version }, transaction, cancellationToken: token));
+                new { scope, key, method, version, rebuild }, transaction, cancellationToken: token));
             if (!proofScope.WholeCatalogue && proofScope.Subjects.Length == 0)
                 return [];
         }
@@ -118,7 +118,7 @@ internal static class ProviderIdentityProjection
             JOIN ingestion.hatvp_parliament_reference AS reference ON reference.id = proof.reference_id
             WHERE reference.valid_until <= statement_timestamp()
         ), catalogue AS (
-            SELECT EXISTS (SELECT FROM pending WHERE reference_id IS NULL) AS whole
+            SELECT @rebuild OR EXISTS (SELECT FROM pending WHERE reference_id IS NULL) AS whole
         )
         SELECT whole AS WholeCatalogue,
                CASE WHEN whole THEN ARRAY(

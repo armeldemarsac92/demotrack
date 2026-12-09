@@ -224,6 +224,9 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public async Task<bool> RebuildAsync(string source, CancellationToken cancellationToken)
     {
+        if (source == CanonicalHatvpParliamentIdentity.Source)
+            return await projection.PublishHatvpParliamentChecksAsync(null, cancellationToken, rebuild: true);
+
         List<ObservationBatchAccepted> messages;
         await using (var connection = await dataSource.OpenConnectionAsync(cancellationToken))
         {

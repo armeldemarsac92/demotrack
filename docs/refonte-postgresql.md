@@ -1718,6 +1718,14 @@ Le corpus restauré compte 914 premières confirmations et 1 960 couples confi
 
 Le relevé couvre les observations principales et les pièces complémentaires reliées à des observations archivées. Le XML individuel et l’index parlementaire HATVP ont leur propre archivage documentaire. Les premières transitions gouvernementales peuvent aussi conserver plusieurs pièces successives sous un même identifiant de transition. L’évaluation de la découverte autonome exige toujours la vérification des pièces, du mode de sélection et de l’origine du déclenchement.
 
+### Reprise des preuves parlementaires HATVP
+
+Le collecteur HATVP archive l’index et vérifie les XML sélectionnés à partir de la file. Le projecteur commun traite les changements archivés, applique les rapprochements parlementaires et réexamine les décisions gouvernementales et les carrières du lobbying concernées. Il reprend aussi la file au démarrage du worker. La commande `canonical rebuild hatvp-parliament-proofs` réexamine l’archive complète même lorsque la file est vide. Ces deux opérations de reprise et de reconstruction utilisent PostgreSQL.
+
+Sur le corpus restauré, une preuve publiée, choisie par empreinte de l’identifiant de transition, a été temporairement retirée de l’archive des décisions en laissant son XML valide. Le démarrage du worker, avec la collecte et l’enrichissement désactivés, a dépilé la demande et rétabli la preuve d’origine. La reconstruction a restauré la même preuve après une seconde simulation sans notification en attente. Les 50 preuves publiées et le journal des transitions sont revenus à l’état initial. Les 667 tests .NET passent.
+
+L’import manuel borné à quatre téléchargements a relu l’index officiel de 1 574 références. La file a sélectionné quatre XML vérifiés et le projecteur a confirmé quatre nouvelles paires, portant à 54 le nombre de preuves publiées. La commande désignait seulement la source et la limite. Le déclenchement reste manuel. Lors d’un essai séparé, un XML réel a été suivi d’une réponse HTTP 429 simulée sur la requête suivante. La première preuve a été publiée avant le renvoi de l’erreur, qui a conservé son délai de reprise de 43 secondes.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

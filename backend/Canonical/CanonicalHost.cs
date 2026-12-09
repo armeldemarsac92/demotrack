@@ -69,6 +69,8 @@ internal static class CanonicalHost
             using var host = worker.Build();
             await host.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(CancellationToken.None);
             await host.Services.GetRequiredService<CanonicalMaintenance>().RecheckIdentityProofsAsync(CancellationToken.None);
+            await host.Services.GetRequiredService<IdentityProjection>().PublishHatvpParliamentChecksAsync(
+                null, CancellationToken.None, origin: "startup_recheck");
             await host.RunAsync();
             return 0;
         }

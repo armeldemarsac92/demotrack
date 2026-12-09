@@ -10,6 +10,37 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 {
     internal const string ConsumerName = "canonical_identity";
 
+    public async Task<bool> PublishHatvpParliamentChecksAsync(CollectionLease? lease, CancellationToken token,
+        bool rebuild = false, string? origin = null)
+    {
+        using var activity = Telemetry.Activities.StartActivity("canonical.project");
+        activity?.SetTag("source", CanonicalHatvpParliamentIdentity.Source);
+        activity?.SetTag("demotrack.projection.rebuild", rebuild);
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        await CanonicalHatvpParliamentIdentity.LockInputsAsync(connection, transaction, lease, token);
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (SELECT FROM ingestion.hatvp_parliament_index WHERE source = @Source)
+                """, new { CanonicalHatvpParliamentIdentity.Source }, transaction, cancellationToken: token)))
+            return false;
+
+        if (rebuild || origin is not null)
+            await connection.ExecuteAsync(new CommandDefinition("SELECT set_config('demotrack.fact_origin', @reason, true)",
+                new { reason = rebuild ? "rebuild_repair" : origin }, transaction, cancellationToken: token));
+
+        var subjects = await ProviderIdentityProjection.PublishHatvpParliamentChecksAsync(connection, transaction, token, rebuild);
+        if (subjects.Length != 0)
+        {
+            var government = await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(
+                connection, transaction, subjects, token);
+            await LobbyingDocumentaryIdentityProjection.RefreshParliamentaryProofChangesAsync(connection, transaction,
+                government.RequiresDependentRecheck, parliamentaryChange: true, token);
+        }
+
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
     public async Task ProjectAsync(ObservationBatchAccepted message, CancellationToken token, bool rebuild = false)
     {
         if (message.ContractVersion != ObservationBatchAccepted.CurrentVersion)

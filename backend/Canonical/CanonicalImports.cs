@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Xml;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -16,7 +18,7 @@ internal sealed partial class CanonicalImports(
     DecpConnector decp, DecpObservations contracts, CanonicalLegalUnits legalUnits,
     ParliamentVoteObservations ballots, ParliamentAmendmentObservations amendments,
     JorfObservations jorf, JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
-    CanonicalHatvpParliamentIdentity hatvpParliament, CanonicalHatvpMunicipalRegistry municipalRegistry,
+    CanonicalHatvpParliamentIdentity hatvpParliament, IdentityProjection projection, CanonicalHatvpMunicipalRegistry municipalRegistry,
     CanonicalRneObservations rne, AssembleeHearingConnector hearings, SenatHearingObservations senateHearings,
     FranceInvestStudiesConnector franceInvest, GroupeSosNewsConnector groupeSos, ILogger<CanonicalImports> logger)
 {
@@ -97,7 +99,11 @@ internal sealed partial class CanonicalImports(
                     : await ImportJorfAsync(selector == "" ? "stock" : selector, token, lease);
             case CanonicalHatvpParliamentIdentity.Source:
                 var limit = selector == "" ? DefaultHatvpProofCount : int.Parse(selector, CultureInfo.InvariantCulture);
-                var checkedProofs = await hatvpParliament.CollectAsync(limit, token, lease);
+                await projection.PublishHatvpParliamentChecksAsync(lease, token);
+                var (checkedProofs, failure) = await hatvpParliament.CollectAsync(limit, token, lease);
+                await projection.PublishHatvpParliamentChecksAsync(lease, token);
+                if (failure is not null)
+                    ExceptionDispatchInfo.Throw(failure);
                 return new SnapshotResult(null, 0, "checked", checkedProofs);
             case CanonicalHatvpMunicipalRegistry.Source:
                 return new SnapshotResult(null, 0, "checked", await municipalRegistry.CollectAsync(token, lease));

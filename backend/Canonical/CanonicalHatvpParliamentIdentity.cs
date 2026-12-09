@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Net;
-using System.Runtime.ExceptionServices;
 using Dapper;
-using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -21,17 +19,16 @@ internal sealed class CanonicalHatvpParliamentIdentity(
     private const string XmlPrefix = "hatvp:parliament-xml:";
     private static readonly TimeSpan RequestInterval = TimeSpan.FromMilliseconds(250);
 
-    public async Task<int> CollectAsync(int limit, CancellationToken token, CollectionLease? lease = null)
+    public async Task<(int Checked, Exception? Failure)> CollectAsync(int limit, CancellationToken token, CollectionLease? lease = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, BatchLimit);
 
-        await PublishLinksAsync(lease, token);
         var observedAt = clock.GetUtcNow().UtcDateTime;
         var index = await provider.ReadListAsync(token);
         var indexId = await StoreIndexAsync(index, observedAt, lease, token);
         if (indexId is null)
-            return 0;
+            return (0, null);
 
         var references = index.References.ToDictionary(reference => reference.Id, StringComparer.Ordinal);
         var pending = await PendingAsync(indexId.Value, limit, token);
@@ -44,8 +41,19 @@ internal sealed class CanonicalHatvpParliamentIdentity(
                 await Task.Delay(RequestInterval, clock, token);
 
             var reference = references[check.Id];
-            var result = await ReadProofAsync(reference, token);
             attempts++;
+            ProofCheck result;
+            try
+            {
+                result = await ReadProofAsync(reference, token);
+            }
+            catch (HttpRequestException error)
+            {
+                // Publish any checks already committed before reporting the provider failure.
+                failure = error;
+                break;
+            }
+
             var outcome = await StoreCheckAsync(index.Document, indexId.Value, check, reference, result, lease, token);
             if (outcome == "checked")
                 checkedCount++;
@@ -58,30 +66,9 @@ internal sealed class CanonicalHatvpParliamentIdentity(
                 break;
         }
 
-        await PublishLinksAsync(lease, token);
         logger.LogInformation("Références parlementaires HATVP. {References} références, {Attempts} téléchargements, {Checked} XML vérifiés.",
             references.Count, attempts, checkedCount);
-        if (failure is not null)
-            ExceptionDispatchInfo.Throw(failure);
-        return checkedCount;
-    }
-
-    private async Task PublishLinksAsync(CollectionLease? lease, CancellationToken token)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
-        if (await LockIndexAsync(connection, transaction, lease, token) is null)
-            return;
-
-        var parliamentarySubjects = await ProviderIdentityProjection.PublishHatvpParliamentChecksAsync(connection, transaction, token);
-        if (parliamentarySubjects.Length != 0)
-        {
-            var government = await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(
-                connection, transaction, parliamentarySubjects, token);
-            await LobbyingDocumentaryIdentityProjection.RefreshParliamentaryProofChangesAsync(connection, transaction,
-                government.RequiresDependentRecheck, parliamentaryChange: true, token);
-        }
-        await transaction.CommitAsync(token);
+        return (checkedCount, failure);
     }
 
     private async Task<long?> StoreIndexAsync(HatvpParliamentReferenceList index, DateTime observedAt,
@@ -299,6 +286,15 @@ internal sealed class CanonicalHatvpParliamentIdentity(
     private static async Task<IndexState?> LockIndexAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         CollectionLease? lease, CancellationToken token)
     {
+        await LockInputsAsync(connection, transaction, lease, token);
+        return await connection.QuerySingleOrDefaultAsync<IndexState>(new CommandDefinition("""
+            SELECT document_id AS "DocumentId", observed_at AS "ObservedAt" FROM ingestion.hatvp_parliament_index WHERE source = @Source
+            """, new { Source }, transaction, cancellationToken: token));
+    }
+
+    internal static async Task LockInputsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CollectionLease? lease, CancellationToken token)
+    {
         // Snapshot acceptance locks the HATVP source before fencing its provider lease.
         await connection.ExecuteAsync(new CommandDefinition("""
             SELECT 1 FROM ingestion.source WHERE key = 'hatvp' FOR SHARE;
@@ -306,9 +302,6 @@ internal sealed class CanonicalHatvpParliamentIdentity(
             """, new { Source }, transaction, cancellationToken: token));
         if (lease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
-        return await connection.QuerySingleOrDefaultAsync<IndexState>(new CommandDefinition("""
-            SELECT document_id AS "DocumentId", observed_at AS "ObservedAt" FROM ingestion.hatvp_parliament_index WHERE source = @Source
-            """, new { Source }, transaction, cancellationToken: token));
     }
 
     private static Task<bool> DocumentWithdrawnAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
