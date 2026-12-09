@@ -1521,6 +1521,52 @@ La qualification a utilisé PostgreSQL et RabbitMQ dans une pile isolée. La com
 
 Le rejeu opérateur a ensuite publié l’événement de la révision 1 avec son UUID d’origine. Le projecteur l’a acquitté en conservant la révision 2. Une livraison supplémentaire de la révision 2 a conservé son reçu initial et la même projection. En fin d’essai, les deux événements avaient chacun un reçu et `collection-status` indiquait zéro projection en attente.
 
+## Qualité et couverture du corpus de qualification
+
+L’instantané du 9 décembre 2026 a été contrôlé par le binaire Release de `388f7e2` après application de la migration 250. La commande `quality` a retrouvé une preuve courante pour chacune des 833 confirmations. Elle a relevé zéro relation ou décision nominative consultable sans pièce, zéro événement d’import sans entrée dans l’outbox et zéro publication en attente de reçu. Les 81 observations de fonction corroborées par une nomination ont une preuve publique courante. La comparaison entre preuves de nomination attendues et projetées ne révèle aucun écart.
+
+| Mesure sur la copie du corpus | Résultat |
+|---|---:|
+| Observations stockées, toutes éditions | 1 725 326 |
+| Observations de personne, toutes éditions | 412 357 |
+| Observations de décision nominative, toutes éditions | 323 151 |
+| Identités sources publiques | 149 783 |
+| Identités canoniques publiques, dont 735 multisources | 148 980 |
+| Candidats d’identité conservés, dont 554 remplacés | 1 390 |
+| Candidats courants confirmés | 833 sur 836 (99,6 %) |
+| Candidats courants ambigus / contredits | 3 / 0 |
+| Périmètres du catalogue de mobilité projetés dans leur édition courante | 143 sur 815 (17,5 %) |
+| Périmètres courants contenant des observations | 41 sur 143 |
+| Observations marquées publiques / restreintes dans ces périmètres | 150 / 36 |
+
+Le taux de confirmation porte sur les candidats courants déjà générés. Les 49 fonctions de cabinet terminées, marquées publiques dans les avis de mobilité et admises comme demandes de preuve datée, fournissent un autre dénominateur. Parmi elles, 24 ont une confirmation, trois restent ambiguës et 22 n’ont aucun candidat retenu.
+
+| Situation de l’acte de nomination dans le stock JORF projeté pour les 22 fonctions | Fonctions |
+|---|---:|
+| Aucun acte de nomination au même nom normalisé | 3 |
+| Acte au même nom normalisé avec une autre date d’effet ou sans date d’effet concordante | 7 |
+| Acte sans date d’effet et dont la signature coïncide avec le début déclaré | 2 |
+| Nom et date d’effet concordants, autorité signataire non structurée | 4 |
+| Nom et date d’effet concordants, pièce courante d’autorité signataire disponible | 6 |
+
+Un essai transactionnel a soumis les 22 fonctions à la préparation des candidats du résolveur. Les six actes signés portant une date d’effet concordante ont tous fourni une entrée admissible pour l’évaluation documentaire, sans report dû au plafond de candidats. L’intitulé normalisé complet de la fonction ne figure textuellement dans aucun des six extraits JORF. La comparaison seule ne permet pas de conclure à l’équivalence du rôle ou du cabinet.
+
+### Contrôle des pièces et des refus
+
+Le contrôle des confirmations nominatives v2 retient les deux premières paires ordonnées par l’empreinte MD5 de la chaîne formée avec les identifiants d’observation de la demande et de la décision, séparés par un deux-points. L’ordre ne dépend ni du nom ni du parcours. Pour la première paire, la référence portée par l’observation figure dans l’acte stocké. Pour la seconde, le début de la fonction concorde avec la date d’effet de la nomination stockée, sans citation directe. La relecture du PDF HATVP a confirmé son empreinte, l’intitulé et les deux dates conservés. Les accès directs aux deux actes et à leurs articles sur Légifrance ont renvoyé HTTP 403. La vérification complète du rôle et de l’identité sur les pièces sources reste ouverte.
+
+Les trois candidats ambigus ont tous été revus. Ils relient trois dossiers HATVP à un même acte signé et à la même date de début. Deux dossiers donnent la même fin de fonction, le troisième donne une autre date. Les trois fonctions conservent une preuve de nomination et les trois rapprochements vers l’acte restent ambigus.
+
+L’instantané ne contient aucune décision contradictoire et les refus qui précèdent l’enregistrement d’un candidat n’ont pas de décompte dans le registre. Sept cas de régression existants ont vérifié le refus d’une nomination conditionnelle, l’exigence d’une fonction et d’une autorité concordantes, et la contradiction par une cessation explicite pendant la période déclarée.
+
+Les trois rapprochements SIREN des révisions 46 à 48 ont été revus en entier. Chaque paire conserve deux attestations concordantes et un reçu de projection. L’Annuaire a renvoyé de nouveau une seule unité publique par SIREN. La dénomination, la forme juridique et l’état administratif concordent avec les observations archivées dans les trois cas. Le contrôle n’a détecté aucun faux rapprochement dans cette cohorte. Il reste à qualifier un taux de faux rapprochements sur l’ensemble des méthodes. [API Recherche d’entreprises](https://recherche-entreprises.api.gouv.fr/docs/)
+
+### Provenance et volume de travail
+
+Le passage ordinaire documenté ci-dessus a produit cinq lots acquittés. Les trois premières confirmations de paires, toutes par SIREN, portent l’origine `worker_enrichment`. Les deux autres lots ont renouvelé des preuves de nominations déjà établies. La part de premières confirmations autonomes est de trois sur trois pour ce passage. Le chiffre global sur l’historique des méthodes reste indéterminé, notamment pour les lots antérieurs à l’enregistrement de la provenance. Les dossiers choisis pour les essais de régression restent hors de ce décompte.
+
+L’instantané compte 144 demandes d’avis de mobilité avec un résultat enregistré sur 815. Ce stock mesure les demandes et leurs derniers résultats. Le volume total d’appels aux fournisseurs et leur coût restent à chiffrer. Les mesures de performance PostgreSQL restent en pause.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
