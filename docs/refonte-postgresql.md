@@ -1196,7 +1196,7 @@ Les migrations 208 et 209 conservent les preuves brutes des rapports avant l’a
 
 Sur le corpus de qualification, la publication de l’annexe `RAPPANR5L17B0468-tIII-a31` a conservé les huit preuves brutes des autres dossiers. Le chemin de publication a produit les 15 candidats attendus et conservé les deux preuves publiques de l’annexe. Un remplacement simulé par une édition vide a masqué ces deux preuves dès son acceptation. La projection a ensuite retiré leurs deux rapprochements, conservé les huit autres preuves brutes et produit les mêmes 13 candidats qu’un calcul complet. L’acceptation simultanée d’une nouvelle édition sénatoriale avant sa projection a déclenché la régénération complète et produit les mêmes 11 candidats que la vue calculée depuis les sources courantes. Les 269 tests ciblés passent. Les 208 scripts disponibles jusqu’à la migration 209 s’appliquent sur une base vierge, où `/health` renvoie HTTP 200.
 
-La régénération ciblée couvre les preuves de représentation et de direction tirées des rapports. L’arbitrage de l’ensemble des candidats et le regroupement des demandes de documentation par clé restent à cibler.
+La migration 210 demande au worker d’initialiser les preuves brutes au démarrage si des avis de mobilité ont déjà été projetés. La régénération ciblée couvre les preuves de représentation et de direction tirées des rapports. L’arbitrage de l’ensemble des candidats et le regroupement des demandes de documentation par clé restent à cibler.
 
 ## Suites de la livraison
 
