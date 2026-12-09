@@ -65,7 +65,7 @@ internal static class CanonicalBiographyObservations
             {
                 Evidence = observation.Evidence with { Document = observation.Evidence.Document! with { CollectedAt = default } }
             })));
-        var format = source == EcologieBiographyConnector.Source ? "ecologie-biography-snapshot-v3" : "biography-snapshot-v2";
+        var format = source == EcologieBiographyConnector.Source ? "ecologie-biography-snapshot-v6" : "biography-snapshot-v2";
         var document = new ObservationDocument($"{source}:collection", $"{format}:{projectionDigest}",
             producer, title, url, license, collectedAt, PublishedOn: null, sourceDigest);
 
@@ -124,12 +124,18 @@ internal static class CanonicalBiographyObservations
                         "official_record", editorialDate, references, IsPublic: !isPlanned,
                         WithdrawalKeys: [personWithdrawal], Document: document);
 
-                var organizationEvidence = Evidence(organizationKey, first) with
+                var acronyms = sector.Where(position => position.OrganizationAcronym is not null)
+                    .DistinctBy(position => position.OrganizationAcronym).Take(2).ToArray();
+                var definition = acronyms.Length == 1 ? acronyms[0] : null;
+                var organizationEvidence = Evidence(organizationKey, definition ?? first) with
                 {
-                    Locator = "Organisme cité dans une fonction vérifiée de la notice"
+                    Locator = definition?.OrganizationAcronymLocator is { } definitionLocator
+                        ? string.Join('\n', definition.Locator.Split('\n').Append(definitionLocator).Distinct(StringComparer.Ordinal))
+                        : definition?.Locator ?? "Organisme cité dans une fonction vérifiée de la notice"
                 };
                 observations.Add(new OrganizationObservation(organizationEvidence, organizationKey,
-                    first.OrganizationName, "documented_organization", sector.Key, first.OrganizationType, [], []));
+                    first.OrganizationName, "documented_organization", sector.Key, first.OrganizationType, [], [],
+                    Acronym: definition?.OrganizationAcronym));
                 foreach (var position in sector)
                 {
                     var positionId = rolePrefix + position.Id;
@@ -254,7 +260,7 @@ internal static class CanonicalBiographyObservations
                    position.person_key AS PersonKey, position.title AS Title,
                    position.effective_from_raw AS StartsAt, position.effective_to_raw AS EndsAt,
                    proof.external_id AS TermKey, position.organization_key AS OrganizationKey, organization.display_name AS OrganizationName,
-                   organization.original_type AS OrganizationType, batch.revision AS Revision
+                   organization.original_type AS OrganizationType, batch.revision AS Revision, organization.acronym AS Acronym
             FROM ingestion.document AS document
             JOIN ingestion.observation_document AS linked ON linked.document_id = document.id
             JOIN ingestion.observation AS proof ON proof.id = linked.observation_id AND proof.kind = 'position'
@@ -276,9 +282,10 @@ internal static class CanonicalBiographyObservations
             var employer = organizations[position.OrganizationKey!];
             return new EcologieProof(position.Evidence.Document!.Url, position.Evidence.Locator, position.PersonKey, position.Title,
                 position.EffectiveFromRaw, position.EffectiveToRaw, position.Evidence.ExternalId, employer.SourceEntityId,
-                employer.DisplayName, employer.OriginalType, Revision: 0);
-        });
+                employer.DisplayName, employer.OriginalType, Revision: 0, employer.Acronym);
+        }).ToArray();
         var uniqueMatches = MatchEcologieProofHistory(candidates, historicalPositions);
+        var qualifiedRoleWithdrawals = QualifiedEcologieRoleWithdrawals(candidates, historicalPositions);
 
         var competingOrganizations = uniqueMatches.SelectMany(match => match.Value.Select(prior =>
                 (Former: prior.OrganizationKey, Current: positions[match.Key].OrganizationKey)))
@@ -298,7 +305,7 @@ internal static class CanonicalBiographyObservations
             organizationAliases.UnionWith(matches.Select(match => match.OrganizationKey).Where(key => key != organizationKey));
             if (position.Evidence.WithdrawalGroup is { } groupKey)
             {
-                var previous = matches.MinBy(match => match.Revision)!;
+                var previous = matches.OrderBy(match => match.Revision).ThenBy(match => match.TermKey, StringComparer.Ordinal).First();
                 var aliases = matches.SelectMany(match => new[] { match.TermKey, match.OrganizationKey })
                     .Where(key => key != organizationKey).Distinct(StringComparer.Ordinal).ToArray();
                 priorTerms.Add(new(groupKey, previous.TermKey, previous.StartsAt ?? "", previous.EndsAt ?? "", aliases));
@@ -307,6 +314,9 @@ internal static class CanonicalBiographyObservations
 
         var observations = snapshot.Observations.Select(observation =>
         {
+            if (observation is PositionObservation && qualifiedRoleWithdrawals.TryGetValue(observation.Evidence.ExternalId, out var roleKeys))
+                return observation with { Evidence = observation.Evidence with { WithdrawalKeys = [.. observation.Evidence.WithdrawalKeys!, .. roleKeys] } };
+
             if (observation is not OrganizationObservation organization ||
                 !aliasesByOrganization.TryGetValue(organization.SourceEntityId, out var keys))
                 return observation;
@@ -317,16 +327,59 @@ internal static class CanonicalBiographyObservations
         return (snapshot with { Observations = observations }, priorTerms.ToArray());
     }
 
+    internal static Dictionary<string, ObservationWithdrawalKey[]> QualifiedEcologieRoleWithdrawals(
+        IEnumerable<EcologieProof> current, IEnumerable<EcologieProof> previous)
+    {
+        var history = EcologieProofLocations(previous).ToLookup(RoleCoordinates);
+        var withdrawals = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var group in EcologieProofLocations(current).GroupBy(RoleCoordinates).Where(group => group.Count() == 1))
+        {
+            var role = group.Single();
+            if (role.StartsAt is null && role.EndsAt is null || QualifiedParent(role.OrganizationName) is not { } parent)
+                continue;
+
+            var former = history[group.Key];
+            if (former.Any(proof => QualifiedParent(proof.OrganizationName) == parent &&
+                LabelKey(proof.OrganizationName) != LabelKey(role.OrganizationName)))
+                continue;
+
+            var legacy = former.Where(proof => LabelKey(proof.OrganizationName) == parent).ToArray();
+            if (legacy.Length == 0 || legacy.GroupBy(proof => proof.Revision).Any(edition => edition.Count() != 1))
+                continue;
+
+            // The archive treated this exact role as an appointment at the parent. Retain its withdrawal
+            // scope on the role while keeping the parent and the qualified workplace observations distinct.
+            if (!withdrawals.TryGetValue(role.TermKey, out var keys))
+                withdrawals.Add(role.TermKey, keys = new(StringComparer.Ordinal));
+            keys.UnionWith(legacy.SelectMany(proof => new[] { proof.TermKey, proof.OrganizationKey }));
+        }
+        return withdrawals.ToDictionary(entry => entry.Key, entry => entry.Value.Order(StringComparer.Ordinal)
+            .Select(key => new ObservationWithdrawalKey("observation", key)).ToArray(), StringComparer.Ordinal);
+
+        static (string, string, string, string, string?, string?) RoleCoordinates(EcologieProof role) =>
+            (role.Url, role.PersonKey, role.Locator, LabelKey(role.Title), role.StartsAt, role.EndsAt);
+
+        static string? QualifiedParent(string label) =>
+            !label.EndsWith(')') && BiographyOrganizationLabels.ReadExplicitAcronym(label) is { } definition
+                ? LabelKey(definition.Name) : null;
+    }
+
     internal static Dictionary<string, EcologieProof[]> MatchEcologieProofHistory(IEnumerable<EcologieProof> current,
         IEnumerable<EcologieProof> previous)
     {
-        var history = previous.ToArray();
+        var history = EcologieProofLocations(EcologieDocumentaryLabels(previous)).ToArray();
+        var candidates = EcologieProofLocations(EcologieDocumentaryLabels(current)).ToArray();
+        var repeatedRoles = candidates.Where(candidate => candidate.DocumentaryLocators is not null)
+            .Select(candidate => candidate.TermKey).ToHashSet(StringComparer.Ordinal);
         var byAnchor = history.ToLookup(proof => proof.Anchor);
         var byTerm = history.ToLookup(proof => proof.TermKey, StringComparer.Ordinal);
         var byOrganization = history.ToLookup(proof => proof.OrganizationKey, StringComparer.Ordinal);
         var proposals = new List<(string Current, EcologieProof Prior, bool Exact)>();
-        foreach (var candidate in current)
+        foreach (var candidate in candidates)
         {
+            if (candidate.AmbiguousAcronym)
+                continue;
+
             var anchor = candidate.Anchor;
             var hasPeriod = candidate.StartsAt is not null || candidate.EndsAt is not null;
             var eligible = byAnchor[anchor].Where(prior => ComparableEcologieLocation(candidate.Locator, prior.Locator, hasPeriod) &&
@@ -341,14 +394,20 @@ internal static class CanonicalBiographyObservations
             foreach (var prior in eligible)
             {
                 var termHistory = byTerm[prior.TermKey];
-                var qualifiers = termHistory.Concat(byOrganization[prior.OrganizationKey]).Select(item => item.Qualifier)
+                var employerHistory = termHistory.Concat(byOrganization[prior.OrganizationKey]).ToArray();
+                if (employerHistory.Any(item => item.AmbiguousAcronym ||
+                    item.ExpandedEmployer is not null && item.ExpandedEmployer != anchor.Employer))
+                    continue;
+
+                var qualifiers = employerHistory.Select(item => item.Qualifier)
                     .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
                 if (qualifiers.Length > 1 || candidate.Qualifier is not null && qualifiers.Length == 1 && qualifiers[0] != candidate.Qualifier)
                     continue;
 
                 var clauses = termHistory.Where(item => item.Anchor == anchor && item.Locator != anchor.Element)
                     .Select(item => item.Locator).Distinct(StringComparer.Ordinal).ToArray();
-                if (clauses.Length > 1 || clauses.Length == 1 && !ComparableEcologieLocation(candidate.Locator, clauses[0], hasPeriod))
+                if (clauses.Length > 1 && !termHistory.Any(item => item.DocumentaryLocators is { } locations && clauses.All(locations.Contains)) ||
+                    clauses.Length > 0 && !clauses.Any(locator => ComparableEcologieLocation(candidate.Locator, locator, hasPeriod)))
                     continue;
 
                 proposals.Add((candidate.TermKey, prior, candidate.Locator == prior.Locator && candidate.Qualifier == prior.Qualifier));
@@ -368,13 +427,52 @@ internal static class CanonicalBiographyObservations
         var matches = new Dictionary<string, EcologieProof[]>(StringComparer.Ordinal);
         foreach (var group in attributed.GroupBy(proposal => proposal.Current, StringComparer.Ordinal))
         {
-            var editions = group.GroupBy(proposal => proposal.Prior.Revision)
-                .Select(edition => (edition.Any(proposal => proposal.Exact) ? edition.Where(proposal => proposal.Exact) : edition)
-                    .Select(proposal => proposal.Prior).ToArray()).ToArray();
-            if (editions.All(edition => edition.Length == 1))
-                matches.Add(group.Key, editions.Select(edition => edition[0]).ToArray());
+            var clips = (repeatedRoles.Contains(group.Key)
+                ? group.GroupBy(proposal => (proposal.Prior.Revision, proposal.Prior.Locator))
+                : group.GroupBy(proposal => (proposal.Prior.Revision, Locator: "")))
+                .Select(clip => (clip.Any(proposal => proposal.Exact) ? clip.Where(proposal => proposal.Exact) : clip)
+                    .Select(proposal => proposal.Prior).DistinctBy(proof => proof.TermKey).ToArray()).ToArray();
+            if (clips.All(clip => clip.Length == 1))
+                matches.Add(group.Key, clips.Select(clip => clip[0]).ToArray());
         }
         return matches;
+    }
+
+    private static IEnumerable<EcologieProof> EcologieDocumentaryLabels(IEnumerable<EcologieProof> proofs)
+    {
+        foreach (var notice in proofs.GroupBy(proof => (proof.Url, proof.PersonKey, proof.Revision)))
+        {
+            var definitions = EcologieBiographyConnector.DocumentedAcronyms(notice.Select(proof =>
+                (proof.Acronym is null ? proof.OrganizationName : $"{proof.OrganizationName} ({proof.Acronym})", proof.Locator)));
+            foreach (var proof in notice)
+            {
+                var name = proof.OrganizationName;
+                var inline = name.EndsWith(')') ? BiographyOrganizationLabels.ReadExplicitAcronym(name) : null;
+                if ((inline?.Name ?? (proof.Acronym is not null ? name : null)) is { } printedName)
+                {
+                    yield return proof with { ExpandedEmployer = LabelKey(printedName) };
+                    continue;
+                }
+
+                var matches = definitions[name].Take(2).ToArray();
+                yield return matches.Length switch
+                {
+                    1 => proof with { ExpandedEmployer = LabelKey(matches[0].Name) },
+                    2 => proof with { AmbiguousAcronym = true },
+                    _ => proof
+                };
+            }
+        }
+    }
+
+    private static IEnumerable<EcologieProof> EcologieProofLocations(IEnumerable<EcologieProof> proofs)
+    {
+        foreach (var proof in proofs)
+        {
+            var locators = proof.Locator.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var locator in locators)
+                yield return proof with { Locator = locator, DocumentaryLocators = locators.Length > 1 ? locators : null };
+        }
     }
 
     private static string LabelKey(string label) => label.Replace('’', '\'').ToUpperInvariant();
@@ -493,7 +591,7 @@ internal static class CanonicalBiographyObservations
                 var evidence = position.Evidence with
                 {
                     ExternalId = stableKey, WithdrawalGroupMember = stableKey,
-                    WithdrawalKeys = [.. position.Evidence.WithdrawalKeys!.Where(key => !key.Key.StartsWith(prefix, StringComparison.Ordinal)),
+                    WithdrawalKeys = [.. position.Evidence.WithdrawalKeys!.Where(key => !IsEcologiePeriodAlias(key)),
                         .. aliases.Concat(orphanKeys).Where(key => key != stableKey).Distinct(StringComparer.Ordinal)
                             .Select(key => new ObservationWithdrawalKey("observation", key))]
                 };
@@ -510,18 +608,26 @@ internal static class CanonicalBiographyObservations
     }
 
     private static IEnumerable<string> PeriodAliases(PositionObservation position) => position.Evidence.WithdrawalKeys!
-        .Where(key => key.Scope == "observation" && key.Key.StartsWith("biographies:position:", StringComparison.Ordinal))
+        .Where(IsEcologiePeriodAlias)
         .Select(key => key.Key);
+
+    private static bool IsEcologiePeriodAlias(ObservationWithdrawalKey key) => key.Scope == "observation" &&
+        (key.Key.StartsWith("biographies:position:", StringComparison.Ordinal) ||
+         key.Key.StartsWith("biographies:org:", StringComparison.Ordinal));
 
     private sealed record PriorBercyOrganization(string PersonKey, string OrganizationKey);
 
     internal sealed record EcologieProof(string Url, string Locator, string PersonKey, string Title,
         string? StartsAt, string? EndsAt, string TermKey, string OrganizationKey, string OrganizationName, string? OrganizationType,
-        long Revision)
+        long Revision, string? Acronym = null)
     {
+        public string? ExpandedEmployer { get; init; }
+        public bool AmbiguousAcronym { get; init; }
+        public string[]? DocumentaryLocators { get; init; }
+
         public (string Url, string Element, string PersonKey, string Title, string? StartsAt, string? EndsAt, string Employer) Anchor =>
             (Url, EcologieElement(Locator), PersonKey, LabelKey(Title), StartsAt, EndsAt,
-                EcologieEmployerLabel(Title, OrganizationName, OrganizationType).Name);
+                ExpandedEmployer ?? EcologieEmployerLabel(Title, OrganizationName, OrganizationType).Name);
 
         public string? Qualifier => EcologieEmployerLabel(Title, OrganizationName, OrganizationType).Qualifier;
     }

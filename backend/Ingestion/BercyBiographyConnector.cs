@@ -22,8 +22,6 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
     private const int MaxItems = 250;
     private const string Office = @"(?<role>direct(?:eur|rice)(?: général(?:e)?(?: adjoint(?:e)?)?)?) (?:de l'|de la |du |des |de |d')(?<organization>.+?)";
     private const string NamePart = @"\p{Lu}[\p{L}\p{M}]*(?:[-'][\p{L}\p{M}]+)*";
-    private const string LabelWord = @"[\p{L}\p{Nd}][\p{L}\p{M}\p{Nd}]*";
-    private static readonly char[] LabelSeparators = [' ', ',', '\'', '-', '‐', '‑', '&'];
 
     public async Task<BiographyCollection> ReadAsync(CancellationToken token)
     {
@@ -138,8 +136,8 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
 
     private static string? ReadOrganization(string heading, string clause)
     {
-        var titleLabel = ReadLabel(heading);
-        var appointmentLabel = ReadLabel(clause);
+        var titleLabel = BiographyOrganizationLabels.ReadAppointmentLabel(heading);
+        var appointmentLabel = BiographyOrganizationLabels.ReadAppointmentLabel(clause);
         if (titleLabel is not { } announced || appointmentLabel is not { } appointed)
             return null;
 
@@ -157,28 +155,6 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
         return paragraphs.SelectMany(paragraph => AdministrativeDesignation().Matches(paragraph))
             .FirstOrDefault(match => string.Equals(CoordinatedArticle().Replace(match.Groups["label"].Value.Trim(), " et "),
                 shortLabel, StringComparison.OrdinalIgnoreCase))?.Value.Trim();
-    }
-
-    private static (string Name, string? Abbreviation)? ReadLabel(string value)
-    {
-        if (value.Length is < 2 or > 180 || AmbiguousOrganizationLabel().IsMatch(value))
-            return null;
-
-        var label = OrganizationLabel().Match(value);
-        if (!label.Success)
-            return null;
-
-        var name = label.Groups["name"].Value;
-        var abbreviation = label.Groups["abbreviation"];
-        if (!abbreviation.Success)
-            return (name, null);
-
-        // The notice must associate the initials with the full label. A parenthesis can also indicate a place.
-        var initials = string.Concat(name.Split(LabelSeparators, StringSplitOptions.RemoveEmptyEntries)
-            .Where(word => word.ToLowerInvariant() is not ("à" or "au" or "aux" or "d" or "de" or "des" or "du" or "en" or "et" or "l" or "la" or "le" or "les"))
-            .Select(word => word.Normalize(NormalizationForm.FormD)[0]));
-        return string.Equals(abbreviation.Value, initials, StringComparison.OrdinalIgnoreCase)
-            ? (name, abbreviation.Value) : null;
     }
 
     private static IEnumerable<string> ReadEditorialParagraphs(string content)
@@ -230,10 +206,6 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 1000)]
     private static partial Regex OfficialAppointment();
 
-    [GeneratedRegex(@"\A(?<name>" + LabelWord + @"(?:(?:['‐‑-]|, | & | )" + LabelWord + @")*)(?: \((?<abbreviation>\p{L}{2,12})\))?\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex OrganizationLabel();
-
     [GeneratedRegex(@"\A(?:(?i:agence|association|atelier|direction générale|établissement|fondation|fonds|groupe|institut|ministère|service de l'État|administration centrale de l'État) .+|\p{Lu}[\p{L}\p{M}'-]* \p{Lu}.+)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex DocumentedEmployer();
@@ -248,10 +220,6 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
     [GeneratedRegex(@"\A(?:ministère|établissement public|service de l'État|administration centrale de l'État) ",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex PublicOrganizationLabel();
-
-    [GeneratedRegex(@"\bou\b|\bet (?:de l'|du |de la |des )?(?:direction|institut|ministère|association|agence|établissement|société)\b",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
-    private static partial Regex AmbiguousOrganizationLabel();
 
     [GeneratedRegex(@"\A(?:font-family\s*:[ \p{L},'""-]+|font-size\s*:\s*[1-9][0-9]?(?:\.[0-9]+)?(?:px|pt|em|rem)|" +
         @"line-height\s*:\s*[1-9][0-9]?(?:\.[0-9]+)?%?|text-align\s*:\s*(?:left|right|center|justify)|" +

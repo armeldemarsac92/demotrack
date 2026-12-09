@@ -129,7 +129,7 @@ internal sealed partial class EcologieBiographyConnector(
             publishedAt, slug, License, page.Hash);
         var space = link.Name.IndexOf(' ');
         return new BiographyProfile(id, link.Name[..space], link.Name[(space + 1)..], document, updatedAt,
-            positions.DistinctBy(position => position.Id).ToArray());
+            ConsolidateDocumentedRoles(IdentifyDocumentedAcronyms(positions)).ToArray());
     }
 
     private static async Task<Page?> ReadPageAsync(HttpClient client, Uri url, CancellationToken token)
@@ -286,9 +286,7 @@ internal sealed partial class EcologieBiographyConnector(
         var title = string.Concat(relationship.Title[..1].ToUpper(French), relationship.Title.AsSpan(1));
         var kind = ElectiveRole().IsMatch(title) ? "mandate"
             : LeadershipRole().IsMatch(title) ? "management" : null;
-        var groupId = Fingerprint($"{relationship.OrganizationId}|{CompareText(title).ToLowerInvariant()}")[..32];
-        var id = Fingerprint($"{groupId}|term|{start}|{end}")[..32];
-        var legacyId = LegacyStartId(relationship.OrganizationId, title, start);
+        var (id, groupId, legacyId) = RoleIds(relationship.OrganizationId, title, start, end);
         return new BiographyPosition(id, relationship.OrganizationId, relationship.Name, relationship.Type, title,
             relationship.Sector, start, end, locator)
         {
@@ -355,9 +353,7 @@ internal sealed partial class EcologieBiographyConnector(
                 name = "L’" + name;
             }
             name = CompareText(name).Replace('\'', '’');
-            var normalizedName = CompareText(name).ToLowerInvariant();
-            var id = (company.Success ? "entreprise-" : "organisme-") +
-                Fingerprint(company.Success ? normalizedName : $"{type}|{normalizedName}")[..24];
+            var id = OrganizationId(name, type);
             var sector = !media && (cabinet || publicInstitution || territorial.Success) ? "public" : "unknown";
             var relationship = new Relationship(id, name, type, title, sector, designation);
             if (type != "Organisme" || NamedInstitution().IsMatch(label))
@@ -370,6 +366,68 @@ internal sealed partial class EcologieBiographyConnector(
     }
 
     private static string Fingerprint(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    private static string OrganizationId(string name, string type)
+    {
+        var normalizedName = CompareText(name).ToLowerInvariant();
+        return type == "Entreprise" ? "entreprise-" + Fingerprint(normalizedName)[..24]
+            : "organisme-" + Fingerprint($"{type}|{normalizedName}")[..24];
+    }
+
+    private static (string Id, string GroupId, string LegacyId) RoleIds(string organizationId, string title, string? start, string? end)
+    {
+        var groupId = Fingerprint($"{organizationId}|{CompareText(title).ToLowerInvariant()}")[..32];
+        return (Fingerprint($"{groupId}|term|{start}|{end}")[..32], groupId, LegacyStartId(organizationId, title, start));
+    }
+
+    internal static ILookup<string, (string Name, string Locator)> DocumentedAcronyms(
+        IEnumerable<(string Label, string Locator)> observations) =>
+        observations.Select(observation => (Label: BiographyOrganizationLabels.ReadExplicitAcronym(observation.Label), observation.Locator))
+            .Where(item => item.Label is not null)
+            .DistinctBy(item => (item.Label!.Value.Acronym, CompareText(item.Label.Value.Name).ToUpperInvariant()))
+            .ToLookup(item => item.Label!.Value.Acronym, item => (item.Label!.Value.Name, item.Locator), StringComparer.Ordinal);
+
+    internal static IEnumerable<BiographyPosition> IdentifyDocumentedAcronyms(IReadOnlyCollection<BiographyPosition> positions)
+    {
+        var definitions = DocumentedAcronyms(positions.Select(position => (position.OrganizationName, position.Locator)));
+        foreach (var position in positions)
+        {
+            var label = position.OrganizationName;
+            var full = label.EndsWith(')') ? BiographyOrganizationLabels.ReadExplicitAcronym(label) : null;
+            var shortName = full?.Acronym ?? label;
+            var matches = definitions[shortName].Take(2).ToArray();
+            if (matches.Length != 1)
+            {
+                yield return position;
+                continue;
+            }
+
+            var definition = matches[0];
+            var organizationId = OrganizationId(definition.Name, position.OrganizationType);
+            var (id, groupId, legacyId) = RoleIds(organizationId, position.Title, position.StartsAt, position.EndsAt);
+            yield return position with
+            {
+                Id = id, GroupId = groupId, LegacyId = legacyId, OrganizationId = organizationId,
+                OrganizationName = definition.Name, OrganizationAcronym = shortName,
+                OrganizationAcronymLocator = full is not null ? position.Locator : definition.Locator
+            };
+        }
+    }
+
+    internal static IEnumerable<BiographyPosition> ConsolidateDocumentedRoles(IEnumerable<BiographyPosition> positions)
+    {
+        foreach (var group in positions.GroupBy(position => position.Id, StringComparer.Ordinal))
+        {
+            var first = group.First();
+            var spelling = group.FirstOrDefault(position => position.OrganizationAcronym is not null);
+            yield return first with
+            {
+                Locator = string.Join('\n', group.Select(position => position.Locator).Distinct(StringComparer.Ordinal)),
+                OrganizationAcronym = spelling?.OrganizationAcronym,
+                OrganizationAcronymLocator = spelling?.OrganizationAcronymLocator
+            };
+        }
+    }
 
     internal static IEnumerable<string> LegacyPeriodIds(BiographyPosition position, string? start, string? end)
     {

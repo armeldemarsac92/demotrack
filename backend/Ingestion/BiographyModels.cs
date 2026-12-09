@@ -30,6 +30,12 @@ internal sealed record BiographyPosition(string Id, string OrganizationId, strin
     [JsonIgnore]
     public string? OrganizationDesignation { get; init; }
 
+    [JsonIgnore]
+    public string? OrganizationAcronym { get; init; }
+
+    [JsonIgnore]
+    public string? OrganizationAcronymLocator { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BiographyOrganizationAttestation? OrganizationAttestation { get; init; }
 

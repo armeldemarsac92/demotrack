@@ -71,6 +71,78 @@ public sealed class EcologieBiographyContinuityTests
             [first, second with { Revision = 2 }]));
     }
 
+    [Fact]
+    public void A_historical_acronym_requires_a_definition_in_its_own_edition()
+    {
+        const string expanded = "Agence maritime des marais";
+        var former = EmployerProof("ancienne-cle", "AMM", 2);
+        var current = EmployerProof("nouvelle-cle", expanded, 0) with { Acronym = "AMM" };
+        var definition = AcronymProof("Agence maritime des marais (AMM) de Port-Fleuri", 2);
+
+        Assert.Empty(CanonicalBiographyObservations.MatchEcologieProofHistory([current], [former, definition with { Revision = 1 }]));
+        var matches = CanonicalBiographyObservations.MatchEcologieProofHistory([current], [former, definition]);
+        Assert.Equal(former.TermKey, Assert.Single(matches[current.TermKey]).TermKey);
+    }
+
+    [Fact]
+    public void A_key_used_with_two_expansions_cannot_transfer_an_older_withdrawal()
+    {
+        var first = EmployerProof("ancienne-cle", "AMM", 1);
+        var next = first with { Revision = 2 };
+        var current = EmployerProof("nouvelle-cle", "Agence maritime des marais", 0) with { Acronym = "AMM" };
+        var prior = new[] { first, AcronymProof("Agence maritime des marais (AMM) de Port-Fleuri", 1),
+            next, AcronymProof("Agence métropolitaine de mobilité (AMM)", 2) };
+
+        Assert.Empty(CanonicalBiographyObservations.MatchEcologieProofHistory([current], prior));
+    }
+
+    [Fact]
+    public void An_ambiguous_intermediate_edition_can_block_an_earlier_key_transfer()
+    {
+        var first = EmployerProof("ancienne-cle", "AMM", 1);
+        var next = first with { Revision = 2 };
+        var current = EmployerProof("nouvelle-cle", "Agence maritime des marais", 0) with { Acronym = "AMM" };
+        var prior = new[] { first, AcronymProof("Agence maritime des marais (AMM)", 1), next,
+            AcronymProof("Agence maritime des marais (AMM)", 2),
+            AcronymProof("Agence métropolitaine de mobilité (AMM)", 2) with { Locator = "Parcours, élément 2" } };
+
+        Assert.Empty(CanonicalBiographyObservations.MatchEcologieProofHistory([current], prior));
+    }
+
+    [Fact]
+    public void A_local_workplace_keeps_the_older_withdrawal_scope_without_inheriting_the_parent_key()
+    {
+        var parent = EmployerProof("ancien-mandat", "Agence maritime des marais", 1);
+        var local = EmployerProof("mandat-local", "Agence maritime des marais (AMM) de Port-Fleuri", 0);
+        var later = local with { TermKey = "mandat-local-suivant", StartsAt = "2021" };
+
+        Assert.Empty(CanonicalBiographyObservations.MatchEcologieProofHistory([local, later], [parent]));
+        var withdrawals = CanonicalBiographyObservations.QualifiedEcologieRoleWithdrawals([local, later], [parent]);
+        Assert.Equal([parent.OrganizationKey, parent.TermKey], Assert.Single(withdrawals).Value.Select(key => key.Key));
+
+        var otherPlace = local with { OrganizationName = "Agence maritime des marais (AMM) de Belle-Rive", Revision = 2 };
+        Assert.Empty(CanonicalBiographyObservations.QualifiedEcologieRoleWithdrawals([local], [parent, otherPlace]));
+    }
+
+    [Fact]
+    public void A_role_attested_at_two_locations_retains_both_of_its_earlier_keys()
+    {
+        var first = EmployerProof("première-clé", "Agence maritime des marais", 1);
+        var second = EmployerProof("deuxième-clé", "AMM", 1) with { Locator = "Parcours, élément 4" };
+        var current = first with { TermKey = "nouvelle-cle", Acronym = "AMM", Revision = 0, Locator = $"{first.Locator}\n{second.Locator}" };
+
+        var matches = CanonicalBiographyObservations.MatchEcologieProofHistory([current],
+            [first, second, AcronymProof("Agence maritime des marais (AMM) de Port-Fleuri", 1)]);
+        Assert.Equal(new[] { second.TermKey, first.TermKey }, matches[current.TermKey].Select(proof => proof.TermKey).Order(StringComparer.Ordinal));
+    }
+
+    private static CanonicalBiographyObservations.EcologieProof EmployerProof(string key, string organization, long revision) =>
+        new("https://exemple.invalid/notice", "Parcours, élément 3", "notice", "Directrice", "2014", "2020", key,
+            organization, organization, "Organisme", revision);
+
+    private static CanonicalBiographyObservations.EcologieProof AcronymProof(string label, long revision) =>
+        EmployerProof("observation-definition", label, revision) with { Locator = "Parcours, élément 1", Title = "Chargée de mission" };
+
     private static CanonicalBiographyObservations.EcologieProof Proof(string key, string locator, string organization, long revision) =>
         new("https://exemple.invalid/notice", locator, "notice", "Maire", "2014", "2020", key, organization, organization,
             "Collectivité territoriale", revision);

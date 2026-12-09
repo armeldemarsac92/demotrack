@@ -5,6 +5,56 @@ namespace Demotrack.Tests;
 
 public sealed class EcologieBiographyConnectorTests
 {
+    [Fact]
+    public void Expands_a_notice_acronym_without_replacing_the_local_employer()
+    {
+        var local = Assert.Single(EcologieBiographyConnector.ReadPositions(
+            "Chargée de mission à l’Agence maritime des marais (AMM) de Port-Fleuri (2012-2016)", "Camille Tisserand", "Élément 1"));
+        var shortForm = Assert.Single(EcologieBiographyConnector.ReadPositions(
+            "Directrice à l’AMM (2016-2018)", "Camille Tisserand", "Élément 2"));
+
+        var roles = EcologieBiographyConnector.IdentifyDocumentedAcronyms([local, shortForm]).ToArray();
+
+        Assert.Equal(local, roles[0]);
+        Assert.Equal("Agence maritime des marais", roles[1].OrganizationName);
+        Assert.Equal("AMM", roles[1].OrganizationAcronym);
+        Assert.Equal(local.Locator, roles[1].OrganizationAcronymLocator);
+        Assert.NotEqual(roles[0].OrganizationId, roles[1].OrganizationId);
+        Assert.Equal(shortForm.Sector, roles[1].Sector);
+    }
+
+    [Fact]
+    public void Keeps_an_acronym_unexpanded_when_the_notice_gives_two_definitions()
+    {
+        var first = Assert.Single(EcologieBiographyConnector.ReadPositions(
+            "Chargée de mission à l’Agence maritime des marais (AMM) (2012-2016)", "Camille Tisserand", "Élément 1"));
+        var second = Assert.Single(EcologieBiographyConnector.ReadPositions(
+            "Responsable à l’Agence métropolitaine de mobilité (AMM) (2012-2016)", "Camille Tisserand", "Élément 2"));
+        var shortForm = Assert.Single(EcologieBiographyConnector.ReadPositions(
+            "Directrice à l’AMM (2016-2018)", "Camille Tisserand", "Élément 3"));
+
+        Assert.Equal(shortForm, EcologieBiographyConnector.IdentifyDocumentedAcronyms([first, second, shortForm]).Last());
+    }
+
+    [Fact]
+    public void Repeated_full_and_abbreviated_roles_keep_both_locations_and_the_definition()
+    {
+        var full = Assert.Single(EcologieBiographyConnector.ReadPositions(
+            "Directrice à l’Agence maritime des marais (2016-2018)", "Camille Tisserand", "Élément 1"));
+        var shortForm = Assert.Single(EcologieBiographyConnector.ReadPositions(
+            "Directrice à l’AMM (2016-2018)", "Camille Tisserand", "Élément 2"));
+        var definition = Assert.Single(EcologieBiographyConnector.ReadPositions(
+            "Chargée de mission à l’Agence maritime des marais (AMM) de Port-Fleuri (2012-2016)", "Camille Tisserand", "Élément 3"));
+
+        var roles = EcologieBiographyConnector.ConsolidateDocumentedRoles(
+            EcologieBiographyConnector.IdentifyDocumentedAcronyms([full, shortForm, definition]));
+        var merged = Assert.Single(roles, role => role.Id == full.Id);
+
+        Assert.Equal("Élément 1\nÉlément 2", merged.Locator);
+        Assert.Equal("AMM", merged.OrganizationAcronym);
+        Assert.Equal(definition.Locator, merged.OrganizationAcronymLocator);
+    }
+
     [Theory]
     [InlineData("Directrice chez l’entreprise Atelier des Dunes", "Directrice", "Atelier des Dunes", "unknown")]
     [InlineData("Collaboratrice du Fonds des estuaires", "Collaboratrice", "Fonds des estuaires", "unknown")]
