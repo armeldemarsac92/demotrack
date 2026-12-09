@@ -1204,7 +1204,13 @@ Les migrations 211 et 212 ciblent les recherches de documents du Sénat, de l’
 
 Sur le corpus de qualification, le remplacement simulé de l’avis `AVISANR5L17B0462-tIX` a rouvert trois demandes sans toucher à une demande indépendante. Sur un SIREN partagé du corpus, le réexamen a inclus les pièces d’un autre déclarant et conservé le bail du traitement en cours. L’acceptation d’une édition sénatoriale après la préparation des candidats a déclenché la lecture complète des pièces courantes. Les deux besoins documentaires de référence sont identiques avant et après migration. Les 211 scripts disponibles jusqu’à la migration 212 s’appliquent sur une base vierge, où `/health` renvoie HTTP 200.
 
-L’arbitrage de l’ensemble des candidats et le calcul des demandes de vérification auprès des employeurs et du registre des entreprises restent à cibler.
+### Arbitrage des groupes de candidats concernés
+
+Les migrations 213 et 214 préparent les pièces selon leurs règles de priorité, puis conservent les entrées et le résultat de l’arbitrage. Pour une publication documentaire isolée, le réexamen part des pièces dont le contenu ou le nombre d’occurrences change. Il suit les liens entre les personnes dans les entrées précédentes et dans les nouvelles. Une suppression qui sépare deux groupes fait ainsi réexaminer les deux côtés. Les autres résultats sont réutilisés. Une exclusion active ou un changement de plusieurs éditions entraîne un recalcul complet.
+
+Sur le corpus complet de qualification, l’ajout de l’annexe `RAPPANR5L17B0468-tIII-a31` retrouve exactement les 15 candidats du calcul complet et conserve les 13 candidats des autres groupes. Son remplacement par une édition vide retire les deux rapprochements et conserve ces mêmes 13 lignes. Une duplication simulée d’une pièce de l’annexe donne le même résultat dans le groupe concerné que dans le calcul complet. Un contrôle distinct vérifie que l’ajout ou la suppression d’un lien entre deux groupes réexamine les deux côtés. Les 213 scripts disponibles jusqu’à la migration 214 s’appliquent sur une base vierge, où `/health` renvoie HTTP 200.
+
+Le calcul des demandes de vérification auprès des employeurs et du registre des entreprises reste à cibler.
 
 ## Suites de la livraison
 
