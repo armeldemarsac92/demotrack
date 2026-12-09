@@ -199,10 +199,12 @@ internal static class CanonicalPositionFactReads
             SELECT * FROM ingestion.public_observation WHERE id = support.supporting_observation_id LIMIT 1
         ) AS proof
         JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
-        JOIN knowledge.source_projection AS published ON published.source = batch.source
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
         JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
-        WHERE batch.publication_scope = '' AND batch.revision <= published.revision
+        WHERE CASE WHEN batch.publication_scope = '' THEN EXISTS (
+            SELECT FROM knowledge.source_projection AS published
+            WHERE published.source = batch.source AND published.revision >= batch.revision
+        ) ELSE read_model.graph_scope_is_current(batch.source, batch.publication_scope, batch.revision) END
         ORDER BY position.id, support.effective_on, support.supporting_observation_id;
         """;
 }
