@@ -20,10 +20,8 @@ internal static class GovernmentIdentityProjection
         if (message.Source == HatvpConnector.Source)
             names.AddRange(await connection.QueryAsync<string>(new CommandDefinition(PublishedDeclarations,
                 new { Method, Version, message.ImportId, message.Source, scope, previousRevision }, transaction, cancellationToken: token)));
-        if (nominalChangesStaged && await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasNominalChanges,
-                transaction: transaction, cancellationToken: token)))
-            names.AddRange(await connection.QueryAsync<string>(new CommandDefinition(ChangedNominalInputs,
-                new { Method, Version }, transaction, cancellationToken: token)));
+        if (nominalChangesStaged)
+            names.AddRange(await ReadChangedNominalNamesAsync(connection, transaction, token));
 
         return await ResolvePendingAsync(connection, transaction, names.Distinct(StringComparer.Ordinal).ToArray(),
             parliamentarySubjects, reconsiderAll: rebuild && parliamentarySubjects.Length != 0, token);
@@ -35,6 +33,34 @@ internal static class GovernmentIdentityProjection
     public static Task<bool> RecheckParliamentarySubjectsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid[] subjects, CancellationToken token) =>
         ResolvePendingAsync(connection, transaction, [], subjects, reconsiderAll: false, token);
+
+    public static Task CaptureHatvpWithdrawalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string scope, string key, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + CaptureHatvpWithdrawal,
+            new { Method, Version, scope, key }, transaction, cancellationToken: token));
+
+    public static async Task<bool> RefreshWithdrawalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string source, Guid[] parliamentarySubjects, CancellationToken token)
+    {
+        var names = (await ReadChangedNominalNamesAsync(connection, transaction, token)).ToList();
+        if (source == HatvpConnector.Source)
+            names.AddRange(await connection.QueryAsync<string>(new CommandDefinition(ChangedHatvpDeclarations,
+                transaction: transaction, cancellationToken: token)));
+
+        return await ResolvePendingAsync(connection, transaction, names.Distinct(StringComparer.Ordinal).ToArray(),
+            parliamentarySubjects, reconsiderAll: false, token);
+    }
+
+    private static async Task<IEnumerable<string>> ReadChangedNominalNamesAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasNominalChanges,
+                transaction: transaction, cancellationToken: token)))
+            return [];
+
+        return await connection.QueryAsync<string>(new CommandDefinition(ChangedNominalInputs,
+            new { Method, Version }, transaction, cancellationToken: token));
+    }
 
     private static async Task<bool> ResolvePendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string[] changedNames, Guid[] parliamentarySubjects, bool reconsiderAll, CancellationToken token)
@@ -302,15 +328,17 @@ internal static class GovernmentIdentityProjection
         ON CONFLICT DO NOTHING
         """;
 
-    private const string QueueAll = """
-        INSERT INTO knowledge.government_identity_recheck (normalized_name)
+    private const string DossierNames = """
         SELECT normalized_name FROM knowledge.government_identity_claim
         UNION
         SELECT name.normalized_name FROM knowledge.government_identity_decision_name AS name
         JOIN knowledge.identity_candidate AS candidate USING (claim_observation_id, decision_observation_id)
         WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
-        ON CONFLICT DO NOTHING
         """;
+
+    private const string QueueAll = """
+        INSERT INTO knowledge.government_identity_recheck (normalized_name)
+        """ + "\n" + DossierNames + "\nON CONFLICT DO NOTHING";
 
     private const string ReadAppointments = """
         SELECT claim.claimant_id AS CanonicalId, decision.subject_id AS JorfId,
@@ -359,7 +387,7 @@ internal static class GovernmentIdentityProjection
         WHERE claim.normalized_name = ANY(@scopeNames)
         """;
 
-    private const string ReadDeclarations = """
+    private const string ReadDeclarationEvidence = """
         SELECT person.entity_id AS HatvpId, mandate.observation_id AS HatvpObservationId,
                filing.observation_id AS HatvpDeclarationObservationId,
                person.normalized_name AS NormalizedName, person.display_name AS HatvpName,
@@ -396,7 +424,38 @@ internal static class GovernmentIdentityProjection
             WHERE entity_id = mandate.organization_id AND source = 'hatvp' AND document_id = person.document_id
             LIMIT 1
         ) AS organization
-        WHERE person.source = 'hatvp' AND person.kind = 'person' AND person.normalized_name = ANY(@names)
+        WHERE person.source = 'hatvp' AND person.kind = 'person'
+        """;
+
+    private const string ReadDeclarations = ReadDeclarationEvidence + " AND person.normalized_name = ANY(@names)";
+
+    private const string ReadHatvpWithdrawalDeclarations = ReadDeclarationEvidence + """
+         AND person.normalized_name IN (SELECT normalized_name FROM government_withdrawal_names)
+        """;
+
+    // The full typed inputs cover all plausible mandates for a dossier, including mandates that did not win a decision.
+    private const string CaptureHatvpWithdrawal = """
+        CREATE TEMP TABLE government_withdrawal_names ON COMMIT DROP AS
+        SELECT names.normalized_name FROM (
+        """ + "\n" + DossierNames + """
+
+        ) AS names
+        WHERE NOT EXISTS (
+            SELECT FROM ingestion.withdrawal WHERE (source, scope, external_id) = ('hatvp', @scope, @key)
+        );
+        CREATE TEMP TABLE government_declarations_before_withdrawal ON COMMIT DROP AS
+        """ + "\n" + ReadHatvpWithdrawalDeclarations + ";";
+
+    private const string ChangedHatvpDeclarations = """
+        WITH after_withdrawal AS MATERIALIZED (
+        """ + "\n" + ReadHatvpWithdrawalDeclarations + """
+
+        ), changed AS (
+            (SELECT * FROM government_declarations_before_withdrawal EXCEPT ALL SELECT * FROM after_withdrawal)
+            UNION ALL
+            (SELECT * FROM after_withdrawal EXCEPT ALL SELECT * FROM government_declarations_before_withdrawal)
+        )
+        SELECT DISTINCT normalizedname FROM changed;
         """;
 
     private const string StageProofs = """

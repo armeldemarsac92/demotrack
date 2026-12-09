@@ -281,6 +281,9 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 SELECT revision FROM ingestion.source WHERE key = @source FOR UPDATE
                 """, new { source }, transaction, cancellationToken: cancellationToken));
         }
+        if (source == HatvpConnector.Source)
+            await GovernmentIdentityProjection.CaptureHatvpWithdrawalAsync(connection, transaction, scope, key, cancellationToken);
+
         var inserted = await connection.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING
@@ -356,12 +359,9 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await DeclaredParliamentaryEmployment.RefreshWithdrawalAsync(connection, transaction, source, scope, key, cancellationToken);
             var parliamentarySubjects = await ProviderIdentityProjection.RefreshHatvpParliamentAsync(
                 connection, transaction, source, cancellationToken);
-            upstreamIdentityChanged = nominalAffected || parliamentarySubjects.Length != 0;
-            if (nominalAffected || source is DilaConnector.Source or HatvpConnector.Source or JorfConnector.Source)
-                await GovernmentIdentityProjection.ResolveAsync(connection, transaction, cancellationToken);
-            else if (parliamentarySubjects.Length != 0)
-                await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(
-                    connection, transaction, parliamentarySubjects, cancellationToken);
+            var governmentAffected = await GovernmentIdentityProjection.RefreshWithdrawalAsync(
+                connection, transaction, source, parliamentarySubjects, cancellationToken);
+            upstreamIdentityChanged = nominalAffected || parliamentarySubjects.Length != 0 || governmentAffected;
         }
         else if (inserted > 0 && scope == "observation" && source is AssembleeVotes.Source or SenatVotes.Source)
         {
@@ -394,9 +394,12 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             SELECT identity.entity_id
             FROM read_model.projected_identity AS identity
             JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (identity.source, identity.revision)
+            -- HATVP already holds the resolution lock. Its withdrawals only change HATVP visibility,
+            -- so leave representatives locked by other source publications alone.
             WHERE (batch.publication_scope <> '' OR (identity.source = @source AND EXISTS (
                     SELECT FROM knowledge.scope_projection WHERE source = identity.source
                   )))
+              AND (@source <> 'hatvp' OR identity.source = @source)
               AND NOT EXISTS (SELECT FROM ingestion.public_observation WHERE id = identity.observation_id)
         ));
         """, new { source }, transaction, cancellationToken: token));

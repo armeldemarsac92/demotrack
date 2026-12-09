@@ -283,6 +283,12 @@ internal static class NominalDecisionProjection
         )
         INSERT INTO nominal_changed_claimant (id)
         SELECT claimant_id FROM affected WHERE claimant_id IS NOT NULL
+        UNION ALL
+        SELECT identity.id FROM knowledge.identity AS identity
+        WHERE @source = 'dila' AND @scope = 'observation'
+          AND starts_with(@key, 'canonical:person:')
+          AND (identity.source, identity.kind, identity.source_entity_id) =
+              (@source, 'person', substr(@key, length('canonical:person:') + 1))
         ON CONFLICT DO NOTHING;
 
         CREATE TEMP TABLE nominal_withdrawn_decision ON COMMIT DROP AS
