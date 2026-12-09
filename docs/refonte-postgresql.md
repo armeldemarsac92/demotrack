@@ -1778,6 +1778,8 @@ Le lecteur JORF reconnaît les nominations au cabinet d’un secrétaire d’Ét
 
 La qualification a utilisé 125 fichiers XML du stock officiel, sélectionnés pour examiner l’absence de preuves dans les pistes en attente. La comparaison retrouve les mêmes 105 décisions nominatives, enrichies de 45 preuves de signature. Vingt-six concernent des cabinets de secrétaires d’État, dix-sept des cabinets de ministres rattachés et deux d’autres nominations. Le worker RabbitMQ a acquitté le lot sur une base isolée et les 45 preuves sont devenues publiques. Le retrait par la clé de la version 22 a masqué ces preuves de la version 23. Le contrôle des clés annuelles conserve la portée de l’année demandée. Les 695 tests .NET passent. [Archives JORF de la DILA](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
 
+En qualification, le rejeu hors ligne de l’édition DILA complète du 8 novembre 2026 couvre la période du 1er janvier 1990 au 8 novembre 2026. La comparaison des versions 22 et 23 conserve à l’identique les 40 413 décisions, leurs extraits et leurs dates. Le lecteur ajoute 436 preuves signées et en écarte 55 lorsque la même ligne collective attribue plusieurs fonctions, ce qui porte le total à 2 600. L’opération est enregistrée comme import manuel de l’édition.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
