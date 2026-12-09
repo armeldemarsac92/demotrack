@@ -1125,6 +1125,19 @@ Le collecteur tire désormais ses demandes du registre public des déports. Dans
 
 En qualification, le même stock du 8 novembre 2026 a fourni 64 articles documentés sur 108 décrets examinés. La révision 2 a reçu son acquittement RabbitMQ. Elle retrouve les six articles de la révision précédente et conserve les trois identifiants hérités. Chacune des deux formes de retrait a été contrôlée en transaction annulée. La simulation d’une correction de référence a masqué le détail antérieur. L’API présente le périmètre, le destinataire et les deux pièces pour le décret 2025-1160, sélectionné par le registre. [Décret n° 2025-1160](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052993290)
 
+### Bilan des parcours découverts automatiquement
+
+Sur le corpus de qualification du 9 décembre 2026, la vue publique des preuves contient 15 liens de carrière confirmés pour huit identités, avec un arrêté de cabinet et une preuve complète pour chaque lien. Le contrôle utilise `read_model.lobbying_documented_identity_proof` et `read_model.has_complete_cabinet_identity_proof`. Plusieurs alias peuvent appartenir à la même identité. Une carrière publique confirmée peut aussi s’appuyer sur une pièce choisie lors de la qualification.
+
+Deux parcours indépendants sont qualifiés avec une sélection de l’avis par la file ou par échantillonnage non nominatif, une nomination du stock officiel et une attestation recherchée automatiquement chez un employeur nommé au registre.
+
+- **Jules Lobry-Deblyck, Image 7.** L’échantillon initial de 24 avis était ordonné par l’empreinte des clés, puis les files ordinaires ont recherché l’unité légale et la fiche employeur. Le corpus courant conserve la preuve d’affiliation en révision 1 et son reçu de projection. Le lot précède la journalisation de la provenance par lot. La séquence de sélection est décrite dans le protocole de qualification ci-dessus. [Arrêté de nomination](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050335790) · [Fiche employeur](https://www.image7.fr/equipe/jules-lobry-deblyck/)
+- **Sophie Tahiri, Taddeo.** La file a sélectionné l’avis puis le site employeur après corroboration de la nomination et du SIREN. Le corpus courant conserve la preuve d’affiliation en révision 6, l’origine `worker_enrichment` et son reçu de projection. [Arrêté de nomination](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000046131968) · [Page d’équipe](https://www.taddeo.fr/#collaborateurs)
+
+Le décompte de deux porte sur les parcours dont toutes les étapes de découverte sont documentées ici. Le baromètre de France Invest et l’annexe audiovisuelle de l’Assemblée avaient été repérés pendant des vérifications ciblées. Le lot Groupe SOS qui atteste la fonction chez OpenClassrooms a été introduit par un import manuel. Le rapprochement de Renan Quiniou avec la mention de représentation d’intérêts reste en attente.
+
+Le registre partagé conserve les décisions et leurs pièces. La projection appelle encore des traitements distincts pour les rapprochements parlementaires, gouvernementaux et documentaires. Le bilan des carrières valide la découverte répétée sur des sources réelles. La convergence de ces autres traitements et la revue d’ensemble restent à qualifier.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
