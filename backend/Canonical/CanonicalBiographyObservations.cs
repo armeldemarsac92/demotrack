@@ -111,7 +111,7 @@ internal static class CanonicalBiographyObservations
                     organizationKey += $":sector:{sector.Key}";
 
                 var first = sector.First();
-                if (!sector.All(position => position.OrganizationName == first.OrganizationName &&
+                if (!sector.All(position => string.Equals(position.OrganizationName, first.OrganizationName, StringComparison.OrdinalIgnoreCase) &&
                     position.OrganizationType == first.OrganizationType))
                 {
                     throw new InvalidDataException("Une notice biographique attribue des descriptions contradictoires au même organisme.");
@@ -195,7 +195,122 @@ internal static class CanonicalBiographyObservations
         }
     }
 
-    public static async Task<ObservationSnapshot> ReconcileEcologieAsync(ObservationSnapshot snapshot, Guid? previousBatchId,
+    public static async Task<ObservationSnapshot> ReconcileAsync(ObservationSnapshot snapshot, Guid? previousBatchId,
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        if (snapshot.Source == BercyBiographyConnector.Source)
+            return previousBatchId is null ? snapshot : await CarryBercyWithdrawalKeysAsync(snapshot, connection, transaction, token);
+
+        var (withPriorKeys, priorTerms) = previousBatchId is null ? (snapshot, [])
+            : await RestoreEcologieProofKeysAsync(snapshot, connection, transaction, token);
+        return await ReconcileEcologieAsync(withPriorKeys, previousBatchId, priorTerms, connection, transaction, token);
+    }
+
+    private static async Task<ObservationSnapshot> CarryBercyWithdrawalKeysAsync(ObservationSnapshot snapshot,
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
+        var personKeys = positions.Select(position => position.PersonKey).Distinct(StringComparer.Ordinal).ToArray();
+        var keys = (await connection.QueryAsync<PriorBercyOrganization>(new CommandDefinition(
+            """
+            SELECT DISTINCT position.person_key AS PersonKey, position.organization_key AS OrganizationKey
+            FROM ingestion.position_observation AS position
+            JOIN ingestion.batch AS batch ON batch.id = position.batch_id AND batch.source = @Source
+            WHERE position.person_key = ANY (@personKeys) AND position.organization_key IS NOT NULL
+            """, new { snapshot.Source, personKeys }, transaction, cancellationToken: token)))
+            .ToLookup(key => key.PersonKey, StringComparer.Ordinal);
+        var aliasesByOrganization = positions.ToDictionary(position => position.OrganizationKey!,
+            position => keys[position.PersonKey].Where(key => key.OrganizationKey != position.OrganizationKey)
+                .OrderBy(key => key.OrganizationKey, StringComparer.Ordinal)
+                .Select(key => new ObservationWithdrawalKey("observation", key.OrganizationKey)).ToArray(), StringComparer.Ordinal);
+        var observations = snapshot.Observations.Select(observation =>
+        {
+            // Each RSS publication attests one nomination. Its older withdrawal keys still address that
+            // source fact after a correction. The employer observations keep their own labels and keys.
+            var organizationKey = observation switch
+            {
+                PositionObservation position => position.OrganizationKey,
+                OrganizationObservation organization => organization.SourceEntityId,
+                _ => null
+            };
+            return organizationKey is not null && aliasesByOrganization.TryGetValue(organizationKey, out var aliases)
+                ? observation with { Evidence = observation.Evidence with { WithdrawalKeys = [.. observation.Evidence.WithdrawalKeys!, .. aliases] } }
+                : observation;
+        }).ToArray();
+        return snapshot with { Observations = observations };
+    }
+
+    private static async Task<(ObservationSnapshot Snapshot, EcologiePeriod[] PriorTerms)> RestoreEcologieProofKeysAsync(
+        ObservationSnapshot snapshot, NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        var urls = snapshot.Observations.Select(observation => observation.Evidence.Document!.Url).Distinct().ToArray();
+        if (urls.Length == 0)
+            return (snapshot, []);
+
+        var historicalPositions = (await connection.QueryAsync<PriorBiographyPosition>(new CommandDefinition(
+            """
+            SELECT document.url AS Url, proof.locator AS Locator,
+                   position.person_key AS PersonKey, position.title AS Title,
+                   position.effective_from_raw AS StartsAt, position.effective_to_raw AS EndsAt,
+                   proof.external_id AS TermKey, position.organization_key AS OrganizationKey, organization.display_name AS OrganizationName,
+                   batch.revision AS Revision
+            FROM ingestion.document AS document
+            JOIN ingestion.observation_document AS linked ON linked.document_id = document.id
+            JOIN ingestion.observation AS proof ON proof.id = linked.observation_id AND proof.kind = 'position'
+            JOIN ingestion.position_observation AS position ON position.observation_id = proof.id
+            JOIN ingestion.organization_observation AS organization
+              ON (organization.batch_id, organization.source_entity_id) = (position.batch_id, position.organization_key)
+            JOIN ingestion.batch AS batch ON batch.id = proof.batch_id AND batch.source = @Source
+            WHERE document.source = @Source AND document.url = ANY (@urls)
+            """, new { snapshot.Source, urls }, transaction, cancellationToken: token))).ToLookup(position =>
+            (position.Url, position.Locator, position.PersonKey, LabelKey(position.Title), position.StartsAt, position.EndsAt,
+                LabelKey(position.OrganizationName)));
+
+        // A template change may alter the full-page digest. The locator, role, period and observed employer
+        // must agree before the old term is associated with a group produced by the new parser.
+        var organizations = snapshot.Observations.OfType<OrganizationObservation>()
+            .ToDictionary(organization => organization.SourceEntityId, organization => LabelKey(organization.DisplayName), StringComparer.Ordinal);
+        var candidates = snapshot.Observations.OfType<PositionObservation>().GroupBy(position =>
+            (position.Evidence.Document!.Url, position.Evidence.Locator, position.PersonKey,
+                LabelKey(position.Title), position.EffectiveFromRaw, position.EffectiveToRaw, organizations[position.OrganizationKey!]));
+        var aliasesByOrganization = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var priorTerms = new List<EcologiePeriod>();
+        foreach (var group in candidates.Where(group => group.Count() == 1))
+        {
+            var position = group.Single();
+            var matches = historicalPositions[group.Key].ToArray();
+            if (matches.Length == 0 || matches.GroupBy(match => match.Revision).Any(revision => revision.Count() > 1))
+                continue;
+
+            var organizationKey = position.OrganizationKey!;
+            if (!aliasesByOrganization.TryGetValue(organizationKey, out var organizationAliases))
+                aliasesByOrganization.Add(organizationKey, organizationAliases = new(StringComparer.Ordinal));
+            organizationAliases.UnionWith(matches.Select(match => match.OrganizationKey).Where(key => key != organizationKey));
+            if (position.Evidence.WithdrawalGroup is { } groupKey)
+            {
+                var previous = matches.MinBy(match => match.Revision)!;
+                var aliases = matches.SelectMany(match => new[] { match.TermKey, match.OrganizationKey })
+                    .Where(key => key != organizationKey).Distinct(StringComparer.Ordinal).ToArray();
+                priorTerms.Add(new(groupKey, previous.TermKey, previous.StartsAt ?? "", previous.EndsAt ?? "", aliases));
+            }
+        }
+
+        var observations = snapshot.Observations.Select(observation =>
+        {
+            if (observation is not OrganizationObservation organization ||
+                !aliasesByOrganization.TryGetValue(organization.SourceEntityId, out var keys))
+                return observation;
+
+            var aliases = keys.Order(StringComparer.Ordinal).Select(key => new ObservationWithdrawalKey("observation", key));
+            return observation with { Evidence = observation.Evidence with { WithdrawalKeys = [.. observation.Evidence.WithdrawalKeys!, .. aliases] } };
+        }).ToArray();
+        return (snapshot with { Observations = observations }, priorTerms.ToArray());
+    }
+
+    private static string LabelKey(string label) => label.Replace('’', '\'').ToUpperInvariant();
+
+    private static async Task<ObservationSnapshot> ReconcileEcologieAsync(ObservationSnapshot snapshot, Guid? previousBatchId,
+        EcologiePeriod[] priorTerms,
         NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
     {
         var candidates = snapshot.Observations.OfType<PositionObservation>()
@@ -211,10 +326,19 @@ internal static class CanonicalBiographyObservations
             SELECT group_key AS GroupKey, term_key AS TermKey, starts_at AS StartsAt, ends_at AS EndsAt, alias_keys AS AliasKeys
             FROM ingestion.ecologie_biography_period WHERE split_part(group_key, ':', 3) = ANY (@profileIds)
             """, new { profileIds }, transaction, cancellationToken: token))).AsList();
+        var restored = priorTerms.GroupBy(period => (period.GroupKey, period.StartsAt, period.EndsAt))
+            .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
+        var historyByTerm = history.ToLookup(period => period.TermKey, StringComparer.Ordinal);
+        var inherited = restored.Values.SelectMany(prior => historyByTerm[prior.TermKey].Append(prior)
+            .Select(period => period with { GroupKey = prior.GroupKey, AliasKeys = [.. period.AliasKeys, .. prior.AliasKeys] })).ToArray();
+        history.RemoveAll(known => restored.TryGetValue((known.GroupKey, known.StartsAt, known.EndsAt), out var prior) &&
+            known.TermKey != prior.TermKey && prior.AliasKeys.Contains(known.TermKey, StringComparer.Ordinal));
+        history.AddRange(inherited);
         var withdrawals = (await connection.QueryAsync<string>(new CommandDefinition(
             """
             SELECT external_id FROM ingestion.withdrawal
-            WHERE source = @source AND scope = 'observation' AND starts_with(external_id, @prefix)
+            WHERE source = @source AND scope = 'observation'
+              AND (starts_with(external_id, @prefix) OR starts_with(external_id, 'biographies:org:'))
               AND split_part(external_id, ':', 3) = ANY (@profileIds)
             """, new { source = snapshot.Source, prefix, profileIds }, transaction, cancellationToken: token)))
             .ToHashSet(StringComparer.Ordinal);
@@ -228,11 +352,11 @@ internal static class CanonicalBiographyObservations
         var recognized = history.SelectMany(period => period.AliasKeys.Append(period.TermKey))
             .Concat(candidates.SelectMany(position => PeriodAliases(position).Append(position.Evidence.ExternalId)))
             .ToHashSet(StringComparer.Ordinal);
-        var unattributed = withdrawals.Where(key => !recognized.Contains(key))
+        var unattributed = withdrawals.Where(key => key.StartsWith(prefix, StringComparison.Ordinal) && !recognized.Contains(key))
             .Order(StringComparer.Ordinal).ToLookup(key => key.Split(':')[2], StringComparer.Ordinal);
         var historyByGroup = history.ToLookup(period => period.GroupKey, StringComparer.Ordinal);
         var resolved = new Dictionary<string, PositionObservation>(StringComparer.Ordinal);
-        var received = new List<EcologiePeriod>();
+        var received = new List<EcologiePeriod>(inherited);
 
         foreach (var group in candidates.GroupBy(position => position.Evidence.WithdrawalGroup!, StringComparer.Ordinal))
         {
@@ -278,6 +402,11 @@ internal static class CanonicalBiographyObservations
         .Where(key => key.Scope == "observation" && key.Key.StartsWith("biographies:position:", StringComparison.Ordinal))
         .Select(key => key.Key);
 
+    private sealed record PriorBercyOrganization(string PersonKey, string OrganizationKey);
+
+    private sealed record PriorBiographyPosition(string Url, string Locator, string PersonKey, string Title,
+        string? StartsAt, string? EndsAt, string TermKey, string OrganizationKey, string OrganizationName, long Revision);
+
     private static Dictionary<string, EcologieTerm> MatchEcologieTerms(PositionObservation[] candidates, EcologieTerm[] history,
         HashSet<string> withdrawals)
     {
@@ -322,10 +451,11 @@ internal static class CanonicalBiographyObservations
     private static Task PersistEcologiePeriodsAsync(IReadOnlyCollection<EcologiePeriod> received, string source,
         NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
     {
-        var periods = JsonSerializer.Serialize(received.Select(period => new
+        var periods = JsonSerializer.Serialize(received.GroupBy(period => (period.GroupKey, period.TermKey, period.StartsAt, period.EndsAt))
+            .Select(group => new
         {
-            group_key = period.GroupKey, term_key = period.TermKey, starts_at = period.StartsAt, ends_at = period.EndsAt,
-            alias_keys = period.AliasKeys
+            group_key = group.Key.GroupKey, term_key = group.Key.TermKey, starts_at = group.Key.StartsAt, ends_at = group.Key.EndsAt,
+            alias_keys = group.SelectMany(period => period.AliasKeys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
         }));
         return connection.ExecuteAsync(new CommandDefinition(
             """

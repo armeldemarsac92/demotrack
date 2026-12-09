@@ -608,8 +608,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     private static async Task<int> WriteObservationsAsync(ObservationSnapshot snapshot, NpgsqlConnection connection,
         NpgsqlTransaction transaction, Guid id, IReadOnlyList<Coverage> previous, CancellationToken token)
     {
-        if (snapshot.Source == EcologieBiographyConnector.Source)
-            snapshot = await CanonicalBiographyObservations.ReconcileEcologieAsync(snapshot,
+        if (CanonicalBiographyObservations.IsSource(snapshot.Source))
+            snapshot = await CanonicalBiographyObservations.ReconcileAsync(snapshot,
                 previous.FirstOrDefault()?.BatchId, connection, transaction, token);
 
         var incoming = snapshot.Observations

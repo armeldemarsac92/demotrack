@@ -28,32 +28,6 @@ internal sealed partial class EcologieBiographyConnector(
         $@" \((?:depuis {Start}|{Range})\)(?=$|[.,;]| et )",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
-    // Aliases qualify the organizations, independently of the positions found in the notices.
-    private static readonly Organization[] Organizations =
-    [
-        new("agence-francaise-de-developpement", "Agence française de développement", "Établissement public", "public",
-            "Agence française de développement (AFD) de Saint-Denis de la Réunion", "Agence française de développement (AFD)", "AFD"),
-        new("assemblee-nationale", "Assemblée nationale", "Institution parlementaire", "public"),
-        new("departement-aveyron", "Département de l’Aveyron", "Collectivité territoriale", "public",
-            "conseil général de l’Aveyron", "conseil départemental de l’Aveyron"),
-        new("levezou-pareloup", "Communauté de communes de Lévézou Pareloup", "Intercommunalité", "public"),
-        new("cabinet-action-comptes-publics", "Cabinet du ministre de l’Action et des Comptes publics", "Cabinet ministériel", "public"),
-        new("cabinet-interieur", "Cabinet du ministre de l’Intérieur", "Cabinet ministériel", "public"),
-        new("pnue", "Programme des Nations unies pour l’environnement", "Organisation intergouvernementale", "public"),
-        new("wwf-france", "WWF France", "Fondation", "private", "WWF France ou Fonds mondial pour la nature France"),
-        new("commune-chateaugiron", "Châteaugiron", "Commune", "public", "Châteaugiron (Ille-et-Vilaine)"),
-        new("commune-hay-les-roses", "L’Haÿ-les-Roses", "Commune", "public", "L’Haÿ-les-Roses (Val-de-Marne)"),
-        new("departement-val-de-marne", "Département du Val-de-Marne", "Collectivité territoriale", "public",
-            "Val-de-Marne, canton de L’Haÿ-les-Roses"),
-        new("region-provence-alpes-cote-d-azur", "Provence-Alpes-Côte d’Azur", "Région", "public", "Provence-Alpes-Côte-d’Azur"),
-        new("europe-1", "Europe 1", "Radio privée", "private"),
-        new("france-televisions", "France Télévisions", "Société nationale de programme", "public"),
-        new("cese", "Conseil économique, social et environnemental", "Institution constitutionnelle", "public")
-    ];
-    private static readonly (string Name, Organization Organization)[] Aliases = Organizations
-        .SelectMany(organization => organization.Aliases.Select(name => (Name: name, Organization: organization)))
-        .OrderByDescending(alias => alias.Name.Length).ToArray();
-
     public async Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken)
     {
         using var client = clients.CreateClient(Source);
@@ -225,7 +199,7 @@ internal sealed partial class EcologieBiographyConnector(
         throw new InvalidDataException("Une date du parcours professionnel du ministère est invalide.");
     }
 
-    private static IEnumerable<BiographyPosition> ReadPositions(string item, string person, string locator)
+    internal static IEnumerable<BiographyPosition> ReadPositions(string item, string person, string locator)
     {
         var comparable = CompareText(item);
         var leading = LeadingDates.Match(comparable);
@@ -252,10 +226,16 @@ internal sealed partial class EcologieBiographyConnector(
         }
 
         var offset = 0;
+        var ordinal = 0;
         foreach (Match dates in trailing)
         {
+            var claim = item[offset..dates.Index];
+            if (NamesOtherSubject(claim, person))
+                yield break;
+
             var end = dates.Index + dates.Length;
-            var position = ReadPosition(item[offset..dates.Index], item[offset..end], dates, person, locator);
+            var proofLocator = trailing.Count == 1 ? locator : $"{locator}, proposition {++ordinal}";
+            var position = ReadPosition(claim, item[offset..end], dates, person, proofLocator);
             if (position is not null)
             {
                 yield return position;
@@ -267,6 +247,9 @@ internal sealed partial class EcologieBiographyConnector(
     private static BiographyPosition? ReadPosition(string claim, string excerpt, Match? dates, string person, string locator)
     {
         claim = claim.Trim();
+        if (NamesOtherSubject(claim, person))
+            return null;
+
         var withoutOtherPerson = NamedPersonSuffix().Replace(claim, "");
         if (withoutOtherPerson != claim && dates?.Groups["claim"].Success == true)
         {
@@ -299,14 +282,13 @@ internal sealed partial class EcologieBiographyConnector(
             }
         }
 
-        var organization = relationship.Organization;
         var title = string.Concat(relationship.Title[..1].ToUpper(French), relationship.Title.AsSpan(1));
         var kind = ElectiveRole().IsMatch(title) ? "mandate"
             : LeadershipRole().IsMatch(title) ? "management" : null;
-        var groupId = Fingerprint($"{organization.Id}|{CompareText(title).ToLowerInvariant()}")[..32];
+        var groupId = Fingerprint($"{relationship.OrganizationId}|{CompareText(title).ToLowerInvariant()}")[..32];
         var id = Fingerprint($"{groupId}|term|{start}|{end}")[..32];
-        var legacyId = LegacyStartId(organization.Id, title, start);
-        return new BiographyPosition(id, organization.Id, organization.Name, organization.Type, title,
+        var legacyId = LegacyStartId(relationship.OrganizationId, title, start);
+        return new BiographyPosition(id, relationship.OrganizationId, relationship.Name, relationship.Type, title,
             relationship.Sector, start, end, locator)
         {
             Excerpt = excerpt.Trim(), Kind = kind, LegacyId = legacyId, GroupId = groupId,
@@ -316,43 +298,64 @@ internal sealed partial class EcologieBiographyConnector(
 
     private static Relationship? FindRelationship(string claim, string comparable)
     {
-        foreach (var (alias, organization) in Aliases)
-        {
-            if (!comparable.EndsWith(alias, StringComparison.OrdinalIgnoreCase) || comparable.Length == alias.Length)
-            {
-                continue;
-            }
-            var prefix = comparable[..^alias.Length];
-            var separator = OrganizationSeparator().Match(prefix);
-            if (!separator.Success || !Role().IsMatch(prefix[..separator.Index]))
-            {
-                continue;
-            }
-
-            var title = claim[..separator.Index];
-            if (organization.Type == "Commune" && !MunicipalRole().IsMatch(title))
-            {
-                continue;
-            }
-            if (organization.Type == "Cabinet ministériel" && comparable.StartsWith("chef de cabinet ", StringComparison.OrdinalIgnoreCase)
-                && title.Equals("chef", StringComparison.OrdinalIgnoreCase))
-            {
-                title = claim[.."chef de cabinet".Length];
-            }
-            var separatorText = separator.Value.Trim().ToLowerInvariant();
-            var sector = separatorText is "sur" or "pour" ? "unknown" : organization.Sector;
-            return new Relationship(organization, title, sector, alias);
-        }
-
-        var company = NamedCompany().Match(comparable);
-        if (!company.Success || !Role().IsMatch(company.Groups["title"].Value))
+        if (!Role().IsMatch(comparable) || AmbiguousRelationship().IsMatch(comparable))
         {
             return null;
         }
-        var name = claim.Substring(company.Groups["company"].Index, company.Groups["company"].Length);
-        var id = "entreprise-" + Fingerprint(CompareText(name).ToLowerInvariant())[..24];
-        return new Relationship(new Organization(id, name, "Entreprise", "unknown"),
-            claim[..company.Groups["title"].Length], "unknown");
+
+        Relationship? unnamedType = null;
+        foreach (Match separator in OrganizationSeparator().Matches(comparable))
+        {
+            var title = claim[..separator.Index];
+            var designation = claim[(separator.Index + separator.Length)..];
+            var label = CompareText(designation);
+            if (UnsafeTitleContext().IsMatch(title) || !OrganizationLabel().IsMatch(label) || NarrativeLabel().IsMatch(label))
+            {
+                continue;
+            }
+
+            var link = separator.Value.Trim().ToLowerInvariant();
+            var media = link is "sur" or "pour";
+            var company = ExplicitCompany().Match(label);
+            var publicInstitution = PublicInstitution().IsMatch(label);
+            var cabinet = CabinetInstitution().IsMatch(label);
+            var territorial = TerritorialRole().Match(title);
+            if (media && !MediaRole().IsMatch(title) ||
+                !company.Success && !publicInstitution && !cabinet && !ProperLabel().IsMatch(label) &&
+                    !((link == "chez" || territorial.Success) && NamedPlace().IsMatch(label)) ||
+                link.StartsWith('à') && !publicInstitution && !cabinet && !NamedInstitution().IsMatch(label) &&
+                    !Initials().IsMatch(label) ||
+                link.StartsWith('d') && !publicInstitution && !cabinet && !territorial.Success &&
+                    !EmployerBearingRole().IsMatch(title))
+            {
+                continue;
+            }
+
+            var type = company.Success ? "Entreprise" : cabinet ? "Cabinet ministériel"
+                : territorial.Success ? "Collectivité territoriale" : publicInstitution ? "Organisme public" : "Organisme";
+            if (cabinet && ChiefOfCabinet().Match(claim) is { Success: true } chief &&
+                chief.Length == title.Length + separator.Length + "cabinet".Length)
+                title = chief.Value;
+
+            var name = company.Success ? designation[company.Groups["name"].Index..] : designation;
+            if (territorial.Success && separator.Value.EndsWith("l'", StringComparison.OrdinalIgnoreCase) &&
+                claim[separator.Index + separator.Length - 2] == 'L')
+            {
+                name = "L’" + name;
+            }
+            name = CompareText(name).Replace('\'', '’');
+            var normalizedName = CompareText(name).ToLowerInvariant();
+            var id = (company.Success ? "entreprise-" : "organisme-") +
+                Fingerprint(company.Success ? normalizedName : $"{type}|{normalizedName}")[..24];
+            var sector = !media && (cabinet || publicInstitution || territorial.Success) ? "public" : "unknown";
+            var relationship = new Relationship(id, name, type, title, sector, designation);
+            if (type != "Organisme" || NamedInstitution().IsMatch(label))
+                return relationship;
+
+            unnamedType = relationship;
+        }
+
+        return unnamedType;
     }
 
     private static string Fingerprint(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -375,47 +378,90 @@ internal sealed partial class EcologieBiographyConnector(
 
     private static string CompareText(string value) => value.Replace('’', '\'');
 
+    private static bool NamesOtherSubject(string claim, string person) =>
+        ExplicitSubject().Match(claim.TrimStart()) is { Success: true } subject &&
+        !string.Equals(CompareText(subject.Groups["subject"].Value), CompareText(person), StringComparison.OrdinalIgnoreCase);
+
     private static string Text(string html) => Whitespace().Replace(
         WebUtility.HtmlDecode(Tags().Replace(html, "")).Normalize(NormalizationForm.FormC), " ").Trim();
 
     private sealed record Page(string Content, string Hash);
     private sealed record MinisterLink(Uri Url, string Name);
-    private sealed record Organization(string Id, string Name, string Type, string Sector, params string[] OtherNames)
-    {
-        public string[] Aliases { get; } = [.. OtherNames.Select(CompareText), CompareText(Name)];
-    }
-    private sealed record Relationship(Organization Organization, string Title, string Sector, string? Designation = null);
+    private sealed record Relationship(string OrganizationId, string Name, string Type, string Title, string Sector, string Designation);
 
-    [GeneratedRegex(@" (?:chez |sur |pour |à l'|au |aux |à |de l'|du |de la |des |de |d')$", RegexOptions.IgnoreCase, 1000)]
+    [GeneratedRegex(@" (?:chez |sur |pour |à la |à l'|au |aux |à |de l'|du |de la |des |de |d')", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex OrganizationSeparator();
 
-    [GeneratedRegex(@"^(?:charg(?:é|ée)|responsable|conseill(?:er|ère)|direct(?:eur|rice)|membre|(?:vice-)?président(?:e)?|maire|chef|collaborat(?:eur|rice)|secrétaire|ingénieur|journaliste|anime|réalise)\b", RegexOptions.IgnoreCase, 1000)]
+    [GeneratedRegex(@"\A[\p{L}\p{M}][\p{L}\p{M}\p{Nd}' &(),‐‑-]{1,159}\z", RegexOptions.None, 1000)]
+    private static partial Regex OrganizationLabel();
+
+    [GeneratedRegex(@"\A(?:\p{Lu}[\p{L}\p{M}'‐‑-]* [\p{L}\p{Nd}]|\p{Lu}{2,}\z|(?:agence|association|fondation|institut|fonds|groupe|programme) (?:[\p{L}\p{M}][\p{L}\p{M}'-]* ){0,7}\p{Lu})",
+        RegexOptions.None, 1000)]
+    private static partial Regex ProperLabel();
+
+    [GeneratedRegex(@"\A\p{Lu}", RegexOptions.None, 1000)]
+    private static partial Regex NamedPlace();
+
+    [GeneratedRegex(@"\A\p{Lu}{2,}\z", RegexOptions.None, 1000)]
+    private static partial Regex Initials();
+
+    [GeneratedRegex(@"\b(?:auprès|chargé|chargée|responsable|détaché|détachée|puis)\b|\s(?:chez|à)\s", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex NarrativeLabel();
+
+    [GeneratedRegex(@"\A(?:agence|assemblée|association|chambre|conseil|convention|fondation|institut|fonds|groupe|programme)\b", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex NamedInstitution();
+
+    [GeneratedRegex(@"\A(?:l'entreprise|la société) (?<name>\p{Lu}.+)\z", RegexOptions.None, 1000)]
+    private static partial Regex ExplicitCompany();
+
+    [GeneratedRegex(@"\Acabinet (?:du|de la) ministre\b|\Acabinet ministériel\b", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex CabinetInstitution();
+
+    [GeneratedRegex(@"\Achef(?:fe)? (?:de|du) cabinet\b", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex ChiefOfCabinet();
+
+    [GeneratedRegex(@"\A(?:conseil (?:général|départemental|régional|municipal)|communauté (?:de communes|d'agglomération)|ministère|établissement public|préfecture|mairie|service de l'État) (?:de |du |des |d'|[\p{Lu}])",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex PublicInstitution();
+
+    [GeneratedRegex(@"(?:\bou\b|\b(?:parallèlement|puis|ensuite|notamment|respectivement|qui)\b|\ben parallèle\b|\baux ministères\b|, (?:chargé|chargée|pilote|co-fonde)\b|\bet (?:chez |à (?:l'\p{Lu}|\p{Lu})|au \p{Lu}|aux \p{Lu}|auprès |pour |sur |conseill|président|directeur|directrice|maire)|\bet \p{Lu})",
+        RegexOptions.None, 1000)]
+    private static partial Regex AmbiguousRelationship();
+
+    [GeneratedRegex(@"\A(?:direct(?:eur|rice)|(?:vice-)?président(?:e)?|chef(?:fe)?|collaborat(?:eur|rice)|secrétaire|responsable|membre|conseill(?:er|ère))(?: |$)", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex EmployerBearingRole();
+
+    [GeneratedRegex(@"\A(?:anime|réalise)\b", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex MediaRole();
+
+    [GeneratedRegex(@"^(?:charg(?:é|ée)|responsable|conseill(?:er|ère)|direct(?:eur|rice)|membre|(?:vice-)?président(?:e)?|maire|chef(?:fe)?|collaborat(?:eur|rice)|secrétaire|ingénieur|journaliste|anime|réalise)\b", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex Role();
 
     [GeneratedRegex(@"^(?:(?:puis )?(?:elle|il) |et )", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex NarrativePrefix();
 
+    [GeneratedRegex(@"\A(?:(?:et|puis) )?(?<subject>\p{Lu}[\p{L}\p{M}’'-]+(?: \p{Lu}[\p{L}\p{M}’'-]+)+) (?:est|a été|devient|occupe)\b",
+        RegexOptions.None, 1000)]
+    private static partial Regex ExplicitSubject();
+
     [GeneratedRegex(@" \([\p{Lu}][\p{Ll}\p{M}’'-]+(?: [\p{Lu}][\p{Ll}\p{M}’'-]+)+\)\.?$", RegexOptions.None, 1000)]
     private static partial Regex NamedPersonSuffix();
 
-    [GeneratedRegex(@"(?<![\p{L}’'-])\p{Lu}[\p{Ll}\p{M}’'-]+(?: \p{Lu}[\p{Ll}\p{M}’'-]+)+|\b(?:M\.|Mme\b|Mlle\b|puis\b|ensuite\b|parallèlement\b)", RegexOptions.None, 1000)]
+    [GeneratedRegex(@"(?<![\p{L}’'-])\p{Lu}[\p{Ll}\p{M}’'-]+(?: \p{Lu}[\p{Ll}\p{M}’'-]+)+|\b(?:M\.|Mme\b|Mlle\b|chez\b|puis\b|ensuite\b|parallèlement\b)", RegexOptions.None, 1000)]
     private static partial Regex UnsafeTitleContext();
 
-    [GeneratedRegex(@"^(?:maire|conseill(?:er|ère) municipal(?:e)?)\b", RegexOptions.IgnoreCase, 1000)]
-    private static partial Regex MunicipalRole();
+    [GeneratedRegex(@"^(?:maire|conseill(?:er|ère) (?:général(?:e)?|municipal(?:e)?|départemental(?:e)?|régional(?:e)?))$", RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex TerritorialRole();
 
-    [GeneratedRegex(@"^(?:maire|conseill(?:er|ère) (?:municipal(?:e)?|départemental(?:e)?|régional(?:e)?))\b",
+    [GeneratedRegex(@"^(?:maire|conseill(?:er|ère) (?:général(?:e)?|municipal(?:e)?|départemental(?:e)?|régional(?:e)?))\b",
         RegexOptions.IgnoreCase, 1000)]
     private static partial Regex ElectiveRole();
 
-    [GeneratedRegex(@"^(?:direct(?:eur|rice)|(?:vice-)?président(?:e)?|chef de cabinet)\b", RegexOptions.IgnoreCase, 1000)]
+    [GeneratedRegex(@"^(?:direct(?:eur|rice)|(?:vice-)?président(?:e)?|chef(?:fe)? (?:de|du) cabinet)\b", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex LeadershipRole();
 
     [GeneratedRegex(@"\b[0-9]{4}\b", RegexOptions.None, 1000)]
     private static partial Regex StandaloneYear();
-
-    [GeneratedRegex(@"^(?<title>[^().;:]+) chez (?:l'entreprise|la société) (?<company>[\p{Lu}][\p{L}\p{M}0-9’'& -]{1,80})$", RegexOptions.None, 1000)]
-    private static partial Regex NamedCompany();
 
     [GeneratedRegex(@"<!--[\s\S]*?-->|<(script|style|template|dialog)\b[^>]*>[\s\S]*?</\1\s*>", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex NonContent();
