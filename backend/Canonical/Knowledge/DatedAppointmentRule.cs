@@ -34,7 +34,7 @@ internal static partial class DatedAppointmentRule
                 return false;
 
             if (candidate.ContextExcerpt is not null || candidate.ContextLocator is not null
-                || CabinetRequiringIssuer().IsMatch(organization))
+                || JorfConnector.IsMixedCabinetAppointmentTitle(candidate.Title) || CabinetRequiringIssuer().IsMatch(organization))
                 return SignedCabinetAppointmentMatches(candidate, claimedRole);
         }
 
@@ -270,7 +270,8 @@ internal static partial class DatedAppointmentRule
         @"(?:du|au|au sein du) (?<organization>ministere .+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex MinistryRole();
 
-    [GeneratedRegex(@"\Acabinet (?:de (?:madame|monsieur)\b|(?:du ministre delegue|de la ministre deleguee) " +
+    [GeneratedRegex(@"\Acabinet (?:de (?:madame|monsieur)\b|(?:du|de la) (?:secretaire d etat aupres|ministre aupres)\b|" +
+        @"(?:du ministre delegue|de la ministre deleguee) " +
         @"aupres (?:du premier ministre\b|de la premiere ministre\b|" +
         @"(?:du ministre|de la ministre) .+ et (?:du ministre|de la ministre)\b))",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]

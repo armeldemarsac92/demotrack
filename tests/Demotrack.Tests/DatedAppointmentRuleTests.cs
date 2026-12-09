@@ -244,6 +244,51 @@ public sealed class DatedAppointmentRuleTests
     }
 
     [Fact]
+    public void RequiresMatchingSignedEvidenceForTheCabinetOfASecretaryOfState()
+    {
+        const string authority = "secrétaire d’État auprès du ministre de la cohésion, chargée de l’aménagement";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = CabinetRole,
+            ClaimedOrganization = $"cabinet de la {authority}",
+            Title = $"Arrêté du 1er janvier 2025 portant nomination au cabinet de la {authority}",
+            Excerpt = $"Mme Camille ROBIN est nommée {CabinetRole.ToLowerInvariant()} au cabinet de la {authority}, à compter du 8 janvier 2025.",
+            Locator = CabinetArticleLocator + $"segment 1 ({ArticleId})",
+            ContextExcerpt = null,
+            ContextLocator = null,
+            AuthorityExcerpt = $"La {authority},"
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignatureExcerpt = null }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            AuthorityExcerpt = nomination.AuthorityExcerpt!.Replace("de la cohésion", "des transports", StringComparison.Ordinal)
+        }));
+    }
+
+    [Fact]
+    public void RequiresTheDirectSignatureForAnIndividualAppointmentInAMixedAct()
+    {
+        const string authority = "ministre des transports";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = CabinetRole,
+            ClaimedOrganization = $"cabinet de la {authority}",
+            Title = $"Arrêté du 1er janvier 2025 portant cessation de fonctions et nomination au cabinet de la {authority}",
+            Excerpt = $"Mme Camille ROBIN est nommée {CabinetRole.ToLowerInvariant()} au cabinet de la {authority}, à compter du 8 janvier 2025.",
+            Locator = CabinetArticleLocator + $"segment 1 ({ArticleId})",
+            ContextExcerpt = null,
+            ContextLocator = null,
+            AuthorityExcerpt = $"La {authority},"
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignatureExcerpt = null }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { AuthorityExcerpt = "La ministre de la cohésion," }));
+    }
+
+    [Fact]
     public void CorroboratesAnIndividualCabinetAppointmentUsingItsArticleAndSignatory()
     {
         var nomination = CabinetNomination() with

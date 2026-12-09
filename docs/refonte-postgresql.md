@@ -1772,6 +1772,12 @@ Sur le corpus restauré, le worker a traité 14 avis sélectionnés par la file 
 
 Parmi les avis classés sans affirmation exploitable, un PDF attribue à l’agent concerné une ancienne direction générale des services régionaux. Il indique les dates au jour près et nomme la région dans la saisine du président du conseil régional. Le lecteur reconnaît cette forme et identifie l’agent même lorsque le titre n’indique que son nom de famille, si le premier paragraphe fournit un nom complet unique. La migration 263 a rouvert 24 vérifications vides de la version précédente pour la catégorie des agents publics. Le rejeu par l’opérateur du PDF d’origine a rendu publique une fonction administrative terminée, datée du 1er avril 2022 au 31 janvier 2026. Le nouveau lot a reçu son acquittement. Les 680 tests .NET passent.
 
+### Signatures des nominations dans des cabinets rattachés
+
+Le lecteur JORF reconnaît les nominations au cabinet d’un secrétaire d’État ou d’un ministre rattaché à une autre autorité. Il vérifie la même désignation dans le titre, le visa et l’article, une signature directe à la date de l’arrêté et une date d’effet explicite. Pour un arrêté qui contient aussi une cessation de fonctions, le rapprochement exige la preuve signée de la nomination. Une ligne qui désigne un autre cabinet ou ajoute un second poste ne reçoit pas la preuve du bloc collectif.
+
+La qualification a utilisé 125 fichiers XML du stock officiel, sélectionnés pour examiner l’absence de preuves dans les pistes en attente. La comparaison retrouve les mêmes 105 décisions nominatives, enrichies de 45 preuves de signature. Vingt-six concernent des cabinets de secrétaires d’État, dix-sept des cabinets de ministres rattachés et deux d’autres nominations. Le worker RabbitMQ a acquitté le lot sur une base isolée et les 45 preuves sont devenues publiques. Le retrait par la clé de la version 22 a masqué ces preuves de la version 23. Le contrôle des clés annuelles conserve la portée de l’année demandée. Les 695 tests .NET passent. [Archives JORF de la DILA](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

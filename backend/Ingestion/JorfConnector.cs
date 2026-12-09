@@ -33,7 +33,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 22;
+    internal const int ExtractionVersion = 23;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -44,7 +44,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     private const string NamePattern = @"(?:M\.|Mme)\s+" + PersonNamePattern;
     private const string CabinetMemberRolePattern = @"(?:directeur|directrice|conseiller|conseillère|chef|cheffe|secrétaire|chargé de mission|chargée de mission|responsable|attaché|attachée|porte-parole)";
     private const string CalendarDatePattern = @"[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4}";
-    private const string StateSecretaryPattern = @"(?:du|de la) secrétaire d['’][ÉE]tat";
+    private const string StateSecretaryOfficePattern = @"secrétaire d['’][ÉE]tat";
+    private const string StateSecretaryPattern = @"(?:du|de la) " + StateSecretaryOfficePattern;
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
 
     public async Task<JorfSnapshot> ReadAsync(string archiveName, CancellationToken cancellationToken)

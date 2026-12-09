@@ -284,6 +284,52 @@ public sealed class JorfCabinetIssuerTests
     }
 
     [Theory]
+    [InlineData("secrétaire d’État auprès du ministre de l’aménagement, chargée du littoral", false, false)]
+    [InlineData("secrétaire d'Etat auprès du ministre du travail", true, false)]
+    [InlineData("secrétaire d’État auprès du ministre du travail et de la ministre de la cohésion, chargée de la formation", true, false)]
+    [InlineData("ministre auprès du ministre de l’aménagement, chargée du logement", true, false)]
+    [InlineData("ministre des transports", false, true)]
+    public async Task MapsTheSignedOfficeAtThePublisherTitleAndNomination(string office, bool collective, bool mixedAct)
+    {
+        var title = "Arrêté du 1er janvier 2025 portant " + (mixedAct ? "cessation de fonctions et " : "") +
+            $"nomination au cabinet de la {office}";
+        var body = collective
+            ? $"Sont nommés au cabinet de la {office} :<br/>{Nominee}"
+            : $"{IndividualStart} au cabinet de la {office}{IndividualEffectiveDate}";
+        var authority = $"La {office},";
+        const string signatureDate = "Fait le 1er janvier 2025.";
+        var snapshot = await ReadDailyArchive(signatureDate, heading: null, title, title, authority: authority, articleBody: body);
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>());
+        Assert.Equal("nomination", decision.DecisionKind);
+        Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
+        Assert.Equal(new JorfCabinetIssuer(authority,
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
+            $"{signatureDate}\nAlix Blanc",
+            $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
+    }
+
+    [Theory]
+    [InlineData("La secrétaire d’État auprès du ministre des transports ou du ministre de l’éducation, chargée de la formation,")]
+    [InlineData("La secrétaire d’État auprès du ministre des transports et de la préfète, chargée de la formation,")]
+    [InlineData("La secrétaire d’État auprès du ministre des transports et le haut-commissaire de la République,")]
+    [InlineData("La secrétaire d’État auprès du ministre des transports, chargé de la formation,")]
+    [InlineData("La ministre auprès du ministre des transports, chargée de la formation et la secrétaire d’État à la jeunesse,")]
+    public void RejectsAnAmbiguousAttachedCabinetAuthority(string authority)
+    {
+        Assert.Null(JorfConnector.ReadCabinetSignatory(authority, "Fait le 1er janvier 2025.\nAlix Blanc"));
+    }
+
+    [Theory]
+    [InlineData("conseillère au cabinet de la ministre des transports")]
+    [InlineData("cheffe de cabinet de la ministre des transports")]
+    [InlineData("conseillère et directrice de cabinet")]
+    public void RejectsAnIncompatibleCollectiveAppointmentUnderAnAttachedAuthority(string role)
+    {
+        const string heading = "Sont nommés au cabinet de la secrétaire d’État auprès du ministre de la cohésion, chargée de la formation :";
+        Assert.Null(JorfConnector.ReadCollectiveCabinetAppointment(heading, $"Mme Camille ROBIN, {role}, à compter du 8 janvier 2025."));
+    }
+
+    [Theory]
     [InlineData("La ministre déléguée auprès du ministre du travail ou du ministre de l’éducation, chargée de la formation,")]
     [InlineData("La ministre déléguée auprès du ministre du travail et du préfet et du ministre de l’éducation, chargée de la formation,")]
     [InlineData("La " + JointlySupervisedOffice + " et la secrétaire d’État à la jeunesse,")]
