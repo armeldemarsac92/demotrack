@@ -13,7 +13,7 @@ internal sealed class SenateAffiliationEnrichment(ParliamentaryAffiliationSearch
         search.ObserveAsync<SenateHearingSearchResult>(claim,
             async (lead, cancellation) =>
             {
-                var result = await senate.SearchAffiliationsAsync(lead.GivenName, lead.FamilyName, cancellation);
+                var result = await senate.SearchAffiliationsAsync(lead.GivenName, lead.FamilyName, lead.AfterOn, cancellation);
                 return (result.Matches, result.Incomplete);
             },
             ReadAsync,

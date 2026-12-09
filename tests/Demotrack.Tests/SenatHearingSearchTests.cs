@@ -10,6 +10,7 @@ public sealed class SenatHearingSearchTests
     private const string Results = "<span id=\"resultatRecherche\"></span>";
     private const string NoResults = "<h3><b>Il n'y a aucun résultat pour cette recherche.</b></h3>";
     private const string MinutesUrl = "https://www.senat.fr/compte-rendu-commissions/20250512/ce_aides_publiques.html";
+    private static readonly DateOnly AfterOn = new(2025, 1, 1);
 
     [Fact]
     public async Task FindsThreeDistinctOfficialReportsAndThreeCommissionMinutesInSearchOrder()
@@ -63,8 +64,8 @@ public sealed class SenatHearingSearchTests
         var minutes = string.Concat(Enumerable.Range(1, minutesCount).Append(1).Select(number =>
             $"<li><h3><a href=\"visio.do?id=c/compte-rendu-commissions/20250512/com{number}.html\">Compte rendu</a></h3></li>"));
         using var provider = new SearchPage(Page(Results + $"""
-            <section id="RapportsInfo"><ol>{reports}</ol></section>
-            <section id="AutresCRCom"><ol>{minutes}</ol></section>
+            <section id="RapportsInfo"><p class="text-muted">{reportCount + 1} rapports d'information</p><ol>{reports}</ol></section>
+            <section id="AutresCRCom"><p class="text-muted">{minutesCount + 1} comptes rendus des commissions</p><ol>{minutes}</ol></section>
             """));
 
         var search = await SearchAsync(provider);
@@ -118,6 +119,54 @@ public sealed class SenatHearingSearchTests
 
         Assert.True(search.Incomplete);
         Assert.Equal(SenateHearingSearchKind.Report, Assert.Single(search.Matches).Kind);
+    }
+
+    [Fact]
+    public async Task KeepsSearchIncompleteWhenTheProviderAdvertisesMoreDocumentsThanItShows()
+    {
+        using var provider = new SearchPage(Page(Results + """
+            <section id="RapportsInfo">
+            <p class="text-muted">2 rapports d'information affichés sur les 4 trouvés</p>
+            <ol><li><a href="/rap/r25-702/r25-702.html">Rapport</a></li>
+            <li><a href="/rap/r25-702/r25-702.html">Doublon</a></li></ol></section>
+            <section id="AutresCRCom">
+            <p class="text-muted">1 compte rendu des commissions</p>
+            <ol><li><h3><a href="visio.do?id=c/compte-rendu-commissions/20250512/ce_aides_publiques.html">Compte rendu</a></h3></li></ol>
+            </section>
+            """));
+
+        var search = await SearchAsync(provider);
+
+        Assert.True(search.Incomplete);
+        Assert.Equal(2, search.Matches.Count);
+    }
+
+    [Theory]
+    [InlineData("01/01/2025", "01/01/2024")]
+    [InlineData("value=\"custom\" selected", "value=\"20 ans\" selected")]
+    public async Task RejectsAnEmptyResultForAReplacedSearchPeriod(string original, string replacement)
+    {
+        using var provider = new SearchPage(Page(NoResults).Replace(original, replacement, StringComparison.Ordinal));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => SearchAsync(provider));
+    }
+
+    [Fact]
+    public async Task SkipsMinutesTooOldToContainAHearingAfterTheCutoff()
+    {
+        using var provider = new SearchPage(Page(Results + """
+            <section id="AutresCRCom"><p class="text-muted">3 comptes rendus des commissions</p><ol>
+            <li><h3><a href="visio.do?id=c/compte-rendu-commissions/20241223/eco.html">Semaine terminée</a></h3></li>
+            <li><h3><a href="visio.do?id=c/compte-rendu-commissions/20241230/eco.html">Semaine du seuil</a></h3></li>
+            <li><h3><a href="visio.do?id=c/compte-rendu-commissions/20250106/eco.html">Semaine suivante</a></h3></li>
+            </ol></section>
+            """));
+
+        var search = await SearchAsync(provider);
+
+        Assert.False(search.Incomplete);
+        Assert.Equal(["/compte-rendu-commissions/20241230/eco.html", "/compte-rendu-commissions/20250106/eco.html"],
+            search.Matches.Select(result => result.Url.AbsolutePath));
     }
 
     [Theory]
@@ -248,16 +297,24 @@ public sealed class SenatHearingSearchTests
 
     private static string Page(string results) => $"""
         <html><body><main>
-        <form name="rechercheForm"><input id="f_search_keyword" name="unk" value="&quot;Zéphyron Nimbétoile&quot;"></form>
+        <form name="rechercheForm"><input id="f_search_keyword" name="unk" value="&quot;Zéphyron Nimbétoile&quot;">
+        <select name="dp"><option value="custom" selected>Personnaliser</option></select>
+        <input id="f_date_period_start" name="de" value="01/01/2025"><input id="f_date_period_end" name="au" value="19/07/2026"></form>
         {results}</main>
         </body></html>
         """;
 
     private static Task<SenateHearingSearch> SearchAsync(SearchPage page) =>
-        new SenatHearingObservations(page, TimeProvider.System).SearchAffiliationsAsync(" Zéphyron ", "Nimbétoile", CancellationToken.None);
+        new SenatHearingObservations(page, new SearchClock()).SearchAffiliationsAsync(" Zéphyron ", "Nimbétoile", AfterOn,
+            CancellationToken.None);
+
+    private sealed class SearchClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 7, 18, 22, 30, 0, TimeSpan.Zero);
+    }
 
     private sealed class SearchPage(string html, string expectedUrl =
-        "https://www.senat.fr/basile/rechercheGlobale.do?rch=gs&radio=dp&dp=20%20ans&unk=%22Z%C3%A9phyron%20Nimb%C3%A9toile%22") : HttpMessageHandler, IHttpClientFactory
+        "https://www.senat.fr/basile/rechercheGlobale.do?rch=gs&dp=custom&de=01%2F01%2F2025&au=19%2F07%2F2026&unk=%22Z%C3%A9phyron%20Nimb%C3%A9toile%22") : HttpMessageHandler, IHttpClientFactory
     {
         public HttpClient CreateClient(string name)
         {
