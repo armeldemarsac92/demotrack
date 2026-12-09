@@ -37,6 +37,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 government.RequiresDependentRecheck, parliamentaryChange: true, token);
         }
         await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token);
+        await DatedPositionFacts.RefreshPendingAsync(connection, transaction, token);
 
         await transaction.CommitAsync(token);
         return true;
@@ -177,6 +178,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 await connection.ExecuteAsync(new CommandDefinition(
                     "SELECT knowledge.rebuild_dated_official_position_facts(@ImportId);", parameters,
                     transaction, cancellationToken: token));
+            else
+                await DatedPositionFacts.RefreshEditionAsync(connection, transaction, message.Source, message.Revision,
+                    current.Revision, token);
         }
 
         if (!rebuild)

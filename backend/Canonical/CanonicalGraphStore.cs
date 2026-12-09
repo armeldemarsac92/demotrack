@@ -117,7 +117,8 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         """;
 
     private const string DatedPositionScope = """
-        ((@RootKind = 'person' AND pair.canonical_id = @id)
+        ((@RootKind = 'person' AND EXISTS (SELECT FROM members WHERE members.entity_id = pair.canonical_id)
+                                AND EXISTS (SELECT FROM members WHERE members.entity_id = pair.alias_id))
          OR EXISTS (
             SELECT FROM equivalent_organizations AS organization
             WHERE organization.entity_id IN (pair.organization_anchor_id, pair.organization_alias_id)

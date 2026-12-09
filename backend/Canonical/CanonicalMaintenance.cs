@@ -56,6 +56,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 upstreamChanged: true, token);
         }
         await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token);
+        await DatedPositionFacts.RefreshPendingAsync(connection, transaction, token);
         if (pending)
             await CabinetPositionCorroboration.RefreshAsync(connection, transaction, null, token);
         else
@@ -400,6 +401,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
             var opinionScopes = await NamedDocumentCitationRule.RefreshWithdrawalAsync(
                 connection, transaction, source, scope, key, cancellationToken);
+            await DatedPositionFacts.RefreshWithdrawalAsync(connection, transaction, source, scope, key, cancellationToken);
             if (opinionScopes is not null)
                 await CabinetPositionCorroboration.RefreshOpinionScopesAsync(connection, transaction, opinionScopes, cancellationToken);
             else
