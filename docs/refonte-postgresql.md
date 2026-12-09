@@ -1594,6 +1594,14 @@ Le dernier passage de `quality` sur cet arbre a contrôlé les 835 rapprochement
 
 La qualification des exports couvre la recherche par SIREN. Le contrôle par source seule est resté sans réponse dans le délai de huit secondes du client de test. Les essais de performance PostgreSQL sur le corpus complet restent en pause.
 
+### Passage de la file d’enrichissement sur le corpus restauré
+
+Le 9 décembre 2026 à 13 h 02 UTC, le worker a choisi ses demandes dans la file ordinaire avec la collecte désactivée. Quatre nouveaux rapprochements entre le répertoire HATVP et l’Annuaire des entreprises ont été confirmés. Chaque paire conserve deux pièces concordantes sur le SIREN. Les quatre avis de mobilité traités avaient déjà été publiés. Les PDF ont conservé leurs empreintes et le passage du lecteur 27 au lecteur 33 a renouvelé quatre preuves de rapprochements nominaux existants. Les huit lots introduits portent l’origine `worker_enrichment` et disposent de leur reçu de projection. À l’arrêt du worker, une demande Annuaire était encore louée. Elle est redevenue éligible à l’expiration de son bail.
+
+La lecture de l’unité légale depuis trois des quatre nouvelles fiches du répertoire expirait et renvoyait HTTP 500. La route borne désormais la recherche de la preuve au SIREN de l’identité demandée et vérifie toujours la déclaration et la décision courantes. Les quatre fiches du répertoire et les quatre fiches de l’Annuaire ont répondu HTTP 200 avec les SIREN concordants. Les contrôles sur une fiche DILA et une fiche de l’Annuaire ont également répondu HTTP 200. Un identifiant inconnu a renvoyé HTTP 404. Le délai de commande de deux secondes est conservé.
+
+Après projection, le registre compte 839 rapprochements confirmés. `quality` relève zéro preuve courante manquante pour ces confirmations, zéro écart entre les 83 preuves de nomination attendues et projetées et zéro publication en attente de reçu.
+
 ### Accès aux preuves depuis une fiche de déclarant
 
 Sur l’arbre `7cc47e5` et la copie restaurée, le contrôle a sélectionné deux rapprochements HATVP avec une fiche parlementaire et un rapprochement entre un avis de mobilité et une nomination JORF. Les paires déjà publiées ont été ordonnées dans chaque groupe par l’empreinte de leurs identifiants. Pour chaque paire, les deux fiches renvoient à la même identité canonique dans l’API. Un identifiant de fiche inconnu renvoie HTTP 404.

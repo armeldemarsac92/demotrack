@@ -167,6 +167,7 @@ internal sealed class CanonicalLegalUnits(EntrepriseConnector connector, NpgsqlD
                 SELECT link.siren
                 FROM read_model.lobbying_legal_unit_identity_evidence AS link
                 WHERE entry.source = 'lobbying' AND (link.alias_id, link.alias_observation_id) = (entry.entity_id, proof.id)
+                  AND link.siren = split_part(entry.source_entity_id, ':', 4)
                 UNION ALL
                 SELECT registration.siren
                 FROM read_model.organization_registration AS registration
