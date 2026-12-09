@@ -64,7 +64,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
     }
 
     private const string EntityScope = """
-        WITH entity_scope AS (
+        WITH entity_scope AS MATERIALIZED (
             SELECT requested.entity_id AS requested_id, read_model.identity_anchor(requested.entity_id) AS canonical_id
             FROM read_model.identity AS requested
             WHERE requested.entity_id = @id
@@ -229,7 +229,10 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
     private async Task<List<DecisionRow>> DecisionsAsync(Guid id, long after, int limit, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        return (await connection.QueryAsync<DecisionRow>(new CommandDefinition(
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction,
+            cancellationToken: cancellationToken));
+        var decisions = (await connection.QueryAsync<DecisionRow>(new CommandDefinition(
             EntityScope + """
 
             SELECT decision.observation_id AS EvidenceId, decision.subject_id AS SubjectId, decision.subject_name AS SubjectName,
@@ -249,18 +252,23 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                     WHERE direct.subject_id IN (entity_scope.requested_id, entity_scope.canonical_id)
                       AND direct.observation_id > @after
                     UNION
-                    SELECT link.decision_observation_id
-                    FROM read_model.identity_link AS link
-                    WHERE link.canonical_id = entity_scope.canonical_id AND link.decision_observation_id > @after
+                    SELECT linked.observation_id
+                    FROM read_model.identity_decision_ids_from(entity_scope.canonical_id, @after) AS linked(observation_id)
                 ) AS evidence
-                JOIN read_model.nominal_decision AS decision ON decision.observation_id = evidence.observation_id
+                CROSS JOIN LATERAL (
+                    SELECT visible.* FROM read_model.nominal_decision AS visible
+                    WHERE visible.observation_id = evidence.observation_id
+                    LIMIT 1
+                ) AS decision
                 ORDER BY evidence.observation_id
                 LIMIT @limit
             ) AS decision ON true
             LEFT JOIN ingestion.observation AS proof ON proof.id = decision.observation_id
             LEFT JOIN ingestion.document AS document ON document.id = decision.document_id
             ORDER BY decision.observation_id
-            """, new { id, after, limit }, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+            """, new { id, after, limit }, transaction, commandTimeout: 2, cancellationToken: cancellationToken))).AsList();
+        await transaction.CommitAsync(cancellationToken);
+        return decisions;
     }
 
     private sealed record IdentityLinkRow(Guid CanonicalId, Guid? AliasId, long? ClaimEvidenceId, long? DecisionEvidenceId,

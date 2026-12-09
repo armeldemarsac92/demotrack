@@ -1164,6 +1164,16 @@ Le contrôle transactionnel sur le corpus a retrouvé les 617 liens publics sans
 
 La migration 204 vérifie la publication d’une paire déjà identifiée et limite la lecture de la preuve à son ancre lorsqu’elle est unique. Sur le corpus complet de qualification, les trois fiches d’identité testées, les voisins du graphe et les fonctions d’un parcours ont renvoyé exactement les mêmes réponses HTTP 200 qu’avant la migration. Deux autres requêtes témoins, la liste des décisions d’un profil gouvernemental et les mandats BODACC d’un profil de carrière, ont renvoyé HTTP 500 avant comme après. La projection active contenait 617 couples publiés et aucune divergence avec ses entrées.
 
+### Lecture des décisions et des mandats BODACC depuis un profil
+
+La migration 205 publie les deux membres d’un rapprochement gouvernemental à partir de la preuve vérifiée du même dossier. Elle consulte les identifiants de décisions portés par les rapprochements nominaux et gouvernementaux avant de charger leurs pièces publiques. La migration 206 associe les méthodes de rattachement à des vues de preuve de même forme. Les liens gouvernementaux et de carrière peuvent ainsi retrouver la preuve de leur paire dans la vue enregistrée pour leur méthode.
+
+La lecture des mandats BODACC part des fonctions HATVP projetées et des éditions BODACC acceptées pour ces fonctions. Elle vérifie les rattachements d’identité et les preuves publiques des seuls mandats trouvés. Le délai SQL configuré reste de deux secondes.
+
+Sur le corpus complet de qualification, l’alias JORF et son profil gouvernemental renvoient tous deux HTTP 200 et le même arrêté, `JORFARTI000052382037`. Le profil de carrière dépourvu de mandat renvoie HTTP 200 avec une liste vide. Deux profils avec mandat renvoient chacun le même mandat et les mêmes deux avis que la route de détail. Les deux curseurs exclusifs et le HTTP 404 d’une identité inconnue pour la route Décisions ont été contrôlés. Les cinq lectures témoins qui fonctionnaient avant la migration conservent leurs réponses, ainsi que les 617 liens publics de la vérification transactionnelle. [Arrêté de nomination](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000052382037)
+
+Dans des transactions annulées, le retrait de l’arrêté a masqué la décision liée et le retrait de la fonction déclarée à la HATVP a masqué le mandat BODACC. Les deux pièces ont retrouvé leur visibilité après annulation. Une base vierge a reçu les 205 migrations et l’API a répondu HTTP 200 sur `/health`.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
