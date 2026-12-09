@@ -1800,6 +1800,14 @@ Sur une base initialement vierge, le lecteur a rejoué l’archive officielle du
 
 La révision 2 a ajouté un service et conservé les identifiants des 7 911 services communs aux deux éditions. Elle a ajouté 16 affectations et fait sortir 12 affectations de la projection. Les 11 074 affectations dont la clé est commune gardent le même rattachement entre personne et organisation. Les preuves d’identité de la révision 1 ne sont plus visibles dans la lecture courante. Sur cette même base, la remise à échéance du contrôle a relu l’édition du 9 décembre, enregistré `unchanged` et conservé les deux lots et leurs reçus.
 
+### Carrières qui dépendent d’un rapprochement de nomination
+
+La migration 265 soumet la nomination au même arbitrage que les autres liens d’identité. Les rapprochements de carrière qui en dépendent disparaissent des lectures et des entrées de découverte lorsqu’une autre identité dispose d’une preuve concurrente. Le contrôle utilise les preuves de carrière indépendantes et écarte celles qui dépendent du rapprochement examiné. Il conserve le dossier sur la fiche d’origine si la nomination se suffit à elle-même. Une nomination rejetée lors de l’arbitrage ne permet aucune réattribution à la fiche JORF.
+
+Sur le corpus restauré, la migration a conservé les 15 dossiers et les identifiants de leurs pièces. L’essai a sélectionné un dossier par identifiants d’observations parmi les rapprochements déjà publiés. Dans une transaction annulée, une preuve concurrente simulée a masqué la nomination, l’attachement au profil, le dossier de carrière et l’entrée de découverte. La compétition a laissé le dossier sans ancre de nomination. Le retrait de la preuve a rendu les quatre éléments visibles avant même la mise à jour des liens projetés.
+
+L’essai a également reproduit le blocage puis la reprise avec un cycle qui passait par une preuve de carrière indépendante. Une nomination sans autre rattachement a conservé sa propre ancre. La migration s’applique sur une base PostgreSQL vierge et les 696 tests .NET passent.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
