@@ -89,6 +89,12 @@ type PositionFactEvidence = (CanonicalSource & {
   effectiveOn: string;
 }) | (CanonicalSource & {
   revision: number;
+  kind: "corroborating_position";
+  collectedAt: string;
+  observedOn?: string | null;
+  publishedOn?: string | null;
+}) | (CanonicalSource & {
+  revision: number;
   kind: "corporate_registry";
   collectedAt: string;
   publishedOn?: string | null;
@@ -303,21 +309,24 @@ export function bodaccEvidence(notice: BodaccNoticeDocument, evidenceId: string)
   };
 }
 
-export function canonicalPosition(position: CanonicalPosition): Position {
+export function canonicalPosition(position: CanonicalPosition, keyBy: "fact" | "observation" = "fact"): Position {
   const mandate = position.municipalMandate;
   const corporateOrganization = position.corporateMandateOrganization;
   const organizationId = corporateOrganization?.legalUnitId ?? position.organizationId;
   const organizationName = position.organizationName ?? corporateOrganization?.name;
-  const declaration = canonicalEvidence(
-    { ...position, publicReferenceId: canonicalReference(position, "position") }, position,
-  );
   const factEvidence = position.factEvidence ?? [];
+  const corroboratedPosition = factEvidence.some((proof) => proof.kind === "corroborating_position");
+  const declaration: PublicDocumentaryEvidence = {
+    ...canonicalEvidence({ ...position, publicReferenceId: canonicalReference(position, "position") }, position),
+    observedAt: corroboratedPosition ? position.observedOn : undefined,
+  };
   const corporateNoticeIds = new Set(factEvidence.flatMap((proof) =>
     proof.kind === "corporate_mandate" ? [proof.documentVersion] : [],
   ));
   const sectorEvidence = (position.sectorEvidence ?? []).filter((notice) => !corporateNoticeIds.has(notice.evidenceId));
   return {
-    id: position.factId == null ? String(position.evidenceId) : `fact:${position.factId}`,
+    id: position.factId == null || (corroboratedPosition && keyBy === "observation")
+      ? String(position.evidenceId) : `fact:${position.factId}`,
     title: position.title,
     status: position.assertionKind === "declaration" ? "declared" : (positionStatuses[position.temporalStatus] ?? "documented"),
     sector: position.sector,
@@ -349,7 +358,7 @@ export function canonicalPosition(position: CanonicalPosition): Position {
       publishedAt: source.publishedOn,
       publicReference: false,
     })), ...sectorEvidence.map((notice) => bodaccEvidence(notice, notice.evidenceId)),
-    ...factEvidence.map((proof): Evidence => {
+    ...factEvidence.map((proof): PublicDocumentaryEvidence => {
       switch (proof.kind) {
         case "corporate_mandate":
           return {
@@ -368,6 +377,13 @@ export function canonicalPosition(position: CanonicalPosition): Position {
           return {
             ...canonicalEvidence({ ...proof, publicReferenceId: canonicalReference(proof, "decision") }),
             appointmentEffectiveOn: proof.effectiveOn,
+          };
+        case "corroborating_position":
+          return {
+            ...canonicalEvidence({ ...proof, publicReferenceId: canonicalReference(proof, "position") }),
+            collectedAt: proof.collectedAt,
+            observedAt: proof.observedOn,
+            publishedAt: proof.publishedOn,
           };
       }
     })],

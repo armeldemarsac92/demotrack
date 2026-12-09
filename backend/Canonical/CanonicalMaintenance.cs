@@ -28,6 +28,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         await SenateBiographyIdentityProjection.RefreshAsync(connection, transaction, SenatConnector.Source, token);
         await LobbyingDocumentaryIdentityProjection.RefreshAsync(connection, transaction, token);
         await NamedDocumentCitationRule.RefreshAsync(connection, transaction, null, token);
+        await CabinetPositionCorroboration.RefreshAsync(connection, transaction, null, token);
         await transaction.CommitAsync(token);
     }
 
@@ -272,6 +273,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                   AND (position_batch.source = @source OR appointment_batch.source = @source)
             ));
             """, new { source }, transaction, cancellationToken: cancellationToken));
+        await CabinetPositionCorroboration.RefreshSourceAsync(facts, transaction, source, null, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
     }
@@ -398,6 +400,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                     [source], upstreamIdentityChanged, cancellationToken);
             await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, cancellationToken);
             await NamedDocumentCitationRule.RefreshWithdrawalAsync(connection, transaction, source, cancellationToken);
+            await CabinetPositionCorroboration.RefreshSourceAsync(connection, transaction, source, null, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);

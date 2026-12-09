@@ -347,16 +347,16 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             WITH root AS MATERIALIZED (
                 SELECT * FROM read_model.resolve_graph_node(@id)
             ), entity_members AS MATERIALIZED (
-                SELECT member.entity_id, root.entity_id AS canonical_id FROM root
+                SELECT member.entity_id, root.entity_id AS canonical_id, root.kind FROM root
                 CROSS JOIN LATERAL read_model.graph_members(root.entity_id) AS member(entity_id)
                 UNION
-                SELECT member.entity_id, root.entity_id FROM root
+                SELECT member.entity_id, root.entity_id, root.kind FROM root
                 CROSS JOIN LATERAL read_model.legal_unit_graph_registrant(
                     CASE WHEN root.kind = 'organization' THEN root.entity_id END
                 ) AS member(entity_id)
                 WHERE member.entity_id IS NOT NULL
                 UNION
-                SELECT member.entity_id, root.entity_id FROM root
+                SELECT member.entity_id, root.entity_id, root.kind FROM root
                 CROSS JOIN LATERAL read_model.lobbying_graph_legal_unit(
                     CASE WHEN root.kind = 'organization' THEN root.entity_id END
                 ) AS member(entity_id)
@@ -385,6 +385,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                                           AND candidate.person_id = member.entity_id
                                   THEN NOT read_model.is_redundant_documented_position(
                                       member.canonical_id, candidate.person_id, candidate.observation_id)
+                                  ELSE true END
+                              AND CASE WHEN member.kind = 'person' AND candidate.person_id = member.entity_id
+                                            AND visible.position_kind = 'ministerial_cabinet'
+                                  THEN NOT EXISTS (
+                                      SELECT FROM read_model.current_cabinet_position_corroboration(candidate.observation_id) AS fact
+                                      WHERE fact.representative_observation_id <> candidate.observation_id
+                                  )
                                   ELSE true END
                               AND {{afterFilter}}
                             ORDER BY {{candidateOrder}} LIMIT @limit

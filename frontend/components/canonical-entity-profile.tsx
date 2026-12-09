@@ -48,7 +48,8 @@ export async function CanonicalPositionsPage({ id, kind, after }: { id: string; 
       </header>
       {after && page.items.length === 0
         ? <Empty>Aucune fonction sur cette page.</Empty>
-        : <Timeline positions={page.items.map(canonicalPosition)} entity={entity} preserveOrder />}
+        : <Timeline positions={page.items.map((position) => canonicalPosition(position, kind === "person" ? "fact" : "observation"))}
+            entity={entity} preserveOrder />}
       {(after || page.next) && <nav className="filters" aria-label="Pages des fonctions">
         {after && <Link className="filter" href={path}>Premières fonctions</Link>}
         {page.next && <Link className="filter" href={withQuery(path, { after: page.next })}>Fonctions suivantes</Link>}
@@ -69,7 +70,7 @@ export async function CanonicalEntityProfile({ entity, after }: { entity: Canoni
   const interestItems = interests?.items ?? [];
   const showIdentity = identityState === "corroborated" || identityState === "provisional";
   const url = entityPath(entity);
-  const positions = page?.items.map(canonicalPosition) ?? [];
+  const positions = page?.items.map((position) => canonicalPosition(position, entity.kind === "person" ? "fact" : "observation")) ?? [];
   const legalUnit = registration?.legalUnit;
   const serviceSirets = registration?.identifierProof.registryIdentifiers.filter((key) => key.startsWith("siret:")) ?? [];
   const registryUsageName = entity.source === "lobbying" ? registration?.identifierProof.usageName : null;

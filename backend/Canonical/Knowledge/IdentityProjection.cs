@@ -132,6 +132,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 ON CONFLICT (batch_id) DO NOTHING
                 """, parameters, transaction, cancellationToken: token));
             await NamedDocumentCitationRule.RefreshPublicationAsync(connection, transaction, message.Source, scope, rebuild, token);
+            await CabinetPositionCorroboration.RefreshSourceAsync(connection, transaction, message.Source, scope, token);
         }
 
         if (!rebuild)

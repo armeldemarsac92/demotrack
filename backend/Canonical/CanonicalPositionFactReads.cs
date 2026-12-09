@@ -14,17 +14,30 @@ internal static class CanonicalPositionFactReads
             return;
 
         var ids = positions.Select(position => position.EvidenceId).Distinct().ToArray();
-        var candidates = (await connection.QueryAsync<FactCandidate>(Command(Candidates, ids, transaction, token))).AsList();
-        if (candidates.Count == 0)
+        var cabinetIds = positions.Where(position => position.PositionKind == "ministerial_cabinet")
+            .Select(position => position.EvidenceId).Distinct().ToArray();
+        var corroboratingEvidence = cabinetIds.Length == 0 ? [] :
+            await connection.QueryAsync<CorroborationMember, Evidence, (CorroborationMember Member, Evidence Proof)>(
+                Command(CorroborationEvidence, cabinetIds, transaction, token), (member, proof) => (member, proof),
+                splitOn: "PositionEvidenceId");
+        var corroboration = corroboratingEvidence.ToLookup(row => row.Member.RequestedObservationId);
+        var candidates = (await connection.QueryAsync<FactCandidate>(Command(Candidates,
+            ids.Concat(corroboratingEvidence.Select(row => row.Member.MemberObservationId)).Distinct().ToArray(),
+            transaction, token))).AsList();
+        if (candidates.Count == 0 && corroboration.Count == 0)
             return;
 
         var appointments = candidates.Where(candidate => candidate.Kind == "appointment").Select(candidate => candidate.EvidenceId).ToArray();
         var mandates = candidates.Where(candidate => candidate.MandateBatchId.HasValue).ToArray();
-        var factIds = (await connection.QueryAsync<FactKey>(Command(FactKeys,
-            candidates.Select(candidate => candidate.EvidenceId).Distinct().ToArray(), transaction, token)))
+        var fallbackIds = candidates.Select(candidate => candidate.EvidenceId)
+            .Where(id => !corroboration.Contains(id)).Intersect(ids).ToArray();
+        var fallbackFacts = fallbackIds.Length == 0 ? [] :
+            await connection.QueryAsync<FactKey>(Command(FactKeys, fallbackIds, transaction, token));
+        var factIds = fallbackFacts
             .ToDictionary(row => row.EvidenceId, row => row.FactId);
         var appointmentEvidence = appointments.Length == 0 ? [] :
             await connection.QueryAsync<Evidence>(Command(AppointmentEvidence, appointments, transaction, token));
+        var appointmentsByPosition = appointmentEvidence.ToLookup(row => row.PositionEvidenceId);
         var mandateEvidence = mandates.Length == 0 ? [] : await CanonicalBodaccReads.ReadAsync(connection,
             CanonicalBodaccReads.ForPositionBatches, new
             {
@@ -42,21 +55,30 @@ internal static class CanonicalPositionFactReads
 
         var registryEvidence = mandateOrganizations.Count == 0 ? [] : await connection.QueryAsync<Evidence>(
             Command(CorporateRegistryEvidence, mandateOrganizations.Keys.ToArray(), transaction, token));
-        var evidence = appointmentEvidence.Concat(mandateEvidence.SelectMany(mandate => mandate.Notices.Select(notice => new Evidence(
+        var corporateEvidence = mandateEvidence.SelectMany(mandate => mandate.Notices.Select(notice => new Evidence(
             mandate.PositionEvidenceId, "corporate_mandate", null, mandate.Source, mandate.Revision,
             notice.Nature == "official-act" ? "official_decision" : "official_record", null, notice.Locator,
             notice.Producer, notice.Document, notice.DocumentUrl, notice.DocumentKey, notice.EvidenceId, notice.License,
             Array.Empty<string>(), notice.RecordUrl, notice.PublishedOn?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            notice.CollectedAt, notice.Nature))))
+            notice.CollectedAt, notice.Nature, null)))
             .Concat(registryEvidence).ToLookup(row => row.PositionEvidenceId);
 
         for (var index = 0; index < positions.Count; index++)
         {
             var position = positions[index];
+            var members = corroboration[position.EvidenceId];
+            var appointmentProofs = corroboration.Contains(position.EvidenceId)
+                ? members.SelectMany(row => appointmentsByPosition[row.Member.MemberObservationId])
+                    .OrderBy(proof => proof.EffectiveOn).DistinctBy(proof => (proof.Source, proof.Revision, proof.ObservationKey))
+                : appointmentsByPosition[position.EvidenceId];
+            var proofs = appointmentProofs.Concat(corporateEvidence[position.EvidenceId])
+                .Concat(members.Where(row => row.Member.MemberObservationId != position.EvidenceId).Select(row => row.Proof))
+                .ToArray();
             positions[index] = position with
             {
-                FactId = factIds.TryGetValue(position.EvidenceId, out var factId) ? factId : null,
-                FactEvidence = evidence.Contains(position.EvidenceId) ? evidence[position.EvidenceId].ToArray() : null,
+                FactId = members.FirstOrDefault().Member?.FactId
+                    ?? (factIds.TryGetValue(position.EvidenceId, out var factId) ? factId : null),
+                FactEvidence = proofs.Length == 0 ? null : proofs,
                 CorporateMandateOrganization = mandateOrganizations.GetValueOrDefault(position.EvidenceId),
                 SectorEvidence = sectorProofs?.Contains(position.EvidenceId) == true
                     ? noticesByPosition.GetValueOrDefault(position.EvidenceId) : position.SectorEvidence
@@ -70,6 +92,7 @@ internal static class CanonicalPositionFactReads
     private sealed record FactCandidate(long EvidenceId, string Kind, Guid? MandateBatchId,
         Guid? LegalUnitId, string? LegalUnitName, string? Siren);
     private sealed record FactKey(long EvidenceId, long FactId);
+    private sealed record CorroborationMember(long RequestedObservationId, long FactId, long MemberObservationId);
 
     internal sealed record Evidence([property: JsonIgnore] long PositionEvidenceId, string Kind, string? EffectiveOn,
         string Source, long Revision, string AssertionKind, string? ObservationKey, string Locator, string Producer,
@@ -77,7 +100,28 @@ internal static class CanonicalPositionFactReads
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RecordUrl,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublishedOn,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTime? CollectedAt,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Nature);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Nature,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObservedOn);
+
+    private const string CorroborationEvidence = """
+        SELECT request.id AS RequestedObservationId, member.fact_id AS FactId,
+               member.evidence_observation_id AS MemberObservationId,
+               request.id AS PositionEvidenceId, 'corroborating_position' AS Kind,
+               NULL::text AS EffectiveOn, batch.source, batch.revision, proof.assertion_kind AS AssertionKind,
+               proof.external_id AS ObservationKey, proof.locator, document.producer, document.title AS Document,
+               document.url AS DocumentUrl, document.external_id AS DocumentKey, document.version AS DocumentVersion,
+               document.license, proof.document_references AS OtherReferences, NULL::text AS RecordUrl,
+               coalesce(position.source_published_on, document.published_on)::text AS PublishedOn,
+               document.collected_at AS CollectedAt, NULL::text AS Nature, proof.observed_on::text AS ObservedOn
+        FROM unnest(@ids::bigint[]) AS request(id)
+        CROSS JOIN LATERAL read_model.current_cabinet_position_corroboration(request.id) AS member
+        JOIN ingestion.position_observation AS position ON position.observation_id = member.evidence_observation_id
+        JOIN ingestion.observation AS proof ON proof.id = position.observation_id
+        JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+        JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
+        ORDER BY request.id, member.evidence_observation_id;
+        """;
 
     private const string Candidates = """
         -- Both types keep their fact identifiers when the supporting proof is withdrawn.
@@ -119,7 +163,7 @@ internal static class CanonicalPositionFactReads
                document.url AS DocumentUrl, document.external_id AS DocumentKey, document.version AS DocumentVersion,
                document.license, proof.document_references AS OtherReferences, NULL::text AS RecordUrl,
                document.published_on::text AS PublishedOn, document.collected_at AS CollectedAt,
-               'legal-register' AS Nature
+               'legal-register' AS Nature, NULL::text AS ObservedOn
         FROM read_model.corporate_mandate_organization AS binding
         JOIN ingestion.observation AS proof ON proof.id = binding.legal_unit_observation_id
         JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
@@ -135,7 +179,8 @@ internal static class CanonicalPositionFactReads
                proof.locator, document.producer, document.title AS Document, document.url AS DocumentUrl,
                document.external_id AS DocumentKey, document.version AS DocumentVersion,
                document.license, proof.document_references AS OtherReferences,
-               NULL::text AS RecordUrl, NULL::text AS PublishedOn, NULL::timestamptz AS CollectedAt, NULL::text AS Nature
+               NULL::text AS RecordUrl, NULL::text AS PublishedOn, NULL::timestamptz AS CollectedAt, NULL::text AS Nature,
+               NULL::text AS ObservedOn
         FROM unnest(@ids::bigint[]) AS position(id)
         CROSS JOIN LATERAL read_model.position_fact_evidence_at(position.id) AS support
         CROSS JOIN LATERAL (

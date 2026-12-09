@@ -131,7 +131,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
               {result.items.map((entity) => (
                 <li key={entity.id}>
                   <Link className="text-link" href={entityPath(entity)}>{entity.name}</Link>
-                  {career && <Timeline positions={entity.positions?.map(canonicalPosition) ?? []} entity={entity} />}
+                  {career && <Timeline positions={entity.positions?.map((position) => canonicalPosition(position, "observation")) ?? []}
+                    entity={entity} />}
                   {mode && entity.matchedFacts?.map((fact, index) => (
                     <div key={`${fact.observationKey}:${index}`}>
                       {!!fact.domains?.length && <p>{fact.domains.join(" · ")}</p>}

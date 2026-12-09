@@ -59,6 +59,10 @@ internal sealed class CanonicalIdentityExclusions(NpgsqlDataSource dataSource)
                 await GovernmentIdentityProjection.ResolveAsync(connection, transaction, token);
             await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
                 sources, upstreamChanged: false, token);
+            if (sources.Any(CabinetPositionCorroboration.HandlesSource))
+                await CabinetPositionCorroboration.RefreshAsync(connection, transaction, null, token);
+            else
+                await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, token);
         }
         await transaction.CommitAsync(token);
         return changed;
