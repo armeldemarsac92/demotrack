@@ -55,11 +55,11 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 FROM candidate
                 WHERE (request.kind, request.request_key) = (candidate.kind, candidate.request_key)
                 RETURNING request.kind, request.request_key, request.input_revision, request.attempts, request.lease_token,
-                          request.documentary_generation, request.continuation
+                          request.documentary_generation, request.continuation, request.admission_event_id
             )
             SELECT kind AS "Kind", request_key AS "RequestKey", input_revision AS "InputRevision",
                 attempts AS "Attempts", lease_token AS "LeaseToken", CAST(@Provider AS text) AS "Provider",
-                documentary_generation AS "DocumentaryGeneration", continuation AS "Continuation"
+                documentary_generation AS "DocumentaryGeneration", continuation AS "Continuation", admission_event_id AS "AdmissionEventId"
             FROM claimed WHERE lease_token IS NOT NULL
             """, new
         {
@@ -132,7 +132,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 }
 
 internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,
-    string Provider, long DocumentaryGeneration, string? Continuation = null)
+    string Provider, long DocumentaryGeneration, string? Continuation = null, Guid? AdmissionEventId = null)
 {
     public EnrichmentExecution Execution { get; init; }
 

@@ -8,7 +8,7 @@ namespace Demotrack.Canonical.Knowledge;
 internal static class EnrichmentAdmission
 {
     public static async Task QueueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationBatchAccepted message, long previousRevision, Guid[] projectedBatchIds, CancellationToken token)
+        ObservationBatchAccepted message, long previousRevision, Guid[] projectedBatchIds, bool rebuild, CancellationToken token)
     {
         if (message.Source == JorfConnector.Source)
         {
@@ -55,11 +55,14 @@ internal static class EnrichmentAdmission
             return;
 
         await connection.ExecuteAsync(new CommandDefinition($"""
-            INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority)
-            {candidates}
+            INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority, admission_event_id)
+            SELECT candidate.*, @AdmissionEventId FROM ({candidates}) AS candidate(kind, request_key, input_revision, priority)
+            ORDER BY candidate.request_key
             ON CONFLICT (kind, request_key) DO UPDATE
-            SET (input_revision, priority, next_attempt_at, lease_token, lease_expires_at, attempts, outcome) = (
+            SET (input_revision, admission_event_id, priority, next_attempt_at, lease_token, lease_expires_at, attempts, outcome) = (
                 SELECT CASE WHEN restart THEN EXCLUDED.input_revision ELSE existing.input_revision END,
+                       CASE WHEN NOT restart THEN existing.admission_event_id
+                            WHEN EXCLUDED.priority >= existing.priority THEN EXCLUDED.admission_event_id END,
                        GREATEST(existing.priority, EXCLUDED.priority),
                        CASE WHEN restart THEN LEAST(existing.next_attempt_at, EXCLUDED.next_attempt_at)
                             ELSE existing.next_attempt_at END,
@@ -70,8 +73,12 @@ internal static class EnrichmentAdmission
                 FROM (SELECT COALESCE(({CanRestart}), false) AS restart) AS admission
             )
             WHERE EXCLUDED.priority > existing.priority OR ({CanRestart})
-            """, new { message.ImportId, message.Revision, previousRevision, titles = CanonicalBodaccMandates.EligibilityTitles,
-                today = DateOnly.FromDateTime(DateTime.UtcNow) },
+            """, new
+            {
+                message.ImportId, message.Revision, previousRevision,
+                AdmissionEventId = rebuild ? (Guid?)null : message.EventId,
+                titles = CanonicalBodaccMandates.EligibilityTitles, today = DateOnly.FromDateTime(DateTime.UtcNow)
+            },
             transaction, cancellationToken: token));
     }
 
@@ -187,7 +194,8 @@ internal static class EnrichmentAdmission
                   )
               )
         )
-        UPDATE knowledge.enrichment_request AS request SET next_attempt_at = statement_timestamp()
+        UPDATE knowledge.enrichment_request AS request
+        SET next_attempt_at = statement_timestamp(), admission_event_id = NULL
         FROM affected
         WHERE (request.kind, request.request_key) = ('hatvp-mobility-opinions', affected.scope)
           AND request.outcome = 'no-documentary-claim' AND request.lease_token IS NULL

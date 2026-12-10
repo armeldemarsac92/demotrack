@@ -173,11 +173,15 @@ internal sealed class CanonicalHatvpMunicipalRegistry(
                 ), queued AS (
                     INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority)
                     SELECT 'entreprises', siren, @Revision, 30 FROM verified
-                    ON CONFLICT (kind, request_key) DO UPDATE SET priority = GREATEST(existing.priority, EXCLUDED.priority),
-                        next_attempt_at = CASE WHEN existing.lease_token IS NULL AND (existing.outcome = 'unattested'
-                            OR existing.next_attempt_at IS NULL) THEN statement_timestamp() ELSE existing.next_attempt_at END,
-                        attempts = CASE WHEN existing.lease_token IS NULL AND (existing.outcome = 'unattested'
-                            OR existing.next_attempt_at IS NULL) THEN 0 ELSE existing.attempts END
+                    ON CONFLICT (kind, request_key) DO UPDATE
+                    SET (priority, next_attempt_at, attempts, admission_event_id) = (
+                        SELECT GREATEST(existing.priority, EXCLUDED.priority),
+                               CASE WHEN wake THEN statement_timestamp() ELSE existing.next_attempt_at END,
+                               CASE WHEN wake THEN 0 ELSE existing.attempts END,
+                               CASE WHEN wake THEN NULL ELSE existing.admission_event_id END
+                        FROM (VALUES (existing.lease_token IS NULL AND
+                            (existing.outcome = 'unattested' OR existing.next_attempt_at IS NULL))) AS admission(wake)
+                    )
                     WHERE existing.outcome IS DISTINCT FROM 'withdrawn'
                 )
                 SELECT EXISTS (SELECT FROM verified)

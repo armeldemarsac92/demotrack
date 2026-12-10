@@ -305,8 +305,33 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                     ON CONFLICT (batch_id, execution_origin) DO NOTHING
                     """, new { batchId, executionOrigin, introduced = result.Outcome == "accepted" });
             }
-            if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
-                return new SnapshotResult(null, revision, "superseded", 0);
+            if (claim is not null)
+            {
+                if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
+                    return new SnapshotResult(null, revision, "superseded", 0);
+
+                var requestedSiren = snapshot.Source == EntrepriseConnector.Source &&
+                    claim.Kind == EntrepriseConnector.Source && scope == claim.RequestKey;
+                var inputObservation = bodaccPositionId ?? supportingEvidence?.ObservationId;
+                // The proof may still be valid when the exact input or priority no longer has the original attribution.
+                if (recordOrigin && result is { Outcome: "accepted", BatchId: { } acceptedBatch } &&
+                    claim.AdmissionEventId is { } admissionEventId && (requestedSiren || inputObservation is not null))
+                    await ExecuteAsync("""
+                        INSERT INTO ingestion.batch_enrichment_admission (batch_id, admission_event_id)
+                        SELECT @acceptedBatch, request.admission_event_id
+                        FROM knowledge.enrichment_request AS request
+                        JOIN events.event_journal AS admission ON admission.event_id = request.admission_event_id
+                        WHERE (request.kind, request.request_key, request.lease_token) = (@Kind, @RequestKey, @LeaseToken)
+                          AND request.admission_event_id = @admissionEventId
+                          AND (@requestedSiren OR EXISTS (
+                              SELECT FROM ingestion.observation AS input
+                              WHERE input.id = @inputObservation AND input.batch_id = admission.import_id))
+                        """, new
+                        {
+                            acceptedBatch, admissionEventId, claim.Kind, claim.RequestKey, claim.LeaseToken,
+                            requestedSiren, inputObservation
+                        });
+            }
             if (collectionLease is not null)
                 await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, cancellationToken);
             await transaction.CommitAsync(cancellationToken);

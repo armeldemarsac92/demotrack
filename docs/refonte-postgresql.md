@@ -1868,6 +1868,14 @@ Le 10 décembre 2026, une qualification isolée a commencé sur une base vierge.
 
 Une collecte ordinaire a indexé les 1 574 références HATVP et vérifié les 24 XML demandés par la file. Elle a produit 22 premières confirmations et 22 liens publics distincts. Pour chaque confirmation, le journal atteste un déclenchement planifié et un jeu de pièces complet. Les pièces utilisent le même index officiel, 22 XML distincts et les observations des deux lots planifiés. Aucun dossier individuel n’a servi de sélecteur. Ce résultat porte sur les exports et sur cette collecte HATVP, avec son plafond ordinaire de 24 téléchargements. [Données de l’Assemblée nationale](https://data.assemblee-nationale.fr/acteurs/deputes-en-exercice) · [Données ouvertes de la HATVP](https://www.hatvp.fr/open-data/)
 
+### Origine des demandes de l’Annuaire des entreprises
+
+L’événement qui ouvre ou renouvelle une demande à partir d’un lot projeté est enregistré sur la demande. Lorsqu’un bail produit une nouvelle édition, le lot en conserve le lien si la demande porte toujours cet événement et si le fournisseur a utilisé l’entrée correspondante. Une réactivation sans événement attesté, une modification de priorité dont la cause n’est pas conservée ou un changement d’entrée peut rendre l’attribution indéterminée. Le lien du premier import reste inchangé lors d’une relecture à contenu identique.
+
+Le bilan de qualité suit les admissions d’un lot de worker jusqu’à sa collecte initiale. Il exige l’événement exact et son reçu de projection à chaque étape. Une collecte planifiée fournit une origine automatique attestée, un import ou une exécution CLI établit une intervention d’opérateur. Un chaînon manquant ou un cycle laisse l’origine indéterminée. Les demandes antérieures à la migration gardent leur provenance précédente.
+
+Le 10 décembre 2026, une qualification isolée a collecté l’export HATVP complet, soit 184 228 observations acceptées, et ouvert 17 520 demandes de recherche d’unité légale. La file ordinaire a produit sept premières confirmations de SIREN distincts. Les sept preuves de l’Annuaire retracent leur admission jusqu’au lot HATVP planifié. Les huit lots ont reçu leur acquittement RabbitMQ. Aucun employeur ou identifiant n’a servi de sélecteur. Ce passage réel a utilisé la compilation précédant le dernier resserrement des contrôles sur les réactivations et les autres fournisseurs. Les migrations finales, les cas de reçu manquant, d’origine manuelle indirecte, de cycle et de changement des données d’entrée ont été vérifiés en PostgreSQL isolé. Les 707 tests .NET passent. [Répertoire ouvert HATVP](https://www.hatvp.fr/open-data-repertoire/) · [API Recherche d’entreprises](https://recherche-entreprises.api.gouv.fr/docs/)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
