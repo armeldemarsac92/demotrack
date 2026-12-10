@@ -1,8 +1,20 @@
 using System.Globalization;
+using System.Text.Json;
 using Dapper;
 using Npgsql;
 
 namespace Demotrack.Canonical.Knowledge;
+
+internal enum AppointmentRejectionReason
+{
+    MissingDocumentReference,
+    MissingEffectiveDate,
+    IncompatibleClaim,
+    UnidentifiedCabinet,
+    UnverifiedSignedCabinetAppointment,
+    UnverifiedGovernmentAppointment,
+    UncorroboratedAppointment
+}
 
 internal static class NominalIdentityResolution
 {
@@ -31,60 +43,82 @@ internal static class NominalIdentityResolution
             transaction: transaction, cancellationToken: token));
         var datedCandidates = await connection.QueryAsync<DatedAppointmentCandidate>(new CommandDefinition(ReadDatedCandidates,
             transaction: transaction, cancellationToken: token));
-        // A direct citation remains the basis for a pair supported by both paths.
-        var evaluated = Evaluate(candidates)
-            .ToDictionary(candidate => (candidate.ClaimObservationId, candidate.DecisionObservationId));
-        var competitionScopes = new Dictionary<(long ClaimId, long DecisionId), string?>();
-        foreach (var (candidate, startsOn) in EvaluateDated(datedCandidates))
-        {
-            var pair = (candidate.ClaimObservationId, candidate.DecisionObservationId);
-            if (evaluated.TryAdd(pair, candidate))
-                competitionScopes.Add(pair, startsOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-        }
+        var evaluation = Evaluate(candidates, datedCandidates);
         await IdentityResolution.RefreshAsync(connection, transaction, IdentityResolution.NominalDocument, 2,
-            affected, evaluated.Values.ToArray(), token, competitionScopes);
+            affected, evaluation.Candidates, token, evaluation.CompetitionScopes, evidenceRejections: evaluation.Rejections);
         return true;
     }
 
-    private static IEnumerable<(EvaluatedIdentityCandidate Candidate, DateOnly StartsOn)> EvaluateDated(
-        IEnumerable<DatedAppointmentCandidate> candidates)
+    internal static (
+        EvaluatedIdentityCandidate[] Candidates,
+        IReadOnlyDictionary<(long ClaimId, long DecisionId), string?> CompetitionScopes,
+        RejectedIdentityEvidence[] Rejections) Evaluate(
+        IEnumerable<NominalDocumentCandidate> citations, IEnumerable<DatedAppointmentCandidate> datedCandidates)
     {
-        foreach (var claim in candidates.GroupBy(candidate => candidate.ClaimObservationId))
-        {
-            var contradiction = claim.Where(DatedAppointmentRule.Contradicts)
-                .OrderBy(candidate => candidate.DecisionObservationId).FirstOrDefault();
-            foreach (var appointment in claim.Where(DatedAppointmentRule.Corroborates))
-            {
-                yield return (new EvaluatedIdentityCandidate(appointment.ClaimantId, appointment.SubjectId,
-                    appointment.ClaimObservationId, appointment.DecisionObservationId, string.Empty,
-                    contradiction?.DecisionObservationId), appointment.ClaimedStart);
-            }
-        }
-    }
+        var evaluated = new Dictionary<(long ClaimId, long DecisionId), EvaluatedIdentityCandidate>();
+        var rejected = new Dictionary<(long ClaimId, long DecisionId), RejectedIdentityEvidence>();
+        var competitionScopes = new Dictionary<(long ClaimId, long DecisionId), string?>();
 
-    private static IEnumerable<EvaluatedIdentityCandidate> Evaluate(
-        IEnumerable<NominalDocumentCandidate> candidates)
-    {
-        foreach (var claim in candidates.GroupBy(candidate => candidate.ClaimObservationId))
+        foreach (var claim in citations.GroupBy(candidate => candidate.ClaimObservationId))
         {
             var cessations = claim.Where(candidate => candidate.DecisionKind == "fin_fonctions").ToArray();
-            // A directory may cite both the act and its article. Keep the more precise citation.
-            var nominations = claim.Where(NominalDocumentRule.Corroborates)
+            // The same act can be cited with and without its article. Prefer the article.
+            var nominations = claim.Where(candidate => candidate.DecisionKind == "nomination")
                 .OrderByDescending(candidate => candidate.ReferenceId.Contains("JORFARTI", StringComparison.Ordinal))
                 .ThenByDescending(candidate => candidate.KeepsPreviousCitation)
-                .ThenBy(candidate => candidate.ReferenceId, StringComparer.Ordinal)
-                .DistinctBy(candidate => candidate.DecisionObservationId);
+                .ThenBy(candidate => candidate.ReferenceId, StringComparer.Ordinal);
             foreach (var nomination in nominations)
             {
+                var pair = (nomination.ClaimObservationId, nomination.DecisionObservationId);
+                if (evaluated.ContainsKey(pair))
+                    continue;
+
+                if (NominalDocumentRule.RejectionReason(nomination) is { } reason)
+                {
+                    rejected.TryAdd(pair, Rejected(nomination.ClaimantId, pair, "document_reference", reason));
+                    continue;
+                }
+
                 var contradiction = cessations.Where(candidate =>
                     NominalDocumentRule.Contradicts(candidate, nomination.EffectiveOn!.Value))
                     .OrderBy(candidate => candidate.DecisionObservationId).FirstOrDefault();
-                yield return new EvaluatedIdentityCandidate(nomination.ClaimantId, nomination.SubjectId,
-                    nomination.ClaimObservationId, nomination.DecisionObservationId, nomination.ReferenceId,
-                    contradiction?.DecisionObservationId);
+                evaluated.Add(pair, new EvaluatedIdentityCandidate(nomination.ClaimantId, nomination.SubjectId,
+                    pair.ClaimObservationId, pair.DecisionObservationId, nomination.ReferenceId,
+                    contradiction?.DecisionObservationId));
             }
         }
+
+        // A documented appointment can support a pair without a qualifying direct citation.
+        foreach (var claim in datedCandidates.GroupBy(candidate => candidate.ClaimObservationId))
+        {
+            var contradiction = claim.Where(DatedAppointmentRule.Contradicts)
+                .OrderBy(candidate => candidate.DecisionObservationId).FirstOrDefault();
+            foreach (var appointment in claim.Where(candidate => candidate.DecisionKind == "nomination"))
+            {
+                var pair = (appointment.ClaimObservationId, appointment.DecisionObservationId);
+                if (evaluated.ContainsKey(pair))
+                    continue;
+
+                if (DatedAppointmentRule.RejectionReason(appointment) is { } reason)
+                {
+                    rejected.TryAdd(pair, Rejected(appointment.ClaimantId, pair, "independent_appointment", reason));
+                    continue;
+                }
+
+                evaluated.Add(pair, new EvaluatedIdentityCandidate(appointment.ClaimantId, appointment.SubjectId,
+                    pair.ClaimObservationId, pair.DecisionObservationId, string.Empty, contradiction?.DecisionObservationId));
+                competitionScopes.Add(pair, appointment.ClaimedStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            }
+        }
+
+        // Record only pairs for which no known path provided qualifying evidence.
+        return (evaluated.Values.ToArray(), competitionScopes,
+            rejected.Where(pair => !evaluated.ContainsKey(pair.Key)).Select(pair => pair.Value).ToArray());
     }
+
+    private static RejectedIdentityEvidence Rejected(Guid claimantId, (long ClaimId, long DecisionId) pair,
+        string basis, AppointmentRejectionReason reason) =>
+        new(claimantId, pair.ClaimId, pair.DecisionId, basis, JsonNamingPolicy.SnakeCaseLower.ConvertName(reason.ToString()));
 
     private const string Prepare = """
         CREATE TEMP TABLE nominal_affected_claimant (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -159,6 +193,11 @@ internal static class NominalIdentityResolution
                SELECT FROM knowledge.identity_resolution_deferral AS deferred
                WHERE deferred.claimant_id = affected.id AND deferred.method = 'nominal_document'
                  AND deferred.closed_at IS NULL
+           )
+           OR EXISTS (
+               SELECT FROM knowledge.identity_evidence_rejection AS rejected
+               WHERE rejected.claimant_id = affected.id AND rejected.method = 'nominal_document'
+                 AND rejected.closed_at IS NULL
            )
         """;
 

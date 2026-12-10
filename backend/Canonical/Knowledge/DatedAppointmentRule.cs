@@ -21,26 +21,33 @@ internal static partial class DatedAppointmentRule
         @"à compter du (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\.?\z";
     private const string JorfArchivePath = @"(?<archive>(?:[0-9]{8}-[0-9]{6}/)?jorf/global)";
 
-    internal static bool Corroborates(DatedAppointmentCandidate candidate)
+    internal static bool Corroborates(DatedAppointmentCandidate candidate) =>
+        candidate.DecisionKind == "nomination" && RejectionReason(candidate) is null;
+
+    internal static AppointmentRejectionReason? RejectionReason(DatedAppointmentCandidate appointment)
     {
-        if (candidate.DecisionKind != "nomination" || !MatchesClaim(candidate))
-            return false;
+        if (!MatchesClaim(appointment))
+            return AppointmentRejectionReason.IncompatibleClaim;
 
-        var claimedRole = ObservationNames.Normalize(candidate.ClaimedRole);
-        if (candidate.PositionKind == "ministerial_cabinet")
+        var claimedRole = ObservationNames.Normalize(appointment.ClaimedRole);
+        if (appointment.PositionKind == "ministerial_cabinet")
         {
-            var organization = ObservationNames.Normalize(candidate.ClaimedOrganization);
+            var organization = ObservationNames.Normalize(appointment.ClaimedOrganization);
             if (organization is "cabinet" or "cabinet ministeriel" or "cabinet du ministre" or "cabinet de la ministre")
-                return false;
+                return AppointmentRejectionReason.UnidentifiedCabinet;
 
-            if (candidate.ContextExcerpt is not null || candidate.ContextLocator is not null
-                || JorfConnector.IsMixedCabinetAppointmentTitle(candidate.Title) || CabinetRequiringIssuer().IsMatch(organization))
-                return SignedCabinetAppointmentMatches(candidate, claimedRole);
+            if (appointment.ContextExcerpt is not null || appointment.ContextLocator is not null
+                || JorfConnector.IsMixedCabinetAppointmentTitle(appointment.Title) || CabinetRequiringIssuer().IsMatch(organization))
+                return SignedCabinetAppointmentMatches(appointment, claimedRole)
+                    ? null : AppointmentRejectionReason.UnverifiedSignedCabinetAppointment;
         }
 
-        return IsHighCommissioner(claimedRole)
-            ? GovernmentAppointmentMatches(candidate, claimedRole)
-            : candidate.EffectiveOn == candidate.ClaimedStart && ReadDatedClause(candidate) == candidate.ClaimedStart;
+        if (IsHighCommissioner(claimedRole))
+            return GovernmentAppointmentMatches(appointment, claimedRole)
+                ? null : AppointmentRejectionReason.UnverifiedGovernmentAppointment;
+
+        return appointment.EffectiveOn == appointment.ClaimedStart && ReadDatedClause(appointment) == appointment.ClaimedStart
+            ? null : AppointmentRejectionReason.UncorroboratedAppointment;
     }
 
     internal static bool Contradicts(DatedAppointmentCandidate candidate) =>

@@ -43,13 +43,24 @@ internal static partial class NominalDocumentRule
     }
 
     internal static bool Corroborates(NominalDocumentCandidate candidate) =>
-        candidate.DecisionKind == "nomination"
-        && candidate.ReferenceId.Length > 0
-        && candidate.EffectiveOn is { } effective
-        && (candidate.ClaimedStart is null || candidate.ClaimedStart == effective)
-        && (candidate.ClaimedEnd is null || effective <= candidate.ClaimedEnd)
-        && effective <= candidate.ObservedOn && candidate.PublishedOn <= candidate.ObservedOn
-        && ReadClause(candidate)?.EffectiveDate == effective;
+        candidate.DecisionKind == "nomination" && RejectionReason(candidate) is null;
+
+    internal static AppointmentRejectionReason? RejectionReason(NominalDocumentCandidate appointment)
+    {
+        if (appointment.ReferenceId.Length == 0)
+            return AppointmentRejectionReason.MissingDocumentReference;
+
+        if (appointment.EffectiveOn is not { } effective)
+            return AppointmentRejectionReason.MissingEffectiveDate;
+
+        if ((appointment.ClaimedStart is { } start && start != effective)
+            || (appointment.ClaimedEnd is { } end && effective > end)
+            || effective > appointment.ObservedOn || appointment.PublishedOn > appointment.ObservedOn)
+            return AppointmentRejectionReason.IncompatibleClaim;
+
+        return ReadClause(appointment)?.EffectiveDate == effective
+            ? null : AppointmentRejectionReason.UncorroboratedAppointment;
+    }
 
     internal static bool Contradicts(NominalDocumentCandidate candidate, DateOnly appointmentStartsOn)
     {

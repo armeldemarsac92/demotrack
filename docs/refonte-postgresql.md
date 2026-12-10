@@ -1888,6 +1888,14 @@ Sur la copie, les deux premiers scrutins de l'Assemblée de l'édition publique 
 
 Des requêtes en lecture seule ont retrouvé 946 candidats confirmés, 3 ambigus, 657 remplacés et aucun contredit dans le registre. Parmi les 946 premières confirmations, 206 ont une intervention d'opérateur attestée et 740 restent indéterminées. Pour chaque méthode, le contrôle a retenu jusqu'à deux confirmations selon l'empreinte des identifiants de leurs deux observations. Les 16 confirmations retenues et les trois cas ambigus ont chacun deux observations rattachées à un document avec empreinte et localisateur. Ce contrôle vérifie la traçabilité dans la base. La lecture des pièces et la mesure des faux rapprochements, ainsi que le décompte des refus avant candidature, restent ouverts.
 
+### Refus documentaires des rapprochements de nomination
+
+Le résolveur conserve les paires de pièces qu'il a effectivement examinées sans trouver de corroboration, par citation d'un acte ou par nomination datée indépendante. Chaque refus garde les identifiants des deux observations, la méthode, la version de règle, le type de preuve et un motif. Les noms et les extraits restent dans les observations sources. Une paire corroborée par l'une des deux voies poursuit l'arbitrage commun. Une recherche sans paire ou interrompue par le budget ne produit aucun nouveau refus.
+
+Le réexamen des entités affectées clôt les refus devenus obsolètes et conserve la trace de leur période d'ouverture. La répétition du même examen conserve un seul refus ouvert par paire et version de règle. `canonical quality` groupe les refus ouverts dans `identityEvidenceRejections` par méthode, version, type de preuve et motif. La métrique des candidats évalués inclut les paires refusées. La migration 277 initialise un registre vide. La base restaurée de référence compte 7 457 identités rattachées à des demandes de corroboration par nomination. Le total historique des refus reste indéterminé jusqu'au réexamen de ces demandes.
+
+Sur une base PostgreSQL vierge et un RabbitMQ isolés, quatre lots de pièces fictives ont obtenu leur reçu de projection. Le premier acte a donné un refus par citation et un refus par nomination datée. Le rapport les a comptés et la reconstruction a conservé un seul épisode ouvert par paire. La rectification de l'acte a clôturé les deux refus et confirmé les deux rapprochements. Une nouvelle édition a reproduit les refus. Le retrait de l'acte les a clôturés, y compris après reconstruction. Le contrôle a aussi vérifié l'immuabilité d'une règle qui ne porte que des refus, la validation du type de preuve et le refus d'une écriture par une version remplacée. Les 55 tests ciblés passent.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

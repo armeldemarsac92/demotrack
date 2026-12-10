@@ -98,6 +98,38 @@ public sealed class DatedAppointmentRuleTests
         Assert.False(DatedAppointmentRule.Corroborates(nomination with { ClaimedStart = nomination.ClaimedEnd }));
     }
 
+    [Fact]
+    public void RecordsRejectionsOnlyForNominationsThatLackCorroborationFromEitherPath()
+    {
+        var supported = InstitutionalNomination();
+        var citationWithoutEffectiveDate = new NominalDocumentCandidate(
+            supported.ClaimantId, supported.SubjectId, supported.ClaimObservationId, supported.DecisionObservationId,
+            ArticleId, supported.ClaimantName, supported.SubjectName, supported.ClaimedRole, supported.ClaimedOrganization,
+            supported.ObservedOn, "nomination", supported.Excerpt, supported.PublishedOn, EffectiveOn: null);
+        var otherCitation = citationWithoutEffectiveDate with { DecisionObservationId = 3 };
+        var wrongAssignment = supported with
+        {
+            DecisionObservationId = 4,
+            Excerpt = "Mme Camille Robin est nommée directrice générale des archives, à compter du 8 janvier 2025."
+        };
+        var cessation = supported with
+        {
+            DecisionObservationId = 5, DecisionKind = "fin_fonctions", EffectiveOn = supported.ClaimedEnd
+        };
+
+        var result = NominalIdentityResolution.Evaluate([citationWithoutEffectiveDate, otherCitation],
+            [supported, wrongAssignment, cessation]);
+
+        var candidate = Assert.Single(result.Candidates);
+        Assert.Equal(supported.DecisionObservationId, candidate.DecisionObservationId);
+        Assert.Null(candidate.ContradictionObservationId);
+        Assert.Collection(result.Rejections.OrderBy(rejection => rejection.DecisionObservationId),
+            rejection => Assert.Equal((3L, "document_reference", "missing_effective_date"),
+                (rejection.DecisionObservationId, rejection.EvidenceBasis, rejection.Reason)),
+            rejection => Assert.Equal((4L, "independent_appointment", "uncorroborated_appointment"),
+                (rejection.DecisionObservationId, rejection.EvidenceBasis, rejection.Reason)));
+    }
+
     [Theory]
     [InlineData("alors", true)]
     [InlineData("lorsqu'il était", true)]

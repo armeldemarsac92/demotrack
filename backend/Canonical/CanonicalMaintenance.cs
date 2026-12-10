@@ -141,6 +141,12 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             GROUP BY method, rule_version, reason, candidate_budget
             ORDER BY method, rule_version, reason, candidate_budget;
 
+            SELECT method, rule_version AS RuleVersion, evidence_basis AS EvidenceBasis, reason, count(*) AS Count
+            FROM knowledge.identity_evidence_rejection
+            WHERE closed_at IS NULL
+            GROUP BY method, rule_version, evidence_basis, reason
+            ORDER BY method, rule_version, evidence_basis, reason;
+
             SELECT fact_kind AS FactKind, change_kind AS ChangeKind, count(*) AS Count
             FROM events.reconciled_fact_transition
             GROUP BY fact_kind, change_kind
@@ -165,6 +171,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var firstConfirmations = (await results.ReadAsync<IdentityFirstConfirmationCount>()).AsList();
         var proofGaps = (await results.ReadAsync<IdentityProofGapCount>()).AsList();
         var deferrals = (await results.ReadAsync<IdentityDeferralCount>()).AsList();
+        var rejections = (await results.ReadAsync<IdentityEvidenceRejectionCount>()).AsList();
         var factTransitions = (await results.ReadAsync<FactTransitionCount>()).AsList();
         var enrichment = (await results.ReadAsync<EnrichmentOutcomeCount>()).AsList();
 
@@ -206,7 +213,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         return report with
         {
             IdentityDecisions = decisionCounts, IdentityFirstConfirmations = firstConfirmations, IdentityProofGaps = proofGaps,
-            IdentityDeferrals = deferrals, FactTransitions = factTransitions,
+            IdentityDeferrals = deferrals, IdentityEvidenceRejections = rejections, FactTransitions = factTransitions,
             Enrichment = enrichment, Corpus = corpus
         };
     }
@@ -448,12 +455,15 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         public IReadOnlyList<IdentityFirstConfirmationCount> IdentityFirstConfirmations { get; init; } = [];
         public IReadOnlyList<IdentityProofGapCount> IdentityProofGaps { get; init; } = [];
         public IReadOnlyList<IdentityDeferralCount> IdentityDeferrals { get; init; } = [];
+        public IReadOnlyList<IdentityEvidenceRejectionCount> IdentityEvidenceRejections { get; init; } = [];
         public IReadOnlyList<FactTransitionCount> FactTransitions { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
         public CorpusCounts Corpus { get; init; } = new(0, 0, 0, 0, 0, 0, 0, 0);
     }
 
     public sealed record IdentityDeferralCount(string Method, int RuleVersion, string Reason, int CandidateBudget, long Count);
+
+    public sealed record IdentityEvidenceRejectionCount(string Method, int RuleVersion, string EvidenceBasis, string Reason, long Count);
 
     public sealed record FactTransitionCount(string FactKind, string ChangeKind, long Count);
 

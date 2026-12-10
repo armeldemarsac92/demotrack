@@ -17,6 +17,9 @@ internal sealed record EvaluatedIdentityCandidate(
     }
 }
 
+internal sealed record RejectedIdentityEvidence(
+    Guid ClaimantId, long ClaimObservationId, long DecisionObservationId, string EvidenceBasis, string Reason);
+
 internal static class IdentityResolution
 {
     public const string NominalDocument = "nominal_document";
@@ -51,24 +54,21 @@ internal static class IdentityResolution
         CancellationToken token,
         IReadOnlyDictionary<(long ClaimId, long DecisionId), string?>? competitionScopes = null,
         Guid[]? affectedSubjects = null,
-        Guid[]? deferredClaimants = null)
+        Guid[]? deferredClaimants = null,
+        IReadOnlyCollection<RejectedIdentityEvidence>? evidenceRejections = null)
     {
         if (affectedClaimants.Length == 0 || affectedSubjects is { Length: 0 })
             return;
 
-        var registered = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT true FROM knowledge.identity_resolution_rule
-            WHERE (method, rule_version) = (@method, @version)
-            FOR SHARE
-            """, new { method, version }, transaction, cancellationToken: token));
-        if (!registered)
-            throw new InvalidOperationException($"La règle d’identité {method} version {version} n’est pas enregistrée.");
+        await RequireRegisteredRuleAsync(connection, transaction, method, version, evidenceRejections is not null, token);
 
         var started = Stopwatch.GetTimestamp();
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.identity");
         activity?.SetTag("demotrack.resolution.method", method);
         activity?.SetTag("demotrack.resolution.claimants", affectedClaimants.Length);
-        activity?.SetTag("demotrack.resolution.candidates", candidates.Count);
+        var evaluatedCount = candidates.Count + (evidenceRejections?.Count ?? 0);
+        activity?.SetTag("demotrack.resolution.candidates", evaluatedCount);
+        activity?.SetTag("demotrack.resolution.rejections", evidenceRejections?.Count);
         var transitions = await connection.QueryAsync<TransitionCount>(new CommandDefinition(
             Prepare + UpdateCandidates + DetermineState + RecordTransitions,
             new
@@ -98,10 +98,84 @@ internal static class IdentityResolution
                 }));
         }
 
+        if (evidenceRejections is not null)
+            await RefreshEvidenceRejectionsAsync(connection, transaction, method, version, affectedClaimants, evidenceRejections, token);
+
         var rule = new KeyValuePair<string, object?>("method", method);
-        Telemetry.ResolutionCandidates.Add(candidates.Count, rule);
+        Telemetry.ResolutionCandidates.Add(evaluatedCount, rule);
         Telemetry.ResolutionDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds, rule);
     }
+
+    private static Task RefreshEvidenceRejectionsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string method, int version, Guid[] affectedClaimants, IReadOnlyCollection<RejectedIdentityEvidence> rejections,
+        CancellationToken token)
+    {
+        // Close changed episodes before applying the unique index for open pairs.
+        return connection.ExecuteAsync(new CommandDefinition(RejectionSnapshot + CloseEvidenceRejections +
+            RejectionSnapshot + OpenEvidenceRejections, new
+            {
+                method, version, affectedClaimants,
+                Claimants = rejections.Select(rejection => rejection.ClaimantId).ToArray(),
+                ClaimIds = rejections.Select(rejection => rejection.ClaimObservationId).ToArray(),
+                DecisionIds = rejections.Select(rejection => rejection.DecisionObservationId).ToArray(),
+                EvidenceBases = rejections.Select(rejection => rejection.EvidenceBasis).ToArray(),
+                Reasons = rejections.Select(rejection => rejection.Reason).ToArray()
+            }, transaction, cancellationToken: token));
+    }
+
+    private static async Task RequireRegisteredRuleAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string method, int version, bool recordsRejections, CancellationToken token)
+    {
+        var current = await connection.QuerySingleOrDefaultAsync<bool?>(new CommandDefinition("""
+            SELECT NOT @recordsRejections OR NOT EXISTS (
+                SELECT FROM knowledge.identity_resolution_rule AS newer
+                WHERE newer.method = rule.method AND newer.rule_version > rule.rule_version
+            )
+            FROM knowledge.identity_resolution_rule AS rule
+            WHERE (rule.method, rule.rule_version) = (@method, @version)
+            FOR SHARE OF rule
+            """, new { method, version, recordsRejections }, transaction, cancellationToken: token));
+        if (current is null)
+            throw new InvalidOperationException($"La règle d’identité {method} version {version} n’est pas enregistrée.");
+        if (current is false)
+            throw new InvalidOperationException($"La règle d’identité {method} version {version} est remplacée.");
+    }
+
+    private const string RejectionSnapshot = """
+        WITH evaluated_rejection AS (
+            SELECT rejection.*
+            FROM unnest(@Claimants, @ClaimIds, @DecisionIds, @EvidenceBases, @Reasons)
+                AS rejection(claimant_id, claim_observation_id, decision_observation_id, evidence_basis, reason)
+            WHERE rejection.claimant_id = ANY(@affectedClaimants)
+        )
+
+        """;
+
+    private const string CloseEvidenceRejections = """
+        UPDATE knowledge.identity_evidence_rejection AS episode
+        SET closed_at = clock_timestamp()
+        WHERE episode.closed_at IS NULL
+          AND episode.method = @method AND episode.rule_version <= @version
+          AND episode.claimant_id = ANY(@affectedClaimants)
+          AND (episode.rule_version < @version OR NOT EXISTS (
+              SELECT FROM evaluated_rejection AS evidence
+              WHERE (evidence.claimant_id, evidence.claim_observation_id, evidence.decision_observation_id,
+                     evidence.evidence_basis, evidence.reason) =
+                    (episode.claimant_id, episode.claim_observation_id, episode.decision_observation_id,
+                     episode.evidence_basis, episode.reason)
+          ));
+
+        """;
+
+    private const string OpenEvidenceRejections = """
+        INSERT INTO knowledge.identity_evidence_rejection (
+            claimant_id, claim_observation_id, decision_observation_id, method, rule_version, evidence_basis, reason
+        )
+        SELECT claimant_id, claim_observation_id, decision_observation_id, @method, @version, evidence_basis, reason
+        FROM evaluated_rejection
+        ON CONFLICT (method, rule_version, claim_observation_id, decision_observation_id)
+            WHERE closed_at IS NULL DO NOTHING;
+        """;
 
     private sealed record TransitionCount(string? PreviousState, string CurrentState, long Count);
 
