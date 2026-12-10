@@ -10,11 +10,11 @@ internal sealed class AssembleeAffiliationEnrichment(ParliamentaryAffiliationSea
     public string Kind => Source;
 
     public Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token) =>
-        search.ObserveAsync<AssembleeHearingReport>(claim,
-            async (lead, cancellation) =>
+        search.ObserveAsync<AssembleeHearingReport, string>(claim,
+            async (lead, _, cancellation) =>
             {
                 var result = await hearings.SearchPublishedReportsAsync(lead.GivenName, lead.FamilyName, lead.AfterOn, cancellation);
-                return (result.Reports, result.Incomplete);
+                return new(result.Reports, result.Incomplete);
             },
             async (report, cancellation) => AssembleeHearingObservations.BuildSnapshot(
                 await hearings.ReadReportAsync(report.Key, report, cancellation)),

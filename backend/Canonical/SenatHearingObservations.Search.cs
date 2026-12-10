@@ -15,18 +15,22 @@ internal sealed partial class SenatHearingObservations
     private const int SearchMinutesLimit = 3;
     private const string NoSearchResults = "Il n'y a aucun résultat pour cette recherche.";
 
-    public async Task<SenateHearingSearch> SearchAffiliationsAsync(
-        string givenName, string familyName, DateOnly afterOn, CancellationToken token)
+    internal DateOnly CurrentSearchDate() =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), SenateTimeZone).DateTime);
+
+    public Task<SenateHearingSearch> SearchAffiliationsAsync(
+        string givenName, string familyName, DateOnly afterOn, CancellationToken token) =>
+        SearchAffiliationsAsync(givenName, familyName, afterOn, CurrentSearchDate(), token);
+
+    internal async Task<SenateHearingSearch> SearchAffiliationsAsync(
+        string givenName, string familyName, DateOnly afterOn, DateOnly through, CancellationToken token)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(givenName);
-        ArgumentException.ThrowIfNullOrWhiteSpace(familyName);
-        var term = $"\"{Normalize(givenName)} {Normalize(familyName)}\"";
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), SenateTimeZone).DateTime);
-        if (afterOn >= today)
+        var term = AffiliationSearchTerm(givenName, familyName);
+        if (afterOn >= through)
             return new([], Incomplete: false);
 
         var from = SearchDate(afterOn);
-        var until = SearchDate(today);
+        var until = SearchDate(through);
         var url = new Uri(Origin, $"/basile/rechercheGlobale.do?rch=gs&dp=custom&de={Uri.EscapeDataString(from)}" +
             $"&au={Uri.EscapeDataString(until)}&unk={Uri.EscapeDataString(term)}");
         using var timeout = ReadTimeout(token);
@@ -35,10 +39,7 @@ internal sealed partial class SenatHearingObservations
         using var page = await ParseAsync(bytes, timeout.Token);
 
         if (page.QuerySelectorAll("main form[name='rechercheForm']") is not [var form] ||
-            form.QuerySelector("input#f_search_keyword[name='unk']")?.GetAttribute("value") != term ||
-            form.QuerySelectorAll("select[name='dp'] option[selected]") is not [var period] || period.GetAttribute("value") != "custom" ||
-            form.QuerySelector("input#f_date_period_start[name='de']")?.GetAttribute("value") != from ||
-            form.QuerySelector("input#f_date_period_end[name='au']")?.GetAttribute("value") != until)
+            !ConfirmsAffiliationSearch(form, "gs", term, from, until))
             throw new InvalidDataException("La page de recherche du Sénat ne confirme pas la requête envoyée.");
 
         var reports = page.QuerySelectorAll("main #RapportsInfo");
@@ -57,6 +58,23 @@ internal sealed partial class SenatHearingObservations
             incomplete = true;
         return new(matches, incomplete);
     }
+
+    private static string AffiliationSearchTerm(string givenName, string familyName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(givenName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(familyName);
+        return $"\"{Normalize(givenName)} {Normalize(familyName)}\"";
+    }
+
+    private static bool ConfirmsAffiliationSearch(IElement form, string category, string term, string from, string until) =>
+        SearchInputMatches(form, "input[name='rch']", category) &&
+        SearchInputMatches(form, "input#f_search_keyword[name='unk']", term) &&
+        SearchInputMatches(form, "select[name='dp'] option[selected]", "custom") &&
+        SearchInputMatches(form, "input#f_date_period_start[name='de']", from) &&
+        SearchInputMatches(form, "input#f_date_period_end[name='au']", until);
+
+    private static bool SearchInputMatches(IElement form, string selector, string value) =>
+        form.QuerySelectorAll(selector) is [var input] && input.GetAttribute("value") == value;
 
     private static string SearchDate(DateOnly date) => date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
 
@@ -77,26 +95,16 @@ internal sealed partial class SenatHearingObservations
                 foreach (var link in row.QuerySelectorAll("a[href]"))
                 {
                     token.ThrowIfCancellationRequested();
-                    if (!TryReadOfficialLink(url, link.GetAttribute("href"), out var report))
-                        continue;
-
-                    var path = report.AbsolutePath;
-                    var match = CoverPath().Match(path);
-                    if (!match.Success)
-                        match = AppendixPath().Match(path);
-                    if (!match.Success)
-                        match = NoticePath().Match(path);
-                    if (!match.Success)
+                    if (!TryReadSearchReportKey(url, link.GetAttribute("href"), out var key))
                         continue;
 
                     recognized = true;
-                    var key = match.Groups["report"].Value;
                     if (!keys.Add(key))
                         continue;
                     if (keys.Count > SearchReportLimit)
                         return false;
 
-                    matches.Add(new SenateHearingSearchResult(new Uri(Origin, $"/rap/{key}/{key}.html"), SenateHearingSearchKind.Report));
+                    matches.Add(SearchReport(key));
                 }
             }
             complete &= recognized;
@@ -125,28 +133,69 @@ internal sealed partial class SenatHearingObservations
         foreach (var row in results.Children)
         {
             token.ThrowIfCancellationRequested();
-            if (row.LocalName != "li" || row.QuerySelectorAll(":scope > h3 > a[href]") is not [var link] ||
-                !Uri.TryCreate(page, link.GetAttribute("href"), out var detail) || detail.Fragment != "" ||
-                detail.AbsolutePath != "/basile/visio.do" ||
-                !TryReadOfficialLink(page, detail.GetLeftPart(UriPartial.Path), out _) ||
-                !QueryHelpers.ParseQuery(detail.Query).TryGetValue("id", out var ids) ||
-                ids.Count != 1 || ids[0] is not { Length: > 1 } id || id[0] != 'c' ||
-                !TryReadMinutesPath(id[1..], out var week))
+            if (!TryReadSearchMinutes(row, page, afterOn, out var minute))
             {
                 complete = false;
                 continue;
             }
-            // The search index can return a recently published document for an older week.
-            if (afterOn.DayNumber - week.DayNumber >= 6)
-                continue;
-            if (!paths.Add(id[1..]))
+
+            if (minute is null || !paths.Add(minute.Url.AbsolutePath))
                 continue;
             if (paths.Count > SearchMinutesLimit)
                 return false;
-
-            matches.Add(new SenateHearingSearchResult(new Uri(Origin, id[1..]), SenateHearingSearchKind.CommissionMinutes));
+            matches.Add(minute);
         }
         return complete;
+    }
+
+    private static bool TryReadSearchReportKey(Uri page, string? href, out string key)
+    {
+        key = "";
+        if (!TryReadOfficialLink(page, href, out var report))
+            return false;
+
+        var path = report.AbsolutePath;
+        var match = CoverPath().Match(path);
+        if (!match.Success)
+            match = AppendixPath().Match(path);
+        if (!match.Success)
+            match = NoticePath().Match(path);
+        key = match.Groups["report"].Value;
+        return match.Success;
+    }
+
+    private static SenateHearingSearchResult SearchReport(string key) =>
+        new(new Uri(Origin, $"/rap/{key}/{key}.html"), SenateHearingSearchKind.Report);
+
+    private static bool TryReadSearchMinutes(IElement row, Uri page, DateOnly afterOn,
+        out SenateHearingSearchResult? result)
+    {
+        result = null;
+        return ReadBasileResultId(row, page) is { } id && TryReadSearchMinutes(id, afterOn, out result);
+    }
+
+    private static bool TryReadSearchMinutes(string id, DateOnly afterOn, out SenateHearingSearchResult? result)
+    {
+        result = null;
+        if (id.Length < 2 || id[0] != 'c' || !TryReadMinutesPath(id[1..], out var week))
+            return false;
+
+        // A recently indexed correction can refer to an older week.
+        if (afterOn.DayNumber - week.DayNumber < 6)
+            result = new(new Uri(Origin, id[1..]), SenateHearingSearchKind.CommissionMinutes);
+        return true;
+    }
+
+    private static string? ReadBasileResultId(IElement row, Uri page)
+    {
+        if (row.LocalName != "li" || row.QuerySelectorAll(":scope > h3 > a[href]") is not [var link] ||
+            !Uri.TryCreate(page, link.GetAttribute("href"), out var detail) || detail.Fragment != "" ||
+            detail.AbsolutePath != "/basile/visio.do" ||
+            !TryReadOfficialLink(page, detail.GetLeftPart(UriPartial.Path), out _) ||
+            !QueryHelpers.ParseQuery(detail.Query).TryGetValue("id", out var ids) ||
+            ids.Count != 1 || string.IsNullOrWhiteSpace(ids[0]))
+            return null;
+        return ids[0];
     }
 
     private static bool SearchSectionIsComplete(IElement section, int rowCount, Uri page, string category)

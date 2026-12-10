@@ -7,7 +7,12 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed record EnrichmentResult(string Outcome, TimeSpan? RecheckAfter = null, bool Retryable = false);
+internal sealed record EnrichmentResult(string Outcome, TimeSpan? RecheckAfter = null, bool Retryable = false,
+    string? Continuation = null)
+{
+    public override string ToString() =>
+        $"{nameof(EnrichmentResult)} {{ Outcome = {Outcome}, RecheckAfter = {RecheckAfter}, Retryable = {Retryable} }}";
+}
 
 internal enum EnrichmentExecution
 {
@@ -135,7 +140,8 @@ internal sealed class CanonicalEnrichment(EnrichmentQueue queue, TimeProvider cl
         }
 
         var next = result.RecheckAfter is { } interval ? clock.GetUtcNow() + interval : (DateTimeOffset?)null;
-        var finished = await queue.FinishAsync(claim, result.Outcome, token, next, result.Retryable, providerDelay);
+        var finished = await queue.FinishAsync(claim, result.Outcome, token, next, result.Retryable, providerDelay,
+            result.Continuation);
         var outcome = finished ? result.Outcome : "superseded";
         activity?.SetTag("outcome", outcome);
         TagList tags = new() { { "source", provider.Kind }, { "outcome", outcome } };

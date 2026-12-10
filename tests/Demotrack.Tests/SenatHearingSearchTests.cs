@@ -144,7 +144,8 @@ public sealed class SenatHearingSearchTests
     [Theory]
     [InlineData("01/01/2025", "01/01/2024")]
     [InlineData("value=\"custom\" selected", "value=\"20 ans\" selected")]
-    public async Task RejectsAnEmptyResultForAReplacedSearchPeriod(string original, string replacement)
+    [InlineData("name=\"rch\" value=\"gs\"", "name=\"rch\" value=\"rs\"")]
+    public async Task RejectsAnEmptyResultForAReplacedSearchQuery(string original, string replacement)
     {
         using var provider = new SearchPage(Page(NoResults).Replace(original, replacement, StringComparison.Ordinal));
 
@@ -167,6 +168,41 @@ public sealed class SenatHearingSearchTests
         Assert.False(search.Incomplete);
         Assert.Equal(["/compte-rendu-commissions/20241230/eco.html", "/compte-rendu-commissions/20250106/eco.html"],
             search.Matches.Select(result => result.Url.AbsolutePath));
+    }
+
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    public async Task ResumesTheFullReportListAndRejectsAnEchoOfTheWrongPage(int activePage, bool incomplete)
+    {
+        const string request = "https://www.senat.fr/basile/rechercheRapport.do?off=10&rch=rs&dp=custom" +
+            "&de=01%2F01%2F2025&au=19%2F07%2F2026&unk=%22Z%C3%A9phyron%20Nimb%C3%A9toile%22&aff=ens";
+        var html = Page($"""
+            <div class="container">
+              <div><a href="/basile/abonnement/alerte/creation.do?rch=rs&amp;_c=%22Z%C3%A9phyron%20Nimb%C3%A9toile%22&amp;dp=custom&amp;aff=ens&amp;de=20250101&amp;au=20260719&amp;off=10">Alerte</a></div>
+              {Results}
+              <p><strong>11 rapports d'information</strong> trouvés <strong>du 01/01/2025 au 19/07/2026</strong></p>
+              <section>
+                <h2>Rapports d'information</h2>
+                <p class="text-muted">11 rapports</p>
+                <ol><li><h3><a href="visio.do?id=r25-7112">Rapport</a></h3>
+                <a href="/rap/r25-711/r25-7112.html#toc8">Dernier rapport</a></li></ol>
+                <nav aria-label="Pagination"><ul><li aria-current="page">{activePage}</li></ul></nav>
+              </section>
+            </div>
+            """, category: "rs", displayInput: """<input name="aff" value="ens">""");
+        using var provider = new SearchPage(html, request);
+        var senate = new SenatHearingObservations(provider, new SearchClock());
+
+        var page = await senate.ReadAffiliationCategoryPageAsync(" Zéphyron ", "Nimbétoile", AfterOn,
+            new DateOnly(2026, 7, 19), SenateHearingSearchKind.Report, 10, CancellationToken.None);
+
+        Assert.Equal(incomplete, page.Incomplete);
+        Assert.Null(page.NextOffset);
+        if (incomplete)
+            Assert.Empty(page.Rows);
+        else
+            Assert.Equal("/rap/r25-711/r25-711.html", Assert.Single(page.Rows)?.Url.AbsolutePath);
     }
 
     [Theory]
@@ -295,9 +331,9 @@ public sealed class SenatHearingSearchTests
         }
     }
 
-    private static string Page(string results) => $"""
+    private static string Page(string results, string category = "gs", string displayInput = "") => $"""
         <html><body><main>
-        <form name="rechercheForm"><input id="f_search_keyword" name="unk" value="&quot;Zéphyron Nimbétoile&quot;">
+        <form name="rechercheForm"><input name="rch" value="{category}">{displayInput}<input id="f_search_keyword" name="unk" value="&quot;Zéphyron Nimbétoile&quot;">
         <select name="dp"><option value="custom" selected>Personnaliser</option></select>
         <input id="f_date_period_start" name="de" value="01/01/2025"><input id="f_date_period_end" name="au" value="19/07/2026"></form>
         {results}</main>

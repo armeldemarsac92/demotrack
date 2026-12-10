@@ -50,15 +50,16 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                         THEN statement_timestamp() + @LeaseSeconds * interval '1 second' END,
                     next_attempt_at = CASE WHEN attempts < @MaxAttempts THEN next_attempt_at END,
                     outcome = CASE WHEN attempts >= @MaxAttempts THEN 'lease_expired' ELSE outcome END,
+                    continuation = CASE WHEN attempts < @MaxAttempts THEN continuation END,
                     attempts = LEAST(attempts + 1, @MaxAttempts)
                 FROM candidate
                 WHERE (request.kind, request.request_key) = (candidate.kind, candidate.request_key)
                 RETURNING request.kind, request.request_key, request.input_revision, request.attempts, request.lease_token,
-                          request.documentary_generation
+                          request.documentary_generation, request.continuation
             )
             SELECT kind AS "Kind", request_key AS "RequestKey", input_revision AS "InputRevision",
                 attempts AS "Attempts", lease_token AS "LeaseToken", CAST(@Provider AS text) AS "Provider",
-                documentary_generation AS "DocumentaryGeneration"
+                documentary_generation AS "DocumentaryGeneration", continuation AS "Continuation"
             FROM claimed WHERE lease_token IS NOT NULL
             """, new
         {
@@ -72,10 +73,12 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         EnrichmentClaim claim, CancellationToken cancellationToken) => connection.QuerySingleAsync<bool>(new CommandDefinition($"""
         WITH locked AS MATERIALIZED ({LockClaimLease})
         SELECT COALESCE((SELECT current_input AND lease_expires_at > clock_timestamp() FROM locked), false)
-        """, claim, transaction, cancellationToken: cancellationToken));
+        """, new { claim.Kind, claim.RequestKey, claim.LeaseToken, claim.InputRevision, claim.DocumentaryGeneration },
+        transaction, cancellationToken: cancellationToken));
 
     public async Task<bool> FinishAsync(EnrichmentClaim claim, string outcome, CancellationToken cancellationToken,
-        DateTimeOffset? nextAttemptAt = null, bool retryable = false, TimeSpan? providerRetryAfter = null)
+        DateTimeOffset? nextAttemptAt = null, bool retryable = false, TimeSpan? providerRetryAfter = null,
+        string? continuation = null)
     {
         var retrySeconds = retryable ? Math.Min(900, 60 * (1 << (claim.Attempts - 1))) : 0;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -92,6 +95,11 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                     END,
                     attempts = CASE WHEN NOT locked.current_input OR (NOT @Retryable AND @NextAttemptAt IS NOT NULL)
                                     THEN 0 ELSE attempts END,
+                    continuation = CASE
+                        WHEN NOT locked.current_input THEN NULL
+                        WHEN @Retryable AND attempts < @MaxAttempts THEN COALESCE(@Continuation, continuation)
+                        WHEN NOT @Retryable AND @NextAttemptAt IS NOT NULL THEN @Continuation
+                    END,
                     lease_token = NULL,
                     lease_expires_at = NULL
                 FROM locked
@@ -117,13 +125,16 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration,
                 claim.Provider, MaxAttempts, UseCollectionCooldown = UsesCollectionCooldown(claim.Provider),
                 Outcome = outcome, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
-                RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds
+                RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds,
+                Continuation = continuation
             }, cancellationToken: cancellationToken));
     }
 }
 
 internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,
-    string Provider, long DocumentaryGeneration)
+    string Provider, long DocumentaryGeneration, string? Continuation = null)
 {
     public EnrichmentExecution Execution { get; init; }
+
+    public override string ToString() => $"{nameof(EnrichmentClaim)} {{ Kind = {Kind}, Attempts = {Attempts} }}";
 }

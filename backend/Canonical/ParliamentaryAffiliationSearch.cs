@@ -1,24 +1,34 @@
 using System.Net;
+using System.Text.Json;
 using Demotrack.Canonical.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
 
+internal sealed record ParliamentarySearchPage<TReport, TCursor>(
+    IReadOnlyList<TReport> Reports, bool Incomplete, TCursor? Next = null)
+    where TCursor : class;
+
 internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource, SnapshotStore snapshots)
 {
-    public async Task<EnrichmentResult> ObserveAsync<TReport>(
+    public async Task<EnrichmentResult> ObserveAsync<TReport, TCursor>(
         EnrichmentClaim claim,
-        Func<ProfessionalAffiliationSearchLead, CancellationToken, Task<(IReadOnlyList<TReport> Reports, bool Incomplete)>> search,
+        Func<ProfessionalAffiliationSearchLead, TCursor?, CancellationToken,
+            Task<ParliamentarySearchPage<TReport, TCursor>>> search,
         Func<TReport, CancellationToken, Task<ObservationSnapshot?>> read,
         Func<ObservationSnapshot, TReport, EnrichmentClaim, CancellationToken, Task<SnapshotResult>> accept,
-        CancellationToken token)
+        CancellationToken token) where TCursor : class
     {
         var lead = await ProfessionalAffiliationSearchLead.ReadAsync(dataSource, claim.RequestKey, token);
         if (lead is null)
             return new EnrichmentResult("lead-unavailable");
 
-        var (reports, incomplete) = await search(lead, token);
-        var found = false;
+        var progress = claim.Continuation is { } saved
+            ? JsonSerializer.Deserialize<SearchProgress<TCursor>>(saved)
+            : null;
+        var (reports, incomplete, next) = await search(lead, progress?.Cursor, token);
+        incomplete |= progress?.Incomplete == true;
+        var mentionedScopes = new HashSet<string>(progress?.MentionedScopes ?? [], StringComparer.Ordinal);
         foreach (var report in reports)
         {
             ObservationSnapshot? snapshot;
@@ -41,17 +51,29 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
 
             var mentionsLead = lead.IsMentionedIn(snapshot);
             if (!mentionsLead && !await snapshots.HasCurrentScopeAsync(snapshot.Source, scope, token))
+            {
+                mentionedScopes.Remove(scope);
                 continue;
+            }
 
             var stored = await accept(snapshot, report, claim, token);
             if (stored.Outcome == "superseded")
                 return new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1));
 
-            found |= mentionsLead && (stored.Outcome is "accepted" or "unchanged");
+            if (mentionsLead && stored.Outcome is "accepted" or "unchanged")
+                mentionedScopes.Add(scope);
+            else if (stored.Outcome is "accepted" or "unchanged" or "withdrawn")
+                mentionedScopes.Remove(scope);
         }
 
+        if (next is not null)
+            return new EnrichmentResult("search-continuing", TimeSpan.FromMinutes(1),
+                Continuation: JsonSerializer.Serialize(new SearchProgress<TCursor>(next, [.. mentionedScopes], incomplete)));
+
         return incomplete ? new EnrichmentResult("incomplete-search", TimeSpan.FromDays(30))
-            : found ? new EnrichmentResult("report-found", TimeSpan.FromDays(30))
+            : mentionedScopes.Count != 0 ? new EnrichmentResult("report-found", TimeSpan.FromDays(30))
             : new EnrichmentResult("no-documentary-claim", TimeSpan.FromDays(90));
     }
+
+    private sealed record SearchProgress<TCursor>(TCursor Cursor, string[] MentionedScopes, bool Incomplete);
 }

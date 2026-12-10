@@ -1844,6 +1844,12 @@ Les 4 129 organisations conservent leurs identifiants. Parmi les fonctions nomin
 
 Un nouveau passage du planificateur sur l’export inchangé a enregistré `unchanged`, conservé les deux lots et les deux reçus, et laissé toutes les fonctions publiques en révision 2. La base dédiée à cette source qualifie le remplacement de l’édition et la stabilité des identifiants de registre.
 
+### Reprise des recherches d’affiliation au Sénat
+
+Le worker reprend les recherches longues dans les rapports d’information et les comptes rendus de commission. Il fixe la période à partir des preuves du dossier, vérifie les résultats annoncés par le Sénat, puis lit au plus deux documents par passage. La file conserve la progression entre les baux et l’efface si la révision ou les preuves documentaires du dossier changent. Une page illisible ou un document manquant empêche de conclure à l’absence de preuve.
+
+Avec une requête thématique, le lecteur a vérifié auprès de Basile les deux premières pages de chaque catégorie et la dernière page, qui contenait un rapport ou quatre comptes rendus. Il a aussi vérifié une réponse vide explicite dans chaque catégorie. Sur une base PostgreSQL isolée, sept instances successives du worker ont rejoué les réponses capturées et sont passées à la deuxième page après douze tentatives de lecture de documents distincts. Deux autres essais ont confirmé que le worker examine les comptes rendus même si l’index des rapports change ou renvoie HTTP 410, et conserve l’issue « recherche incomplète ». Un document corrigé peut retirer une mention trouvée lors d’un passage antérieur. Les 703 tests .NET passent. La découverte de nouveaux liens à partir de ces pages sur le corpus restauré reste à qualifier. [Basile, moteur de recherche du Sénat](https://www.senat.fr/basile/rechercheGlobale.do)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
