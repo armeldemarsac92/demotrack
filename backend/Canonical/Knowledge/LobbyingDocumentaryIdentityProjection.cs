@@ -53,11 +53,14 @@ internal static class LobbyingDocumentaryIdentityProjection
     public static async Task RefreshSourceChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string[] sources, bool upstreamChanged, CancellationToken token)
     {
-        if (upstreamChanged || sources.Any(UsesSource) ||
-            await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasDocumentaryAffiliations,
-                new { sources }, transaction, cancellationToken: token)))
+        if (upstreamChanged || await DependsOnSourcesAsync(connection, transaction, sources, token))
             await RefreshAsync(connection, transaction, token);
     }
+
+    internal static async Task<bool> DependsOnSourcesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string[] sources, CancellationToken token) =>
+        sources.Any(UsesSource) || await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasDocumentaryAffiliations,
+            new { sources }, transaction, cancellationToken: token));
 
     public static async Task RefreshParliamentaryProofChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         bool governmentDependency, bool parliamentaryChange, CancellationToken token)

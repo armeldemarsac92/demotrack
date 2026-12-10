@@ -8,8 +8,12 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, IdentityProjection projection)
+internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, IdentityProjection projection,
+    ILogger<CanonicalMaintenance> logger)
 {
+    private const int NominalEvidenceRecheckBatchSize = 16;
+    private const string NominalEvidenceSavepoint = "nominal_evidence_recheck";
+
     public async Task RecheckIdentityProofsAsync(CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -63,6 +67,152 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, token);
         await transaction.CommitAsync(token);
     }
+
+    internal async Task<bool> RecheckStoredNominalEvidenceAsync(CancellationToken stoppingToken)
+    {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(20));
+        var token = operation.Token;
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(IdentityResolution.TryLock,
+                transaction: transaction, cancellationToken: token)))
+            return false;
+
+        var due = (await connection.QueryAsync<PendingNominalEvidenceRecheck>(new CommandDefinition("""
+            SELECT claimant_id AS ClaimantId, attempts AS Attempts
+            FROM knowledge.nominal_evidence_recheck
+            WHERE completed_at IS NULL AND failed_at IS NULL AND next_attempt_at <= statement_timestamp()
+            ORDER BY next_attempt_at, claimant_id
+            LIMIT @NominalEvidenceRecheckBatchSize
+            FOR UPDATE
+            """, new { NominalEvidenceRecheckBatchSize }, transaction, cancellationToken: token))).AsList();
+        if (due.Count == 0 || await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                NominalPublicationPending, transaction: transaction, cancellationToken: token)))
+            return false;
+
+        // Isolate retried claimants so one failing scope cannot exhaust its peers' attempts.
+        Guid[] claimants = due[0].Attempts == 0
+            ? due.TakeWhile(item => item.Attempts == 0).Select(item => item.ClaimantId).ToArray()
+            : [due[0].ClaimantId];
+        await transaction.SaveAsync(NominalEvidenceSavepoint, token);
+        try
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SELECT set_config('demotrack.fact_origin', 'startup_recheck', true);",
+                transaction: transaction, cancellationToken: token));
+            await NominalDecisionProjection.BeginAsync(connection, transaction, token);
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO pg_temp.nominal_changed_claimant (id) SELECT unnest(@claimants)
+                """, new { claimants }, transaction, cancellationToken: token));
+            var decisionsChanged = await NominalIdentityResolution.RecheckAsync(connection, transaction, token);
+            if (decisionsChanged)
+            {
+                if (await DocumentaryPublicationPendingAsync(connection, transaction, token))
+                    return false;
+
+                await GovernmentIdentityProjection.RecheckNominalChangesAsync(connection, transaction, token);
+                await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction, [],
+                    upstreamChanged: true, token);
+                await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token);
+                await DatedPositionFacts.RefreshPendingAsync(connection, transaction, token);
+                await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, token);
+            }
+
+            // Acceptance can advance during a read committed transaction. Discard work that may have seen a publication gap.
+            if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(NominalPublicationPending,
+                    transaction: transaction, cancellationToken: token))
+                || (decisionsChanged && await DocumentaryPublicationPendingAsync(connection, transaction, token)))
+                return false;
+
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE knowledge.nominal_evidence_recheck
+                SET attempts = attempts + 1, completed_at = statement_timestamp()
+                WHERE claimant_id = ANY(@claimants)
+                """, new { claimants }, transaction, cancellationToken: token));
+        }
+        catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+        {
+            await transaction.RollbackAsync(NominalEvidenceSavepoint, stoppingToken);
+            var failed = await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
+                WITH attempted AS (
+                    UPDATE knowledge.nominal_evidence_recheck
+                    SET attempts = attempts + 1,
+                        next_attempt_at = CASE attempts
+                            WHEN 0 THEN statement_timestamp() + interval '1 minute'
+                            WHEN 1 THEN statement_timestamp() + interval '5 minutes'
+                            ELSE next_attempt_at
+                        END,
+                        failed_at = CASE WHEN attempts + 1 = 3 THEN statement_timestamp() END
+                    WHERE claimant_id = ANY(@claimants)
+                    RETURNING failed_at
+                )
+                SELECT count(*)::int FROM attempted WHERE failed_at IS NOT NULL
+                """, new { claimants }, transaction, cancellationToken: stoppingToken));
+            await transaction.CommitAsync(stoppingToken);
+            var failure = error is PostgresException postgres ? postgres.SqlState : error.GetType().Name;
+            logger.LogWarning("Réexamen des preuves nominatives interrompu ({Failure}). {Retrying} à reprendre, {Failed} en échec définitif.",
+                failure, claimants.Length - failed, failed);
+            return true;
+        }
+
+        await transaction.CommitAsync(stoppingToken);
+        return true;
+    }
+
+    private sealed record PendingNominalEvidenceRecheck(Guid ClaimantId, int Attempts);
+
+    private static async Task<bool> DocumentaryPublicationPendingAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        var sources = (await connection.QueryAsync<string>(new CommandDefinition(
+            PendingPublications + "SELECT DISTINCT source FROM pending",
+            transaction: transaction, cancellationToken: token))).ToArray();
+        return sources.Length != 0 && await LobbyingDocumentaryIdentityProjection.DependsOnSourcesAsync(
+            connection, transaction, sources, token);
+    }
+
+    private const string PendingPublications = """
+        WITH pending AS (
+            SELECT accepted.id, accepted.source, accepted.publication_scope
+            FROM ingestion.source AS source
+            LEFT JOIN knowledge.source_projection AS projected ON projected.source = source.key
+            JOIN ingestion.batch AS accepted ON accepted.source = source.key AND accepted.publication_scope = ''
+                AND accepted.revision > coalesce(projected.revision, 0) AND accepted.revision <= source.revision
+            UNION ALL
+            SELECT accepted.id, accepted.source, accepted.publication_scope
+            FROM ingestion.source_scope AS scope
+            LEFT JOIN knowledge.scope_projection AS projected USING (source, scope)
+            JOIN ingestion.batch AS accepted ON (accepted.source, accepted.publication_scope, accepted.revision) =
+                (scope.source, scope.scope, scope.revision)
+            WHERE scope.revision > coalesce(projected.revision, 0)
+        )
+        """;
+
+    private const string NominalPublicationPending = PendingPublications + """
+        SELECT EXISTS (
+            SELECT FROM pending
+            WHERE EXISTS (
+                SELECT FROM ingestion.nominal_decision_observation AS act WHERE act.batch_id = pending.id
+            ) OR EXISTS (
+                -- Sibling scopes can supply the public representatives of a claim's participants.
+                SELECT FROM knowledge.identity_reference_claim WHERE source = pending.source AND rule_version = 2
+                UNION ALL
+                SELECT FROM knowledge.dated_appointment_claim WHERE source = pending.source
+            ) OR (pending.source = 'ethics' AND EXISTS (
+                -- Mobility proofs require the accepted catalogue revision to be projected.
+                SELECT FROM knowledge.dated_appointment_claim WHERE source = 'hatvp-mobility-opinions'
+                UNION ALL
+                SELECT FROM knowledge.identity_reference_claim
+                WHERE source = 'hatvp-mobility-opinions' AND rule_version = 2
+            )) OR EXISTS (
+                -- An increment can affect proof from another article of an already projected text.
+                SELECT FROM read_model.projected_nominal_decision AS act
+                JOIN ingestion.batch AS proof ON (proof.source, proof.revision) = (act.source, act.revision)
+                WHERE (act.source, proof.publication_scope) = (pending.source, pending.publication_scope)
+            )
+        )
+        """;
 
     public async Task<IntegrityReport> CheckIntegrityAsync(CancellationToken token)
     {
@@ -164,6 +314,13 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp()))) AS ready(due)
             GROUP BY request.kind, request.outcome
             ORDER BY request.kind, request.outcome NULLS FIRST;
+
+            SELECT count(*) AS Total,
+                   count(*) FILTER (WHERE completed_at IS NOT NULL) AS Completed,
+                   count(*) FILTER (WHERE completed_at IS NULL AND failed_at IS NULL) AS Pending,
+                   count(*) FILTER (WHERE failed_at IS NOT NULL) AS Failed,
+                   count(*) FILTER (WHERE completed_at IS NULL AND failed_at IS NULL AND attempts > 0) AS Retrying
+            FROM knowledge.nominal_evidence_recheck;
             """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName }, transaction,
             commandTimeout: 45, cancellationToken: token));
         var report = await results.ReadSingleAsync<IntegrityReport>();
@@ -174,6 +331,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var rejections = (await results.ReadAsync<IdentityEvidenceRejectionCount>()).AsList();
         var factTransitions = (await results.ReadAsync<FactTransitionCount>()).AsList();
         var enrichment = (await results.ReadAsync<EnrichmentOutcomeCount>()).AsList();
+        var nominalEvidenceRechecks = await results.ReadSingleAsync<NominalEvidenceRecheckCounts>();
 
         var corpus = await connection.QuerySingleAsync<CorpusCounts>(new CommandDefinition("""
             WITH public_identities AS MATERIALIZED (
@@ -214,7 +372,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         {
             IdentityDecisions = decisionCounts, IdentityFirstConfirmations = firstConfirmations, IdentityProofGaps = proofGaps,
             IdentityDeferrals = deferrals, IdentityEvidenceRejections = rejections, FactTransitions = factTransitions,
-            Enrichment = enrichment, Corpus = corpus
+            Enrichment = enrichment, NominalEvidenceRechecks = nominalEvidenceRechecks, Corpus = corpus
         };
     }
 
@@ -444,6 +602,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     public sealed record EnrichmentOutcomeCount(string Kind, string Outcome, long Count, long Leased, long Due,
         long WithoutScheduledRetry, DateTime? OldestDueAt, DateTime? ProviderBlockedUntil);
 
+    public sealed record NominalEvidenceRecheckCounts(long Total, long Completed, long Pending, long Failed, long Retrying);
+
     public sealed record IntegrityReport(DateTime CheckedAt, long ReadableRelationshipsWithoutProof,
         long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
         long PublishedImportsAwaitingReceipt,
@@ -458,6 +618,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         public IReadOnlyList<IdentityEvidenceRejectionCount> IdentityEvidenceRejections { get; init; } = [];
         public IReadOnlyList<FactTransitionCount> FactTransitions { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
+        public NominalEvidenceRecheckCounts NominalEvidenceRechecks { get; init; } = new(0, 0, 0, 0, 0);
         public CorpusCounts Corpus { get; init; } = new(0, 0, 0, 0, 0, 0, 0, 0);
     }
 

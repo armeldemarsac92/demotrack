@@ -30,7 +30,9 @@ internal static class IdentityResolution
     public const string NamedDocumentCitation = "named_document_citation";
 
     // Callers acquire the lock before reading evidence from multiple editions.
-    public const string Lock = "SELECT pg_advisory_xact_lock(501794120947239668);";
+    private const string AdvisoryLockKey = "501794120947239668";
+    public const string Lock = $"SELECT pg_advisory_xact_lock({AdvisoryLockKey});";
+    public const string TryLock = $"SELECT pg_try_advisory_xact_lock({AdvisoryLockKey});";
 
     // Documentary rules supply the evaluated and active candidates for the same
     // complete scope. The rules still check their own archived supporting pieces.
@@ -49,7 +51,7 @@ internal static class IdentityResolution
         )
         """;
 
-    public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    public static async Task<bool> RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string method, int version, Guid[] affectedClaimants, IReadOnlyList<EvaluatedIdentityCandidate> candidates,
         CancellationToken token,
         IReadOnlyDictionary<(long ClaimId, long DecisionId), string?>? competitionScopes = null,
@@ -58,7 +60,7 @@ internal static class IdentityResolution
         IReadOnlyCollection<RejectedIdentityEvidence>? evidenceRejections = null)
     {
         if (affectedClaimants.Length == 0 || affectedSubjects is { Length: 0 })
-            return;
+            return false;
 
         await RequireRegisteredRuleAsync(connection, transaction, method, version, evidenceRejections is not null, token);
 
@@ -104,6 +106,7 @@ internal static class IdentityResolution
         var rule = new KeyValuePair<string, object?>("method", method);
         Telemetry.ResolutionCandidates.Add(evaluatedCount, rule);
         Telemetry.ResolutionDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds, rule);
+        return transitions.Any();
     }
 
     private static Task RefreshEvidenceRejectionsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,

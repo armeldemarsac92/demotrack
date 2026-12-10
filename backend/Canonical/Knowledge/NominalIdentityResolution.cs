@@ -20,13 +20,20 @@ internal static class NominalIdentityResolution
 {
     private const int CandidateBudget = 32;
 
-    public static async Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    public static async Task<bool> ResolveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
+        (await ResolveAsync(connection, transaction, includePending: true, token)).Affected;
+
+    public static async Task<bool> RecheckAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
+        (await ResolveAsync(connection, transaction, includePending: false, token)).DecisionsChanged;
+
+    private static async Task<(bool Affected, bool DecisionsChanged)> ResolveAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, bool includePending, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.resolve.nominal_reference");
-        var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(Prepare, transaction: transaction,
+        var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(Prepare, new { includePending }, transaction,
             cancellationToken: token))).ToArray();
         if (affected.Length == 0)
-            return false;
+            return default;
 
         var deferred = await connection.QuerySingleAsync<long>(new CommandDefinition(
             "SELECT knowledge.stage_nominal_candidate_evidence(@CandidateBudget)",
@@ -44,9 +51,9 @@ internal static class NominalIdentityResolution
         var datedCandidates = await connection.QueryAsync<DatedAppointmentCandidate>(new CommandDefinition(ReadDatedCandidates,
             transaction: transaction, cancellationToken: token));
         var evaluation = Evaluate(candidates, datedCandidates);
-        await IdentityResolution.RefreshAsync(connection, transaction, IdentityResolution.NominalDocument, 2,
+        var changed = await IdentityResolution.RefreshAsync(connection, transaction, IdentityResolution.NominalDocument, 2,
             affected, evaluation.Candidates, token, evaluation.CompetitionScopes, evidenceRejections: evaluation.Rejections);
-        return true;
+        return (true, changed);
     }
 
     internal static (
@@ -124,13 +131,13 @@ internal static class NominalIdentityResolution
         CREATE TEMP TABLE nominal_affected_claimant (id uuid PRIMARY KEY) ON COMMIT DROP;
 
         WITH pending AS (
-            DELETE FROM knowledge.nominal_candidate_budget_recheck RETURNING claimant_id
+            DELETE FROM knowledge.nominal_candidate_budget_recheck WHERE @includePending RETURNING claimant_id
         )
         INSERT INTO nominal_changed_claimant (id)
         SELECT claimant_id FROM pending ON CONFLICT DO NOTHING;
 
         WITH pending AS (
-            UPDATE knowledge.dated_appointment_claim SET pending = false WHERE pending
+            UPDATE knowledge.dated_appointment_claim SET pending = false WHERE pending AND @includePending
             RETURNING normalized_name
         )
         INSERT INTO nominal_changed_name (name)

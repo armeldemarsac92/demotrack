@@ -64,6 +64,7 @@ internal static class CanonicalHost
             });
             worker.Services.Configure<MassTransitHostOptions>(options => options.WaitUntilStarted = true);
             worker.Services.AddHostedService<ObservationOutboxRelay>();
+            worker.Services.AddHostedService<NominalEvidenceRecheckWorker>();
             RegisterEnrichment(worker.Services);
             if (worker.Configuration.GetValue("Canonical:Enrichment:Enabled", true))
                 worker.Services.AddHostedService<CanonicalEnrichmentWorker>();
