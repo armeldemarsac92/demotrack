@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
@@ -113,7 +114,7 @@ public sealed class AssembleeHearingSearchTests
     }
 
     [Fact]
-    public async Task SearchMarksInvalidOrTruncatedResultsAndKeepsOnlyBoundedVerifiedReports()
+    public async Task SearchMarksInvalidOrTruncatedResultsAndKeepsAllVerifiedReportsOnThePage()
     {
         var rows = new[]
         {
@@ -134,15 +135,111 @@ public sealed class AssembleeHearingSearchTests
             var publishedAt = number == 108 ? "2025-01-18T15:30:00+01:00" : "2025-01-17T15:30:00+01:00";
             return (key, Notice(key, publishedAt));
         }).ToArray());
-        var handler = new SearchHandler(Page(rows.Length + 1, rows), archive);
+        var paginated = Page(rows.Length + 1, rows).Replace("</dl>",
+            """</dl><ul class="pagination-bootstrap"><li><a href="?offset=10">2</a></li></ul>""", StringComparison.Ordinal);
+        var handler = new SearchHandler(paginated, archive);
         var connector = new AssembleeHearingConnector(handler, TimeProvider.System);
 
         var result = await connector.SearchPublishedReportsAsync("Éloïse", "d’Arcy", new DateOnly(2025, 1, 16), default);
 
         Assert.True(result.Incomplete);
-        Assert.Equal(["RAPPANR5L17B0108", .. Enumerable.Range(102, 5).Select(number => $"RAPPANR5L17B{number:0000}")],
+        Assert.Equal(["RAPPANR5L17B0108", .. Enumerable.Range(102, 6).Select(number => $"RAPPANR5L17B{number:0000}")],
             result.Reports.Select(report => report.Key));
         Assert.Equal(1, handler.CatalogueRequests);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("term")]
+    [InlineData("page")]
+    [InlineData("previous link")]
+    public async Task RejectsAReportPageThatConflictsWithTheSearch(string? mismatch)
+    {
+        const string address = "https://www2.assemblee-nationale.fr/recherche/resultats_recherche";
+        const string contentQuery = """contenu:("" AND "Éloïse d’Arcy")""";
+        var pageOne = new Uri($"{address}?legislature=17&tri=date&typeDoc=rapport&query={EncodedState(contentQuery, 0)}");
+        var pageTwo = new Uri($"{pageOne.AbsoluteUri}&offset=10");
+        var otherQuery = EncodedState("""contenu:("" AND "Autre recherche")""", 0);
+        var previous = mismatch == "previous link"
+            ? new Uri(pageOne.AbsoluteUri.Replace(EncodedState(contentQuery, 0), otherQuery, StringComparison.Ordinal))
+            : pageOne;
+        var numbers = Enumerable.Range(101, 11).ToArray();
+        var archive = Archive(numbers.Select(number =>
+        {
+            var key = $"RAPPANR5L17B{number:0000}";
+            return (key, Notice(key, "2025-01-17T15:30:00+01:00"));
+        }).ToArray());
+        var firstResults = Page(100, Row("/17/rapports/r0101.asp")).Replace("<dl class=\"results\">",
+            $"""<dl class="results"><div class="alert-info"><a href="{WebUtility.HtmlEncode(pageOne.PathAndQuery)}">Rapports (11)</a></div>""",
+            StringComparison.Ordinal);
+        using var handler = new SearchHandler(firstResults, archive, new Dictionary<Uri, string>
+        {
+            [pageOne] = ReportPage(1, 1, pageTwo, changedTerm: false, numbers.Take(10).ToArray()),
+            [pageTwo] = ReportPage(2, mismatch == "page" ? 1 : 2, previous, mismatch == "term", numbers.Skip(10).ToArray())
+        });
+        var connector = new AssembleeHearingConnector(handler, TimeProvider.System);
+
+        var cutoff = new DateOnly(2025, 1, 16);
+        var through = new DateOnly(2025, 1, 18);
+        var first = await connector.SearchPublishedReportsAsync("Éloïse", "d’Arcy", cutoff, through, null, default);
+        Assert.Equal(pageOne, first.NextPage);
+        Assert.Equal(11, first.Total);
+        Assert.Empty(first.Reports);
+        Assert.Equal(0, handler.CatalogueRequests);
+
+        var reports = await connector.SearchPublishedReportsAsync("Éloïse", "d’Arcy", cutoff, through, first.NextPage, default);
+        Assert.Equal(pageTwo, reports.NextPage);
+        Assert.Equal(10, reports.Reports.Count);
+        Assert.False(reports.Incomplete);
+
+        var last = await connector.SearchPublishedReportsAsync("Éloïse", "d’Arcy", cutoff, through, reports.NextPage, default);
+        Assert.Null(last.NextPage);
+        var shouldReject = mismatch is not null;
+        Assert.Equal(shouldReject, last.Incomplete);
+        if (shouldReject)
+        {
+            Assert.Empty(last.Reports);
+            Assert.Equal(1, handler.CatalogueRequests);
+        }
+        else
+        {
+            Assert.Equal("RAPPANR5L17B0111", Assert.Single(last.Reports).Key);
+            Assert.Equal(2, handler.CatalogueRequests);
+        }
+
+        static string EncodedState(string q, int start)
+        {
+            object pageStart = start == 0 ? start : start.ToString(CultureInfo.InvariantCulture);
+            var state = JsonSerializer.SerializeToUtf8Bytes(new { q, fq = "", rows = 10, start = pageStart });
+            return Uri.EscapeDataString(Convert.ToBase64String(state));
+        }
+
+        static string ReportPage(int current, int active, Uri other, bool changedTerm, int[] numbers)
+        {
+            var query = changedTerm ? """contenu:("" AND "Autre recherche")""" : contentQuery;
+            var state = EncodedState($"typeDocument:\"rapport\" AND {query}", (current - 1) * 10);
+            var relevance = $"/recherche/resultats_recherche?legislature=17&tri=pertinence&query={state}";
+            return $"""
+            <html><body>
+              <h1>Résultats de la recherche</h1>
+              <div><p><strong>11</strong> résultats trouvés</p>
+                <ul class="pagination-bootstrap">
+                  <li class="active"><span class="current">{active}</span></li>
+                  <li><a href="{WebUtility.HtmlEncode(other.PathAndQuery)}">{3 - current}</a></li>
+                </ul>
+                <dl class="results">
+                  <div class="alert-info">
+                    <a class="disabled">17e législature (X)</a>
+                    <p class="disabled">Rapports (11)</p>
+                    <a class="disabled">Trier par date (X)</a>
+                    <a href="{WebUtility.HtmlEncode(relevance)}">Trier par pertinence</a>
+                  </div>
+                  {string.Concat(numbers.Select(number => Row($"/17/rapports/r{number:0000}.asp")))}
+                </dl>
+              </div>
+            </body></html>
+            """;
+        }
     }
 
     [Theory]
@@ -174,7 +271,8 @@ public sealed class AssembleeHearingSearchTests
     private static string Page(int count, params string[] rows) => $"""
         <html><body>
             <h1>Résultats de la recherche</h1>
-            <div><p><strong>{count}</strong> résultats trouvés</p><dl class="results">{string.Concat(rows)}</dl></div>
+            <div><p>Votre recherche porte sur : <i>&quot;Éloïse d’Arcy&quot;</i></p>
+                <p><strong>{count}</strong> résultats trouvés</p><dl class="results">{string.Concat(rows)}</dl></div>
         </body></html>
         """;
 
@@ -209,7 +307,7 @@ public sealed class AssembleeHearingSearchTests
         return buffer.ToArray();
     }
 
-    private sealed class SearchHandler(string html, byte[]? archive = null) : HttpMessageHandler, IHttpClientFactory
+    private sealed class SearchHandler(string html, byte[]? archive = null, IReadOnlyDictionary<Uri, string>? pages = null) : HttpMessageHandler, IHttpClientFactory
     {
         public int CatalogueRequests { get; private set; }
         public string? SearchBody { get; private set; }
@@ -224,6 +322,10 @@ public sealed class AssembleeHearingSearchTests
                 Assert.Equal(HttpMethod.Get, request.Method);
                 CatalogueRequests++;
                 content = new ByteArrayContent(Assert.IsType<byte[]>(archive));
+            }
+            else if (request.Method == HttpMethod.Get && pages?.TryGetValue(request.RequestUri!, out var page) == true)
+            {
+                content = new StringContent(page, Encoding.UTF8, "text/html");
             }
             else
             {
