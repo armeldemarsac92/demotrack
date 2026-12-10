@@ -1946,6 +1946,16 @@ Sur des bases PostgreSQL 18 isolées, deux dossiers synthétiques ont emprunté 
 
 La publication ordinaire a reproduit la même séquence sur une autre base avec le worker et RabbitMQ. Les sept événements publiés ont reçu un accusé de traitement dans PostgreSQL.
 
+### Réexamen des rapprochements gouvernementaux
+
+Le réexamen des rapprochements gouvernementaux vérifie les éditions DILA, JORF et HATVP avant et après l'extraction des pièces. Si un lot a été accepté entre les deux contrôles, les demandes restent dans la file et le résolveur ne modifie pas les décisions. Le passage suivant reprend les demandes lorsque les trois éditions sont projetées.
+
+Une édition d'acteurs parlementaires en attente peut masquer un rapprochement HATVP–Parlement déjà confirmé. Le réexamen conserve les demandes des dossiers qui dépendent de cette preuve. Les autres dossiers poursuivent leur résolution.
+
+Sur PostgreSQL 18.7 isolé, un verrou de test a suspendu l'extraction d'une demande synthétique pendant l'acceptation d'un lot JORF. Le binaire précédent a consommé cette demande alors que le nouveau lot attendait sa projection. Le binaire corrigé l'a conservée puis l'a traitée au réexamen suivant, après rattrapage de la projection. Le contrôle a porté sur la file durable et la reprise.
+
+Un second essai a mis en attente une édition de l'Assemblée alors qu'un rapprochement HATVP–archives de l'Assemblée était confirmé. Le filtre de réexamen a conservé la demande concernée et laissé un autre dossier poursuivre son traitement. La projection de l'édition a rétabli la preuve parlementaire, puis la demande différée a repris. Cet essai ciblait le filtre SQL et la file avec des pièces synthétiques.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

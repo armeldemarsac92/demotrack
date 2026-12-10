@@ -99,16 +99,12 @@ internal static class GovernmentIdentityProjection
                 """, new { changedNames }, transaction, cancellationToken: token));
         }
 
-        var editionsAreCurrent = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT count(*) = 3 FROM knowledge.source_projection AS edition
-            WHERE edition.source IN ('dila', 'jorf', 'hatvp')
-              AND read_model.source_edition_is_current(edition.source, edition.revision)
-            """, transaction: transaction, cancellationToken: token));
-        if (!editionsAreCurrent)
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(EditionsAreCurrent,
+                transaction: transaction, cancellationToken: token)))
             return new(false, hasParliamentaryDossiers);
 
         var scopeNames = (await connection.QueryAsync<string>(new CommandDefinition(
-            "DELETE FROM knowledge.government_identity_recheck RETURNING normalized_name",
+            "SELECT normalized_name FROM knowledge.government_identity_recheck",
             transaction: transaction, cancellationToken: token))).ToArray();
         if (scopeNames.Length == 0)
             return new(false, hasParliamentaryDossiers);
@@ -140,8 +136,10 @@ internal static class GovernmentIdentityProjection
 
         var parameters = new
         {
+            scopeNames,
             HatvpIds = evaluated.Select(match => match.Mandate.HatvpId).ToArray(),
             CanonicalIds = evaluated.Select(match => match.Appointment.Candidate.CanonicalId).ToArray(),
+            NormalizedNames = evaluated.Select(match => match.Appointment.Candidate.NormalizedName).ToArray(),
             JorfIds = evaluated.Select(match => match.Appointment.Candidate.JorfId).ToArray(),
             DilaObservations = evaluated.Select(match => match.Appointment.Candidate.DilaObservationId).ToArray(),
             JorfObservations = evaluated.Select(match => match.Appointment.Candidate.JorfObservationId).ToArray(),
@@ -153,8 +151,12 @@ internal static class GovernmentIdentityProjection
             UsesSignature = evaluated.Select(match => match.Appointment.Candidate.EffectiveOn is null).ToArray()
         };
         await connection.ExecuteAsync(new CommandDefinition(StageProofs, parameters, transaction, cancellationToken: token));
-        var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
-            new { Method, Version, scopeNames }, transaction, cancellationToken: token))).ToArray();
+        // The resolver lock serializes projections, while a connector can still accept an edition
+        // between proof reads. Keep those requests for the next projection if its evidence changed.
+        var readyNames = (await connection.QueryAsync<string>(new CommandDefinition(RestrictToReadyDossiers,
+            parameters, transaction, cancellationToken: token))).ToArray();
+        var affected = readyNames.Length == 0 ? [] : (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
+            new { Method, Version, scopeNames = readyNames }, transaction, cancellationToken: token))).ToArray();
         if (affected.Length != 0)
         {
             var decisions = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
@@ -165,8 +167,53 @@ internal static class GovernmentIdentityProjection
         }
         await connection.ExecuteAsync(new CommandDefinition("DROP TABLE government_evidence, government_candidate_evidence", transaction: transaction,
             cancellationToken: token));
+        if (readyNames.Length != 0)
+            await connection.ExecuteAsync(new CommandDefinition("""
+                DELETE FROM knowledge.government_identity_recheck WHERE normalized_name = ANY(@readyNames)
+                """, new { readyNames }, transaction, cancellationToken: token));
         return new(affected.Length != 0, hasParliamentaryDossiers);
     }
+
+    private const string EditionsAreCurrent = """
+        SELECT count(*) = 3 AS ready FROM knowledge.source_projection AS edition
+        WHERE edition.source IN ('dila', 'jorf', 'hatvp')
+          AND read_model.source_edition_is_current(edition.source, edition.revision)
+        """;
+
+    private static readonly string RestrictToReadyDossiers = $"""
+        WITH editions AS MATERIALIZED (
+            {EditionsAreCurrent}
+        ), pending_actor_sources AS MATERIALIZED (
+            SELECT accepted.key
+            FROM ingestion.source AS accepted
+            LEFT JOIN knowledge.source_projection AS projected ON projected.source = accepted.key
+            WHERE accepted.key IN ('senat', 'assemblee', 'assemblee-archives')
+              AND accepted.revision > coalesce(projected.revision, 0)
+        ), dossiers AS MATERIALIZED (
+            SELECT DISTINCT * FROM unnest(@NormalizedNames, @CanonicalIds, @HatvpIds)
+                AS dossier(normalized_name, canonical_id, hatvp_id)
+        ), waiting_names AS MATERIALIZED (
+            -- A previously confirmed parliamentary proof may be temporarily hidden by acceptance.
+            SELECT DISTINCT dossier.normalized_name
+            FROM dossiers AS dossier
+            JOIN knowledge.hatvp_parliament_active_decision_evidence AS parliament ON parliament.alias_id = dossier.hatvp_id
+            JOIN ingestion.observation AS actor ON actor.id = parliament.canonical_observation_id
+            JOIN ingestion.batch AS batch ON batch.id = actor.batch_id
+            WHERE parliament.state = 'confirmed' AND EXISTS (
+                SELECT FROM pending_actor_sources AS pending
+                WHERE pending.key = batch.source OR (batch.source = 'assemblee-archives' AND pending.key = 'assemblee')
+            )
+        ), waiting_claimants AS MATERIALIZED (
+            SELECT DISTINCT canonical_id FROM dossiers JOIN waiting_names USING (normalized_name)
+        ), discard_proofs AS (
+            DELETE FROM government_evidence WHERE canonical_id IN (SELECT canonical_id FROM waiting_claimants)
+        ), discard_candidates AS (
+            DELETE FROM government_candidate_evidence WHERE canonical_id IN (SELECT canonical_id FROM waiting_claimants)
+        )
+        SELECT normalized_name
+        FROM editions CROSS JOIN unnest(@scopeNames) AS scope(normalized_name)
+        WHERE editions.ready AND NOT EXISTS (SELECT FROM waiting_names WHERE normalized_name = scope.normalized_name)
+        """;
 
     private static Appointment? ReadAppointment(AppointmentCandidate candidate)
     {
