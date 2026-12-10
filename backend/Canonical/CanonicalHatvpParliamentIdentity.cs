@@ -88,6 +88,7 @@ internal sealed class CanonicalHatvpParliamentIdentity(
             throw new InvalidDataException("L’index HATVP contient trop peu de références parlementaires.");
 
         // Re-evaluate the membership of unchanged CSV bytes when stricter parsing rules are introduced.
+        await SetProofInputOriginAsync(connection, transaction, lease, token);
         var indexId = await StoreDocumentAsync(connection, transaction, document.Id, $"{document.Filename}:v{IndexMappingVersion}", document,
             document.Title, document.Url, ParseTime(document.CollectedAt), document.Sha256, lease, token);
         if (indexId != previous?.DocumentId)
@@ -217,6 +218,7 @@ internal sealed class CanonicalHatvpParliamentIdentity(
         if (!applicable)
             return null;
 
+        await SetProofInputOriginAsync(connection, transaction, lease, token);
         long? xmlId = null;
         var outcome = result.Outcome;
         if (result.Proof is { } proof)
@@ -304,6 +306,12 @@ internal sealed class CanonicalHatvpParliamentIdentity(
         if (lease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
     }
+
+    private static Task SetProofInputOriginAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CollectionLease? lease, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition(
+        "SELECT set_config('demotrack.hatvp_proof_input_origin', @origin, true)",
+        new { origin = lease is null ? "manual_import" : "scheduled_collection" },
+        transaction, cancellationToken: token));
 
     private static Task<bool> DocumentWithdrawnAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string[] keys, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""

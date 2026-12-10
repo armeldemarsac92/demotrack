@@ -68,8 +68,15 @@ internal static class ProviderIdentityProjection
         var subjects = affected.Subjects;
         var candidates = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition(ReadCandidates,
             new { subjects }, transaction, cancellationToken: token));
+        var collectionOrigin = publishChecks ? proofScope?.CollectionOrigin : null;
+        if (collectionOrigin is not null)
+            await SetProofCollectionOriginAsync(connection, transaction, collectionOrigin, token);
+
         await IdentityResolution.RefreshAsync(connection, transaction, method, version, affected.Claimants, candidates.AsList(),
             token, affectedSubjects: subjects);
+
+        if (collectionOrigin is not null)
+            await SetProofCollectionOriginAsync(connection, transaction, "", token);
 
         await connection.ExecuteAsync(new CommandDefinition(RecordProofs, new { subjects, method, version },
             transaction, cancellationToken: token));
@@ -88,7 +95,13 @@ internal static class ProviderIdentityProjection
     {
         public bool WholeCatalogue { get; set; }
         public Guid[] Subjects { get; set; } = [];
+        public string? CollectionOrigin { get; set; }
     }
+
+    private static Task SetProofCollectionOriginAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string origin, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition(
+        "SELECT set_config('demotrack.proof_collection_origin', @origin, true)", new { origin },
+        transaction, cancellationToken: token));
 
     private const string ReadWithdrawalScope = """
         WITH touched_references AS (
@@ -112,8 +125,8 @@ internal static class ProviderIdentityProjection
 
     private const string ReadPendingChecks = """
         WITH pending AS (
-            DELETE FROM knowledge.hatvp_parliament_recheck RETURNING reference_id
-        ), expired AS (
+            DELETE FROM knowledge.hatvp_parliament_recheck RETURNING reference_id, collection_origin
+        ), expired AS MATERIALIZED (
             SELECT proof.reference_id FROM knowledge.hatvp_parliament_active_decision_evidence AS proof
             JOIN ingestion.hatvp_parliament_reference AS reference ON reference.id = proof.reference_id
             WHERE reference.valid_until <= statement_timestamp()
@@ -129,7 +142,11 @@ internal static class ProviderIdentityProjection
                        SELECT reference_id FROM pending WHERE reference_id IS NOT NULL
                        UNION SELECT reference_id FROM expired
                    ))
-               ) END AS Subjects
+               ) END AS Subjects,
+               CASE WHEN NOT @rebuild AND NOT EXISTS (SELECT FROM expired) THEN (
+                   SELECT min(collection_origin) FROM pending
+                   HAVING count(collection_origin) = count(*) AND count(DISTINCT collection_origin) = 1
+               ) END AS CollectionOrigin
         FROM catalogue;
         """;
 

@@ -24,9 +24,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 """, new { CanonicalHatvpParliamentIdentity.Source }, transaction, cancellationToken: token)))
             return false;
 
-        if (rebuild || origin is not null)
+        var reason = rebuild ? "rebuild_repair" : origin ?? (lease is null ? "manual_proof_publication" : null);
+        if (reason is not null)
             await connection.ExecuteAsync(new CommandDefinition("SELECT set_config('demotrack.fact_origin', @reason, true)",
-                new { reason = rebuild ? "rebuild_repair" : origin }, transaction, cancellationToken: token));
+                new { reason }, transaction, cancellationToken: token));
 
         var subjects = await ProviderIdentityProjection.PublishHatvpParliamentChecksAsync(connection, transaction, token, rebuild);
         if (subjects.Length != 0)
