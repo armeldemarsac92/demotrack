@@ -24,7 +24,7 @@ internal static class ExactIdentityResolution
             ORDER BY Method, Version
             """, transaction: transaction, cancellationToken: token));
         foreach (var rule in rules)
-            await RefreshAsync(connection, transaction, rule, references: null, token);
+            await RefreshAsync(connection, transaction, rule, references: null, waitForProjection: true, token);
     }
 
     private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
@@ -52,32 +52,68 @@ internal static class ExactIdentityResolution
                     """, new { rule.Method, rule.Version, source, withdrawal.Scope, withdrawal.Key },
                     transaction, cancellationToken: token))).ToArray();
             }
-            await RefreshAsync(connection, transaction, rule, references, token);
+            await RefreshAsync(connection, transaction, rule, references, waitForProjection: withdrawal is null, token);
         }
     }
 
     private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Rule rule,
-        string[]? references, CancellationToken token)
+        string[]? references, bool waitForProjection, CancellationToken token)
     {
         if (references is { Length: 0 })
             return;
 
-        var parameters = new { rule.Method, rule.Version, references };
-        var evidence = (await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition("""
-            SELECT claimant_id AS ClaimantId, subject_id AS SubjectId, claim_observation_id AS ClaimObservationId,
-                   decision_observation_id AS DecisionObservationId, reference_id AS ReferenceId,
-                   NULL::bigint AS ContradictionObservationId
-            FROM knowledge.exact_identity_candidates(@Method, @Version, @references)
-            """, parameters, transaction, cancellationToken: token))).AsList();
-        var previous = await connection.QueryAsync<Guid>(new CommandDefinition("""
-            SELECT claimant_id FROM knowledge.identity_candidate
-            WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded'
-              AND (@references::text[] IS NULL OR reference_id = ANY(@references))
-            """, parameters, transaction, cancellationToken: token));
-        var affected = evidence.Select(proof => proof.ClaimantId).Union(previous).ToArray();
+        var inputs = (await connection.QueryAsync<ResolutionInput>(new CommandDefinition(ReadInputs,
+            new { rule.Method, rule.Version, references, waitForProjection }, transaction, cancellationToken: token))).AsList();
+        var evidence = inputs.Where(input => input.Evaluated).Select(input => new EvaluatedIdentityCandidate(
+            input.ClaimantId, input.SubjectId, input.ClaimObservationId, input.DecisionObservationId,
+            input.ReferenceId, null)).ToArray();
+        var affected = inputs.Select(input => input.ClaimantId).Distinct().ToArray();
         await IdentityResolution.RefreshAsync(connection, transaction, rule.Method, rule.Version, affected, evidence, token);
     }
 
+    // Read readiness and evidence in the same snapshot. A catalogue publication revisits the rule,
+    // while a scoped publication revisits its reference. Explicit withdrawals are applied immediately.
+    private const string ReadInputs = """
+        WITH adapters AS MATERIALIZED (
+            SELECT source, scope_is_reference
+            FROM knowledge.exact_identity_adapter
+            WHERE (method, rule_version) = (@Method, @Version) AND @waitForProjection
+        ), ready_catalogues AS MATERIALIZED (
+            SELECT 1 WHERE NOT EXISTS (
+                SELECT FROM adapters AS adapter
+                LEFT JOIN knowledge.source_projection AS projected USING (source)
+                JOIN ingestion.batch AS accepted ON accepted.source = adapter.source AND accepted.publication_scope = ''
+                    AND accepted.revision > coalesce(projected.revision, 0)
+                WHERE NOT adapter.scope_is_reference
+            )
+        ), inputs AS MATERIALIZED (
+            SELECT proof.*, true AS evaluated
+            FROM ready_catalogues
+            CROSS JOIN LATERAL knowledge.exact_identity_candidates(@Method, @Version, @references) AS proof
+            UNION ALL
+            SELECT candidate.claimant_id, candidate.subject_id, candidate.claim_observation_id,
+                   candidate.decision_observation_id, candidate.reference_id, false AS evaluated
+            FROM ready_catalogues
+            CROSS JOIN knowledge.identity_candidate AS candidate
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
+              AND (@references::text[] IS NULL OR candidate.reference_id = ANY(@references))
+        ), pending_references AS MATERIALIZED (
+            SELECT DISTINCT accepted.scope
+            FROM (SELECT DISTINCT reference_id FROM inputs) AS requested
+            JOIN ingestion.source_scope AS accepted ON accepted.scope = requested.reference_id
+            JOIN adapters AS adapter ON adapter.source = accepted.source AND adapter.scope_is_reference
+            LEFT JOIN knowledge.scope_projection AS projected
+                ON (projected.source, projected.scope) = (accepted.source, accepted.scope)
+            WHERE accepted.revision > coalesce(projected.revision, 0)
+        )
+        SELECT claimant_id AS ClaimantId, subject_id AS SubjectId, claim_observation_id AS ClaimObservationId,
+               decision_observation_id AS DecisionObservationId, reference_id AS ReferenceId, evaluated
+        FROM inputs
+        WHERE NOT EXISTS (SELECT FROM pending_references WHERE scope = inputs.reference_id)
+        """;
+
+    private sealed record ResolutionInput(Guid ClaimantId, Guid SubjectId, long ClaimObservationId, long DecisionObservationId,
+        string ReferenceId, bool Evaluated);
     private sealed record Rule(string Method, int Version);
     private sealed record Withdrawal(string Scope, string Key);
 }

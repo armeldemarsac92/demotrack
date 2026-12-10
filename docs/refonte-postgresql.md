@@ -1938,6 +1938,14 @@ La règle du commit `3358162` a été réexécutée hors ligne sur les 62 demand
 
 Trois refus portent sur la concordance des noms dans les pièces, sept sur l'impossibilité de vérifier la nomination signée au cabinet déclaré et un sur une clause individuelle qui ne corroborait pas la fonction. Pour cinq paires tirées par empreinte au sein de ces motifs, la relecture a retrouvé le localisateur d'article et la date qui avaient permis la présélection. Ce contrôle en lecture seule mesure les refus sur les pièces publiées du corpus restauré. L'inscription dans le registre durable relève du passage du worker sur la file historique.
 
+### Réexamen des identifiants exacts pendant une projection
+
+L'acceptation d'une édition peut masquer les preuves de l'édition précédente dès l'écriture du lot. Le résolveur des identifiants exacts vérifie désormais l'avancement des projections dans le même instantané PostgreSQL que les preuves et les candidats à réexaminer. Une source de catalogue en attente diffère sa règle jusqu'à la projection du catalogue. Pour une source qui publie par identifiant exact, l'attente porte uniquement sur l'identifiant concerné. Dans cet intervalle, une décision de rapprochement peut rester confirmée dans le registre et sa preuve rester indisponible en lecture publique.
+
+Sur des bases PostgreSQL 18 isolées, deux dossiers synthétiques ont emprunté les adaptateurs SIREN du répertoire HATVP et de l'Annuaire des entreprises. Avec le binaire précédent, la reconstruction de chaque source pendant l'attente de l'autre enregistrait la fin de confirmations encore susceptibles d'être corroborées. Avec la correction, chaque décision en attente a conservé son état sans nouvelle transition et sa preuve était masquée. La mise à jour d'un autre SIREN a abouti pendant l'attente de la fiche du premier. La reprise de projection a publié la paire munie de ses nouvelles pièces et a écarté la paire dont le répertoire ne contenait plus l'inscription. Un retrait explicite de l'Annuaire a aussi fermé le rapprochement visé pendant qu'un catalogue attendait sa projection.
+
+La publication ordinaire a reproduit la même séquence sur une autre base avec le worker et RabbitMQ. Les sept événements publiés ont reçu un accusé de traitement dans PostgreSQL.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
