@@ -1914,6 +1914,30 @@ Sur l'autre pile, l'export de l'Assemblée a fourni 37 112 éléments, dont tr
 
 La revue statique des entrées de collecte, de la CLI et du magasin d'observations a vérifié la désactivation des sources historiques `biographies`, `documented-transitions` et `wikidata`. Les fichiers de sélection historique sont rangés dans les données de qualification. Sur le corpus restauré, aucun de ces trois programmes n'a d'échéance enregistrée. La base conserve deux éditions de `biographies`, pour dix observations historiques.
 
+### Vérification des correspondances du corpus restauré
+
+Sur le corpus restauré à la migration 264, l'échantillon retient les deux premières confirmations de chaque méthode, avec une seule lorsque la méthode ne compte qu'une confirmation. Les paires sont ordonnées par l'empreinte MD5 des deux identifiants d'observation séparés par un deux-points, puis par ces identifiants et la version de règle en cas d'égalité. Les trois cas ambigus sont inclus en entier. La lecture recoupe les identifiants, fonctions et dates qui fondent la décision dans les pièces d'origine ou les sources officielles de contrôle.
+
+| Méthode | Confirmations en base | Paires corroborées dans l'échantillon | Contrôle |
+|---|---:|---:|---|
+| `documented_lobbying_career` | 15 | 2 | Les fonctions passées concordent avec les nominations. Une publication indépendante confirme la prise de fonction privée annoncée dans un avis. |
+| `exact_hatvp_parliament_declaration` | 55 | 2 | L'index associe chaque XML au bon identifiant parlementaire. Les UUID et versions concordent. Les deux XML et l'index correspondent aux empreintes archivées. |
+| `exact_legal_unit_siren` | 140 | 2 | Chaque SIREN désigne une seule unité dans l'Annuaire. Dénomination, forme juridique et état administratif concordent. Une autre édition du registre HATVP contient les deux mêmes identifiants et dénominations. |
+| `exact_provider_id` | 447 | 2 | Les identifiants de l'Assemblée concordent entre les éditions et les fiches publiques confirment les identités. |
+| `exact_regional_council` | 1 | 1 | Le répertoire national et les données de l'Île-de-France décrivent le même conseil régional, dont le code est confirmé par l'Insee. |
+| `government_appointment` | 11 | 2 | Les déclarations HATVP et les affectations DILA concordent sur les fonctions et les ministères. Le début déclaré concorde avec la signature du décret. |
+| `named_document_citation` | 1 | 1 | Le nouvel avis cite l'avis antérieur par son numéro, sa date et son titulaire. Les deux PDF confirment les fonctions et la période. |
+| `nominal_document` | 85 | 2 | Une affectation DILA cite la nomination exacte. L'autre avis HATVP concorde avec le rôle, l'autorité signataire et le début du mandat dans l'arrêté. |
+| `official_position_affiliation` | 191 | 2 | Les noms normalisés, le mandat, le code régional et le début du mandat le 2 juillet 2021 concordent entre le Répertoire national des élus et les données régionales. |
+
+Les 16 confirmations examinées sont corroborées. L'échantillon couvre les neuf méthodes qui comptent au moins une confirmation. Il donne un décompte des écarts sur les dossiers relus, à partir de 946 confirmations enregistrées. Les consultations des sources ont vérifié le contenu des dossiers. Seules certaines pièces ont pu être vérifiées à l'octet près. [Données HATVP](https://www.hatvp.fr/open-data/) · [Données de l'Assemblée nationale](https://data.assemblee-nationale.fr/acteurs/deputes-en-exercice) · [Données de l'Île-de-France](https://opendata.iledefrance.fr/explore/dataset/liste-des-conseillers-regionaux/table/) · [Référentiel Insee](https://www.insee.fr/fr/metadonnees/geographie/region/11-ile-de-france) · [API Recherche d'entreprises](https://recherche-entreprises.api.gouv.fr/docs/)
+
+Les deux confirmations nominatives et les trois ambiguïtés ont été vérifiées dans les pièces référencées. Le stock JORF du 8 novembre a l'empreinte archivée `6e09df4105f15b62ff363c74c39637e1c9007a801aa8cca2f4bbeddb27edeb1a`. Les articles et les versions de texte y ont été relus avec les PDF HATVP dont les empreintes concordent et l'édition DILA du 7 décembre, dont le JSON a l'empreinte attendue. Le registre propose le même acte pour trois identités sources distinctes portant le même nom. Les trois avis donnent la même date de début et deux dates de fin, à un jour d'écart. Aucun lien nominatif de ces trois paires n'est publié. [Stock officiel JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/) · [Catalogue des avis HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/)
+
+La règle du commit `3358162` a été réexécutée hors ligne sur les 62 demandes de corroboration à date précise, à partir des entrées admissibles de l'édition JORF publiée. La présélection a retenu 45 paires pour 44 demandes. Les 18 autres demandes n'ont fourni aucune paire admissible. Aucun cas n'a été différé par le plafond de candidats. Parmi les 45 paires, 31 avaient déjà été confirmées, trois étaient ambiguës et 11 ont été écartées avant l'enregistrement d'un candidat. Ces dernières concernent dix demandes, huit identités sources et onze actes.
+
+Trois refus portent sur la concordance des noms dans les pièces, sept sur l'impossibilité de vérifier la nomination signée au cabinet déclaré et un sur une clause individuelle qui ne corroborait pas la fonction. Pour cinq paires tirées par empreinte au sein de ces motifs, la relecture a retrouvé le localisateur d'article et la date qui avaient permis la présélection. Ce contrôle en lecture seule mesure les refus sur les pièces publiées du corpus restauré. L'inscription dans le registre durable relève du passage du worker sur la file historique.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
