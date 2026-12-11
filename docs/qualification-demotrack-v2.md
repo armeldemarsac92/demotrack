@@ -180,6 +180,25 @@ Les demandes contenaient 27 fragments littéraux. Les huit réponses sont compl�
 
 L’avis numérisé 2026-198 constitue une épreuve à part. La lecture visuelle confirme deux fonctions et un projet. Le connecteur PDF ne trouve aucun texte dans les quatre pages. En qualification, la même demande est passée de `transfer-pending` à `unreadable` après la correction. La tentative de reprise d’une ancienne réponse conserve l’issue d’entrée modifiée, vérifiée par un test. Aucun appel n’a été ajouté au journal et les images sont restées locales. Cette série ne couvre encore ni les avis sans constat ni les éditions multiples. Les relevés sont conservés dans `hatvp-difficult-p7-qualification.tar.gz`.
 
+### Comparaison du modèle et de l’effort de raisonnement
+
+Cinq avis difficiles totalisant 25 épisodes annotés reprennent leurs requêtes archivées de la consigne 7. Les 18 fragments autorisés, les 30 codes proposés, les consignes, le schéma strict et le plafond de 8 000 jetons de sortie sont identiques dans les quatre variantes. La comparaison fait varier le modèle et l’effort de raisonnement. La base conserve les réponses et observations privées. Les évaluateurs ont reçu les sorties sous des lettres réordonnées par avis. Une observation matériellement correcte conserve le titulaire, le rôle, la modalité, le rattachement établi et les dates à la précision d’origine. Les localisateurs sont décomptés séparément. [Cadre d’usage des avis HATVP](https://www.hatvp.fr/mentions-legales/)
+
+| Modèle | Effort | Épisodes retrouvés sur 25 | Épisodes matériellement corrects sur 25 | Lignes supplémentaires | Positions avec une ancre résolue | Coût des cinq avis | Médiane CLI |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GPT-6 Luna | `low` | 23 | 14 | 1 | 22/24 | 0,0059908 USD | 13,698 s |
+| GPT-6 Luna | `high` | 15 | 11 | 1 | 15/16 | 0,0180053 USD | 37,210 s |
+| GPT-6.2 Sol | `high` | 25 | 19 | 2 | 27/27 | 0,1941360 USD | 29,364 s |
+| GPT-6.3 Astra | `high` | 25 | 20 | 4 | 29/29 | 0,4884640 USD | 16,441 s |
+
+Luna `high` a consommé la totalité du plafond sur l’avis 2023-173 en jetons de raisonnement et a produit une réponse incomplète. Sur les quatre avis qu’il termine, il retrouve quinze épisodes et en décrit correctement onze. Pour les mêmes avis, Luna `low` en retrouve seize et en décrit correctement treize.
+
+Sol et Astra ont tous deux retrouvé les mandats municipaux absents de Luna `low` dans l’avis 2024-36. Ils ont proposé un épisode ministériel supplémentaire dans l’avis 2022-135 en traitant la renomination comme une interruption de la fonction. Astra a un épisode matériellement correct de plus que Sol et deux lignes supplémentaires de plus. Son coût total représente 2,52 fois celui de Sol. Les tarifs et l’usage réel du projet sont distingués. [Tarifs Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) · [Tarifs Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) · [Tarifs Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+
+Les quinze appels supplémentaires coûtent 0,7006053 USD. Les latences historiques de Luna `low` viennent d’un parcours en série. Les autres variantes ont été lancées par lots de cinq avis. Les observations des 19 réponses complètes ont zéro publication et zéro événement de projection. Le corpus sélectionne des difficultés déjà observées. Les résultats décrivent ce corpus de qualification et ne suffisent pas à généraliser un nouveau modèle.
+
+Un essai séparé réutilise la requête Luna `high` sur l’avis 2023-173 avec un plafond de 16 000 jetons. L’API termine avec 10 907 jetons de sortie dont 8 722 de raisonnement. La réponse contient les sept épisodes identifiables et une ligne supplémentaire, qui isole la mission financière du rôle commun. Deux bornes d’une succession restent attribuées à des postes individuels. L’appel prend 67,415 s et coûte 0,0059731 USD. Le journal parisien totalise 151 tentatives, 0,8358557 USD réglés et zéro réservation. Les contrôles et les notes d’évaluation sont conservés dans `hatvp-model-effort-qualification.tar.gz`.
+
 ### Référentiel PostgreSQL des types de fonctions
 
 `ingestion.position_type` contient les codes, les libellés, leur clé normalisée et leur origine. La migration reprend les types des observations historiques et initialise le vocabulaire commun. Les nouvelles requêtes Responses joignent les codes et les libellés du référentiel au document. Le schéma demande un code existant ou un nouveau libellé générique. PostgreSQL réutilise le type si le libellé normalisé existe déjà. Toute création et sa première observation sont enregistrées dans la même transaction. Une proposition de type disparaît du référentiel lorsque sa dernière observation est effacée. Les réponses déjà conservées se rejouent avec leur demande d’origine.
