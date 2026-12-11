@@ -117,9 +117,13 @@ internal static class LobbyingDocumentaryIdentityProjection
             var candidates = (await evaluated.ReadAsync<EvaluatedIdentityCandidate>()).AsList();
             var competitionScopes = (await evaluated.ReadAsync<(long ClaimId, long DecisionId, string? CompetitionScope)>())
                 .ToDictionary(row => (row.ClaimId, row.DecisionId), row => row.CompetitionScope);
+            // The resolver lock keeps this boundary stable through the shared transition write.
+            var previousTransitionId = await connection.ExecuteScalarAsync<long>(new CommandDefinition(
+                "SELECT coalesce(max(id), 0) FROM knowledge.identity_resolution_transition",
+                transaction: transaction, cancellationToken: token));
             await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, affected, candidates, token, competitionScopes);
             var changedAliases = (await connection.QueryAsync<Guid>(new CommandDefinition(RecordProofs + ReadChangedProofAliases,
-                parameters, transaction, cancellationToken: token))).ToArray();
+                new { Method, Version, previousTransitionId }, transaction, cancellationToken: token))).ToArray();
             if (changedAliases.Length != 0)
                 await connection.ExecuteAsync(new CommandDefinition(
                     ReconcileChangedProofs,
@@ -288,10 +292,11 @@ internal static class LobbyingDocumentaryIdentityProjection
                proof.legal_organization_observation_id, proof.branch_relationship_observation_id,
                knowledge.lobbying_identity_proof_fingerprint(proof.evidence, proof.planned_position_observation_id,
                    proof.planned_organization_observation_id, proof.legal_organization_observation_id,
-                   proof.branch_relationship_observation_id) AS proof_fingerprint
+                   proof.branch_relationship_observation_id) AS proof_fingerprint,
+               proof.identity_dependencies
         FROM knowledge.stage_lobbying_career_candidates(
             @PublicationSource, @PublicationScope, @PublicationRevision, @PreviousRevision, @Mentions,
-            @governmentRefresh, scope_government_requests => true) AS proof;
+            @governmentRefresh, scope_government_requests => true, record_identity_dependencies => true) AS proof;
 
         WITH request_scope AS MATERIALIZED (
             SELECT scope.*, CASE WHEN scope.stage_is_current AND stage.arbitration_initialized
@@ -547,6 +552,12 @@ internal static class LobbyingDocumentaryIdentityProjection
         FROM lobbying_documentary_transitions
         WHERE legal_organization_observation_id IS NOT NULL
         ON CONFLICT DO NOTHING;
+
+        INSERT INTO knowledge.identity_resolution_dependency (transition_id, supporting_transition_id)
+        SELECT recorded.id, support.id
+        FROM lobbying_documentary_transitions AS recorded
+        CROSS JOIN LATERAL unnest(recorded.identity_dependencies) AS support(id)
+        WHERE recorded.id > @previousTransitionId;
         """;
 
     private const string CaptureConfirmedProofs = """

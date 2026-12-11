@@ -270,6 +270,10 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                    triggering_batch_origin AS TriggeringBatchOrigin, count(*) AS Count,
                    count(*) FILTER (WHERE has_operator_input) AS CountWithOperatorInput,
                    count(*) FILTER (WHERE has_unknown_input_origin) AS CountWithUnknownInputOrigin,
+                   count(*) FILTER (WHERE EXISTS (
+                       SELECT FROM knowledge.identity_resolution_dependency AS dependency
+                       WHERE dependency.transition_id = provenance.transition_id
+                   )) AS CountWithRecordedIdentityDependencies,
                    count(*) FILTER (WHERE automatic_trigger) AS CountWithAutomaticTrigger,
                    count(*) FILTER (WHERE proof_collection_origin = 'scheduled_collection') AS CountFromScheduledProofCollection,
                    count(*) FILTER (WHERE proof_collection_origin = 'manual_import') AS CountFromManualProofCollection,
@@ -277,7 +281,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                    count(*) FILTER (WHERE discovery_origin = 'operator_assisted') AS CountWithOperatorInvolvement,
                    count(*) FILTER (WHERE discovery_origin = 'reassessment') AS CountDuringReassessment,
                    count(*) FILTER (WHERE discovery_origin = 'undetermined') AS CountWithUndeterminedDiscoveryOrigin
-            FROM knowledge.identity_first_confirmation_provenance
+            FROM knowledge.identity_first_confirmation_provenance AS provenance
             GROUP BY method, origin, triggering_source, triggering_batch_origin
             ORDER BY method, origin, triggering_source, triggering_batch_origin;
 
@@ -593,7 +597,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record IdentityFirstConfirmationCount(string Method, string? Origin, string? TriggeringSource,
         string? TriggeringBatchOrigin, long Count, long CountWithOperatorInput, long CountWithUnknownInputOrigin,
-        long CountWithAutomaticTrigger, long CountFromScheduledProofCollection, long CountFromManualProofCollection,
+        long CountWithRecordedIdentityDependencies, long CountWithAutomaticTrigger,
+        long CountFromScheduledProofCollection, long CountFromManualProofCollection,
         long CountDocumentedAutomatic,
         long CountWithOperatorInvolvement, long CountDuringReassessment, long CountWithUndeterminedDiscoveryOrigin);
 

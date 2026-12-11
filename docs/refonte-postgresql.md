@@ -1980,6 +1980,14 @@ Sept scénarios synthétiques sur PostgreSQL 18.7 ont comparé le rapport avant 
 
 Deux contrôles supplémentaires ont associé une déclaration parlementaire à la transition d’un autre rapprochement. Le rapport a conservé le classement des deux premières confirmations valides en vérifiant aussi la méthode, sa version et les deux observations de la paire.
 
+### Décisions d’identité utilisées par les carrières de cabinet
+
+La migration 281 permet d’associer à une nouvelle transition de carrière les transitions d’identité qui étayent le rattachement de la nomination. Le projecteur relève ces décisions dans la requête PostgreSQL qui prépare les candidats. Il retrouve la décision nominale directe ou la décision gouvernementale portée par la déclaration HATVP lorsque l’alias public est l’observation JORF. Les preuves datées indépendantes d’un rapprochement d’identité suivent leur propre chaîne.
+
+Le rapport `canonical quality` compte ces dépendances pour les premières confirmations. Sur le corpus restauré, quatorze des quinze carrières ont une nomination rattachée par un lien nominal projeté. L’historique conserve leur provenance intermédiaire comme indéterminée. La projection courante établit les liens disponibles aujourd’hui, et l’enregistrement de la dépendance commence à la prochaine nouvelle transition.
+
+Sur PostgreSQL 18.7, cinq dossiers synthétiques ont exercé la sélection finale des preuves, le résolveur et l’écriture des décisions. La génération amont des candidats a été remplacée pour l’essai. Le rapport a compté deux dépendances, l’une vers une décision nominale et l’autre vers une décision gouvernementale sur la déclaration HATVP. Le rejeu a conservé les deux dépendances et la transition historique. Les signatures de préparation utilisées par les workers précédents ont aussi été exécutées sur une base vierge.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
