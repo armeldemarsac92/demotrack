@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Demotrack.Canonical;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
@@ -107,7 +108,22 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         url.AbsolutePath.StartsWith("/wordpress/wp-content/uploads/", StringComparison.Ordinal) &&
         url.AbsolutePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
 
-    public async Task<HatvpMobilityOpinion> ReadAsync(Uri url, string number, DateOnly opinionOn, CancellationToken token)
+    public Task<HatvpMobilityOpinion> ReadAsync(Uri url, string number, DateOnly opinionOn, CancellationToken token) =>
+        ReadPdfAsync(url, (document, sha256, collectedAt, readToken) => new HatvpMobilityOpinion(sha256, collectedAt,
+            document is null ? null : Extract(ReadPage(document, 1, readToken), number, opinionOn,
+                index => index <= document.NumberOfPages ? ReadPage(document, index, readToken) : null),
+            IsAvailable: document is not null), token);
+
+    public Task<(MobilityDocumentReadingDocument? Document, HatvpMobilityOpinion? Unavailable)> ReadDocumentAsync(
+        EthicsOpinionObservation opinion, CancellationToken token) => ReadPdfAsync<(MobilityDocumentReadingDocument?, HatvpMobilityOpinion?)>(
+            new Uri(opinion.ReferenceUrl), (document, sha256, collectedAt, readToken) => document is null
+                ? ((MobilityDocumentReadingDocument?)null, new HatvpMobilityOpinion(sha256, collectedAt, null, IsAvailable: false))
+                : (new MobilityDocumentReadingDocument(opinion, sha256, collectedAt,
+                    Enumerable.Range(1, document.NumberOfPages).Select(index => ReadPage(document, index, readToken)).ToArray()),
+                    (HatvpMobilityOpinion?)null), token);
+
+    private async Task<T> ReadPdfAsync<T>(Uri url, Func<PdfDocument?, string, DateTimeOffset, CancellationToken, T> read,
+        CancellationToken token)
     {
         if (!IsOfficialPdf(url))
             throw new InvalidDataException("Le lien du catalogue ne désigne pas un PDF officiel de la HATVP.");
@@ -121,7 +137,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             throw new InvalidDataException("Le lien de l’avis HATVP a été redirigé.");
 
         if (response.StatusCode is HttpStatusCode.Gone or HttpStatusCode.NotFound)
-            return new HatvpMobilityOpinion(Hash(Encoding.UTF8.GetBytes($"{url}:unavailable")), collectedAt, null, IsAvailable: false);
+            return read(null, Hash(Encoding.UTF8.GetBytes($"{url}:unavailable")), collectedAt, timeout.Token);
 
         response.EnsureSuccessStatusCode();
         if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType != "application/pdf")
@@ -136,20 +152,20 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             if (pdf.NumberOfPages is < 1 or > 32)
                 throw new InvalidDataException("La pagination de l’avis HATVP dépasse les limites de lecture.");
 
-            var page = ContentOrderTextExtractor.GetText(pdf.GetPage(1), true);
+            var result = read(pdf, Hash(payload), collectedAt, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
-            var subject = Extract(page, number, opinionOn, pdf.NumberOfPages < 2 ? null : index =>
-            {
-                timeout.Token.ThrowIfCancellationRequested();
-                return index <= pdf.NumberOfPages ? ContentOrderTextExtractor.GetText(pdf.GetPage(index), true) : null;
-            });
-            timeout.Token.ThrowIfCancellationRequested();
-            return new HatvpMobilityOpinion(Hash(payload), collectedAt, subject);
+            return result;
         }
         catch (Exception error) when (error is PdfDocumentFormatException or PdfDocumentEncryptedException or RegexMatchTimeoutException)
         {
             throw new InvalidDataException("Le PDF de l’avis HATVP ne permet pas une lecture documentaire fiable.", error);
         }
+    }
+
+    private static string ReadPage(PdfDocument document, int index, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return ContentOrderTextExtractor.GetText(document.GetPage(index), true);
     }
 
     internal static HatvpMobilitySubject? Extract(string page, string number, DateOnly opinionOn, Func<int, string?>? readEvidencePage = null)

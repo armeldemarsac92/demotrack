@@ -47,17 +47,69 @@ internal sealed partial class SnapshotStore
             transaction, cancellationToken: token));
 
     public Task<SnapshotResult> AcceptEvidenceAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
-        long catalogueObservationId, DateOnly opinionOn, CancellationToken token)
+        long catalogueObservationId, DateOnly opinionOn, CancellationToken token, Guid? analysisAttemptId = null)
     {
         if (snapshot.Source != claim.Kind || snapshot.PublicationScope != claim.RequestKey)
             throw new ArgumentException("Le document ne correspond pas à la demande d’enrichissement.", nameof(snapshot));
 
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken),
-            token, claim, supportingEvidence: new EvidenceCatalogueReference(catalogueObservationId, opinionOn));
+            token, claim, supportingEvidence: new EvidenceCatalogueReference(catalogueObservationId, opinionOn, analysisAttemptId));
     }
 
-    private sealed record EvidenceCatalogueReference(long ObservationId, DateOnly OpinionOn);
+    private sealed record EvidenceCatalogueReference(long ObservationId, DateOnly OpinionOn, Guid? AnalysisAttemptId);
+
+    private static Task<bool> IsAnalysisCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid attemptId, EvidenceCatalogueReference support, EnrichmentClaim claim, ObservationDocument document,
+        CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
+        SELECT EXISTS (
+            SELECT FROM knowledge.document_analysis_binding AS binding
+            JOIN knowledge.document_analysis_attempt AS analysis ON analysis.id = binding.attempt_id
+            WHERE binding.attempt_id = @attemptId AND binding.catalogue_observation_id = @ObservationId
+              AND (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation,
+                  binding.document_sha256, binding.document_version) =
+                  (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @Sha256, @Version)
+              AND analysis.validation_outcome = 'observations'
+        )
+        """, new
+        {
+            attemptId,
+            support.ObservationId,
+            claim.Kind,
+            claim.RequestKey,
+            claim.InputRevision,
+            claim.DocumentaryGeneration,
+            document.Sha256,
+            document.Version
+        }, transaction, cancellationToken: token));
+
+    private static Task<int> RecordAnalysisAdmissionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid attemptId, Guid batchId, EvidenceCatalogueReference support, EnrichmentClaim claim,
+        ObservationDocument document, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition("""
+        UPDATE knowledge.document_analysis_binding
+        SET admitted_batch_id = @batchId, admitted_at = statement_timestamp()
+        WHERE attempt_id = @attemptId AND catalogue_observation_id = @ObservationId
+          AND (kind, request_key, input_revision, documentary_generation, document_sha256, document_version) =
+              (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @Sha256, @Version)
+          AND NOT EXISTS (
+              SELECT FROM knowledge.document_analysis_binding AS previous
+              WHERE (previous.catalogue_observation_id, previous.kind, previous.request_key,
+                  previous.documentary_generation, previous.document_sha256, previous.document_version) =
+                  (@ObservationId, @Kind, @RequestKey, @DocumentaryGeneration, @Sha256, @Version)
+                AND previous.admitted_batch_id IS NOT NULL
+          )
+        """, new
+        {
+            attemptId,
+            batchId,
+            support.ObservationId,
+            claim.Kind,
+            claim.RequestKey,
+            claim.InputRevision,
+            claim.DocumentaryGeneration,
+            document.Sha256,
+            document.Version
+        }, transaction, cancellationToken: token));
 
     private const string EvidenceIsCurrent = """
         SELECT EXISTS (

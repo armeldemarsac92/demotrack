@@ -362,6 +362,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             }
             if (collectionLease is not null)
                 await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, cancellationToken);
+            if (recordOrigin && result.BatchId is { } appliedBatch && claim is not null &&
+                supportingEvidence is { AnalysisAttemptId: { } attemptId } analysis)
+                await RecordAnalysisAdmissionAsync(connection, transaction, attemptId, appliedBatch, analysis, claim,
+                    snapshot.Document, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return result;
         }
@@ -392,6 +396,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (supportingEvidence is { } support && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             EvidenceIsCurrent, new { support.ObservationId, support.OpinionOn, scope, snapshot.Document.Url }, transaction,
             cancellationToken: cancellationToken)))
+            return new SnapshotResult(null, revision, "superseded", 0);
+
+        if (claim is not null && supportingEvidence is { AnalysisAttemptId: { } attempt } analysisSupport &&
+            !await IsAnalysisCurrentAsync(connection, transaction, attempt, analysisSupport, claim, snapshot.Document, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
 
         if (rne)

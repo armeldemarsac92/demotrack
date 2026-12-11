@@ -5,7 +5,7 @@ using Npgsql;
 namespace Demotrack.Canonical;
 
 internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource,
-    HatvpMobilityOpinionObservations opinions, SnapshotStore snapshots) : IEnrichmentProvider
+    HatvpMobilityOpinionObservations opinions, SnapshotStore snapshots, MobilityReadingPilotRun pilot) : IEnrichmentProvider
 {
     public string Kind => HatvpMobilityOpinionObservations.Source;
 
@@ -22,6 +22,9 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             entry.Category, entry.Outcome, entry.ReferenceUrl);
         if (!HatvpMobilityOpinionObservations.IsCandidate(opinion))
             return new EnrichmentResult("unsupported");
+
+        if (pilot.Matches(claim.RequestKey))
+            return await pilot.ObserveAsync(opinion, claim, entry.ObservationId, token);
 
         var snapshot = await opinions.ReadAsync(opinion, token);
         var stored = await snapshots.AcceptEvidenceAsync(snapshot, claim, entry.ObservationId, entry.OpinionOn, token);

@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -39,10 +40,22 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         var priority = mobility
             ? "request.priority::bigint + coalesce((SELECT lead.bonus FROM evidence_priority AS lead WHERE lead.request_key = request.request_key), 0)"
             : "request.priority";
+        var budgetReady = mobility ? """
+                  OR (request.analysis_budget_wait_usd IS NOT NULL AND (
+                      COALESCE((SELECT budget.settled_usd + budget.reserved_usd
+                                FROM knowledge.document_analysis_daily_budget AS budget
+                                WHERE budget.budget_day = (statement_timestamp() AT TIME ZONE 'Europe/Paris')::date), 0)
+                          + request.analysis_budget_wait_usd <= @DailyLimitUsd
+                      OR EXISTS (SELECT FROM knowledge.document_analysis_attempt AS analysis
+                                 WHERE analysis.reuse_key = request.analysis_budget_wait_key
+                                   AND analysis.status IN ('submission_started', 'response_received', 'outcome_unknown', 'permanent_failure'))
+                  ))
+            """ : "";
         return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition($"""
             WITH {documentaryPriority}candidate AS (
                 SELECT request.kind, request.request_key FROM knowledge.enrichment_request AS request
-                WHERE request.kind = @Kind AND request.next_attempt_at <= statement_timestamp()
+                WHERE request.kind = @Kind AND (request.next_attempt_at <= statement_timestamp()
+                  {budgetReady})
                   AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
                   AND NOT EXISTS (
                       SELECT 1 FROM knowledge.enrichment_provider_cooldown
@@ -61,7 +74,9 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                     next_attempt_at = CASE WHEN attempts < @MaxAttempts THEN next_attempt_at END,
                     outcome = CASE WHEN attempts >= @MaxAttempts THEN 'lease_expired' ELSE outcome END,
                     continuation = CASE WHEN attempts < @MaxAttempts THEN continuation END,
-                    attempts = LEAST(attempts + 1, @MaxAttempts)
+                    attempts = LEAST(attempts + 1, @MaxAttempts),
+                    analysis_budget_wait_usd = NULL,
+                    analysis_budget_wait_key = NULL
                 FROM candidate
                 WHERE (request.kind, request.request_key) = (candidate.kind, candidate.request_key)
                 RETURNING request.kind, request.request_key, request.input_revision, request.attempts, request.lease_token,
@@ -74,6 +89,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             """, new
         {
             Kind = kind, Provider = provider, UseCollectionCooldown = UsesCollectionCooldown(provider),
+            DocumentAnalysisStore.DailyLimitUsd,
             LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
         },
             cancellationToken: cancellationToken));

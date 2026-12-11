@@ -109,6 +109,12 @@ internal static class CanonicalHost
         services.AddSingleton<CanonicalBodaccMandates>();
         services.AddSingleton<HatvpMobilityOpinionConnector>();
         services.AddSingleton<HatvpMobilityOpinionObservations>();
+        services.AddSingleton<MobilityReadingPilot>();
+        services.AddSingleton<MobilityReadingPilotRun>();
+        services.AddSingleton<MobilityResponsesClient>();
+        services.AddSingleton<DocumentAnalysisStore>();
+        services.AddHttpClient(MobilityResponsesClient.ClientName, http => http.Timeout = TimeSpan.FromSeconds(75))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddSingleton<EmployerAffiliationConnector>();
         services.AddSingleton<AssembleeHearingConnector>();
         services.AddSingleton<SenatHearingObservations>();
