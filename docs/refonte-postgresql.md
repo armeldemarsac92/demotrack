@@ -2012,6 +2012,10 @@ Le catalogue des avis, passé en révision 4 avec 855 entrées et son reçu Rabb
 
 La projection du catalogue éthique a enregistré 15 transitions de carrière de « confirmé » à « remplacé ». Les archives de ces décisions reposent sur huit actes du JORF en révision 9, toujours présents dans les observations. Le contrôle de publication suspendait leur usage tant que la révision 10 était en attente. L’arbitrage a traité cette indisponibilité comme une perte de preuve. La projection du JORF a ensuite enregistré un échec. La base d’origine conservait ses 15 décisions confirmées au contrôle final.
 
+La migration 284 conserve une demande durable de réexamen des carrières lorsqu’une édition de leurs sources est en attente. Le contrôle couvre les éditions globales et les remplacements de périmètres déjà projetés. Une acceptation concurrente annule dans la transaction les écritures provisoires de décision, de file et de graphe. La dernière projection requise relance l’arbitrage complet et, si nécessaire, la réparation du graphe. Les règles de visibilité et de retrait s’appliquent pendant l’attente.
+
+Sur une nouvelle copie intégrale, le worker corrigé a collecté le même catalogue de 855 avis, avec la même empreinte SHA-256. Le test a laissé le JORF en révision projetée 9 et limité le planificateur au catalogue éthique. Le lot a reçu son acquittement et ouvert les mêmes 12 demandes. Les 15 rapprochements sont restés confirmés, sans nouvelle transition de carrière, et la demande de réexamen a été enregistrée. Sur des données synthétiques en PostgreSQL 18.7, la projection qui achève une mise à jour reprend l’arbitrage et clôt une décision réellement dépourvue de preuve. Les contrôles couvrent aussi un changement d’édition pendant le calcul, un remplacement de périmètre, un retrait, une exclusion et la reprise de la réparation de graphe.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

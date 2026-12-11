@@ -10,6 +10,7 @@ internal static class LobbyingDocumentaryIdentityProjection
     private const string Method = IdentityResolution.DocumentedLobbyingCareer;
     private const int Version = 1;
     private const int EmployerLookupPriority = 90;
+    private const string StagedCareerSavepoint = "staged_lobbying_careers";
 
     private static bool UsesSource(string source) => source is
         LobbyingConnector.Source or HistoricalManualSources.DocumentedTransitions or JorfConnector.Source
@@ -22,7 +23,9 @@ internal static class LobbyingDocumentaryIdentityProjection
         ObservationBatchAccepted message, string scope, long previousRevision, bool upstreamChanged,
         CancellationToken token, bool rebuild = false)
     {
-        if (upstreamChanged || (scope.Length == 0 && UsesSource(message.Source)))
+        if (upstreamChanged || (scope.Length == 0 && UsesSource(message.Source)) ||
+            ((scope.Length == 0 || previousRevision != 0) &&
+             await ResumesDeferredRefreshAsync(connection, transaction, message.Source, token)))
         {
             await RefreshAsync(connection, transaction, token, rebuild);
             return;
@@ -81,6 +84,23 @@ internal static class LobbyingDocumentaryIdentityProjection
     private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         CancellationToken token, bool rebuild, ReportPublication? publication, bool governmentRefresh = false)
     {
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
+        var deferredRepair = await connection.QuerySingleOrDefaultAsync<bool?>(new CommandDefinition(
+            "SELECT repair_graph FROM knowledge.lobbying_career_recheck",
+            transaction: transaction, cancellationToken: token));
+        var repairGraph = rebuild || deferredRepair == true;
+        if (await PublicationPendingAsync(connection, transaction, token))
+        {
+            await DeferRefreshAsync(connection, transaction, repairGraph, token);
+            return;
+        }
+
+        // A deferred recheck covers changes from more than the publication that resumes it.
+        if (deferredRepair.HasValue)
+        {
+            publication = null;
+            governmentRefresh = false;
+        }
         var parameters = new
         {
             Method, Version, EmployerLookupPriority, EmployerAffiliationConnector.Source,
@@ -91,7 +111,7 @@ internal static class LobbyingDocumentaryIdentityProjection
             Mentions = publication?.Mentions ?? [],
             governmentRefresh
         };
-        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
+        await transaction.SaveAsync(StagedCareerSavepoint, token);
         using (var stage = Telemetry.Activities.StartActivity("canonical.resolve.documentary_candidates"))
         {
             var counts = await connection.QuerySingleAsync<StagedProofCounts>(new CommandDefinition(
@@ -133,10 +153,57 @@ internal static class LobbyingDocumentaryIdentityProjection
         await connection.ExecuteAsync(new CommandDefinition(RefreshSearchRequests,
             new { searchApplicants }, transaction, cancellationToken: token));
 
-        if (rebuild)
+        if (repairGraph)
             await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.repair_graph_documentary_position_pairs()",
                 transaction: transaction, cancellationToken: token));
+
+        // Acceptance can advance during any of these reads. Its projection cannot finish under our resolution lock.
+        if (await PublicationPendingAsync(connection, transaction, token))
+        {
+            await transaction.RollbackAsync(StagedCareerSavepoint, token);
+            await DeferRefreshAsync(connection, transaction, repairGraph, token);
+        }
+        else if (deferredRepair.HasValue)
+            await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.lobbying_career_recheck",
+                transaction: transaction, cancellationToken: token));
+        await transaction.ReleaseAsync(StagedCareerSavepoint, token);
     }
+
+    private static async Task<bool> ResumesDeferredRefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string source, CancellationToken token)
+    {
+        if (!await DependsOnSourcesAsync(connection, transaction, [source], token))
+            return false;
+
+        // A concurrent reconciliation may have deferred after this publication started.
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock,
+            transaction: transaction, cancellationToken: token));
+        return await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT FROM knowledge.lobbying_career_recheck)",
+            transaction: transaction, cancellationToken: token));
+    }
+
+    private static async Task<bool> PublicationPendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token)
+    {
+        var sources = (await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT accepted.source FROM ingestion.batch AS accepted
+            LEFT JOIN knowledge.source_projection AS projected USING (source)
+            WHERE accepted.publication_scope = ''
+              AND accepted.revision > coalesce(projected.revision, 0)
+            UNION
+            SELECT accepted.source FROM ingestion.source_scope AS accepted
+            JOIN knowledge.scope_projection AS projected USING (source, scope)
+            WHERE accepted.revision > projected.revision;
+            """, transaction: transaction, cancellationToken: token))).ToArray();
+        return sources.Length != 0 && await DependsOnSourcesAsync(connection, transaction, sources, token);
+    }
+
+    private static Task DeferRefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        bool repairGraph, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition("""
+        INSERT INTO knowledge.lobbying_career_recheck AS pending (repair_graph) VALUES (@repairGraph)
+        ON CONFLICT (singleton) DO UPDATE SET repair_graph = pending.repair_graph OR EXCLUDED.repair_graph;
+        """, new { repairGraph }, transaction, cancellationToken: token));
 
     private sealed class PublicationChanges
     {
