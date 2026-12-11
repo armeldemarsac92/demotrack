@@ -2178,6 +2178,10 @@ Sur la même copie PostgreSQL, un cas synthétique a retiré un article dont la 
 
 Avec un stock de test couvrant une période plus récente que ces décisions, une ancienne liste reçue tardivement a de nouveau retiré la preuve visée. Le contrôle a constaté zéro observation et zéro périmètre de substitution pour les XML positifs de cette archive. La reconstruction a conservé le retrait et la décision voisine. Le rattrapage conserve les éditions déjà annoncées pour permettre ce traitement. Les 103 tests ciblés du JORF passent, dont le cas d'une archive tronquée avant son manifeste.
 
+Un stock complet de même édition reste réutilisable lorsqu'il a été validé par le lecteur 25. Lors de la reprise du rattrapage, un premier passage s'était arrêté sur un état partiel avec 60 éditions encore à relire. Le planificateur poursuit maintenant les premiers contrôles d'une version de lecteur à chaque intervalle de scrutation. Il conserve les essais déjà effectués pour laisser la cadence normale reprendre une fois le premier passage terminé.
+
+Sur la copie des catalogues, l'échéance a été avancée pour reprendre l'essai. Le planificateur a admis la liste officielle des six retraits en révision 70. Le lot conserve l'origine `scheduled_collection` et un reçu en génération 0. Le passage suivant a été programmé 30 secondes plus tard pour traiter les autres éditions. [Archive du 10 décembre 2026](https://echanges.dila.gouv.fr/OPENDATA/JORF/JORF_20261210-114907.tar.gz)
+
 Une collecte planifiée sur la copie des catalogues a élargi le corpus aux déclarations HATVP, à l'Assemblée, à ses archives, au Sénat et à l'annuaire DILA. Les lots HATVP et Sénat ont été projetés. Les lots Assemblée, archives et DILA ont atteint leur délai de lecture durant la projection et sont restés sans acquittement. Leur admission ne complète donc pas la qualification du corpus élargi.
 
 ### Parcours découverts lors de la reprise ordinaire
