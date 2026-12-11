@@ -32,6 +32,8 @@ public sealed class PositionTypeCatalogTests
             var catalogue = new PositionTypeCatalog(dataSource);
 
             var ordinary = await snapshots.AcceptAsync(Snapshot("ordinary", "test_public_advisory_role"), token);
+            await snapshots.AcceptAsync(Snapshot("accented", "médiation"), token);
+            var proposedImport = await snapshots.AcceptAsync(Snapshot("proposed-import", "", "MEDIATION"), token);
             var legacy = await snapshots.AcceptAsync(Snapshot("legacy-blank", " "), token);
             var proposals = await Task.WhenAll(
                 snapshots.AcceptAsync(Snapshot("proposed-first", "", "Délégué à la médiation"), token),
@@ -49,6 +51,7 @@ public sealed class PositionTypeCatalogTests
             Assert.Equal(proposedType, await StoredType(proposals[1]));
             Assert.Equal("ministerial_office", await StoredType(proposals[2]));
             Assert.Equal("test_public_advisory_role", await StoredType(ordinary));
+            Assert.Equal("médiation", await StoredType(proposedImport));
 
             var failing = Snapshot("rollback", "", "Médiateur pour le test de rollback");
             var error = await Assert.ThrowsAsync<PostgresException>(() => snapshots.AcceptAsync(failing with
@@ -60,6 +63,17 @@ public sealed class PositionTypeCatalogTests
             Assert.DoesNotContain(options, option => string.IsNullOrWhiteSpace(option.Code));
             Assert.Single(options, option => ObservationNames.Normalize(option.Label) == "delegue a la mediation");
             Assert.DoesNotContain(options, option => option.Label == "Médiateur pour le test de rollback");
+
+            const string deletePosition = "DELETE FROM ingestion.position_observation WHERE batch_id = @BatchId";
+            await connection.ExecuteAsync(deletePosition, new { proposals[0].BatchId });
+            Assert.Contains(await catalogue.ReadAsync(token), option => option.Code == proposedType);
+            await connection.ExecuteAsync(deletePosition, new { proposals[1].BatchId });
+            Assert.DoesNotContain(await catalogue.ReadAsync(token), option => option.Code == proposedType);
+
+            // A response submitted before a withdrawal can still carry the retired code.
+            await snapshots.AcceptAsync(Snapshot("reused-retired", proposedType), token);
+            Assert.DoesNotContain(await catalogue.ReadAsync(token), option => option.Code == proposedType);
+            Assert.Contains(await catalogue.ReadAsync(token), option => option.Code == "ministerial_office");
         }
         finally
         {
