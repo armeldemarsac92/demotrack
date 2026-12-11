@@ -195,6 +195,13 @@ internal static class LobbyingDocumentaryIdentityProjection
             stage?.SetTag("demotrack.resolution.employer_leads", counts.EmployerLeads);
             stage?.SetTag("demotrack.resolution.company_requests_scoped", counts.CompanyRequestsScoped);
         }
+        // Changing the request generation clears its old attribution. Attach
+        // only the admission verified against the inputs of this generation.
+        await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE knowledge.enrichment_request AS request SET admission_event_id = verified.event_id
+            FROM verified_lobbying_request_admission AS verified
+            WHERE (request.kind, request.request_key) = (verified.kind, verified.request_key);
+            """, transaction: transaction, cancellationToken: token));
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
             parameters, transaction, cancellationToken: token))).ToArray();
         Guid[] searchApplicants = [];
@@ -427,6 +434,10 @@ internal static class LobbyingDocumentaryIdentityProjection
         """;
 
     private const string StageProofs = """
+        CREATE TEMP TABLE verified_lobbying_request_admission (
+            kind text NOT NULL, request_key text NOT NULL, event_id uuid NOT NULL
+        ) ON COMMIT DROP;
+
         CREATE TEMP TABLE lobbying_documentary_evidence ON COMMIT DROP AS
         SELECT proof.evidence AS proof, (proof.evidence).canonical_id, (proof.evidence).alias_id,
                (proof.evidence).canonical_observation_id, (proof.evidence).alias_observation_id,
@@ -551,21 +562,24 @@ internal static class LobbyingDocumentaryIdentityProjection
             SELECT @Source, request_key, registry_document_id,
                    ARRAY[planned_role, registry_organization_proof, registry_position_proof, legal_organization_observation_id]
             FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL
-        ), admitted AS (
-            INSERT INTO knowledge.enrichment_request AS existing
-                (kind, request_key, input_revision, priority, documentary_input, admission_event_id)
-            SELECT kind, request_key, max(document_id), @EmployerLookupPriority,
-                   sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8')),
-                   CASE WHEN kind = @Source AND bool_and(EXISTS (
+        ), request_admissions AS MATERIALIZED (
+            SELECT kind, request_key, max(document_id) AS input_revision,
+                   sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8')) AS documentary_input,
+                   CASE WHEN bool_and(EXISTS (
                        SELECT FROM ingestion.observation AS witness
                        WHERE witness.id = ANY(inputs.proofs) AND witness.batch_id = event.import_id
-                   )) THEN event.event_id END
+                   )) THEN event.event_id END AS event_id
             FROM inputs LEFT JOIN knowledge.documentary_request_admission_event() AS event ON true
-            GROUP BY kind, request_key, event.event_id ORDER BY kind, request_key
+            GROUP BY kind, request_key, event.event_id
+        ), admitted AS (
+            INSERT INTO knowledge.enrichment_request AS existing
+                (kind, request_key, input_revision, priority, documentary_input)
+            SELECT kind, request_key, input_revision, @EmployerLookupPriority, documentary_input
+            FROM request_admissions ORDER BY kind, request_key
             ON CONFLICT (kind, request_key) DO UPDATE
             SET (documentary_input, documentary_generation, admission_event_id, priority, input_revision, next_attempt_at, attempts, outcome) = (
                 SELECT EXCLUDED.documentary_input, existing.documentary_generation + 1,
-                       CASE WHEN existing.kind = @Source THEN EXCLUDED.admission_event_id ELSE existing.admission_event_id END,
+                       NULL::uuid,
                        GREATEST(existing.priority, EXCLUDED.priority), GREATEST(existing.input_revision, EXCLUDED.input_revision),
                        CASE WHEN restart THEN statement_timestamp() ELSE existing.next_attempt_at END,
                        CASE WHEN restart OR existing.lease_token IS NOT NULL THEN 0 ELSE existing.attempts END,
@@ -579,10 +593,18 @@ internal static class LobbyingDocumentaryIdentityProjection
             )
             WHERE existing.documentary_input IS DISTINCT FROM EXCLUDED.documentary_input
               AND existing.outcome IS DISTINCT FROM 'withdrawn'
+            RETURNING kind, request_key
+        ), verified_admissions AS (
+            INSERT INTO verified_lobbying_request_admission (kind, request_key, event_id)
+            SELECT proposed.kind, proposed.request_key, proposed.event_id
+            FROM request_admissions AS proposed
+            JOIN admitted USING (kind, request_key)
+            WHERE proposed.event_id IS NOT NULL
         ), cleared AS (
             -- A shared SIREN request can still be needed by another source.
             UPDATE knowledge.enrichment_request AS existing
             SET documentary_input = NULL,
+                admission_event_id = NULL,
                 documentary_generation = documentary_generation + (kind = @Source)::integer,
                 next_attempt_at = CASE WHEN kind = @Source AND lease_token IS NULL THEN NULL ELSE next_attempt_at END,
                 attempts = CASE WHEN kind = @Source THEN 0 ELSE attempts END,

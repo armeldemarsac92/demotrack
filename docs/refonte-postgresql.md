@@ -2094,6 +2094,8 @@ Le retrait du document employeur par la commande applicative remplace les deux d
 
 Les deux confirmations sont classées `operator_assisted`. La pièce d’employeur est issue du worker, qui l’a cherchée à la suite de la réponse de l’Annuaire. L’admission de cette réponse juridique n’est pas attribuée à un événement conservé dans la chaîne d’audit. Le stock JORF, indispensable à la confirmation, provient de l’archive admise par l’opérateur. Les deux liens constituent un seul parcours confirmé.
 
+Sur une nouvelle restauration antérieure à la publication du registre, le worker reprend son lot réel par l’outbox. Quand la demande SIREN passe en priorité 90, sa génération documentaire passe à 1 et l’admission référence la révision 1 du registre, issue de la collecte planifiée et munie de son reçu. Chaque entrée groupée dans la demande doit citer une observation du lot déclencheur pour conserver cette attribution. Le retrait applicatif du dernier avis qui justifie la priorité documentaire conserve la demande SIREN et efface son empreinte documentaire ainsi que son événement d’admission. L’audit des lots déjà acceptés conserve leurs attributions historiques.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
