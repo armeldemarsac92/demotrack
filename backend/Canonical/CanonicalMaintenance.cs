@@ -270,6 +270,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                    triggering_batch_origin AS TriggeringBatchOrigin, count(*) AS Count,
                    count(*) FILTER (WHERE has_operator_input) AS CountWithOperatorInput,
                    count(*) FILTER (WHERE has_unknown_input_origin) AS CountWithUnknownInputOrigin,
+                   count(*) FILTER (WHERE has_unknown_supporting_origin) AS CountWithUnknownSupportingOrigin,
                    count(*) FILTER (WHERE EXISTS (
                        SELECT FROM knowledge.identity_resolution_dependency AS dependency
                        WHERE dependency.transition_id = provenance.transition_id
@@ -597,7 +598,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record IdentityFirstConfirmationCount(string Method, string? Origin, string? TriggeringSource,
         string? TriggeringBatchOrigin, long Count, long CountWithOperatorInput, long CountWithUnknownInputOrigin,
-        long CountWithRecordedIdentityDependencies, long CountWithAutomaticTrigger,
+        long CountWithUnknownSupportingOrigin, long CountWithRecordedIdentityDependencies, long CountWithAutomaticTrigger,
         long CountFromScheduledProofCollection, long CountFromManualProofCollection,
         long CountDocumentedAutomatic,
         long CountWithOperatorInvolvement, long CountDuringReassessment, long CountWithUndeterminedDiscoveryOrigin);

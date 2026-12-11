@@ -1988,6 +1988,14 @@ Le rapport `canonical quality` compte ces dépendances pour les premières confi
 
 Sur PostgreSQL 18.7, cinq dossiers synthétiques ont exercé la sélection finale des preuves, le résolveur et l’écriture des décisions. La génération amont des candidats a été remplacée pour l’essai. Le rapport a compté deux dépendances, l’une vers une décision nominale et l’autre vers une décision gouvernementale sur la déclaration HATVP. Le rejeu a conservé les deux dépendances et la transition historique. Les signatures de préparation utilisées par les workers précédents ont aussi été exécutées sur une base vierge.
 
+### Provenance des décisions d’identité intermédiaires
+
+La migration 282 suit les dépendances enregistrées jusqu’aux transitions qui ont effectivement étayé le rapprochement. Lorsqu’une dépendance vise une décision réévaluée, le rapport utilise cette transition et ses pièces. Il vérifie l’empreinte des archives complémentaires et suit les lots d’introduction et les admissions d’enrichissement. Une intervention manuelle attestée dans la chaîne entre dans le bilan de la première confirmation.
+
+Les compteurs des pièces suivent l’origine des observations et des documents. Un déclenchement manuel ou une admission par l’opérateur contribue au classement de l’intervention. `canonical quality` signale séparément les origines manquantes des décisions intermédiaires dans `countWithUnknownSupportingOrigin`. Les dépendances enregistrées participent à l’audit des carrières. Leur couverture doit encore être établie avant d’attester la découverte autonome d’un parcours.
+
+Sur PostgreSQL 18.7, une qualification synthétique a contrôlé la mise à niveau et le rapport sur 16 premières confirmations. Le rapport compte 11 confirmations avec dépendances, 4 avec une intervention manuelle dont 2 avec des pièces d’origine manuelle, et 2 avec une origine intermédiaire inconnue. La confirmation indépendante par identifiant fournisseur conserve son statut automatique. Le contrôle par transition couvre les dépendances à plusieurs niveaux, une décision intermédiaire réévaluée et des archives dont l’empreinte diverge.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
