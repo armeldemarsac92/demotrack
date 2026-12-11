@@ -2160,6 +2160,14 @@ Deux notices du Sénat mènent à des couvertures HTML dépourvues de sommaire. 
 
 La collecte planifiée a admis ce PDF et obtenu un reçu en génération 0. Une affiliation est projetée avec trois observations publiques et une preuve située à la page 91. Un retrait du PDF ou de sa couverture masque chacune des trois observations dans le contrôle transactionnel. Le retour arrière rétablit leur visibilité. L'autre notice n'a pas de PDF intégral et la collecte reste partielle. [Seconde couverture](https://www.senat.fr/rap/r26-218/r26-218.html)
 
+### Accès aux preuves de direction déclarée
+
+Sur la file d'avis traitée, huit projets distincts réunissaient les preuves requises de l'ancienne fonction de cabinet. Cinq employeurs prévus figuraient au répertoire sous la même dénomination normalisée. Deux de ces employeurs avaient une mention au même nom, avec concordance des nom et prénom séparés et du SIREN de l'organisme. Le premier inscrit la personne comme représentante d'intérêts et a donné lieu au parcours déjà certifié.
+
+Le second inscrit une direction dans le répertoire. L'avis contient un rattachement explicite de la branche à l'association et les deux intitulés satisfont aux règles de direction de branche. Une audition datée doit encore corroborer l'exercice de cette fonction. Le contrôle de l'unité légale du parent est déjà en file. À ce relevé, les recherches documentaires sélectionnaient les mentions de collaborateurs du registre, ce qui excluait le dossier de direction de leur file.
+
+Le rattrapage du JORF a encore admis 62 éditions quotidiennes avec le lecteur 25. Elles regroupent 485 entrées et ont toutes reçu un acquittement en génération 0. La collecte a enregistré un résultat partiel pour la période.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
