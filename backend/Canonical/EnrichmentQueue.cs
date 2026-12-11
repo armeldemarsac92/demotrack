@@ -49,17 +49,30 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         LIMIT 1
         """;
 
+    private const string CorrelatedConceptDecision = """
+        SELECT attempt.id, attempt.status, attempt.validation_outcome
+        FROM knowledge.document_analysis_attempt AS attempt
+        WHERE attempt.reuse_key = request.request_key
+          AND attempt.origin_kind = request.kind AND attempt.origin_request_key = request.request_key
+          AND (attempt.id::text = request.continuation OR attempt.origin_lease_token = request.lease_token)
+        ORDER BY attempt.submitted_at DESC, attempt.id
+        LIMIT 1
+        """;
+
     public async Task<EnrichmentClaim?> ClaimAsync(string kind, string provider, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var mobility = kind == HatvpMobilityOpinionObservations.Source;
+        var conceptDecision = kind == ConceptDecisionStore.Kind;
+        var openAi = mobility || conceptDecision;
+        var correlatedAnalysis = conceptDecision ? CorrelatedConceptDecision : CorrelatedAnalysis;
         var documentaryPriority = mobility
             ? "evidence_priority AS MATERIALIZED (SELECT * FROM knowledge.mobility_opinion_documentary_priorities()), "
             : "";
         var priority = mobility
             ? "request.priority::bigint + coalesce((SELECT lead.bonus FROM evidence_priority AS lead WHERE lead.request_key = request.request_key), 0)"
             : "request.priority";
-        var budgetReady = mobility ? """
+        var budgetReady = openAi ? """
                   OR (request.analysis_budget_wait_usd IS NOT NULL AND (
                       COALESCE((SELECT budget.settled_usd + budget.reserved_usd
                                 FROM knowledge.document_analysis_daily_budget AS budget
@@ -71,8 +84,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                                    AND analysis.payload_redacted_at IS NULL)
                   ))
             """ : "";
-        const string awaitingResponse = "(@Mobility AND request.outcome = @AnalysisUnknown AND request.continuation IS NOT NULL) IS TRUE";
-        var responseDue = mobility ? $"""
+        const string awaitingResponse = "(@OpenAi AND request.outcome = @AnalysisUnknown AND request.continuation IS NOT NULL) IS TRUE";
+        var responseDue = openAi ? $"""
                   OR (request.next_attempt_at IS NULL AND {awaitingResponse}
                       AND analysis.status IN ('response_received', 'permanent_failure', 'retryable_failure'))
             """ : "";
@@ -87,7 +100,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                        request.attempts < @MaxAttempts AND (analysis.status = 'retryable_failure'
                            OR (analysis.status IS NULL AND NOT ({awaitingResponse}))) IS TRUE AS claim_normally
                 FROM knowledge.enrichment_request AS request
-                LEFT JOIN LATERAL ({CorrelatedAnalysis}) AS analysis ON true
+                LEFT JOIN LATERAL ({correlatedAnalysis}) AS analysis ON true
                 WHERE request.kind = @Kind AND (request.next_attempt_at <= statement_timestamp()
                   {budgetReady} {responseDue})
                   AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
@@ -110,7 +123,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                     outcome = CASE WHEN candidate.claim_normally THEN CASE WHEN NOT candidate.awaiting_response THEN outcome END
                         ELSE COALESCE(candidate.analysis_outcome, 'lease_expired') END,
                     continuation = CASE WHEN candidate.analysis_outcome = @AnalysisUnknown THEN candidate.analysis_id::text
-                        WHEN NOT @Mobility AND candidate.claim_normally THEN continuation END,
+                        WHEN NOT @OpenAi AND candidate.claim_normally THEN continuation END,
                     attempts = CASE
                         WHEN candidate.resume_response AND (NOT candidate.awaiting_response OR next_attempt_at IS NULL) THEN 1
                         WHEN candidate.resume_response OR candidate.claim_normally THEN LEAST(attempts + 1, @MaxAttempts)
@@ -130,8 +143,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             FROM claimed WHERE lease_token IS NOT NULL
             """, new
         {
-            Kind = kind, Provider = provider, Mobility = mobility, UseCollectionCooldown = UsesCollectionCooldown(provider),
-            DocumentAnalysisStore.DailyLimitUsd, AnalysisUnknown,
+            Kind = kind, Provider = provider, Mobility = mobility, OpenAi = openAi, UseCollectionCooldown = UsesCollectionCooldown(provider),
+            OpenAiBudget.DailyLimitUsd, AnalysisUnknown,
             LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
         },
             cancellationToken: cancellationToken));
@@ -149,6 +162,9 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         string? continuation = null)
     {
         var retrySeconds = retryable ? Math.Min(900, 60 * (1 << (claim.Attempts - 1))) : 0;
+        var mobility = claim.Kind == HatvpMobilityOpinionObservations.Source;
+        var conceptDecision = claim.Kind == ConceptDecisionStore.Kind;
+        var correlatedAnalysis = conceptDecision ? CorrelatedConceptDecision : CorrelatedAnalysis;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         return await connection.QuerySingleAsync<bool>(new CommandDefinition($"""
             WITH locked AS MATERIALIZED ({LockClaimLease}), finishing AS (
@@ -163,7 +179,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 FROM locked
                 JOIN knowledge.enrichment_request AS request
                     ON (request.kind, request.request_key) = (@Kind, @RequestKey)
-                LEFT JOIN LATERAL ({CorrelatedAnalysis}) AS analysis ON locked.current_input
+                LEFT JOIN LATERAL ({correlatedAnalysis}) AS analysis ON locked.current_input
             ), settled AS (
                 UPDATE knowledge.enrichment_request AS request
                 SET outcome = CASE
@@ -189,7 +205,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                         WHEN finishing.retry_response OR finishing.await_response THEN finishing.analysis_id::text
                         WHEN finishing.refusal IS NOT NULL THEN NULL
                         WHEN @Retryable AND NOT @ResumeResponse AND attempts < @MaxAttempts THEN COALESCE(@Continuation,
-                            CASE WHEN NOT @Mobility THEN continuation END)
+                            CASE WHEN NOT @OpenAi THEN continuation END)
                         WHEN NOT @Retryable AND (@NextAttemptAt IS NOT NULL OR @Outcome = @AnalysisUnknown) THEN @Continuation
                     END,
                     lease_token = NULL,
@@ -216,7 +232,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             {
                 claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration, claim.ResumeResponse,
                 claim.Provider, MaxAttempts, UseCollectionCooldown = UsesCollectionCooldown(claim.Provider),
-                Mobility = claim.Kind == HatvpMobilityOpinionObservations.Source,
+                Mobility = mobility, OpenAi = mobility || conceptDecision,
                 AwaitAnalysis = outcome is AnalysisUnknown or "openai-in-progress",
                 Outcome = outcome, AnalysisUnknown, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
                 RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds,

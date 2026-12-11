@@ -113,8 +113,12 @@ internal static class CanonicalHost
         services.AddSingleton<MobilityReadingPilotRun>();
         services.AddSingleton<MobilityResponsesClient>();
         services.AddSingleton<DocumentAnalysisStore>();
-        services.AddHttpClient(MobilityResponsesClient.ClientName, http => http.Timeout = TimeSpan.FromSeconds(75))
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddSingleton<ConceptDecisionsClient>();
+        services.AddSingleton<ConceptDecisionStore>();
+        services.AddSingleton<ConceptDecisionEnrichment>();
+        foreach (var name in new[] { MobilityResponsesClient.ClientName, ConceptDecisionsClient.ClientName })
+            services.AddHttpClient(name, http => http.Timeout = TimeSpan.FromSeconds(75))
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddSingleton<EmployerAffiliationConnector>();
         services.AddSingleton<AssembleeHearingConnector>();
         services.AddSingleton<SenatHearingObservations>();
@@ -125,6 +129,7 @@ internal static class CanonicalHost
         services.AddSingleton<IEnrichmentProvider, LegalUnitEnrichment>();
         services.AddSingleton<IEnrichmentProvider, BodaccMandateEnrichment>();
         services.AddSingleton<IEnrichmentProvider, HatvpMobilityOpinionEnrichment>();
+        services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<ConceptDecisionEnrichment>());
         services.AddSingleton<IEnrichmentProvider, EmployerAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider, SenateAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider, AssembleeAffiliationEnrichment>();

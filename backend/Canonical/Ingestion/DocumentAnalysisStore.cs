@@ -37,8 +37,7 @@ internal sealed record DocumentAnalysisStart(DocumentAnalysisStartKind Kind, Doc
 
 internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 {
-    public const decimal DailyLimitUsd = 10m;
-    public const string BudgetDeferredOutcome = "openai-daily-budget";
+    public const string BudgetDeferredOutcome = OpenAiBudget.DeferredOutcome;
 
     public async Task<DocumentAnalysisStart> BeginAsync(EnrichmentClaim claim, DocumentAnalysisInput input,
         Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<MobilityResponsesRequest?>> prepareRequest,
@@ -183,35 +182,16 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (!input.MaySubmit)
             return new(DocumentAnalysisStartKind.NoProviderAccess);
 
-        if (request.MaximumCostUsd > DailyLimitUsd)
+        if (request.MaximumCostUsd > OpenAiBudget.DailyLimitUsd)
             return new(DocumentAnalysisStartKind.TooExpensive);
 
-        var budgetDay = await connection.QuerySingleAsync<string>(new CommandDefinition("""
-            SELECT (clock_timestamp() AT TIME ZONE 'Europe/Paris')::date::text
-            """, transaction: transaction, cancellationToken: token));
-        await ExecuteAsync("""
-            INSERT INTO knowledge.document_analysis_daily_budget (budget_day) VALUES (@budgetDay::date)
-            ON CONFLICT DO NOTHING
-            """, new { budgetDay });
-        var reserved = await ExecuteAsync("""
-            UPDATE knowledge.document_analysis_daily_budget
-            SET reserved_usd = reserved_usd + @MaximumCostUsd
-            WHERE budget_day = @budgetDay::date AND settled_usd + reserved_usd + @MaximumCostUsd <= @DailyLimitUsd
-            """, new { budgetDay, request.MaximumCostUsd, DailyLimitUsd });
+        var (budgetDay, reserved) = await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
-        if (reserved == 0)
+        if (!reserved)
         {
-            await ExecuteAsync("""
-                UPDATE knowledge.enrichment_request
-                SET outcome = @BudgetDeferredOutcome,
-                    next_attempt_at = (@budgetDay::date + 1)::timestamp AT TIME ZONE 'Europe/Paris',
-                    attempts = GREATEST(0, attempts - 1), lease_token = NULL, lease_expires_at = NULL,
-                    analysis_budget_wait_usd = @MaximumCostUsd, analysis_budget_wait_key = @ReuseKey
-                WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
-                """, new { BudgetDeferredOutcome, budgetDay, request.MaximumCostUsd, input.ReuseKey,
-                    claim.Kind, claim.RequestKey, claim.LeaseToken });
+            await OpenAiBudget.DeferAsync(connection, transaction, claim, budgetDay, request.MaximumCostUsd, input.ReuseKey, token);
             await transaction.CommitAsync(token);
             return new(DocumentAnalysisStartKind.BudgetDeferred);
         }
@@ -257,24 +237,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             attemptId, input.CatalogueObservationId, claim.Kind, claim.RequestKey, claim.InputRevision,
             claim.DocumentaryGeneration, input.DocumentSha256, input.DocumentVersion
         }, transaction, cancellationToken: token));
-        await connection.ExecuteAsync(new CommandDefinition("""
-            WITH received AS (
-                UPDATE knowledge.document_analysis_attempt
-                SET status = 'response_received',
-                    response_json = CASE WHEN payload_redacted_at IS NULL THEN @responseJson END,
-                    remote_id = COALESCE(remote_id, @remoteId),
-                    usage_json = COALESCE(usage_json, @usageJson::jsonb), settled_cost_usd = @costUsd,
-                    updated_at = clock_timestamp()
-                WHERE id = @attemptId AND (status IN ('submission_started', 'outcome_unknown') OR
-                    (status = 'response_received' AND (response_json = @responseJson OR payload_redacted_at IS NOT NULL)
-                     AND settled_cost_usd IS NULL AND @costUsd::numeric IS NOT NULL))
-                RETURNING budget_day, reserved_cost_usd, settled_cost_usd
-            )
-            UPDATE knowledge.document_analysis_daily_budget AS budget
-            SET reserved_usd = budget.reserved_usd - received.reserved_cost_usd,
-                settled_usd = budget.settled_usd + received.settled_cost_usd
-            FROM received WHERE budget.budget_day = received.budget_day AND received.settled_cost_usd IS NOT NULL
-            """, new { attemptId, responseJson, remoteId, usageJson, costUsd }, transaction, cancellationToken: token));
+        await OpenAiBudget.RecordResponseAsync(connection, transaction, attemptId, responseJson, remoteId, usageJson, costUsd, token);
         await transaction.CommitAsync(token);
         return bindingActive;
     }

@@ -20,12 +20,13 @@ internal static class CanonicalCommands
             or ["rebuild", _]
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
             or ["identity", "revoke" or "restore"]
+            or ["queue-concept-decision"]
             or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source or HatvpMobilityOpinionObservations.Source
                 or EmployerAffiliationConnector.Source or SenateAffiliationEnrichment.Source
-                or AssembleeAffiliationEnrichment.Source or GroupeSosNewsConnector.Source]
+                or AssembleeAffiliationEnrichment.Source or GroupeSosNewsConnector.Source or ConceptDecisionStore.Kind]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation|senate-affiliation-search|assemblee-affiliation-search|groupe-sos-news>|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation|senate-affiliation-search|assemblee-affiliation-search|groupe-sos-news|concept-decisions>|queue-concept-decision|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return false;
         }
 
@@ -201,6 +202,31 @@ internal static class CanonicalCommands
             catch (InvalidDataException error)
             {
                 Console.Error.WriteLine(error.Message);
+                return 2;
+            }
+        }
+
+        if (args is ["queue-concept-decision"])
+        {
+            if (!services.GetRequiredService<ConceptDecisionEnrichment>().CanQualify)
+            {
+                Console.Error.WriteLine("Une base et un projet de qualification Decisions sont requis.");
+                return 2;
+            }
+
+            try
+            {
+                var line = await Console.In.ReadLineAsync(token);
+                var pair = line is null ? null : JsonSerializer.Deserialize<ConceptDecisionPair>(line, JsonSerializerOptions.Web);
+                if (pair is null)
+                    throw new InvalidDataException("Fournir une paire de descriptions professionnelles anonymes.");
+                var key = await services.GetRequiredService<ConceptDecisionStore>().QueueAsync(pair, token);
+                Console.WriteLine(key);
+                return 0;
+            }
+            catch (Exception error) when (error is JsonException or InvalidDataException)
+            {
+                Console.Error.WriteLine("Fournir une paire JSON de descriptions professionnelles anonymes left et right, avec label et scope.");
                 return 2;
             }
         }
