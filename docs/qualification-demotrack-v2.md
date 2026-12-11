@@ -2,7 +2,7 @@
 
 ## Lot 1 — Avis HATVP 2024-A-184
 
-La référence est la PR #84 au commit `8dcd189`. L’avis du 16 mai 2024 comporte quatre pages de texte. Le catalogue courant le classe en « Reconversion professionnelle (agent) ». L’empreinte du PDF collecté est `bc94f1c00ffbfe9abc6ba9db04b7e2e31ab0f52b4bb7c0adf46fe7cbc9b6ebf2`. Le premier paragraphe de la page 1 fournit les deux constats attendus pour le titulaire Maxime Cermack. [Avis officiel HATVP, droits de reproduction réservés et strictement limités](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/07/2024-A-184-Maxime-Cermack.pdf#page=1) · [Mentions légales](https://www.hatvp.fr/mentions-legales/)
+La référence est la PR #84 au commit `8dcd189`. L’avis du 16 mai 2024 comporte quatre pages de texte. Le catalogue courant le classe en « Reconversion professionnelle (agent) ». L’empreinte du PDF collecté est `bc94f1c00ffbfe9abc6ba9db04b7e2e31ab0f52b4bb7c0adf46fe7cbc9b6ebf2`. Le premier paragraphe de la page 1 fournit les deux constats attendus pour le titulaire Maxime Cermack. Le titre de l’avis donne son identité dans la plage UTF-8 `[37, 103)` du texte de la page 1. [Avis officiel HATVP, droits de reproduction réservés et strictement limités](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/07/2024-A-184-Maxime-Cermack.pdf#page=1) · [Mentions légales](https://www.hatvp.fr/mentions-legales/)
 
 | Assertion attendue | Repère | Période et visibilité en qualification |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ Le contrôle local des quatre pages a relevé des mentions professionnelles publ
 
 ### Paramètres de la tranche
 
-Activer le traitement sur une base isolée dont le nom commence par `demotrack_qualification`. Le groupe de paramètres `Canonical__MobilityReadingPilot__` reçoit `Database`, `RequestKey`, `ApprovedSha256` et `TransferAuthorization`. La clé de demande du catalogue courant est `ethics:2024-A-184:f24a905ab0f954e1ad8efd4a5d6fa23e86b3763d8d424f1f56e9db4a98ba05af`. Associer `TransferAuthorization` à la référence de l’autorisation effective et à son périmètre. Une empreinte différente remet le transfert en attente. L’accès se configure avec `OPENAI_API_KEY` dans l’environnement du worker. `EuropeanRegion=true` sélectionne le domaine européen et le tarif régional si le projet est configuré pour ce traitement.
+Activer le traitement sur une base isolée dont le nom commence par `demotrack_qualification`. Le groupe de paramètres `Canonical__MobilityReadingPilot__` reçoit `Database`, `RequestKey`, `ApprovedSha256`, `TransferAuthorization` et `HolderName` pour le titulaire annoté. Les plages publiques du manifeste sont `Page=1, StartUtf8Offset=37, EndUtf8Offset=103` pour l’identité et `Page=1, StartUtf8Offset=747, EndUtf8Offset=951` pour la fonction exercée. Les bornes se configurent sous `PublicPassages` avec les indices `0` et `1`. Le projet a son propre passage `[953, 1092)` et reste hors des plages publiques. La clé de demande du catalogue courant est `ethics:2024-A-184:f24a905ab0f954e1ad8efd4a5d6fa23e86b3763d8d424f1f56e9db4a98ba05af`. Associer `TransferAuthorization` à la référence de l’autorisation effective et à son périmètre. Une empreinte différente remet le transfert en attente. L’accès se configure avec `OPENAI_API_KEY` dans l’environnement du worker. Renseigner `ProjectId` avec le projet approuvé. `Region=Europe` sélectionne le domaine européen et le tarif régional. `Region=Global` sélectionne le domaine mondial. Vérifier la concordance avec le projet avant le transfert.
 
 La demande entre par la file HATVP après admission et projection du catalogue. Le worker appelle Responses direct en mode standard avec `gpt-6-luna`, le texte des quatre pages, le schéma strict et `store: false`. La taille maximale du corps est de 64 Kio et la sortie est plafonnée à 5 000 tokens. Le budget partagé est de 10 USD par jour comptable parisien. [Tarifs Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) · [API Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
@@ -23,7 +23,7 @@ La demande entre par la file HATVP après admission et projection du catalogue. 
 - Le lecteur 41 a traité le PDF réel. Le lot `rules:41:2024-05-16:capture:1` a admis une fonction terminée publique et un projet restreint. Les deux dates d’exercice des annotations correspondent aux valeurs admises.
 - Sur PostgreSQL 18, le test concurrent est parti de 9,40 USD déjà consommés. Une seule réservation de 0,40 USD a abouti. La demande différée a conservé son échéance et son compteur. La libération du crédit a permis à la demande de redevenir réservable.
 
-### Rejeu sur une réponse simulée
+### Rejeu sur une réponse simulée avant revue
 
 Les trois essais ont chargé le PDF officiel et intercepté uniquement la réponse HTTP de Responses. Le retour tronqué a produit `incomplete`. Le retour vide a produit `indeterminate_empty`. La révision 1 du lecteur 41 est restée active après les deux essais.
 
@@ -31,8 +31,22 @@ La réponse complète simulée a été persistée puis validée. Après expirati
 
 La compilation isolée a réussi sans avertissement. Les 277 tests ciblés couvrant le lecteur HATVP, le contrat Responses, la file, le budget et les options de collecte ont réussi. L’usage saisi par les réponses simulées sert uniquement aux essais de règlement du budget.
 
+### Contrôles après revue
+
+Le schéma 2 déclare correctement les types d’énumération nullables. Le validateur compare le titulaire à l’annotation et limite les citations publiques aux plages autorisées. Les essais ciblés rejettent notamment une mention de projet reprise dans une citation publique et une position `planned` reclassée en exercice avec la même citation. La soumission fixe le projet et la région du manifeste avant d’envoyer le texte.
+
+Avec le schéma 2, les réponses simulées vide et tronquée ont gardé la capture 2 active. La réponse complète a donné la capture 3 et le reçu `0319c27f-735d-8dea-a3ef-1368565acb04`. Le rejeu par la commande standard sans clé a conservé la capture 3 et les six réponses simulées accumulées. La lecture publique a renvoyé une fonction terminée citant `[747, 951)` et le projet est resté restreint. Un retrait par URL, dans une transaction annulée après vérification, a masqué les deux positions, effacé les six corps de requête et de réponse et conservé les six règlements comptables d’essai.
+
+Les 281 tests ciblés passent après les corrections. Le test de reprise PostgreSQL couvre aussi la réponse tardive, la remise en file de la demande corrélée, le retrait du titulaire pendant l’appel et le retour d’une édition déjà connue.
+
 L’appel réel à Responses et son relevé d’usage restent à établir. Le corpus comparatif, la réconciliation intersources, les critères de bascule et la qualification en charge restent ouverts.
 
 ### Taille du chemin pendant la comparaison
 
-Le relevé au commit `86bd79b` inclut les déplacements de l’hôte et le chemin complet du pilote. Par rapport à `8dcd189`, le diff backend compte 1 693 lignes C# ajoutées et 396 supprimées, soit un solde de +1 297. La migration ajoute 66 lignes SQL, trois tables, quatre index de contrainte ou d’unicité et deux colonnes dans la file existante. Les tests ajoutent 353 lignes. Le pilote réutilise le contrat `IEnrichmentProvider`, les baux, l’outbox et le reçu. Il comporte une consigne versionnée et un schéma strict dérivé des types. Les six fichiers du lecteur HATVP et de son mapping de référence comptaient 1 833 lignes C# à la base. Ils coexistent avec le pilote pour la comparaison. Le solde après retrait se mesure à la bascule qualifiée.
+Le relevé au commit `86bd79b` inclut les déplacements de l’hôte et le chemin complet du pilote. Par rapport à `8dcd189`, le diff backend compte 1 693 lignes C# ajoutées et 396 supprimées, soit un solde de +1 297. La migration ajoute 66 lignes SQL, trois tables, cinq index de contrainte ou d’unicité et deux colonnes dans la file existante. Les tests ajoutent 353 lignes. Le pilote réutilise le contrat `IEnrichmentProvider`, les baux, l’outbox et le reçu. Il comporte une consigne versionnée et un schéma strict dérivé des types. Les six fichiers du lecteur HATVP et de son mapping de référence comptaient 1 833 lignes C# à la base. Ils coexistent avec le pilote pour la comparaison. Le solde après retrait se mesure à la bascule qualifiée.
+
+## Lot 3 — Préparation des candidats sur corpus complet
+
+Le journal et la trace d’origine attestent une expiration dans la résolution nominale lors du rejeu du stock JORF. Une copie isolée sur couche d’écriture en mémoire a confirmé une révision 9 publiée et la présence des lots 9 et 10. Les files de réexamen observées dans cet état étaient vides. Les 7 457 réexamens du journal historique demandent donc une reproduction spécifique.
+
+L’essai `EXPLAIN (ANALYZE, BUFFERS)` sur la branche de recherche par citation avec 64 identités a atteint la limite mémoire de 2 Gio du conteneur avant de produire un plan. Les écritures dans la couche de copie empêchent d’attribuer cette consommation au nœud SQL. Le coût dominant et la correction PostgreSQL restent à établir.
