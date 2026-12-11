@@ -2152,6 +2152,10 @@ Le planificateur lisait mal la date agrégée lorsque la file d'affiliation éta
 
 La lecture des arrêtés accepte la virgule facultative dans une liste de domaines indépendants. La comparaison de fonctions reconnaît les deux formulations de la charge d'un conseiller direct et applique la même règle aux cessations datées. Sur la restauration du corpus de 104 avis, le worker a terminé trois réexamens sans échec et publié deux premières confirmations de nomination. Parmi elles, il a publié le lien du second arrêté relu et clos le refus correspondant. Le registre attribue ces deux confirmations au réexamen des pièces déjà collectées.
 
+La collecte planifiée de l'Assemblée a admis et acquitté en génération 0 une annexe dont la couverture présente le titre et le sous-titre sur la même ligne. Le lecteur exige le titre complet du catalogue et conserve les contrôles du numéro, de la date et de la division. Le lot admis ne contient aucune observation de rôle. Deux autres rapports restent écartés pour des divergences de date ou de titre entre la couverture et le catalogue. [Annexe collectée](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3291-tIII-a9.html)
+
+Deux notices du Sénat mènent à des couvertures HTML dépourvues de sommaire. L'une renvoie à un rapport PDF officiel de 94 pages qui contient une liste de personnes entendues. La collecte HTML reste partielle pour ces notices. [Première couverture](https://www.senat.fr/rap/r25-788/r25-788.html) · [Rapport PDF](https://www.senat.fr/rap/r25-788/r25-7881.pdf) · [Seconde couverture](https://www.senat.fr/rap/r26-218/r26-218.html)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

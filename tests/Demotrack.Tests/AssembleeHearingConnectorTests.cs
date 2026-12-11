@@ -298,8 +298,10 @@ public sealed class AssembleeHearingConnectorTests
 
     [Theory]
     [InlineData("matching-annex")]
+    [InlineData("matching-single-line-title")]
     [InlineData("wrong-subject")]
     [InlineData("wrong-subtitle")]
+    [InlineData("wrong-single-line-subtitle")]
     [InlineData("wrong-parent")]
     [InlineData("repeated-annex")]
     [InlineData("printed-wrong-tome")]
@@ -320,7 +322,10 @@ public sealed class AssembleeHearingConnectorTests
                 Document(root + "-tII-a07", "RAPP", deposit, "2024-10-18T20:00:00.000+02:00", title: subject)));
         var archive = Archive((root, Document(root, "RAPP", deposit, null, divisions)));
         var caption = scenario == "wrong-subject" ? "Autre politique" : "POLITIQUE FICTIVE :";
-        var subtitle = scenario == "wrong-subtitle" ? "Autre orientation" : "Orientations générales";
+        var subtitle = scenario is "wrong-subtitle" or "wrong-single-line-subtitle" ? "Autre orientation" : "Orientations générales";
+        var titleHtml = scenario is "matching-single-line-title" or "wrong-single-line-subtitle"
+            ? $"<p>{caption} {subtitle}</p><p>Rapporteur spécial : M. Paul Martin</p>"
+            : $"<p>{caption}</p><p>{subtitle}</p>";
         var tome = scenario == "printed-wrong-tome" ? "<p>TOME II</p>" : "";
         var html = ReportHtml("""
             <p class="assnatAN1PARTIE"><a id="hearing">LISTE DES PERSONNES AUDITIONNÉESPAR LE RAPPORTEUR SPÉCIAL</a></p>
@@ -336,14 +341,14 @@ public sealed class AssembleeHearingConnectorTests
             <p>Contributions écrites :</p>
             <p><strong>Société extérieure</strong></p>
             <p>– Mme Marie Gérard, présidente.</p>
-            """, kind: "RAPPORT", division: $"{tome}<p>ANNEXE N° 7</p><p>{caption}</p><p>{subtitle}</p>");
+            """, kind: "RAPPORT", division: $"{tome}<p>ANNEXE N° 7</p>{titleHtml}");
         var connector = new AssembleeHearingConnector(new FixtureHttpHandler(request =>
             request.RequestUri == AssembleeHearingConnector.CatalogueUrl
                 ? new ByteArrayContent(archive) : HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
         var day = new DateOnly(2024, 11, 4);
         var report = Assert.Single((await connector.ReadPublishedCatalogueAsync(day, day, CancellationToken.None)).Reports);
 
-        if (scenario == "matching-annex")
+        if (scenario is "matching-annex" or "matching-single-line-title")
         {
             var result = await connector.ReadReportAsync(key, report, CancellationToken.None);
             Assert.Collection(result.Affiliations,

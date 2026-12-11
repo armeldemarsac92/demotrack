@@ -268,6 +268,10 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
 
         var title = report.Title.Split(':', 2, StringSplitOptions.TrimEntries);
         var headings = cover.Skip(printed[0].Index + 1).Where(line => line.Length > 0).ToArray();
+        if (title.Length == 2 && headings.Length > 1 && CoverRapporteur().IsMatch(headings[1]) &&
+            string.Equals(headings[0], NormalizeText(report.Title), StringComparison.OrdinalIgnoreCase))
+            return true;
+
         var subjects = report.Title.Split(';', StringSplitOptions.TrimEntries);
         if (title.Length == 1 && subjects.Length > 1 && subjects.All(subject => subject.Length > 0) &&
             headings.Length > subjects.Length && CoverRapporteur().IsMatch(headings[subjects.Length]) &&
