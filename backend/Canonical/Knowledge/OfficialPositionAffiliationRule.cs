@@ -15,7 +15,8 @@ internal static class OfficialPositionAffiliationRule
         var edition = new { Method, Version, message.ImportId, message.Source, scope };
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasAffiliationPositions, edition,
             transaction, cancellationToken: token)))
-            await RefreshAsync(connection, transaction, ChangedEdition, edition, token);
+            await RefreshAsync(connection, transaction, ChangedEdition, edition, token,
+                "SELECT knowledge.refresh_reconciliation_regional_scope(@Source, @scope);");
     }
 
     public static Task RefreshWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string source,
@@ -36,9 +37,10 @@ internal static class OfficialPositionAffiliationRule
     }
 
     private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string? affectedQuery,
-        object? affectedParameters, CancellationToken token)
+        object? affectedParameters, CancellationToken token, string indexMaintenance = "")
     {
-        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + "\n" + indexMaintenance,
+            affectedParameters, transaction, cancellationToken: token));
         var linkChanges = await connection.QuerySingleAsync<CompetingLinks>(new CommandDefinition(ReadPendingCompetingLinks,
             new { Method, Version }, transaction, cancellationToken: token));
         var claimants = linkChanges.Claimants.ToHashSet();
@@ -199,6 +201,13 @@ internal static class OfficialPositionAffiliationRule
             SELECT FROM knowledge.official_affiliation_recheck
         ) OR EXISTS (
             SELECT FROM knowledge.official_affiliation_link_recheck
+        ) OR EXISTS (
+            SELECT FROM ingestion.batch AS batch
+            JOIN ingestion.position_observation AS role ON role.batch_id = batch.id
+            JOIN knowledge.reconciliation_candidate_evidence AS entry ON entry.observation_id = role.observation_id
+            WHERE (batch.source, batch.publication_scope) = (@Source, @scope)
+              AND role.affiliation_identity_role IS NOT NULL AND role.position_kind = 'elected_mandate'
+              AND (entry.visibility_scope, entry.target_kind) = ('public', 'regional-mandate')
         ) OR EXISTS (
         """ + EditionLinks + ")";
 
