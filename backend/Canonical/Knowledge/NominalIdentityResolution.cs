@@ -252,7 +252,13 @@ internal static class NominalIdentityResolution
             WHERE observation_id = claim.observation_id AND person_id = claim.claimant_id
             LIMIT 1
         ) AS assignment
-        JOIN read_model.position_documentary_names AS names ON names.observation_id = claim.observation_id
+        -- Keep the documentary names lookup keyed to the staged observation.
+        CROSS JOIN LATERAL (
+            SELECT names.person_name, names.organization_name
+            FROM read_model.position_documentary_names AS names
+            WHERE names.observation_id = claim.observation_id
+            OFFSET 0
+        ) AS names
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.nominal_decision WHERE observation_id = claim.decision_id LIMIT 1
         ) AS decision
@@ -292,7 +298,12 @@ internal static class NominalIdentityResolution
         FROM nominal_candidate_evidence AS candidate
         JOIN knowledge.dated_appointment_claim AS claim ON claim.observation_id = candidate.observation_id
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = candidate.decision_id
-        JOIN read_model.position_documentary_names AS names ON names.observation_id = candidate.observation_id
+        CROSS JOIN LATERAL (
+            SELECT names.person_name, names.organization_name
+            FROM read_model.position_documentary_names AS names
+            WHERE names.observation_id = candidate.observation_id
+            OFFSET 0
+        ) AS names
         CROSS JOIN LATERAL (
             SELECT position.title, position.position_kind, position.effective_to, position.observed_on
             FROM read_model.position AS position
