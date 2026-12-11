@@ -119,7 +119,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
             new Uri(opinion.ReferenceUrl), (document, sha256, collectedAt, readToken) => document is null
                 ? ((MobilityDocumentReadingDocument?)null, new HatvpMobilityOpinion(sha256, collectedAt, null, IsAvailable: false))
                 : (new MobilityDocumentReadingDocument(opinion, sha256,
-                    Enumerable.Range(1, document.NumberOfPages).Select(index => ReadPage(document, index, readToken)).ToArray()),
+                    Enumerable.Range(1, document.NumberOfPages).Select(index => ReadPage(document, index, readToken)).ToArray(), collectedAt),
                     (HatvpMobilityOpinion?)null), token);
 
     private async Task<T> ReadPdfAsync<T>(Uri url, Func<PdfDocument?, string, DateTimeOffset, CancellationToken, T> read,

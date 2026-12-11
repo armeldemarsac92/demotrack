@@ -70,13 +70,83 @@ public sealed class MobilityDocumentReadingTests
         });
     }
 
+    [Fact]
+    public void Completed_response_keeps_uncertain_observations_as_restricted_linked_proposals()
+    {
+        var document = Document();
+        var attempt = Guid.Parse("5ee11812-e747-487d-b803-3d4c3b66b015");
+        var output = """
+            {
+              "issue": "findings",
+              "coverage": {"pages": [1, 2], "reason": null},
+              "observations": [
+                {"type": "person", "id": "p", "citations": [{"page": 1, "quote": "Camille Exemple", "start_utf8_offset": null}],
+                 "uncertainty": null, "given_name": "Camille", "family_name": "Exemple"},
+                {"type": "organization", "id": "o", "citations": [], "uncertainty": null,
+                 "name": "Bureau Exemple", "original_type": "association"},
+                {"type": "position", "id": "r", "person_ref": "p", "organization_ref": "o", "holder_mention": "l'intéressée",
+                 "attribution": "anaphoric", "title": "responsable de projet", "normalized_title": null,
+                 "position_kind": "professional_affiliation", "state": "planned", "exercise_period": null,
+                 "starts_on": {"raw": "en février 2025", "value": "2025-02-01", "precision": "month"}, "ends_on": null,
+                 "citations": [{"page": 99, "quote": "Passage absent du PDF", "start_utf8_offset": 140}],
+                 "uncertainty": "Attribution incertaine"}
+              ]
+            }
+            """;
+        var responseJson = JsonSerializer.Serialize(new
+        {
+            status = "completed",
+            output = new[]
+            {
+                new
+                {
+                    type = "message", status = "completed", role = "assistant",
+                    content = new[] { new { type = "output_text", text = output } }
+                }
+            }
+        });
+
+        var snapshot = Assert.IsType<ObservationSnapshot>(MobilityDocumentReading.BuildProposal(document, responseJson, attempt));
+        var person = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
+        var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+        var requestKey = document.Opinion.Evidence.ExternalId;
+        var legacyDocumentKey = $"{HatvpMobilityOpinionObservations.Source}:{requestKey}";
+        Assert.Equal(MobilityDocumentReading.ProposalScope(requestKey, attempt), snapshot.PublicationScope);
+        Assert.NotEqual(snapshot.PublicationScope, snapshot.Document.ExternalId);
+        Assert.Equal("responses:2:3:2025-02-01", snapshot.Document.Version);
+        Assert.Equal(document.CollectedAt, snapshot.Document.CollectedAt);
+        Assert.Equal(document.Sha256, snapshot.Document.Sha256);
+        Assert.NotNull(snapshot.DocumentWithdrawalAliases);
+        Assert.Equal([document.Opinion.ReferenceUrl, legacyDocumentKey, requestKey], snapshot.DocumentWithdrawalAliases);
+        Assert.All(snapshot.Observations, item =>
+        {
+            Assert.False(item.Evidence.IsPublic);
+            Assert.Equal("assertion", item.Evidence.AssertionKind);
+            Assert.Contains(new ObservationWithdrawalKey("observation", legacyDocumentKey + ":subject"), item.Evidence.WithdrawalKeys!);
+        });
+        Assert.Equal(person.SourceEntityId, position.PersonKey);
+        Assert.Equal(organization.SourceEntityId, position.OrganizationKey);
+        Assert.Equal("association", organization.OriginalType);
+        Assert.Equal("responsable de projet", position.Title);
+        Assert.Equal("planned", position.TemporalStatus);
+        Assert.Equal("professional_affiliation", position.PositionKind);
+        Assert.Equal(new DateOnly(2025, 2, 1), position.EffectiveFrom);
+        Assert.Equal("month", position.EffectiveFromPrecision);
+        Assert.Equal("en février 2025", position.EffectiveFromRaw);
+        Assert.Equal("Citation proposée, page 99, décalage UTF-8 proposé 140 — Passage absent du PDF", position.Evidence.Locator);
+    }
+
     private static MobilityDocumentReadingDocument Document()
     {
         const string number = "2025-12";
         const string url = "https://www.hatvp.fr/wordpress/wp-content/uploads/2025/02/deliberation-2025-12.pdf";
-        var evidence = new ObservationEvidence(number, "Ligne catalogue", "official_record", null, [url]);
+        var collectedAt = new DateTimeOffset(2025, 2, 2, 14, 15, 0, TimeSpan.Zero);
+        var catalogue = new ObservationDocument("ethics:catalogue", "rules", "HATVP", "Catalogue",
+            EthicsConnector.CatalogueUrl, EthicsConnector.TermsUrl, collectedAt.AddDays(-1), PublishedOn: null, new string('b', 64));
+        var evidence = new ObservationEvidence(number, "Ligne catalogue", "official_record", null, [url], Document: catalogue);
         var opinion = new EthicsOpinionObservation(evidence, number, new DateOnly(2025, 2, 1),
             "Reconversion professionnelle (resp.)", null, url);
-        return new(opinion, new string('a', 64), ["Page 1", "Page 2"]);
+        return new(opinion, new string('a', 64), ["Page 1", "Page 2"], collectedAt);
     }
 }

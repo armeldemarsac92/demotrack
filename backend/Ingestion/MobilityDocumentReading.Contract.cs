@@ -7,11 +7,12 @@ using Demotrack.Canonical;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record MobilityDocumentReadingDocument(EthicsOpinionObservation Opinion, string Sha256, IReadOnlyList<string> Pages);
+internal sealed record MobilityDocumentReadingDocument(EthicsOpinionObservation Opinion, string Sha256, IReadOnlyList<string> Pages,
+    DateTimeOffset CollectedAt);
 
 internal sealed record MobilityPublicPassage(int Page, int StartUtf8Offset, int EndUtf8Offset);
 
-internal static class MobilityDocumentReading
+internal static partial class MobilityDocumentReading
 {
     public const string ContractVersion = "hatvp-mobility-observations-v4";
     public const string InstructionVersion = "2";

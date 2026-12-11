@@ -1,0 +1,138 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Demotrack.Canonical;
+
+namespace Demotrack.Ingestion;
+
+internal static partial class MobilityDocumentReading
+{
+    public static string ProposalScope(string requestKey, Guid attemptId) => $"{requestKey}:responses:{attemptId:N}";
+
+    public static ObservationSnapshot? BuildProposal(MobilityDocumentReadingDocument document, string responseJson, Guid attemptId)
+    {
+        var opinion = document.Opinion;
+        if (opinion.Evidence.Document is not { } catalogue ||
+            ReadCompletedResponse(responseJson) is not { Issue: ReadingIssue.Findings } reading)
+            return null;
+
+        const string source = HatvpMobilityOpinionObservations.Source;
+        var requestKey = opinion.Evidence.ExternalId;
+        var scope = ProposalScope(requestKey, attemptId);
+        var legacyDocumentKey = $"{source}:{requestKey}";
+        var documentKey = $"{source}:{scope}";
+        string[] aliases = [opinion.ReferenceUrl, legacyDocumentKey, requestKey];
+        ObservationWithdrawalKey[] withdrawalKeys =
+        [
+            ..aliases.Select(alias => new ObservationWithdrawalKey("document", alias)),
+            new("observation", requestKey),
+            new("observation", legacyDocumentKey + ":subject")
+        ];
+
+        // A position referring to an ambiguous, missing or differently typed key cannot be staged.
+        var local = reading.Observations
+            .Where(item => !string.IsNullOrWhiteSpace(item.Id))
+            .GroupBy(item => item.Id, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1)
+            .ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
+        var observations = new List<Observation>();
+        foreach (var item in local.Values)
+        {
+            var key = ObservationKey(item.Id);
+            var evidence = new ObservationEvidence(key, ProposedLocator(item.Citations), "assertion",
+                opinion.OpinionOn, [], IsPublic: false, WithdrawalKeys: withdrawalKeys);
+            switch (item)
+            {
+                case ReadingPerson person:
+                    observations.Add(new PersonObservation(evidence, key, person.GivenName, person.FamilyName));
+                    break;
+                case ReadingOrganization organization:
+                    observations.Add(new OrganizationObservation(evidence, key, organization.Name,
+                        "documented_organization", "unknown", organization.OriginalType, [], []));
+                    break;
+                case ReadingPosition position when local.GetValueOrDefault(position.PersonRef) is ReadingPerson &&
+                    (position.OrganizationRef is null || local.GetValueOrDefault(position.OrganizationRef) is ReadingOrganization):
+                    observations.Add(new PositionObservation(evidence, ObservationKey(position.PersonRef),
+                        position.OrganizationRef is { } organizationRef ? ObservationKey(organizationRef) : null,
+                        position.Title, JsonNamingPolicy.SnakeCaseLower.ConvertName(position.PositionKind.ToString()),
+                        TemporalStatus(position), position.StartsOn?.Value, position.EndsOn?.Value,
+                        Precision(position.StartsOn), Precision(position.EndsOn), position.StartsOn?.Raw, position.EndsOn?.Raw));
+                    break;
+            }
+        }
+
+        if (observations.Count == 0)
+            return null;
+
+        var version = FormattableString.Invariant($"{DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
+        var pdf = new ObservationDocument(documentKey, version, catalogue.Producer,
+            $"Avis de mobilité HATVP n° {opinion.Number}", opinion.ReferenceUrl, catalogue.License, document.CollectedAt,
+            PublishedOn: null, document.Sha256);
+        return new ObservationSnapshot(source, pdf, observations, reading.Observations.Length,
+            reading.Observations.Length - observations.Count, new Dictionary<string, int>(),
+            PublicationScope: scope, DocumentWithdrawalAliases: aliases);
+
+        string ObservationKey(string id) => $"{scope}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)))}";
+    }
+
+    private static string TemporalStatus(ReadingPosition position) => (position.State, position.ExercisePeriod) switch
+    {
+        (ReadingState.Planned, _) => "planned",
+        (ReadingState.Exercised, ExercisePeriod.Ended) => "ended",
+        (ReadingState.Exercised, ExercisePeriod.Current) => "observed_current",
+        _ => "unknown"
+    };
+
+    private static string? Precision(ReadingDate? date) => date?.Precision?.ToString().ToLowerInvariant();
+
+    private static string ProposedLocator(ReadingCitation[] citations) => citations.Length == 0
+        ? "Aucune citation proposée"
+        : string.Join("\n", citations.Select(citation =>
+            $"Citation proposée, page {citation.Page}" +
+            (citation.StartUtf8Offset is { } offset ? $", décalage UTF-8 proposé {offset}" : "") +
+            $" — {citation.Quote}"));
+
+    private static ReadingEnvelope? ReadCompletedResponse(string responseJson)
+    {
+        try
+        {
+            using var response = JsonDocument.Parse(responseJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var root = response.RootElement;
+            if (!HasValue(root, "status", "completed") ||
+                !root.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array)
+                return null;
+
+            JsonElement text = default;
+            foreach (var item in output.EnumerateArray())
+            {
+                if (!HasValue(item, "type", "message"))
+                    continue;
+                if (!HasValue(item, "role", "assistant") || !HasValue(item, "status", "completed") ||
+                    !item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+                    return null;
+
+                foreach (var part in content.EnumerateArray())
+                {
+                    if (text.ValueKind != JsonValueKind.Undefined || !HasValue(part, "type", "output_text") ||
+                        !part.TryGetProperty("text", out text) || text.ValueKind != JsonValueKind.String)
+                        return null;
+                }
+            }
+
+            var reading = text.ValueKind == JsonValueKind.String
+                ? JsonSerializer.Deserialize<ReadingEnvelope>(text.GetString()!, Wire)
+                : null;
+            return reading is not null &&
+                reading.Observations.All(item => item is not null && item.Citations.All(citation => citation is not null))
+                ? reading : null;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static bool HasValue(JsonElement element, string property, string expected) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) &&
+        value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
+}
