@@ -193,6 +193,29 @@ public sealed class MobilityDocumentReadingTests
         Assert.Null(pilot.Authorize(document));
     }
 
+    [Theory]
+    [InlineData("{}", true)]
+    [InlineData("""{"TransferMode":"Full"}""", true)]
+    [InlineData("""{"transfermode":{"value":"Excerpt"}}""", false)]
+    [InlineData("""{"TransferMode":null}""", false)]
+    [InlineData("""{"TransferPassages":{}}""", false)]
+    [InlineData("""{"TransferPassages":[]}""", false)]
+    [InlineData("""{"TransferMode":"Full","TransferSha256":null}""", false)]
+    public void Full_transfer_requires_excerpt_settings_to_be_absent_in_json(string json, bool authorized)
+    {
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
+        var document = Document();
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            {"Canonical":{"MobilityReadingPilot":
+            """ + json + "}}"));
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(ApprovalSettings(document)).AddJsonStream(stream).Build();
+        var pilot = new MobilityReadingPilot(configuration, dataSource);
+
+        var transfer = pilot.Authorize(document);
+        Assert.Equal(authorized, transfer is not null);
+        Assert.Null(transfer?.ExcerptInput);
+    }
+
     [Fact]
     public void Excerpt_ranges_require_whole_utf8_characters_and_continuous_public_coverage()
     {

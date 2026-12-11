@@ -11,7 +11,8 @@ internal sealed record MobilityAuthorizedTransfer(MobilityTransferApproval Appro
 
 internal sealed class MobilityReadingPilot(IConfiguration configuration, NpgsqlDataSource dataSource)
 {
-    private const string Section = "Canonical:MobilityReadingPilot:";
+    private const string PilotPath = "Canonical:MobilityReadingPilot";
+    private const string Section = PilotPath + ":";
     private readonly string? requestKey = configuration[Section + "RequestKey"];
     private readonly string? approvedSha256 = configuration[Section + "ApprovedSha256"];
     private readonly string? authorization = configuration[Section + "TransferAuthorization"];
@@ -39,20 +40,27 @@ internal sealed class MobilityReadingPilot(IConfiguration configuration, NpgsqlD
              ObservationNames.Normalize(catalogueName) != ObservationNames.Normalize(holder)))
             return null;
 
-        var mode = configuration[Section + "TransferMode"];
-        var transferPassages = configuration.GetSection(Section + "TransferPassages");
-        var transferSha256 = configuration[Section + "TransferSha256"];
+        // A JSON key can be present without a scalar value or children.
+        var settings = configuration.GetSection(PilotPath).GetChildren()
+            .ToDictionary(child => child.Key, StringComparer.OrdinalIgnoreCase);
+        var mode = settings.GetValueOrDefault("TransferMode");
+        var transferPassages = settings.GetValueOrDefault("TransferPassages");
+        var transferHash = settings.GetValueOrDefault("TransferSha256");
         var publicPassages = configuration.GetSection(Section + "PublicPassages");
-        if (mode is null or "Full")
+        if (mode?.GetChildren().Any() == true)
+            return null;
+
+        if (mode is null || mode.Value == "Full")
         {
-            if (transferPassages.Exists() || transferSha256 is not null ||
+            if (transferPassages is not null || transferHash is not null ||
                 publicPassages.Get<MobilityPublicPassage[]>() is not { Length: > 0 } fullPublicPassages)
                 return null;
 
             return new(new(authorization, holder, fullPublicPassages));
         }
 
-        if (mode != "Excerpt" || transferSha256 is not { Length: 64 } ||
+        if (mode.Value != "Excerpt" || transferHash?.Value is not { Length: 64 } transferSha256 ||
+            transferHash.GetChildren().Any() || transferPassages is null ||
             ReadPassages(transferPassages) is not { Count: > 0 } excerpts ||
             ReadPassages(publicPassages) is not { Count: > 0 } excerptPublicPassages ||
             MobilityDocumentReading.BuildInput(document, excerpts, excerptPublicPassages) is not { } input ||
