@@ -272,8 +272,11 @@ internal sealed class CollectionScheduleStore(NpgsqlDataSource dataSource)
     public async Task<DateOnly?> OldestPendingAffiliationOpinionAsync(CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        return await connection.QuerySingleAsync<DateOnly?>(new CommandDefinition(
-            "SELECT min(after_on) FROM knowledge.pending_professional_affiliation", cancellationToken: cancellationToken));
+        return await connection.QuerySingleOrDefaultAsync<DateOnly?>(new CommandDefinition("""
+            SELECT min(after_on)
+            FROM knowledge.pending_professional_affiliation
+            HAVING min(after_on) IS NOT NULL
+            """, cancellationToken: cancellationToken));
     }
 
     public async Task<CollectionProjectionBacklog> ProjectionBacklogAsync(CancellationToken cancellationToken)
