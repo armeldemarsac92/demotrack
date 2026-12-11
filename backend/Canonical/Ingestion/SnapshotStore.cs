@@ -311,28 +311,50 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
                     return new SnapshotResult(null, revision, "superseded", 0);
 
-                var requestedSiren = snapshot.Source == EntrepriseConnector.Source &&
-                    claim.Kind == EntrepriseConnector.Source && scope == claim.RequestKey;
-                var inputObservation = bodaccPositionId ?? supportingEvidence?.ObservationId;
-                // The proof may still be valid when the exact input or priority no longer has the original attribution.
-                if (recordOrigin && result is { Outcome: "accepted", BatchId: { } acceptedBatch } &&
-                    claim.AdmissionEventId is { } admissionEventId &&
-                    (requestedSiren || inputObservation is not null || documentaryInput is not null))
-                    await ExecuteAsync("""
-                        INSERT INTO ingestion.batch_enrichment_admission (batch_id, admission_event_id)
-                        SELECT @acceptedBatch, request.admission_event_id
-                        FROM knowledge.enrichment_request AS request
-                        JOIN events.event_journal AS admission ON admission.event_id = request.admission_event_id
-                        WHERE (request.kind, request.request_key, request.lease_token) = (@Kind, @RequestKey, @LeaseToken)
-                          AND request.admission_event_id = @admissionEventId
-                          AND (@requestedSiren OR request.documentary_input = @documentaryInput OR EXISTS (
-                              SELECT FROM ingestion.observation AS input
-                              WHERE input.id = @inputObservation AND input.batch_id = admission.import_id))
-                        """, new
-                        {
-                            acceptedBatch, admissionEventId, claim.Kind, claim.RequestKey, claim.LeaseToken,
-                            requestedSiren, documentaryInput, inputObservation
-                        });
+                if (recordOrigin && result is { Outcome: "accepted", BatchId: { } acceptedBatch })
+                {
+                    var requestedScope = snapshot.Source == claim.Kind && scope == claim.RequestKey;
+                    var requestedSiren = requestedScope && snapshot.Source == EntrepriseConnector.Source;
+                    var inputObservation = bodaccPositionId ?? supportingEvidence?.ObservationId;
+                    // The proof may still be valid when the exact input or priority no longer has the original attribution.
+                    if (claim.AdmissionEventId is { } admissionEventId &&
+                        (requestedSiren || inputObservation is not null || documentaryInput is not null))
+                        await ExecuteAsync("""
+                            INSERT INTO ingestion.batch_enrichment_admission (batch_id, admission_event_id)
+                            SELECT @acceptedBatch, request.admission_event_id
+                            FROM knowledge.enrichment_request AS request
+                            JOIN events.event_journal AS admission ON admission.event_id = request.admission_event_id
+                            WHERE (request.kind, request.request_key, request.lease_token) = (@Kind, @RequestKey, @LeaseToken)
+                              AND request.admission_event_id = @admissionEventId
+                              AND (@requestedSiren OR request.documentary_input = @documentaryInput OR EXISTS (
+                                  SELECT FROM ingestion.observation AS input
+                                  WHERE input.id = @inputObservation AND input.batch_id = admission.import_id))
+                            """, new
+                            {
+                                acceptedBatch, admissionEventId, claim.Kind, claim.RequestKey, claim.LeaseToken,
+                                requestedSiren, documentaryInput, inputObservation
+                            });
+
+                    if (claim.Execution == EnrichmentExecution.Worker &&
+                        (requestedSiren || (requestedScope && snapshot.Source == EmployerAffiliationConnector.Source &&
+                                            documentaryInput is not null)))
+                        await ExecuteAsync("""
+                            INSERT INTO ingestion.batch_documentary_admission (
+                                batch_id, anchor_event_id, input_hash, proof_groups, context_event_ids, context_observation_ids
+                            )
+                            SELECT @acceptedBatch, documentary_anchor_event_id, documentary_input, documentary_proof_groups,
+                                   documentary_context_event_ids, documentary_context_observation_ids
+                            FROM knowledge.enrichment_request
+                            WHERE (kind, request_key, lease_token, input_revision, documentary_generation)
+                                = (@Kind, @RequestKey, @LeaseToken, @InputRevision, @DocumentaryGeneration)
+                              AND documentary_anchor_event_id IS NOT NULL
+                              AND (@requestedSiren OR documentary_input = @documentaryInput)
+                            """, new
+                            {
+                                acceptedBatch, claim.Kind, claim.RequestKey, claim.LeaseToken, claim.InputRevision,
+                                claim.DocumentaryGeneration, requestedSiren, documentaryInput
+                            });
+                }
             }
             if (collectionLease is not null)
                 await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, cancellationToken);

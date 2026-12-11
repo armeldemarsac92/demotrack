@@ -36,8 +36,10 @@ internal static class LobbyingDocumentaryIdentityProjection
                     attempts = 0, next_attempt_at = statement_timestamp(), failed_at = NULL
                 WHERE pending.event_id IS DISTINCT FROM EXCLUDED.event_id;
 
-                INSERT INTO knowledge.lobbying_career_recheck (repair_graph) VALUES (false)
-                ON CONFLICT (singleton) DO NOTHING;
+                SELECT knowledge.retain_lobbying_career_recheck(false, (
+                    SELECT event_id FROM knowledge.documentary_request_admission_event()
+                    WHERE event_id = @EventId
+                ), true);
                 """, new { message.EventId }, transaction, cancellationToken: token));
             return;
         }
@@ -125,7 +127,8 @@ internal static class LobbyingDocumentaryIdentityProjection
             eventId = otherInputsChanged || repairGraph ? "" : eventId.ToString(),
             origin = repairGraph ? "rebuild_repair" : otherInputsChanged ? "deferred_recheck" : "observation_batch"
         }, transaction, cancellationToken: token));
-        await RefreshAsync(connection, transaction, token, rebuild: false, publication: null, runDeferred: true);
+        await RefreshAsync(connection, transaction, token, rebuild: false, publication: null, runDeferred: true,
+            registryAdmissionEventId: eventId);
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
                 "SELECT EXISTS (SELECT FROM knowledge.lobbying_career_recheck)",
                 transaction: transaction, cancellationToken: token)))
@@ -139,14 +142,19 @@ internal static class LobbyingDocumentaryIdentityProjection
 
     private static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         CancellationToken token, bool rebuild, ReportPublication? publication, bool governmentRefresh = false,
-        bool runDeferred = false)
+        bool runDeferred = false, Guid? registryAdmissionEventId = null)
     {
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction, cancellationToken: token));
-        var deferred = await connection.QuerySingleOrDefaultAsync<bool?>(new CommandDefinition(
-            "SELECT repair_graph FROM knowledge.lobbying_career_recheck",
-            transaction: transaction, cancellationToken: token));
-        var repairGraph = rebuild || deferred == true;
-        if (deferred.HasValue && !rebuild && !runDeferred &&
+        var deferred = await connection.QuerySingleAsync<CareerRecheckContext>(new CommandDefinition("""
+            SELECT pending.singleton IS NOT NULL AS Pending, coalesce(pending.repair_graph, false) AS RepairGraph,
+                   coalesce(pending.context_unknown, false) AS ContextUnknown,
+                   coalesce(pending.context_event_ids, '{}') AS ContextEventIds, event.event_id AS CurrentEventId
+            FROM (VALUES (true)) AS requested(singleton)
+            LEFT JOIN knowledge.lobbying_career_recheck AS pending USING (singleton)
+            LEFT JOIN knowledge.documentary_request_admission_event() AS event ON NOT @rebuild AND NOT @runDeferred
+            """, new { rebuild, runDeferred }, transaction, cancellationToken: token));
+        var repairGraph = rebuild || deferred.RepairGraph;
+        if (deferred.Pending && !rebuild && !runDeferred &&
             await connection.ExecuteAsync(new CommandDefinition("""
                 UPDATE knowledge.registry_followup SET other_inputs_changed = true,
                     attempts = CASE WHEN failed_at IS NULL THEN attempts ELSE 0 END,
@@ -155,20 +163,25 @@ internal static class LobbyingDocumentaryIdentityProjection
                 WHERE kind = 'careers'
                 """, transaction: transaction, cancellationToken: token)) != 0)
         {
+            await RetainDeferredContextAsync(connection, transaction, repairGraph, deferred.CurrentEventId, true, token);
             return;
         }
         if (await PublicationPendingAsync(connection, transaction, token))
         {
-            await DeferRefreshAsync(connection, transaction, repairGraph, token);
+            await DeferRefreshAsync(connection, transaction, repairGraph, deferred.CurrentEventId, !runDeferred, token);
             return;
         }
 
         // A deferred recheck covers changes from more than the publication that resumes it.
-        if (deferred is not null)
+        if (deferred.Pending)
         {
             publication = null;
             governmentRefresh = false;
         }
+        var anchorEventId = runDeferred && registryAdmissionEventId is { } registryEvent &&
+            deferred.ContextEventIds.Contains(registryEvent) ? registryAdmissionEventId : deferred.CurrentEventId;
+        if (repairGraph || deferred.ContextUnknown)
+            anchorEventId = null;
         var parameters = new
         {
             Method, Version, EmployerLookupPriority, EmployerAffiliationConnector.Source,
@@ -177,10 +190,12 @@ internal static class LobbyingDocumentaryIdentityProjection
             PublicationRevision = publication?.Revision ?? 0,
             PreviousRevision = publication?.PreviousRevision ?? 0,
             Mentions = publication?.Mentions ?? [],
-            governmentRefresh
+            governmentRefresh,
+            anchorEventId,
+            deferred.ContextEventIds
         };
         await transaction.SaveAsync(StagedCareerSavepoint, token);
-        if (deferred.HasValue)
+        if (deferred.Pending)
             // Inside the transaction the resolver can use affiliations while their public reads stay gated.
             await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.registry_followup WHERE kind = 'careers'",
                 transaction: transaction, cancellationToken: token));
@@ -198,9 +213,22 @@ internal static class LobbyingDocumentaryIdentityProjection
         // Changing the request generation clears its old attribution. Attach
         // only the admission verified against the inputs of this generation.
         await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE knowledge.enrichment_request AS request SET admission_event_id = verified.event_id
+            UPDATE knowledge.enrichment_request AS request
+            SET documentary_anchor_event_id = NULL, documentary_proof_groups = NULL,
+                documentary_context_event_ids = NULL, documentary_context_observation_ids = NULL
+            FROM stale_lobbying_request_admission AS stale
+            WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation, request.documentary_input)
+                = (stale.kind, stale.request_key, stale.input_revision, stale.documentary_generation, stale.input_hash);
+
+            UPDATE knowledge.enrichment_request AS request
+            SET admission_event_id = verified.event_id,
+                documentary_anchor_event_id = verified.anchor_event_id,
+                documentary_proof_groups = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.proof_groups END,
+                documentary_context_event_ids = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.context_event_ids END,
+                documentary_context_observation_ids = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.context_observation_ids END
             FROM verified_lobbying_request_admission AS verified
-            WHERE (request.kind, request.request_key) = (verified.kind, verified.request_key);
+            WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation, request.documentary_input)
+                = (verified.kind, verified.request_key, verified.input_revision, verified.documentary_generation, verified.input_hash);
             """, transaction: transaction, cancellationToken: token));
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
             parameters, transaction, cancellationToken: token))).ToArray();
@@ -240,9 +268,9 @@ internal static class LobbyingDocumentaryIdentityProjection
         if (await PublicationPendingAsync(connection, transaction, token))
         {
             await transaction.RollbackAsync(StagedCareerSavepoint, token);
-            await DeferRefreshAsync(connection, transaction, repairGraph, token);
+            await DeferRefreshAsync(connection, transaction, repairGraph, deferred.CurrentEventId, !runDeferred, token);
         }
-        else if (deferred is not null)
+        else if (deferred.Pending)
             await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.lobbying_career_recheck",
                 transaction: transaction, cancellationToken: token));
         await transaction.ReleaseAsync(StagedCareerSavepoint, token);
@@ -281,12 +309,30 @@ internal static class LobbyingDocumentaryIdentityProjection
         return sources.Length != 0 && await DependsOnSourcesAsync(connection, transaction, sources, token);
     }
 
-    private static Task DeferRefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        bool repairGraph, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition("""
-        INSERT INTO knowledge.lobbying_career_recheck AS pending (repair_graph) VALUES (@repairGraph)
-        ON CONFLICT (singleton) DO UPDATE SET repair_graph = pending.repair_graph OR EXCLUDED.repair_graph;
+    private static Task RetainDeferredContextAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        bool repairGraph, Guid? eventId, bool inputsChanged, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition(
+            "SELECT knowledge.retain_lobbying_career_recheck(@repairGraph, @eventId, @inputsChanged)",
+            new { repairGraph, eventId, inputsChanged }, transaction, cancellationToken: token));
+
+    private static async Task DeferRefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        bool repairGraph, Guid? eventId, bool inputsChanged, CancellationToken token)
+    {
+        await RetainDeferredContextAsync(connection, transaction, repairGraph, eventId, inputsChanged, token);
+        await connection.ExecuteAsync(new CommandDefinition("""
         UPDATE knowledge.registry_followup SET other_inputs_changed = true WHERE kind = 'careers';
-        """, new { repairGraph }, transaction, cancellationToken: token));
+        """, transaction: transaction, cancellationToken: token));
+    }
+
+    // Npgsql exposes the array column as System.Array for constructor matching.
+    private sealed class CareerRecheckContext
+    {
+        public bool Pending { get; set; }
+        public bool RepairGraph { get; set; }
+        public bool ContextUnknown { get; set; }
+        public Guid[] ContextEventIds { get; set; } = [];
+        public Guid? CurrentEventId { get; set; }
+    }
 
     private sealed class PublicationChanges
     {
@@ -435,7 +481,14 @@ internal static class LobbyingDocumentaryIdentityProjection
 
     private const string StageProofs = """
         CREATE TEMP TABLE verified_lobbying_request_admission (
-            kind text NOT NULL, request_key text NOT NULL, event_id uuid NOT NULL
+            kind text NOT NULL, request_key text NOT NULL, input_revision bigint NOT NULL, documentary_generation bigint NOT NULL,
+            input_hash bytea NOT NULL, event_id uuid, anchor_event_id uuid, proof_groups jsonb NOT NULL,
+            context_event_ids uuid[] NOT NULL, context_observation_ids bigint[] NOT NULL
+        ) ON COMMIT DROP;
+
+        CREATE TEMP TABLE stale_lobbying_request_admission (
+            kind text NOT NULL, request_key text NOT NULL, input_revision bigint NOT NULL, documentary_generation bigint NOT NULL,
+            input_hash bytea NOT NULL
         ) ON COMMIT DROP;
 
         CREATE TEMP TABLE lobbying_documentary_evidence ON COMMIT DROP AS
@@ -494,7 +547,7 @@ internal static class LobbyingDocumentaryIdentityProjection
             WHERE EXISTS (SELECT FROM request_scope WHERE NOT stage_is_current)
         ), employer_affiliation_to_check AS MATERIALIZED (
             SELECT request_key, siren, registry_document_id, planned_role, registry_organization_proof, registry_position_proof,
-                   legal_organization_observation_id
+                   legal_organization_observation_id, canonical_id, former_proof, appointment_proof
             FROM employer_lookup AS lead
             WHERE NOT EXISTS (
                 SELECT FROM request_evidence AS evidence
@@ -527,13 +580,16 @@ internal static class LobbyingDocumentaryIdentityProjection
         ), attested_employment_missing_legal_unit AS MATERIALIZED (
             SELECT (lead.proof).siren, lead.registry_document_id,
                    ARRAY[(lead.proof).publisher_position_observation_id, (lead.proof).registry_organization_observation_id,
-                         (lead.proof).registry_position_observation_id] AS proofs
+                         (lead.proof).registry_position_observation_id] AS proofs,
+                   (lead.proof).canonical_id, (lead.proof).former_position_observation_id AS former_proof,
+                   (lead.proof).cabinet_decision_observation_id AS appointment_proof
             FROM attested_leads AS lead
             WHERE (lead.proof).publisher_organization_observation_id IS NULL
         ), missing_legal_acronyms AS MATERIALIZED (
             SELECT lead.siren, lead.registry_document_id,
                    ARRAY[lead.planned_role, lead.registry_organization_proof, lead.registry_position_proof,
-                         lead.legal_organization_observation_id] AS proofs
+                         lead.legal_organization_observation_id] AS proofs,
+                   lead.canonical_id, lead.former_proof, lead.appointment_proof
             FROM mobility_leads AS lead
             JOIN ingestion.organization_observation AS planned ON planned.observation_id = lead.planned_company
             JOIN ingestion.organization_observation AS legal ON legal.observation_id = lead.legal_organization_observation_id
@@ -542,7 +598,9 @@ internal static class LobbyingDocumentaryIdentityProjection
             SELECT candidate.siren, batch.document_id,
                    array_remove(ARRAY[candidate.planned_position_observation_id, organization.observation_id,
                          (candidate.proof).registry_position_observation_id, candidate.branch_relationship_observation_id],
-                       NULL) AS proofs
+                       NULL) AS proofs,
+                   candidate.canonical_id, (candidate.proof).former_position_observation_id AS former_proof,
+                   (candidate.proof).cabinet_decision_observation_id AS appointment_proof
             FROM request_evidence AS candidate
             CROSS JOIN request_scope AS scope
             JOIN ingestion.organization_observation AS organization
@@ -551,28 +609,47 @@ internal static class LobbyingDocumentaryIdentityProjection
             WHERE candidate.planned_position_observation_id IS NOT NULL AND candidate.legal_organization_observation_id IS NULL
               AND (scope.sirens IS NULL OR candidate.siren = ANY(scope.sirens))
             UNION ALL
-            SELECT siren, registry_document_id, ARRAY[planned_role, registry_organization_proof, registry_position_proof]
+            SELECT siren, registry_document_id, ARRAY[planned_role, registry_organization_proof, registry_position_proof],
+                   canonical_id, former_proof, appointment_proof
             FROM mobility_leads
             WHERE legal_organization_observation_id IS NULL
             UNION ALL
-            SELECT siren, registry_document_id, proofs FROM attested_employment_missing_legal_unit
+            SELECT * FROM attested_employment_missing_legal_unit
             UNION ALL
-            SELECT siren, registry_document_id, proofs FROM missing_legal_acronyms
+            SELECT * FROM missing_legal_acronyms
         ), inputs AS MATERIALIZED (
-            SELECT 'entreprises' AS kind, siren AS request_key, document_id, proofs FROM missing_legal_units
+            SELECT 'entreprises' AS kind, siren AS request_key, document_id, proofs, canonical_id, former_proof, appointment_proof
+            FROM missing_legal_units
             UNION ALL
             SELECT @Source, request_key, registry_document_id,
-                   ARRAY[planned_role, registry_organization_proof, registry_position_proof, legal_organization_observation_id]
+                   ARRAY[planned_role, registry_organization_proof, registry_position_proof, legal_organization_observation_id],
+                   canonical_id, former_proof, appointment_proof
             FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL
-        ), request_admissions AS MATERIALIZED (
+        ), lead_context AS MATERIALIZED (
+            SELECT lead.*, knowledge.documentary_nominal_admission_event(canonical_id, former_proof, appointment_proof) AS event_id
+            FROM (SELECT DISTINCT canonical_id, former_proof, appointment_proof FROM inputs) AS lead
+        ), grouped_inputs AS (
             SELECT kind, request_key, max(document_id) AS input_revision,
-                   sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8')) AS documentary_input,
+                   jsonb_agg(DISTINCT proofs ORDER BY proofs) AS proof_groups,
                    CASE WHEN bool_and(EXISTS (
                        SELECT FROM ingestion.observation AS witness
                        WHERE witness.id = ANY(inputs.proofs) AND witness.batch_id = event.import_id
-                   )) THEN event.event_id END AS event_id
-            FROM inputs LEFT JOIN knowledge.documentary_request_admission_event() AS event ON true
+                   )) THEN event.event_id END AS event_id,
+                   bool_and(premise.event_id IS NOT NULL) AS prerequisites_known,
+                   array_agg(DISTINCT premise.event_id) AS nominal_event_ids,
+                   array_agg(DISTINCT former_proof) || array_agg(DISTINCT appointment_proof) AS observation_ids
+            FROM inputs
+            LEFT JOIN lead_context AS premise USING (canonical_id, former_proof, appointment_proof)
+            LEFT JOIN knowledge.documentary_request_admission_event() AS event ON true
             GROUP BY kind, request_key, event.event_id
+        ), request_admissions AS MATERIALIZED (
+            SELECT *, sha256(convert_to(proof_groups::text, 'UTF8')) AS documentary_input,
+                   CASE WHEN prerequisites_known THEN @anchorEventId::uuid END AS anchor_event_id,
+                   ARRAY(SELECT DISTINCT context_id FROM unnest(@ContextEventIds::uuid[] || nominal_event_ids) AS context(context_id)
+                         WHERE context_id IS DISTINCT FROM @anchorEventId::uuid ORDER BY context_id) AS context_event_ids,
+                   ARRAY(SELECT DISTINCT observation_id FROM unnest(observation_ids) AS witness(observation_id)
+                         ORDER BY observation_id) AS context_observation_ids
+            FROM grouped_inputs
         ), admitted AS (
             INSERT INTO knowledge.enrichment_request AS existing
                 (kind, request_key, input_revision, priority, documentary_input)
@@ -595,13 +672,33 @@ internal static class LobbyingDocumentaryIdentityProjection
             )
             WHERE existing.documentary_input IS DISTINCT FROM EXCLUDED.documentary_input
               AND existing.outcome IS DISTINCT FROM 'withdrawn'
-            RETURNING kind, request_key
+            RETURNING kind, request_key, input_revision, documentary_generation, documentary_input
         ), verified_admissions AS (
-            INSERT INTO verified_lobbying_request_admission (kind, request_key, event_id)
-            SELECT proposed.kind, proposed.request_key, proposed.event_id
+            INSERT INTO verified_lobbying_request_admission (
+                kind, request_key, input_revision, documentary_generation, input_hash, event_id, anchor_event_id, proof_groups,
+                context_event_ids, context_observation_ids
+            )
+            SELECT proposed.kind, proposed.request_key, admitted.input_revision, admitted.documentary_generation,
+                   admitted.documentary_input, proposed.event_id,
+                   CASE WHEN proposed.anchor_event_id IS NOT NULL
+                          AND ingestion.documentary_admission_proofs_match(proposed.proof_groups, admitted.documentary_input)
+                        THEN proposed.anchor_event_id END,
+                   proposed.proof_groups, proposed.context_event_ids, proposed.context_observation_ids
             FROM request_admissions AS proposed
             JOIN admitted USING (kind, request_key)
-            WHERE proposed.event_id IS NOT NULL
+            WHERE proposed.event_id IS NOT NULL OR proposed.anchor_event_id IS NOT NULL
+        ), stale_admissions AS (
+            -- The queue hash predates the appointment premises. Clear stale attribution after the upsert locks its rows.
+            INSERT INTO stale_lobbying_request_admission (kind, request_key, input_revision, documentary_generation, input_hash)
+            SELECT existing.kind, existing.request_key, existing.input_revision, existing.documentary_generation, existing.documentary_input
+            FROM request_admissions AS current
+            JOIN knowledge.enrichment_request AS existing ON (existing.kind, existing.request_key, existing.documentary_input)
+                = (current.kind, current.request_key, current.documentary_input)
+            WHERE existing.documentary_anchor_event_id IS NOT NULL
+              AND (NOT current.prerequisites_known
+                   OR existing.documentary_context_observation_ids IS DISTINCT FROM current.context_observation_ids
+                   OR NOT current.nominal_event_ids <@ (existing.documentary_context_event_ids
+                                                       || existing.documentary_anchor_event_id))
         ), cleared AS (
             -- A shared SIREN request can still be needed by another source.
             UPDATE knowledge.enrichment_request AS existing

@@ -174,11 +174,16 @@ internal sealed class CanonicalHatvpMunicipalRegistry(
                     INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority)
                     SELECT 'entreprises', siren, @Revision, 30 FROM verified
                     ON CONFLICT (kind, request_key) DO UPDATE
-                    SET (priority, next_attempt_at, attempts, admission_event_id) = (
+                    SET (priority, next_attempt_at, attempts, admission_event_id, documentary_anchor_event_id,
+                         documentary_proof_groups, documentary_context_event_ids, documentary_context_observation_ids) = (
                         SELECT GREATEST(existing.priority, EXCLUDED.priority),
                                CASE WHEN wake THEN statement_timestamp() ELSE existing.next_attempt_at END,
                                CASE WHEN wake THEN 0 ELSE existing.attempts END,
-                               CASE WHEN wake THEN NULL ELSE existing.admission_event_id END
+                               CASE WHEN wake THEN NULL ELSE existing.admission_event_id END,
+                               CASE WHEN wake THEN NULL ELSE existing.documentary_anchor_event_id END,
+                               CASE WHEN wake THEN NULL ELSE existing.documentary_proof_groups END,
+                               CASE WHEN wake THEN NULL ELSE existing.documentary_context_event_ids END,
+                               CASE WHEN wake THEN NULL ELSE existing.documentary_context_observation_ids END
                         FROM (VALUES (existing.lease_token IS NULL AND
                             (existing.outcome = 'unattested' OR existing.next_attempt_at IS NULL))) AS admission(wake)
                     )
