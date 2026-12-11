@@ -13,10 +13,12 @@ namespace Demotrack.Tests;
 
 public sealed class MobilityDocumentReadingTests
 {
-    [Fact]
-    public void Every_observation_variant_declares_its_citation_schema()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Every_observation_variant_declares_its_citation_schema(bool excerpt)
     {
-        var variants = MobilityDocumentReading.BuildSchema([new("research_leadership", "Direction scientifique")])
+        var variants = MobilityDocumentReading.BuildSchema([new("research_leadership", "Direction scientifique")], excerpt)
             .GetProperty("properties").GetProperty("observations")
             .GetProperty("items").GetProperty("anyOf");
 
@@ -24,9 +26,16 @@ public sealed class MobilityDocumentReadingTests
         {
             var citation = variant.GetProperty("properties").GetProperty("citations").GetProperty("items");
             Assert.False(citation.TryGetProperty("$ref", out _));
+            Assert.False(citation.GetProperty("additionalProperties").GetBoolean());
             Assert.Equal("object", citation.GetProperty("type").GetString());
-            Assert.Equal(["page", "quote", "start_utf8_offset"],
+            Assert.Equal(excerpt ? ["first_line_id", "last_line_id"] : new[] { "page", "quote", "start_utf8_offset" },
                 citation.GetProperty("required").EnumerateArray().Select(property => property.GetString()));
+            if (excerpt)
+            {
+                var ids = citation.GetProperty("properties").EnumerateObject().ToArray();
+                Assert.Equal(["first_line_id", "last_line_id"], ids.Select(property => property.Name));
+                Assert.All(ids, property => Assert.Equal("integer", property.Value.GetProperty("type").GetString()));
+            }
         });
     }
 
@@ -132,26 +141,44 @@ public sealed class MobilityDocumentReadingTests
             input);
         Assert.Equal("hatvp-mobility-observations-v4", MobilityDocumentReading.ContractVersion);
         Assert.Equal("4", MobilityDocumentReading.InstructionVersion);
+        Assert.Equal("6", MobilityDocumentReading.SchemaVersion);
         Assert.Equal(MobilityDocumentReading.Instructions, body.RootElement.GetProperty("instructions").GetString());
     }
 
     [Fact]
-    public void Excerpt_transfer_sends_only_approved_text_with_original_page_and_byte_coordinates()
+    public void Excerpt_transfer_numbers_only_approved_lines_and_keeps_the_approval_and_reuse_identity()
     {
         const string expectedInput = """
-            {"producer":"HATVP","opinion_number":"2025-12","opinion_on":"2025-02-01","category":"Reconversion professionnelle (resp.)","excerpts":[{"page":1,"start_utf8_offset":4,"text":"\u00C0vis"},{"page":1,"start_utf8_offset":20,"text":"r\u00F4le."},{"page":3,"start_utf8_offset":0,"text":"Projet"}]}
+            {"producer":"HATVP","opinion_number":"2025-12","opinion_on":"2025-02-01","category":"Reconversion professionnelle (resp.)","excerpts":[{"page":1,"start_utf8_offset":4,"text":"\u00C0vis\r\nr\u00F4le\n\n\u00E9"},{"page":1,"start_utf8_offset":30,"text":"Suite\r\u00E9."},{"page":3,"start_utf8_offset":0,"text":"Projet"}]}
+            """;
+        const string expectedExcerpts = """
+            [
+              {"page":1,"lines":[{"id":1,"start_utf8_offset":4,"text":"Àvis\r\n"},{"id":2,"start_utf8_offset":11,"text":"rôle\n"},
+                                 {"id":3,"start_utf8_offset":17,"text":"\n"},{"id":4,"start_utf8_offset":18,"text":"é"}]},
+              {"page":1,"lines":[{"id":5,"start_utf8_offset":30,"text":"Suite\r"},{"id":6,"start_utf8_offset":36,"text":"é."}]},
+              {"page":3,"lines":[{"id":7,"start_utf8_offset":0,"text":"Projet"}]}
+            ]
             """;
         using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
         using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
-        var document = Document() with { Pages = ["gap Àvis [retiré] rôle.", "", "Projet et remarque privée."] };
+        var document = Document() with { Pages = ["gap Àvis\r\nrôle\n\né [privé] Suite\ré.", "", "Projet et remarque privée."] };
         var settings = ApprovalSettings(document);
         AddExcerptSettings(settings, expectedInput);
-        AddPassage(settings, "TransferPassages:1", page: 1, start: 20, end: 26);
-        AddPassage(settings, "TransferPassages:2", page: 1, start: 4, end: 9);
-        AddPassage(settings, "PublicPassages:0", page: 1, start: 20, end: 26);
+        AddPassage(settings, "TransferPassages:1", page: 1, start: 30, end: 39);
+        AddPassage(settings, "TransferPassages:2", page: 1, start: 4, end: 20);
+        AddPassage(settings, "PublicPassages:0", page: 1, start: 30, end: 39);
         var pilot = new MobilityReadingPilot(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), dataSource);
         var transfer = Assert.IsType<MobilityAuthorizedTransfer>(pilot.Authorize(document));
         Assert.Equal(expectedInput, transfer.ExcerptInput);
+
+        const string originalContract = "hatvp-mobility-observations-v4-excerpt";
+        var originalIdentity = JsonSerializer.Serialize(new
+        {
+            contract = originalContract, approval = transfer.Approval, input = expectedInput, pilot.ProjectId, pilot.Region
+        });
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(originalIdentity))),
+            MobilityReadingPilotRun.ReuseKey(MobilityDocumentReading.ExcerptContractVersion, transfer.Approval,
+                transfer.ExcerptInput!, pilot.ProjectId, pilot.Region));
 
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
         var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(transfer.ExcerptInput!, [], isExcerpt: true));
@@ -162,9 +189,49 @@ public sealed class MobilityDocumentReadingTests
             body.RootElement.GetProperty("metadata").GetProperty("source").GetString());
         Assert.Equal(["producer", "opinion_number", "opinion_on", "category", "excerpts", "position_types"],
             providerInput.RootElement.EnumerateObject().Select(field => field.Name));
-        using var approvedInput = JsonDocument.Parse(expectedInput);
-        Assert.True(JsonElement.DeepEquals(approvedInput.RootElement.GetProperty("excerpts"),
-            providerInput.RootElement.GetProperty("excerpts")));
+        using var numbered = JsonDocument.Parse(expectedExcerpts);
+        Assert.True(JsonElement.DeepEquals(numbered.RootElement, providerInput.RootElement.GetProperty("excerpts")));
+        Assert.True(JsonElement.DeepEquals(MobilityDocumentReading.BuildSchema([], isExcerpt: true),
+            body.RootElement.GetProperty("text").GetProperty("format").GetProperty("schema")));
+    }
+
+    [Fact]
+    public void Numbered_citations_use_archived_bytes_and_leave_invalid_spans_visible_in_the_restricted_proposal()
+    {
+        const string input = """
+            {"excerpts":[{"page":2,"lines":[{"id":1,"start_utf8_offset":20,"text":"Àvis\r\n"},
+                                            {"id":2,"start_utf8_offset":27,"text":"rôle\n"},
+                                            {"id":3,"start_utf8_offset":33,"text":"fin"}]},
+                         {"page":2,"lines":[{"id":4,"start_utf8_offset":60,"text":"Suite"}]},
+                         {"page":4,"lines":[{"id":5,"start_utf8_offset":4,"text":"Projet"}]}]}
+            """;
+        const string output = """
+            {"issue":"findings","coverage":{"pages":[2,4],"reason":null},"observations":[
+                {"type":"person","id":"p","uncertainty":null,"given_name":"Camille","family_name":"Exemple",
+                 "citations":[{"first_line_id":1,"last_line_id":2},
+                              {"first_line_id":5,"last_line_id":5},
+                              {"first_line_id":3,"last_line_id":4},
+                              {"first_line_id":4,"last_line_id":5},
+                              {"first_line_id":2,"last_line_id":1},
+                              {"first_line_id":0,"last_line_id":1},
+                              {"first_line_id":5,"last_line_id":999},
+                              {"first_line_id":5,"last_line_id":999999999999}]}]}
+            """;
+        var document = Document() with { Pages = ["", "Texte récupéré depuis une autre version.", "", ""] };
+        var proposal = Assert.IsType<ObservationSnapshot>(MobilityDocumentReading.BuildProposal(document,
+            CompletedResponse(output), Guid.NewGuid(), JsonSerializer.Serialize(new { input })));
+        var evidence = Assert.Single(proposal.Observations).Evidence;
+
+        Assert.False(evidence.IsPublic);
+        Assert.Equal("Citation localisée, page 2, octets UTF-8 [20, 33) — Àvis\r\nrôle\n\n" + """
+            Citation localisée, page 4, octets UTF-8 [4, 10) — Projet
+            Citation non résolue, lignes proposées [3, 4]
+            Citation non résolue, lignes proposées [4, 5]
+            Citation non résolue, lignes proposées [2, 1]
+            Citation non résolue, lignes proposées [0, 1]
+            Citation non résolue, lignes proposées [5, 999]
+            Citation non résolue, identifiants de ligne invalides
+            """, evidence.Locator);
     }
 
     [Theory]

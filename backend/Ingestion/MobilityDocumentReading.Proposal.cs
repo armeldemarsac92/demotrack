@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Demotrack.Canonical;
 
 namespace Demotrack.Ingestion;
@@ -102,16 +103,47 @@ internal static partial class MobilityDocumentReading
     // PostgreSQL text cannot hold NUL. The exact character remains in the archived JSON.
     private static string StoredText(string value) => value.Replace("\0", "\\u0000", StringComparison.Ordinal);
 
-    private static string CitationLocator(ReadingCitation[] citations, ReadingExcerpt[] transmittedExcerpts) => citations.Length == 0
+    private static string CitationLocator(ReadingCitation[] citations, TransmittedExcerpts transmitted) => citations.Length == 0
         ? "Aucune citation proposée"
-        : string.Join("\n", citations.Select(citation =>
-            LocateQuote(citation, transmittedExcerpts) is { } location
-                ? FormattableString.Invariant($"Citation localisée, page {citation.Page}, octets UTF-8 [{location.Start}, {location.End}) — {StoredText(citation.Quote)}")
-                : $"Citation proposée, page {citation.Page}" +
-                    (citation.StartUtf8Offset is { } offset ? $", décalage UTF-8 proposé {offset}" : "") +
-                    $" — {StoredText(citation.Quote)}"));
+        : string.Join("\n", citations.Select(citation => citation switch
+        {
+            ReadingLineCitation lines => LocateLines(lines, transmitted.Numbered)
+                ?? FormattableString.Invariant($"Citation non résolue, lignes proposées [{lines.FirstLineId}, {lines.LastLineId}]"),
+            InvalidReadingLineCitation => "Citation non résolue, identifiants de ligne invalides",
+            ReadingQuoteCitation quote => LocateQuote(quote, transmitted.Legacy) is { } location
+                ? LocatedCitation(quote.Page, location.Start, location.End, quote.Quote)
+                : $"Citation proposée, page {quote.Page}" +
+                    (quote.StartUtf8Offset is { } offset ? $", décalage UTF-8 proposé {offset}" : "") +
+                    $" — {StoredText(quote.Quote)}",
+            _ => throw new InvalidOperationException("Type de citation inconnu.")
+        }));
 
-    private static (long Start, long End)? LocateQuote(ReadingCitation citation, ReadingExcerpt[] transmittedExcerpts)
+    private static string LocatedCitation(int page, long start, long end, string quote) =>
+        FormattableString.Invariant($"Citation localisée, page {page}, octets UTF-8 [{start}, {end}) — {StoredText(quote)}");
+
+    private static string? LocateLines(ReadingLineCitation citation, ReadingExcerptLines[] fragments)
+    {
+        if (citation.LastLineId < citation.FirstLineId)
+            return null;
+
+        foreach (var fragment in fragments)
+        {
+            var firstIndex = (long)citation.FirstLineId - fragment.Lines[0].Id;
+            var lastIndex = (long)citation.LastLineId - fragment.Lines[0].Id;
+            if (firstIndex < 0 || lastIndex >= fragment.Lines.Length)
+                continue;
+
+            var lines = fragment.Lines[(int)firstIndex..((int)lastIndex + 1)];
+            var last = lines[^1];
+            var end = (long)last.StartUtf8Offset + StrictUtf8.GetByteCount(last.Text);
+            return LocatedCitation(fragment.Page, lines[0].StartUtf8Offset, end,
+                string.Concat(lines.Select(line => line.Text)));
+        }
+
+        return null;
+    }
+
+    private static (long Start, long End)? LocateQuote(ReadingQuoteCitation citation, ReadingExcerpt[] transmittedExcerpts)
     {
         if (citation.Quote.Length == 0)
             return null;
@@ -134,7 +166,7 @@ internal static partial class MobilityDocumentReading
         return start is { } offset ? (offset, offset + Encoding.UTF8.GetByteCount(citation.Quote)) : null;
     }
 
-    private static (long Start, long End)? LocateQuoteAtProposedOffset(ReadingCitation citation, ReadingExcerpt[] transmittedExcerpts)
+    private static (long Start, long End)? LocateQuoteAtProposedOffset(ReadingQuoteCitation citation, ReadingExcerpt[] transmittedExcerpts)
     {
         if (citation.StartUtf8Offset is not { } offset)
             return null;
@@ -154,10 +186,15 @@ internal static partial class MobilityDocumentReading
         return null;
     }
 
-    private static ReadingExcerpt[] ReadTransmittedExcerpts(string? requestJson)
+    private sealed record TransmittedExcerpts(ReadingExcerpt[] Legacy, ReadingExcerptLines[] Numbered)
+    {
+        public static readonly TransmittedExcerpts Empty = new([], []);
+    }
+
+    private static TransmittedExcerpts ReadTransmittedExcerpts(string? requestJson)
     {
         if (requestJson is null)
-            return [];
+            return TransmittedExcerpts.Empty;
 
         try
         {
@@ -165,34 +202,63 @@ internal static partial class MobilityDocumentReading
             using var request = JsonDocument.Parse(requestJson, options);
             if (request.RootElement.ValueKind != JsonValueKind.Object ||
                 !request.RootElement.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.String)
-                return [];
+                return TransmittedExcerpts.Empty;
 
             using var transmitted = JsonDocument.Parse(input.GetString()!, options);
             if (transmitted.RootElement.ValueKind != JsonValueKind.Object)
-                return [];
+                return TransmittedExcerpts.Empty;
 
             var hasPages = transmitted.RootElement.TryGetProperty("pages", out var pages);
             var hasExcerpts = transmitted.RootElement.TryGetProperty("excerpts", out var excerpts);
             if (hasPages == hasExcerpts)
-                return [];
+                return TransmittedExcerpts.Empty;
 
             if (hasPages)
             {
                 var fullPages = pages.Deserialize<ReadingPage[]>(Wire);
                 return fullPages is not null && fullPages.All(page => page is { Page: > 0 })
-                    ? fullPages.Select(page => new ReadingExcerpt(page.Page, 0, page.Text)).ToArray()
-                    : [];
+                    ? new(fullPages.Select(page => new ReadingExcerpt(page.Page, 0, page.Text)).ToArray(), [])
+                    : TransmittedExcerpts.Empty;
+            }
+
+            if (excerpts.ValueKind == JsonValueKind.Array && excerpts.GetArrayLength() > 0 &&
+                excerpts[0].ValueKind == JsonValueKind.Object && excerpts[0].TryGetProperty("lines", out _))
+            {
+                var numbered = excerpts.Deserialize<ReadingExcerptLines[]>(Wire);
+                return numbered is not null && AreContiguousLines(numbered)
+                    ? new([], numbered) : TransmittedExcerpts.Empty;
             }
 
             var fragments = excerpts.Deserialize<ReadingExcerpt[]>(Wire);
             return fragments is not null && fragments.All(fragment => fragment is { Page: > 0, StartUtf8Offset: >= 0 })
-                ? fragments : [];
+                ? new(fragments, []) : TransmittedExcerpts.Empty;
         }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or NotSupportedException)
+        catch (Exception error) when (error is JsonException or InvalidOperationException or NotSupportedException or EncoderFallbackException)
         {
-            // Legacy or unreadable request payloads still have their original proposed citations.
-            return [];
+            // Unreadable request payloads still leave the original proposed citations visible.
+            return TransmittedExcerpts.Empty;
         }
+    }
+
+    private static bool AreContiguousLines(ReadingExcerptLines[] excerpts)
+    {
+        var nextId = 1;
+        foreach (var fragment in excerpts)
+        {
+            if (fragment is not { Page: > 0, Lines.Length: > 0 } ||
+                fragment.Lines[0] is not { StartUtf8Offset: >= 0 } first)
+                return false;
+
+            long nextOffset = first.StartUtf8Offset;
+            foreach (var line in fragment.Lines)
+            {
+                if (line is not { Text.Length: > 0 } || line.Id != nextId || line.StartUtf8Offset != nextOffset)
+                    return false;
+                nextId++;
+                nextOffset += StrictUtf8.GetByteCount(line.Text);
+            }
+        }
+        return true;
     }
 
     private static ReadingEnvelope? ReadCompletedResponse(string responseJson)
@@ -223,7 +289,7 @@ internal static partial class MobilityDocumentReading
             }
 
             var reading = text.ValueKind == JsonValueKind.String
-                ? JsonSerializer.Deserialize<ReadingEnvelope>(text.GetString()!, Wire)
+                ? JsonSerializer.Deserialize<ReadingEnvelope>(text.GetString()!, ArchivedResponseWire)
                 : null;
             return reading is not null &&
                 reading.Observations.All(item => item is not null && item.Citations.All(citation => citation is not null))
@@ -238,4 +304,30 @@ internal static partial class MobilityDocumentReading
     private static bool HasValue(JsonElement element, string property, string expected) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) &&
         value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
+
+    private sealed record InvalidReadingLineCitation : ReadingCitation;
+
+    private sealed class ArchivedCitationConverter : JsonConverter<ReadingCitation>
+    {
+        public override ReadingCitation? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var document = JsonDocument.ParseValue(ref reader);
+            var citation = document.RootElement;
+            if (citation.ValueKind != JsonValueKind.Object ||
+                (!citation.TryGetProperty("first_line_id", out _) && !citation.TryGetProperty("last_line_id", out _)))
+                return citation.Deserialize<ReadingQuoteCitation>(Wire);
+
+            try
+            {
+                return citation.Deserialize<ReadingLineCitation>(Wire);
+            }
+            catch (JsonException)
+            {
+                return new InvalidReadingLineCitation();
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, ReadingCitation value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+    }
 }

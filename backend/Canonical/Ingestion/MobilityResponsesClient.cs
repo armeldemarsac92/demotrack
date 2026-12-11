@@ -26,7 +26,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
         {
             model = Model,
             instructions = isExcerpt ? MobilityDocumentReading.ExcerptInstructions : MobilityDocumentReading.Instructions,
-            input = MobilityDocumentReading.BuildProviderInput(input, types),
+            input = MobilityDocumentReading.BuildProviderInput(input, types, isExcerpt),
             store = false,
             background = false,
             max_output_tokens = maxOutputTokens,
@@ -46,7 +46,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
                     type = "json_schema",
                     name = "mobility_observations",
                     strict = true,
-                    schema = MobilityDocumentReading.BuildSchema(types)
+                    schema = MobilityDocumentReading.BuildSchema(types, isExcerpt)
                 }
             }
         });

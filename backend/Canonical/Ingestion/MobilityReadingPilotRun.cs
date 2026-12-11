@@ -35,10 +35,11 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         var input = excerptInput ?? MobilityDocumentReading.BuildInput(document);
         var contract = isExcerpt ? MobilityDocumentReading.ExcerptContractVersion : MobilityDocumentReading.ContractVersion;
         var promptVersion = isExcerpt ? MobilityDocumentReading.ExcerptInstructionVersion : MobilityDocumentReading.InstructionVersion;
-        var reuseKey = Hash(JsonSerializer.Serialize(new { contract, approval, input, pilot.ProjectId, pilot.Region }));
+        var schemaVersion = isExcerpt ? MobilityDocumentReading.ExcerptSchemaVersion : MobilityDocumentReading.SchemaVersion;
+        var reuseKey = ReuseKey(contract, approval, input, pilot.ProjectId, pilot.Region);
         var documentVersion = FormattableString.Invariant($"{MobilityDocumentReading.DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
         var analysisInput = new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,
-            contract, promptVersion, MobilityDocumentReading.SchemaVersion,
+            contract, promptVersion, schemaVersion,
             catalogueObservationId, opinion.OpinionOn,
             opinion.ReferenceUrl, document.Sha256, documentVersion, MaySubmit: !string.IsNullOrWhiteSpace(pilot.ApiKey));
         var start = await analyses.BeginAsync(claim, analysisInput, async (connection, transaction, cancellationToken) =>
@@ -164,5 +165,9 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         };
     }
 
-    private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    internal static string ReuseKey(string contract, MobilityTransferApproval approval, string input, string? projectId, string? region)
+    {
+        var identity = JsonSerializer.Serialize(new { contract, approval, input, ProjectId = projectId, Region = region });
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+    }
 }
