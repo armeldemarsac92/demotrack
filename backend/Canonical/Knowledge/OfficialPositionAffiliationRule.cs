@@ -41,12 +41,11 @@ internal static class OfficialPositionAffiliationRule
     {
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + "\n" + indexMaintenance,
             affectedParameters, transaction, cancellationToken: token));
+        var claimants = affectedQuery is null ? [] : (await connection.QueryAsync<Guid>(new CommandDefinition(
+            affectedQuery, affectedParameters, transaction, cancellationToken: token))).ToHashSet();
         var linkChanges = await connection.QuerySingleAsync<CompetingLinks>(new CommandDefinition(ReadPendingCompetingLinks,
             new { Method, Version }, transaction, cancellationToken: token));
-        var claimants = linkChanges.Claimants.ToHashSet();
-        if (affectedQuery is not null)
-            claimants.UnionWith(await connection.QueryAsync<Guid>(new CommandDefinition(affectedQuery,
-                affectedParameters, transaction, cancellationToken: token)));
+        claimants.UnionWith(linkChanges.Claimants);
         if (claimants.Count == 0 && linkChanges.Aliases.Length == 0)
             return;
 
@@ -239,6 +238,8 @@ internal static class OfficialPositionAffiliationRule
             SELECT array_agg(alias_id) AS ids FROM pending HAVING count(*) > 0
         ), claimants AS (
             SELECT claimant_id FROM knowledge.official_affiliation_recheck
+            UNION
+            SELECT * FROM knowledge.refresh_changed_regional_mandate_deferrals()
             UNION
             SELECT candidate.claimant_id FROM aliases
             CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(NULL, NULL, aliases.ids) AS candidate

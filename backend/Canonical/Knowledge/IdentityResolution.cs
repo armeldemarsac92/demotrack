@@ -257,7 +257,10 @@ internal static class IdentityResolution
     private const string DetermineState = """
         WITH resolutions AS (
             SELECT candidate.claim_observation_id, candidate.decision_observation_id,
-                   CASE WHEN EXISTS (
+                   CASE WHEN knowledge.identity_resolution_has_unenumerated_competitor(
+                           candidate.method, candidate.rule_version, candidate.claimant_id, candidate.subject_id,
+                           candidate.competition_scope)
+                       OR EXISTS (
                        SELECT FROM knowledge.identity_candidate AS other
                        WHERE (other.method, other.rule_version) = (candidate.method, candidate.rule_version)
                          AND other.state IN ('eligible', 'confirmed', 'ambiguous') AND (
