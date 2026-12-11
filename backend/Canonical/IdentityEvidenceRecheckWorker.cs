@@ -19,6 +19,15 @@ internal sealed class IdentityEvidenceRecheckWorker(
             }
             try
             {
+                processed |= await maintenance.RecheckNamedDocumentCitationAsync(stoppingToken);
+            }
+            catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning("Cycle de réexamen des citations d’avis interrompu ({ErrorType}).",
+                    error.GetType().Name);
+            }
+            try
+            {
                 processed |= await maintenance.RunRegistryFollowupAsync(stoppingToken);
             }
             catch (Exception error) when (!stoppingToken.IsCancellationRequested)

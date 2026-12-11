@@ -14,6 +14,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     private const int NominalEvidenceRecheckBatchSize = 16;
     private const string NominalEvidenceSavepoint = "nominal_evidence_recheck";
     private const string RegistryFollowupSavepoint = "registry_followup";
+    private const string CitationRecheckSavepoint = "citation_recheck";
 
     public async Task RecheckIdentityProofsAsync(CancellationToken token)
     {
@@ -163,6 +164,107 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     private sealed record PendingNominalEvidenceRecheck(Guid ClaimantId, int Attempts);
 
+    internal async Task<bool> RecheckNamedDocumentCitationAsync(CancellationToken stoppingToken)
+    {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(20));
+        var token = operation.Token;
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(IdentityResolution.TryLock,
+                transaction: transaction, cancellationToken: token)))
+            return false;
+
+        // Link writers take the publication lock before adding requests.
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended('demotrack.identity_publication', 0));",
+                transaction: transaction, cancellationToken: token)))
+            return false;
+
+        var request = await connection.QuerySingleOrDefaultAsync<PendingCitationRecheck>(new CommandDefinition("""
+            SELECT scope, changed_peers AS ChangedPeers
+            FROM knowledge.named_document_citation_recheck
+            WHERE failed_at IS NULL AND next_attempt_at <= statement_timestamp()
+            ORDER BY next_attempt_at, scope
+            LIMIT 1 FOR UPDATE
+            """, transaction: transaction, cancellationToken: token));
+        if (request is null)
+            return false;
+
+        await transaction.SaveAsync(CitationRecheckSavepoint, token);
+        try
+        {
+            var people = (await connection.QueryAsync<Guid>(new CommandDefinition(CitationRecheckPeople, request,
+                transaction, cancellationToken: token))).ToArray();
+            var inputs = new { request.Scope, people };
+
+            // Acceptance locks the source before the resolver. NOWAIT prevents an inversion
+            // and keeps the accepted editions stable throughout the evaluation.
+            await connection.ExecuteAsync(new CommandDefinition("""
+                SELECT source.key FROM ingestion.source AS source
+                WHERE source.key IN ('ethics', 'hatvp-mobility-opinions')
+                   OR source.key IN (SELECT person.source FROM knowledge.identity AS person WHERE person.id = ANY(@people))
+                ORDER BY source.key FOR SHARE NOWAIT
+                """, inputs, transaction, cancellationToken: token));
+
+            if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(CitationPublicationPending, inputs,
+                    transaction, cancellationToken: token)))
+            {
+                await DeferCitationRecheckAsync(connection, transaction, request, token);
+            }
+            else
+            {
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    DELETE FROM knowledge.named_document_citation_recheck WHERE scope = @Scope;
+                    SELECT set_config('demotrack.fact_origin', 'startup_recheck', true);
+                    """, request, transaction, cancellationToken: token));
+                await NamedDocumentCitationRule.RefreshAsync(connection, transaction, [request.Scope], token);
+                await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token);
+                await DatedPositionFacts.RefreshPendingAsync(connection, transaction, token);
+                await CabinetPositionCorroboration.RefreshPendingAsync(connection, transaction, token);
+            }
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.LockNotAvailable
+                                              && !stoppingToken.IsCancellationRequested)
+        {
+            await transaction.RollbackAsync(CitationRecheckSavepoint, stoppingToken);
+            await DeferCitationRecheckAsync(connection, transaction, request, stoppingToken);
+        }
+        catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+        {
+            await transaction.RollbackAsync(CitationRecheckSavepoint, stoppingToken);
+            var terminal = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+                UPDATE knowledge.named_document_citation_recheck
+                SET attempts = attempts + 1,
+                    next_attempt_at = statement_timestamp() + CASE attempts
+                        WHEN 0 THEN interval '1 minute' ELSE interval '5 minutes'
+                    END,
+                    failed_at = CASE WHEN attempts + 1 = 3 THEN statement_timestamp() END
+                WHERE scope = @Scope
+                RETURNING failed_at IS NOT NULL
+                """, request, transaction, cancellationToken: stoppingToken));
+            var failure = error is PostgresException postgres ? postgres.SqlState : error.GetType().Name;
+            logger.LogWarning("Réexamen d’une citation d’avis interrompu ({Failure}). Échec définitif {Terminal}.",
+                failure, terminal);
+        }
+
+        await transaction.CommitAsync(stoppingToken);
+        return true;
+    }
+
+    private static Task DeferCitationRecheckAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        PendingCitationRecheck request, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition("""
+        UPDATE knowledge.named_document_citation_recheck
+        SET next_attempt_at = statement_timestamp() + interval '30 seconds'
+        WHERE scope = @Scope
+        """, request, transaction, cancellationToken: token));
+
+    private sealed class PendingCitationRecheck
+    {
+        public string Scope { get; set; } = "";
+        public Guid[] ChangedPeers { get; set; } = [];
+    }
+
     internal async Task<bool> RunRegistryFollowupAsync(CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -258,6 +360,70 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             JOIN ingestion.batch AS accepted ON (accepted.source, accepted.publication_scope, accepted.revision) =
                 (scope.source, scope.scope, scope.revision)
             WHERE scope.revision > coalesce(projected.revision, 0)
+        )
+        """;
+
+    private const string CitationRecheckPeople = """
+        WITH RECURSIVE stored(id) AS (
+            SELECT id FROM knowledge.identity
+            WHERE (source, kind, source_entity_id) =
+                ('hatvp-mobility-opinions', 'person', 'hatvp-mobility-opinions:' || @Scope || ':subject')
+            UNION
+            SELECT CASE WHEN decision.claimant_id = stored.id THEN decision.subject_id ELSE decision.claimant_id END
+            FROM stored
+            JOIN knowledge.identity_candidate AS decision ON stored.id IN (decision.claimant_id, decision.subject_id)
+            WHERE (decision.method, decision.rule_version) = ('named_document_citation', 1)
+              AND decision.state <> 'superseded'
+        ), subjects AS (
+            SELECT id FROM stored
+            UNION
+            -- Candidates can share competitors even when one has no stored decision yet.
+            SELECT opinion.entity_id FROM read_model.projected_identity AS opinion
+            JOIN read_model.projected_identity AS subject USING (normalized_name)
+            JOIN stored ON subject.entity_id = stored.id
+            WHERE (opinion.source, opinion.kind) = ('hatvp-mobility-opinions', 'person')
+              AND opinion.normalized_name <> ''
+        )
+        SELECT id FROM subjects
+        UNION SELECT unnest(@ChangedPeers::uuid[])
+        UNION
+        SELECT CASE WHEN link.canonical_id = subjects.id THEN link.alias_id ELSE link.canonical_id END
+        FROM subjects
+        JOIN knowledge.identity_publication_link AS link ON subjects.id IN (link.canonical_id, link.alias_id)
+        WHERE link.method <> 'named_document_citation'
+        """;
+
+    private const string CitationPublicationPending = PendingPublications + """
+        , people AS (
+            SELECT person.* FROM knowledge.identity AS person WHERE person.id = ANY(@people)
+        )
+        SELECT EXISTS (
+            SELECT FROM pending
+            WHERE (pending.source, pending.publication_scope) IN (('ethics', ''), ('hatvp-mobility-opinions', @Scope))
+               OR (pending.publication_scope = '' AND pending.source IN (SELECT source FROM people))
+               OR EXISTS (
+                   -- Include the scope's last published subject when the replacement removes it.
+                   SELECT FROM people
+                   JOIN knowledge.identity_evidence AS binding ON binding.entity_id = people.id
+                   JOIN ingestion.observation AS observed ON observed.id = binding.observation_id
+                   JOIN ingestion.batch AS origin ON origin.id = observed.batch_id
+                   JOIN knowledge.scope_projection AS published
+                     ON (published.source, published.scope, published.revision) =
+                        (origin.source, origin.publication_scope, origin.revision)
+                   WHERE (origin.source, origin.publication_scope) = (pending.source, pending.publication_scope)
+               ) OR EXISTS (
+                   SELECT FROM ingestion.person_observation AS incoming
+                   JOIN people ON (people.source, people.source_entity_id) = (pending.source, incoming.source_entity_id)
+                   WHERE incoming.batch_id = pending.id
+               ) OR (pending.source = 'hatvp-mobility-opinions' AND EXISTS (
+                   -- A new unprojected opinion can compete with the same endpoints.
+                   SELECT FROM ingestion.person_observation AS incoming
+                   JOIN read_model.projected_identity AS opinion USING (normalized_name)
+                   JOIN people ON people.id = opinion.entity_id
+                   WHERE (opinion.source, opinion.kind) = ('hatvp-mobility-opinions', 'person')
+                     AND incoming.normalized_name <> '' AND incoming.batch_id = pending.id
+                     AND incoming.source_entity_id = pending.source || ':' || pending.publication_scope || ':subject'
+               ))
         )
         """;
 

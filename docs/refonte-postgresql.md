@@ -2172,6 +2172,12 @@ Sur le corpus qualifié du 11 décembre 2026, 26 projets distincts apparaissent 
 
 Six projets aboutissent à au moins un lien d'identité public appuyé par une pièce professionnelle. Les trois recherches collaborateurs encore ouvertes avaient chacune une demande active auprès du Sénat, de l'Assemblée et du fournisseur d'actualités. Une recherche de l'Assemblée a trouvé un rapport. Les huit autres recherches sont terminées sans résultat documentaire. Pour une autre piste dont le site d'employeur a effectivement fourni une fonction, l'intitulé de cette fonction diffère de celui de l'avis et de celui du registre.
 
+### Réexamen des citations entre avis après un changement d'identité
+
+Une citation entre deux avis doit conserver l'identité de référence établie par les autres preuves. La migration 304 inscrit les avis concernés dans une file durable lorsque le lien indépendant apparaît, disparaît ou fait l'objet d'une exclusion ou d'une restauration. Le worker réutilise le résolveur de citations, puis réexamine les affiliations et les faits affectés. Il attend les éditions pertinentes déjà acceptées et reprend la demande après une interruption.
+
+Sur PostgreSQL 18 et RabbitMQ, deux paires synthétiques ont servi au contrôle. Sur le binaire précédent, l'ajout d'un ancrage indépendant au second avis de la première paire masquait la citation publique. Le registre conservait son ancien sens. Après la migration, le worker a rétabli cette citation dans le sens compatible avec l'ancrage et conservé la seconde paire. La révocation, la restauration et la suppression du lien indépendant ont chacune produit la réorientation attendue. Une édition acceptée d'un ancien périmètre, dont la dernière version publiée omettait déjà la personne concernée, a laissé le réexamen aboutir. Pour un avis directement cité, le worker a conservé la décision enregistrée pendant l'attente de sa nouvelle édition. La reprise a livré le lot par RabbitMQ, inscrit le reçu de projection et republié la citation dans le sens attendu.
+
 ### Accès aux preuves de direction déclarée
 
 Sur la file d'avis traitée, huit projets distincts réunissaient les preuves requises de l'ancienne fonction de cabinet. Cinq employeurs prévus figuraient au répertoire sous la même dénomination normalisée. Deux de ces employeurs avaient une mention au même nom, avec concordance des nom et prénom séparés et du SIREN de l'organisme. Le premier inscrit la personne comme représentante d'intérêts et a donné lieu au parcours déjà certifié.
