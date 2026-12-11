@@ -1962,6 +1962,14 @@ Sur le site d’un employeur dont les mentions légales attestent le SIREN, une 
 
 Les nouveaux intitulés ont été qualifiés sur des cartes de test passées par le connecteur, avec contrôle des mentions légales, de l’empreinte et du localisateur de la page. La relecture de pages d’équipes publiques a retrouvé des cartes à intitulés courts et des intitulés qualifiés dans d’autres structures HTML. [Équipe de Taddeo](https://www.taddeo.fr/) · [Équipe du GICAT](https://gicat.com/notre-equipe/)
 
+### Origine des documents joints aux preuves d’identité
+
+La migration 279 associe chaque nouveau document d’un lot d’observations à son premier lot accepté, qu’il soit le document principal ou une pièce jointe. Les réutilisations pointent vers le même document et conservent ce premier lot. Le rapport des premières confirmations suit l’origine de ce lot et, pour un enrichissement, son événement d’admission. L’origine des anciennes pièces jointes reste indéterminée lorsque leur première introduction n’a pas été enregistrée, y compris lorsqu’elles deviennent le document principal d’un nouveau lot.
+
+Sur le corpus restauré, 14 des 15 premières confirmations de carrière du lobbying utilisent au total neuf documents joints distincts dans leurs observations archivées. Ce contrôle porte sur les pièces directement rattachées. La qualification de l’origine d’une carrière exige aussi d’attester les décisions d’identité et les autres preuves intermédiaires qui ont permis le rapprochement.
+
+Sur PostgreSQL 18.7, l’import canonique a accepté des éditions manuelles et planifiées qui réutilisent des documents. Les doublons ont conservé la première introduction et un bail invalide a annulé l’écriture. Sept premières confirmations injectées pour tester le rapport ont donné trois origines avec intervention d’opérateur, deux origines automatiques attestées et deux indéterminées. Un contrôle ciblé a aussi vérifié le cas d’un document principal ancien d’origine inconnue accompagné d’une pièce planifiée dont l’origine est connue.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

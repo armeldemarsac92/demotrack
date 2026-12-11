@@ -548,31 +548,42 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 document = document with { Version = versionPrefix + (revision + 1).ToString(CultureInfo.InvariantCulture) };
             }
         }
-        var documentId = await connection.QuerySingleAsync<long>(new CommandDefinition(
+        var introducedDocumentId = await connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
             """
             INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
                                               published_on, sha256, provider_updated_at)
             VALUES (@Source, @ExternalId, @Version, @Producer, @Title, @Url, @License, @CollectedAt, @PublishedOn,
                     @Sha256, @ProviderUpdatedAt)
-            ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET sha256 = EXCLUDED.sha256
+            ON CONFLICT (source, external_id, version, sha256) DO NOTHING
             RETURNING id
             """,
             new { snapshot.Source, document.ExternalId, document.Version, document.Producer, document.Title, document.Url,
                 document.License, document.CollectedAt, document.PublishedOn, document.Sha256, document.ProviderUpdatedAt },
             transaction, cancellationToken: cancellationToken));
+        var documentId = introducedDocumentId ?? await connection.QuerySingleAsync<long>(new CommandDefinition("""
+            SELECT id FROM ingestion.document
+            WHERE (source, external_id, version, sha256) = (@Source, @ExternalId, @Version, @Sha256)
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256 }, transaction,
+            cancellationToken: cancellationToken));
         var id = Guid.NewGuid();
         var acceptedRevision = revision + 1;
+        var reusedMainDocument = introducedDocumentId is null;
         await ExecuteAsync(
             """
             INSERT INTO ingestion.batch (
                 id, source, revision, document_id, contract_version, received, rejected, coverage_start, coverage_end,
-                publication_mode, edition_order, publication_scope, provider_revision, nominal_text_scope_complete)
+                publication_mode, edition_order, publication_scope, provider_revision, nominal_text_scope_complete,
+                reused_main_document)
             VALUES (@id, @Source, @acceptedRevision, @documentId, @ContractVersion, @Received, @Rejected, @CoverageStart, @CoverageEnd,
-                    @mode, @EditionOrder, @scope, @ProviderRevision, @nominalTextScopeComplete)
+                    @mode, @EditionOrder, @scope, @ProviderRevision, @nominalTextScopeComplete, @reusedMainDocument);
+
+            INSERT INTO ingestion.document_batch_introduction (document_id, batch_id)
+            SELECT @documentId, @id WHERE NOT @reusedMainDocument;
             """, new { id, snapshot.Source, acceptedRevision, documentId, ObservationSnapshot.ContractVersion,
                 snapshot.Received, snapshot.Rejected, snapshot.CoverageStart, snapshot.CoverageEnd,
                 mode = incremental ? "incremental" : "snapshot", snapshot.EditionOrder, scope, snapshot.ProviderRevision,
-                nominalTextScopeComplete = snapshot.ReplacedNominalTexts is not null });
+                nominalTextScopeComplete = snapshot.ReplacedNominalTexts is not null,
+                reusedMainDocument });
 
         if (snapshot.ReplacedArticles is { Length: > 0 } articles)
         {
@@ -732,11 +743,16 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             }).ToArray();
 
         await connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
-                                              published_on, sha256, provider_updated_at)
-            SELECT @source, document.* FROM unnest(@keys, @versions, @producers, @titles, @urls, @licenses,
-                @collectedDates::timestamptz[], @publicationDates::date[], @hashes, @updateDates::timestamptz[]) AS document
-            ON CONFLICT (source, external_id, version, sha256) DO NOTHING;
+            WITH introduced AS (
+                INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
+                                                  published_on, sha256, provider_updated_at)
+                SELECT @source, document.* FROM unnest(@keys, @versions, @producers, @titles, @urls, @licenses,
+                    @collectedDates::timestamptz[], @publicationDates::date[], @hashes, @updateDates::timestamptz[]) AS document
+                ON CONFLICT (source, external_id, version, sha256) DO NOTHING
+                RETURNING id
+            )
+            INSERT INTO ingestion.document_batch_introduction (document_id, batch_id)
+            SELECT id, @batchId FROM introduced;
 
             INSERT INTO ingestion.observation_document (observation_id, document_id)
             SELECT observation.id, document.id
