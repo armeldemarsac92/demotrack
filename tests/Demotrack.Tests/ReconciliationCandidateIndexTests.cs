@@ -98,11 +98,58 @@ public sealed class ReconciliationCandidateIndexTests
                 new { BatchId = batchId }));
             Assert.Equal(Enumerable.Range(1, 20).Select(number => $"{number:D2}"),
                 (await ReadCandidates()).Select(candidate => candidate.Representative));
+
+            await AssertStopsEnumeratingAtBudget(connection, batchId);
         }
         finally
         {
             await admin.ExecuteAsync($"DROP DATABASE {settings.Database} WITH (FORCE)");
         }
+    }
+
+    private static async Task AssertStopsEnumeratingAtBudget(NpgsqlConnection connection, Guid batchId)
+    {
+        await connection.ExecuteAsync("""
+            INSERT INTO knowledge.reconciliation_candidate_evidence (visibility_scope, target_kind,
+                block_kind, block_value, representative, observation_id)
+            SELECT 'public', 'person', block.kind, 'exhaustion-test',
+                   block.kind || ':' || observation.external_id, observation.id
+            FROM ingestion.observation AS observation
+            CROSS JOIN unnest(ARRAY['name', 'reference', 'organization']) AS block(kind)
+            WHERE observation.batch_id = @BatchId AND observation.external_id::int BETWEEN 22 AND 42
+            """, new { BatchId = batchId });
+
+        // Measure evidence reads instead of timing. A probe for a selected representative in a
+        // disjoint block returns no index tuples, while enumerating that block returns 21.
+        await connection.ExecuteAsync("SET enable_seqscan = off");
+        await connection.ExecuteAsync("SET enable_bitmapscan = off");
+        async Task<long> ReadIndexTuples()
+        {
+            await connection.ExecuteAsync("SELECT pg_stat_force_next_flush()");
+            return await connection.QuerySingleAsync<long>("""
+                SELECT idx_tup_read
+                FROM pg_stat_user_indexes
+                WHERE schemaname = 'knowledge' AND indexrelname = 'reconciliation_candidate_evidence_pkey'
+                """);
+        }
+
+        Task<long> CountCandidates(string laterBlockValue) => connection.QuerySingleAsync<long>("""
+            SELECT count(*)
+            FROM knowledge.reconciliation_candidates('public', 'person', ARRAY(
+                SELECT ROW(kind, CASE WHEN priority = 1 THEN 'exhaustion-test' ELSE @laterBlockValue END)
+                    ::knowledge.reconciliation_block_key
+                FROM unnest(ARRAY['name', 'reference', 'organization']) WITH ORDINALITY AS blocks(kind, priority)
+                ORDER BY priority
+            ))
+            """, new { laterBlockValue });
+
+        var before = await ReadIndexTuples();
+        Assert.Equal(21, await CountCandidates("empty"));
+        var afterEmptyBlocks = await ReadIndexTuples();
+        Assert.True(afterEmptyBlocks > before);
+        Assert.Equal(21, await CountCandidates("exhaustion-test"));
+        var afterPopulatedBlocks = await ReadIndexTuples();
+        Assert.Equal(afterEmptyBlocks - before, afterPopulatedBlocks - afterEmptyBlocks);
     }
 
     private sealed record Candidate(string Representative, long ObservationId, Array MatchingBlockKinds);
