@@ -2086,6 +2086,14 @@ Après redémarrage, le worker a terminé le suivi des carrières de cette édit
 
 La projection de ce lot d’affiliation échoue au terme des reprises dans la préparation des pistes de carrière. Le lot et son admission restent conservés sans reçu de projection. Aucun rapprochement de carrière correspondant n’est publié. Le parcours documentaire a été déclenché par le worker à partir du registre et de la réponse juridique. La qualification d’ensemble inclut la reprise opérateur du lot et l’admission du stock JORF depuis l’archive locale.
 
+### Publication et retrait d’une affiliation d’employeur
+
+Sur une restauration de cette copie, le rejeu du lot d’affiliation déjà admis a reçu son acquittement à la génération 1. Le registre complet, la réponse juridique et la pièce d’employeur sont les mêmes. Les autres événements sans reçu ne sont pas rejoués dans cet essai. Les observations concordent sur la demande active et sur le rôle vérifié par la règle existante. Le résolveur a confirmé deux liens pour une personne, vers la fiche du registre et vers celle issue du document employeur. L’API d’identité expose neuf pièces par lien, réparties entre l’avis HATVP, le JORF, le registre, l’Annuaire des entreprises et le site employeur. L’API des fonctions expose le poste observé.
+
+Le retrait du document employeur par la commande applicative remplace les deux décisions de carrière et masque les deux liens et le poste sur l’API. Le lien avec la nomination du JORF reste consultable. La reconstruction du périmètre d’affiliation conserve ce résultat et le reçu du lot initial. Une copie antérieure au retrait conserve la publication réussie.
+
+Les deux confirmations sont classées `operator_assisted`. La pièce d’employeur est issue du worker, qui l’a cherchée à la suite de la réponse de l’Annuaire. L’admission de cette réponse juridique n’est pas attribuée à un événement conservé dans la chaîne d’audit. Le stock JORF, indispensable à la confirmation, provient de l’archive admise par l’opérateur. Les deux liens constituent un seul parcours confirmé.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
