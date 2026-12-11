@@ -1260,7 +1260,17 @@ public sealed class HatvpMobilityOpinionTests
             I. La saisine
             """;
         var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
-        Assert.Equal("ministerial_cabinet", Assert.Single(subject.Offices).Kind);
+        Assert.Collection(subject.Offices, newer =>
+        {
+            Assert.Equal("ministerial_cabinet", newer.Kind);
+            Assert.Equal(new DateOnly(2021, 4, 1), newer.StartsOn?.Value);
+            Assert.Equal(new DateOnly(2022, 8, 23), newer.EndsOn?.Value);
+        }, earlier =>
+        {
+            Assert.Equal("ministerial_cabinet", earlier.Kind);
+            Assert.Equal(new DateOnly(2019, 11, 19), earlier.StartsOn?.Value);
+            Assert.Equal(new DateOnly(2021, 3, 31), earlier.EndsOn?.Value);
+        });
 
         Assert.Equal(new HatvpPlannedMove("directrice des affaires publiques", "Association des métiers du cycle (AMC)",
             "Page 1, paragraphe 2, phrase 1", "association"), subject.PlannedMove);
@@ -1269,6 +1279,24 @@ public sealed class HatvpMobilityOpinionTests
         var planned = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), position => !position.Evidence.IsPublic);
         Assert.Equal("planned", planned.TemporalStatus);
         Assert.Single(snapshot.Observations.OfType<OrganizationObservation>(), organization => !organization.Evidence.IsPublic);
+    }
+
+    [Fact]
+    public void DoesNotPublishAMobilityProjectAsPartOfAFormerOffice()
+    {
+        const string page = """
+            Avis n° 2026-203 du 22 septembre 2026 relatif à la mobilité professionnelle de Madame Jeanne Durand
+            LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
+            Rend l’avis suivant :
+            1. Le ministre a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
+            de Madame Jeanne Durand, qui a, du 1er avril 2021 au 23 août 2022, exercé les fonctions de conseillère presse
+            au sein du cabinet de Madame Louise Martin, alors ministre de la cohésion et projette de rejoindre le groupe Atelier Nord.
+            I. La saisine
+            """;
+
+        var subject = HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn);
+
+        Assert.Empty(subject?.Offices ?? []);
     }
 
     [Fact]

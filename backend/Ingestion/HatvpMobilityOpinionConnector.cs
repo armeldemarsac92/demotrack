@@ -94,6 +94,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         CaseInsensitive($@"\A(?<occupation>exerçait précédemment), du (?<start>{FullDate}) au (?<end>{FullDate}), des fonctions de (?<role>{ParliamentaryRole})\z"),
         CaseInsensitive($@"\A(?<occupation>{OfficeVerb}),? {Period},? {OfficeNoun} (?<role>.+)\z"),
         CaseInsensitive($@"\A{Period},? (?<occupation>{OfficeVerb}) {OfficeNoun} (?<role>.+)\z"),
+        IntroductoryOffice(),
         CaseInsensitive($@"\A(?:(?:{OfficeVerb} {OfficeNoun}|a été) )?(?<role>.+?)(?<dateComma>,)? (?:{Period}|{BetweenPeriod})\z")
     ];
 
@@ -980,7 +981,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
 
         if (role is null && FormerWithoutDates().Match(sentence) is { Success: true } former)
             role = former.Groups["role"].Value;
-        if (role is null || role.Length > 450 || OtherActivity().IsMatch(role) ||
+        if (role is null || role.Length > 450 || OtherActivity().IsMatch(role) || MoveIntent().IsMatch(role) ||
             (!allowCompositeCabinet && SuccessiveNamedCabinetContinuation().IsMatch(role)))
             return null;
 
@@ -1255,7 +1256,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         $@"du (?<start>{FullDate}) au (?<end>{FullDate})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex EarlierNamedCabinetFunction();
 
-    [GeneratedRegex($@"\Aa, {Period}, (?:exercé|occupé) {OfficeNoun} (?<role>[^,;.!?]+(?: {NamedCabinetAttribution}[^,;.!?]+(?:, [^,;.!?]+)*)?)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\A(?<occupation>a), {Period}, (?:exercé|occupé) {OfficeNoun} (?<role>[^,;.!?]+(?: {NamedCabinetAttribution}[^,;.!?]+(?:, [^,;.!?]+)*)?)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex IntroductoryOffice();
 
     [GeneratedRegex(NamedCabinetAttribution, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]

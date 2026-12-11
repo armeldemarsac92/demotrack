@@ -2024,6 +2024,14 @@ Les 12 demandes, dont neuf avis de reconversion d’agents et trois de responsab
 
 Les 12 PDF officiels ont été contrôlés indépendamment avec `pdftotext`. Chaque empreinte SHA-256 correspond au document enregistré. Tous sont des résumés non nominatifs d’une page contenant du texte extractible. Le titre nominatif et l’introduction qui identifient le sujet dans les avis complets sont absents de ces résumés. Cela explique l’absence d’observation dans ce lot, indépendamment du retard du JORF. La découverte de nouvelles carrières reste à qualifier sur des pièces qui identifient leurs sujets.
 
+### Avis complets et preuves de nomination
+
+Le worker a traité les 14 avis de mobilité publiés en février 2026 que le catalogue officiel marque « in extenso ». Le catalogue en vigueur, qui compte 855 entrées, avait été collecté et projeté sur une copie d’une archive où les éditions acceptées du JORF et du répertoire des représentants d’intérêts étaient toutes projetées. Les 14 demandes figuraient déjà dans la file et n’avaient encore jamais été traitées. Le déclencheur initial de ces demandes n’est pas enregistré. Les échéances des autres demandes ont été décalées sur la copie pour isoler cette série. [Catalogue officiel des avis HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/)
+
+Le premier passage a documenté deux anciennes fonctions de cabinet avec une date de début et une date de fin. Une nomination du JORF correspondait sur le nom et les dates, mais le résolveur l’a rejetée faute d’autorité signataire vérifiable dans l’observation importée. L’acte publié indique cette autorité sous la forme « ministre d’État, ministre de … ». Le lecteur JORF 24 reconnaît cette formulation et compare l’autorité du titre, de l’article, du visa et de la signature. Les tests couvrent son import et le refus d’une autorité de tutelle supplémentaire ou discordante. L’archive quotidienne correspondant à l’acte de janvier 2025 est absente de l’index ouvert consulté. Le correctif n’a pas encore été rejoué sur cet acte. [Acte publié au Journal officiel]({act}) · [Archives ouvertes du JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
+
+Le lecteur HATVP 38 reconnaît les périodes placées entre l’auxiliaire et le participe, comme « a, du … au …, exercé les fonctions … », et écarte les libellés qui mêlent une ancienne fonction à un projet de mobilité. Le rejeu des 14 PDF a retrouvé les mêmes empreintes SHA-256 et les 14 lots ont reçu leur acquittement de projection. Trois avis documentent désormais une ancienne fonction de cabinet avec ses dates de début et de fin. Aucun lot n’a établi de prise de poste effective ni confirmé de nouvelle carrière.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
