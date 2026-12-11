@@ -414,6 +414,132 @@ public sealed class DatedAppointmentRuleTests
         }));
     }
 
+    [Theory]
+    [InlineData("conseiller technique chargé de la médiation", "conseiller technique en charge de la médiation", false)]
+    [InlineData("conseillère spéciale en charge d’un programme de prévention", "conseillère spéciale chargée d’un programme de prévention", true)]
+    public void CorroboratesEquivalentChargeWordingForTheSameSignedCabinetRole(
+        string claimedRole, string officialRole, bool qualifiedRole)
+    {
+        var nomination = CabinetNomination();
+        nomination = nomination with
+        {
+            ClaimedRole = qualifiedRole ? claimedRole + " au sein du " + nomination.ClaimedOrganization : claimedRole,
+            Excerpt = $"Mme Camille ROBIN, {officialRole}, à compter du 8 janvier 2025."
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with { SignatureLocator = null }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedRole = claimedRole + " au sein du cabinet du ministre des transports"
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = $"Mme Camille ROBIN, {officialRole} et directrice de cabinet, à compter du 8 janvier 2025."
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = $"Mme Camille ROBIN, {officialRole} jusqu’au 16 janvier 2025, à compter du 8 janvier 2025."
+        }));
+    }
+
+    [Theory]
+    [InlineData("conseiller spécial chargé de la médiation")]
+    [InlineData("conseiller technique chargé de la prévention")]
+    [InlineData("conseiller technique chargé de la médiation scolaire")]
+    public void ChargeWordingRequiresTheSameRoleAndFullRemit(string claimedRole)
+    {
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = claimedRole,
+            Excerpt = "M. Camille ROBIN, conseiller technique en charge de la médiation, à compter du 8 janvier 2025."
+        };
+
+        Assert.False(DatedAppointmentRule.Corroborates(nomination));
+    }
+
+    [Fact]
+    public void IndirectCabinetRolesRequireExactWordingToIdentifyWhoHoldsTheRemit()
+    {
+        const string role = "conseillère auprès du directeur chargée de la médiation";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = role,
+            Excerpt = $"Mme Camille ROBIN, {role}, à compter du 8 janvier 2025."
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            Excerpt = nomination.Excerpt.Replace("chargée de", "chargé de", StringComparison.Ordinal)
+        }));
+    }
+
+    [Fact]
+    public void EquivalentChargeWordingCanEstablishACessationWithinTheClaimedCabinetTenure()
+    {
+        const string organization = "cabinet du " + CabinetAuthority;
+        const string declaredRole = "conseillère technique chargée d’un programme de prévention";
+        const string officialRole = "conseillère technique en charge d’un programme de prévention";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedOrganization = organization,
+            ClaimedRole = declaredRole + " au sein du " + organization,
+            Excerpt = $"Mme Camille ROBIN, {officialRole}, à compter du 8 janvier 2025."
+        };
+        var cessation = nomination with
+        {
+            DecisionKind = "fin_fonctions",
+            DecisionObservationId = nomination.DecisionObservationId + 1,
+            EffectiveOn = new DateOnly(2025, 1, 15),
+            Excerpt = $"Il est mis fin aux fonctions de Mme Camille ROBIN en qualité de {officialRole} au {organization}, à compter du 15 janvier 2025."
+        };
+
+        var candidate = Assert.Single(NominalIdentityResolution.Evaluate([], [nomination, cessation]).Candidates);
+        Assert.Equal(cessation.DecisionObservationId, candidate.ContradictionObservationId);
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            Excerpt = cessation.Excerpt.Replace("Camille ROBIN", "Camille LENOIR", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            Excerpt = cessation.Excerpt.Replace("de la cohésion", "des transports", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            Excerpt = cessation.Excerpt.Replace("de prévention", "de concertation", StringComparison.Ordinal)
+        }));
+        Assert.False(DatedAppointmentRule.Contradicts(cessation with
+        {
+            ClaimedEnd = cessation.EffectiveOn!.Value
+        }));
+    }
+
+    [Fact]
+    public void CorroboratesTheSameUnnamedDelegatedCabinetWithAnOptionalSerialComma()
+    {
+        const string office = "ministre déléguée auprès de la ministre de l’aménagement, chargée du littoral, des canaux";
+        const string signedOffice = office + ", et de la mer";
+        var nomination = CabinetNomination() with
+        {
+            ClaimedRole = CabinetRole,
+            ClaimedOrganization = "cabinet de la " + office + " et de la mer",
+            Title = "Arrêté du 1er janvier 2025 portant nomination au cabinet de la " + signedOffice,
+            ContextExcerpt = $"Sont nommés au cabinet de la {signedOffice} :",
+            AuthorityExcerpt = $"La {signedOffice},"
+        };
+
+        Assert.True(DatedAppointmentRule.Corroborates(nomination));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = "cabinet du " + office + " et de la mer"
+        }));
+        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        {
+            ClaimedOrganization = "cabinet de la " + office + " et des fleuves"
+        }));
+    }
+
     [Fact]
     public void CorroboratesAnInflectedElectedOfficialsRemitOnlyWithinTheSameParliamentaryAppointment()
     {

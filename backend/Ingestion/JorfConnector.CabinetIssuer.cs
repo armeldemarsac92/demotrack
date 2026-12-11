@@ -23,6 +23,12 @@ internal sealed partial class JorfConnector
     private const string PrimeMinisterOffice = "Premier ministre";
     private const string PrimeMinisterAuthority = "Le " + PrimeMinisterOffice;
     private const string PoleWord = @"\p{L}[\p{L}\p{M}]*(?:['’‐‑-]\p{L}[\p{L}\p{M}]*)*";
+    private const string IndependentCabinetDomainWord =
+        @"(?!(?:à|après|au|aux|avant|avec|chez|contre|dans|de|depuis|des|dès|du|durant|en|entre|et|hors|" +
+        @"jusque|la|le|les|mais|malgré|ni|ou|par|parmi|pendant|pour|près|sans|sauf|selon|sous|sur|vers|via|voire)\b|" +
+        @"(?:d|jusqu|l)['’])" + PoleWord;
+    private const string IndependentCabinetDomain = @"(?:de (?:la |l['’])?|du |des |d['’])" +
+        IndependentCabinetDomainWord + @"(?: " + IndependentCabinetDomainWord + @")*";
 
     private static CabinetSignature? ReadCabinetIssuer(XElement version, string path, string id, string title, DateOnly signedOn)
     {
@@ -278,8 +284,34 @@ internal sealed partial class JorfConnector
             : null;
     }
 
-    internal static bool SameCabinetAuthorityRole(string left, string right) =>
-        SameCabinetText(left, right);
+    internal static bool SameCabinetAuthorityRole(string left, string right)
+    {
+        left = CabinetTextTypography(left);
+        right = CabinetTextTypography(right);
+        return string.Equals(left, right, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(WithoutCabinetPortfolioSerialComma(left), WithoutCabinetPortfolioSerialComma(right),
+                StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string WithoutCabinetPortfolioSerialComma(string authority)
+    {
+        const int articleLength = 3;
+        if (!authority.Contains(", et ", StringComparison.OrdinalIgnoreCase)
+            || authority[..articleLength] is not ("Le " or "La "))
+        {
+            return authority;
+        }
+
+        var role = authority[articleLength..];
+        var portfolio = DelegatedCabinetOffice().Match(role).Groups["portfolio"];
+        if (!portfolio.Success || ReadCabinetPortfolio(role, authority.StartsWith("La ", StringComparison.Ordinal)) is null)
+        {
+            return authority;
+        }
+
+        var comma = CabinetPortfolioSerialComma().Match(portfolio.Value).Groups["comma"];
+        return comma.Success ? authority.Remove(articleLength + portfolio.Index + comma.Index, 1) : authority;
+    }
 
     private static bool SameCabinetText(string left, string right) =>
         string.Equals(CabinetTextTypography(left), CabinetTextTypography(right), StringComparison.OrdinalIgnoreCase);
@@ -436,6 +468,12 @@ internal sealed partial class JorfConnector
         @"(?<portfolio>chargé\k<gender> " + CabinetDomainIntroducer + @"\p{L}[^.;:!?]*)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex DelegatedCabinetOffice();
+
+    // Both domains next to the optional comma must stand on their own.
+    [GeneratedRegex(@"\Achargée? " + DirectCabinetDomain + @"(?:, " + DirectCabinetDomain + @")*, " +
+        IndependentCabinetDomain + @"(?<comma>,) et " + IndependentCabinetDomain + @"\z",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex CabinetPortfolioSerialComma();
 
     [GeneratedRegex(@"\A(?<grade>(?<secretary>" + StateSecretaryOfficePattern + @")|ministre) auprès " +
         @"(?<supervision>(?<jointSupervision>" + CabinetSupervisor + " et " + CabinetSupervisor + @")|" +

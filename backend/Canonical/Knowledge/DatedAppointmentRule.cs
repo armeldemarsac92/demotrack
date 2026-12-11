@@ -142,10 +142,13 @@ internal static partial class DatedAppointmentRule
             return false;
         }
 
-        var officialRole = JorfAppointmentEvidence.NormalizeChiefOfCabinetRemit(ObservationNames.Normalize(appointment.Role));
-        claimedRole = JorfAppointmentEvidence.NormalizeChiefOfCabinetRemit(claimedRole);
+        var officialRole = ObservationNames.Normalize(appointment.Role);
         var organization = ObservationNames.Normalize(candidate.ClaimedOrganization);
-        if (claimedRole == officialRole || claimedRole == officialRole + " au sein du " + organization)
+        var cabinetScope = " au sein du " + organization;
+        var claimedTitle = claimedRole.EndsWith(cabinetScope, StringComparison.Ordinal)
+            ? claimedRole[..^cabinetScope.Length] : claimedRole;
+        if (claimedRole == officialRole || JorfAppointmentEvidence.NormalizeCabinetRemit(claimedTitle)
+            == JorfAppointmentEvidence.NormalizeCabinetRemit(officialRole))
             return true;
 
         if (JorfAppointmentEvidence.SameParliamentaryElectedOfficialsRemit(claimedRole, officialRole))
@@ -172,7 +175,8 @@ internal static partial class DatedAppointmentRule
     private static bool MatchesCabinetOffice(string organization, JorfCabinetSignatory signatory)
     {
         var namedCabinet = NamedCabinet().Match(organization.Trim());
-        var signedOffice = signatory.AuthorityRole[(signatory.AuthorityRole.IndexOf(' ') + 1)..];
+        var articleEnd = signatory.AuthorityRole.IndexOf(' ') + 1;
+        var signedOffice = signatory.AuthorityRole[articleEnd..];
         if (namedCabinet.Success)
         {
             var pronoun = namedCabinet.Groups["pronoun"];
@@ -187,9 +191,12 @@ internal static partial class DatedAppointmentRule
                     || claimedOffice == ObservationNames.Normalize(JorfAppointmentEvidence.ExpandSharedPortfolioArticle(signedOffice)));
         }
 
-        var article = signatory.AuthorityRole.StartsWith("Le ", StringComparison.Ordinal) ? "du" : "de la";
-        return JorfConnector.SameCabinetAuthorityRole(JorfAppointmentEvidence.ExpandSharedPortfolioArticle(organization),
-            JorfAppointmentEvidence.ExpandSharedPortfolioArticle($"cabinet {article} {signedOffice}"));
+        var unnamedCabinet = UnnamedCabinet().Match(organization.Trim());
+        var signatoryArticle = signatory.AuthorityRole[..articleEnd];
+        return unnamedCabinet.Success && unnamedCabinet.Groups["masculine"].Success == (signatoryArticle == "Le ")
+            && JorfConnector.SameCabinetAuthorityRole(
+                JorfAppointmentEvidence.ExpandSharedPortfolioArticle(signatoryArticle + unnamedCabinet.Groups["office"].Value),
+                JorfAppointmentEvidence.ExpandSharedPortfolioArticle(signatory.AuthorityRole));
     }
 
     private static bool HasCabinetLocators(DatedAppointmentCandidate candidate)
@@ -292,6 +299,10 @@ internal static partial class DatedAppointmentRule
     [GeneratedRegex(@"\Acabinet de (?<minister>Monsieur|Madame) (?<name>[^,;]+), (?:alors|lorsqu['’](?<pronoun>elle|il) était) (?<office>[^;]+)\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex NamedCabinet();
+
+    [GeneratedRegex(@"\Acabinet\s+(?:(?<masculine>du)|de\s+la)\s+(?<office>.+)\z",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.Singleline)]
+    private static partial Regex UnnamedCabinet();
 
     [GeneratedRegex(@"\A(?<path>" + JorfArchivePath + @"/texte/version/JORF/TEXT/(?:[0-9]{2}/){5}(?<id>JORFTEXT[0-9]{12})\.xml)" +
         @" :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 \((?<text>JORFTEXT[0-9]{12})\)\z",

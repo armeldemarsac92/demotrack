@@ -28,6 +28,10 @@ public sealed class JorfCabinetIssuerTests
     private const string IndividualNominee = IndividualStart + IndividualAssignment + IndividualEffectiveDate;
     private const string JointlySupervisedOffice = "ministre déléguée auprès du ministre du travail, du plein emploi et de l'insertion " +
         "et du ministre de l'éducation nationale et de la jeunesse, chargée de l'enseignement et de la formation professionnels";
+    private const string ListedCabinetOffice = "ministre déléguée auprès de la ministre de l’aménagement, chargée des espaces naturels, du littoral maritime";
+    private const string CabinetOfficeWithComma = ListedCabinetOffice + ", et de la mer";
+    private const string CabinetOfficeWithoutComma = ListedCabinetOffice + " et de la mer";
+    private const string OfficeWithCompoundDomain = "ministre déléguée auprès de la ministre de l’aménagement, chargée du littoral, du contrôle des ponts";
     private const string PrimeMinisterTitle = "Arrêté du 1er janvier 2025 relatif à la composition du cabinet du Premier ministre";
     private const string PrimeMinisterHeading = "Sont nommés au cabinet du Premier ministre :";
     private const string PrimeMinisterAuthority = "Le Premier ministre,";
@@ -64,6 +68,28 @@ public sealed class JorfCabinetIssuerTests
         {
             Assert.Null(decision.CabinetIssuer);
         }
+    }
+
+    [Theory]
+    [InlineData(CabinetOfficeWithComma, CabinetOfficeWithoutComma, CabinetOfficeWithoutComma, true)]
+    [InlineData(CabinetOfficeWithoutComma, CabinetOfficeWithComma, CabinetOfficeWithoutComma, true)]
+    [InlineData(CabinetOfficeWithComma, ListedCabinetOffice + " et des fleuves", CabinetOfficeWithoutComma, false)]
+    [InlineData(CabinetOfficeWithComma + " et des fleuves", CabinetOfficeWithoutComma + " et des fleuves",
+        CabinetOfficeWithoutComma + " et des fleuves", false)]
+    [InlineData(OfficeWithCompoundDomain + ", et des canaux", OfficeWithCompoundDomain + " et des canaux",
+        OfficeWithCompoundDomain + " et des canaux", false)]
+    public async Task MapsTheSignedDelegatedPortfolioWithAnOptionalSerialComma(
+        string titleOffice, string headingOffice, string signatoryOffice, bool hasIssuer)
+    {
+        var title = $"Arrêté du 1er janvier 2025 portant nomination au cabinet de la {titleOffice}";
+        var heading = $"Sont nommés au cabinet de la {headingOffice} :";
+        var authority = $"La {signatoryOffice},";
+        var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", heading, title, title, authority: authority);
+        var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>(), decision => decision.Excerpt == Nominee);
+
+        Assert.Equal(heading, decision.ContextExcerpt);
+        Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
+        Assert.Equal(hasIssuer ? authority : null, decision.CabinetIssuer?.AuthorityExcerpt);
     }
 
     [Theory]
