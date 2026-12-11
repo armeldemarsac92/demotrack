@@ -157,6 +157,7 @@ public sealed class DocumentAnalysisStoreTests
             await VerifyLeaseRecoveryAsync(connection, store, queue, winner.Input.ReuseKey, token);
             await VerifyActiveLeaseWithdrawalAsync(dataSource, connection, store, queue, token);
             await VerifyRestrictedProposalAsync(dataSource, connection, store, queue, token);
+            await VerifyUnreadableDocumentAsync(dataSource, connection, store, token);
         }
         finally
         {
@@ -504,7 +505,21 @@ public sealed class DocumentAnalysisStoreTests
             """, new { attemptId, batchId, claim.RequestKey, legacyBatchId = legacy.BatchId }));
     }
 
-    private static (EthicsOpinionObservation, byte[]) PilotDocument(EnrichmentClaim claim, DocumentAnalysisInput input)
+    private static async Task VerifyUnreadableDocumentAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
+        DocumentAnalysisStore store, CancellationToken token)
+    {
+        var (claim, input) = await AddJobAsync(connection, "unreadable-document", referenceUrl:
+            "https://www.hatvp.fr/wordpress/wp-content/uploads/2026/03/opinion-unreadable.pdf");
+        var (opinion, bytes) = PilotDocument(claim, input, readable: false);
+        using var transport = new ResponsesTransport(bytes, () => throw new InvalidOperationException("Appel OpenAI inattendu."));
+        var run = PilotRun(dataSource, store, transport, claim.RequestKey, bytes, apiKey: null, transferAuthorization: null);
+        Assert.Equal(new EnrichmentResult("unreadable"), await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token));
+        Assert.Equal(new EnrichmentResult(MobilityReadingPilotRun.RecoveryInputChanged),
+            await run.ObserveAsync(opinion, claim with { ResumeResponse = true }, input.CatalogueObservationId, token));
+    }
+
+    private static (EthicsOpinionObservation, byte[]) PilotDocument(EnrichmentClaim claim, DocumentAnalysisInput input,
+        bool readable = true)
     {
         var catalogue = new ObservationDocument(EthicsConnector.Source, "1", "HATVP", "Catalogue",
             EthicsConnector.CatalogueUrl, "test", DateTimeOffset.UnixEpoch, null, Fingerprint("catalogue"));
@@ -512,20 +527,21 @@ public sealed class DocumentAnalysisStoreTests
             input.OpinionOn, [input.ReferenceUrl], Document: catalogue), claim.RequestKey, input.OpinionOn,
             "Reconversion professionnelle (agent)", null, input.ReferenceUrl);
         var pdf = new PdfDocumentBuilder();
-        pdf.AddPage(PageSize.A4).AddText("Avis de mobilite fictif", 10, new PdfPoint(40, 750),
-            pdf.AddStandard14Font(Standard14Font.Helvetica));
+        var page = pdf.AddPage(PageSize.A4);
+        if (readable)
+            page.AddText("Avis de mobilite fictif", 10, new PdfPoint(40, 750), pdf.AddStandard14Font(Standard14Font.Helvetica));
         return (opinion, pdf.Build());
     }
 
     private static MobilityReadingPilotRun PilotRun(NpgsqlDataSource dataSource, DocumentAnalysisStore store,
-        ResponsesTransport transport, string requestKey, byte[] bytes, string? apiKey)
+        ResponsesTransport transport, string requestKey, byte[] bytes, string? apiKey, string? transferAuthorization = "test")
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Canonical:MobilityReadingPilot:Database"] = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database,
             ["Canonical:MobilityReadingPilot:RequestKey"] = requestKey,
             ["Canonical:MobilityReadingPilot:ApprovedSha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes)),
-            ["Canonical:MobilityReadingPilot:TransferAuthorization"] = "test",
+            ["Canonical:MobilityReadingPilot:TransferAuthorization"] = transferAuthorization,
             ["Canonical:MobilityReadingPilot:HolderName"] = "Camille Exemple",
             ["Canonical:MobilityReadingPilot:PublicPassages:0:Page"] = "1",
             ["Canonical:MobilityReadingPilot:PublicPassages:0:StartUtf8Offset"] = "0",

@@ -25,6 +25,9 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             return new EnrichmentResult(result.Outcome, claim.ResumeResponse ? null : TimeSpan.FromDays(7));
         }
 
+        if (document is not null && document.Pages.All(string.IsNullOrWhiteSpace))
+            return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "unreadable");
+
         if (document is null || pilot.Authorize(document) is not { Approval: var approval, ExcerptInput: var excerptInput })
             return claim.ResumeResponse ? new EnrichmentResult(RecoveryInputChanged)
                 : new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
