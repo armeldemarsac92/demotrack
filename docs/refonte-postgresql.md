@@ -2204,6 +2204,14 @@ Les essais PostgreSQL ont certifié un rapport, une actualité d'employeur et un
 
 Une nouvelle pièce de site employeur a été admise par le worker avec ses entrées exactes et acquittée en génération 0. Le répertoire et l'avis portent des intitulés différents pour la fonction. Cette famille exige leur concordance pour ouvrir le rapprochement. La pièce reste disponible comme observation.
 
+### Intégration du comité syndical de Morbihan Énergies
+
+L'export officiel publié sous Licence Ouverte 2.0 alimente les observations existantes de personne, d'organisation et de fonction. Le connecteur fournit le libellé et les dates de la fonction, le numéro de ligne et l'empreinte du fichier. Le CSV présente le SIRET sous forme arrondie. Le SIREN publié par BANATIC identifie le syndicat. Chaque ligne donne lieu à une mention de personne propre à la source et au mandat. Les clés de retrait restent stables si l'export change l'ordre des lignes, complète le SIREN de rattachement ou corrige la fonction. Si deux lignes partagent les mêmes éléments d'identification du mandat, le connecteur rejette l'édition et préserve le lot précédent. L'ordre des éditions et les retraits utilisent le magasin d'observations commun. [Jeu de données officiel](https://www.data.gouv.fr/datasets/composition-de-lassemblee-deliberante-de-morbihan-energies?resource_id=8a7c07bc-e811-4e09-8ce8-c5dfb651ad2e) · [Fiche BANATIC](https://www.banatic.interieur.gouv.fr/intercommunalite/255601106-syndicat-departemental-d-energies-du-morbihan--sdem)
+
+Le 11 décembre 2026, sur une base PostgreSQL 18 initialement vierge, le planificateur a collecté l'édition du 4 décembre de Morbihan Énergies et l'édition du 20 novembre des conseillers régionaux du RNE. Les deux lots ont reçu un acquittement de projection après passage dans RabbitMQ. Le premier a publié 146 fonctions, 146 mentions de personne et une organisation, avec zéro ligne rejetée. Le second a publié 1 951 fonctions, 1 749 mentions de personne et 14 organisations, avec zéro ligne rejetée. La recherche publique par SIREN a retrouvé le syndicat. Son API des fonctions a renvoyé les 146 preuves et dates attendues, dont 79 fonctions terminées et 67 en cours dans le fichier. Le filtre de recherche par source a retrouvé les 146 mentions.
+
+La réimportation du même CSV a retrouvé la révision 1 sans créer de lot. Le retrait d'une observation de fonction par la commande applicative a ramené le total public à 145 fonctions, avec les 146 mentions de personne et les deux publications encore consultables. Les six tests ciblés couvrent le nouveau connecteur et celui des conseillers régionaux.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
