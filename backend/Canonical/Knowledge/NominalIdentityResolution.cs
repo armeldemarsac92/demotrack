@@ -36,7 +36,10 @@ internal static class NominalIdentityResolution
             return default;
 
         var deferred = await connection.QuerySingleAsync<long>(new CommandDefinition(
-            "SELECT knowledge.stage_nominal_candidate_evidence(@CandidateBudget)",
+            """
+            ANALYZE pg_temp.nominal_affected_claimant;
+            SELECT knowledge.stage_nominal_candidate_evidence(@CandidateBudget)
+            """,
             new { CandidateBudget }, transaction, cancellationToken: token));
         if (deferred > 0)
         {
