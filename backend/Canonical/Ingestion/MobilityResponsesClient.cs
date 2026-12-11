@@ -32,6 +32,11 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
             service_tier = "default",
             truncation = "disabled",
             prompt_cache_options = new { mode = "explicit" },
+            metadata = new
+            {
+                source = "Haute Autorité pour la transparence de la vie publique",
+                reproduction = $"Droits de reproduction réservés et strictement limités ({EthicsConnector.TermsUrl})."
+            },
             text = new
             {
                 format = new
