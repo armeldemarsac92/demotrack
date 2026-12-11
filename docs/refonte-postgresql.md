@@ -2016,6 +2016,14 @@ La migration 284 conserve une demande durable de réexamen des carrières lorsqu
 
 Sur une nouvelle copie intégrale, le worker corrigé a collecté le même catalogue de 855 avis, avec la même empreinte SHA-256. Le test a laissé le JORF en révision projetée 9 et limité le planificateur au catalogue éthique. Le lot a reçu son acquittement et ouvert les mêmes 12 demandes. Les 15 rapprochements sont restés confirmés, sans nouvelle transition de carrière, et la demande de réexamen a été enregistrée. Sur des données synthétiques en PostgreSQL 18.7, la projection qui achève une mise à jour reprend l’arbitrage et clôt une décision réellement dépourvue de preuve. Les contrôles couvrent aussi un changement d’édition pendant le calcul, un remplacement de périmètre, un retrait, une exclusion et la reprise de la réparation de graphe.
 
+### Traitement des avis admis par le catalogue HATVP
+
+Le 11 décembre 2026, le worker du commit `241663e` a traité les demandes admises par la révision 4 du catalogue éthique sur une copie intégrale du corpus. Les échéances des demandes préexistantes ont été décalées sur cette copie pour observer le nouveau lot. La sélection des 12 demandes provient de l’événement planifié du catalogue, puis le worker a appliqué ses règles habituelles de priorité et de bail. Le rejeu préalable du JORF, exécuté seul, a rencontré un délai de lecture dépassé pendant la préparation des preuves nominatives. Sa projection est restée en révision 9, avec la révision 10 acceptée.
+
+Les 12 demandes, dont neuf avis de reconversion d’agents et trois de responsables publics, sont arrivées à `no-documentary-claim`. Les 12 PDF ont donné des lots distincts avec l’origine `worker_enrichment`, leur admission remontant au catalogue planifié. Les 12 lots ont reçu leur acquittement de projection. Le lecteur n’a émis aucune observation, donc aucune ancienne fonction, nomination à corroborer, intention d’emploi ou prise de poste effective n’est issue de ce lot. Les 15 rapprochements de carrière déjà confirmés sont restés dans le même état. [Catalogue officiel des avis HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/)
+
+Les 12 PDF officiels ont été contrôlés indépendamment avec `pdftotext`. Chaque empreinte SHA-256 correspond au document enregistré. Tous sont des résumés non nominatifs d’une page contenant du texte extractible. Le titre nominatif et l’introduction qui identifient le sujet dans les avis complets sont absents de ces résumés. Cela explique l’absence d’observation dans ce lot, indépendamment du retard du JORF. La découverte de nouvelles carrières reste à qualifier sur des pièces qui identifient leurs sujets.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
