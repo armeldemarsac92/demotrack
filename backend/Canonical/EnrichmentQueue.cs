@@ -8,8 +8,18 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 {
     private const int LeaseSeconds = 120;
     private const int MaxAttempts = 6;
+
+    public static IReadOnlyDictionary<string, string> CollectionCooldownRoutes { get; } = new Dictionary<string, string>
+    {
+        [SenateAffiliationEnrichment.Source] = SenatConnector.Source,
+        [AssembleeAffiliationEnrichment.Source] = AssembleeConnector.Source,
+        [GroupeSosNewsConnector.Source] = GroupeSosNewsConnector.Source
+    };
+
+    public static string ProviderFor(string kind) => CollectionCooldownRoutes.GetValueOrDefault(kind, kind);
+
     private static bool UsesCollectionCooldown(string provider) =>
-        provider is SenatConnector.Source or AssembleeConnector.Source or GroupeSosNewsConnector.Source;
+        CollectionCooldownRoutes.Values.Contains(provider);
 
     private const string LockClaimLease = """
         SELECT lease_expires_at,

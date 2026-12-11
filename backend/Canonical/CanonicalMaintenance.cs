@@ -459,6 +459,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await connection.ExecuteAsync(new CommandDefinition("SET TRANSACTION READ ONLY; SET LOCAL jit = off", transaction: transaction,
             cancellationToken: token));
+        var collectionCooldownRoutes = EnrichmentQueue.CollectionCooldownRoutes.ToArray();
         using var results = await connection.QueryMultipleAsync(new CommandDefinition("""
             WITH readable_proofs AS MATERIALIZED (
                 SELECT id FROM ingestion.public_observation WHERE kind IN ('relationship', 'nominal_decision')
@@ -550,9 +551,15 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                    count(*) FILTER (WHERE ready.due) AS Due,
                    count(*) FILTER (WHERE request.next_attempt_at IS NULL) AS WithoutScheduledRetry,
                    min(request.next_attempt_at) FILTER (WHERE ready.due) AS OldestDueAt,
-                   max(cooldown.blocked_until) FILTER (WHERE cooldown.blocked_until > statement_timestamp()) AS ProviderBlockedUntil
+                   max(provider.blocked_until) FILTER (WHERE provider.blocked_until > statement_timestamp()) AS ProviderBlockedUntil
             FROM knowledge.enrichment_request AS request
-            LEFT JOIN knowledge.enrichment_provider_cooldown AS cooldown ON cooldown.provider = request.kind
+            LEFT JOIN unnest(@CollectionCooldownKinds::text[], @CollectionCooldownProviders::text[]) AS route(kind, provider)
+                ON route.kind = request.kind
+            LEFT JOIN knowledge.enrichment_provider_cooldown AS enrichment_cooldown
+                ON enrichment_cooldown.provider = coalesce(route.provider, request.kind)
+            LEFT JOIN ingestion.collection_provider AS collection_cooldown ON collection_cooldown.provider = route.provider
+            CROSS JOIN LATERAL (VALUES (greatest(enrichment_cooldown.blocked_until, collection_cooldown.blocked_until)))
+                AS provider(blocked_until)
             CROSS JOIN LATERAL (VALUES (request.next_attempt_at <= statement_timestamp()
                 AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp()))) AS ready(due)
             GROUP BY request.kind, request.outcome
@@ -564,7 +571,18 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                    count(*) FILTER (WHERE failed_at IS NOT NULL) AS Failed,
                    count(*) FILTER (WHERE completed_at IS NULL AND failed_at IS NULL AND attempts > 0) AS Retrying
             FROM knowledge.nominal_evidence_recheck;
-            """, new { ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName }, transaction,
+
+            SELECT count(*) FILTER (WHERE failed_at IS NULL) AS Pending,
+                   count(*) FILTER (WHERE failed_at IS NOT NULL) AS Failed,
+                   count(*) FILTER (WHERE failed_at IS NULL AND attempts > 0) AS Retrying,
+                   min(next_attempt_at) FILTER (WHERE failed_at IS NULL AND next_attempt_at <= statement_timestamp()) AS OldestDueAt
+            FROM knowledge.named_document_citation_recheck;
+            """, new
+            {
+                ObservationBatchAccepted.EventType, IdentityProjection.ConsumerName,
+                CollectionCooldownKinds = collectionCooldownRoutes.Select(route => route.Key).ToArray(),
+                CollectionCooldownProviders = collectionCooldownRoutes.Select(route => route.Value).ToArray()
+            }, transaction,
             commandTimeout: 45, cancellationToken: token));
         var report = await results.ReadSingleAsync<IntegrityReport>();
         var decisionCounts = (await results.ReadAsync<IdentityDecisionCount>()).AsList();
@@ -575,6 +593,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         var factTransitions = (await results.ReadAsync<FactTransitionCount>()).AsList();
         var enrichment = (await results.ReadAsync<EnrichmentOutcomeCount>()).AsList();
         var nominalEvidenceRechecks = await results.ReadSingleAsync<NominalEvidenceRecheckCounts>();
+        var namedDocumentCitationRechecks = await results.ReadSingleAsync<NamedDocumentCitationRecheckCounts>();
 
         var corpus = await connection.QuerySingleAsync<CorpusCounts>(new CommandDefinition("""
             WITH public_identities AS MATERIALIZED (
@@ -615,7 +634,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         {
             IdentityDecisions = decisionCounts, IdentityFirstConfirmations = firstConfirmations, IdentityProofGaps = proofGaps,
             IdentityDeferrals = deferrals, IdentityEvidenceRejections = rejections, FactTransitions = factTransitions,
-            Enrichment = enrichment, NominalEvidenceRechecks = nominalEvidenceRechecks, Corpus = corpus
+            Enrichment = enrichment, NominalEvidenceRechecks = nominalEvidenceRechecks,
+            NamedDocumentCitationRechecks = namedDocumentCitationRechecks, Corpus = corpus
         };
     }
 
@@ -862,6 +882,8 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record NominalEvidenceRecheckCounts(long Total, long Completed, long Pending, long Failed, long Retrying);
 
+    public sealed record NamedDocumentCitationRecheckCounts(long Pending, long Failed, long Retrying, DateTime? OldestDueAt);
+
     public sealed record IntegrityReport(DateTime CheckedAt, long ReadableRelationshipsWithoutProof,
         long ReadableDecisionsWithoutProof, long ImportsWithoutOutbox,
         long PublishedImportsAwaitingReceipt,
@@ -877,6 +899,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         public IReadOnlyList<FactTransitionCount> FactTransitions { get; init; } = [];
         public IReadOnlyList<EnrichmentOutcomeCount> Enrichment { get; init; } = [];
         public NominalEvidenceRecheckCounts NominalEvidenceRechecks { get; init; } = new(0, 0, 0, 0, 0);
+        public NamedDocumentCitationRecheckCounts NamedDocumentCitationRechecks { get; init; } = new(0, 0, 0, null);
         public CorpusCounts Corpus { get; init; } = new(0, 0, 0, 0, 0, 0, 0, 0);
     }
 
