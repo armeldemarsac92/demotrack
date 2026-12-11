@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
 
 namespace Demotrack.Ingestion;
 
@@ -37,12 +38,12 @@ internal static partial class MobilityDocumentReading
             .GroupBy(item => item.Id, StringComparer.Ordinal)
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
-        var transmittedExcerpts = ReadTransmittedExcerpts(requestJson);
+        var transmitted = ReadTransmittedInput(requestJson);
         var observations = new List<Observation>();
         foreach (var item in local.Values)
         {
             var key = ObservationKey(item.Id);
-            var evidence = new ObservationEvidence(key, CitationLocator(item.Citations, transmittedExcerpts), "assertion",
+            var evidence = new ObservationEvidence(key, CitationLocator(item.Citations, transmitted), "assertion",
                 opinion.OpinionOn, [], IsPublic: false, WithdrawalKeys: withdrawalKeys);
             switch (item)
             {
@@ -59,7 +60,10 @@ internal static partial class MobilityDocumentReading
                     var (kind, proposedLabel) = position.Classification is { } classification
                         ? (classification.Code, classification.Label)
                         : (position.PositionKind, position.ProposedPositionKind);
-                    var typeLabel = kind is null ? proposedLabel : null;
+                    // A selected type may lose its last supporting observation during the call.
+                    var typeLabel = kind is null
+                        ? proposedLabel
+                        : Array.Find(transmitted.PositionTypes, option => option.Code == kind)?.Label;
                     if (string.IsNullOrWhiteSpace(kind) &&
                         (typeLabel is null || ObservationNames.Normalize(typeLabel).Length == 0))
                         break;
@@ -103,7 +107,7 @@ internal static partial class MobilityDocumentReading
     // PostgreSQL text cannot hold NUL. The exact character remains in the archived JSON.
     private static string StoredText(string value) => value.Replace("\0", "\\u0000", StringComparison.Ordinal);
 
-    private static string CitationLocator(ReadingCitation[] citations, TransmittedExcerpts transmitted) => citations.Length == 0
+    private static string CitationLocator(ReadingCitation[] citations, TransmittedInput transmitted) => citations.Length == 0
         ? "Aucune citation proposée"
         : string.Join("\n", citations.Select(citation => citation switch
         {
@@ -186,15 +190,16 @@ internal static partial class MobilityDocumentReading
         return null;
     }
 
-    private sealed record TransmittedExcerpts(ReadingExcerpt[] Legacy, ReadingExcerptLines[] Numbered)
+    private sealed record TransmittedInput(ReadingExcerpt[] Legacy, ReadingExcerptLines[] Numbered,
+        PositionTypeOption[] PositionTypes)
     {
-        public static readonly TransmittedExcerpts Empty = new([], []);
+        public static readonly TransmittedInput Empty = new([], [], []);
     }
 
-    private static TransmittedExcerpts ReadTransmittedExcerpts(string? requestJson)
+    private static TransmittedInput ReadTransmittedInput(string? requestJson)
     {
         if (requestJson is null)
-            return TransmittedExcerpts.Empty;
+            return TransmittedInput.Empty;
 
         try
         {
@@ -202,23 +207,27 @@ internal static partial class MobilityDocumentReading
             using var request = JsonDocument.Parse(requestJson, options);
             if (request.RootElement.ValueKind != JsonValueKind.Object ||
                 !request.RootElement.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.String)
-                return TransmittedExcerpts.Empty;
+                return TransmittedInput.Empty;
 
             using var transmitted = JsonDocument.Parse(input.GetString()!, options);
             if (transmitted.RootElement.ValueKind != JsonValueKind.Object)
-                return TransmittedExcerpts.Empty;
+                return TransmittedInput.Empty;
 
             var hasPages = transmitted.RootElement.TryGetProperty("pages", out var pages);
             var hasExcerpts = transmitted.RootElement.TryGetProperty("excerpts", out var excerpts);
             if (hasPages == hasExcerpts)
-                return TransmittedExcerpts.Empty;
+                return TransmittedInput.Empty;
+
+            var positionTypes = transmitted.RootElement.TryGetProperty("position_types", out var types)
+                ? types.Deserialize<PositionTypeOption[]>(Wire) ?? []
+                : [];
 
             if (hasPages)
             {
                 var fullPages = pages.Deserialize<ReadingPage[]>(Wire);
                 return fullPages is not null && fullPages.All(page => page is { Page: > 0 })
-                    ? new(fullPages.Select(page => new ReadingExcerpt(page.Page, 0, page.Text)).ToArray(), [])
-                    : TransmittedExcerpts.Empty;
+                    ? new(fullPages.Select(page => new ReadingExcerpt(page.Page, 0, page.Text)).ToArray(), [], positionTypes)
+                    : TransmittedInput.Empty;
             }
 
             if (excerpts.ValueKind == JsonValueKind.Array && excerpts.GetArrayLength() > 0 &&
@@ -226,17 +235,17 @@ internal static partial class MobilityDocumentReading
             {
                 var numbered = excerpts.Deserialize<ReadingExcerptLines[]>(Wire);
                 return numbered is not null && AreContiguousLines(numbered)
-                    ? new([], numbered) : TransmittedExcerpts.Empty;
+                    ? new([], numbered, positionTypes) : TransmittedInput.Empty;
             }
 
             var fragments = excerpts.Deserialize<ReadingExcerpt[]>(Wire);
             return fragments is not null && fragments.All(fragment => fragment is { Page: > 0, StartUtf8Offset: >= 0 })
-                ? new(fragments, []) : TransmittedExcerpts.Empty;
+                ? new(fragments, [], positionTypes) : TransmittedInput.Empty;
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or NotSupportedException or EncoderFallbackException)
         {
             // Unreadable request payloads still leave the original proposed citations visible.
-            return TransmittedExcerpts.Empty;
+            return TransmittedInput.Empty;
         }
     }
 

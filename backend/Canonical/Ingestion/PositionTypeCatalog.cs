@@ -30,6 +30,9 @@ internal static class PositionTypeCatalog
             WHERE NOT stage.suppressed;
             DELETE FROM proposed_position_type WHERE key IS NULL;
             SELECT ingestion.lock_proposed_position_types() WHERE EXISTS (SELECT FROM proposed_position_type);
+            DELETE FROM proposed_position_type AS proposed
+            USING observation_stage AS stage, ingestion.position_type AS existing
+            WHERE stage.external_id = proposed.external_id AND existing.code = stage.business_kind;
             """;
         await connection.ExecuteAsync(new CommandDefinition(stage, new
         {

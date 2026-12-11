@@ -32,6 +32,8 @@ public sealed class PositionTypeCatalogTests
 
             var ordinary = await snapshots.AcceptAsync(Snapshot("ordinary", "test_public_advisory_role"), token);
             await snapshots.AcceptAsync(Snapshot("accented", "médiation"), token);
+            await snapshots.AcceptAsync(Snapshot("unaccented", "mediation"), token);
+            var reusedAlias = await snapshots.AcceptAsync(Snapshot("reused-alias", "mediation", "mediation"), token);
             var proposedImport = await snapshots.AcceptAsync(Snapshot("proposed-import", "", "MEDIATION"), token);
             var legacy = await snapshots.AcceptAsync(Snapshot("legacy-blank", " "), token);
             var proposals = await Task.WhenAll(
@@ -51,6 +53,7 @@ public sealed class PositionTypeCatalogTests
             Assert.Equal(proposedType, await StoredType(proposals[1]));
             Assert.Equal("ministerial_office", await StoredType(proposals[2]));
             Assert.Equal("test_public_advisory_role", await StoredType(ordinary));
+            Assert.Equal("mediation", await StoredType(reusedAlias));
             Assert.Equal("médiation", await StoredType(proposedImport));
 
             var failing = Snapshot("rollback", "", "Médiateur pour le test de rollback");
@@ -71,9 +74,13 @@ public sealed class PositionTypeCatalogTests
             Assert.DoesNotContain(await ReadTypes(), option => option.Code == proposedType);
 
             // A response submitted before a withdrawal can still carry the retired code.
-            await snapshots.AcceptAsync(Snapshot("reused-retired", proposedType), token);
+            var archivedType = Assert.Single(options, option => option.Code == proposedType);
+            var reused = await snapshots.AcceptAsync(Snapshot("reused-retired", proposedType, archivedType.Label), token);
+            Assert.Equal(proposedType, await StoredType(reused));
+            Assert.Contains(archivedType, await ReadTypes());
+            await connection.ExecuteAsync(deletePosition, new { reused.BatchId });
             options = await ReadTypes();
-            Assert.DoesNotContain(options, option => option.Code == proposedType);
+            Assert.DoesNotContain(archivedType, options);
             Assert.Contains(options, option => option.Code == "ministerial_office");
         }
         finally

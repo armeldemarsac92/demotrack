@@ -415,9 +415,11 @@ public sealed class MobilityDocumentReadingTests
     [Theory]
     [InlineData(""" "position_kind": null, "proposed_position_kind": "Direction scientifique" """, "Direction scientifique")]
     [InlineData(""" "classification": {"label": "Direction scientifique"} """, "Direction scientifique")]
+    [InlineData(""" "classification": {"code": "scientific_direction"} """, "Direction scientifique", "scientific_direction")]
     [InlineData(""" "position_kind": null, "proposed_position_kind": null """, null)]
     [InlineData(""" "classification": {"label": "---"} """, null)]
-    public void A_position_without_an_existing_code_needs_a_proposed_label(string classification, string? expectedLabel)
+    public void A_position_uses_an_archived_type_or_a_proposed_label(string classification, string? expectedLabel,
+        string expectedCode = "")
     {
         var output = $$"""
             {
@@ -435,15 +437,19 @@ public sealed class MobilityDocumentReadingTests
             }
             """;
 
+        var document = Document();
+        var input = MobilityDocumentReading.BuildProviderInput(MobilityDocumentReading.BuildInput(document),
+            [new("scientific_direction", "Direction scientifique")], isExcerpt: false);
+        var request = JsonSerializer.Serialize(new { input });
         var snapshot = Assert.IsType<ObservationSnapshot>(
-            MobilityDocumentReading.BuildProposal(Document(), CompletedResponse(output), Guid.NewGuid()));
+            MobilityDocumentReading.BuildProposal(document, CompletedResponse(output), Guid.NewGuid(), request));
         if (expectedLabel is null)
         {
             Assert.Empty(snapshot.Observations.OfType<PositionObservation>());
             return;
         }
         var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
-        Assert.Equal("", position.PositionKind);
+        Assert.Equal(expectedCode, position.PositionKind);
         Assert.Equal(expectedLabel, position.PositionTypeLabel);
         Assert.False(position.Evidence.IsPublic);
     }

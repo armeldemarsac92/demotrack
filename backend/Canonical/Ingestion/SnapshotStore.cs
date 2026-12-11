@@ -800,10 +800,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 WHERE NOT suppressed AND ingestion.jorf_stock_observation_is_withdrawn(@Version, @Sha256, observed_on)
                 """, new { snapshot.Document.Version, snapshot.Document.Sha256 }, transaction, cancellationToken: token));
         }
-        var proposedTypes = observations.OfType<PositionObservation>()
+        var classifiedPositions = observations.OfType<PositionObservation>()
             .Where(position => position.PositionTypeLabel is not null).ToArray();
-        if (proposedTypes.Length > 0)
-            await PositionTypeCatalog.ResolveStagedAsync(connection, transaction, proposedTypes, token);
+        if (classifiedPositions.Length > 0)
+            await PositionTypeCatalog.ResolveStagedAsync(connection, transaction, classifiedPositions, token);
         var count = await connection.QuerySingleAsync<int>(new CommandDefinition(ObservationStaging.Persist,
             new { id }, transaction, commandTimeout: 120, cancellationToken: token));
         await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.PersistWithdrawalKeys,
