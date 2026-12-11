@@ -11,7 +11,9 @@ internal sealed record DatedAppointmentCandidate(
     string DecisionKind, string ArticleId, string Title, string Excerpt, string Locator,
     string? ContextExcerpt, string? ContextLocator, DateOnly PublishedOn, DateOnly? SignedOn,
     DateOnly? EffectiveOn, bool GovernmentActSilent, string? TextId = null, string? AuthorityExcerpt = null,
-    string? AuthorityLocator = null, string? SignatureExcerpt = null, string? SignatureLocator = null);
+    string? AuthorityLocator = null, string? SignatureExcerpt = null, string? SignatureLocator = null,
+    long? HatvpPersonObservationId = null, long? HatvpCabinetObservationId = null,
+    long? JorfPersonObservationId = null, long? CatalogueObservationId = null, byte[]? CabinetProofFingerprint = null);
 
 internal static partial class DatedAppointmentRule
 {
@@ -22,10 +24,11 @@ internal static partial class DatedAppointmentRule
     private const string JorfArchivePath = @"(?<archive>(?:[0-9]{8}-[0-9]{6}/)?jorf/global)";
 
     internal static bool Corroborates(DatedAppointmentCandidate candidate) =>
-        candidate.DecisionKind == "nomination" && RejectionReason(candidate) is null;
+        candidate.DecisionKind == "nomination" && RejectionReason(candidate, out _) is null;
 
-    internal static AppointmentRejectionReason? RejectionReason(DatedAppointmentCandidate appointment)
+    internal static AppointmentRejectionReason? RejectionReason(DatedAppointmentCandidate appointment, out bool usesCabinetSignature)
     {
+        usesCabinetSignature = false;
         if (!MatchesClaim(appointment))
             return AppointmentRejectionReason.IncompatibleClaim;
 
@@ -38,8 +41,10 @@ internal static partial class DatedAppointmentRule
 
             if (appointment.ContextExcerpt is not null || appointment.ContextLocator is not null
                 || JorfConnector.IsMixedCabinetAppointmentTitle(appointment.Title) || CabinetRequiringIssuer().IsMatch(organization))
-                return SignedCabinetAppointmentMatches(appointment, claimedRole)
-                    ? null : AppointmentRejectionReason.UnverifiedSignedCabinetAppointment;
+            {
+                usesCabinetSignature = SignedCabinetAppointmentMatches(appointment, claimedRole);
+                return usesCabinetSignature ? null : AppointmentRejectionReason.UnverifiedSignedCabinetAppointment;
+            }
         }
 
         if (IsHighCommissioner(claimedRole))

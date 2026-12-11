@@ -57,7 +57,8 @@ internal static class IdentityResolution
         IReadOnlyDictionary<(long ClaimId, long DecisionId), string?>? competitionScopes = null,
         Guid[]? affectedSubjects = null,
         Guid[]? deferredClaimants = null,
-        IReadOnlyCollection<RejectedIdentityEvidence>? evidenceRejections = null)
+        IReadOnlyCollection<RejectedIdentityEvidence>? evidenceRejections = null,
+        bool reviseUnfingerprintedProofs = true)
     {
         if (affectedClaimants.Length == 0 || affectedSubjects is { Length: 0 })
             return false;
@@ -75,7 +76,7 @@ internal static class IdentityResolution
             Prepare + UpdateCandidates + DetermineState + RecordTransitions,
             new
             {
-                method, version, affectedClaimants,
+                method, version, affectedClaimants, reviseUnfingerprintedProofs,
                 SubjectScoped = affectedSubjects is not null,
                 AffectedSubjects = affectedSubjects ?? [],
                 DeferredClaimants = deferredClaimants ?? [],
@@ -314,6 +315,9 @@ internal static class IdentityResolution
                    OR candidate.contradiction_observation_id IS DISTINCT FROM previous.contradiction_observation_id
                    OR (rule.referenced_evidence_basis IS NOT NULL AND candidate.reference_id IS DISTINCT FROM previous.reference_id)
                    OR (candidate.rule_version = @version AND candidate.state IN ('confirmed', 'ambiguous')
+                       AND (@reviseUnfingerprintedProofs OR knowledge.identity_latest_proof_fingerprint(
+                           candidate.method, candidate.rule_version, candidate.claim_observation_id,
+                           candidate.decision_observation_id) IS NOT NULL)
                        AND knowledge.identity_proof_needs_revision(candidate.method, candidate.rule_version,
                            candidate.claim_observation_id, candidate.decision_observation_id, evidence.proof_fingerprint)))
             RETURNING previous_state, current_state

@@ -51,20 +51,40 @@ internal static class NominalIdentityResolution
         var datedCandidates = await connection.QueryAsync<DatedAppointmentCandidate>(new CommandDefinition(ReadDatedCandidates,
             transaction: transaction, cancellationToken: token));
         var evaluation = Evaluate(candidates, datedCandidates);
+        // NominalDecisionProjection.BeginAsync holds the resolver lock through both writes.
+        var previousTransitionId = evaluation.CabinetProofs.Length == 0 ? 0 : await connection.ExecuteScalarAsync<long>(
+            new CommandDefinition("SELECT coalesce(max(id), 0) FROM knowledge.identity_resolution_transition",
+                transaction: transaction, cancellationToken: token));
         var changed = await IdentityResolution.RefreshAsync(connection, transaction, IdentityResolution.NominalDocument, 2,
-            affected, evaluation.Candidates, token, evaluation.CompetitionScopes, evidenceRejections: evaluation.Rejections);
+            affected, evaluation.Candidates, token, evaluation.CompetitionScopes, evidenceRejections: evaluation.Rejections,
+            reviseUnfingerprintedProofs: false);
+        if (evaluation.CabinetProofs.Length > 0)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(RecordCabinetProofs, new
+            {
+                previousTransitionId,
+                ClaimIds = evaluation.CabinetProofs.Select(proof => proof.ClaimObservationId).ToArray(),
+                DecisionIds = evaluation.CabinetProofs.Select(proof => proof.DecisionObservationId).ToArray(),
+                HatvpPersonIds = evaluation.CabinetProofs.Select(proof => proof.HatvpPersonObservationId).ToArray(),
+                HatvpCabinetIds = evaluation.CabinetProofs.Select(proof => proof.HatvpCabinetObservationId).ToArray(),
+                JorfPersonIds = evaluation.CabinetProofs.Select(proof => proof.JorfPersonObservationId).ToArray(),
+                CatalogueIds = evaluation.CabinetProofs.Select(proof => proof.CatalogueObservationId).ToArray()
+            }, transaction, cancellationToken: token));
+        }
         return (true, changed);
     }
 
     internal static (
         EvaluatedIdentityCandidate[] Candidates,
         IReadOnlyDictionary<(long ClaimId, long DecisionId), string?> CompetitionScopes,
-        RejectedIdentityEvidence[] Rejections) Evaluate(
+        RejectedIdentityEvidence[] Rejections,
+        DatedAppointmentCandidate[] CabinetProofs) Evaluate(
         IEnumerable<NominalDocumentCandidate> citations, IEnumerable<DatedAppointmentCandidate> datedCandidates)
     {
         var evaluated = new Dictionary<(long ClaimId, long DecisionId), EvaluatedIdentityCandidate>();
         var rejected = new Dictionary<(long ClaimId, long DecisionId), RejectedIdentityEvidence>();
         var competitionScopes = new Dictionary<(long ClaimId, long DecisionId), string?>();
+        var cabinetProofs = new List<DatedAppointmentCandidate>();
 
         foreach (var claim in citations.GroupBy(candidate => candidate.ClaimObservationId))
         {
@@ -106,21 +126,25 @@ internal static class NominalIdentityResolution
                 if (evaluated.ContainsKey(pair))
                     continue;
 
-                if (DatedAppointmentRule.RejectionReason(appointment) is { } reason)
+                if (DatedAppointmentRule.RejectionReason(appointment, out var usesCabinetSignature) is { } reason)
                 {
                     rejected.TryAdd(pair, Rejected(appointment.ClaimantId, pair, "independent_appointment", reason));
                     continue;
                 }
 
+                var fingerprint = usesCabinetSignature ? appointment.CabinetProofFingerprint : null;
                 evaluated.Add(pair, new EvaluatedIdentityCandidate(appointment.ClaimantId, appointment.SubjectId,
-                    pair.ClaimObservationId, pair.DecisionObservationId, string.Empty, contradiction?.DecisionObservationId));
+                    pair.ClaimObservationId, pair.DecisionObservationId, string.Empty, contradiction?.DecisionObservationId, fingerprint));
+                if (fingerprint is not null)
+                    cabinetProofs.Add(appointment);
                 competitionScopes.Add(pair, appointment.ClaimedStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
             }
         }
 
         // Record only pairs for which no known path provided qualifying evidence.
         return (evaluated.Values.ToArray(), competitionScopes,
-            rejected.Where(pair => !evaluated.ContainsKey(pair.Key)).Select(pair => pair.Value).ToArray());
+            rejected.Where(pair => !evaluated.ContainsKey(pair.Key)).Select(pair => pair.Value).ToArray(),
+            cabinetProofs.ToArray());
     }
 
     private static RejectedIdentityEvidence Rejected(Guid claimantId, (long ClaimId, long DecisionId) pair,
@@ -254,7 +278,14 @@ internal static class NominalIdentityResolution
                issuer.cabinet_issuer->>'authorityExcerpt' AS AuthorityExcerpt,
                issuer.cabinet_issuer->>'authorityLocator' AS AuthorityLocator,
                issuer.cabinet_issuer->>'signatureExcerpt' AS SignatureExcerpt,
-               issuer.cabinet_issuer->>'signatureLocator' AS SignatureLocator
+               issuer.cabinet_issuer->>'signatureLocator' AS SignatureLocator,
+               proof.hatvp_person_observation_id AS HatvpPersonObservationId,
+               proof.hatvp_cabinet_observation_id AS HatvpCabinetObservationId,
+               proof.jorf_person_observation_id AS JorfPersonObservationId,
+               proof.catalogue_observation_id AS CatalogueObservationId,
+               knowledge.nominal_cabinet_proof_fingerprint(candidate.observation_id, candidate.decision_id,
+                   proof.hatvp_person_observation_id, proof.hatvp_cabinet_observation_id,
+                   proof.jorf_person_observation_id, proof.catalogue_observation_id) AS CabinetProofFingerprint
         FROM nominal_candidate_evidence AS candidate
         JOIN knowledge.dated_appointment_claim AS claim ON claim.observation_id = candidate.observation_id
         JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = candidate.decision_id
@@ -274,9 +305,55 @@ internal static class NominalIdentityResolution
             SELECT cabinet_issuer FROM read_model.cabinet_appointment_issuer
             WHERE observation_id = candidate.decision_id LIMIT 1
         ) AS issuer ON true
+        LEFT JOIN LATERAL (
+            -- Follow the same edition-local names as the evaluator reads above.
+            SELECT person.observation_id AS hatvp_person_observation_id,
+                   cabinet.observation_id AS hatvp_cabinet_observation_id,
+                   CASE WHEN decision.publication_scope = '' THEN subject.observation_id
+                        ELSE appointee.observation_id END AS jorf_person_observation_id,
+                   catalogue.observation_id AS catalogue_observation_id
+            FROM ingestion.position_observation AS position
+            JOIN ingestion.batch AS opinion ON opinion.id = position.batch_id AND opinion.publication_scope <> ''
+            JOIN ingestion.observation AS observed ON observed.id = position.observation_id
+                AND observed.assertion_kind = 'official_record'
+            JOIN ingestion.person_observation AS person ON (person.batch_id, person.source_entity_id) =
+                (position.batch_id, position.person_key)
+            JOIN ingestion.organization_observation AS cabinet ON (cabinet.batch_id, cabinet.source_entity_id) =
+                (position.batch_id, position.organization_key)
+            LEFT JOIN read_model.projected_identity AS subject ON subject.entity_id = decision.subject_id
+                AND decision.publication_scope = ''
+            LEFT JOIN ingestion.person_observation AS appointee ON (appointee.batch_id, appointee.source_entity_id) =
+                (detail.batch_id, detail.person_key) AND decision.publication_scope <> ''
+            JOIN LATERAL (
+                SELECT min(witness.id) AS observation_id
+                FROM ingestion.mobility_opinion_catalogue_witnesses(
+                    opinion.publication_scope, opinion.document_id, opinion.revision, observed.observed_on) AS witness(id)
+                HAVING count(*) = 1
+            ) AS catalogue ON true
+            WHERE position.observation_id = candidate.observation_id AND claim.source = 'hatvp-mobility-opinions'
+              AND position.position_kind = 'ministerial_cabinet' AND decision.source = 'jorf'
+              AND issuer.cabinet_issuer IS NOT NULL
+        ) AS proof ON true
         WHERE candidate.dated AND NOT EXISTS (
             SELECT FROM nominal_candidate_blocked AS blocked WHERE blocked.observation_id = candidate.observation_id
         )
         """;
 
+    private const string RecordCabinetProofs = """
+        INSERT INTO knowledge.nominal_cabinet_decision_evidence (
+            transition_id, hatvp_person_observation_id, hatvp_cabinet_observation_id,
+            jorf_person_observation_id, catalogue_observation_id)
+        SELECT transition.id, proof.hatvp_person_observation_id, proof.hatvp_cabinet_observation_id,
+               proof.jorf_person_observation_id, proof.catalogue_observation_id
+        FROM unnest(@ClaimIds, @DecisionIds, @HatvpPersonIds::bigint[], @HatvpCabinetIds::bigint[],
+                    @JorfPersonIds::bigint[], @CatalogueIds::bigint[])
+            AS proof(claim_id, decision_id, hatvp_person_observation_id, hatvp_cabinet_observation_id,
+                     jorf_person_observation_id, catalogue_observation_id)
+        CROSS JOIN LATERAL knowledge.identity_proof_transition('nominal_document', 2, proof.claim_id, proof.decision_id,
+            knowledge.nominal_cabinet_proof_fingerprint(proof.claim_id, proof.decision_id,
+                proof.hatvp_person_observation_id, proof.hatvp_cabinet_observation_id, proof.jorf_person_observation_id,
+                proof.catalogue_observation_id)) AS transition
+        WHERE transition.id > @previousTransitionId
+        ON CONFLICT DO NOTHING;
+        """;
 }
