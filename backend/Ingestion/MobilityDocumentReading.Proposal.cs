@@ -44,11 +44,12 @@ internal static partial class MobilityDocumentReading
             switch (item)
             {
                 case ReadingPerson person:
-                    observations.Add(new PersonObservation(evidence, key, person.GivenName, person.FamilyName));
+                    observations.Add(new PersonObservation(evidence, key, StoredText(person.GivenName), StoredText(person.FamilyName)));
                     break;
                 case ReadingOrganization organization:
-                    observations.Add(new OrganizationObservation(evidence, key, organization.Name,
-                        "documented_organization", "unknown", organization.OriginalType, [], []));
+                    observations.Add(new OrganizationObservation(evidence, key, StoredText(organization.Name),
+                        "documented_organization", "unknown", organization.OriginalType is { } originalType ? StoredText(originalType) : null,
+                        [], []));
                     break;
                 case ReadingPosition position when local.GetValueOrDefault(position.PersonRef) is ReadingPerson &&
                     (position.OrganizationRef is null || local.GetValueOrDefault(position.OrganizationRef) is ReadingOrganization):
@@ -62,10 +63,12 @@ internal static partial class MobilityDocumentReading
 
                     observations.Add(new PositionObservation(evidence, ObservationKey(position.PersonRef),
                         position.OrganizationRef is { } organizationRef ? ObservationKey(organizationRef) : null,
-                        position.Title, kind ?? "",
+                        StoredText(position.Title), StoredText(kind ?? ""),
                         TemporalStatus(position), position.StartsOn?.Value, position.EndsOn?.Value,
-                        Precision(position.StartsOn), Precision(position.EndsOn), position.StartsOn?.Raw, position.EndsOn?.Raw,
-                        PositionTypeLabel: typeLabel));
+                        Precision(position.StartsOn), Precision(position.EndsOn),
+                        position.StartsOn is { } starts ? StoredText(starts.Raw) : null,
+                        position.EndsOn is { } ends ? StoredText(ends.Raw) : null,
+                        PositionTypeLabel: typeLabel is null ? null : StoredText(typeLabel)));
                     break;
             }
         }
@@ -94,12 +97,15 @@ internal static partial class MobilityDocumentReading
 
     private static string? Precision(ReadingDate? date) => date?.Precision?.ToString().ToLowerInvariant();
 
+    // PostgreSQL text cannot hold NUL. The exact character remains in the archived JSON.
+    private static string StoredText(string value) => value.Replace("\0", "\\u0000", StringComparison.Ordinal);
+
     private static string ProposedLocator(ReadingCitation[] citations) => citations.Length == 0
         ? "Aucune citation proposée"
         : string.Join("\n", citations.Select(citation =>
             $"Citation proposée, page {citation.Page}" +
             (citation.StartUtf8Offset is { } offset ? $", décalage UTF-8 proposé {offset}" : "") +
-            $" — {citation.Quote}"));
+            $" — {StoredText(citation.Quote)}"));
 
     private static ReadingEnvelope? ReadCompletedResponse(string responseJson)
     {

@@ -135,7 +135,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
                 if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                 {
                     usageJson = usage.GetRawText();
-                    cost = responses.Cost(usage);
+                    cost = responses.Cost(usage, input.ContractVersion == MobilityDocumentReading.ExcerptContractVersion);
                 }
             }
         }

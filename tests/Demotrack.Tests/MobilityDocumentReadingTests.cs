@@ -248,7 +248,7 @@ public sealed class MobilityDocumentReadingTests
                  "attribution": "anaphoric", "title": "responsable de projet", "normalized_title": null,
                  {{classification}}, "state": "planned", "exercise_period": null,
                  "starts_on": {"raw": "en février 2025", "value": "2025-02-01", "precision": "month"}, "ends_on": null,
-                 "citations": [{"page": 99, "quote": "Passage absent du PDF", "start_utf8_offset": 140}],
+                 "citations": [{"page": 99, "quote": "Passage absent du\u0000 PDF", "start_utf8_offset": 140}],
                  "uncertainty": "Attribution incertaine"}
               ]
             }
@@ -284,7 +284,7 @@ public sealed class MobilityDocumentReadingTests
         Assert.Equal(new DateOnly(2025, 2, 1), position.EffectiveFrom);
         Assert.Equal("month", position.EffectiveFromPrecision);
         Assert.Equal("en février 2025", position.EffectiveFromRaw);
-        Assert.Equal("Citation proposée, page 99, décalage UTF-8 proposé 140 — Passage absent du PDF", position.Evidence.Locator);
+        Assert.Equal("""Citation proposée, page 99, décalage UTF-8 proposé 140 — Passage absent du\u0000 PDF""", position.Evidence.Locator);
     }
 
     [Theory]

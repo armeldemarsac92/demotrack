@@ -14,12 +14,14 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
     public const string ClientName = "mobility-openai-responses";
     public const string Model = "gpt-6-luna";
     private const int MaxOutputTokens = 5000;
+    private const int MaxExcerptOutputTokens = 8000;
     private const int MaxResponseBytes = 256 * 1024;
     private const int MaxRequestBytes = 64 * 1024;
     private const int InputFramingAllowance = 8192;
 
     public MobilityResponsesRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types, bool isExcerpt = false)
     {
+        var maxOutputTokens = isExcerpt ? MaxExcerptOutputTokens : MaxOutputTokens;
         var json = JsonSerializer.Serialize(new
         {
             model = Model,
@@ -27,7 +29,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
             input = MobilityDocumentReading.BuildProviderInput(input, types),
             store = false,
             background = false,
-            max_output_tokens = MaxOutputTokens,
+            max_output_tokens = maxOutputTokens,
             reasoning = new { effort = "low" },
             service_tier = "default",
             truncation = "disabled",
@@ -54,7 +56,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
 
         // The serialized envelope overcounts UTF-8 bytes visible to the tokenizer. Reserve extra framing and
         // the most expensive short-context input rate even without a cache breakpoint.
-        var maximum = ((bytes + InputFramingAllowance) * 0.125m + MaxOutputTokens * 0.50m) / 1_000_000;
+        var maximum = ((bytes + InputFramingAllowance) * 0.125m + maxOutputTokens * 0.50m) / 1_000_000;
         return new MobilityResponsesRequest(json, maximum * RegionalMultiplier,
             pilot.EuropeanRegion ? "luna-standard-eu-2026-12-11" : "luna-standard-2026-12-11");
     }
@@ -75,10 +77,10 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
         return new MobilityResponsesReply(response.StatusCode, await response.Content.ReadAsStringAsync(token), delay);
     }
 
-    public decimal? Cost(JsonElement usage)
+    public decimal? Cost(JsonElement usage, bool isExcerpt = false)
     {
         if (!TryCount(usage, "input_tokens", out var input) || !TryCount(usage, "output_tokens", out var output) ||
-            input > MaxRequestBytes + InputFramingAllowance || output > MaxOutputTokens ||
+            input > MaxRequestBytes + InputFramingAllowance || output > (isExcerpt ? MaxExcerptOutputTokens : MaxOutputTokens) ||
             !usage.TryGetProperty("input_tokens_details", out var details) ||
             !TryCount(details, "cached_tokens", out var cached) ||
             !TryCount(details, "cache_write_tokens", out var written, optional: true) || cached + (long)written > input)
