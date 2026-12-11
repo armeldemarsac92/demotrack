@@ -123,6 +123,7 @@ public sealed class MobilityDocumentReadingTests
         {
             Assert.False(item.Evidence.IsPublic);
             Assert.Equal("assertion", item.Evidence.AssertionKind);
+            Assert.StartsWith(legacyDocumentKey + ":responses:", item.Evidence.ExternalId);
             Assert.Contains(new ObservationWithdrawalKey("observation", legacyDocumentKey + ":subject"), item.Evidence.WithdrawalKeys!);
         });
         Assert.Equal(person.SourceEntityId, position.PersonKey);

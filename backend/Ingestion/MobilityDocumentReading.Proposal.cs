@@ -72,7 +72,7 @@ internal static partial class MobilityDocumentReading
             reading.Observations.Length - observations.Count, new Dictionary<string, int>(),
             PublicationScope: scope, DocumentWithdrawalAliases: aliases);
 
-        string ObservationKey(string id) => $"{scope}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)))}";
+        string ObservationKey(string id) => $"{documentKey}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)))}";
     }
 
     private static string TemporalStatus(ReadingPosition position) => (position.State, position.ExercisePeriod) switch
