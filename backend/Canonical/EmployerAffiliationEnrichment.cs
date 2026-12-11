@@ -22,10 +22,19 @@ internal sealed class EmployerAffiliationEnrichment(NpgsqlDataSource dataSource,
         await using (var connection = await dataSource.OpenConnectionAsync(token))
         {
             lead = await connection.QuerySingleOrDefaultAsync<EmployerLead>(new CommandDefinition("""
+                WITH leads AS MATERIALIZED (
+                    SELECT siren, employer_name, given_name, family_name, website_origin,
+                           ARRAY[planned_role, registry_organization_proof, registry_position_proof,
+                                 legal_organization_observation_id] AS proofs
+                    FROM knowledge.employer_affiliation_needed
+                    WHERE request_key = @RequestKey AND legal_organization_observation_id IS NOT NULL
+                )
                 SELECT DISTINCT siren, employer_name AS EmployerName, given_name AS GivenName,
-                       family_name AS FamilyName, website_origin AS WebsiteOrigin
-                FROM knowledge.employer_affiliation_needed
-                WHERE request_key = @RequestKey AND legal_organization_observation_id IS NOT NULL
+                       family_name AS FamilyName, website_origin AS WebsiteOrigin, inputs.fingerprint AS DocumentaryInput
+                FROM leads CROSS JOIN (
+                    SELECT sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8')) AS fingerprint
+                    FROM leads
+                ) AS inputs
                 """, new { claim.RequestKey }, cancellationToken: token));
         }
 
@@ -39,7 +48,7 @@ internal sealed class EmployerAffiliationEnrichment(NpgsqlDataSource dataSource,
 
         var evidence = search.Evidence;
         var snapshot = BuildSnapshot(claim.RequestKey, lead, evidence, clock.GetUtcNow());
-        var stored = await snapshots.AcceptEnrichmentAsync(snapshot, claim, token);
+        var stored = await snapshots.AcceptEmployerAffiliationAsync(snapshot, claim, lead.DocumentaryInput, token);
         return stored.Outcome switch
         {
             "accepted" or "unchanged" when evidence is not null => new EnrichmentResult("documented", TimeSpan.FromDays(30)),
@@ -103,5 +112,6 @@ internal sealed class EmployerAffiliationEnrichment(NpgsqlDataSource dataSource,
     private static string Hash(string value) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    private sealed record EmployerLead(string Siren, string EmployerName, string GivenName, string FamilyName, string WebsiteOrigin);
+    private sealed record EmployerLead(string Siren, string EmployerName, string GivenName, string FamilyName,
+        string WebsiteOrigin, byte[] DocumentaryInput);
 }

@@ -6,19 +6,20 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed partial class SnapshotStore
 {
-    public Task<SnapshotResult> AcceptEnrichmentAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
-        CancellationToken token)
+    public Task<SnapshotResult> AcceptEmployerAffiliationAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
+        byte[] documentaryInput, CancellationToken token)
     {
-        if (snapshot.Source != claim.Kind || snapshot.PublicationScope != claim.RequestKey)
+        if (snapshot.Source != EmployerAffiliationConnector.Source || snapshot.Source != claim.Kind ||
+            snapshot.PublicationScope != claim.RequestKey)
             throw new ArgumentException("Le document ne correspond pas à la demande d’enrichissement.", nameof(snapshot));
 
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken),
-            token, claim);
+            token, claim, documentaryInput: documentaryInput);
     }
 
     public Task<SnapshotResult> AcceptGroupeSosSearchResultAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
-        bool matchesLead, CancellationToken token)
+        byte[]? documentaryInput, bool matchesLead, CancellationToken token)
     {
         if (snapshot.Source != GroupeSosNewsConnector.Source || claim.Kind != snapshot.Source ||
             !snapshot.TrackDocumentCorrections || snapshot.PublicationScope != snapshot.Document.ExternalId)
@@ -26,7 +27,8 @@ internal sealed partial class SnapshotStore
 
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken),
-            token, claim, requireGroupeSosCorrection: !matchesLead);
+            token, claim, requireGroupeSosCorrection: !matchesLead,
+            documentaryInput: matchesLead ? documentaryInput : null);
     }
 
     private static Task<bool> IsGroupeSosCorrectionAsync(ObservationSnapshot snapshot, string publicationScope,

@@ -15,8 +15,8 @@ internal sealed class SenateAffiliationEnrichment(ParliamentaryAffiliationSearch
 
     public Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token) =>
         search.ObserveAsync<SenateHearingSearchResult, SearchCursor>(claim, SearchAsync, ReadAsync,
-            (snapshot, report, currentClaim, cancellation) =>
-                snapshots.AcceptSenateSearchResultAsync(snapshot, report.Url, currentClaim, cancellation),
+            (snapshot, report, currentClaim, documentaryInput, cancellation) =>
+                snapshots.AcceptSenateSearchResultAsync(snapshot, report.Url, currentClaim, documentaryInput, cancellation),
             token);
 
     private async Task<ParliamentarySearchPage<SenateHearingSearchResult, SearchCursor>> SearchAsync(

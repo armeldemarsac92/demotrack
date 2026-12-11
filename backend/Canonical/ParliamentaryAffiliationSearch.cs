@@ -16,7 +16,7 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
         Func<ProfessionalAffiliationSearchLead, TCursor?, CancellationToken,
             Task<ParliamentarySearchPage<TReport, TCursor>>> search,
         Func<TReport, CancellationToken, Task<ObservationSnapshot?>> read,
-        Func<ObservationSnapshot, TReport, EnrichmentClaim, CancellationToken, Task<SnapshotResult>> accept,
+        Func<ObservationSnapshot, TReport, EnrichmentClaim, byte[]?, CancellationToken, Task<SnapshotResult>> accept,
         CancellationToken token) where TCursor : class
     {
         var lead = await ProfessionalAffiliationSearchLead.ReadAsync(dataSource, claim.RequestKey, token);
@@ -26,6 +26,9 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
         var progress = claim.Continuation is { } saved
             ? JsonSerializer.Deserialize<SearchProgress<TCursor>>(saved)
             : null;
+        // A saved cursor can have been built from newer live evidence before the queue was reconciled.
+        var documentaryInput = progress is null || progress.DocumentaryInput?.SequenceEqual(lead.DocumentaryInput) == true
+            ? lead.DocumentaryInput : null;
         var (reports, incomplete, next) = await search(lead, progress?.Cursor, token);
         incomplete |= progress?.Incomplete == true;
         var mentionedScopes = new HashSet<string>(progress?.MentionedScopes ?? [], StringComparer.Ordinal);
@@ -56,7 +59,7 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
                 continue;
             }
 
-            var stored = await accept(snapshot, report, claim, token);
+            var stored = await accept(snapshot, report, claim, mentionsLead ? documentaryInput : null, token);
             if (stored.Outcome == "superseded")
                 return new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1));
 
@@ -68,12 +71,13 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
 
         if (next is not null)
             return new EnrichmentResult("search-continuing", TimeSpan.FromMinutes(1),
-                Continuation: JsonSerializer.Serialize(new SearchProgress<TCursor>(next, [.. mentionedScopes], incomplete)));
+                Continuation: JsonSerializer.Serialize(new SearchProgress<TCursor>(next, [.. mentionedScopes], incomplete, documentaryInput)));
 
         return incomplete ? new EnrichmentResult("incomplete-search", TimeSpan.FromDays(30))
             : mentionedScopes.Count != 0 ? new EnrichmentResult("report-found", TimeSpan.FromDays(30))
             : new EnrichmentResult("no-documentary-claim", TimeSpan.FromDays(90));
     }
 
-    private sealed record SearchProgress<TCursor>(TCursor Cursor, string[] MentionedScopes, bool Incomplete);
+    private sealed record SearchProgress<TCursor>(TCursor Cursor, string[] MentionedScopes, bool Incomplete,
+        byte[]? DocumentaryInput = null);
 }

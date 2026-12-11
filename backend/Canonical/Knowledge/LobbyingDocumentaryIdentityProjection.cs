@@ -409,13 +409,20 @@ internal static class LobbyingDocumentaryIdentityProjection
                    ARRAY[planned_role, registry_organization_proof, registry_position_proof, legal_organization_observation_id]
             FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL
         ), admitted AS (
-            INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority, documentary_input)
+            INSERT INTO knowledge.enrichment_request AS existing
+                (kind, request_key, input_revision, priority, documentary_input, admission_event_id)
             SELECT kind, request_key, max(document_id), @EmployerLookupPriority,
-                   sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8'))
-            FROM inputs GROUP BY kind, request_key ORDER BY kind, request_key
+                   sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8')),
+                   CASE WHEN kind = @Source AND bool_and(EXISTS (
+                       SELECT FROM ingestion.observation AS witness
+                       WHERE witness.id = ANY(inputs.proofs) AND witness.batch_id = event.import_id
+                   )) THEN event.event_id END
+            FROM inputs LEFT JOIN knowledge.documentary_request_admission_event() AS event ON true
+            GROUP BY kind, request_key, event.event_id ORDER BY kind, request_key
             ON CONFLICT (kind, request_key) DO UPDATE
-            SET (documentary_input, documentary_generation, priority, input_revision, next_attempt_at, attempts, outcome) = (
+            SET (documentary_input, documentary_generation, admission_event_id, priority, input_revision, next_attempt_at, attempts, outcome) = (
                 SELECT EXCLUDED.documentary_input, existing.documentary_generation + 1,
+                       CASE WHEN existing.kind = @Source THEN EXCLUDED.admission_event_id ELSE existing.admission_event_id END,
                        GREATEST(existing.priority, EXCLUDED.priority), GREATEST(existing.input_revision, EXCLUDED.input_revision),
                        CASE WHEN restart THEN statement_timestamp() ELSE existing.next_attempt_at END,
                        CASE WHEN restart OR existing.lease_token IS NOT NULL THEN 0 ELSE existing.attempts END,

@@ -17,8 +17,8 @@ internal sealed class AssembleeAffiliationEnrichment(ParliamentaryAffiliationSea
         search.ObserveAsync<AssembleeHearingReport, AssemblySearchCursor>(claim, SearchAsync,
             async (report, cancellation) => AssembleeHearingObservations.BuildSnapshot(
                 await hearings.ReadReportAsync(report.Key, report, cancellation)),
-            (snapshot, _, currentClaim, cancellation) =>
-                snapshots.AcceptAssembleeSearchResultAsync(snapshot, currentClaim, cancellation),
+            (snapshot, _, currentClaim, documentaryInput, cancellation) =>
+                snapshots.AcceptAssembleeSearchResultAsync(snapshot, currentClaim, documentaryInput, cancellation),
             token);
 
     private async Task<ParliamentarySearchPage<AssembleeHearingReport, AssemblySearchCursor>> SearchAsync(

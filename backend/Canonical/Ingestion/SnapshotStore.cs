@@ -25,14 +25,14 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             collectionLease: collectionLease, senateHearing: new(fromCatalogue ? "catalogue" : "manual", selector));
 
     public Task<SnapshotResult> AcceptSenateSearchResultAsync(ObservationSnapshot snapshot, Uri report,
-        EnrichmentClaim claim, CancellationToken token)
+        EnrichmentClaim claim, byte[]? documentaryInput, CancellationToken token)
     {
         if (snapshot.Source != SenatHearingObservations.Source || claim.Kind != SenateAffiliationEnrichment.Source)
             throw new ArgumentException("Le rapport ne correspond pas à la recherche d’affiliation du Sénat.", nameof(snapshot));
 
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token,
-            claim, senateHearing: new("search", report.AbsoluteUri));
+            claim, senateHearing: new("search", report.AbsoluteUri), documentaryInput: documentaryInput);
     }
 
     private sealed record SenateHearingCollection(string Mode, string Selector);
@@ -48,13 +48,14 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         };
 
     public Task<SnapshotResult> AcceptAssembleeSearchResultAsync(ObservationSnapshot snapshot,
-        EnrichmentClaim claim, CancellationToken token)
+        EnrichmentClaim claim, byte[]? documentaryInput, CancellationToken token)
     {
         if (snapshot.Source != AssembleeHearingConnector.Source || claim.Kind != AssembleeAffiliationEnrichment.Source)
             throw new ArgumentException("Le rapport ne correspond pas à la recherche d’affiliation de l’Assemblée.", nameof(snapshot));
 
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
-            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token, claim);
+            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token, claim,
+            documentaryInput: documentaryInput);
     }
 
     private const string HasCurrentScope = """
@@ -238,7 +239,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
         CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null,
         SenateHearingCollection? senateHearing = null, CheckBatchSupport? checkUnchangedSupport = null,
-        bool requireGroupeSosCorrection = false)
+        bool requireGroupeSosCorrection = false, byte[]? documentaryInput = null)
     {
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
@@ -315,7 +316,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 var inputObservation = bodaccPositionId ?? supportingEvidence?.ObservationId;
                 // The proof may still be valid when the exact input or priority no longer has the original attribution.
                 if (recordOrigin && result is { Outcome: "accepted", BatchId: { } acceptedBatch } &&
-                    claim.AdmissionEventId is { } admissionEventId && (requestedSiren || inputObservation is not null))
+                    claim.AdmissionEventId is { } admissionEventId &&
+                    (requestedSiren || inputObservation is not null || documentaryInput is not null))
                     await ExecuteAsync("""
                         INSERT INTO ingestion.batch_enrichment_admission (batch_id, admission_event_id)
                         SELECT @acceptedBatch, request.admission_event_id
@@ -323,13 +325,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                         JOIN events.event_journal AS admission ON admission.event_id = request.admission_event_id
                         WHERE (request.kind, request.request_key, request.lease_token) = (@Kind, @RequestKey, @LeaseToken)
                           AND request.admission_event_id = @admissionEventId
-                          AND (@requestedSiren OR EXISTS (
+                          AND (@requestedSiren OR request.documentary_input = @documentaryInput OR EXISTS (
                               SELECT FROM ingestion.observation AS input
                               WHERE input.id = @inputObservation AND input.batch_id = admission.import_id))
                         """, new
                         {
                             acceptedBatch, admissionEventId, claim.Kind, claim.RequestKey, claim.LeaseToken,
-                            requestedSiren, inputObservation
+                            requestedSiren, documentaryInput, inputObservation
                         });
             }
             if (collectionLease is not null)

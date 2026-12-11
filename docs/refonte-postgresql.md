@@ -1996,6 +1996,14 @@ Les compteurs des pièces suivent l’origine des observations et des documents.
 
 Sur PostgreSQL 18.7, une qualification synthétique a contrôlé la mise à niveau et le rapport sur 16 premières confirmations. Le rapport compte 11 confirmations avec dépendances, 4 avec une intervention manuelle dont 2 avec des pièces d’origine manuelle, et 2 avec une origine intermédiaire inconnue. La confirmation indépendante par identifiant fournisseur conserve son statut automatique. Le contrôle par transition couvre les dépendances à plusieurs niveaux, une décision intermédiaire réévaluée et des archives dont l’empreinte diverge.
 
+### Origine des recherches documentaires ciblées
+
+La file peut rattacher une recherche d’affiliation à la publication qui a apporté une observation à chacune des pistes réunies dans cette demande. La demande conserve cet événement pour la version des pièces qui a déclenché la recherche. À l’acceptation d’un lot, le worker compare l’empreinte des pièces qu’il a réellement lues à celle de la demande sous bail. Une divergence laisse l’origine de l’admission indéterminée. La reprise d’une recherche parlementaire exige la même empreinte sur les pages déjà lues pour attribuer cette origine. Une correction parlementaire qui retire la mention recherchée est traitée comme une édition du rapport, avec une origine d’admission indéterminée.
+
+Ce lien permet de remonter du lot employeur, parlementaire ou d’actualité professionnelle jusqu’au reçu de projection qui a admis la demande. L’attestation d’une carrière autonome dépend également de l’origine et de la complétude des pièces qui soutiennent le rapprochement.
+
+Les migrations ont été appliquées sur PostgreSQL 18.7 vierge. Sur données synthétiques, le rapprochement des demandes a été contrôlé pour les deux chambres et la recherche d’actualités, de l’admission au retrait. Les parcours d’acceptation de l’Assemblée et du Sénat ont conservé l’origine du premier lot en cas de rejeu et différencié les déclencheurs planifiés et manuels. Sur un même SIREN, le lecteur d’actualités a lu deux pistes alors que la file en avait admis une seule. Le lot a été accepté avec une origine d’admission indéterminée. Après admission des deux pistes par un événement d’origine manuelle, le lot suivant a retracé cet événement. Les résultats portent sur la provenance des admissions et des lots. La découverte de nouvelles carrières sur des sources officielles reste à qualifier avec ce mécanisme.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
