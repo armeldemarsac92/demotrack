@@ -199,6 +199,17 @@ Les quinze appels supplémentaires coûtent 0,7006053 USD. Les latences historiq
 
 Un essai séparé réutilise la requête Luna `high` sur l’avis 2023-173 avec un plafond de 16 000 jetons. L’API termine avec 10 907 jetons de sortie dont 8 722 de raisonnement. La réponse contient les sept épisodes identifiables et une ligne supplémentaire, qui isole la mission financière du rôle commun. Deux bornes d’une succession restent attribuées à des postes individuels. L’appel prend 67,415 s et coûte 0,0059731 USD. Le journal parisien totalise 151 tentatives, 0,8358557 USD réglés et zéro réservation. Les contrôles et les notes d’évaluation sont conservés dans `hatvp-model-effort-qualification.tar.gz`.
 
+Terra `high` a reçu les mêmes cinq entrées sans champ `max_output_tokens`. La réservation tient compte de la limite native du modèle et du budget parisien de 10 USD. Un évaluateur a relu ensemble les sorties de Terra et de Sol sous des lettres réordonnées par avis. Le jugement tient compte des faits lisibles dans les extraits cités. [Tarifs et limites de Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
+
+| Modèle | Épisodes retrouvés sur 25 | Épisodes matériellement corrects sur 25 | Lignes supplémentaires | Positions avec une ancre résolue | Coût des cinq avis | Médiane CLI |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GPT-6.1 Terra `high` | 20 | 18 | 0 | 20/20 | 0,1019330 USD | 37,066 s |
+| GPT-6.2 Sol `high` | 25 | 19 | 2 | 27/27 | 0,1941360 USD | 29,364 s |
+
+L’API a terminé les cinq demandes Terra. Sur l’avis 2024-446, sa réponse structurée se déclare incomplète et laisse quatre épisodes sans observation. Terra a aussi omis la fonction exercée au sein du groupe Réalités. Dans l’avis 2022-135, il conserve une seule période ministérielle et le statut à la date de l’avis. Dans l’avis 2025-100, les citations portent deux modalités professionnelles absentes des champs typés. Terra a produit au plus 4 720 jetons de sortie par avis. Les observations Terra sont en base privée avec zéro observation publique et zéro événement de projection.
+
+Un nouvel appel Terra `xhigh` sur l’avis 2024-446 a rendu la même réponse vide. Terra signale un passage manquant entre deux extraits. Il a utilisé 3 222 jetons de sortie, dont 3 165 de raisonnement, en 46,404 s pour 0,0213080 USD. Les six appels Terra coûtent 0,1232410 USD. Le journal parisien totalise 157 tentatives, 0,9590967 USD réglés et zéro réservation à leur issue. Les relevés et l’évaluation sont conservés dans `hatvp-terra-effort-qualification.tar.gz`.
+
 ### Référentiel PostgreSQL des types de fonctions
 
 `ingestion.position_type` contient les codes, les libellés, leur clé normalisée et leur origine. La migration reprend les types des observations historiques et initialise le vocabulaire commun. Les nouvelles requêtes Responses joignent les codes et les libellés du référentiel au document. Le schéma demande un code existant ou un nouveau libellé générique. PostgreSQL réutilise le type si le libellé normalisé existe déjà. Toute création et sa première observation sont enregistrées dans la même transaction. Une proposition de type disparaît du référentiel lorsque sa dernière observation est effacée. Les réponses déjà conservées se rejouent avec leur demande d’origine.
