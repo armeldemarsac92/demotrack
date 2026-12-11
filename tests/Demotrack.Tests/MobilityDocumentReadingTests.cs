@@ -288,10 +288,10 @@ public sealed class MobilityDocumentReadingTests
     }
 
     [Theory]
-    [InlineData(true, 27, 32)]
-    [InlineData(false, 7, 12)]
-    public void Quotes_are_located_only_if_unique_on_the_claimed_page_in_the_archived_request(
-        bool excerpt, int start, int end)
+    [InlineData(true, 27, 32, 35, 44)]
+    [InlineData(false, 7, 12, 15, 24)]
+    public void Quotes_are_located_by_unique_match_or_exact_offset_on_the_claimed_page_in_the_archived_request(
+        bool excerpt, int start, int end, int repeatedStart, int repeatedEnd)
     {
         var input = excerpt
             ? """
@@ -304,18 +304,20 @@ public sealed class MobilityDocumentReadingTests
                         {"page":2,"text":"rôle et hors transfert"}]}
               """;
         var requestJson = JsonSerializer.Serialize(new { input });
-        const string output = """
+        var output = FormattableString.Invariant($$"""
             {
               "issue": "findings",
               "coverage": {"pages": [1, 2], "reason": null},
               "observations": [
                 {"type": "person", "id": "p", "uncertainty": null, "given_name": "Camille", "family_name": "Exemple",
                  "citations": [{"page": 1, "quote": "rôle", "start_utf8_offset": 1},
-                               {"page": 1, "quote": "répété", "start_utf8_offset": 35},
-                               {"page": 1, "quote": "hors transfert", "start_utf8_offset": null}]}
+                               {"page": 1, "quote": "répété", "start_utf8_offset": {{repeatedStart}}},
+                               {"page": 1, "quote": "répété", "start_utf8_offset": {{repeatedStart + 2}}},
+                               {"page": 1, "quote": "répété", "start_utf8_offset": null},
+                               {"page": 1, "quote": "hors transfert", "start_utf8_offset": 0}]}
               ]
             }
-            """;
+            """);
         var document = Document() with { Pages = ["hors transfert", "Page 2"] };
 
         var proposal = Assert.IsType<ObservationSnapshot>(
@@ -324,8 +326,10 @@ public sealed class MobilityDocumentReadingTests
         Assert.False(evidence.IsPublic);
         Assert.Equal(FormattableString.Invariant($"""
             Citation localisée, page 1, octets UTF-8 [{start}, {end}) — rôle
-            Citation proposée, page 1, décalage UTF-8 proposé 35 — répété
-            Citation proposée, page 1 — hors transfert
+            Citation localisée, page 1, octets UTF-8 [{repeatedStart}, {repeatedEnd}) — répété
+            Citation proposée, page 1, décalage UTF-8 proposé {repeatedStart + 2} — répété
+            Citation proposée, page 1 — répété
+            Citation proposée, page 1, décalage UTF-8 proposé 0 — hors transfert
             """), evidence.Locator);
     }
 

@@ -126,12 +126,32 @@ internal static partial class MobilityDocumentReading
             if (match < 0)
                 continue;
             if (start is not null || excerpt.Text.IndexOf(citation.Quote, match + 1, StringComparison.Ordinal) >= 0)
-                return null;
+                return LocateQuoteAtProposedOffset(citation, transmittedExcerpts);
 
             start = (long)excerpt.StartUtf8Offset + Encoding.UTF8.GetByteCount(excerpt.Text.AsSpan(0, match));
         }
 
         return start is { } offset ? (offset, offset + Encoding.UTF8.GetByteCount(citation.Quote)) : null;
+    }
+
+    private static (long Start, long End)? LocateQuoteAtProposedOffset(ReadingCitation citation, ReadingExcerpt[] transmittedExcerpts)
+    {
+        if (citation.StartUtf8Offset is not { } offset)
+            return null;
+
+        var quote = Encoding.UTF8.GetBytes(citation.Quote);
+        foreach (var excerpt in transmittedExcerpts)
+        {
+            if (excerpt.Page != citation.Page || offset < excerpt.StartUtf8Offset)
+                continue;
+
+            var relativeOffset = offset - excerpt.StartUtf8Offset;
+            var text = Encoding.UTF8.GetBytes(excerpt.Text);
+            if (relativeOffset < text.Length && text.AsSpan(relativeOffset).StartsWith(quote))
+                return (offset, (long)offset + quote.Length);
+        }
+
+        return null;
     }
 
     private static ReadingExcerpt[] ReadTransmittedExcerpts(string? requestJson)
