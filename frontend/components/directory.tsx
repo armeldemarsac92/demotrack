@@ -52,3 +52,23 @@ export function Pagination({
     </nav>
   );
 }
+
+export function CursorPagination({ path, query = {}, after, next }: {
+  path: string;
+  query?: Record<string, string | undefined>;
+  after?: string;
+  next: string | null;
+}) {
+  if (!after && !next) return null;
+  return (
+    <nav className="pagination" aria-label="Pagination">
+      {after ? <Link className="button button-outline" href={withQuery(path, query)}>
+        <ArrowLeft size={17} aria-hidden="true" /> Première page
+      </Link> : <span />}
+      <span />
+      {next ? <Link className="button button-outline" href={withQuery(path, { ...query, after: next })}>
+        Suivante <ArrowRight size={17} aria-hidden="true" />
+      </Link> : <span />}
+    </nav>
+  );
+}

@@ -18,6 +18,11 @@ export function normalizeStatus(value: string) {
   return value.trim().replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().replaceAll("_", "-");
 }
 
+export function formatCivilDate(value?: string | null) {
+  const timestamp = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})$/.exec(value ?? "");
+  return timestamp ? `${formatDate(timestamp[1])} à ${timestamp[2]}` : formatDate(value);
+}
+
 export function displayStatus(value: string, labels: Record<string, string>) {
   return labels[normalizeStatus(value)] ?? value;
 }

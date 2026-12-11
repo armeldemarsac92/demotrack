@@ -8,9 +8,13 @@ Le connecteur lit le dernier export JSON complet du Référentiel de l’organis
 
 Les liens hiérarchiques publiés proviennent de `type_hierarchie = "Service Fils"`. Les rubriques sont identifiées avec `type_repertoire` et leurs liens sont affichés comme classement dans l’annuaire. `Autre hiérarchie` ne suffit pas à établir une relation parent–enfant. Les affectations sans identité et fonction explicites ne donnent pas de fiche. La date de modification d’un service ne date pas la prise de poste d’une personne. Les annuaires locaux et l’historique des versions sont hors de la photographie courante. [Référentiel DILA](https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat)
 
+La fiche d’un service administratif donne accès à son unité légale lorsque l’édition courante de la DILA et l’Annuaire des entreprises attestent le même SIREN, avec des identifiants compatibles. La fiche du service indique son SIRET lorsqu’il est renseigné. La fiche de l’unité légale indique le SIRET du siège. Plusieurs services peuvent partager le même SIREN et conservent leurs propres fiches et affectations. Le lien dépend de la disponibilité des deux preuves publiques. [API Recherche d’entreprises](https://www.data.gouv.fr/dataservices/api-recherche-dentreprises)
+
 ## Déclarations HATVP
 
-Le connecteur lit le XML global en flux et conserve uniquement des champs professionnels sélectionnés. Les activités professionnelles, les fonctions dirigeantes et le conseil sont extraits des rubriques d’intérêts. Les relations à un employeur sont publiées lorsque son libellé est renseigné. Une fonction HATVP demeure déclarative. Les couples UUID et version désignent des déclarations et ne servent pas à fusionner des personnes.
+Le connecteur lit le XML global en flux. Les activités professionnelles, les fonctions dirigeantes, le conseil et les participations financières directes sont extraits des rubriques d’intérêts publiées. Les relations à un employeur sont publiées lorsque son libellé est renseigné. Une fonction HATVP demeure déclarative. Les couples UUID et version désignent des déclarations et ne servent pas à fusionner des personnes.
+
+La fiche de la personne affiche les participations directes déclarées avec le libellé public de la société et, selon les champs fournis, le pourcentage du capital et le nombre de parts. Chaque ligne renvoie à la version et au passage du dépôt. Le libellé sert à citer la société telle que déclarée. Un rapprochement avec une unité légale demanderait un identifiant attesté. La date affichée est celle du dépôt. Le schéma ne fournit ni dates de détention ni devise de valorisation. Demotrack affiche une valorisation en euros uniquement si la devise est explicite. Les intitulés masqués et les rubriques patrimoniales sont exclus. [Structure officielle de l’export HATVP](https://www.hatvp.fr/wordpress/wp-content/uploads/2017/07/opendata-structure.xlsx)
 
 Une photographie valide remplace la photographie publique précédente. Un export incomplet ou dont la taille est anormale ne déclenche pas ce remplacement. Les déclarations retirées de l’export n’apparaissent plus dans les vues courantes après le prochain import réussi. La référence au chemin XML et à l’empreinte désigne la version collectée. L’accès à l’export courant ne garantit pas la disponibilité permanente d’une déclaration précédente. [Modalités de publication HATVP](https://www.hatvp.fr/consulter-les-declarations/?anchor=open-data)
 
@@ -20,7 +24,7 @@ La première intégration commence par un stock officiel couvrant au moins les t
 
 ## Sources étudiées
 
-Les lignes suivantes documentent l’accès et les limites observées. Les volumes effectivement publiés sont fournis par `/api/statistics` et la fraîcheur par `/api/data-freshness`.
+Les lignes suivantes documentent l’accès et les limites observées. Les volumes effectivement publiés sont fournis par `/api/canonical/statistics` et le suivi des collectes et des publications par `/api/canonical/publication-status`.
 
 | Source | Données et conditions |
 |---|---|

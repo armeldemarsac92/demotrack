@@ -11,16 +11,19 @@ internal enum InpiReadStatus
 {
     NotConfigured,
     NotFound,
-    OutsidePublicScope,
+    Unverified,
+    Restricted,
     Found
 }
 
-internal sealed record InpiReadResult(InpiReadStatus Status, InpiCompany? Company = null);
+internal sealed record InpiReadResult(InpiReadStatus Status, InpiCompany? Company = null, InpiRestriction? Restriction = null);
+
+internal sealed record InpiRestriction(SourceDocument Document, DateTimeOffset? SourceUpdatedAt);
 
 internal sealed record InpiCompany(
     SourceDocument Document, string Siren, string Denomination, string? LegalForm, string? Acronym,
-    DateOnly? CreationDate, DateOnly? DissolutionDate, DateTimeOffset? SourceUpdatedAt,
-    IReadOnlyList<InpiCorporateMandate> CorporateMandates)
+    DateOnly? CreationDate, DateOnly? DissolutionDate, DateTimeOffset? SourceUpdatedAt, string ProviderSha256,
+    string LegacyDocumentKey, IReadOnlyList<InpiCorporateMandate> CorporateMandates)
 {
     public const string Locator = "$.content.personneMorale";
 }
@@ -40,6 +43,9 @@ internal sealed class InpiConnector(IHttpClientFactory clients, IConfiguration c
     private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
     private readonly SemaphoreSlim requests = new(1);
 
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(configuration["Inpi:Username"]) &&
+        !string.IsNullOrWhiteSpace(configuration["Inpi:Password"]);
+
     public static IHttpClientBuilder AddClient(IServiceCollection services) =>
         services.AddHttpClient(Source, client => client.BaseAddress = new Uri(Api))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
@@ -48,9 +54,14 @@ internal sealed class InpiConnector(IHttpClientFactory clients, IConfiguration c
                 UseCookies = false
             });
 
-    // Both the target and any retained mandate holders must be established and diffusible in the project scope.
-    public async Task<InpiReadResult> ReadAsync(
+    public Task<InpiReadResult> ReadAsync(
         EntrepriseRecord scopedCompany, IReadOnlySet<string> confirmedDiffusibleHolders,
+        CancellationToken cancellationToken) => ReadAsync(scopedCompany,
+            (_, _) => Task.FromResult(confirmedDiffusibleHolders), cancellationToken);
+
+    // Both the target and any retained mandate holders must be established and diffusible in the project scope.
+    public async Task<InpiReadResult> ReadAsync(EntrepriseRecord scopedCompany,
+        Func<string[], CancellationToken, Task<IReadOnlySet<string>>> verifyHolders,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -97,7 +108,8 @@ internal sealed class InpiConnector(IHttpClientFactory clients, IConfiguration c
             using var parse = Telemetry.Activities.StartActivity("ingestion.parse");
             parse?.SetTag(SourceTag.Key, SourceTag.Value);
             using var json = JsonDocument.Parse(payload);
-            return ParseCompany(json.RootElement, siren, Api + path, response.Content.Headers.LastModified, confirmedDiffusibleHolders);
+            return await ParseCompanyAsync(json.RootElement, siren, Api + path, response.Content.Headers.LastModified,
+                clock.GetUtcNow(), verifyHolders, timeout.Token);
         }
         catch (JsonException)
         {
@@ -159,9 +171,10 @@ internal sealed class InpiConnector(IHttpClientFactory clients, IConfiguration c
         }
     }
 
-    private InpiReadResult ParseCompany(
-        JsonElement root, string siren, string url, DateTimeOffset? sourceUpdatedAt,
-        IReadOnlySet<string> confirmedDiffusibleHolders)
+    private async Task<InpiReadResult> ParseCompanyAsync(
+        JsonElement root, string siren, string url, DateTimeOffset? sourceUpdatedAt, DateTimeOffset collectedAt,
+        Func<string[], CancellationToken, Task<IReadOnlySet<string>>> verifyHolders,
+        CancellationToken cancellationToken)
     {
         if (ReadString(root, "siren") != siren)
         {
@@ -169,12 +182,22 @@ internal sealed class InpiConnector(IHttpClientFactory clients, IConfiguration c
         }
 
         var content = Field(root, "content");
+        var diffusion = ReadString(root, "diffusionINSEE");
+        var legacyUpdatedAt = sourceUpdatedAt;
+        sourceUpdatedAt = (sourceUpdatedAt ?? ReadIntegrationTime(root, content))?.ToUniversalTime();
+        if (diffusion == "N")
+        {
+            var restrictionHash = Fingerprint(new { siren, diffusion });
+            var restriction = Document(siren, url, "Contrôle de diffusion", collectedAt, restrictionHash);
+            return new(InpiReadStatus.Restricted, Restriction: new(restriction, sourceUpdatedAt));
+        }
+
         var person = Field(content, "personneMorale");
-        if (ReadString(root, "diffusionINSEE") != "O" ||
+        if (diffusion != "O" ||
             person.ValueKind != JsonValueKind.Object ||
             Field(content, "personnePhysique").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
         {
-            return new(InpiReadStatus.OutsidePublicScope);
+            return new(InpiReadStatus.Unverified);
         }
 
         var identity = Field(person, "identite");
@@ -189,22 +212,71 @@ internal sealed class InpiConnector(IHttpClientFactory clients, IConfiguration c
         var acronym = ReadString(Field(identity, "description"), "sigle");
         var creationDate = ReadDate(Field(content, "natureCreation"), "dateCreation");
         var dissolutionDate = ReadDate(Field(person, "detailCessationEntreprise"), "dateDissolutionDisparition");
-        var mandates = ReadMandates(person, siren, confirmedDiffusibleHolders);
-        var evidence = JsonSerializer.SerializeToUtf8Bytes(new
+        var candidates = ReadMandates(person, siren);
+        var providerMandates = candidates.OrderBy(mandate => mandate.HolderSiren, StringComparer.Ordinal)
+            .ThenBy(mandate => mandate.RoleCode, StringComparer.Ordinal).ThenBy(mandate => mandate.EffectiveDate)
+            .Select(mandate => new { mandate.HolderSiren, mandate.RoleCode, mandate.EffectiveDate }).ToArray();
+        var providerHash = Fingerprint(new
+        {
+            siren, denomination, legalForm, acronym, creationDate, dissolutionDate, mandates = providerMandates
+        });
+        InpiCorporateMandate[] mandates = [];
+        if (candidates.Count > 0)
+        {
+            var holderSirens = candidates.Select(mandate => mandate.HolderSiren).Distinct(StringComparer.Ordinal).ToArray();
+            var confirmed = await verifyHolders(holderSirens, cancellationToken);
+            mandates = candidates.Where(mandate => confirmed.Contains(mandate.HolderSiren)).ToArray();
+        }
+
+        // Keep the historical document hash for the rights-filtered records and their withdrawal references.
+        var hash = Fingerprint(new
         {
             siren, denomination, legalForm, acronym, creationDate, dissolutionDate, sourceUpdatedAt, mandates
         });
-        var hash = Convert.ToHexStringLower(SHA256.HashData(evidence));
-        var document = new SourceDocument(
-            $"inpi:{siren}:{hash}", "INPI", "Registre national des entreprises – formalités",
-            siren, url, denomination, clock.GetUtcNow().ToString("O"), null,
-            "entreprise.json", License, hash);
+        // The graph importer used the HTTP date and supplied an empty set of eligible holders.
+        var legacyHash = Fingerprint(new
+        {
+            siren, denomination, legalForm, acronym, creationDate, dissolutionDate,
+            sourceUpdatedAt = legacyUpdatedAt, mandates = Array.Empty<InpiCorporateMandate>()
+        });
         return new(InpiReadStatus.Found,
-            new(document, siren, denomination, legalForm, acronym, creationDate, dissolutionDate, sourceUpdatedAt, mandates));
+            new(Document(siren, url, denomination, collectedAt, hash), siren, denomination, legalForm, acronym,
+                creationDate, dissolutionDate, sourceUpdatedAt, providerHash, $"inpi:{siren}:{legacyHash}", mandates));
     }
 
-    private static IReadOnlyList<InpiCorporateMandate> ReadMandates(
-        JsonElement person, string siren, IReadOnlySet<string> confirmedDiffusibleHolders)
+    private static string Fingerprint<T>(T evidence) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(evidence)));
+
+    private static SourceDocument Document(string siren, string url, string label, DateTimeOffset collectedAt, string hash) =>
+        new(
+            $"inpi:{siren}:{hash}", "INPI", "Registre national des entreprises – formalités",
+            siren, url, label, collectedAt.ToString("O", CultureInfo.InvariantCulture), null,
+            "entreprise.json", License, hash);
+
+    // The formalités contract describes historique at the root and shows it under content in its examples.
+    private static DateTimeOffset? ReadIntegrationTime(JsonElement root, JsonElement content)
+    {
+        DateOnly? latest = null;
+        foreach (var history in new[] { Field(root, "historique"), Field(content, "historique") })
+        {
+            if (history.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var entry in history.EnumerateArray())
+            {
+                if (ReadDate(entry, "dateIntegration") is { } date && (latest is null || date > latest))
+                {
+                    latest = date;
+                }
+            }
+        }
+
+        return latest is { } day ? new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) : null;
+    }
+
+    private static IReadOnlyList<InpiCorporateMandate> ReadMandates(JsonElement person, string siren)
     {
         var mandates = new List<InpiCorporateMandate>();
         var powers = Field(Field(person, "composition"), "pouvoirs");
@@ -228,7 +300,7 @@ internal sealed class InpiConnector(IHttpClientFactory clients, IConfiguration c
             }
 
             var holder = ReadString(Field(power, "entreprise"), "siren");
-            if (!IsSiren(holder) || holder == siren || !confirmedDiffusibleHolders.Contains(holder))
+            if (!IsSiren(holder) || holder == siren)
             {
                 continue;
             }

@@ -1,0 +1,537 @@
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Demotrack.Ingestion;
+using Xunit;
+
+namespace Demotrack.Tests;
+
+public sealed class AssembleeHearingConnectorTests
+{
+    [Fact]
+    public async Task Catalogue_UsesCivilDepositAndKeepsActualWebPublicationForEachDivision()
+    {
+        var archive = Archive(
+            ("RAPPANR5L17B0102", Document("RAPPANR5L17B0102", "RAPP", "2024-10-17T00:00:00.000+02:00", null)),
+            ("AVISANR5L17B0101", Document("AVISANR5L17B0101", "AVIS", "2024-10-16T00:00:00.000+02:00", null,
+                Document("AVISANR5L17B0101-tI", "AVIS", "2024-10-16T00:00:00.000+02:00", "2024-11-04T21:20:00.000+01:00",
+                    new[]
+                    {
+                        Document("AVISANR5L17B0101-tI-a7", null, "2024-10-16T00:00:00.000+02:00", null),
+                        Document("AVISANR5L17B7777-tI", "AVIS", "2024-10-16T00:00:00.000+02:00", null)
+                    }))),
+            ("PIONANR5L17B0103", Document("PIONANR5L17B0103", "PION", "2024-10-16T00:00:00.000+02:00", null)),
+            ("RAPPSNR5S000B0104", Document("RAPPSNR5S000B0104", "RAPP", "2024-10-16T00:00:00.000+02:00", null)));
+        var handler = new FixtureHttpHandler(request =>
+        {
+            Assert.Equal(AssembleeHearingConnector.CatalogueUrl, request.RequestUri);
+            return new ByteArrayContent(archive);
+        });
+        var connector = new AssembleeHearingConnector(handler, TimeProvider.System);
+        var day = new DateOnly(2024, 10, 16);
+
+        var reports = await connector.ReadCatalogueAsync(day, day, CancellationToken.None);
+
+        Assert.Equal(["AVISANR5L17B0101", "AVISANR5L17B0101-tI", "AVISANR5L17B0101-tI-a7"],
+            reports.Select(report => report.Key));
+        Assert.All(reports, report => Assert.Equal(day, report.DepositDate));
+        Assert.Null(reports[0].PublishedAt);
+        Assert.Equal("2024-11-04T21:20:00.0000000+01:00", reports[1].PublishedAt?.ToString("O"));
+        Assert.Equal("Rapport AVISANR5L17B0101-tI", reports[1].Title);
+        Assert.Equal("https://www.assemblee-nationale.fr/dyn/opendata/AVISANR5L17B0101-tI.html", reports[1].HtmlUrl.AbsoluteUri);
+        Assert.Null(reports[2].PublishedAt);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => connector.ReadCatalogueAsync(day, day.AddDays(31), CancellationToken.None));
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task RecentCatalogueUsesWebPublicationEvenWhenTheReportWasDepositedEarlier()
+    {
+        var archive = Archive(
+            ("RAPPANR5L17B0101", Document("RAPPANR5L17B0101", "RAPP", "2024-10-16T00:00:00.000+02:00",
+                "2024-11-03T23:20:00.000+00:00", new[]
+                {
+                    Document("RAPPANR5L17B0101-COMPA", "RAPP", "2024-10-16T00:00:00.000+02:00", "2024-11-04T20:00:00.000+01:00")
+                })),
+            ("RAPPANR5L17B0102", Document("RAPPANR5L17B0102", "RAPP", "2024-11-04T00:00:00.000+01:00", null)),
+            ("RAPPANR5L17B0103", Document("RAPPANR5L17B0103", "RAPP", "2024-10-17T00:00:00.000+02:00",
+                "2024-11-03T22:00:00.000+01:00")),
+            ("RAPPANR5L17B0104", Document("RAPPANR5L17B0104", "RAPP", "2024-09-10T00:00:00.000+02:00", "inconnue")));
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => new ByteArrayContent(archive)), TimeProvider.System);
+        var publicationDay = new DateOnly(2024, 11, 4);
+
+        var catalogue = await connector.ReadPublishedCatalogueAsync(publicationDay, publicationDay, CancellationToken.None);
+        var report = Assert.Single(catalogue.Reports);
+
+        Assert.Equal("RAPPANR5L17B0101", report.Key);
+        Assert.Equal(new DateOnly(2024, 10, 16), report.DepositDate);
+        Assert.Equal("2024-11-03T23:20:00.0000000+00:00", report.PublishedAt?.ToString("O"));
+        Assert.Equal(["RAPPANR5L17B0104"], catalogue.InvalidPublications);
+    }
+
+    [Theory]
+    [InlineData("16 octobre 2024")]
+    [InlineData("16octobre 2024")]
+    public async Task NumberedHearingAppendixProvesDashedRolesUnderABoldOrganization(string registrationDate)
+    {
+        var html = ReportHtml("""
+            <p><a id="hearing"></a><strong>Annexe n° 2 :liste des personnes auditionnées par le rapporteur</strong></p>
+            <p class="assnatANAnnexe">&nbsp;</p>
+            <p class="assnatANTexte"><strong>Ministère fictif :</strong></p>
+            <p class="assnatANTexte">– M. Paul Martin, chef de la mission des conventions ;</p>
+            <p class="assnatANTexte">– Mme Sarah Moreau, directrice juridique de Société extérieure ;</p>
+            <p class="assnatANTexte"><strong>Contributions écrites</strong></p>
+            <p class="assnatANTexte"><strong>Organisation extérieure :</strong></p>
+            <p class="assnatANTexte">– Mme Marie Gérard, présidente.</p>
+            """, date: registrationDate);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))),
+            TimeProvider.System);
+        const string key = "AVISANR5L17B0101";
+        var report = new AssembleeHearingReport(key, "Avis fictif", new DateOnly(2024, 10, 16), null);
+
+        var affiliation = Assert.Single((await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations);
+
+        Assert.Equal(new AssembleeHearingAffiliation("Ministère fictif", "Paul Martin", "chef de la mission des conventions",
+            $"{key}#hearing / annexe 1 / paragraphe 3", "– M. Paul Martin, chef de la mission des conventions ;"), affiliation);
+    }
+
+    [Fact]
+    public async Task Report_ProvesOnlyNamedRolesInExplicitStandaloneHearingBlocks()
+    {
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a href="#hearing">Liste des personnes auditionnées</a></p>
+            <p><strong>Société Sommaire</strong></p><p>M. Adam Martin, directeur</p>
+            <p class="assnatAN1PARTIE"><a id="ignored"></a><a id="hearing">LISTE DES PERSONNES AUDITIONNÉES</a></p>
+            <p>M. Ernest Manuel, directeur</p>
+            <p style="margin-top:18pt"><span style="font-weight:bold">Atelier fictif</span><strong>&nbsp;*</strong></p>
+            <p><span>M.</span><span>&nbsp;</span><span>Gaël d’Arcy, responsable des affaires publiques France et Europe</span></p>
+            <p>Mme Sarah d’Aubrac, directrice juridique, chargée des contrats</p>
+            <p>Un paragraphe interrompt le bloc</p>
+            <p>Mme Suzanne Guérin, directrice</p>
+            <p><strong>Audition commune</strong></p>
+            <p>Mme Agathe Morel, responsable juridique</p>
+            <p><strong>Table-ronde de la filière fictive</strong></p>
+            <p>M. Jacob Fabre, président</p>
+            <p><strong>Entreprise Alpha et Entreprise Bêta</strong></p>
+            <p>Mme Pauline Robert, cheffe de projet</p>
+            <p><strong>Groupe fictif</strong></p>
+            <p>M. Oscar Nicolas, directeur chez Société extérieure</p>
+            <p>Mme Claudine Dupont, directrice exécutive de Société extérieure</p>
+            <p>M. Louis Dupont, président de COSMO</p>
+            <p>Mme Maëlle Mathieu, responsable du comité et directrice financière</p>
+            <p>M. Nom, directeur des études</p>
+            <p><strong>Contributions écrites</strong></p>
+            <p><strong>Entreprise extérieure</strong></p>
+            <p>Mme Elsa Denis, directrice de la communication</p>
+            """, division: "<p>TOME I</p>");
+        const string key = "AVISANR5L17B0101-tI";
+        var observed = new AssembleeHearingReport(key, "Rapport fictif", new DateOnly(2024, 10, 16),
+            new DateTimeOffset(2024, 11, 4, 21, 20, 0, TimeSpan.FromHours(1)));
+        var bytes = Encoding.UTF8.GetBytes(html);
+        var handler = new FixtureHttpHandler(request =>
+        {
+            Assert.Equal(observed.HtmlUrl, request.RequestUri);
+            return HtmlContent(bytes);
+        });
+        var connector = new AssembleeHearingConnector(handler, TimeProvider.System);
+
+        var result = await connector.ReadReportAsync(key, observed, CancellationToken.None);
+
+        Assert.Equal(observed, result.Report);
+        Assert.Equal(observed.HtmlUrl.AbsoluteUri, result.Document.Url);
+        Assert.Equal(observed.PublishedAt?.ToString("O"), result.Document.PublishedAt);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)), result.Document.Sha256);
+        Assert.Collection(result.Affiliations,
+            affiliation => Assert.Equal(
+                new AssembleeHearingAffiliation("Atelier fictif", "Gaël d’Arcy", "responsable des affaires publiques France et Europe",
+                    $"{key}#hearing / annexe 1 / paragraphe 3",
+                    "M. Gaël d’Arcy, responsable des affaires publiques France et Europe"), affiliation),
+            affiliation => Assert.Equal(
+                new AssembleeHearingAffiliation("Atelier fictif", "Sarah d’Aubrac", "directrice juridique, chargée des contrats",
+                    $"{key}#hearing / annexe 1 / paragraphe 4", "Mme Sarah d’Aubrac, directrice juridique, chargée des contrats"), affiliation));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => connector.ReadReportAsync("AVISANR5L17B0101/../evil", observed, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => connector.ReadReportAsync("RAPPANR5L17B0102", observed, CancellationToken.None));
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task Report_ReadsTheAnchoredRapporteurAndSpecialCommissionAppendices()
+    {
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="old"></a><a id="rapporteurs">PERSONNES ENTENDUES PAR LES RAPPORTEURS</a></p>
+            <p><span style="font-weight:bold; text-decoration:underline">Mercredi 27 novembre 2024</span></p>
+            <ul><li><span style="font-family:'Times New Roman'; font-weight:bold">Fédération professionnelle fictive</span></li></ul>
+            <p><span><span><span style="font-family:Symbol">&#xF0BE;</span></span><span>&nbsp;&nbsp; </span></span>Mme&nbsp;Marie Laurent, directrice juridique</p>
+            <p><span><span style="font-family:Symbol">&#xF0BE;</span><span>&nbsp; </span></span><span>Mme</span>&nbsp;Louise Brun, directrice des affaires publiques</p>
+            <h2 id="commission">PERSONNES ENTENDUES PAR LA COMMISSION SPÉCIALE</h2>
+            <ul><li><strong>Table ronde des syndicats de salariés</strong></li></ul>
+            <p><span style="font-weight:bold">Union professionnelle fictive</span></p>
+            <p><span style="font-family:Symbol">&#xF0BE;</span> M. Robin Renard, secrétaire confédéral</p>
+            """);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))),
+            TimeProvider.System);
+        const string key = "AVISANR5L17B0101";
+        var observed = new AssembleeHearingReport(key, "Avis fictif", new DateOnly(2024, 10, 16), null);
+
+        var result = await connector.ReadReportAsync(key, observed, CancellationToken.None);
+
+        Assert.Collection(result.Affiliations,
+            affiliation => Assert.Equal(
+                new AssembleeHearingAffiliation("Fédération professionnelle fictive", "Marie Laurent", "directrice juridique",
+                    $"{key}#rapporteurs / annexe 1 / paragraphe 2", "\uF0BE Mme Marie Laurent, directrice juridique"), affiliation),
+            affiliation => Assert.Equal(
+                new AssembleeHearingAffiliation("Fédération professionnelle fictive", "Louise Brun", "directrice des affaires publiques",
+                    $"{key}#rapporteurs / annexe 1 / paragraphe 3", "\uF0BE Mme Louise Brun, directrice des affaires publiques"), affiliation),
+            affiliation => Assert.Equal(
+                new AssembleeHearingAffiliation("Union professionnelle fictive", "Robin Renard", "secrétaire confédéral",
+                    $"{key}#commission / annexe 2 / paragraphe 2", "\uF0BE M. Robin Renard, secrétaire confédéral"), affiliation));
+    }
+
+    [Fact]
+    public async Task Report_RejectsUnscopedPeopleAndEndsSymbolAppendixAtWrittenContributions()
+    {
+        const string person = "<p><span style=\"font-family:Symbol\">&#xF0BE;</span> Mme Marie Laurent, directrice juridique</p>";
+        const string organization = "<ul><li><strong>France Datacenter</strong></li></ul>";
+        var html = ReportHtml($"""
+            <p class="assnatAN1PARTIE"><a href="#rapporteurs">PERSONNES ENTENDUES PAR LES RAPPORTEURS</a></p>
+            {organization}{person}
+            <h2>PERSONNES ENTENDUES PAR LA COMMISSION SPÉCIALE</h2>
+            {organization}{person}
+            <p class="assnatAN1PARTIE"><a id="rapporteurs">PERSONNES ENTENDUES PAR LES RAPPORTEURS</a></p>
+            {organization}
+            <p><span style="font-family:Arial">&#xF0BE;</span> Mme Marie Laurent, directrice juridique</p>
+            {organization}
+            <p><span style="font-family:Symbol">—</span> Mme Marie Laurent, directrice juridique</p>
+            {organization}
+            <p>Mme Marie Laurent, directrice juridique</p>
+            {organization}
+            <p><span style="font-family:Symbol">&#xF0BE;</span> M. Régis Castagné, membre du conseil d’administration de France Datacenter, directeur général de France Equinix</p>
+            <p><span style="font-family:Symbol">&#xF0BE;</span> M. Jean Robert, chargé des relations institutionnelles, cabinet Extérieur</p>
+            <p><span style="font-family:Symbol">&#xF0BE;</span> M. Jean Robert, responsable des affaires publiques Société Extérieure</p>
+            <p><strong>Mercredi 27 novembre 2024</strong></p>{person}
+            {organization}
+            <ul><li><strong>Table ronde des entreprises</strong></li></ul>{person}
+            {organization}
+            <ul><li><strong>Société Alpha</strong></li><li><strong>Société Bêta</strong></li></ul>{person}
+            <p><strong>Contributions écrites</strong></p>
+            {organization}{person}
+            """);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))),
+            TimeProvider.System);
+        const string key = "AVISANR5L17B0101";
+        var observed = new AssembleeHearingReport(key, "Avis fictif", new DateOnly(2024, 10, 16), null);
+
+        var result = await connector.ReadReportAsync(key, observed, CancellationToken.None);
+
+        Assert.Empty(result.Affiliations);
+    }
+
+    [Fact]
+    public async Task Report_AcceptsACompleteReportWithNoApplicableAppendix()
+    {
+        var html = ReportHtml("<p>La commission a examiné le projet de loi.</p>", kind: "RAPPORT", laterBody: true,
+            division: "<p>TOME III</p><p>ANNEXE N° 7</p>");
+        var handler = new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html)));
+        var connector = new AssembleeHearingConnector(handler, TimeProvider.System);
+        const string key = "RAPPANR5L17B0101-tIII-a7";
+        var observed = new AssembleeHearingReport(key, "Rapport fictif", new DateOnly(2024, 10, 16), null);
+
+        var result = await connector.ReadReportAsync(key, observed, CancellationToken.None);
+
+        Assert.Equal(observed, result.Report);
+        Assert.Empty(result.Affiliations);
+    }
+
+    [Fact]
+    public async Task InformationReport_RequiresTheWitnessToNameTheGroupInTheirRole()
+    {
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">Liste des personnes auditionnées<br />par le rapporteur spécial</a></p>
+            <p class="assnatANTexte"><strong>– Groupe Boréal&nbsp;*</strong></p>
+            <p class="assnatANTexte">M. Paul Martin, directeur général de Studio Boréal</p>
+            <p class="assnatANTexte">Mme Sarah Dubois, responsable des affaires publiques du groupe Boréal</p>
+            <p class="assnatANTexte">Mme Anne Bernard, conseillère juridique</p>
+            <p class="assnatANTexte">Mme Jeanne Lambert, directrice des affaires publiques du groupe Azur</p>
+            <p class="assnatANTexte">Mme Alice Leroy, directrice générale d’une filiale du groupe Boréal</p>
+            <p class="assnatAN1PARTIE"><a id="contributions">Contributions écrites</a></p>
+            <p class="assnatANTexte">M. Jean Dupont, conseiller juridique du groupe Boréal</p>
+            """, kind: "RAPPORT D’INFORMATION");
+        var connector = new AssembleeHearingConnector(
+            new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+        const string key = "RINFANR5L17B0101";
+        var report = new AssembleeHearingReport(key, "Rapport d’information fictif", new DateOnly(2024, 10, 16), null);
+
+        var affiliation = Assert.Single((await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations);
+
+        Assert.Equal("Groupe Boréal", affiliation.Organization);
+        Assert.Equal("Sarah Dubois", affiliation.RawName);
+        Assert.Equal("responsable des affaires publiques", affiliation.Role);
+        Assert.Equal($"{key}#hearing / annexe / paragraphe 3", affiliation.Locator);
+    }
+
+    [Fact]
+    public async Task InformationReport_AGroupHeadingAloneDoesNotEstablishEmployment()
+    {
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">Liste des personnes auditionnées</a></p>
+            <p><strong>Groupe Boréal</strong></p>
+            <p>Mme Anne Bernard, conseillère juridique</p>
+            <p>M. Paul Martin, responsable des affaires publiques du groupe Boréal</p>
+            """, kind: "RAPPORT D’INFORMATION");
+        var connector = new AssembleeHearingConnector(
+            new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+        const string key = "RINFANR5L17B0101";
+        var report = new AssembleeHearingReport(key, "Rapport d’information fictif", new DateOnly(2024, 10, 16), null);
+
+        var affiliation = Assert.Single((await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations);
+
+        Assert.Equal("Groupe Boréal", affiliation.Organization);
+        Assert.Equal("Paul Martin", affiliation.RawName);
+        Assert.Equal("responsable des affaires publiques", affiliation.Role);
+    }
+
+    [Theory]
+    [InlineData("matching-annex")]
+    [InlineData("matching-single-line-title")]
+    [InlineData("wrong-subject")]
+    [InlineData("wrong-subtitle")]
+    [InlineData("wrong-single-line-subtitle")]
+    [InlineData("wrong-parent")]
+    [InlineData("repeated-annex")]
+    [InlineData("printed-wrong-tome")]
+    public async Task BudgetAnnexOmittingItsTomeRequiresAnUnambiguousCatalogueAndMatchingCover(string scenario)
+    {
+        const string root = "RAPPANR5L17B0101";
+        const string key = root + "-tIII-a7";
+        const string deposit = "2024-10-16T00:00:00.000+02:00";
+        const string publication = "2024-11-04T20:00:00.000+01:00";
+        const string subject = "Politique fictive : orientations générales";
+        var annex = Document(key, "RAPP", deposit, publication, title: subject);
+        var divisions = new List<object>
+        {
+            scenario == "wrong-parent" ? annex : Document(root + "-tIII", "RAPP", deposit, null, annex)
+        };
+        if (scenario == "repeated-annex")
+            divisions.Add(Document(root + "-tII", "RAPP", deposit, null,
+                Document(root + "-tII-a07", "RAPP", deposit, "2024-10-18T20:00:00.000+02:00", title: subject)));
+        var archive = Archive((root, Document(root, "RAPP", deposit, null, divisions)));
+        var caption = scenario == "wrong-subject" ? "Autre politique" : "POLITIQUE FICTIVE :";
+        var subtitle = scenario is "wrong-subtitle" or "wrong-single-line-subtitle" ? "Autre orientation" : "Orientations générales";
+        var titleHtml = scenario is "matching-single-line-title" or "wrong-single-line-subtitle"
+            ? $"<p>{caption} {subtitle}</p><p>Rapporteur spécial : M. Paul Martin</p>"
+            : $"<p>{caption}</p><p>{subtitle}</p>";
+        var tome = scenario == "printed-wrong-tome" ? "<p>TOME II</p>" : "";
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">LISTE DES PERSONNES AUDITIONNÉESPAR LE RAPPORTEUR SPÉCIAL</a></p>
+            <p><strong>Agence fictive</strong></p>
+            <p>– Alice Martin, directrice juridique.</p>
+            <p>– Alice Martin, observations sur le texte.</p>
+            <p>– Mme Alice Martin, excusée.</p>
+            <p><a id="bookmark"></a>– M. Paul Martin, chef de la mission ;</p>
+            <p><a id="bullet">–&nbsp;</a>M. Marc Vincent, secrétaire général.</p>
+            <p>– Madame Alice, directrice juridique.</p>
+            <p><strong>Mercredi 27 novembre 2024</strong></p>
+            <p>– Mme Marie Gérard, présidente.</p>
+            <p>Contributions écrites :</p>
+            <p><strong>Société extérieure</strong></p>
+            <p>– Mme Marie Gérard, présidente.</p>
+            """, kind: "RAPPORT", division: $"{tome}<p>ANNEXE N° 7</p>{titleHtml}");
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(request =>
+            request.RequestUri == AssembleeHearingConnector.CatalogueUrl
+                ? new ByteArrayContent(archive) : HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+        var day = new DateOnly(2024, 11, 4);
+        var report = Assert.Single((await connector.ReadPublishedCatalogueAsync(day, day, CancellationToken.None)).Reports);
+
+        if (scenario is "matching-annex" or "matching-single-line-title")
+        {
+            var result = await connector.ReadReportAsync(key, report, CancellationToken.None);
+            Assert.Collection(result.Affiliations,
+                affiliation => Assert.Equal(new AssembleeHearingAffiliation("Agence fictive", "Alice Martin", "directrice juridique.",
+                    $"{key}#hearing / annexe 1 / paragraphe 2", "– Alice Martin, directrice juridique."), affiliation),
+                affiliation => Assert.Equal("Paul Martin", affiliation.RawName),
+                affiliation => Assert.Equal("Marc Vincent", affiliation.RawName));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadReportAsync(key, report, CancellationToken.None));
+        }
+    }
+
+    [Theory]
+    [InlineData("Avances à l’audiovisuel public", "Rapporteur spécial", true)]
+    [InlineData("Avances à l’audiovisuel public", "Rapporteure spéciale", true)]
+    [InlineData("Avances aux médias", "Rapporteur spécial", false)]
+    [InlineData(null, "Rapporteur spécial", false)]
+    [InlineData("Avances à l’audiovisuel public</p><p>Autre sujet", "Rapporteur spécial", false)]
+    public async Task BudgetAnnexMatchesAllCatalogueSubjectsAndReadsAnExplicitSameGroup(
+        string? finalSubject, string rapporteur, bool matching)
+    {
+        const string root = "RAPPANR5L17B0468";
+        const string key = root + "-tIII-a31";
+        const string deposit = "2024-10-19T00:00:00.000+02:00";
+        const string publication = "2025-01-17T15:30:00.000+01:00";
+        const string title = "Médias, livre et industries culturelles ; Audiovisuel public ; Avances à l'audiovisuel public";
+        var annex = Document(key, "RAPP", deposit, publication, title: title);
+        var archive = Archive((root, Document(root, "RAPP", deposit, null,
+            Document(root + "-tIII", "RAPP", deposit, null, annex))));
+        var cover = $"""
+            <p>ANNEXE N° 31<br>&nbsp;</p>
+            <p>Médias, livre et industries culturelles</p><p>&nbsp;</p>
+            <p>AUDIOVISUEL PUBLIC</p>
+            <p>{finalSubject}</p>
+            <p>{rapporteur} : Denis Masséglia</p>
+            """;
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">LISTE DES PERSONNES AUDITIONNÉES PAR LE RAPPORTEUR SPÉCIAL</a></p>
+            <p><strong>TF1 :</strong></p>
+            <p>– M. Maxime Cermack, responsable des affaires publiques du groupe TF1.</p>
+            <p>– Mme Claire Martin, directrice juridique du groupe M6.</p>
+            <p>– Mme Alice Mercier, directrice juridique du groupe TF1 Studio.</p>
+            <p>– M. Louis Legrand, directeur chez Société extérieure du groupe TF1.</p>
+            <p><strong>Groupe M6 :</strong></p>
+            <p>– Mme Claire Martin, directrice juridique du groupe M6.</p>
+            <p>– Mme Agathe Morel, responsable juridique du groupe TF1.</p>
+            """, number: 468, kind: "RAPPORT", date: "19 octobre 2024", division: cover);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(request =>
+            request.RequestUri == AssembleeHearingConnector.CatalogueUrl
+                ? new ByteArrayContent(archive) : HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+        var date = new DateOnly(2025, 1, 17);
+        var report = Assert.Single((await connector.ReadPublishedCatalogueAsync(date, date, CancellationToken.None)).Reports);
+
+        if (!matching)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadReportAsync(key, report, CancellationToken.None));
+            return;
+        }
+
+        var affiliations = (await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations;
+
+        Assert.Collection(affiliations,
+            affiliation => Assert.Equal(new AssembleeHearingAffiliation("TF1", "Maxime Cermack", "responsable des affaires publiques",
+                $"{key}#hearing / annexe 1 / paragraphe 2",
+                "– M. Maxime Cermack, responsable des affaires publiques du groupe TF1."), affiliation),
+            affiliation => Assert.Equal(new AssembleeHearingAffiliation("Groupe M6", "Claire Martin", "directrice juridique",
+                $"{key}#hearing / annexe 1 / paragraphe 7",
+                "– Mme Claire Martin, directrice juridique du groupe M6."), affiliation));
+    }
+
+    [Theory]
+    [InlineData("html-fallback")]
+    [InlineData("binary-pdf")]
+    [InlineData("truncated")]
+    [InlineData("wrong-report")]
+    [InlineData("wrong-date")]
+    [InlineData("sibling-tome")]
+    [InlineData("sibling-annex")]
+    public async Task Report_RejectsInvalidHttp200InsteadOfReturningAnEmptyReport(string failure)
+    {
+        var body = "<p>La commission a examiné le projet de loi.</p>";
+        var content = failure switch
+        {
+            "html-fallback" => HtmlContent(Encoding.UTF8.GetBytes("""
+                <!DOCTYPE html><html lang="fr-FR"><body>
+                <h1>Assemblée nationale</h1><p>Le document N° 101 est momentanément indisponible.</p>
+                </body></html>
+                """)),
+            "binary-pdf" => new ByteArrayContent("%PDF-1.6"u8.ToArray())
+            {
+                Headers = { ContentType = new MediaTypeHeaderValue("application/pdf") }
+            },
+            "truncated" => HtmlContent(Encoding.UTF8.GetBytes(ReportHtml(body)[..^14])),
+            "wrong-date" => HtmlContent(Encoding.UTF8.GetBytes(ReportHtml(body, date: "17 octobre 2024"))),
+            "sibling-tome" => HtmlContent(Encoding.UTF8.GetBytes(ReportHtml(body, division: "<p>TOME II</p>"))),
+            "sibling-annex" => HtmlContent(Encoding.UTF8.GetBytes(ReportHtml(body, division: "<p>TOME III</p><p>ANNEXE N° 8</p>"))),
+            _ => HtmlContent(Encoding.UTF8.GetBytes(ReportHtml(body, number: 102)))
+        };
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => content), TimeProvider.System);
+        var key = failure switch
+        {
+            "sibling-tome" => "AVISANR5L17B0101-tI",
+            "sibling-annex" => "AVISANR5L17B0101-tIII-a7",
+            _ => "AVISANR5L17B0101"
+        };
+        var observed = new AssembleeHearingReport(key, "Avis fictif", new DateOnly(2024, 10, 16), null);
+
+        await Assert.ThrowsAsync<InvalidDataException>(
+            () => connector.ReadReportAsync(key, observed, CancellationToken.None));
+    }
+
+    private static string ReportHtml(string body, int number = 101, string kind = "AVIS",
+        string date = "16 octobre 2024", string division = "", bool laterBody = false) => $"""
+        <!DOCTYPE html><html lang="fr-FR"><head><meta charset="utf-8"></head><body>
+        <div class="assnatSection1">
+            <p>N°&nbsp;<span>{number}</span></p>
+            <p>ASSEMBLÉE NATIONALE</p>
+            <p>DIX-SEPTIÈME LÉGISLATURE</p>
+            <p>Enregistré à la Présidence de l’Assemblée nationale<br>le {date}</p>
+            <p>{kind}</p>
+            {division}
+        </div>
+        {(laterBody ? "<div class=assnatSection2><p>&nbsp;</p></div>" : "")}
+        <div class="assnatSection{(laterBody ? 3 : 2)}">{body}</div>
+        </body></html>
+        """;
+
+    private static ByteArrayContent HtmlContent(byte[] bytes) => new(bytes)
+    {
+        Headers = { ContentType = new MediaTypeHeaderValue("text/html") { CharSet = "utf-8" } }
+    };
+
+    private static object Document(string uid, string? type, string deposit, string? publication, object? division = null,
+        string? title = null) =>
+        new
+        {
+            uid,
+            classification = type is null ? null : new { type = new { code = type } },
+            titres = new { titrePrincipal = title ?? $"Rapport {uid}" },
+            cycleDeVie = new
+            {
+                chrono = new
+                {
+                    dateDepot = deposit,
+                    datePublicationWeb = publication,
+                    datePublication = "2024-11-12T00:00:00.000+01:00"
+                }
+            },
+            divisions = new { division }
+        };
+
+    private static byte[] Archive(params (string Key, object Document)[] documents)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (key, document) in documents)
+            {
+                using var entry = zip.CreateEntry($"json/document/{key}.json").Open();
+                JsonSerializer.Serialize(entry, new { document });
+            }
+        }
+
+        return buffer.ToArray();
+    }
+
+    private sealed class FixtureHttpHandler(Func<HttpRequestMessage, HttpContent> reply)
+        : HttpMessageHandler, IHttpClientFactory
+    {
+        public int Requests { get; private set; }
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = reply(request),
+                RequestMessage = request
+            });
+        }
+    }
+}

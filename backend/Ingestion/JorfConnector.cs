@@ -10,31 +10,45 @@ using System.Xml.Linq;
 namespace Demotrack.Ingestion;
 
 internal sealed record JorfSnapshot(
-    SourceDocument Document, IReadOnlyList<JorfAct> Acts, int Texts, int Articles, JorfStockWindow? Stock, string ArchiveKey);
+    SourceDocument Document, IReadOnlyList<JorfAct> Acts, int Texts, int Articles, JorfStockWindow? Stock, string ArchiveKey,
+    DateTime EditionOrder, IReadOnlyList<JorfArticleScope>? ReplacedArticles,
+    DateTimeOffset? ProviderUpdatedAt = null, IReadOnlyList<JorfTextScope>? ReplacedTexts = null,
+    IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects = null);
+
+internal sealed record JorfArticleScope(string TextId, string ArticleId, DateOnly PublishedOn);
+internal sealed record JorfTextScope(string TextId, DateOnly PublishedOn);
 
 internal sealed record JorfStockWindow(string Selector, DateOnly Start, DateOnly End);
 
 internal sealed record JorfAct(
     string Id, string JorfText, string? Nor, string Title, string Nature, string Url,
-    string PublishedAt, string? SignedAt, string? Authority, string? Ministry, IReadOnlyList<JorfFact> Facts);
+    string PublishedAt, string? SignedAt, string? Authority, string? Ministry, IReadOnlyList<JorfFact> Facts,
+    IReadOnlyList<string>? GovernmentActArticleIds = null);
 
 internal sealed record JorfFact(
     string Id, string Kind, string PersonName, string? EffectiveAt, string ArticleId, string Locator, string Excerpt,
-    string? ContextLocator = null, string? ContextExcerpt = null, string? GovernmentRole = null);
+    string? ContextLocator = null, string? ContextExcerpt = null, string? GovernmentRole = null,
+    bool GovernmentActSilent = false, JorfCabinetIssuer? CabinetIssuer = null);
 
 internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 8;
+    internal const int ExtractionVersion = 26;
+    // Version 26 only changes the daily archive reader.
+    internal const int MinimumStockExtractionVersion = 25;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
     private const int MaxXmlBytes = 8 * 1024 * 1024;
     private const int MaxEntries = 24_000;
     internal const int RecentPublicationDays = 30;
-    private const string NamePattern = @"(?:M\.|Mme)\s+(?<name>\p{Lu}[\p{L}\p{M}'’\-]*(?:\s+(?:(?:de|du|des|d'|d’|la|van|von)\s+)*\p{Lu}[\p{L}\p{M}'’\-]*)+)";
+    private const string PersonNamePattern = @"(?<name>\p{Lu}[\p{L}\p{M}'’\-]*(?:\s+(?:(?:de|du|des|d'|d’|la|van|von)\s+)*\p{Lu}[\p{L}\p{M}'’\-]*)+)";
+    private const string NamePattern = @"(?:M\.|Mme)\s+" + PersonNamePattern;
+    private const string CabinetMemberRolePattern = @"(?:directeur|directrice|conseiller|conseillère|chef|cheffe|secrétaire|chargé de mission|chargée de mission|responsable|attaché|attachée|porte-parole)";
     private const string CalendarDatePattern = @"[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4}";
+    private const string StateSecretaryOfficePattern = @"secrétaire d['’][ÉE]tat";
+    private const string StateSecretaryPattern = @"(?:du|de la) " + StateSecretaryOfficePattern;
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
 
     public async Task<JorfSnapshot> ReadAsync(string archiveName, CancellationToken cancellationToken)
@@ -47,24 +61,20 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
         if (archiveName.StartsWith("stock:", StringComparison.Ordinal))
         {
-            var selection = StockSelection().Match(archiveName);
-            if (!selection.Success)
+            if (!TryStockYears(archiveName, out var firstYear, out var lastYear))
             {
-                throw new ArgumentException("Indiquez une année ou une plage JORF au format stock:AAAA ou stock:AAAA-AAAA.", nameof(archiveName));
-            }
-
-            var firstYear = int.Parse(selection.Groups["first"].ValueSpan, CultureInfo.InvariantCulture);
-            var last = selection.Groups["last"];
-            var lastYear = last.Success ? int.Parse(last.ValueSpan, CultureInfo.InvariantCulture) : firstYear;
-            if (firstYear < 1990 || lastYear < firstYear)
-            {
-                throw new ArgumentException("Les années JORF doivent être croissantes et commencer en 1990 ou après.", nameof(archiveName));
+                throw new ArgumentException("Indiquez des années croissantes à partir de 1990 au format stock:AAAA ou stock:AAAA-AAAA.", nameof(archiveName));
             }
 
             return await ReadLatestStockAsync((firstYear, lastYear), cancellationToken);
         }
 
-        var archiveDate = GetArchiveDate(archiveName);
+        if (!TryDailyEditionOrder(archiveName, out var editionOrder))
+        {
+            throw new ArgumentException("Indiquez « stock », « stock:AAAA », « stock:AAAA-AAAA » ou un fichier quotidien DILA au format JORF_aaaaMMdd-HHmmss.tar.gz.", nameof(archiveName));
+        }
+
+        var archiveDate = DateOnly.FromDateTime(editionOrder);
         var url = ExportBaseUrl + archiveName;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
@@ -77,15 +87,18 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         using var tar = new MemoryStream();
         await CopyBoundedAsync(gzip, tar, MaxTarBytes, timeout.Token);
         tar.Position = 0;
-        var parsed = await ParseAsync(tar, $"{archiveName[5..20]}/jorf/global/",
+        var parsed = await ParseAsync(tar, $"{archiveName[5..20]}/{GlobalPath}",
             new PublicationWindow(new DateOnly(1990, 1, 1), archiveDate, AllowUndatedStructure: true),
             stock: false, timeout.Token);
-        return CreateSnapshot(parsed, archiveName, url, archiveDate, hash);
+        ValidateDailyGzip(archive, tar.Length);
+
+        return CreateSnapshot(parsed, archiveName, url, editionOrder, hash);
     }
 
     private JorfSnapshot CreateSnapshot(
-        ParsedArchive parsed, string archiveName, string url, DateOnly archiveDate, string hash, JorfStockWindow? stock = null)
+        ParsedArchive parsed, string archiveName, string url, DateTime editionOrder, string hash, JorfStockWindow? stock = null)
     {
+        var archiveDate = DateOnly.FromDateTime(editionOrder);
         var archiveKey = stock is { Selector: not "stock" }
             ? $"jorf:{hash}:year:{stock.Selector[6..]}"
             : $"jorf:{hash}";
@@ -93,19 +106,31 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             $"{archiveKey}:rules:{ExtractionVersion}", "Direction de l’information légale et administrative (DILA)", Dataset,
             archiveName, url, Dataset, clock.GetUtcNow().ToString("O"), IsoDate(archiveDate),
             archiveName, "Licence ouverte Etalab 2.0", hash);
-        return new JorfSnapshot(document, parsed.Acts, parsed.Texts, parsed.Articles, stock, archiveKey);
+        return new JorfSnapshot(document, parsed.Acts, parsed.Texts, parsed.Articles, stock, archiveKey,
+            editionOrder, parsed.ReplacedArticles, ReplacedTexts: parsed.ReplacedTexts,
+            RemovedNominalObjects: parsed.RemovedNominalObjects);
     }
 
-    private static DateOnly GetArchiveDate(string archiveName)
-    {
-        if (!ArchiveName().IsMatch(archiveName) ||
-            !DateTime.TryParseExact(archiveName.AsSpan(5, 15), "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var archiveTime) || archiveTime.Year < 1990)
-        {
-            throw new ArgumentException("Indiquez « stock », « stock:AAAA », « stock:AAAA-AAAA » ou un fichier quotidien DILA au format JORF_aaaaMMdd-HHmmss.tar.gz.", nameof(archiveName));
-        }
+    internal static bool IsArchiveSelector(string selector) => selector == "stock" ||
+        TryStockYears(selector, out _, out _) || TryDailyEditionOrder(selector, out _);
 
-        return DateOnly.FromDateTime(archiveTime);
+    internal static bool IsArticleId(string? value) => value is not null && ArticleId().IsMatch(value);
+
+    internal static bool TryDailyEditionOrder(string archiveName, out DateTime order)
+    {
+        order = default;
+        return ArchiveName().IsMatch(archiveName) &&
+            DateTime.TryParseExact(archiveName.AsSpan(5, 15), "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out order) && order.Year >= 1990;
+    }
+
+    private static bool TryStockYears(string selector, out int firstYear, out int lastYear)
+    {
+        var selection = StockSelection().Match(selector);
+        firstYear = selection.Success ? int.Parse(selection.Groups["first"].ValueSpan, CultureInfo.InvariantCulture) : 0;
+        var last = selection.Groups["last"];
+        lastYear = last.Success ? int.Parse(last.ValueSpan, CultureInfo.InvariantCulture) : firstYear;
+        return firstYear >= 1990 && lastYear >= firstYear;
     }
 
     private async Task<MemoryStream> DownloadAsync(string url, CancellationToken cancellationToken)
@@ -161,14 +186,18 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             XmlResolver = null,
             MaxCharactersInDocument = MaxXmlBytes
         };
-        var structures = new Dictionary<long, long[]>();
+        var structures = new Dictionary<long, TextStructure>();
         var versions = new Dictionary<string, TextVersion>(StringComparer.Ordinal);
         var statements = new Dictionary<long, ArticleStatements>();
+        var replacedTexts = stock ? null : new Dictionary<string, JorfTextScope>(StringComparer.Ordinal);
+        var removalManifestPath = stock ? null : prefix[..^GlobalPath.Length] + RemovalManifestName;
+        HashSet<JorfRemovedNominalObject>? removedNominalObjects = null;
         var retention = stock ? new StockRetention() : null;
         var stockXmlBuffer = stock ? new byte[MaxXmlBytes] : null;
         var entries = 0;
         var textCount = 0;
         var articleCount = 0;
+        var endOfDailyEntries = 0L;
         TarEntry? entry;
         while ((entry = await reader.GetNextEntryAsync(cancellationToken: cancellationToken)) is not null)
         {
@@ -177,7 +206,23 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                 throw new InvalidDataException("L’archive JORF dépasse la limite d’entrées.");
             }
 
+            if (!stock)
+            {
+                endOfDailyEntries = tar.Position;
+            }
+
             var path = entry.Name;
+            if (path == removalManifestPath)
+            {
+                if (removedNominalObjects is not null)
+                {
+                    throw new InvalidDataException("L’archive quotidienne JORF contient plusieurs manifestes de suppression.");
+                }
+
+                removedNominalObjects = await ReadRemovalManifestAsync(entry, cancellationToken);
+                continue;
+            }
+
             if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile) ||
                 !path.StartsWith(prefix, StringComparison.Ordinal) || !path.EndsWith(".xml", StringComparison.Ordinal))
             {
@@ -210,7 +255,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             if (isArticle && xml.Name == "ARTICLE" && ArticleId().IsMatch(id))
             {
                 articleCount++;
-                var article = ReadArticle(xml, id, path, window);
+                var article = ReadArticle(xml, id, path, window, retainEmpty: !stock);
                 if (article is not null)
                 {
                     retention?.Add(article.RetainedBytes);
@@ -228,11 +273,15 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                     continue;
                 }
 
-                var links = xml.Element("STRUCT")?.Elements("LIEN_ART")
+                var structure = xml.Element("STRUCT");
+                var links = structure?.Elements("LIEN_ART")
                     .Select(link => (string?)link.Attribute("id")).OfType<string>()
                     .Where(link => ArticleId().IsMatch(link)).Select(NumericId).Distinct().ToArray() ?? [];
-                retention?.Add(128 + (long)sizeof(long) * links.Length);
-                if (!structures.TryAdd(NumericId(id), links))
+                var complete = links.Length > 0 && xml.Elements("STRUCT").Count() == 1
+                    && structure!.Elements().Count() == links.Length && string.IsNullOrWhiteSpace(structure.Value)
+                    && structure.Elements().All(link => !link.HasElements);
+                retention?.Add(144 + (long)sizeof(long) * links.Length);
+                if (!structures.TryAdd(NumericId(id), new TextStructure(links, complete)))
                 {
                     throw new InvalidDataException("L’archive JORF contient des structures de texte en double.");
                 }
@@ -240,7 +289,20 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             else if (isVersion && xml.Name == "TEXTE_VERSION" && TextId().IsMatch(id))
             {
                 textCount++;
-                var version = ReadVersion(xml, common, window);
+                var meta = xml.Element("META")?.Element("META_SPEC");
+                var chronicle = meta?.Element("META_TEXTE_CHRONICLE");
+                if (Field(chronicle, "CID") != id || ParsePublication(Field(chronicle, "DATE_PUBLI"), window) is not { } publication)
+                {
+                    continue;
+                }
+
+                if (replacedTexts?.TryAdd(id, new JorfTextScope(id, publication)) == false)
+                {
+                    throw new InvalidDataException("L’archive JORF contient des versions d’acte en double.");
+                }
+
+                var version = ReadVersion(xml, common, meta?.Element("META_TEXTE_VERSION"), chronicle, path, id,
+                    publication, retainNonNominal: !stock);
                 if (version is not null)
                 {
                     retention?.Add(version.RetainedBytes);
@@ -256,46 +318,87 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             }
         }
 
-        if (textCount == 0 && articleCount == 0)
+        if (!stock)
+        {
+            ValidateDailyTar((MemoryStream)tar, endOfDailyEntries);
+        }
+        if (textCount == 0 && articleCount == 0 && removedNominalObjects is not { Count: > 0 })
         {
             throw new InvalidDataException("L’archive ne contient aucun fichier JORF attendu.");
         }
 
         var acts = new List<JorfAct>();
+        var replacedArticles = stock ? null : new List<JorfArticleScope>();
         foreach (var (id, version) in versions)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!structures.TryGetValue(NumericId(id), out var articleIds))
+            if (!structures.TryGetValue(NumericId(id), out var structure))
             {
                 continue;
             }
 
             var facts = new List<JorfFact>();
-            foreach (var articleId in articleIds)
+            var governmentActSilent = version.GovernmentAppointment && structure.Complete;
+            foreach (var articleId in structure.ArticleIds)
             {
-                if (statements.TryGetValue(articleId, out var article) && article.TextId == id &&
-                    article.PublishedAt == version.PublishedAt && article.SignedAt == version.SignedAt &&
-                    article.Nature == version.Nature &&
-                    article.Nor == version.Nor &&
+                if (!statements.TryGetValue(articleId, out var article) || article.TextId != id ||
+                    article.PublishedAt != version.PublishedAt || article.Nature != version.Nature || article.Nor != version.Nor)
+                {
+                    governmentActSilent = false;
+                    continue;
+                }
+
+                governmentActSilent &= article.GovernmentTitle == version.Title && article.SignedAt == version.SignedAt
+                    && article.GovernmentArticleSilent;
+
+                // A matched publisher article can replace earlier observations even when its act leaves nominal scope.
+                if (replacedArticles is not null && (article.PublisherSignedAt == version.PublisherSignedAt ||
+                    (article.SignedAt is not null && article.SignedAt == version.SignedAt)))
+                {
+                    replacedArticles.Add(new JorfArticleScope(id, FormatArticleId(articleId), version.PublishedAt));
+                }
+
+                if (version.ExtractsFacts && article.SignedAt == version.SignedAt &&
                     (version.GovernmentAppointment ? article.GovernmentTitle == version.Title : article.GovernmentTitle is null) &&
                     (version.AdditionalMeasure ? article.AdditionalMeasureTitle == version.Title : article.AdditionalMeasureTitle is null))
                 {
-                    facts.AddRange(article.Facts);
+                    var cabinetTitleMatches = article.CabinetTitle is null || SameCabinetText(article.CabinetTitle, version.Title);
+                    var articleFacts = version.PrimeMinisterCabinetComposition ? article.PrimeMinisterCabinetFacts : article.Facts;
+                    if (articleFacts is not null && (!version.PrimeMinisterCabinetComposition || cabinetTitleMatches))
+                    {
+                        facts.AddRange(version.CabinetSignature is { } signature && cabinetTitleMatches
+                            ? articleFacts.Select(fact => WithCabinetIssuer(fact, signature))
+                            : articleFacts);
+                    }
                 }
             }
 
             if (facts.Count > 0)
             {
+                string[]? governmentActArticleIds = null;
+                if (governmentActSilent)
+                {
+                    governmentActArticleIds = structure.ArticleIds.Select(FormatArticleId).ToArray();
+                    retention?.Add(24 + 72L * governmentActArticleIds.Length);
+                    for (var index = 0; index < facts.Count; index++)
+                    {
+                        facts[index] = facts[index] with { GovernmentActSilent = facts[index].EffectiveAt is null };
+                    }
+                }
+
                 retention?.Add(512 + (long)IntPtr.Size * facts.Capacity);
                 acts.Add(new JorfAct($"jorf:act:{id}", id, version.Nor, version.Title, version.Nature,
                     $"https://www.legifrance.gouv.fr/jorf/id/{id}", IsoDate(version.PublishedAt),
                     version.SignedAt is { } signedAt ? IsoDate(signedAt) : null,
-                    version.Authority, version.Ministry, facts));
+                    version.Authority, version.Ministry, facts, governmentActArticleIds));
             }
         }
 
-        return new ParsedArchive(acts, textCount, articleCount);
+        return new ParsedArchive(acts, textCount, articleCount, replacedArticles, replacedTexts?.Values.ToArray(),
+            removedNominalObjects?.ToArray());
     }
+
+    private static string FormatArticleId(long id) => FormattableString.Invariant($"JORFARTI{id:D12}");
 
     private static async Task<XElement> ReadXmlAsync(
         Stream entryData, int length, XmlReaderSettings settings, byte[]? stockBuffer, CancellationToken cancellationToken)
@@ -324,46 +427,70 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             DateTimeStyles.None, out var publication) ? window.Includes(publication) : window.AllowUndatedStructure;
     }
 
-    private static TextVersion? ReadVersion(XElement version, XElement? common, PublicationWindow window)
+    private static TextVersion? ReadVersion(XElement version, XElement? common, XElement? details, XElement? chronicle,
+        string path, string id, DateOnly publishedAt, bool retainNonNominal)
     {
-        var meta = version.Element("META")?.Element("META_SPEC");
-        var chronicle = meta?.Element("META_TEXTE_CHRONICLE");
-        var details = meta?.Element("META_TEXTE_VERSION");
-        var title = Field(details, "TITREFULL") ?? Field(details, "TITRE");
+        var fullTitle = Field(details, "TITREFULL");
+        var title = fullTitle ?? Field(details, "TITRE");
         var nature = Field(common, "NATURE");
-        var publishedAt = ParsePublication(Field(chronicle, "DATE_PUBLI"), window);
+        if (nature is null || title is null)
+        {
+            return null;
+        }
+
         var governmentAct = ReadGovernmentAct(nature, title);
         var additionalMeasure = ReadAdditionalMeasureKind(title) is not null;
-        if (nature is not ("ARRETE" or "DECRET" or "DECISION") || publishedAt is null ||
-            Field(chronicle, "CID") != Field(common, "ID") ||
-            title is null || title.Length > 700 || ExcludedScope().IsMatch(title) ||
-            (governmentAct is null && !additionalMeasure && !ActTitle().IsMatch(title)))
-        {
-            return null;
-        }
-
         var metadataDate = Field(chronicle, "DATE_TEXTE");
-        var signedAt = governmentAct == GovernmentAct.PrimeMinisterAppointment
-            ? ReadPrimeMinisterSignature(title, metadataDate, publishedAt.Value)
-            : ParseDate(metadataDate);
-        if (governmentAct == GovernmentAct.PrimeMinisterAppointment && signedAt is null)
+        var publisherSignedAt = ParseDate(metadataDate);
+        var primeMinisterCabinetComposition = nature == "ARRETE" && fullTitle is { Length: <= 700 }
+            && publisherSignedAt is { } cabinetSignedAt
+            && IsPrimeMinisterCabinetCompositionTitle(Whitespace().Replace(fullTitle, " "), cabinetSignedAt);
+        var extractsFacts = nature is ("ARRETE" or "DECRET" or "DECISION") && title.Length <= 700 &&
+            !ExcludedScope().IsMatch(title)
+            && (governmentAct is not null || additionalMeasure || primeMinisterCabinetComposition || ActTitle().IsMatch(title));
+        if (!retainNonNominal && !extractsFacts)
         {
             return null;
         }
 
-        return new TextVersion(title, nature, Field(chronicle, "NOR"), publishedAt.Value,
-            signedAt, Field(details, "AUTORITE"), Field(details, "MINISTERE"), governmentAct is not null, additionalMeasure);
+        var signedAt = governmentAct is { } appointment
+            ? ReadGovernmentSignature(appointment, title, metadataDate, publishedAt)
+            : publisherSignedAt;
+        if (governmentAct is not null && signedAt is null)
+        {
+            if (!retainNonNominal)
+            {
+                return null;
+            }
+
+            extractsFacts = false;
+        }
+
+        var cabinetSignature = extractsFacts && nature == "ARRETE" && fullTitle is not null
+            && details?.Elements("TITREFULL").Skip(1).Any() == false
+            && signedAt is { } signature && signature <= publishedAt
+            ? ReadCabinetIssuer(version, path, id, fullTitle, signature)
+            : null;
+        return new TextVersion(title, nature, Field(chronicle, "NOR"), publishedAt,
+            publisherSignedAt, signedAt, Field(details, "AUTORITE"), Field(details, "MINISTERE"),
+            governmentAct is not null, additionalMeasure, primeMinisterCabinetComposition, extractsFacts, cabinetSignature);
     }
 
-    private static ArticleStatements? ReadArticle(XElement article, string id, string path, PublicationWindow window)
+    private static ArticleStatements? ReadArticle(XElement article, string id, string path, PublicationWindow window,
+        bool retainEmpty)
     {
         var context = article.Element("CONTEXTE")?.Element("TEXTE");
         var textId = Attribute(context, "cid");
         var nature = Attribute(context, "nature");
         var publishedAt = ParsePublication(Attribute(context, "date_publi"), window);
         var content = article.Element("BLOC_TEXTUEL")?.Element("CONTENU");
-        if (textId is null || !TextId().IsMatch(textId) || nature is not ("ARRETE" or "DECRET" or "DECISION") ||
-            publishedAt is null || content is null)
+        if (textId is null || !TextId().IsMatch(textId) || nature is null || publishedAt is null || content is null)
+        {
+            return null;
+        }
+
+        var nominalNature = nature is "ARRETE" or "DECRET" or "DECISION";
+        if (!retainEmpty && !nominalNature)
         {
             return null;
         }
@@ -372,31 +499,49 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             .FirstOrDefault(element => Attribute(element, "id_txt") == textId)?.Value.Trim();
         var governmentAct = ReadGovernmentAct(nature, title);
         var metadataDate = Attribute(context, "date_signature");
-        var signedAt = governmentAct == GovernmentAct.PrimeMinisterAppointment
-            ? ReadPrimeMinisterSignature(title!, metadataDate, publishedAt.Value, allowMissing: true)
-            : ParseDate(metadataDate);
-        if (governmentAct == GovernmentAct.PrimeMinisterAppointment && signedAt is null)
+        var publisherSignedAt = ParseDate(metadataDate);
+        var signedAt = governmentAct is { } appointment
+            ? ReadGovernmentSignature(appointment, title!, metadataDate, publishedAt.Value, article: true)
+            : publisherSignedAt;
+        var additionalMeasure = ReadAdditionalMeasureKind(title);
+        List<JorfFact>? facts = null;
+        List<JorfFact>? primeMinisterCabinetFacts = null;
+        var governmentArticleSilent = false;
+        if (nominalNature && (governmentAct is null || signedAt is not null))
         {
-            return null;
+            var excerpts = ArticleLines(content);
+            governmentArticleSilent = governmentAct is not null && GovernmentArticleIsSilent(article, content, excerpts);
+            var primeMinisterCabinetComposition = nature == "ARRETE" && title is { Length: <= 700 }
+                && signedAt is { } cabinetSignedAt
+                && IsPrimeMinisterCabinetCompositionTitle(Whitespace().Replace(title, " "), cabinetSignedAt);
+            if (nature == "ARRETE" && (title is null || primeMinisterCabinetComposition))
+            {
+                primeMinisterCabinetFacts = ReadPrimeMinisterCabinetFacts(id, path, excerpts);
+            }
+
+            if (!primeMinisterCabinetComposition)
+            {
+                facts = governmentAct switch
+                {
+                    GovernmentAct.Composition => ReadGovernmentFacts(id, path, excerpts),
+                    GovernmentAct.PrimeMinisterAppointment => ReadPrimeMinisterAppointment(id, path, excerpts),
+                    _ when additionalMeasure is not null => ReadAdditionalMeasureFacts(id, path, excerpts, additionalMeasure),
+                    _ => ReadInstitutionalFacts(id, path, excerpts)
+                };
+            }
         }
 
-        var additionalMeasure = ReadAdditionalMeasureKind(title);
-        var excerpts = ArticleLines(content);
-        var facts = governmentAct switch
-        {
-            GovernmentAct.Composition => ReadGovernmentFacts(id, path, excerpts),
-            GovernmentAct.PrimeMinisterAppointment => ReadPrimeMinisterAppointment(id, path, excerpts),
-            _ when additionalMeasure is not null => ReadAdditionalMeasureFacts(id, path, excerpts, additionalMeasure),
-            _ => ReadInstitutionalFacts(id, path, excerpts)
-        };
-        return facts.Count == 0
+        return !retainEmpty && governmentAct is null && facts is not { Count: > 0 } && primeMinisterCabinetFacts is null
             ? null
             : new ArticleStatements(textId, nature, Attribute(context, "nor"), publishedAt.Value,
-                signedAt, facts.DistinctBy(fact => fact.Id).ToArray(),
-                governmentAct is null ? null : title, additionalMeasure is null ? null : title);
+                publisherSignedAt, signedAt, facts?.DistinctBy(fact => fact.Id).ToArray() ?? [],
+                governmentAct is null ? null : title, additionalMeasure is null ? null : title, governmentArticleSilent,
+                nature == "ARRETE" && (primeMinisterCabinetFacts is not null || facts?.Any(fact => fact.Kind == "nomination") == true)
+                    ? ReadCabinetArticleTitle(context!, textId) : null,
+                primeMinisterCabinetFacts?.DistinctBy(fact => fact.Id).ToArray());
     }
 
-    private static List<JorfFact> ReadInstitutionalFacts(string id, string path, string[] excerpts)
+    internal static List<JorfFact> ReadInstitutionalFacts(string id, string path, string[] excerpts)
     {
         var facts = new List<JorfFact>();
         (string Excerpt, string Locator, string? EffectiveAt)? cabinet = null;
@@ -454,16 +599,19 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     }
 
     private static JorfFact CreateFact(string id, string path, int index, string kind, string name, string excerpt,
-        string? effectiveAt, string? contextLocator = null, string? contextExcerpt = null, string? governmentRole = null)
+        string? effectiveAt, string? contextLocator = null, string? contextExcerpt = null, string? governmentRole = null,
+        int? lastIndex = null)
     {
         var statement = contextExcerpt is null ? excerpt : $"{contextExcerpt}\n{excerpt}";
         var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{id}\n{kind}\n{statement}")));
         return new JorfFact($"jorf:fact:{key}", kind, name, effectiveAt, id,
-            ArticleLocator(path, id, index), excerpt, contextLocator, contextExcerpt, governmentRole);
+            ArticleLocator(path, id, index, lastIndex), excerpt, contextLocator, contextExcerpt, governmentRole);
     }
 
-    private static string ArticleLocator(string path, string id, int index) =>
-        $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment {index + 1} ({id})";
+    private static string ArticleLocator(string path, string id, int index, int? lastIndex = null) =>
+        lastIndex > index
+            ? $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segments {index + 1}–{lastIndex + 1} ({id})"
+            : $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment {index + 1} ({id})";
 
     private static string[] ArticleLines(XElement content)
     {
@@ -528,25 +676,35 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         ((string?)element?.Attribute(name))?.Trim() is { Length: > 0 } value ? value : null;
 
     private sealed record TextVersion(
-        string Title, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, string? Authority, string? Ministry,
-        bool GovernmentAppointment, bool AdditionalMeasure)
+        string Title, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? PublisherSignedAt, DateOnly? SignedAt,
+        string? Authority, string? Ministry, bool GovernmentAppointment, bool AdditionalMeasure,
+        bool PrimeMinisterCabinetComposition, bool ExtractsFacts, CabinetSignature? CabinetSignature)
     {
         public long RetainedBytes => 384 + 2L *
-            (Title.Length + Nature.Length + (Nor?.Length ?? 0) + (Authority?.Length ?? 0) + (Ministry?.Length ?? 0));
+            (Title.Length + Nature.Length + (Nor?.Length ?? 0) + (Authority?.Length ?? 0) + (Ministry?.Length ?? 0)) +
+            (CabinetSignature?.RetainedBytes ?? 0);
     }
 
+    private readonly record struct TextStructure(long[] ArticleIds, bool Complete);
+
     private sealed record ArticleStatements(
-        string TextId, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? SignedAt, IReadOnlyList<JorfFact> Facts,
-        string? GovernmentTitle, string? AdditionalMeasureTitle)
+        string TextId, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? PublisherSignedAt, DateOnly? SignedAt,
+        IReadOnlyList<JorfFact> Facts, string? GovernmentTitle, string? AdditionalMeasureTitle, bool GovernmentArticleSilent,
+        string? CabinetTitle, IReadOnlyList<JorfFact>? PrimeMinisterCabinetFacts)
     {
         public long RetainedBytes => 256 + 2L * (TextId.Length + Nature.Length + (Nor?.Length ?? 0) +
-            (GovernmentTitle?.Length ?? 0) + (AdditionalMeasureTitle?.Length ?? 0)) +
-            Facts.Sum(fact => 320 + 2L * (fact.Id.Length + fact.Kind.Length + fact.PersonName.Length +
+            (GovernmentTitle?.Length ?? 0) + (AdditionalMeasureTitle?.Length ?? 0) + (CabinetTitle?.Length ?? 0)) +
+            RetainedFactsBytes(Facts) + (PrimeMinisterCabinetFacts is { } appointments ? RetainedFactsBytes(appointments) : 0);
+
+        private static long RetainedFactsBytes(IReadOnlyList<JorfFact> facts) =>
+            facts.Sum(fact => 320 + 2L * (fact.Id.Length + fact.Kind.Length + fact.PersonName.Length +
                 (fact.EffectiveAt?.Length ?? 0) + fact.ArticleId.Length + fact.Locator.Length + fact.Excerpt.Length +
                 (fact.ContextLocator?.Length ?? 0) + (fact.ContextExcerpt?.Length ?? 0) + (fact.GovernmentRole?.Length ?? 0)));
     }
 
-    private sealed record ParsedArchive(IReadOnlyList<JorfAct> Acts, int Texts, int Articles);
+    private sealed record ParsedArchive(IReadOnlyList<JorfAct> Acts, int Texts, int Articles,
+        IReadOnlyList<JorfArticleScope>? ReplacedArticles, IReadOnlyList<JorfTextScope>? ReplacedTexts,
+        IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects);
 
     private readonly record struct PublicationWindow(DateOnly Start, DateOnly End, bool AllowUndatedStructure)
     {
@@ -576,7 +734,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExcludedScope();
 
-    [GeneratedRegex(@"\b(?:cour d['’]appel|cour de cassation|tribunal administratif|tribunal judiciaire|Conseil d['’][ÉE]tat|Cour des comptes|ARCOM|Société des grands projets|cabinet (?:du (?:Premier ministre|ministre)|de la ministre)|préf(?:et|ète)(?: du | de | des |,)|rect(?:eur|rice) (?:de |d['’])|administration centrale|services déconcentrés|(?:délégué|directeur|directrice) interministériel(?:le)?)\b",
+    [GeneratedRegex(@"\b(?:cour d['’]appel|cour de cassation|tribunal administratif|tribunal judiciaire|Conseil d['’][ÉE]tat|Cour des comptes|ARCOM|Société des grands projets|cabinet (?:du (?:Premier ministre|ministre)|de la ministre|" +
+        StateSecretaryPattern + @"(?=\z|[\s,.;:]))|préf(?:et|ète)(?: du | de | des |,)|rect(?:eur|rice) (?:de |d['’])|administration centrale|services déconcentrés|(?:délégué|directeur|directrice) interministériel(?:le)?)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InstitutionalRole();
 
@@ -589,11 +748,11 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     private static partial Regex EndOfOffice();
 
     [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet (?:du Premier ministre(?:,? à compter du " + CalendarDatePattern +
-        @")?|(?:du ministre|de la ministre)(?: [^:;.!?]+)?) *:\z",
+        @")?|(?:du ministre|de la ministre)(?: [^:;.!?]+)?|" + StateSecretaryPattern + @"(?:,? [^:;.!?]+)?) *:\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CollectiveCabinetHeading();
 
-    [GeneratedRegex(@"\A" + NamePattern + @", (?:en qualité de )?(?<role>(?:directeur|directrice|conseiller|conseillère|chef|cheffe|secrétaire|chargé de mission|chargée de mission|responsable|attaché|attachée|porte-parole)\b[^;.!?]*?)[.;]?\z",
+    [GeneratedRegex(@"\A" + NamePattern + @", (?:en qualité de )?(?<role>" + CabinetMemberRolePattern + @"\b[^;.!?]*?)[.;]?\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CollectiveCabinetMember();
 

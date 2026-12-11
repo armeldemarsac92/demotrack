@@ -201,13 +201,13 @@ internal sealed class HatvpParliamentReferences(IHttpClientFactory clients, Time
         var filedBy = rows.ToLookup(row => row.Filename, StringComparer.Ordinal);
         var institutionalRows = rows.Where(row => row.ActorId is not null && row.Dossier.Length > 0).ToArray();
         var dossiersByActor = institutionalRows.ToLookup(row => row.ActorId, row => row.Dossier, StringComparer.Ordinal);
-        var actorsByDossier = institutionalRows.ToLookup(row => (row.Mandate, row.Dossier), row => row.ActorId);
+        var actorsByDossier = institutionalRows.ToLookup(row => row.Dossier, row => row.ActorId, StringComparer.Ordinal);
         var references = institutionalRows
             .Where(row => row.Type is "di" or "dim" or "dia" or "diam"
                 && row.PublicationStatus is null or "Livrée"
                 && IsXmlFilename(row.Filename) && IsDossierPath(row.Dossier)
                 && dossiersByActor[row.ActorId].Distinct(StringComparer.Ordinal).Count() == 1
-                && actorsByDossier[(row.Mandate, row.Dossier)].Distinct(StringComparer.Ordinal).Count() == 1
+                && actorsByDossier[row.Dossier].Distinct(StringComparer.Ordinal).Count() == 1
                 && filedBy[row.Filename]
                     .Select(file => (file.Mandate, file.OriginId, file.Dossier, file.Type, file.PublicationStatus))
                     .Distinct().Count() == 1)

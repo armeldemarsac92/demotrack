@@ -1,0 +1,354 @@
+using System.Data;
+using System.Globalization;
+using System.Text.Json.Serialization;
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed record CanonicalGraphNode(Guid Id, string Kind, string Name);
+
+internal sealed record CanonicalGraphFilter(
+    string Direction, string? RelationshipType, string? NeighborKind, DateOnly? From, DateOnly? To);
+
+internal sealed record CanonicalGraphEdge(
+    long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphProof Proof,
+    IReadOnlyList<CanonicalGraphCorroboration> CorroboratingProofs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    CanonicalBodaccReads.NoticeProof[]? CorporateMandateNotices);
+
+internal sealed record CanonicalGraphCorroboration(long EdgeId, CanonicalGraphProof Proof);
+
+internal sealed record CanonicalGraphProof(
+    long EvidenceId, string FactKind, string Source, long Revision, string? Title, string? ObservedOn,
+    string? EffectiveFrom, string? EffectiveTo, string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict,
+    string AssertionKind, string Locator, string ObservationKey, string Document, string DocumentKey,
+    string DocumentVersion, string DocumentUrl, string DocumentSha256, string Producer, string License,
+    string[] OtherReferences);
+
+internal sealed class CanonicalGraphStore(NpgsqlDataSource dataSource)
+{
+    public async Task<CanonicalGraphSession> OpenAsync(CancellationToken token)
+    {
+        var connection = await dataSource.OpenConnectionAsync(token);
+        try
+        {
+            var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SET TRANSACTION READ ONLY; SET LOCAL jit = off", transaction: transaction, cancellationToken: token));
+            return new CanonicalGraphSession(connection, transaction);
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+}
+
+internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
+{
+    public Task<CanonicalGraphNode?> ResolveAsync(Guid id, CancellationToken token) =>
+        connection.QuerySingleOrDefaultAsync<CanonicalGraphNode>(new CommandDefinition(
+            ResolveNode, new { id }, transaction, commandTimeout: 2, cancellationToken: token));
+
+    public async Task<IReadOnlyList<CanonicalGraphEdge>> NeighborsAsync(
+        CanonicalGraphNode root, CanonicalGraphFilter filter, long after, int limit, CancellationToken token)
+    {
+        var sql = filter.Direction switch
+        {
+            "outgoing" => OutgoingNeighbors,
+            "incoming" => IncomingNeighbors,
+            _ => AllNeighbors,
+        };
+        var parameters = new
+        {
+            id = root.Id, RootKind = root.Kind, RootName = root.Name, after, limit, filter.RelationshipType, filter.NeighborKind,
+            FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        };
+        var rows = await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(
+            sql, parameters, transaction, commandTimeout: 2, cancellationToken: token));
+        var mandateRows = rows.Where(row => row.MandateBatchId.HasValue).ToArray();
+        var mandates = mandateRows.Length == 0 ? [] : await CanonicalBodaccReads.ReadAsync(connection,
+            CanonicalBodaccReads.ForPositionBatches, new
+            {
+                ids = mandateRows.Select(row => row.EvidenceId).ToArray(),
+                batchIds = mandateRows.Select(row => row.MandateBatchId.GetValueOrDefault()).ToArray(),
+            }, transaction, token);
+        var noticesByPosition = mandates.ToDictionary(mandate => mandate.PositionEvidenceId, mandate => mandate.Notices);
+        return rows.GroupBy(row => row.EdgeId).Select(group =>
+        {
+            var row = group.First();
+            return new CanonicalGraphEdge(row.EdgeId,
+                new CanonicalGraphNode(row.FromId, row.FromKind, row.FromName),
+                new CanonicalGraphNode(row.ToId, row.ToKind, row.ToName), row.RelationshipType, Proof(row),
+                group.Skip(1).Select(corroboration =>
+                    new CanonicalGraphCorroboration(corroboration.ProofEdgeId, Proof(corroboration))).ToArray(),
+                row.MandateBatchId.HasValue ? noticesByPosition.GetValueOrDefault(row.EvidenceId) : null);
+        }).ToArray();
+    }
+
+    private static CanonicalGraphProof Proof(GraphEdgeRow row) =>
+        new(row.EvidenceId, row.FactKind, row.Source, row.Revision, row.Title, row.ObservedOn,
+            row.EffectiveFrom, row.EffectiveTo, row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict,
+            row.AssertionKind, row.Locator, row.ObservationKey, row.Document, row.DocumentKey, row.DocumentVersion,
+            row.DocumentUrl, row.DocumentSha256, row.Producer, row.License, row.OtherReferences);
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await transaction.DisposeAsync();
+        }
+        finally
+        {
+            await connection.DisposeAsync();
+        }
+    }
+
+    private const string ResolveNode = """
+        SELECT root.entity_id AS Id, root.kind, root.display_name AS Name
+        FROM read_model.resolve_public_graph_node(@id) AS root
+        """;
+
+    internal const string OrdinaryEdgePublication = """
+        AND read_model.ordinary_graph_edge_is_public(edge)
+        """;
+
+    private const string DatedPositionScope = """
+        ((@RootKind = 'person' AND EXISTS (SELECT FROM members WHERE members.entity_id = pair.canonical_id)
+                                AND EXISTS (SELECT FROM members WHERE members.entity_id = pair.alias_id))
+         OR EXISTS (
+            SELECT FROM equivalent_organizations AS organization
+            WHERE organization.entity_id IN (pair.organization_anchor_id, pair.organization_alias_id)
+         ))
+        """;
+
+    private static readonly string GraphPositionPublication = $$"""
+        AND NOT EXISTS (
+            SELECT FROM corroboration AS pair
+            WHERE (pair.supporting_edge_id, pair.canonical_id) = (edge.edge_id, origin.id)
+        )
+        AND CASE WHEN edge.fact_kind = 'position' AND EXISTS (
+            SELECT FROM read_model.current_dated_official_position_fact AS pair
+            WHERE (pair.supporting_observation_id, pair.supporting_edge_id) = (edge.observation_id, edge.edge_id)
+              AND {{DatedPositionScope}}
+        ) THEN false ELSE read_model.ordinary_graph_edge_is_public(edge) END
+        AND CASE WHEN edge.source = 'hatvp' AND edge.relationship_type = 'MANAGES' THEN NOT EXISTS (
+            SELECT FROM read_model.corporate_mandate_graph_proof AS mandate
+            WHERE (mandate.edge_id, mandate.claim_observation_id) = (edge.edge_id, edge.observation_id)
+        ) ELSE true END
+        """;
+
+    private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, string edgeSource, bool ordinary = false,
+        bool supportingOrganization = false) => $$"""
+        SELECT matched.*
+        FROM {{(supportingOrganization ? "supporting_organization_positions" : "members")}}
+        CROSS JOIN LATERAL (
+            SELECT edge.*, origin.id AS canonical_from,
+                   {{(outgoing ? "neighbor.entity_id" : "@id")}} AS canonical_to,
+                   neighbor.kind AS neighbor_kind, neighbor.display_name AS neighbor_name, kind.value AS published_type,
+                   {{(outgoing ? "true" : "false")}} AS outgoing
+            FROM {{edgeSource}} AS edge
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node(coalesce(
+                (SELECT DISTINCT pair.organization_anchor_id FROM corroboration AS pair
+                 WHERE pair.organization_alias_id = edge.{{otherEnd}}
+                   AND read_model.equivalent_organization_anchor(pair.organization_alias_id) IS NULL), edge.{{otherEnd}}
+            )) AS neighbor
+            CROSS JOIN LATERAL (VALUES ({{(outgoing ? "@id::uuid" : "neighbor.entity_id")}})) AS origin(id)
+            CROSS JOIN LATERAL (VALUES ({{(ordinary ? "read_model.public_graph_relationship_type(edge)" : "edge.relationship_type")}})) AS kind(value)
+            WHERE {{(supportingOrganization ? """
+                edge.edge_id = supporting_organization_positions.primary_edge_id
+                AND NOT EXISTS (SELECT FROM members WHERE members.entity_id = edge.to_id)
+                AND EXISTS (
+                    SELECT FROM read_model.current_dated_official_position_fact AS pair
+                    WHERE (pair.primary_edge_id, pair.primary_observation_id) = (edge.edge_id, edge.observation_id)
+                      AND pair.organization_alias_id IN (SELECT entity_id FROM equivalent_organizations)
+                )
+                """ : $"edge.{localEnd} = members.entity_id")}}
+              AND edge.edge_id > @after
+              AND neighbor.entity_id <> @id
+              AND (@RelationshipType::text IS NULL OR edge.relationship_type = @RelationshipType
+                  {{(ordinary ? """
+                  OR (@RelationshipType = 'MANAGES' AND edge.relationship_type = 'HOLDS_POSITION_AT'
+                      AND edge.source = 'documented-transitions')
+                  """ : "")}})
+              AND (@RelationshipType::text IS NULL OR kind.value = @RelationshipType)
+              AND (@NeighborKind::text IS NULL OR neighbor.kind = @NeighborKind)
+              AND ((@FromDate::date IS NULL AND @ToDate::date IS NULL)
+                   OR (coalesce(edge.effective_from, edge.effective_to, edge.observed_on) IS NOT NULL
+                       AND NOT EXISTS (
+                           SELECT FROM ingestion.position_observation AS dates
+                           WHERE edge.fact_kind = 'position' AND dates.observation_id = edge.observation_id
+                             AND dates.temporal_conflict
+                       )))
+              AND (@ToDate::date IS NULL OR coalesce(edge.effective_from,
+                   CASE WHEN edge.effective_to IS NULL THEN edge.observed_on END, '-infinity'::date) <= @ToDate::date)
+              AND (@FromDate::date IS NULL OR coalesce(
+                   CASE edge.effective_to_precision
+                       WHEN 'year' THEN (date_trunc('year', edge.effective_to) + interval '1 year - 1 day')::date
+                       WHEN 'month' THEN (date_trunc('month', edge.effective_to) + interval '1 month - 1 day')::date
+                       ELSE edge.effective_to
+                   END, CASE WHEN edge.effective_from IS NULL THEN edge.observed_on END, 'infinity'::date) >= @FromDate::date)
+              {{(ordinary ? GraphPositionPublication : "")}}
+            ORDER BY edge.edge_id LIMIT @limit
+        ) AS matched
+        """;
+
+    private static string NeighborQuery(string incidentEdges) => $$"""
+        WITH equivalent_organizations(entity_id) AS MATERIALIZED (
+            SELECT @id::uuid WHERE @RootKind = 'organization'
+            UNION ALL
+            SELECT member.entity_id
+            FROM read_model.equivalent_organization_members(CASE WHEN @RootKind = 'organization' THEN @id END) AS member(entity_id)
+        ), corroboration AS MATERIALIZED (
+            SELECT * FROM read_model.consolidated_graph_position AS pair
+            WHERE NOT pair.organization_position_only
+              AND ((@RootKind = 'person' AND pair.canonical_id = @id)
+                   OR (@RootKind = 'organization' AND pair.organization_anchor_id = @id))
+        ), members(entity_id) AS MATERIALIZED (
+            SELECT @id::uuid
+            UNION
+            SELECT member.entity_id
+            FROM read_model.public_graph_person_members(CASE WHEN @RootKind = 'person' THEN @id END) AS member(entity_id)
+            UNION
+            SELECT member.entity_id
+            FROM read_model.lobbying_graph_legal_unit(CASE WHEN @RootKind = 'organization' THEN @id END) AS member(entity_id)
+            WHERE member.entity_id IS NOT NULL
+            UNION
+            SELECT entity_id FROM equivalent_organizations
+            UNION
+            SELECT pair.organization_alias_id FROM corroboration AS pair
+            WHERE pair.organization_anchor_id = @id
+        ), supporting_organization_positions AS (
+            SELECT DISTINCT pair.primary_edge_id
+            FROM equivalent_organizations AS organization
+            JOIN knowledge.dated_official_position_fact AS pair ON pair.organization_alias_id = organization.entity_id
+            WHERE pair.primary_edge_id > @after AND pair.organization_anchor_id <> organization.entity_id
+              AND NOT EXISTS (SELECT FROM members WHERE members.entity_id = pair.organization_anchor_id)
+        ), page AS MATERIALIZED (
+            SELECT * FROM ({{incidentEdges}}) AS incident ORDER BY edge_id LIMIT @limit
+        )
+        SELECT page.edge_id AS EdgeId, page.canonical_from AS FromId, page.canonical_to AS ToId,
+               CASE WHEN page.outgoing THEN @RootKind ELSE page.neighbor_kind END AS FromKind,
+               CASE WHEN page.outgoing THEN @RootName ELSE page.neighbor_name END AS FromName,
+               CASE WHEN page.outgoing THEN page.neighbor_kind ELSE @RootKind END AS ToKind,
+               CASE WHEN page.outgoing THEN page.neighbor_name ELSE @RootName END AS ToName,
+               page.published_type AS RelationshipType, proof.edge_id AS ProofEdgeId,
+               proof.observation_id AS EvidenceId, proof.fact_kind AS FactKind,
+               proof.source, proof.revision, proof.title, proof.observed_on::text AS ObservedOn,
+               CASE proof.effective_from_precision
+                   WHEN 'year' THEN to_char(proof.effective_from, 'YYYY')
+                   WHEN 'month' THEN to_char(proof.effective_from, 'YYYY-MM')
+                   WHEN 'second' THEN proof.effective_from::text || 'T' || right(detail.effective_from_raw, 8)
+                   ELSE proof.effective_from::text END AS EffectiveFrom,
+               CASE proof.effective_to_precision
+                   WHEN 'year' THEN to_char(proof.effective_to, 'YYYY')
+                   WHEN 'month' THEN to_char(proof.effective_to, 'YYYY-MM')
+                   WHEN 'second' THEN proof.effective_to::text || 'T' || right(detail.effective_to_raw, 8)
+                   ELSE proof.effective_to::text END AS EffectiveTo,
+               proof.effective_from_precision AS EffectiveFromPrecision, proof.effective_to_precision AS EffectiveToPrecision,
+               coalesce(detail.temporal_conflict, false) AS TemporalConflict,
+               proof.assertion_kind AS AssertionKind, proof.locator, observation.external_id AS ObservationKey,
+               document.title AS Document, document.external_id AS DocumentKey, document.version AS DocumentVersion,
+               document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer, document.license,
+               observation.document_references AS OtherReferences,
+               CASE WHEN proof.precedence = 0 THEN mandate.mandate_batch_id END AS MandateBatchId
+        FROM page
+        LEFT JOIN read_model.corporate_mandate_graph_proof AS mandate
+          ON (mandate.edge_id, mandate.from_id, mandate.to_id, mandate.claim_observation_id)
+           = (page.edge_id, page.from_id, page.to_id, page.observation_id)
+        CROSS JOIN LATERAL (
+            SELECT page.edge_id, page.observation_id, page.fact_kind, page.source, page.revision, page.title, page.observed_on,
+                   page.effective_from, page.effective_to, page.effective_from_precision, page.effective_to_precision,
+                   page.assertion_kind, page.locator, page.document_id, 0 AS precedence
+            UNION ALL
+            SELECT support.edge_id, support.observation_id, support.fact_kind, support.source, support.revision,
+                   support.title, support.observed_on, support.effective_from, support.effective_to,
+                   support.effective_from_precision, support.effective_to_precision,
+                   support.assertion_kind, support.locator, support.document_id, 1
+            FROM (
+                SELECT pair.supporting_edge_id FROM corroboration AS pair
+                WHERE (pair.primary_edge_id, pair.canonical_id) = (page.edge_id, page.canonical_from)
+                UNION ALL
+                SELECT pair.supporting_edge_id FROM read_model.current_dated_official_position_fact AS pair
+                WHERE page.fact_kind = 'position'
+                  AND (pair.primary_edge_id, pair.primary_observation_id) = (page.edge_id, page.observation_id)
+                  AND {{DatedPositionScope}}
+            ) AS matching_support
+            JOIN read_model.graph_edge AS support ON support.edge_id = matching_support.supporting_edge_id
+            UNION ALL
+            SELECT page.edge_id, unit.id, unit.kind, batch.source, batch.revision,
+                   NULL, unit.observed_on, NULL, NULL, NULL, NULL, unit.assertion_kind, unit.locator, batch.document_id, 1
+            FROM (
+                SELECT legal_unit_observation_id
+                FROM knowledge.organization_legal_graph_proof AS existing
+                WHERE (existing.edge_id, existing.claim_observation_id) = (page.edge_id, page.observation_id)
+                UNION ALL
+                SELECT mandate.legal_unit_observation_id WHERE mandate.legal_unit_observation_id IS NOT NULL
+            ) AS legal_proof
+            JOIN ingestion.observation AS unit ON unit.id = legal_proof.legal_unit_observation_id
+            JOIN ingestion.batch AS batch ON batch.id = unit.batch_id
+        ) AS proof
+        JOIN ingestion.observation AS observation ON observation.id = proof.observation_id
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
+        JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, proof.document_id)
+        LEFT JOIN ingestion.position_observation AS detail ON proof.fact_kind = 'position' AND detail.observation_id = proof.observation_id
+        ORDER BY page.edge_id, proof.precedence, proof.edge_id
+        """;
+
+    private static string IncidentEdgesForDirection(string localEnd, string otherEnd, bool outgoing) =>
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.graph_edge", ordinary: true) + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, $"""
+            read_model.declared_graph_edges_at(
+                CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
+                     THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
+            """) + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge") + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.corporate_mandate_graph_edge");
+
+    private static readonly string OutgoingEdges = IncidentEdgesForDirection("from_id", "to_id", outgoing: true);
+    private static readonly string IncomingEdges = IncidentEdgesForDirection("to_id", "from_id", outgoing: false) + "\nUNION ALL\n(" +
+        IncidentEdges("to_id", "from_id", outgoing: false, "read_model.graph_edge", ordinary: true, supportingOrganization: true) +
+        "\nORDER BY supporting_organization_positions.primary_edge_id LIMIT @limit)";
+    private static readonly string OutgoingNeighbors = NeighborQuery(OutgoingEdges);
+    private static readonly string IncomingNeighbors = NeighborQuery(IncomingEdges);
+    private static readonly string AllNeighbors = NeighborQuery(OutgoingEdges + "\nUNION ALL\n" + IncomingEdges);
+
+    private sealed class GraphEdgeRow
+    {
+        public long EdgeId { get; set; }
+        public long ProofEdgeId { get; set; }
+        public Guid? MandateBatchId { get; set; }
+        public Guid FromId { get; set; }
+        public string FromKind { get; set; } = "";
+        public string FromName { get; set; } = "";
+        public Guid ToId { get; set; }
+        public string ToKind { get; set; } = "";
+        public string ToName { get; set; } = "";
+        public string RelationshipType { get; set; } = "";
+        public long EvidenceId { get; set; }
+        public string FactKind { get; set; } = "";
+        public string Source { get; set; } = "";
+        public long Revision { get; set; }
+        public string? Title { get; set; }
+        public string? ObservedOn { get; set; }
+        public string? EffectiveFrom { get; set; }
+        public string? EffectiveTo { get; set; }
+        public string? EffectiveFromPrecision { get; set; }
+        public string? EffectiveToPrecision { get; set; }
+        public bool TemporalConflict { get; set; }
+        public string AssertionKind { get; set; } = "";
+        public string Locator { get; set; } = "";
+        public string ObservationKey { get; set; } = "";
+        public string Document { get; set; } = "";
+        public string DocumentKey { get; set; } = "";
+        public string DocumentVersion { get; set; } = "";
+        public string DocumentUrl { get; set; } = "";
+        public string DocumentSha256 { get; set; } = "";
+        public string Producer { get; set; } = "";
+        public string License { get; set; } = "";
+        public string[] OtherReferences { get; set; } = [];
+    }
+}

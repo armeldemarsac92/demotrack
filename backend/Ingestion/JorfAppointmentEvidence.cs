@@ -9,11 +9,50 @@ internal sealed record JorfAppointmentClause(string Role, DateOnly? EffectiveDat
 internal static partial class JorfAppointmentEvidence
 {
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+    private const string ElectedOfficialsRemit = " et elue?s?";
+    private const string AssignmentLocation =
+        @"(?:du conseil d'etat|(?:a l'administration centrale|a la direction generale|au sein) " +
+        @"(?:du |de la |de l'|des |d')" +
+        @"(?![^,;:.]*\b(?:qui|ou|pour|avec|sous|est|sera|chargee? (?:de|d')|et (?:exerce|assure|mene))\b)[^,;:.]+)";
 
     public static bool SameName(string left, string right) =>
         string.Equals(Normalize(left, foldAccents: false), Normalize(right, foldAccents: false), StringComparison.Ordinal);
 
-    public static JorfAppointmentClause? Read(string excerpt, string personName, string kind, string dilaRole, string dilaOrganization)
+    internal static bool SameParliamentaryElectedOfficialsRemit(string left, string right)
+    {
+        var first = ParliamentaryElectedOfficials().Match(left);
+        var second = ParliamentaryElectedOfficials().Match(right);
+        return first.Success && second.Success && first.Groups["adviser"].Value == second.Groups["adviser"].Value;
+    }
+
+    [GeneratedRegex(@"\A(?<adviser>conseill(?:er|ere) parlementaire)" + ElectedOfficialsRemit + @"\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex ParliamentaryElectedOfficials();
+
+    internal static string NormalizeCabinetRemit(string role)
+    {
+        role = ChiefOfCabinetRemit().Replace(role, "${chief} charge ${preposition} ");
+        return CabinetAdviserRemit().Replace(role, "${role} en charge ${remit}");
+    }
+
+    internal static string ExpandSharedPortfolioArticle(string office) =>
+        SharedPortfolioArticle().Replace(office, "entre les ${first} et les ${second}");
+
+    [GeneratedRegex(@"\bentre les (?<first>[\p{L}\p{M}'’‐‑-]+) et (?:les )?(?<second>(?!les\b)[\p{L}\p{M}'’‐‑-]+)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 1000)]
+    private static partial Regex SharedPortfolioArticle();
+
+    [GeneratedRegex(@"\A(?<chief>chef(?:fe)? de cabinet) (?:en charge|chargee?) (?<preposition>de|du|des) ",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex ChiefOfCabinetRemit();
+
+    [GeneratedRegex(@"\A(?:(?<role>conseiller(?: special| technique)?) (?:en charge|charge)|" +
+        @"(?<role>conseillere(?: speciale| technique)?) (?:en charge|chargee)) (?<remit>(?:de |du |des |d |d')\S)",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex CabinetAdviserRemit();
+
+    public static JorfAppointmentClause? Read(string excerpt, string personName, string kind, string dilaRole, string dilaOrganization,
+        bool requireDatedAppointment = false)
     {
         var originalRole = ReadIndividualRole(excerpt, personName, kind);
         if (originalRole is null)
@@ -21,11 +60,20 @@ internal static partial class JorfAppointmentEvidence
             return null;
         }
 
-        var clause = originalRole.TrimEnd('.', ' ', ',');
+        var clause = requireDatedAppointment ? originalRole.TrimEnd().TrimEnd('.').TrimEnd() : originalRole.TrimEnd('.', ' ', ',');
         var dates = EffectiveDate().Matches(clause);
+        if (requireDatedAppointment && (dates.Count != 1 || dates[0].Index == 0
+            || !char.IsWhiteSpace(clause[dates[0].Index - 1]) || dates[0].Index + dates[0].Length != clause.Length
+            || ConditionalOrFixedTerm().IsMatch(Normalize(excerpt))))
+        {
+            return null;
+        }
+
         if (dates.Count > 0)
         {
-            clause = clause[..dates[0].Index].TrimEnd(' ', ',');
+            clause = requireDatedAppointment
+                ? clause[..dates[0].Index].TrimEnd().TrimEnd(',').TrimEnd()
+                : clause[..dates[0].Index].TrimEnd(' ', ',');
         }
 
         var role = Normalize(dilaRole);
@@ -37,12 +85,34 @@ internal static partial class JorfAppointmentEvidence
         }
 
         // The organization has to qualify the appointed function, not a prior job or the signing authority.
-        var expectedPattern = organization.StartsWith("cabinet ", StringComparison.Ordinal)
-            ? Regex.Escape(role) + @",? au " + Regex.Escape(organization)
+        var cabinet = organization.StartsWith("cabinet ", StringComparison.Ordinal);
+        var datedCabinetCessation = cabinet && requireDatedAppointment && kind == "fin_fonctions";
+        var normalizedClause = Normalize(clause);
+        if (datedCabinetCessation)
+        {
+            role = NormalizeCabinetRemit(role);
+            normalizedClause = NormalizeCabinetRemit(normalizedClause);
+        }
+
+        var qualifiedRole = cabinet && (role.EndsWith(" au " + organization, StringComparison.Ordinal)
+            || role.EndsWith(" du " + organization, StringComparison.Ordinal));
+        var remit = datedCabinetCessation
+            ? ParliamentaryElectedOfficials().Match(role) : Match.Empty;
+        var rolePattern = remit.Success ? Regex.Escape(remit.Groups["adviser"].Value) + ElectedOfficialsRemit : Regex.Escape(role);
+        var organizationPattern = datedCabinetCessation ? CabinetCessationPortfolioPattern(organization) : Regex.Escape(organization);
+        var expectedPattern = cabinet
+            ? qualifiedRole
+                ? Regex.Escape(role[..^organization.Length]) + organizationPattern
+                : rolePattern + @",? au " + organizationPattern
             : Regex.Escape(expected);
-        var pattern = @"\A" + expectedPattern +
-            @"(?=\z|,| \(groupe [ivx]+\)| a l'administration centrale | a la direction generale | au sein d[eu] | du conseil d'etat\b)";
-        if (!Regex.IsMatch(Normalize(clause), pattern, RegexOptions.CultureInvariant))
+        if (datedCabinetCessation && CabinetRoleCessationPattern(role, organization, organizationPattern) is { } cabinetPattern)
+            expectedPattern = $"(?:{expectedPattern}|{cabinetPattern})";
+        // The dated nomination must end with the assignment and its administrative location.
+        var assignmentEnd = requireDatedAppointment
+            ? @"(?: \(groupe [ivx]+\))?(?:,? " + AssignmentLocation + @"(?:, " + AssignmentLocation + @")*)?\z"
+            : @"(?=\z|,| \(groupe [ivx]+\)| a l'administration centrale | a la direction generale | au sein d[eu] | du conseil d'etat\b)";
+        var pattern = @"\A" + expectedPattern + assignmentEnd;
+        if (!Regex.IsMatch(normalizedClause, pattern, RegexOptions.CultureInvariant))
         {
             return null;
         }
@@ -51,6 +121,36 @@ internal static partial class JorfAppointmentEvidence
             dates[0].Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal), "d MMMM yyyy",
             French, DateTimeStyles.None, out var date) ? (DateOnly?)date : null;
         return new JorfAppointmentClause(clause, effective);
+    }
+
+    private static string CabinetCessationPortfolioPattern(string organization)
+    {
+        var pattern = new StringBuilder();
+        var consumed = 0;
+        foreach (Match pair in SharedPortfolioArticle().Matches(organization))
+        {
+            pattern.Append(Regex.Escape(organization[consumed..pair.Index]));
+            pattern.Append(Regex.Escape($"entre les {pair.Groups["first"].Value} et "));
+            pattern.Append(@"(?:les\ )?");
+            pattern.Append(Regex.Escape(pair.Groups["second"].Value));
+            consumed = pair.Index + pair.Length;
+        }
+
+        return pattern.Append(Regex.Escape(organization[consumed..])).ToString();
+    }
+
+    private static string? CabinetRoleCessationPattern(string role, string organization, string organizationPattern)
+    {
+        var attachedOffice = new[] { " au sein du ", " au ", " du " }
+            .Select(prefix => prefix + organization)
+            .FirstOrDefault(suffix => role.EndsWith(suffix, StringComparison.Ordinal));
+        var title = attachedOffice is null ? role : role[..^attachedOffice.Length];
+        title = title == "chef de " + organization ? "chef de cabinet"
+            : title == "cheffe de " + organization ? "cheffe de cabinet" : title;
+        var inCabinet = Regex.Escape(title) + @",? (?:au |au sein du )" + organizationPattern;
+        return title is "chef de cabinet" or "cheffe de cabinet"
+            ? $"(?:{inCabinet}|{Regex.Escape(title[..title.IndexOf(' ')] + " de ")}{organizationPattern})"
+            : ChiefOfCabinetRemit().IsMatch(title) || CabinetAdviserRemit().IsMatch(title) ? inCabinet : null;
     }
 
     private static string? ReadIndividualRole(string excerpt, string personName, string kind)
@@ -155,6 +255,10 @@ internal static partial class JorfAppointmentEvidence
 
     [GeneratedRegex(@"\bà compter du (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\b", RegexOptions.CultureInvariant)]
     private static partial Regex EffectiveDate();
+
+    [GeneratedRegex(@"\b(?:sous (?:reserve|condition)|a (?:la )?condition|pour autant que|si (?:elle|il|l'interessee?)|" +
+        @"pour une duree|pendant|durant|jusqu'(?:au|aux|en|a)|a titre (?:temporaire|provisoire))\b", RegexOptions.CultureInvariant)]
+    private static partial Regex ConditionalOrFixedTerm();
 
     [GeneratedRegex(@"(?: \([A-Z0-9][A-Z0-9/-]{1,14}\)| - [A-Z0-9][A-Z0-9/-]{1,14})\z", RegexOptions.CultureInvariant)]
     private static partial Regex OrganizationAcronym();

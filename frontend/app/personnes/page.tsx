@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { UsersRound } from "lucide-react";
-import { Empty, EntityRows, Pagination } from "@/components/directory";
-import { type Entity, type Paged, type Query, readPage, readApi, withQuery } from "@/lib/api";
+import { CursorPagination, Empty, EntityRows } from "@/components/directory";
+import { readParam, type Query } from "@/lib/api";
+import { directoryCursor, readCanonicalDirectory } from "@/lib/canonical-directory";
 
 export const metadata = { title: "Personnes" };
 
 export default async function PeoplePage({ searchParams }: { searchParams: Promise<Query> }) {
-  const result = await readApi<Paged<Entity>>(withQuery("/api/persons", { page: readPage(await searchParams), pageSize: 24 }));
+  const after = directoryCursor(readParam(await searchParams, "after"), "person");
+  const result = await readCanonicalDirectory("person", undefined, after);
   return (
     <div className="frame standard-page">
       <header className="page-heading">
@@ -20,7 +22,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
         <Link className="filter" href="/personnes" aria-current="page">Les personnes</Link>
       </nav>
       {result.items.length ? <EntityRows entities={result.items} /> : <Empty>Aucune personne sur cette page.</Empty>}
-      <Pagination result={result} path="/personnes" query={{}} />
+      <CursorPagination path="/personnes" after={after} next={result.next} />
     </div>
   );
 }

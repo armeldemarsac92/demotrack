@@ -62,8 +62,8 @@ internal sealed partial class SenatAgasConnector(IHttpClientFactory clients, Sen
         var actorsByName = export.Actors.ToLookup(actor => NameKey($"{actor.FamilyName} {actor.GivenName}"),
             StringComparer.OrdinalIgnoreCase);
         var optionsById = options.ToLookup(option => option.SenatId, StringComparer.Ordinal);
-        var mandates = export.Mandates.Where(mandate => mandate.Type == "SENAT" && mandate.StartsAt <= edition &&
-            (mandate.EndsAt >= edition || (mandate.EndsAt is null && mandate.Status == "ACTIF")))
+        var mandates = export.Mandates.Where(mandate => mandate.Type == "SENAT" && mandate.Status == "ACTIF" &&
+            mandate.StartsAt <= edition && (mandate.EndsAt is null || mandate.EndsAt >= edition))
             .ToLookup(mandate => mandate.ActorId, StringComparer.Ordinal);
 
         var candidates = new Dictionary<string, SenatAgasEmployerCandidate>(StringComparer.OrdinalIgnoreCase);

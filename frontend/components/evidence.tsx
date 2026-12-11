@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
 import { externalLink, sourcePath, type Evidence } from "@/lib/api";
+import { type PublicDocumentaryEvidence } from "@/lib/canonical-graph";
 import { displayStatus, formatDate, formatNumber } from "@/lib/format";
 
 const natureLabels = {
@@ -24,20 +24,23 @@ const natureLabels = {
 };
 
 function SourceLink({ value }: { value: string }) {
+  if (!value) return "Indisponible";
   const url = externalLink(value);
   if (!url) return value;
   return <a className="source-url" href={url}>{value} <ArrowUpRight size={14} aria-hidden="true" /></a>;
 }
 
-export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evidence; permalink?: boolean }) {
+export function EvidenceDetails({ evidence, permalink = false }: { evidence: PublicDocumentaryEvidence; permalink?: boolean }) {
   return (
     <>
       <dl className="metadata">
         <div><dt>Producteur</dt><dd>{evidence.producer}</dd></div>
         <div><dt>Jeu de données</dt><dd>{evidence.dataset}</dd></div>
-        <div><dt>Identifiant source</dt><dd>{evidence.externalId}</dd></div>
+        <div><dt>{evidence.observationKey ? "Référence du document" : "Identifiant source"}</dt><dd>{evidence.externalId}</dd></div>
+        {evidence.observationKey && <div><dt>Identifiant de l’observation</dt><dd>{evidence.observationKey}</dd></div>}
         <div><dt>Nature</dt><dd>{evidence.nature ? displayStatus(evidence.nature, natureLabels) : "Non précisée"}</dd></div>
         <div><dt>Publication</dt><dd>{formatDate(evidence.publishedAt)}</dd></div>
+        {evidence.observedAt && <div><dt>Observation</dt><dd>{formatDate(evidence.observedAt)}</dd></div>}
         {evidence.updatedAt && <div><dt>Mise à jour de la source</dt><dd>{formatDate(evidence.updatedAt)}</dd></div>}
         {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatDate(evidence.filedAt)}</dd></div>}
         {typeof evidence.declaredRetained === "boolean" && <div>
@@ -48,7 +51,7 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         {evidence.declaredEndDate && <div><dt>Fin déclarée</dt><dd>{formatDate(evidence.declaredEndDate)}</dd></div>}
         {evidence.version && <div><dt>Version</dt><dd>{evidence.version}</dd></div>}
         <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
-        <div><dt>Licence</dt><dd>{evidence.license}</dd></div>
+        <div><dt>Licence</dt><dd>{evidence.license || "Non précisée"}</dd></div>
         <div><dt>Fichier</dt><dd>{evidence.filename || "Non précisé"}</dd></div>
         <div className="metadata-full"><dt>Localisation dans le document</dt><dd>
           {evidence.locators && evidence.locators.length > 1 ? evidence.locators.join(" · ") : evidence.locator || "Non précisée"}
@@ -63,8 +66,8 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <p>Textes cités par la source</p>
         <ul>{evidence.references.map((reference) => <li key={reference}><SourceLink value={reference} /></li>)}</ul>
       </div>}
-      {permalink && evidence.publicReference !== false && (
-        <Link className="text-link" href={sourcePath(evidence.id)}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>
+      {permalink && evidence.publicReference && (
+        <a className="text-link" href={sourcePath(evidence.id)}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></a>
       )}
     </>
   );

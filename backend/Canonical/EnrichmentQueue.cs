@@ -1,0 +1,150 @@
+using Dapper;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
+{
+    private const int LeaseSeconds = 120;
+    private const int MaxAttempts = 6;
+
+    public static IReadOnlyDictionary<string, string> CollectionCooldownRoutes { get; } = new Dictionary<string, string>
+    {
+        [SenateAffiliationEnrichment.Source] = SenatConnector.Source,
+        [AssembleeAffiliationEnrichment.Source] = AssembleeConnector.Source,
+        [GroupeSosNewsConnector.Source] = GroupeSosNewsConnector.Source
+    };
+
+    public static string ProviderFor(string kind) => CollectionCooldownRoutes.GetValueOrDefault(kind, kind);
+
+    private static bool UsesCollectionCooldown(string provider) =>
+        CollectionCooldownRoutes.Values.Contains(provider);
+
+    private const string LockClaimLease = """
+        SELECT lease_expires_at,
+               (input_revision, documentary_generation) = (@InputRevision, @DocumentaryGeneration) AS current_input
+        FROM knowledge.enrichment_request
+        WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+        FOR UPDATE
+        """;
+
+    public async Task<EnrichmentClaim?> ClaimAsync(string kind, string provider, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var mobility = kind == HatvpMobilityOpinionObservations.Source;
+        var documentaryPriority = mobility
+            ? "evidence_priority AS MATERIALIZED (SELECT * FROM knowledge.mobility_opinion_documentary_priorities()), "
+            : "";
+        var priority = mobility
+            ? "request.priority::bigint + coalesce((SELECT lead.bonus FROM evidence_priority AS lead WHERE lead.request_key = request.request_key), 0)"
+            : "request.priority";
+        return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition($"""
+            WITH {documentaryPriority}candidate AS (
+                SELECT request.kind, request.request_key FROM knowledge.enrichment_request AS request
+                WHERE request.kind = @Kind AND request.next_attempt_at <= statement_timestamp()
+                  AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
+                  AND NOT EXISTS (
+                      SELECT 1 FROM knowledge.enrichment_provider_cooldown
+                      WHERE provider = @Provider AND blocked_until > statement_timestamp())
+                  AND (NOT @UseCollectionCooldown OR NOT EXISTS (
+                      SELECT FROM ingestion.collection_provider
+                      WHERE provider = @Provider AND blocked_until > statement_timestamp()))
+                ORDER BY {priority} DESC, request.next_attempt_at, request.request_key
+                LIMIT 1
+                FOR UPDATE OF request SKIP LOCKED
+            ), claimed AS (
+                UPDATE knowledge.enrichment_request AS request
+                SET lease_token = CASE WHEN attempts < @MaxAttempts THEN @LeaseToken END,
+                    lease_expires_at = CASE WHEN attempts < @MaxAttempts
+                        THEN statement_timestamp() + @LeaseSeconds * interval '1 second' END,
+                    next_attempt_at = CASE WHEN attempts < @MaxAttempts THEN next_attempt_at END,
+                    outcome = CASE WHEN attempts >= @MaxAttempts THEN 'lease_expired' ELSE outcome END,
+                    continuation = CASE WHEN attempts < @MaxAttempts THEN continuation END,
+                    attempts = LEAST(attempts + 1, @MaxAttempts)
+                FROM candidate
+                WHERE (request.kind, request.request_key) = (candidate.kind, candidate.request_key)
+                RETURNING request.kind, request.request_key, request.input_revision, request.attempts, request.lease_token,
+                          request.documentary_generation, request.continuation, request.admission_event_id
+            )
+            SELECT kind AS "Kind", request_key AS "RequestKey", input_revision AS "InputRevision",
+                attempts AS "Attempts", lease_token AS "LeaseToken", CAST(@Provider AS text) AS "Provider",
+                documentary_generation AS "DocumentaryGeneration", continuation AS "Continuation", admission_event_id AS "AdmissionEventId"
+            FROM claimed WHERE lease_token IS NOT NULL
+            """, new
+        {
+            Kind = kind, Provider = provider, UseCollectionCooldown = UsesCollectionCooldown(provider),
+            LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
+        },
+            cancellationToken: cancellationToken));
+    }
+
+    public static Task<bool> LockCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        EnrichmentClaim claim, CancellationToken cancellationToken) => connection.QuerySingleAsync<bool>(new CommandDefinition($"""
+        WITH locked AS MATERIALIZED ({LockClaimLease})
+        SELECT COALESCE((SELECT current_input AND lease_expires_at > clock_timestamp() FROM locked), false)
+        """, new { claim.Kind, claim.RequestKey, claim.LeaseToken, claim.InputRevision, claim.DocumentaryGeneration },
+        transaction, cancellationToken: cancellationToken));
+
+    public async Task<bool> FinishAsync(EnrichmentClaim claim, string outcome, CancellationToken cancellationToken,
+        DateTimeOffset? nextAttemptAt = null, bool retryable = false, TimeSpan? providerRetryAfter = null,
+        string? continuation = null)
+    {
+        var retrySeconds = retryable ? Math.Min(900, 60 * (1 << (claim.Attempts - 1))) : 0;
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition($"""
+            WITH locked AS MATERIALIZED ({LockClaimLease}), settled AS (
+                UPDATE knowledge.enrichment_request
+                SET outcome = CASE WHEN locked.current_input THEN @Outcome END,
+                    next_attempt_at = CASE
+                        WHEN NOT locked.current_input THEN statement_timestamp()
+                        WHEN NOT @Retryable THEN @NextAttemptAt
+                        WHEN attempts < @MaxAttempts THEN GREATEST(@NextAttemptAt,
+                            statement_timestamp() + @RetrySeconds * interval '1 second',
+                            statement_timestamp() + @ProviderRetrySeconds * interval '1 second')
+                    END,
+                    attempts = CASE WHEN NOT locked.current_input OR (NOT @Retryable AND @NextAttemptAt IS NOT NULL)
+                                    THEN 0 ELSE attempts END,
+                    continuation = CASE
+                        WHEN NOT locked.current_input THEN NULL
+                        WHEN @Retryable AND attempts < @MaxAttempts THEN COALESCE(@Continuation, continuation)
+                        WHEN NOT @Retryable AND @NextAttemptAt IS NOT NULL THEN @Continuation
+                    END,
+                    lease_token = NULL,
+                    lease_expires_at = NULL
+                FROM locked
+                WHERE kind = @Kind AND request_key = @RequestKey
+                  AND locked.lease_expires_at > clock_timestamp()
+                RETURNING locked.current_input
+            ), cooldown AS (
+                INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
+                SELECT @Provider, statement_timestamp() + @ProviderRetrySeconds * interval '1 second'
+                WHERE @ProviderRetrySeconds IS NOT NULL AND NOT @UseCollectionCooldown
+                ON CONFLICT (provider) DO UPDATE
+                SET blocked_until = GREATEST(provider.blocked_until, EXCLUDED.blocked_until)
+            ), collection_cooldown AS (
+                INSERT INTO ingestion.collection_provider AS provider (provider, blocked_until)
+                SELECT @Provider, statement_timestamp() + @ProviderRetrySeconds * interval '1 second'
+                WHERE @ProviderRetrySeconds IS NOT NULL AND @UseCollectionCooldown
+                ON CONFLICT (provider) DO UPDATE
+                SET blocked_until = GREATEST(provider.blocked_until, EXCLUDED.blocked_until)
+            )
+            SELECT COALESCE((SELECT current_input FROM settled), false)
+            """, new
+            {
+                claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration,
+                claim.Provider, MaxAttempts, UseCollectionCooldown = UsesCollectionCooldown(claim.Provider),
+                Outcome = outcome, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
+                RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds,
+                Continuation = continuation
+            }, cancellationToken: cancellationToken));
+    }
+}
+
+internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,
+    string Provider, long DocumentaryGeneration, string? Continuation = null, Guid? AdmissionEventId = null)
+{
+    public EnrichmentExecution Execution { get; init; }
+
+    public override string ToString() => $"{nameof(EnrichmentClaim)} {{ Kind = {Kind}, Attempts = {Attempts} }}";
+}
