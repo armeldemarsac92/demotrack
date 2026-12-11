@@ -67,14 +67,15 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
 
         var attempt = start.Attempt ?? throw new InvalidOperationException("Tentative OpenAI absente.");
         if (start.Kind == DocumentAnalysisStartKind.Submit)
-            return await SubmitAsync(attempt, claim, analysisInput, token);
+            return await SubmitAsync(attempt, claim, analysisInput, document, token);
 
-        return new EnrichmentResult(attempt.ResponseJson is not null
-            ? CapturedOutcome : attempt.FailureOutcome ?? "openai-permanent-failure");
+        return attempt.ResponseJson is { } responseJson
+            ? await StageProposalAsync(attempt.Id, claim, analysisInput, document, responseJson, token)
+            : new EnrichmentResult(attempt.FailureOutcome ?? "openai-permanent-failure");
     }
 
     private async Task<EnrichmentResult> SubmitAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
-        DocumentAnalysisInput input, CancellationToken token)
+        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, CancellationToken token)
     {
         MobilityResponsesReply reply;
         try
@@ -143,7 +144,23 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         }
         var bindingActive = await analyses.RecordResponseAsync(attempt.Id, claim, input, reply.Json, remoteId, usageJson,
             cost, persistToken);
-        return new EnrichmentResult(bindingActive ? CapturedOutcome : "withdrawn");
+        return bindingActive ? await StageProposalAsync(attempt.Id, claim, input, document, reply.Json, token)
+            : new EnrichmentResult("withdrawn");
+    }
+
+    private async Task<EnrichmentResult> StageProposalAsync(Guid attemptId, EnrichmentClaim claim,
+        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, string responseJson, CancellationToken token)
+    {
+        if (MobilityDocumentReading.BuildProposal(document, responseJson, attemptId) is not { } proposal)
+            return new EnrichmentResult(CapturedOutcome);
+
+        var result = await snapshots.AcceptAnalysisProposalAsync(proposal, claim, input, attemptId, responseJson, token);
+        return result.Outcome switch
+        {
+            "accepted" or "unchanged" => new EnrichmentResult(CapturedOutcome),
+            "superseded" when !claim.ResumeResponse => new EnrichmentResult(result.Outcome, TimeSpan.FromMinutes(1)),
+            _ => new EnrichmentResult(result.Outcome)
+        };
     }
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

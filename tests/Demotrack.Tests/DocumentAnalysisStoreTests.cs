@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -159,6 +160,7 @@ public sealed class DocumentAnalysisStoreTests
 
             await VerifyLeaseRecoveryAsync(connection, store, queue, winner.Input.ReuseKey, token);
             await VerifyActiveLeaseWithdrawalAsync(dataSource, connection, store, queue, token);
+            await VerifyRestrictedProposalAsync(dataSource, connection, store, queue, token);
         }
         finally
         {
@@ -283,33 +285,11 @@ public sealed class DocumentAnalysisStoreTests
         const string url = "https://www.hatvp.fr/wordpress/wp-content/uploads/2026/03/opinion-test.pdf";
         var (claim, input) = await AddJobAsync(connection, "active-lease-withdrawal", referenceUrl: url);
         var alias = await AddJobAsync(connection, "active-response-alias");
-        var catalogue = new ObservationDocument(EthicsConnector.Source, "1", "HATVP", "Catalogue",
-            EthicsConnector.CatalogueUrl, "test", DateTimeOffset.UnixEpoch, null, Fingerprint("catalogue"));
-        var opinion = new EthicsOpinionObservation(new ObservationEvidence(claim.RequestKey, "1", "official_record",
-            input.OpinionOn, [url], Document: catalogue), "2026-01", input.OpinionOn,
-            "Reconversion professionnelle (agent)", null, url);
-        var pdf = new PdfDocumentBuilder();
-        pdf.AddPage(PageSize.A4).AddText("Avis de mobilite fictif", 10, new PdfPoint(40, 750),
-            pdf.AddStandard14Font(Standard14Font.Helvetica));
-        var bytes = pdf.Build();
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Canonical:MobilityReadingPilot:Database"] = connection.Database,
-            ["Canonical:MobilityReadingPilot:RequestKey"] = claim.RequestKey,
-            ["Canonical:MobilityReadingPilot:ApprovedSha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes)),
-            ["Canonical:MobilityReadingPilot:TransferAuthorization"] = "test",
-            ["Canonical:MobilityReadingPilot:HolderName"] = "Camille Exemple",
-            ["Canonical:MobilityReadingPilot:PublicPassages:0:Page"] = "1",
-            ["Canonical:MobilityReadingPilot:PublicPassages:0:StartUtf8Offset"] = "0",
-            ["Canonical:MobilityReadingPilot:PublicPassages:0:EndUtf8Offset"] = "20",
-            ["Canonical:MobilityReadingPilot:ProjectId"] = "proj_test",
-            ["Canonical:MobilityReadingPilot:Region"] = "Global",
-            ["OPENAI_API_KEY"] = "test-only"
-        }).Build();
+        var (opinion, bytes) = PilotDocument(claim, input);
         const string lateResponse = """
             {"id":"resp_late_test","status":"incomplete","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":0},"output_tokens":20}}
             """;
-        using var transport = new LateResponseTransport(bytes, async () =>
+        using var transport = new ResponsesTransport(bytes, async () =>
         {
             var reuseKey = await connection.QuerySingleAsync<string>("""
                 SELECT reuse_key FROM knowledge.document_analysis_attempt WHERE origin_lease_token = @LeaseToken
@@ -321,9 +301,7 @@ public sealed class DocumentAnalysisStoreTests
                 """, new { Kind, url });
             return lateResponse;
         });
-        var pilot = new MobilityReadingPilot(configuration, dataSource);
-        var run = new MobilityReadingPilotRun(pilot, new HatvpMobilityOpinionConnector(transport, TimeProvider.System),
-            new MobilityResponsesClient(transport, pilot, TimeProvider.System), store, new SnapshotStore(dataSource));
+        var run = PilotRun(dataSource, store, transport, claim.RequestKey, bytes, apiKey: "test-only");
 
         var result = await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token);
         Assert.Equal(new EnrichmentResult("withdrawn"), result);
@@ -335,6 +313,151 @@ public sealed class DocumentAnalysisStoreTests
             JOIN knowledge.enrichment_request AS request ON (request.kind, request.request_key) = (@Kind, @RequestKey)
             WHERE attempt.origin_lease_token = @LeaseToken
             """, new { lateResponse, claim.Kind, claim.RequestKey, claim.LeaseToken }));
+    }
+
+    private static async Task VerifyRestrictedProposalAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
+        DocumentAnalysisStore store, EnrichmentQueue queue, CancellationToken token)
+    {
+        const string url = "https://www.hatvp.fr/wordpress/wp-content/uploads/2026/03/opinion-proposal.pdf";
+        var (reserved, input) = await AddJobAsync(connection, "restricted-proposal", referenceUrl: url);
+        var claim = reserved with { Execution = EnrichmentExecution.Worker };
+        var (opinion, bytes) = PilotDocument(claim, input);
+        var documentKey = $"{Kind}:{claim.RequestKey}";
+        var legacySource = new ObservationDocument(documentKey, "rules:42", "HATVP", "Avis de mobilité", url,
+            "test", DateTimeOffset.UtcNow, null, input.DocumentSha256);
+        var legacyPerson = new PersonObservation(new ObservationEvidence(documentKey + ":subject", "1",
+            "official_record", input.OpinionOn, [url]), documentKey + ":subject", "Camille", "Exemple");
+        var legacy = await new SnapshotStore(dataSource).AcceptEvidenceAsync(
+            new ObservationSnapshot(Kind, legacySource, [legacyPerson], 1, 0, new Dictionary<string, int>(),
+                PublicationScope: claim.RequestKey), claim, input.CatalogueObservationId, input.OpinionOn, token);
+        Assert.Equal("accepted", legacy.Outcome);
+
+        const string proposalText = """
+            {"issue":"findings","coverage":{"pages":[1],"reason":null},"observations":[
+              {"type":"person","id":"p","given_name":"Camille","family_name":"Exemple",
+               "citations":[{"page":1,"quote":"Camille Exemple","start_utf8_offset":null}],"uncertainty":null},
+              {"type":"organization","id":"o","name":"Organisation Exemple","original_type":null,"citations":[],"uncertainty":null},
+              {"type":"position","id":"r","person_ref":"p","organization_ref":"o","holder_mention":"Camille Exemple",
+               "attribution":"named","title":"Conseillère","normalized_title":null,"position_kind":"administrative_assignment",
+               "state":"exercised","exercise_period":"ended","starts_on":{"raw":"en mars 2024","value":"2024-03-01",
+               "precision":"month"},"ends_on":null,"citations":[],"uncertainty":null}
+            ]}
+            """;
+        var completed = JsonSerializer.Serialize(new
+        {
+            id = "resp_proposal_test",
+            status = "completed",
+            output = new[] { new { type = "message", role = "assistant", status = "completed",
+                content = new[] { new { type = "output_text", text = proposalText } } } },
+            usage = new { input_tokens = 100, input_tokens_details = new { cached_tokens = 0 }, output_tokens = 20 }
+        });
+        using var transport = new ResponsesTransport(bytes, async () =>
+        {
+            await ExpireLeaseAsync(connection, claim);
+            return completed;
+        });
+        var run = PilotRun(dataSource, store, transport, claim.RequestKey, bytes, apiKey: "test-only");
+        Assert.Equal("superseded", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token)).Outcome);
+        var attemptId = await connection.QuerySingleAsync<Guid>("""
+            UPDATE knowledge.document_analysis_attempt
+            SET validation_outcome = 'model_error', validated_at = TIMESTAMPTZ '2026-03-06 00:00:00+00'
+            WHERE origin_lease_token = @LeaseToken AND response_json = @completed AND settled_cost_usd = 0.00002
+            RETURNING id
+            """, new { claim.LeaseToken, completed });
+        var budget = await connection.QuerySingleAsync<decimal>(
+            "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget");
+        var scope = MobilityDocumentReading.ProposalScope(claim.RequestKey, attemptId);
+        Assert.Equal(0, await connection.QuerySingleAsync<int>(
+            "SELECT count(*) FROM ingestion.batch WHERE source = @Kind AND publication_scope = @scope", new { Kind, scope }));
+
+        var replay = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token)) with
+            { Execution = EnrichmentExecution.Worker };
+        Assert.True(replay.ResumeResponse);
+        Assert.Equal(attemptId.ToString(), replay.Continuation);
+        using var offline = new ResponsesTransport(bytes, () => throw new InvalidOperationException("Rejeu avec un appel OpenAI."));
+        run = PilotRun(dataSource, store, offline, claim.RequestKey, bytes, apiKey: null);
+        Assert.Equal(MobilityReadingPilotRun.CapturedOutcome,
+            (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal(MobilityReadingPilotRun.CapturedOutcome,
+            (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId, token)).Outcome);
+        Assert.True(await queue.FinishAsync(replay, MobilityReadingPilotRun.CapturedOutcome, token));
+
+        var batchId = await connection.QuerySingleAsync<Guid>("""
+            SELECT proposal_batch_id FROM knowledge.document_analysis_binding
+            WHERE attempt_id = @attemptId AND catalogue_observation_id = @CatalogueObservationId
+              AND request_key = @RequestKey AND admitted_batch_id IS NULL AND withdrawn_at IS NULL
+            """, new { attemptId, input.CatalogueObservationId, claim.RequestKey });
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT position.temporal_status = 'ended' AND position.title = 'Conseillère'
+               AND position.effective_from = DATE '2024-03-01' AND position.effective_from_precision = 'month'
+               AND position.effective_from_raw = 'en mars 2024'
+               AND person.given_name = 'Camille' AND organization.display_name = 'Organisation Exemple'
+               AND (SELECT count(*) FROM ingestion.observation WHERE batch_id = @batchId AND visibility = 'restricted') = 3
+               AND NOT EXISTS (SELECT FROM ingestion.public_observation WHERE batch_id = @batchId)
+               AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = @batchId)
+               AND NOT EXISTS (SELECT FROM ingestion.source_scope WHERE (source, scope) = (@Kind, @scope))
+               AND (SELECT revision FROM ingestion.source_scope WHERE (source, scope) = (@Kind, @RequestKey)) = @Revision
+               AND EXISTS (SELECT FROM ingestion.public_observation WHERE batch_id = @legacyBatchId)
+               AND (SELECT count(*) FROM ingestion.batch WHERE source = @Kind AND publication_scope = @scope) = 1
+            FROM ingestion.position_observation AS position
+            JOIN ingestion.person_observation AS person ON (person.batch_id, person.source_entity_id) =
+                (position.batch_id, position.person_key)
+            JOIN ingestion.organization_observation AS organization ON (organization.batch_id, organization.source_entity_id) =
+                (position.batch_id, position.organization_key)
+            WHERE position.batch_id = @batchId
+            """, new { batchId, Kind, scope, claim.RequestKey, legacy.Revision, legacyBatchId = legacy.BatchId }));
+        Assert.Equal(budget, await connection.QuerySingleAsync<decimal>(
+            "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
+
+        await connection.ExecuteAsync("""
+            INSERT INTO ingestion.withdrawal (source, scope, external_id)
+            SELECT @Kind, 'observation', external_id FROM ingestion.observation WHERE batch_id = @batchId AND kind = 'position'
+            """, new { Kind, batchId });
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT binding.withdrawn_at IS NOT NULL AND binding.proposal_batch_id = @batchId
+                AND attempt.response_json IS NULL AND attempt.request_json IS NULL
+                AND attempt.settled_cost_usd = 0.00002 AND attempt.validation_outcome = 'model_error'
+                AND NOT EXISTS (SELECT FROM ingestion.observation WHERE batch_id = @batchId)
+                AND EXISTS (SELECT FROM ingestion.observation WHERE batch_id = @legacyBatchId)
+            FROM knowledge.document_analysis_binding AS binding
+            JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+            WHERE attempt.id = @attemptId
+            """, new { attemptId, batchId, legacyBatchId = legacy.BatchId }));
+    }
+
+    private static (EthicsOpinionObservation, byte[]) PilotDocument(EnrichmentClaim claim, DocumentAnalysisInput input)
+    {
+        var catalogue = new ObservationDocument(EthicsConnector.Source, "1", "HATVP", "Catalogue",
+            EthicsConnector.CatalogueUrl, "test", DateTimeOffset.UnixEpoch, null, Fingerprint("catalogue"));
+        var opinion = new EthicsOpinionObservation(new ObservationEvidence(claim.RequestKey, "1", "official_record",
+            input.OpinionOn, [input.ReferenceUrl], Document: catalogue), claim.RequestKey, input.OpinionOn,
+            "Reconversion professionnelle (agent)", null, input.ReferenceUrl);
+        var pdf = new PdfDocumentBuilder();
+        pdf.AddPage(PageSize.A4).AddText("Avis de mobilite fictif", 10, new PdfPoint(40, 750),
+            pdf.AddStandard14Font(Standard14Font.Helvetica));
+        return (opinion, pdf.Build());
+    }
+
+    private static MobilityReadingPilotRun PilotRun(NpgsqlDataSource dataSource, DocumentAnalysisStore store,
+        ResponsesTransport transport, string requestKey, byte[] bytes, string? apiKey)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:MobilityReadingPilot:Database"] = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database,
+            ["Canonical:MobilityReadingPilot:RequestKey"] = requestKey,
+            ["Canonical:MobilityReadingPilot:ApprovedSha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            ["Canonical:MobilityReadingPilot:TransferAuthorization"] = "test",
+            ["Canonical:MobilityReadingPilot:HolderName"] = "Camille Exemple",
+            ["Canonical:MobilityReadingPilot:PublicPassages:0:Page"] = "1",
+            ["Canonical:MobilityReadingPilot:PublicPassages:0:StartUtf8Offset"] = "0",
+            ["Canonical:MobilityReadingPilot:PublicPassages:0:EndUtf8Offset"] = "20",
+            ["Canonical:MobilityReadingPilot:ProjectId"] = "proj_test",
+            ["Canonical:MobilityReadingPilot:Region"] = "Global",
+            ["OPENAI_API_KEY"] = apiKey
+        }).Build();
+        var pilot = new MobilityReadingPilot(configuration, dataSource);
+        return new MobilityReadingPilotRun(pilot, new HatvpMobilityOpinionConnector(transport, TimeProvider.System),
+            new MobilityResponsesClient(transport, pilot, TimeProvider.System), store, new SnapshotStore(dataSource));
     }
 
     private static async Task VerifyHistoricalAdmissionAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
@@ -412,7 +535,7 @@ public sealed class DocumentAnalysisStoreTests
             request, 0.40m, observationId, new DateOnly(2026, 3, 5), url, Fingerprint(url), "1"));
     }
 
-    private sealed class LateResponseTransport(byte[] pdf, Func<Task<string>> response) : HttpMessageHandler, IHttpClientFactory
+    private sealed class ResponsesTransport(byte[] pdf, Func<Task<string>> response) : HttpMessageHandler, IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
