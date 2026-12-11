@@ -29,7 +29,6 @@ public sealed class PositionTypeCatalogTests
             await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
             await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
             var snapshots = new SnapshotStore(dataSource);
-            var catalogue = new PositionTypeCatalog(dataSource);
 
             var ordinary = await snapshots.AcceptAsync(Snapshot("ordinary", "test_public_advisory_role"), token);
             await snapshots.AcceptAsync(Snapshot("accented", "médiation"), token);
@@ -47,6 +46,7 @@ public sealed class PositionTypeCatalogTests
             async Task<string> StoredType(SnapshotResult result) => await connection.QuerySingleAsync<string>("""
                 SELECT position_kind FROM ingestion.position_observation WHERE batch_id = @BatchId
                 """, new { result.BatchId });
+            Task<IReadOnlyList<PositionTypeOption>> ReadTypes() => PositionTypeCatalog.ReadAsync(connection, null, token);
             var proposedType = await StoredType(proposals[0]);
             Assert.Equal(proposedType, await StoredType(proposals[1]));
             Assert.Equal("ministerial_office", await StoredType(proposals[2]));
@@ -58,7 +58,7 @@ public sealed class PositionTypeCatalogTests
                 { Observations = [failing.Observations[1]] }, token));
             Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, error.SqlState);
 
-            var options = await catalogue.ReadAsync(token);
+            var options = await ReadTypes();
             Assert.Contains(options, option => option.Code == "test_public_advisory_role");
             Assert.DoesNotContain(options, option => string.IsNullOrWhiteSpace(option.Code));
             Assert.Single(options, option => ObservationNames.Normalize(option.Label) == "delegue a la mediation");
@@ -66,14 +66,15 @@ public sealed class PositionTypeCatalogTests
 
             const string deletePosition = "DELETE FROM ingestion.position_observation WHERE batch_id = @BatchId";
             await connection.ExecuteAsync(deletePosition, new { proposals[0].BatchId });
-            Assert.Contains(await catalogue.ReadAsync(token), option => option.Code == proposedType);
+            Assert.Contains(await ReadTypes(), option => option.Code == proposedType);
             await connection.ExecuteAsync(deletePosition, new { proposals[1].BatchId });
-            Assert.DoesNotContain(await catalogue.ReadAsync(token), option => option.Code == proposedType);
+            Assert.DoesNotContain(await ReadTypes(), option => option.Code == proposedType);
 
             // A response submitted before a withdrawal can still carry the retired code.
             await snapshots.AcceptAsync(Snapshot("reused-retired", proposedType), token);
-            Assert.DoesNotContain(await catalogue.ReadAsync(token), option => option.Code == proposedType);
-            Assert.Contains(await catalogue.ReadAsync(token), option => option.Code == "ministerial_office");
+            options = await ReadTypes();
+            Assert.DoesNotContain(options, option => option.Code == proposedType);
+            Assert.Contains(options, option => option.Code == "ministerial_office");
         }
         finally
         {

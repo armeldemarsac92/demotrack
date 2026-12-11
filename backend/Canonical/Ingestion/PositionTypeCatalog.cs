@@ -5,14 +5,8 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record PositionTypeOption(string Code, string Label);
 
-internal sealed class PositionTypeCatalog(NpgsqlDataSource dataSource)
+internal static class PositionTypeCatalog
 {
-    public async Task<IReadOnlyList<PositionTypeOption>> ReadAsync(CancellationToken token)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        return await ReadAsync(connection, null, token);
-    }
-
     public static async Task<IReadOnlyList<PositionTypeOption>> ReadAsync(NpgsqlConnection connection,
         NpgsqlTransaction? transaction, CancellationToken token)
     {
