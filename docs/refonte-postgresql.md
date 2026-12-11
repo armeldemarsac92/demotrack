@@ -2112,9 +2112,19 @@ Tant que le collecteur signale des éditions en attente après un passage réuss
 
 Une restauration du stock JORF admis par le planificateur a servi de point de départ. Sur cette base, les collectes planifiées ont admis les 855 avis du catalogue HATVP et les 184 238 entrées du répertoire des représentants d'intérêts. Le registre a été publié dès la première projection. Lorsque le 48ᵉ lot PDF a reçu son acquittement, la recherche d'affiliation avait produit trois observations sur le site d'un employeur. Le projecteur avait confirmé deux liens concernant une seule personne, vers le registre et vers la fiche issue du site employeur. Le JORF, le registre, l'avis, la réponse juridique et la pièce d'employeur ont été admis par les collectes ou la file habituelle et les lots utiles ont reçu leur acquittement à la génération 0. La qualification a suivi l'ordre de la file sans requête par personne ni remise en file par l'opérateur.
 
+Sur la restauration de ce point de contrôle, le premier appel à l'API d'identité a atteint le délai de lecture. Les appels suivants ont abouti. L'API a restitué les deux liens de carrière et neuf pièces issues de cinq sources pour chacun.
+
 L'audit rattache chaque lien à la transition de nomination et à la transition de rapprochement juridique. Il classe encore les deux liens `undetermined`. La réponse de l'Annuaire qui a déclenché la recherche d'affiliation n'a pas d'événement d'admission archivé. L'affiliation référence cette réponse et la chaîne d'attribution s'y interrompt. Pendant le traitement différé du registre, d'autres avis ont modifié les données d'entrée. Dans ce cas, le suivi lance le réexamen sans événement déclencheur unique, tandis que l'admission documentaire attend un événement unique partagé par le groupe de pièces. La qualification d'exécution constate un parcours publié. La certification d'audit et la découverte d'autres parcours indépendants restent à établir.
 
 Le rattrapage JORF sur la copie séparée a finalement admis et acquitté 62 éditions quotidiennes. Le dernier passage a enregistré le résultat `partial` et repris la cadence journalière.
+
+### Pièces et génération conservées à la confirmation
+
+L'archive des nouvelles confirmations de nominations signées rattache l'avis à son entrée exacte dans le catalogue HATVP, à la personne et au cabinet décrits dans l'avis, ainsi qu'à la personne et à l'article décrits par le JORF. La même requête sélectionne l'entrée du catalogue pour l'admission publique et pour la preuve archivée. Le contrôle a couvert une date discordante, le rejeu sans nouvelle transition et la conservation de l'archive après retrait public. Les 55 tests ciblés sur les règles de nomination et de rapprochement nominal passent.
+
+Pour les nouvelles confirmations appuyées sur une pièce d'employeur, l'audit conserve la personne déclarée dans la ligne du registre qui porte la fonction. Sur la copie antérieure à la confirmation, le rejeu du lot réel a renseigné cette observation sur les deux transitions. Pour l'alias employeur, cette observation s'ajoute à la personne décrite sur le site. La reconstruction a conservé les deux archives et l'acquittement de génération 1. Les deux confirmations de cet essai restent `operator_assisted`.
+
+Le reçu de projection conserve la génération du message qui a effectivement appliqué le lot. La base vierge a reçu les migrations et la reprise de la file ordinaire a enregistré trois nouveaux acquittements en génération 0 au premier contrôle. Les reçus antérieurs gardent une génération inconnue. Ce champ permet de distinguer les premières livraisons des reprises commandées dans les qualifications suivantes.
 
 ## Suites de la livraison
 

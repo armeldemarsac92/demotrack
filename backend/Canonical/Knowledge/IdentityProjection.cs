@@ -44,7 +44,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         return true;
     }
 
-    public async Task ProjectAsync(ObservationBatchAccepted message, CancellationToken token, bool rebuild = false)
+    public async Task ProjectAsync(ObservationBatchAccepted message, CancellationToken token, bool rebuild = false,
+        long? deliveryGeneration = null)
     {
         if (message.ContractVersion != ObservationBatchAccepted.CurrentVersion)
         {
@@ -195,9 +196,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         {
             await connection.ExecuteAsync(new CommandDefinition(
                 """
-                INSERT INTO events.consumer_receipts (consumer_name, event_id)
-                VALUES (@Consumer, @EventId) ON CONFLICT DO NOTHING
-                """, parameters, transaction, cancellationToken: token));
+                INSERT INTO events.consumer_receipts (consumer_name, event_id, applied_projection_generation)
+                VALUES (@Consumer, @EventId, @AppliedProjectionGeneration) ON CONFLICT DO NOTHING
+                """, new
+            {
+                parameters.Consumer,
+                message.EventId,
+                AppliedProjectionGeneration = apply ? deliveryGeneration : null
+            }, transaction, cancellationToken: token));
         }
 
         await transaction.CommitAsync(token);

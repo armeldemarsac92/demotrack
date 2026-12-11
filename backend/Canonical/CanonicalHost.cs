@@ -529,11 +529,12 @@ internal static class CanonicalHost
     {
         public Task Consume(ConsumeContext<ObservationBatchAccepted> context)
         {
-            // Messages published before generation tracking belong to generation zero.
+            var generation = context.Headers.Get<long>(ObservationProjectionErrorFilter.GenerationHeader);
+            // Legacy deliveries still report errors against generation zero.
             context.ReceiveContext.GetOrAddPayload(() => new ObservationProjectionDelivery(
-                context.Message, context.Headers.Get<long>(ObservationProjectionErrorFilter.GenerationHeader) ?? 0,
-                context.CancellationToken));
-            return projection.ProjectAsync(context.Message, context.CancellationToken);
+                context.Message, generation ?? 0, context.CancellationToken));
+            return projection.ProjectAsync(context.Message, context.CancellationToken,
+                deliveryGeneration: generation);
         }
     }
 }
