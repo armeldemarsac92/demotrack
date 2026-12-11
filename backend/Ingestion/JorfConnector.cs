@@ -12,7 +12,8 @@ namespace Demotrack.Ingestion;
 internal sealed record JorfSnapshot(
     SourceDocument Document, IReadOnlyList<JorfAct> Acts, int Texts, int Articles, JorfStockWindow? Stock, string ArchiveKey,
     DateTime EditionOrder, IReadOnlyList<JorfArticleScope>? ReplacedArticles,
-    DateTimeOffset? ProviderUpdatedAt = null, IReadOnlyList<JorfTextScope>? ReplacedTexts = null);
+    DateTimeOffset? ProviderUpdatedAt = null, IReadOnlyList<JorfTextScope>? ReplacedTexts = null,
+    IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects = null);
 
 internal sealed record JorfArticleScope(string TextId, string ArticleId, DateOnly PublishedOn);
 internal sealed record JorfTextScope(string TextId, DateOnly PublishedOn);
@@ -33,7 +34,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 {
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    internal const int ExtractionVersion = 25;
+    internal const int ExtractionVersion = 26;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -84,9 +85,11 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         using var tar = new MemoryStream();
         await CopyBoundedAsync(gzip, tar, MaxTarBytes, timeout.Token);
         tar.Position = 0;
-        var parsed = await ParseAsync(tar, $"{archiveName[5..20]}/jorf/global/",
+        var parsed = await ParseAsync(tar, $"{archiveName[5..20]}/{GlobalPath}",
             new PublicationWindow(new DateOnly(1990, 1, 1), archiveDate, AllowUndatedStructure: true),
             stock: false, timeout.Token);
+        ValidateDailyGzip(archive, tar.Length);
+
         return CreateSnapshot(parsed, archiveName, url, editionOrder, hash);
     }
 
@@ -102,7 +105,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             archiveName, url, Dataset, clock.GetUtcNow().ToString("O"), IsoDate(archiveDate),
             archiveName, "Licence ouverte Etalab 2.0", hash);
         return new JorfSnapshot(document, parsed.Acts, parsed.Texts, parsed.Articles, stock, archiveKey,
-            editionOrder, parsed.ReplacedArticles, ReplacedTexts: parsed.ReplacedTexts);
+            editionOrder, parsed.ReplacedArticles, ReplacedTexts: parsed.ReplacedTexts,
+            RemovedNominalObjects: parsed.RemovedNominalObjects);
     }
 
     internal static bool IsArchiveSelector(string selector) => selector == "stock" ||
@@ -184,11 +188,14 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         var versions = new Dictionary<string, TextVersion>(StringComparer.Ordinal);
         var statements = new Dictionary<long, ArticleStatements>();
         var replacedTexts = stock ? null : new Dictionary<string, JorfTextScope>(StringComparer.Ordinal);
+        var removalManifestPath = stock ? null : prefix[..^GlobalPath.Length] + RemovalManifestName;
+        HashSet<JorfRemovedNominalObject>? removedNominalObjects = null;
         var retention = stock ? new StockRetention() : null;
         var stockXmlBuffer = stock ? new byte[MaxXmlBytes] : null;
         var entries = 0;
         var textCount = 0;
         var articleCount = 0;
+        var endOfDailyEntries = 0L;
         TarEntry? entry;
         while ((entry = await reader.GetNextEntryAsync(cancellationToken: cancellationToken)) is not null)
         {
@@ -197,7 +204,23 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                 throw new InvalidDataException("L’archive JORF dépasse la limite d’entrées.");
             }
 
+            if (!stock)
+            {
+                endOfDailyEntries = tar.Position;
+            }
+
             var path = entry.Name;
+            if (path == removalManifestPath)
+            {
+                if (removedNominalObjects is not null)
+                {
+                    throw new InvalidDataException("L’archive quotidienne JORF contient plusieurs manifestes de suppression.");
+                }
+
+                removedNominalObjects = await ReadRemovalManifestAsync(entry, cancellationToken);
+                continue;
+            }
+
             if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile) ||
                 !path.StartsWith(prefix, StringComparison.Ordinal) || !path.EndsWith(".xml", StringComparison.Ordinal))
             {
@@ -293,7 +316,11 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             }
         }
 
-        if (textCount == 0 && articleCount == 0)
+        if (!stock)
+        {
+            ValidateDailyTar((MemoryStream)tar, endOfDailyEntries);
+        }
+        if (textCount == 0 && articleCount == 0 && removedNominalObjects is not { Count: > 0 })
         {
             throw new InvalidDataException("L’archive ne contient aucun fichier JORF attendu.");
         }
@@ -365,7 +392,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             }
         }
 
-        return new ParsedArchive(acts, textCount, articleCount, replacedArticles, replacedTexts?.Values.ToArray());
+        return new ParsedArchive(acts, textCount, articleCount, replacedArticles, replacedTexts?.Values.ToArray(),
+            removedNominalObjects?.ToArray());
     }
 
     private static string FormatArticleId(long id) => FormattableString.Invariant($"JORFARTI{id:D12}");
@@ -673,7 +701,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     }
 
     private sealed record ParsedArchive(IReadOnlyList<JorfAct> Acts, int Texts, int Articles,
-        IReadOnlyList<JorfArticleScope>? ReplacedArticles, IReadOnlyList<JorfTextScope>? ReplacedTexts);
+        IReadOnlyList<JorfArticleScope>? ReplacedArticles, IReadOnlyList<JorfTextScope>? ReplacedTexts,
+        IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects);
 
     private readonly record struct PublicationWindow(DateOnly Start, DateOnly End, bool AllowUndatedStructure)
     {

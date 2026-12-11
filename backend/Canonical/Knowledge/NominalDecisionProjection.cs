@@ -12,6 +12,14 @@ internal static class NominalDecisionProjection
         var parameters = new { importId, source, revision, incremental, baselineId, scope = "", previousRevision = revision };
         if (incremental)
         {
+            if (source == JorfConnector.Source && await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                    HasProviderRemovals, parameters, transaction, cancellationToken: token)))
+            {
+                await connection.ExecuteAsync(new CommandDefinition(
+                    CaptureProviderRemovals + CaptureWithdrawnDecisionInputs + QueueWithdrawnCabinetAppointments +
+                    QueueProviderRemovalDatedPositions,
+                    parameters, transaction, cancellationToken: token));
+            }
             await connection.ExecuteAsync(new CommandDefinition(
                 SelectTouchedArticles + AdvanceTextVersions + CaptureCabinetCoverageChanges +
                 CaptureTouchedReferences + CaptureTouchedDecisionNames + RemoveTouchedDecisions +
@@ -417,7 +425,59 @@ internal static class NominalDecisionProjection
         ON CONFLICT DO NOTHING;
 
         CREATE TEMP TABLE nominal_withdrawn_decision ON COMMIT DROP AS
-        """ + "\n" + AffectedWithdrawalDecisions + ";\n" + """
+        """ + "\n" + AffectedWithdrawalDecisions + ";\n" + CaptureWithdrawnDecisionInputs;
+
+    private const string HasProviderRemovals = """
+        SELECT EXISTS (SELECT FROM ingestion.jorf_removed_nominal_object WHERE batch_id = @importId);
+        """;
+
+    private const string CaptureProviderRemovals = """
+        -- Direct references can be waiting for proof even when no decision was projected for the object.
+        INSERT INTO nominal_changed_reference (id)
+        SELECT DISTINCT object_id
+        FROM ingestion.jorf_removed_nominal_object
+        WHERE batch_id = @importId
+        ON CONFLICT DO NOTHING;
+
+        -- Capture affected projected evidence before article replacement changes the projection.
+        CREATE TEMP TABLE nominal_withdrawn_decision ON COMMIT DROP AS
+        WITH removals AS MATERIALIZED (
+            SELECT object_kind, object_id
+            FROM ingestion.jorf_removed_nominal_object
+            WHERE batch_id = @importId
+        ), affected AS (
+            SELECT decision.observation_id
+            FROM removals
+            JOIN read_model.projected_nominal_decision AS decision
+                ON decision.source = @source AND decision.text_id = removals.object_id
+            WHERE removals.object_kind IN ('text_structure', 'text_version')
+            UNION
+            SELECT decision.observation_id
+            FROM removals
+            JOIN read_model.projected_nominal_decision AS decision
+                ON decision.source = @source AND decision.article_id = removals.object_id
+            WHERE removals.object_kind = 'article'
+            UNION
+            -- A removed sibling article can invalidate the signature proof for the complete act.
+            SELECT detail.observation_id
+            FROM removals
+            JOIN ingestion.nominal_decision_observation AS detail
+                ON detail.government_act_article_ids @> ARRAY[removals.object_id] AND detail.government_act_silent
+            WHERE removals.object_kind = 'article'
+        )
+        SELECT decision.observation_id, decision.subject_id, decision.text_id, decision.article_id,
+               decision.normalized_name, detail.decision_kind
+        FROM affected
+        JOIN read_model.projected_nominal_decision AS decision ON decision.observation_id = affected.observation_id
+        JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
+        JOIN ingestion.batch AS proof ON proof.id = detail.batch_id
+        JOIN ingestion.batch AS removal ON removal.id = @importId
+        WHERE decision.source = @source
+          AND coalesce(proof.edition_order, detail.published_on::timestamp) <= removal.edition_order;
+
+        """;
+
+    private const string CaptureWithdrawnDecisionInputs = """
         INSERT INTO nominal_changed_reference (id)
         SELECT reference.id
         FROM nominal_withdrawn_decision AS decision
@@ -450,6 +510,15 @@ internal static class NominalDecisionProjection
             FROM nominal_withdrawn_decision AS decision
             JOIN read_model.cabinet_position_corroboration AS member ON member.appointment_id = decision.observation_id
         ));
+        """;
+
+    private const string QueueProviderRemovalDatedPositions = """
+
+        SELECT knowledge.queue_dated_positions_for_people(ARRAY(
+            SELECT DISTINCT subject_id FROM nominal_withdrawn_decision
+        )) WHERE EXISTS (SELECT FROM nominal_withdrawn_decision);
+
+        DROP TABLE nominal_withdrawn_decision;
         """;
 
     private const string SelectTouchedArticles = """

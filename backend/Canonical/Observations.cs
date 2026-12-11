@@ -21,7 +21,8 @@ internal sealed record ObservationSnapshot(
     DateTime? EditionOrder = null, NominalArticleScope[]? ReplacedArticles = null, string? PublicationScope = null,
     long? ProviderRevision = null, RneEdition? RegistryEdition = null,
     IReadOnlyList<NominalTextScope>? ReplacedNominalTexts = null, string[]? DocumentWithdrawalAliases = null,
-    bool TrackDocumentCorrections = false)
+    bool TrackDocumentCorrections = false,
+    IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects = null)
 {
     public const int ContractVersion = 1;
 }

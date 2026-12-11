@@ -500,6 +500,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var incremental = snapshot.ReplacedArticles is not null;
         if (snapshot.ReplacedNominalTexts is not null && (!incremental || snapshot.Source != JorfConnector.Source))
             throw new InvalidDataException("Seule une archive quotidienne JORF peut modifier le périmètre des versions d’acte.");
+        if (snapshot.RemovedNominalObjects is { Count: > 0 } &&
+            (!incremental || snapshot.Source != JorfConnector.Source || scope.Length != 0))
+            throw new InvalidDataException("Seule une archive quotidienne JORF peut retirer des objets JORF.");
         if (registry)
         {
             var latest = await connection.QuerySingleOrDefaultAsync<RegistryWatermark>(new CommandDefinition(
@@ -542,9 +545,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         }
 
         IReadOnlyList<Coverage> previous = [];
+        var withdrawalsOnly = false;
         if (incremental)
         {
-            await ValidateIncrementalAsync(snapshot, connection, transaction, cancellationToken);
+            withdrawalsOnly = !await ValidateIncrementalAsync(snapshot, connection, transaction, cancellationToken);
+            if (withdrawalsOnly && snapshot.RemovedNominalObjects is not { Count: > 0 })
+                return new SnapshotResult(null, revision, "superseded", 0);
         }
         else if (!rne)
         {
@@ -631,12 +637,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.document_batch_introduction (document_id, batch_id)
             SELECT @documentId, @id WHERE NOT @reusedMainDocument;
             """, new { id, snapshot.Source, acceptedRevision, documentId, ObservationSnapshot.ContractVersion,
-                snapshot.Received, snapshot.Rejected, snapshot.CoverageStart, snapshot.CoverageEnd,
+                Received = withdrawalsOnly ? 0 : snapshot.Received, Rejected = withdrawalsOnly ? 0 : snapshot.Rejected,
+                snapshot.CoverageStart, snapshot.CoverageEnd,
                 mode = incremental ? "incremental" : "snapshot", snapshot.EditionOrder, scope, snapshot.ProviderRevision,
-                nominalTextScopeComplete = snapshot.ReplacedNominalTexts is not null,
+                nominalTextScopeComplete = !withdrawalsOnly && snapshot.ReplacedNominalTexts is not null,
                 reusedMainDocument });
 
-        if (snapshot.ReplacedArticles is { Length: > 0 } articles)
+        if (!withdrawalsOnly && snapshot.ReplacedArticles is { Length: > 0 } articles)
         {
             var scopes = articles.Distinct().ToArray();
             await ExecuteAsync(
@@ -649,7 +656,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                     dates = scopes.Select(item => item.PublishedOn.ToDateTime(TimeOnly.MinValue)).ToArray() });
         }
 
-        if (snapshot.ReplacedNominalTexts is { Count: > 0 } nominalTexts)
+        if (!withdrawalsOnly && snapshot.ReplacedNominalTexts is { Count: > 0 } nominalTexts)
         {
             var texts = nominalTexts.Distinct().ToArray();
             await ExecuteAsync(
@@ -661,7 +668,25 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                     dates = texts.Select(item => item.PublishedOn.ToDateTime(TimeOnly.MinValue)).ToArray() });
         }
 
-        var count = await write(connection, transaction, id, previous, cancellationToken);
+        if (snapshot.RemovedNominalObjects is { Count: > 0 } removals)
+        {
+            var objects = removals.Distinct().ToArray();
+            var kinds = objects.Select(item => item.Kind switch
+            {
+                JorfNominalObjectKind.TextStructure => "text_structure",
+                JorfNominalObjectKind.TextVersion => "text_version",
+                JorfNominalObjectKind.Article => "article",
+                _ => throw new InvalidDataException("Type d’objet JORF retiré inconnu.")
+            }).ToArray();
+            await ExecuteAsync(
+                """
+                INSERT INTO ingestion.jorf_removed_nominal_object (batch_id, object_kind, object_id)
+                SELECT @id, removed.kind, removed.id
+                FROM unnest(@kinds, @objects) AS removed(kind, id)
+                """, new { id, kinds, objects = objects.Select(item => item.Id).ToArray() });
+        }
+
+        var count = withdrawalsOnly ? 0 : await write(connection, transaction, id, previous, cancellationToken);
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
         if (registry)
@@ -831,7 +856,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         }, transaction, cancellationToken: token));
     }
 
-    private static async Task ValidateIncrementalAsync(ObservationSnapshot snapshot, NpgsqlConnection connection,
+    private static async Task<bool> ValidateIncrementalAsync(ObservationSnapshot snapshot, NpgsqlConnection connection,
         NpgsqlTransaction transaction, CancellationToken cancellationToken)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.validate.incremental");
@@ -865,7 +890,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                       AND batch.edition_order = @editionOrder) AS AcceptedMappingRevision
             """, new { snapshot.Source, editionOrder, snapshot.Document.ExternalId, snapshot.Document.Sha256 },
             transaction, cancellationToken: cancellationToken));
-        if (status.StockOrder is null || editionOrder <= status.StockOrder)
+        if (status.StockOrder is null)
         {
             throw new InvalidDataException("L’archive incrémentale doit suivre un stock officiel accepté.");
         }
@@ -877,6 +902,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         if (status.AcceptedMappingRevision is { } accepted && JorfMappingRevision(snapshot.Document.Version) < accepted)
             throw new InvalidDataException("L’édition quotidienne a déjà été collectée par une version plus récente du lecteur JORF.");
+
+        return editionOrder > status.StockOrder.Value;
     }
 
     private static async Task<IReadOnlyList<Coverage>> ValidateSnapshotAsync(ObservationSnapshot snapshot, string scope, NpgsqlConnection connection,

@@ -72,7 +72,8 @@ internal sealed class JorfObservations(JorfConnector connector)
             ReplacedArticles: snapshot.ReplacedArticles?.Select(scope =>
                 new NominalArticleScope(scope.TextId, scope.ArticleId, scope.PublishedOn)).ToArray(),
             ReplacedNominalTexts: snapshot.ReplacedTexts?.Select(scope =>
-                new NominalTextScope(scope.TextId, scope.PublishedOn)).ToArray());
+                new NominalTextScope(scope.TextId, scope.PublishedOn)).ToArray(),
+            RemovedNominalObjects: snapshot.RemovedNominalObjects);
     }
 
     private static DateOnly ReadDate(string value) => DateOnly.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture);

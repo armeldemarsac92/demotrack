@@ -327,13 +327,14 @@ internal sealed partial class CanonicalImports(
 
             foreach (var archive in catalogue.DailyArchives)
             {
-                if (JorfConnector.TryDailyEditionOrder(archive, out var order) &&
-                    (acceptedStock is null || acceptedStock.Withdrawn || order > acceptedStock.EditionOrder))
+                if (JorfConnector.TryDailyEditionOrder(archive, out var order))
                     listed.TryAdd(archive, order);
             }
 
             // Remember the listing even if the advertised stock cannot be imported.
-            if (listed.Count > 0)
+            var announced = listed.Where(item => acceptedStock is null || acceptedStock.Withdrawn ||
+                item.Value > acceptedStock.EditionOrder).ToArray();
+            if (announced.Length > 0)
             {
                 if (lease is not null)
                     await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
@@ -342,7 +343,7 @@ internal sealed partial class CanonicalImports(
                     SELECT archive, edition_order, 'announced'
                     FROM unnest(@archives::text[], @orders::timestamp[]) AS listed(archive, edition_order)
                     ON CONFLICT (archive) DO NOTHING
-                    """, new { archives = listed.Keys.ToArray(), orders = listed.Values.ToArray() },
+                    """, new { archives = announced.Select(item => item.Key).ToArray(), orders = announced.Select(item => item.Value).ToArray() },
                     transaction, cancellationToken: token));
             }
 
@@ -382,10 +383,10 @@ internal sealed partial class CanonicalImports(
                        EXISTS (SELECT FROM ingestion.withdrawn_document AS withdrawn WHERE withdrawn.id = document.id) AS Withdrawn
                 FROM ingestion.batch AS batch
                 JOIN ingestion.document AS document ON document.id = batch.document_id
-                WHERE batch.source = @source AND batch.publication_mode = 'incremental' AND batch.edition_order > @stockOrder;
+                WHERE batch.source = @source AND batch.publication_mode = 'incremental' AND batch.publication_scope = '';
                 SELECT archive, edition_order AS EditionOrder, outcome, last_checked_at AS LastCheckedAt
-                FROM ingestion.collection_jorf_daily_issue WHERE edition_order > @stockOrder;
-                """, new { source = JorfConnector.Source, stockOrder }, cancellationToken: token));
+                FROM ingestion.collection_jorf_daily_issue;
+                """, new { source = JorfConnector.Source }, cancellationToken: token));
             accepted = (await state.ReadAsync<JorfDaily>()).ToArray();
             issues = (await state.ReadAsync<JorfDailyIssue>()).ToDictionary(issue => issue.Archive, StringComparer.Ordinal);
         }
@@ -396,12 +397,17 @@ internal sealed partial class CanonicalImports(
         var acceptedOrders = accepted.Select(daily => daily.EditionOrder).ToHashSet();
         var settledOrders = accepted.Where(daily => daily.Withdrawn || daily.MappingRevision >= JorfConnector.ExtractionVersion)
             .Select(daily => daily.EditionOrder).ToHashSet();
-        var unavailableReplay = accepted.Any(daily => !settledOrders.Contains(daily.EditionOrder) &&
+        var unavailableReplay = accepted.Any(daily => daily.EditionOrder > stockOrder && !settledOrders.Contains(daily.EditionOrder) &&
             !listed.ContainsKey(daily.Archive) && issues.GetValueOrDefault(daily.Archive)?.Outcome != "withdrawn");
-        var pending = listed.Where(item => item.Value > stockOrder && !settledOrders.Contains(item.Value))
-            .Select(item => (Issue: issues[item.Key], Replay: acceptedOrders.Contains(item.Value))).ToArray();
-        var unresolved = issues.Values.Where(issue => !acceptedOrders.Contains(issue.EditionOrder) &&
-            issue.Outcome != "withdrawn" && (issue.Outcome != "announced" || !listed.ContainsKey(issue.Archive)))
+        // An older notice may carry a removal outside the current stock's publication window.
+        var openIssues = issues.Values.Where(issue => !settledOrders.Contains(issue.EditionOrder) &&
+            issue.Outcome is not ("withdrawn" or "covered-by-stock")).ToArray();
+        var pending = openIssues.Where(issue => listed.ContainsKey(issue.Archive) ||
+            (issue.EditionOrder <= stockOrder && issue.Outcome != "archive-unavailable"))
+            .Select(issue => (Issue: issue, Replay: acceptedOrders.Contains(issue.EditionOrder))).ToArray();
+        var unresolved = openIssues.Where(issue =>
+            (issue.EditionOrder <= stockOrder || !acceptedOrders.Contains(issue.EditionOrder)) &&
+            (issue.Outcome != "announced" || !listed.ContainsKey(issue.Archive)))
             .Select(issue => issue.Archive).ToHashSet(StringComparer.Ordinal);
         var untried = pending.Count(item => item.Replay || item.Issue.Outcome == "announced");
         var acceptedInRun = result.Outcome == "accepted";
@@ -425,7 +431,8 @@ internal sealed partial class CanonicalImports(
             {
                 var outcome = error is HttpRequestException ? "archive-unavailable" : "invalid-edition";
                 // Keep the accepted edition's notice state and rotate replay failures behind other work.
-                var recorded = await RecordJorfDailyIssueAsync(archive, order, replay ? null : outcome, lease, token);
+                var recorded = await RecordJorfDailyIssueAsync(archive, order,
+                    replay && order > stockOrder ? null : outcome, lease, token);
                 logger.LogWarning("Archive JORF {Archive} {Outcome} ({ErrorType}).",
                     archive, outcome, error.GetType().Name);
                 if (recorded == "withdrawn")
@@ -435,8 +442,9 @@ internal sealed partial class CanonicalImports(
                 continue;
             }
 
-            if (daily.Outcome == "withdrawn")
-                await RecordJorfDailyIssueAsync(archive, order, daily.Outcome, lease, token);
+            if (daily.Outcome is "withdrawn" or "superseded")
+                await RecordJorfDailyIssueAsync(archive, order,
+                    daily.Outcome == "superseded" ? "covered-by-stock" : daily.Outcome, lease, token);
             unresolved.Remove(archive);
             acceptedInRun |= daily.Outcome == "accepted";
             if (daily.BatchId is not null && daily.Revision > result.Revision)
