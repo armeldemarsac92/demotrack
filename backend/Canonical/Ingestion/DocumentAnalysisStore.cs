@@ -15,14 +15,14 @@ internal enum DocumentAnalysisStartKind
     NoProviderAccess,
     BudgetDeferred,
     TooExpensive,
+    InputTooLarge,
     Withdrawn,
     Superseded,
     RecoveryInputChanged
 }
 
 internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, string ContractVersion, string PromptVersion,
-    string SchemaVersion, string PricingVersion, string RequestSha256, string RequestJson, decimal MaximumCostUsd,
-    long CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
+    string SchemaVersion, long CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
     string DocumentVersion, bool MaySubmit = true)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
@@ -41,11 +41,11 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     public const string BudgetDeferredOutcome = "openai-daily-budget";
 
     public async Task<DocumentAnalysisStart> BeginAsync(EnrichmentClaim claim, DocumentAnalysisInput input,
+        Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<MobilityResponsesRequest?>> prepareRequest,
         CancellationToken token)
     {
-        if (claim.Kind != HatvpMobilityOpinionObservations.Source || input.MaximumCostUsd <= 0m ||
-            string.IsNullOrEmpty(input.DocumentSha256) || string.IsNullOrEmpty(input.DocumentVersion) ||
-            input.RequestSha256 != Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input.RequestJson))))
+        if (claim.Kind != HatvpMobilityOpinionObservations.Source ||
+            string.IsNullOrEmpty(input.DocumentSha256) || string.IsNullOrEmpty(input.DocumentVersion))
             throw new ArgumentException("La soumission documentaire ne correspond pas au contrat de stockage.", nameof(input));
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -101,7 +101,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             """, new { attemptId, claim.LeaseToken, binding.CatalogueObservationId, binding.Kind, binding.RequestKey,
                 binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion });
 
-        var selected = await connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition("""
+        Task<SelectedAttempt?> SelectAsync(string? expectedRequestSha256) =>
+            connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition("""
             SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
                    CASE WHEN attempt.status = 'permanent_failure' THEN attempt.validation_outcome END AS "FailureOutcome",
                    attempt.status,
@@ -115,8 +116,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                    ) AS "OriginLeaseCurrent"
             FROM knowledge.document_analysis_attempt AS attempt
             WHERE attempt.reuse_key = @ReuseKey AND (
-                attempt.status IN ('submission_started', 'outcome_unknown', 'response_received') OR
-                (attempt.status = 'permanent_failure' AND attempt.request_sha256 = @RequestSha256))
+                (@expectedRequestSha256 IS NULL AND attempt.status IN ('submission_started', 'outcome_unknown', 'response_received')) OR
+                (attempt.status = 'permanent_failure' AND attempt.request_sha256 = @expectedRequestSha256))
               AND (NOT @ResumeResponse OR (
                   attempt.id = @recoveryAttempt AND attempt.status = 'response_received'
                   AND EXISTS (
@@ -128,15 +129,31 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                              @CatalogueObservationId, @DocumentSha256, @DocumentVersion)
                   )
               ))
-            ORDER BY (attempt.status = 'permanent_failure')
             LIMIT 1
             FOR UPDATE OF attempt
             """, new
         {
-            input.ReuseKey, input.RequestSha256, claim.ResumeResponse, recoveryAttempt,
+            input.ReuseKey, expectedRequestSha256, claim.ResumeResponse, recoveryAttempt,
             binding.Kind, binding.RequestKey, binding.InputRevision, binding.DocumentaryGeneration,
             binding.CatalogueObservationId, binding.DocumentSha256, binding.DocumentVersion
         }, transaction, cancellationToken: token));
+
+        // A stored response or active submission is independent of the live provider request.
+        // Only a permanent refusal requires matching the exact bytes that would be sent now.
+        var selected = await SelectAsync(expectedRequestSha256: null);
+        MobilityResponsesRequest? request = null;
+        string? requestSha256 = null;
+        if (selected is null && !claim.ResumeResponse)
+        {
+            request = await prepareRequest(connection, transaction, token);
+            if (request is not null)
+            {
+                if (request.MaximumCostUsd <= 0m)
+                    throw new ArgumentException("La soumission documentaire ne correspond pas au contrat de stockage.", nameof(prepareRequest));
+                requestSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(request.Json)));
+                selected = await SelectAsync(requestSha256);
+            }
+        }
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
@@ -160,10 +177,13 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (claim.ResumeResponse)
             return new(DocumentAnalysisStartKind.RecoveryInputChanged);
 
+        if (request is null)
+            return new(DocumentAnalysisStartKind.InputTooLarge);
+
         if (!input.MaySubmit)
             return new(DocumentAnalysisStartKind.NoProviderAccess);
 
-        if (input.MaximumCostUsd > DailyLimitUsd)
+        if (request.MaximumCostUsd > DailyLimitUsd)
             return new(DocumentAnalysisStartKind.TooExpensive);
 
         var budgetDay = await connection.QuerySingleAsync<string>(new CommandDefinition("""
@@ -177,7 +197,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             UPDATE knowledge.document_analysis_daily_budget
             SET reserved_usd = reserved_usd + @MaximumCostUsd
             WHERE budget_day = @budgetDay::date AND settled_usd + reserved_usd + @MaximumCostUsd <= @DailyLimitUsd
-            """, new { budgetDay, input.MaximumCostUsd, DailyLimitUsd });
+            """, new { budgetDay, request.MaximumCostUsd, DailyLimitUsd });
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
@@ -190,7 +210,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                     attempts = GREATEST(0, attempts - 1), lease_token = NULL, lease_expires_at = NULL,
                     analysis_budget_wait_usd = @MaximumCostUsd, analysis_budget_wait_key = @ReuseKey
                 WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
-                """, new { BudgetDeferredOutcome, budgetDay, input.MaximumCostUsd, input.ReuseKey,
+                """, new { BudgetDeferredOutcome, budgetDay, request.MaximumCostUsd, input.ReuseKey,
                     claim.Kind, claim.RequestKey, claim.LeaseToken });
             await transaction.CommitAsync(token);
             return new(DocumentAnalysisStartKind.BudgetDeferred);
@@ -207,12 +227,12 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             """, new
         {
             attemptId, input.ReuseKey, input.Model, input.ContractVersion, input.PromptVersion, input.SchemaVersion,
-            input.PricingVersion, input.RequestSha256, input.RequestJson, claim.Kind, claim.RequestKey, claim.LeaseToken,
-            budgetDay, input.MaximumCostUsd
+            request.PricingVersion, RequestSha256 = requestSha256, RequestJson = request.Json,
+            claim.Kind, claim.RequestKey, claim.LeaseToken, budgetDay, request.MaximumCostUsd
         });
         await BindAsync(attemptId);
         await transaction.CommitAsync(token);
-        return new(DocumentAnalysisStartKind.Submit, new(attemptId, input.RequestJson, null, null));
+        return new(DocumentAnalysisStartKind.Submit, new(attemptId, request.Json, null, null));
     }
 
     public async Task<bool> RecordResponseAsync(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,

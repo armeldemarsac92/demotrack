@@ -7,7 +7,7 @@ using Demotrack.Ingestion;
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpMobilityOpinionConnector connector,
-    MobilityResponsesClient responses, DocumentAnalysisStore analyses, SnapshotStore snapshots, PositionTypeCatalog positionTypes)
+    MobilityResponsesClient responses, DocumentAnalysisStore analyses, SnapshotStore snapshots)
 {
     public const string RecoveryInputChanged = "openai-recovery-input-changed";
     public const string CapturedOutcome = "openai-captured";
@@ -32,18 +32,15 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "unreadable");
 
         var input = MobilityDocumentReading.BuildInput(document);
-        var request = responses.Prepare(input, await positionTypes.ReadAsync(token));
-        if (request is null)
-            return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "input-too-large");
-
         var contract = MobilityDocumentReading.ContractVersion;
         var reuseKey = Hash(JsonSerializer.Serialize(new { contract, approval, input, pilot.ProjectId, pilot.Region }));
         var documentVersion = FormattableString.Invariant($"{MobilityDocumentReading.DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
         var analysisInput = new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,
-            contract, MobilityDocumentReading.InstructionVersion, MobilityDocumentReading.SchemaVersion, request.PricingVersion,
-            Hash(request.Json), request.Json, request.MaximumCostUsd, catalogueObservationId, opinion.OpinionOn,
+            contract, MobilityDocumentReading.InstructionVersion, MobilityDocumentReading.SchemaVersion,
+            catalogueObservationId, opinion.OpinionOn,
             opinion.ReferenceUrl, document.Sha256, documentVersion, MaySubmit: !string.IsNullOrWhiteSpace(pilot.ApiKey));
-        var start = await analyses.BeginAsync(claim, analysisInput, token);
+        var start = await analyses.BeginAsync(claim, analysisInput, async (connection, transaction, cancellationToken) =>
+            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken)), token);
 
         switch (start.Kind)
         {
@@ -55,6 +52,8 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
                 return new EnrichmentResult("openai-outcome-unknown", Continuation: start.Attempt?.Id.ToString());
             case DocumentAnalysisStartKind.TooExpensive:
                 return new EnrichmentResult("openai-too-expensive");
+            case DocumentAnalysisStartKind.InputTooLarge:
+                return new EnrichmentResult("input-too-large");
             case DocumentAnalysisStartKind.NoProviderAccess:
                 return new EnrichmentResult("openai-access-pending", TimeSpan.FromHours(1));
             case DocumentAnalysisStartKind.Withdrawn:
