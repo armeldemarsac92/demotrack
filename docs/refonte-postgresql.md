@@ -2076,6 +2076,16 @@ La lecture isolée des avis a reproduit une interruption pendant la vérificatio
 
 La combinaison avec la sélection limitée aux avis admissibles a d’abord échoué à l’écriture d’un fichier temporaire sur le volume saturé. Un nouveau rejeu, après restauration de la copie dans `/tmp`, a préparé séparément les correspondances exactes de personnes et d’employeurs avant de vérifier le rôle et la visibilité des preuves. Ce rejeu atteint encore le délai de lecture dans `lobbying_mobility_leads`. La collecte des 184 238 entrées est enregistrée, le registre reste sans reçu de projection et les six rapprochements de nomination restent confirmés. Aucune demande d’enrichissement d’employeur liée à ces projets n’a été enregistrée. Seule la réutilisation de la preuve nominale observée est livrée.
 
+### Publication du registre et reprise des suivis
+
+Le projecteur enregistre les deux suivis du registre dans la même transaction que la révision publiée et son reçu. Le worker reprend séparément l’admission des demandes de vérification des SIREN et la recherche des preuves de carrière. Chaque suivi conserve la révision et l’événement d’origine, son compteur d’essais et son échéance dans `collection-status`. Le premier échec reporte le suivant d’une minute, le deuxième de cinq minutes. Le troisième rend l’échec visible dans le même état. Une affiliation officielle susceptible d’entrer en concurrence avec une preuve du registre attend la réconciliation. Sa preuve reste utilisable pour les contrôles d’exclusion et de concurrence pendant cette attente.
+
+Le rejeu du lot réel de 184 238 entrées a publié la révision 1 avec son reçu et les deux suivis. Une consultation de l’API sur une organisation issue du registre renvoie une activité avec sa pièce. Le suivi annuaire, après un premier échec, a ouvert 17 520 demandes de vérification, dont 3 801 issues des inscriptions au registre et 13 719 issues des déclarations de clients. Les six rapprochements de nomination des quatre projets restent confirmés.
+
+Après redémarrage, le worker a terminé le suivi des carrières de cette édition et admis un besoin de preuve pour un employeur. Le worker d’enrichissement a obtenu une réponse de l’Annuaire des entreprises, l’a rattachée à l’admission issue du registre et l’a projetée. L’API de l’unité légale expose la pièce. La demande d’affiliation émise après cette réponse a amené le worker à collecter un document sur le site de l’employeur. Le lot admis conserve l’événement d’admission et trois observations, dont un poste observé en cours.
+
+La projection de ce lot d’affiliation échoue au terme des reprises dans la préparation des pistes de carrière. Le lot et son admission restent conservés sans reçu de projection. Aucun rapprochement de carrière correspondant n’est publié. Le parcours documentaire a été déclenché par le worker à partir du registre et de la réponse juridique. La qualification d’ensemble inclut la reprise opérateur du lot et l’admission du stock JORF depuis l’archive locale.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
