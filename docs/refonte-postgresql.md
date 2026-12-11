@@ -2228,7 +2228,11 @@ Le 11 décembre 2026, une copie de qualification est repartie du stock JORF de 4
 
 Avant la première confirmation de carrière, 19 lots d'avis HATVP avaient reçu leur acquittement. Le contrôle juridique du SIREN et la pièce du site employeur ont été admis par le worker, avec les groupes de preuves exacts et un reçu en génération 0 pour chaque lot. Deux liens d'identité publics en résultent. L'audit ciblé classe les deux premières confirmations comme `documented_automatic`. La comparaison après publication retrouve le même parcours dans le corpus précédent, à partir de la personne du répertoire et de son employeur.
 
-Sur cette copie, les routes API d'identité et de fonctions ont chacune renvoyé HTTP 500 après expiration du délai de lecture PostgreSQL. Le contrôle de publication a retrouvé les deux liens dans le modèle de lecture. La vérification de leur restitution par l'API reste ouverte.
+Après 55 avis traités, cinq personnes avaient une mobilité professionnelle projetée et une nomination de cabinet admissible. Trois noms d'employeur correspondaient à une organisation du répertoire. Une seule piste associait aussi un nom de personne dans l'effectif de l'organisation et une preuve d'unité légale. Elle concernait le parcours déjà confirmé. Ce relevé porte sur les avis déjà projetés. Le worker a poursuivi la file ordinaire.
+
+Les routes API d'identité et de fonctions ont dépassé leur délai de lecture PostgreSQL pendant le traitement de la file. Une sauvegarde de ce rejeu a été restaurée sur une instance isolée, sans worker. L'API a restitué trois fonctions du profil canonique et le lien de carrière de chacun de ses deux alias. Chaque lien a présenté neuf pièces avec URL, repère et empreinte, issues des avis HATVP, du JORF, du répertoire des représentants d'intérêts, du registre des entreprises et du site employeur. La route d'identité du profil canonique a encore renvoyé HTTP 500 après expiration du délai de lecture.
+
+Sur l'instance isolée, le retrait du document employeur avec la commande applicative a retiré les deux liens du modèle de lecture et les a rendus inaccessibles via l'API. Une fonction et le lien nominal de la nomination sont restés attachés au profil. Le lot employeur et son reçu ont été conservés. La reconstruction du lot donne le même résultat et les deux liens restent retirés.
 
 ### Intégration du comité syndical de Morbihan Énergies
 
