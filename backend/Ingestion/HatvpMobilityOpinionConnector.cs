@@ -81,6 +81,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string EndOfSecondParagraph = @"(?= I\. La saisine\b|(?: 1)?\z)";
     private const string PlannedNamedOrganization = $@"(?<company>(?<type>(?-i:Fédération|Association)) (?<name>\p{{L}}{OrganizationNameCharacters}{{0,106}}[\p{{L}}\p{{M}}\p{{Nd}}]))";
     private const string PlannedTitle = @"(?<title>\p{L}[\p{L}\p{M}\p{Nd}' &-]{1,149})(?<scope> \(périmètre \p{L}[\p{L}\p{M}' -]{0,40}\))?";
+    private const string ProjectTiming = @"(?:(?<projectTiming>désormais|à présent) )?";
+    private const string SecondParagraphIntent = $@"(?<subject>l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) (?:souhaite(?:rait)?|envisage(?:rait)?|projette(?:rait)?)";
     private const string DirectorPortfolioPart = $@"{PortfolioPreposition}(?!et\b){PortfolioWord}(?: (?!et\b){PortfolioWord}){{0,6}}";
     private const string CoordinatedDirectorTitle = $@"(?<title>(?<coordinatedTitle>{Director} {DirectorPortfolioPart}(?:, {DirectorPortfolioPart}){{1,5}}(?: et {DirectorPortfolioPart})?))";
     private const string CompanySector = $@"{PortfolioWord}(?: {PortfolioWord}){{0,20}}";
@@ -447,7 +449,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                     move = ReadPlannedMove(secondProject, "Page 1, paragraphe 2, phrase 1");
                 }
             }
-            else if (!(hasSecondParagraph && SecondParagraphProjectOpening().IsMatch(text, secondStart)) &&
+            else if (!(hasSecondParagraph && SecondParagraphIntentOpening().IsMatch(text, secondStart)) &&
                 !MoveIntent().IsMatch(string.Join(' ', sentences[..^1])))
             {
                 var planned = MatchPlannedSentence(sentences[^1].Trim(), allowRoleBeforeCompany: true);
@@ -883,18 +885,18 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         var employerFirstAcronym = match.Groups["employerFirstAcronym"];
         var typedEmployerFirstAcronym = employerFirstAcronym.Success && (collective || typedCompany);
         var organizationAcronym = typedEmployerFirstAcronym ? employerFirstAcronym : match.Groups["organizationAcronym"];
+        var requiresUnqualifiedProject = IsDescribedCompanyProject(match) || match.Groups["projectTiming"].Success;
+        var competingTitles = MultipleOfficeTitles().IsMatch(title) || SequentialProjectTitles().IsMatch(title);
         return AmbiguousCompany().IsMatch(company) || (name.Success && GenericOrganizationName().IsMatch(name.Value.Trim())) ||
             (match.Groups["associationDescription"].Success && type.Value != "Association") ||
             (match.Groups["groupDescription"].Success && organizationType != "groupement d'intérêt économique") ||
             (match.Groups["companyDescription"].Success && !typedCompany) ||
             (match.Groups["coordinatedTitle"].Success && (!typedCompany || !match.Groups["specialization"].Success)) ||
-            (IsDescribedCompanyProject(match) && (GenericOrganizationName().IsMatch(company.TrimEnd('+').TrimEnd()) ||
-                DescribedProjectQualification().IsMatch($"{company} {scopedTitle} {description.Value}") ||
-                MultipleOfficeTitles().IsMatch(title) || SequentialProjectTitles().IsMatch(title))) ||
+            (requiresUnqualifiedProject && (GenericOrganizationName().IsMatch(company.TrimEnd('+').TrimEnd()) ||
+                DescribedProjectQualification().IsMatch($"{company} {scopedTitle} {description.Value}") || competingTitles)) ||
             (sectorLink.Success && MultipleOfficeTitles().IsMatch(description.Value)) ||
             (collective && (GenericOrganizationName().IsMatch(company) || EmploymentQualification().IsMatch(company) ||
-                MoveIntent().IsMatch(company) || OtherMove().IsMatch(company) || MultipleOfficeTitles().IsMatch(title) ||
-                SequentialProjectTitles().IsMatch(title))) ||
+                MoveIntent().IsMatch(company) || OtherMove().IsMatch(company) || competingTitles)) ||
             GenericPlannedTitle().IsMatch(title) ||
             MoveIntent().IsMatch($"{scopedTitle} {description.Value}") || OtherMove().IsMatch($"{scopedTitle} {descriptionWithoutSectorLink}")
             ? null : new HatvpPlannedMove(scopedTitle, typedEmployerFirstAcronym ? company : company + legacySuffix,
@@ -1127,7 +1129,10 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex EmploymentQualification();
 
-    [GeneratedRegex($@"\G(?<subject>l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) (?:souhaite(?:rait)?|envisage(?:rait)?|projette(?:rait)?) (?:de |d')?(?:rejoindre|intégrer|occuper|exercer|devenir)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex($@"\G{SecondParagraphIntent}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex SecondParagraphIntentOpening();
+
+    [GeneratedRegex($@"\G{SecondParagraphIntent} {ProjectTiming}(?:de |d')?(?:rejoindre|intégrer|occuper|exercer|devenir)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SecondParagraphProjectOpening();
 
     [GeneratedRegex($@"\A(?:Le|La) ministre {Portfolio} {ReferralRequest}\z",
@@ -1225,7 +1230,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SameNamedCabinetFunctions();
 
-    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre (?:la {PlannedOrganizationType} (?<company>{OrganizationName}(?: ?\+)?)|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization}|le {PlannedCollectiveType} {PlannedOrganization})" +
+    [GeneratedRegex($@"\A(?<subject>.+?) souhaite {ProjectTiming}rejoindre (?:la {PlannedOrganizationType} (?<company>{OrganizationName}(?: ?\+)?)|(?:la |l'(?=(?-i:Association) )){PlannedNamedOrganization}|le {PlannedCollectiveType} {PlannedOrganization})" +
         $@"(?<acronym> \((?<employerFirstAcronym>{Acronym})\))?(?:, (?<description>(?:(?<specialization>(?:agence )?spécialisée (?:dans|en))|dont l'objet social est|" +
         $@"(?<associationDescription>association professionnelle qui)) {OrganizationNameCharacters}{{1,180}}|" +
         $@"(?<companyDescription>intervenant dans le secteur (?:du conseil en )?{CompanySector})|" +
@@ -1233,7 +1238,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlannedSentence();
 
-    [GeneratedRegex($@"\A(?<subject>.+?) souhaite rejoindre, en qualité de {PlannedTitle}, la {PlannedOrganizationType} " +
+    [GeneratedRegex($@"\A(?<subject>.+?) souhaite {ProjectTiming}rejoindre, en qualité de {PlannedTitle}, la {PlannedOrganizationType} " +
         $@"(?<company>(?-i:\p{{Lu}})(?:(?! (?:à (?:compter|partir) (?:du|de)|avec effet (?:au|à)|au plus tard|sous réserve|pour une durée|en cas de)\b){OrganizationNameCharacters}){{1,119}})" +
         $@"(?: \((?<organizationAcronym>(?-i:[A-Z][A-Z0-9]{{1,11}}))\))?(?:, (?<description>" +
         $@"spécialisée (?:dans|en) (?:{OrganizationNameCharacters}{{1,180}}|{CompanySectorList})|(?<companyDescription>cabinet de conseil en {CompanySector})))?\.\z",

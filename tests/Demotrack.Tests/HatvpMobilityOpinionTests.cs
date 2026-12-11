@@ -135,7 +135,7 @@ public sealed class HatvpMobilityOpinionTests
     public void KeepsTheOfficeButSuppressesTheCompetingProjectAcrossPages()
     {
         const string pageOneProject = "Madame Jeanne Durand souhaite rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations.";
-        const string pageTwoProject = "2. Madame Jeanne Durand souhaite rejoindre la société anonyme Atelier Sud en qualité de directrice des opérations.";
+        const string pageTwoProject = "2. Madame Jeanne Durand souhaite désormais rejoindre la société anonyme Atelier Sud en qualité de directrice des opérations.";
         var firstPage = PaginatedCabinetIntroduction + "\n" + pageOneProject;
 
         var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(firstPage,
@@ -465,7 +465,9 @@ public sealed class HatvpMobilityOpinionTests
 
     [Theory]
     [InlineData(true, "L’intéressée souhaite rejoindre, en qualité de consultante en affaires publiques, la société anonyme Atelier Nord SA, cabinet de conseil en relations publiques et en communication.", "consultante en affaires publiques", "Atelier Nord SA", "société anonyme")]
+    [InlineData(true, "L’intéressée souhaite désormais rejoindre, en qualité de consultante en affaires publiques, la société anonyme Atelier Nord SA, cabinet de conseil en relations publiques et en communication.", "consultante en affaires publiques", "Atelier Nord SA", "société anonyme")]
     [InlineData(false, "L’intéressée souhaite rejoindre la société par actions simplifiée (SAS) Atelier Nord, intervenant dans le secteur du conseil en communication et en relations publiques, en qualité de consultante en affaires publiques.", "consultante en affaires publiques", "Atelier Nord", "société par actions simplifiée")]
+    [InlineData(false, "L’intéressée souhaite à présent rejoindre la société par actions simplifiée (SAS) Atelier Nord, intervenant dans le secteur du conseil en communication et en relations publiques, en qualité de consultante en affaires publiques.", "consultante en affaires publiques", "Atelier Nord", "société par actions simplifiée")]
     [InlineData(true, "L’intéressée souhaite rejoindre, en qualité de directrice des relations institutionnelles, la société Atelier Nord, spécialisée dans la navigation, la location, ainsi que l’entretien et la réparation de bateaux.", "directrice des relations institutionnelles", "Atelier Nord", "société")]
     [InlineData(false, "L’intéressée souhaite rejoindre la société par actions simplifiée Atelier Nord, spécialisée dans la distribution de matériel médical, en qualité de directrice de la stratégie, de la communication et des partenariats.", "directrice de la stratégie, de la communication et des partenariats", "Atelier Nord", "société par actions simplifiée")]
     public void ReadsDescribedCompanyProjectsAsRestrictedPlans(bool separateParagraph, string project, string title, string company, string type)
@@ -496,10 +498,28 @@ public sealed class HatvpMobilityOpinionTests
     [InlineData("souhaite rejoindre la société par actions simplifiée Atelier Nord, spécialisée dans la distribution de matériel médical, en qualité de directrice de la stratégie, de la communication et responsable des partenariats")]
     [InlineData("souhaite rejoindre la société par actions simplifiée Atelier Nord, spécialisée dans la distribution de matériel médical, en qualité de directrice de la stratégie, de la communication et consultante indépendante")]
     [InlineData("souhaite rejoindre, en qualité de consultante, la société Atelier Nord, spécialisée dans la navigation, la location, ainsi que créer un cabinet indépendant")]
+    [InlineData("souhaite à présent rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations puis de consultante")]
+    [InlineData("souhaite à présent rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations à compter du 1er août 2027")]
+    [InlineData("souhaite désormais rejoindre la société anonyme Atelier Nord en qualité de directrice des opérations si le contrat est signé")]
     public void RejectsCoordinatedProjectsWithAnAmbiguousScopeOrAStartDate(string project)
     {
         var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(
             DescribedCompanyProjectPage($" L’intéressée {project}"), Number, OpinionOn));
+        Assert.Null(subject.PlannedMove);
+    }
+
+    [Theory]
+    [InlineData("souhaite, à présent, rejoindre la société anonyme Atelier Sud en qualité de directrice des opérations", false)]
+    [InlineData("souhaite désormais", true)]
+    public void DoesNotInferTheFirstProjectWhenTheSecondParagraphOpensWithAnotherIntention(string intention, bool endsAtPageBoundary)
+    {
+        var page = DescribedCompanyProjectPage(" L’intéressée souhaite rejoindre la société anonyme Atelier Nord en qualité de consultante." +
+            $" 2. L’intéressée {intention}");
+        if (endsAtPageBoundary)
+            page = page[..^".\nI. La saisine".Length];
+
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+        Assert.Single(subject.Offices);
         Assert.Null(subject.PlannedMove);
     }
 
