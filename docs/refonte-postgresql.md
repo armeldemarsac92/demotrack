@@ -2040,6 +2040,8 @@ Le 11 décembre 2026, le binaire Release de `3cae773` a été exécuté sur une 
 
 La commande applicative a remis en file l’événement de la révision 10, qui contient le stock lu par le lecteur 23. Le worker l’a repris mais a de nouveau atteint le délai de lecture dans la préparation des preuves nominatives. L’échec de projection est enregistré, sans reçu. La révision 9 reste publiée. Les 15 rapprochements de carrière confirmés sont restés dans le même état, sans nouvelle transition ni première confirmation. Les 7 457 réexamens nominatifs historiques restent en attente. L’extraction du stock avec le lecteur 24 a été vérifiée séparément, sans validation de sa projection sur ce corpus.
 
+Un deuxième essai a chargé les preuves par groupes de 64 identités, puis arbitré tous les candidats dans la même transaction. Sur PostgreSQL isolé, le contrôle d’un groupe d’homonymes réparti sur deux lots a différé les deux concurrents. Une édition concurrente a déclenché une reprise uniquement lorsque sa source pouvait modifier les preuves. Sur la copie intégrale, un appel de chargement a encore dépassé le délai de lecture après découpage. La révision 10 a échoué sans reçu. Les 15 rapprochements confirmés et les 7 457 réexamens en attente ont été conservés. Le découpage essayé n’est pas livré.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
