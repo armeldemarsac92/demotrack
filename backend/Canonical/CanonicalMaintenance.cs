@@ -850,8 +850,9 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     private static Task RefreshScopedIdentityWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string source, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition("""
-        SELECT read_model.refresh_scoped_identity_representatives(ARRAY(
-            SELECT identity.entity_id
+        -- Select the scoped representatives before testing visibility by observation ID.
+        WITH scoped AS MATERIALIZED (
+            SELECT identity.entity_id, identity.observation_id
             FROM read_model.projected_identity AS identity
             JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (identity.source, identity.revision)
             -- HATVP already holds the resolution lock. Its withdrawals only change HATVP visibility,
@@ -860,7 +861,10 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                     SELECT FROM knowledge.scope_projection WHERE source = identity.source
                   )))
               AND (@source <> 'hatvp' OR identity.source = @source)
-              AND NOT EXISTS (SELECT FROM ingestion.public_observation WHERE id = identity.observation_id)
+        )
+        SELECT read_model.refresh_scoped_identity_representatives(ARRAY(
+            SELECT scoped.entity_id FROM scoped
+            WHERE NOT EXISTS (SELECT FROM ingestion.public_observation_by_id(scoped.observation_id))
         ));
         """, new { source }, transaction, cancellationToken: token));
 
