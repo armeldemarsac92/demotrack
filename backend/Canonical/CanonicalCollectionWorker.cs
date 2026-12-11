@@ -205,7 +205,17 @@ internal sealed class CanonicalCollectionWorker(
         }
         catch (Exception error)
         {
-            return ClassifyFailure(error, lease.Attempts);
+            var completion = ClassifyFailure(error, lease.Attempts);
+            HttpRequestError? transportError = error switch
+            {
+                HttpRequestException request => request.HttpRequestError,
+                HttpIOException transport => transport.HttpRequestError,
+                _ => null
+            };
+            logger.LogWarning("Collecte {Source}, tentative {Attempt}, état {Outcome}. Exception {ErrorType}, transport {TransportError}, HTTP {StatusCode}.",
+                lease.Source, lease.Attempts, completion.Outcome, error.GetType().Name, transportError,
+                (error as HttpRequestException)?.StatusCode);
+            return completion;
         }
     }
 
