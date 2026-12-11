@@ -25,22 +25,24 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             return new EnrichmentResult(result.Outcome, claim.ResumeResponse ? null : TimeSpan.FromDays(7));
         }
 
-        if (document is null || pilot.Authorize(document) is not { } approval)
+        if (document is null || pilot.Authorize(document) is not { Approval: var approval, ExcerptInput: var excerptInput })
             return claim.ResumeResponse ? new EnrichmentResult(RecoveryInputChanged)
                 : new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
-        if (document.Pages.Any(string.IsNullOrWhiteSpace))
+        var isExcerpt = excerptInput is not null;
+        if (!isExcerpt && document.Pages.Any(string.IsNullOrWhiteSpace))
             return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "unreadable");
 
-        var input = MobilityDocumentReading.BuildInput(document);
-        var contract = MobilityDocumentReading.ContractVersion;
+        var input = excerptInput ?? MobilityDocumentReading.BuildInput(document);
+        var contract = isExcerpt ? MobilityDocumentReading.ExcerptContractVersion : MobilityDocumentReading.ContractVersion;
+        var promptVersion = isExcerpt ? MobilityDocumentReading.ExcerptInstructionVersion : MobilityDocumentReading.InstructionVersion;
         var reuseKey = Hash(JsonSerializer.Serialize(new { contract, approval, input, pilot.ProjectId, pilot.Region }));
         var documentVersion = FormattableString.Invariant($"{MobilityDocumentReading.DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
         var analysisInput = new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,
-            contract, MobilityDocumentReading.InstructionVersion, MobilityDocumentReading.SchemaVersion,
+            contract, promptVersion, MobilityDocumentReading.SchemaVersion,
             catalogueObservationId, opinion.OpinionOn,
             opinion.ReferenceUrl, document.Sha256, documentVersion, MaySubmit: !string.IsNullOrWhiteSpace(pilot.ApiKey));
         var start = await analyses.BeginAsync(claim, analysisInput, async (connection, transaction, cancellationToken) =>
-            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken)), token);
+            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken), isExcerpt), token);
 
         switch (start.Kind)
         {

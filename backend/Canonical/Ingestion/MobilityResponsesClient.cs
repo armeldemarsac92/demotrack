@@ -18,12 +18,12 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
     private const int MaxRequestBytes = 64 * 1024;
     private const int InputFramingAllowance = 8192;
 
-    public MobilityResponsesRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types)
+    public MobilityResponsesRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types, bool isExcerpt = false)
     {
         var json = JsonSerializer.Serialize(new
         {
             model = Model,
-            instructions = MobilityDocumentReading.Instructions,
+            instructions = isExcerpt ? MobilityDocumentReading.ExcerptInstructions : MobilityDocumentReading.Instructions,
             input = MobilityDocumentReading.BuildProviderInput(input, types),
             store = false,
             background = false,

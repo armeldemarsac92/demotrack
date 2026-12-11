@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
@@ -16,7 +17,9 @@ internal sealed record MobilityPublicPassage(int Page, int StartUtf8Offset, int 
 internal static partial class MobilityDocumentReading
 {
     public const string ContractVersion = "hatvp-mobility-observations-v4";
+    public const string ExcerptContractVersion = "hatvp-mobility-observations-v4-excerpt";
     public const string InstructionVersion = "4";
+    public const string ExcerptInstructionVersion = "5";
     public const string SchemaVersion = "6";
     // Document identity persists across provider prompt and schema versions.
     public const string DocumentVersionPrefix = "responses:2:3:";
@@ -85,6 +88,22 @@ internal static partial class MobilityDocumentReading
         l'attribution reste incomplète. Seule findings comporte des observations admises.
         """;
 
+    public const string ExcerptInstructions = Instructions + "\n\n" + """
+        L'entrée fournit uniquement les extraits indiqués dans excerpts. Chaque extrait porte le
+        numéro de page d'origine (page) et le décalage UTF-8 de son premier octet dans le texte de
+        cette page (start_utf8_offset). Une citation doit être entièrement contenue dans un seul
+        extrait. Renseigne toujours son décalage UTF-8 absolu dans la page d'origine en ajoutant
+        le décalage de l'extrait au nombre d'octets UTF-8 avant la citation dans son texte.
+        Ne reconstitue pas les parties absentes et ne raccorde pas deux extraits d'une même page.
+
+        Pour cette entrée, évalue coverage et issue sur les seuls extraits fournis. Donne chaque
+        numéro de page lu une seule fois. Utilise findings si les extraits suffisent à établir au
+        moins une fonction. Utilise no_findings si les extraits lisibles ne documentent aucune
+        fonction ni projet. Utilise incomplete si un passage manque pour interpréter une fonction
+        ou l'attribuer. Ces résultats ne décrivent que les extraits transmis.
+        """;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly JsonSerializerOptions Wire = new()
     {
         TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
@@ -100,6 +119,75 @@ internal static partial class MobilityDocumentReading
     public static string BuildInput(MobilityDocumentReadingDocument document) =>
         JsonSerializer.Serialize(Input(document.Opinion, document.Pages), Wire);
 
+    public static string? BuildInput(MobilityDocumentReadingDocument document,
+        IReadOnlyList<MobilityPublicPassage> transferPassages, IReadOnlyList<MobilityPublicPassage> publicPassages)
+    {
+        if (transferPassages.Count == 0)
+            return null;
+
+        var excerpts = new List<ReadingExcerpt>(transferPassages.Count);
+        foreach (var group in transferPassages.OrderBy(passage => passage.Page).ThenBy(passage => passage.StartUtf8Offset)
+                     .GroupBy(passage => passage.Page))
+        {
+            if (group.Key < 1 || group.Key > document.Pages.Count)
+                return null;
+
+            byte[] page;
+            try
+            {
+                page = StrictUtf8.GetBytes(document.Pages[group.Key - 1]);
+            }
+            catch (EncoderFallbackException)
+            {
+                return null;
+            }
+
+            var end = 0;
+            foreach (var passage in group)
+            {
+                if (!ValidRange(page, passage) || passage.StartUtf8Offset < end)
+                    return null;
+
+                end = passage.EndUtf8Offset;
+                excerpts.Add(new ReadingExcerpt(passage.Page, passage.StartUtf8Offset,
+                    StrictUtf8.GetString(page, passage.StartUtf8Offset, end - passage.StartUtf8Offset)));
+            }
+
+            if (publicPassages.Any(passage => passage.Page == group.Key &&
+                (!ValidRange(page, passage) || !Covers(group, passage))))
+                return null;
+        }
+
+        if (publicPassages.Any(passage => !excerpts.Any(excerpt => excerpt.Page == passage.Page)))
+            return null;
+
+        return JsonSerializer.Serialize(Input(document.Opinion, excerpts: excerpts.ToArray()), Wire);
+    }
+
+    private static bool ValidRange(byte[] page, MobilityPublicPassage passage) =>
+        passage.StartUtf8Offset >= 0 && passage.EndUtf8Offset > passage.StartUtf8Offset &&
+        passage.EndUtf8Offset <= page.Length && IsUtf8Boundary(page, passage.StartUtf8Offset) &&
+        IsUtf8Boundary(page, passage.EndUtf8Offset);
+
+    private static bool IsUtf8Boundary(byte[] page, int offset) =>
+        offset == page.Length || (page[offset] & 0xC0) != 0x80;
+
+    private static bool Covers(IEnumerable<MobilityPublicPassage> excerpts, MobilityPublicPassage passage)
+    {
+        var coveredThrough = passage.StartUtf8Offset;
+        foreach (var excerpt in excerpts)
+        {
+            if (excerpt.StartUtf8Offset > coveredThrough)
+                return false;
+
+            coveredThrough = Math.Max(coveredThrough, excerpt.EndUtf8Offset);
+            if (coveredThrough >= passage.EndUtf8Offset)
+                return true;
+        }
+
+        return false;
+    }
+
     public static string BuildProviderInput(string input, IReadOnlyList<PositionTypeOption> types)
     {
         var data = JsonNode.Parse(input)!.AsObject();
@@ -107,9 +195,10 @@ internal static partial class MobilityDocumentReading
         return data.ToJsonString();
     }
 
-    private static ReadingInput Input(EthicsOpinionObservation opinion, IReadOnlyList<string> pages) =>
+    private static ReadingInput Input(EthicsOpinionObservation opinion, IReadOnlyList<string>? pages = null,
+        ReadingExcerpt[]? excerpts = null) =>
         new(opinion.Evidence.Document?.Producer ?? "HATVP", opinion.Number, opinion.OpinionOn, opinion.Category,
-            pages.Select((page, index) => new ReadingPage(index + 1, page)).ToArray());
+            pages?.Select((page, index) => new ReadingPage(index + 1, page)).ToArray(), excerpts);
 
     public static JsonElement BuildSchema(IReadOnlyList<PositionTypeOption> types)
     {
@@ -173,8 +262,10 @@ internal static partial class MobilityDocumentReading
     };
 
     private sealed record ReadingInput(string Producer, string OpinionNumber, DateOnly OpinionOn, string Category,
-        ReadingPage[] Pages);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReadingPage[]? Pages,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReadingExcerpt[]? Excerpts);
     private sealed record ReadingPage(int Page, string Text);
+    private sealed record ReadingExcerpt(int Page, int StartUtf8Offset, string Text);
     private sealed record ReadingEnvelope(ReadingIssue Issue, ReadingCoverage Coverage, ReadingObservation[] Observations);
     private sealed record ReadingCoverage(int[] Pages, string? Reason);
     private sealed record ReadingCitation(int Page, string Quote, int? StartUtf8Offset);

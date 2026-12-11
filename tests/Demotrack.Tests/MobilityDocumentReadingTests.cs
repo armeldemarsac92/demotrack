@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -107,6 +109,100 @@ public sealed class MobilityDocumentReadingTests
         var option = Assert.Single(providerInput.RootElement.GetProperty("position_types").EnumerateArray());
         Assert.Equal(code, option.GetProperty("code").GetString());
         Assert.Equal(label, option.GetProperty("label").GetString());
+    }
+
+    [Fact]
+    public void Full_transfer_preserves_the_original_input_instructions_and_approval_shape()
+    {
+        using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
+        var document = Document();
+        var settings = ApprovalSettings(document);
+        var pilot = new MobilityReadingPilot(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), dataSource);
+        var approval = Assert.IsType<MobilityAuthorizedTransfer>(pilot.Authorize(document));
+        var input = MobilityDocumentReading.BuildInput(document);
+        var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
+        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(input, []));
+        using var body = JsonDocument.Parse(request.Json);
+
+        Assert.Null(approval.ExcerptInput);
+        Assert.Equal("""{"Reference":"review-1","HolderName":"Camille Exemple","PublicPassages":[{"Page":1,"StartUtf8Offset":0,"EndUtf8Offset":6}]}""",
+            JsonSerializer.Serialize(approval.Approval));
+        Assert.Equal("""{"producer":"HATVP","opinion_number":"2025-12","opinion_on":"2025-02-01","category":"Reconversion professionnelle (resp.)","pages":[{"page":1,"text":"Page 1"},{"page":2,"text":"Page 2"}]}""",
+            input);
+        Assert.Equal("hatvp-mobility-observations-v4", MobilityDocumentReading.ContractVersion);
+        Assert.Equal("4", MobilityDocumentReading.InstructionVersion);
+        Assert.Equal(MobilityDocumentReading.Instructions, body.RootElement.GetProperty("instructions").GetString());
+    }
+
+    [Fact]
+    public void Excerpt_transfer_sends_only_approved_text_with_original_page_and_byte_coordinates()
+    {
+        const string expectedInput = """
+            {"producer":"HATVP","opinion_number":"2025-12","opinion_on":"2025-02-01","category":"Reconversion professionnelle (resp.)","excerpts":[{"page":1,"start_utf8_offset":4,"text":"\u00C0vis"},{"page":1,"start_utf8_offset":20,"text":"r\u00F4le."},{"page":3,"start_utf8_offset":0,"text":"Projet"}]}
+            """;
+        using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
+        var document = Document() with { Pages = ["gap Àvis [retiré] rôle.", "", "Projet et remarque privée."] };
+        var settings = ApprovalSettings(document);
+        AddExcerptSettings(settings, expectedInput);
+        AddPassage(settings, "TransferPassages:1", page: 1, start: 20, end: 26);
+        AddPassage(settings, "TransferPassages:2", page: 1, start: 4, end: 9);
+        AddPassage(settings, "PublicPassages:0", page: 1, start: 20, end: 26);
+        var pilot = new MobilityReadingPilot(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), dataSource);
+        var transfer = Assert.IsType<MobilityAuthorizedTransfer>(pilot.Authorize(document));
+        Assert.Equal(expectedInput, transfer.ExcerptInput);
+
+        var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
+        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(transfer.ExcerptInput!, [], isExcerpt: true));
+        using var body = JsonDocument.Parse(request.Json);
+        using var providerInput = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
+        Assert.Equal(MobilityDocumentReading.ExcerptInstructions, body.RootElement.GetProperty("instructions").GetString());
+        Assert.Equal("Haute Autorité pour la transparence de la vie publique",
+            body.RootElement.GetProperty("metadata").GetProperty("source").GetString());
+        Assert.Equal(["producer", "opinion_number", "opinion_on", "category", "excerpts", "position_types"],
+            providerInput.RootElement.EnumerateObject().Select(field => field.Name));
+        using var approvedInput = JsonDocument.Parse(expectedInput);
+        Assert.True(JsonElement.DeepEquals(approvedInput.RootElement.GetProperty("excerpts"),
+            providerInput.RootElement.GetProperty("excerpts")));
+    }
+
+    [Theory]
+    [InlineData("TransferMode", "unknown")]
+    [InlineData("TransferMode", null)]
+    [InlineData("TransferSha256", null)]
+    [InlineData("TransferSha256", "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")]
+    [InlineData("ApprovedSha256", null)]
+    [InlineData("TransferAuthorization", null)]
+    [InlineData("TransferPassages:0:StartUtf8Offset", null)]
+    [InlineData("TransferPassages:0:Page", "4")]
+    [InlineData("PublicPassages:0:Page", "1")]
+    public void Invalid_excerpt_authorization_does_not_fall_back_to_full_transfer(string field, string? value)
+    {
+        const string expectedInput = """
+            {"producer":"HATVP","opinion_number":"2025-12","opinion_on":"2025-02-01","category":"Reconversion professionnelle (resp.)","excerpts":[{"page":3,"start_utf8_offset":0,"text":"Projet"}]}
+            """;
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
+        var document = Document() with { Pages = ["Page 1", "", "Projet et suite."] };
+        var settings = ApprovalSettings(document);
+        AddExcerptSettings(settings, expectedInput);
+        AddPassage(settings, "PublicPassages:0", page: 3, start: 0, end: 6);
+        settings["Canonical:MobilityReadingPilot:" + field] = value;
+        var pilot = new MobilityReadingPilot(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), dataSource);
+
+        Assert.Null(pilot.Authorize(document));
+    }
+
+    [Fact]
+    public void Excerpt_ranges_require_whole_utf8_characters_and_continuous_public_coverage()
+    {
+        var document = Document() with { Pages = ["Ééxéy"] };
+        Assert.NotNull(MobilityDocumentReading.BuildInput(document, [new(1, 0, 2), new(1, 2, 4)], [new(1, 0, 4)]));
+        Assert.Null(MobilityDocumentReading.BuildInput(document, [new(1, 1, 4)], []));
+        Assert.Null(MobilityDocumentReading.BuildInput(document, [new(1, 0, 3)], []));
+        Assert.Null(MobilityDocumentReading.BuildInput(document, [new(1, 0, 4), new(1, 2, 5)], []));
+        Assert.Null(MobilityDocumentReading.BuildInput(document, [new(1, 0, 4), new(1, 5, 7)], [new(1, 0, 7)]));
+        Assert.Null(MobilityDocumentReading.BuildInput(document, [new(1, 0, 8), new(1, 7, 9)], []));
     }
 
     [Theory]
@@ -234,6 +330,37 @@ public sealed class MobilityDocumentReadingTests
             }
         }
     });
+
+    private static Dictionary<string, string?> ApprovalSettings(MobilityDocumentReadingDocument document)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["Canonical:MobilityReadingPilot:Database"] = "demotrack_qualification",
+            ["Canonical:MobilityReadingPilot:RequestKey"] = document.Opinion.Evidence.ExternalId,
+            ["Canonical:MobilityReadingPilot:ApprovedSha256"] = document.Sha256,
+            ["Canonical:MobilityReadingPilot:TransferAuthorization"] = "review-1",
+            ["Canonical:MobilityReadingPilot:HolderName"] = "Camille Exemple",
+            ["Canonical:MobilityReadingPilot:ProjectId"] = "proj_test",
+            ["Canonical:MobilityReadingPilot:Region"] = "Global"
+        };
+        AddPassage(settings, "PublicPassages:0", page: 1, start: 0, end: 6);
+        return settings;
+    }
+
+    private static void AddExcerptSettings(Dictionary<string, string?> settings, string input)
+    {
+        settings["Canonical:MobilityReadingPilot:TransferMode"] = "Excerpt";
+        settings["Canonical:MobilityReadingPilot:TransferSha256"] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+        AddPassage(settings, "TransferPassages:0", page: 3, start: 0, end: 6);
+    }
+
+    private static void AddPassage(Dictionary<string, string?> settings, string field, int page, int start, int end)
+    {
+        var key = "Canonical:MobilityReadingPilot:" + field;
+        settings[key + ":Page"] = FormattableString.Invariant($"{page}");
+        settings[key + ":StartUtf8Offset"] = FormattableString.Invariant($"{start}");
+        settings[key + ":EndUtf8Offset"] = FormattableString.Invariant($"{end}");
+    }
 
     private static MobilityDocumentReadingDocument Document()
     {

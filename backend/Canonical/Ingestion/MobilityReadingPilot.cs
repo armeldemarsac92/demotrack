@@ -1,9 +1,13 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record MobilityTransferApproval(string Reference, string HolderName, IReadOnlyList<MobilityPublicPassage> PublicPassages);
+internal sealed record MobilityAuthorizedTransfer(MobilityTransferApproval Approval, string? ExcerptInput = null);
 
 internal sealed class MobilityReadingPilot(IConfiguration configuration, NpgsqlDataSource dataSource)
 {
@@ -22,20 +26,61 @@ internal sealed class MobilityReadingPilot(IConfiguration configuration, NpgsqlD
     public bool EuropeanRegion => Region == "Europe";
     public string? ApiKey => configuration["OPENAI_API_KEY"];
 
-    public MobilityTransferApproval? Authorize(MobilityDocumentReadingDocument document)
+    public MobilityAuthorizedTransfer? Authorize(MobilityDocumentReadingDocument document)
     {
         if (!Matches(document.Opinion.Evidence.ExternalId) || Region is not ("Europe" or "Global") ||
             ProjectId?.StartsWith("proj_", StringComparison.Ordinal) != true || document.Sha256 != approvedSha256 ||
             string.IsNullOrWhiteSpace(authorization) || document.Opinion.Evidence.Document is not { License.Length: > 0 })
             return null;
 
-        var publicPassages = configuration.GetSection(Section + "PublicPassages").Get<MobilityPublicPassage[]>() ?? [];
         var holder = configuration[Section + "HolderName"];
-        if (publicPassages.Length == 0 || string.IsNullOrWhiteSpace(holder) ||
+        if (string.IsNullOrWhiteSpace(holder) ||
             (document.Opinion.NormalizedSubjectName is { } catalogueName &&
              ObservationNames.Normalize(catalogueName) != ObservationNames.Normalize(holder)))
             return null;
 
-        return new MobilityTransferApproval(authorization, holder, publicPassages);
+        var mode = configuration[Section + "TransferMode"];
+        var transferPassages = configuration.GetSection(Section + "TransferPassages");
+        var transferSha256 = configuration[Section + "TransferSha256"];
+        var publicPassages = configuration.GetSection(Section + "PublicPassages");
+        if (mode is null or "Full")
+        {
+            if (transferPassages.Exists() || transferSha256 is not null ||
+                publicPassages.Get<MobilityPublicPassage[]>() is not { Length: > 0 } fullPublicPassages)
+                return null;
+
+            return new(new(authorization, holder, fullPublicPassages));
+        }
+
+        if (mode != "Excerpt" || transferSha256 is not { Length: 64 } ||
+            ReadPassages(transferPassages) is not { Count: > 0 } excerpts ||
+            ReadPassages(publicPassages) is not { Count: > 0 } excerptPublicPassages ||
+            MobilityDocumentReading.BuildInput(document, excerpts, excerptPublicPassages) is not { } input ||
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input))) != transferSha256)
+            return null;
+
+        return new(new(authorization, holder, excerptPublicPassages), input);
     }
+
+    private static List<MobilityPublicPassage>? ReadPassages(IConfigurationSection section)
+    {
+        if (section.Value is not null)
+            return null;
+
+        var passages = new List<MobilityPublicPassage>();
+        foreach (var entry in section.GetChildren())
+        {
+            if (entry.Value is not null || entry.GetChildren().Count() != 3 ||
+                !TryReadOffset(entry["Page"], out var page) || !TryReadOffset(entry["StartUtf8Offset"], out var start) ||
+                !TryReadOffset(entry["EndUtf8Offset"], out var end))
+                return null;
+
+            passages.Add(new(page, start, end));
+        }
+
+        return passages;
+    }
+
+    private static bool TryReadOffset(string? value, out int offset) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out offset);
 }
