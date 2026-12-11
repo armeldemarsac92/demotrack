@@ -66,20 +66,30 @@ public sealed class JorfCabinetIssuerTests
         }
     }
 
-    [Fact]
-    public async Task MapsPublisherProofForADirectMinister()
+    [Theory]
+    [InlineData("ministre de l’enseignement supérieur et de la recherche", "ministre de l’enseignement supérieur et de la recherche")]
+    [InlineData("ministre d’État, ministre de la cohésion et de la mer", "ministre de la cohésion et de la mer")]
+    public async Task MapsPublisherProofForADirectMinister(string office, string portfolio)
     {
-        const string office = "ministre de l’enseignement supérieur et de la recherche";
-        const string title = "Arrêté du 1er janvier 2025 portant nomination au cabinet du " + office;
-        const string authority = "Le " + office + ",";
+        var title = "Arrêté du 1er janvier 2025 portant nomination au cabinet du " + office;
+        var authority = "Le " + office + ",";
         var snapshot = await ReadDailyArchive("Fait le 1er janvier 2025.", $"Sont nommés au cabinet du {office} :",
             title, title, authority: authority);
         var decision = Assert.Single(snapshot.Observations.OfType<NominalDecisionObservation>(), decision => decision.Excerpt == Nominee);
 
+        Assert.Equal(portfolio, JorfConnector.ReadCabinetSignatory(authority, "Fait le 1er janvier 2025.\nAlix Blanc")?.Portfolio);
         Assert.Equal(new JorfCabinetIssuer(authority,
             $"{Prefix}{VersionPath} :: /TEXTE_VERSION/VISAS/CONTENU, segment 1 ({TextId})",
             "Fait le 1er janvier 2025.\nAlix Blanc",
             $"{Prefix}{VersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({TextId})"), decision.CabinetIssuer);
+    }
+
+    [Fact]
+    public void RejectsAMinisterOfStateSigningWithASecondAuthority()
+    {
+        Assert.Null(JorfConnector.ReadCabinetSignatory(
+            "Le ministre d’État, ministre de l’intérieur et le préfet de police,",
+            "Fait le 1er janvier 2025.\nAlix Blanc"));
     }
 
     [Theory]

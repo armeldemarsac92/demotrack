@@ -343,8 +343,14 @@ internal sealed partial class JorfConnector
                 ? $"{attached.Groups["grade"].Value} {responsibility.Value}" : null;
         }
 
-        return DirectCabinetOffice().IsMatch(role) && CabinetMinister().Count(role) == 1
-            && !CabinetCharge().IsMatch(role) && !OtherCabinetAuthority().IsMatch(role) ? role : null;
+        var ministerOfState = MinisterOfStateCabinetOffice().Match(role);
+        if (ministerOfState.Success && (OtherCabinetSupervision().IsMatch(ministerOfState.Groups["portfolio"].Value)
+            || OtherCabinetPortfolioClause().IsMatch(ministerOfState.Groups["portfolio"].Value)))
+            return null;
+
+        var directOffice = ministerOfState.Success ? ministerOfState.Groups["office"].Value : role;
+        return DirectCabinetOffice().IsMatch(directOffice) && CabinetMinister().Count(directOffice) == 1
+            && !CabinetCharge().IsMatch(directOffice) && !OtherCabinetAuthority().IsMatch(directOffice) ? directOffice : null;
     }
 
     private sealed record CabinetSignature(JorfCabinetIssuer Issuer, string AuthorityRole)
@@ -441,6 +447,9 @@ internal sealed partial class JorfConnector
     [GeneratedRegex(@"\A" + DirectCabinetOfficePattern + @"\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex DirectCabinetOffice();
+
+    [GeneratedRegex(@"\Aministre d['’][ÉE]tat, (?<office>ministre (?<portfolio>.+))\z", RegexOptions.CultureInvariant)]
+    private static partial Regex MinisterOfStateCabinetOffice();
 
     [GeneratedRegex(@"\b(?:ou|cabinet|ministères?|président(?:e)?|directeur|directrice|secrétaire|préf(?:et|ète)|" +
         @"recteur|rectrice|garde des sceaux|porte[-‐‑]parole du gouvernement)\b",
