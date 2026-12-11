@@ -2222,6 +2222,14 @@ Les essais PostgreSQL ont certifié un rapport, une actualité d'employeur et un
 
 Une nouvelle pièce de site employeur a été admise par le worker avec ses entrées exactes et acquittée en génération 0. Le répertoire et l'avis portent des intitulés différents pour la fonction. Cette famille exige leur concordance pour ouvrir le rapprochement. La pièce reste disponible comme observation.
 
+### Nouvelle exécution depuis le stock JORF
+
+Le 11 décembre 2026, une copie de qualification est repartie du stock JORF de 40 413 entrées admis par le planificateur. Le point restauré précédait les imports du catalogue HATVP et du répertoire des représentants d'intérêts. Le planificateur a collecté les 855 avis du catalogue et les 184 238 entrées du répertoire. Ces trois lots ont un reçu de projection en génération 0.
+
+Avant la première confirmation de carrière, 19 lots d'avis HATVP avaient reçu leur acquittement. Le contrôle juridique du SIREN et la pièce du site employeur ont été admis par le worker, avec les groupes de preuves exacts et un reçu en génération 0 pour chaque lot. Deux liens d'identité publics en résultent. L'audit ciblé classe les deux premières confirmations comme `documented_automatic`. La comparaison après publication retrouve le même parcours dans le corpus précédent, à partir de la personne du répertoire et de son employeur.
+
+Sur cette copie, les routes API d'identité et de fonctions ont chacune renvoyé HTTP 500 après expiration du délai de lecture PostgreSQL. Le contrôle de publication a retrouvé les deux liens dans le modèle de lecture. La vérification de leur restitution par l'API reste ouverte.
+
 ### Intégration du comité syndical de Morbihan Énergies
 
 L'export officiel publié sous Licence Ouverte 2.0 alimente les observations existantes de personne, d'organisation et de fonction. Le connecteur fournit le libellé et les dates de la fonction, le numéro de ligne et l'empreinte du fichier. Le CSV présente le SIRET sous forme arrondie. Le SIREN publié par BANATIC identifie le syndicat. Chaque ligne donne lieu à une mention de personne propre à la source et au mandat. Les clés de retrait restent stables si l'export change l'ordre des lignes, complète le SIREN de rattachement ou corrige la fonction. Si deux lignes partagent les mêmes éléments d'identification du mandat, le connecteur rejette l'édition et préserve le lot précédent. L'ordre des éditions et les retraits utilisent le magasin d'observations commun. [Jeu de données officiel](https://www.data.gouv.fr/datasets/composition-de-lassemblee-deliberante-de-morbihan-energies?resource_id=8a7c07bc-e811-4e09-8ce8-c5dfb651ad2e) · [Fiche BANATIC](https://www.banatic.interieur.gouv.fr/intercommunalite/255601106-syndicat-departemental-d-energies-du-morbihan--sdem)
