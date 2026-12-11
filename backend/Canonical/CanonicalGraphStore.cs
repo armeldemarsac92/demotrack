@@ -545,9 +545,19 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                 CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
                      THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
             """, includeDetails, summarySource: "declared_employment") + "\nUNION ALL\n" +
-        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge", includeDetails,
-            summarySource: "organization_legal") + "\nUNION ALL\n" +
-        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.corporate_mandate_graph_edge", includeDetails);
+        IncidentEdges(localEnd, otherEnd, outgoing,
+            DerivedEdgesAt("organization_legal_graph_edges_at", "'REGISTERED_UNDER', 'DECLARES_LOBBYING_CLIENT'", outgoing),
+            includeDetails, summarySource: "organization_legal") + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, DerivedEdgesAt("corporate_mandate_graph_edges_at", "'MANAGES'", outgoing),
+            includeDetails);
+
+    private static string DerivedEdgesAt(string function, string relationshipTypes, bool outgoing) => $$"""
+        read_model.{{function}}(
+            CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType IN ({{relationshipTypes}})
+                 THEN members.entity_id END,
+            {{(outgoing ? "true" : "false")}}, @after, coalesce(@EdgeIds::bigint[], '{}'::bigint[]),
+            coalesce(@RelationshipType::text, ''))
+        """;
 
     private static string IncomingEdges(bool includeDetails) =>
         IncidentEdgesForDirection("to_id", "from_id", outgoing: false, includeDetails) + "\nUNION ALL\n(" +
