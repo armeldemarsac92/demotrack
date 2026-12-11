@@ -10,6 +10,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
     MobilityResponsesClient responses, DocumentAnalysisStore analyses, SnapshotStore snapshots)
 {
     public const string RecoveryInputChanged = "openai-recovery-input-changed";
+    public const string CapturedOutcome = "openai-captured";
 
     public bool Matches(string requestKey) => pilot.Matches(requestKey);
 
@@ -64,37 +65,14 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         }
 
         var attempt = start.Attempt ?? throw new InvalidOperationException("Tentative OpenAI absente.");
-        var responseJson = attempt.ResponseJson;
         if (start.Kind == DocumentAnalysisStartKind.Submit)
-        {
-            var (body, failure) = await SubmitAsync(attempt, token);
-            if (failure is not null)
-                return failure;
-            responseJson = body;
-        }
-        if (responseJson is null)
-            return new EnrichmentResult(attempt.ValidationOutcome ?? "openai-permanent-failure");
+            return await SubmitAsync(attempt, token);
 
-        using var persistedRequest = JsonDocument.Parse(attempt.RequestJson);
-        var persistedInput = persistedRequest.RootElement.GetProperty("input").GetString()!;
-        var annotatedDocument = document with { Opinion = opinion with { NormalizedSubjectName = approval.HolderName } };
-        var reading = MobilityDocumentReading.ReadPersisted(MobilityDocumentReading.ReadInput(annotatedDocument, persistedInput),
-            responseJson, approval.PublicPassages);
-        await analyses.RecordValidationAsync(attempt.Id, reading.Outcome, token, reading.Reason);
-        if (reading.Snapshot is null)
-            return new EnrichmentResult(reading.Outcome);
-
-        var stored = await snapshots.AcceptEvidenceAsync(reading.Snapshot, claim, catalogueObservationId, opinion.OpinionOn,
-            token, attempt.Id);
-        return stored.Outcome switch
-        {
-            "accepted" or "unchanged" => new EnrichmentResult("documented", TimeSpan.FromDays(30)),
-            "superseded" => new EnrichmentResult(stored.Outcome, claim.ResumeResponse ? null : TimeSpan.FromMinutes(1)),
-            _ => new EnrichmentResult(stored.Outcome)
-        };
+        return new EnrichmentResult(attempt.ResponseJson is not null
+            ? CapturedOutcome : attempt.FailureOutcome ?? "openai-permanent-failure");
     }
 
-    private async Task<(string? Body, EnrichmentResult? Failure)> SubmitAsync(DocumentAnalysisAttempt attempt, CancellationToken token)
+    private async Task<EnrichmentResult> SubmitAsync(DocumentAnalysisAttempt attempt, CancellationToken token)
     {
         MobilityResponsesReply reply;
         try
@@ -105,14 +83,14 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         {
             using var dnsTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await analyses.RecordFailureAsync(attempt.Id, "openai-dns-error", retryable: true, dnsTimeout.Token);
-            return (null, new EnrichmentResult("openai-dns-error", Retryable: true));
+            return new EnrichmentResult("openai-dns-error", Retryable: true);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
         {
             using var unknownTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await analyses.MarkUnknownAsync(attempt.Id, unknownTimeout.Token);
             token.ThrowIfCancellationRequested();
-            return (null, new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString()));
+            return new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString());
         }
 
         using var persistTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -121,7 +99,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         {
             const string outcome = "openai-access-rejected";
             await analyses.RecordFailureAsync(attempt.Id, outcome, retryable: true, persistToken);
-            return (null, new EnrichmentResult(outcome));
+            return new EnrichmentResult(outcome);
         }
         if (reply.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadRequest or
             HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
@@ -130,16 +108,15 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             var outcome = throttled ? "openai-rate-limited" : "openai-request-refused";
             await analyses.RecordFailureAsync(attempt.Id, outcome, throttled, persistToken);
             var delay = reply.RetryAfter.GetValueOrDefault() + TimeSpan.FromSeconds(Random.Shared.Next(1, 6));
-            return (null, new EnrichmentResult(outcome, throttled ? delay : null, Retryable: throttled));
+            return new EnrichmentResult(outcome, throttled ? delay : null, Retryable: throttled);
         }
         if (reply.StatusCode != HttpStatusCode.OK)
         {
             await analyses.MarkUnknownAsync(attempt.Id, persistToken);
-            return (null, new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString()));
+            return new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString());
         }
 
-        // The raw response is saved before any local interpretation or admission. A malformed envelope retains
-        // its audit body and reservation because usage cannot be established.
+        // Inspect only the accounting metadata. The complete response is stored for calibration.
         string? remoteId = null;
         string? usageJson = null;
         decimal? cost = null;
@@ -160,10 +137,10 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         }
         catch (JsonException)
         {
-            // Retain the response bytes and full reservation so local validation can report the malformed envelope.
+            // A malformed envelope retains its raw body and full reservation.
         }
         await analyses.RecordResponseAsync(attempt.Id, reply.Json, remoteId, usageJson, cost, persistToken);
-        return (reply.Json, null);
+        return new EnrichmentResult(CapturedOutcome);
     }
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

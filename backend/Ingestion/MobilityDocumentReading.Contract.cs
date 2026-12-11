@@ -7,15 +7,11 @@ using Demotrack.Canonical;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record MobilityDocumentReadingDocument(EthicsOpinionObservation Opinion, string Sha256,
-    DateTimeOffset CollectedAt, IReadOnlyList<string> Pages);
+internal sealed record MobilityDocumentReadingDocument(EthicsOpinionObservation Opinion, string Sha256, IReadOnlyList<string> Pages);
 
 internal sealed record MobilityPublicPassage(int Page, int StartUtf8Offset, int EndUtf8Offset);
 
-internal sealed record MobilityDocumentReadingResult(string Outcome, string? Reason = null,
-    ObservationSnapshot? Snapshot = null);
-
-internal static partial class MobilityDocumentReading
+internal static class MobilityDocumentReading
 {
     public const string ContractVersion = "hatvp-mobility-observations-v4";
     public const string InstructionVersion = "2";
@@ -98,29 +94,6 @@ internal static partial class MobilityDocumentReading
 
     public static string BuildInput(MobilityDocumentReadingDocument document) =>
         JsonSerializer.Serialize(Input(document.Opinion, document.Pages), Wire);
-
-    public static MobilityDocumentReadingDocument ReadInput(MobilityDocumentReadingDocument current, string input)
-    {
-        try
-        {
-            var stored = JsonSerializer.Deserialize<ReadingInput>(input, Wire);
-            if (stored is null || stored.Pages is not { Length: > 0 and <= 32 } || stored.Pages
-                    .Where((page, index) => page is null || page.Page != index + 1).Any())
-                throw new InvalidDataException("La pagination de la pièce HATVP archivée est invalide.");
-
-            var pages = stored.Pages.Select(page => page.Text).ToArray();
-            var expected = Input(current.Opinion, pages);
-            if (stored.Producer != expected.Producer || stored.OpinionNumber != expected.OpinionNumber ||
-                stored.OpinionOn != expected.OpinionOn || stored.Category != expected.Category)
-                throw new InvalidDataException("La pièce HATVP archivée ne correspond pas à l’avis courant.");
-
-            return current with { Pages = pages };
-        }
-        catch (JsonException error)
-        {
-            throw new InvalidDataException("Le texte HATVP archivé est invalide.", error);
-        }
-    }
 
     private static ReadingInput Input(EthicsOpinionObservation opinion, IReadOnlyList<string> pages) =>
         new(opinion.Evidence.Document?.Producer ?? "HATVP", opinion.Number, opinion.OpinionOn, opinion.Category,

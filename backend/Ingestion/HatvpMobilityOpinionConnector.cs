@@ -118,7 +118,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
         EthicsOpinionObservation opinion, CancellationToken token) => ReadPdfAsync<(MobilityDocumentReadingDocument?, HatvpMobilityOpinion?)>(
             new Uri(opinion.ReferenceUrl), (document, sha256, collectedAt, readToken) => document is null
                 ? ((MobilityDocumentReadingDocument?)null, new HatvpMobilityOpinion(sha256, collectedAt, null, IsAvailable: false))
-                : (new MobilityDocumentReadingDocument(opinion, sha256, collectedAt,
+                : (new MobilityDocumentReadingDocument(opinion, sha256,
                     Enumerable.Range(1, document.NumberOfPages).Select(index => ReadPage(document, index, readToken)).ToArray()),
                     (HatvpMobilityOpinion?)null), token);
 

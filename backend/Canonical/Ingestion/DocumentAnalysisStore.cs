@@ -28,8 +28,7 @@ internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, stri
     public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
 }
 
-internal sealed record DocumentAnalysisAttempt(Guid Id, string RequestJson, string? ResponseJson, string? ValidationOutcome,
-    string? ValidationReason = null)
+internal sealed record DocumentAnalysisAttempt(Guid Id, string RequestJson, string? ResponseJson, string? FailureOutcome)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisAttempt)} {{ Id = {Id} }}";
 }
@@ -104,8 +103,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             ? attemptIdToResume : null;
         var selected = await connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition("""
             SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
-                   attempt.validation_outcome AS "ValidationOutcome", attempt.status,
-                   attempt.validation_reason AS "ValidationReason",
+                   CASE WHEN attempt.status = 'permanent_failure' THEN attempt.validation_outcome END AS "FailureOutcome",
+                   attempt.status,
                    EXISTS (
                        SELECT FROM knowledge.enrichment_request AS origin
                        WHERE (origin.kind, origin.request_key, origin.lease_token) =
@@ -153,8 +152,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 await ExecuteAsync(MarkUnknown, new { attemptId = selected.Id });
             await BindAsync(selected.Id);
             await transaction.CommitAsync(token);
-            return new(kind, new(selected.Id, selected.RequestJson, selected.ResponseJson, selected.ValidationOutcome,
-                selected.ValidationReason));
+            return new(kind, new(selected.Id, selected.RequestJson, selected.ResponseJson, selected.FailureOutcome));
         }
 
         if (claim.ResumeResponse)
@@ -258,14 +256,6 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     public Task MarkUnknownAsync(Guid attemptId, CancellationToken token) =>
         ExecuteAsync(MarkUnknown, new { attemptId }, token);
 
-    public Task RecordValidationAsync(Guid attemptId, string outcome, CancellationToken token, string? reason = null) => ExecuteAsync("""
-        UPDATE knowledge.document_analysis_attempt
-        SET validation_outcome = @outcome, validation_reason = @reason,
-            validated_at = clock_timestamp(), updated_at = clock_timestamp()
-        WHERE id = @attemptId AND status = 'response_received' AND payload_redacted_at IS NULL
-          AND (validation_outcome, validation_reason) IS DISTINCT FROM (@outcome, @reason)
-        """, new { attemptId, outcome, reason }, token);
-
     private async Task ExecuteAsync(string sql, object parameters, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -274,6 +264,6 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 
     private sealed record AnalysisEligibility(bool CatalogueCurrent, bool Withdrawn);
 
-    private sealed record SelectedAttempt(Guid Id, string? RequestJson, string? ResponseJson, string? ValidationOutcome,
-        string Status, string? ValidationReason, bool OriginLeaseCurrent);
+    private sealed record SelectedAttempt(Guid Id, string? RequestJson, string? ResponseJson, string? FailureOutcome,
+        string Status, bool OriginLeaseCurrent);
 }

@@ -13,6 +13,7 @@ public sealed class DocumentAnalysisStoreTests
     private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
     private const string Kind = HatvpMobilityOpinionObservations.Source;
     private const string Response = "{\"id\":\"resp_test\",\"status\":\"completed\"}";
+    private const string IncompleteResponse = "{\"id\":\"resp_test\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}";
     private const string Unknown = "openai-outcome-unknown";
 
     [PostgreSqlFact]
@@ -79,18 +80,16 @@ public sealed class DocumentAnalysisStoreTests
             var recovery = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token)) with
                 { Execution = EnrichmentExecution.Worker };
             Assert.Equal(winner.Claim.RequestKey, recovery.RequestKey);
-            await restarted.RecordValidationAsync(attempt.Id, "incomplete", token, "missing_section");
             var resumed = await store.BeginAsync(recovery, winner.Input with { MaySubmit = false }, token);
             Assert.Equal(DocumentAnalysisStartKind.Reuse, resumed.Kind);
             Assert.Equal(attempt.Id, resumed.Attempt?.Id);
             Assert.Equal(winner.Input.RequestJson, resumed.Attempt?.RequestJson);
             Assert.Equal(Response, resumed.Attempt?.ResponseJson);
-            Assert.Equal("missing_section", resumed.Attempt?.ValidationReason);
             await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
             await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
             Assert.Equal(9.50m, await connection.QuerySingleAsync<decimal>(
                 "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
-            await VerifyReturnedEditionAsync(dataSource, connection, store, recovery, winner.Input, attempt.Id, token);
+            await VerifyHistoricalAdmissionAsync(dataSource, connection, store, recovery, winner.Input, attempt.Id, token);
 
             var retryClaim = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
             Assert.Equal(deferred.Claim.RequestKey, retryClaim.RequestKey);
@@ -109,6 +108,17 @@ public sealed class DocumentAnalysisStoreTests
                 """, new { Kind, copy.Input.ReferenceUrl });
             Assert.Equal(DocumentAnalysisStartKind.Withdrawn, (await store.BeginAsync(copy.Claim, compatible, token)).Kind);
             Assert.Equal(Response, (await store.BeginAsync(recovery, winner.Input, token)).Attempt?.ResponseJson);
+            await connection.ExecuteAsync("""
+                INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'document', @ReferenceUrl)
+                """, new { Kind, winner.Input.ReferenceUrl });
+            Assert.Equal(DocumentAnalysisStartKind.Withdrawn, (await store.BeginAsync(recovery, winner.Input, token)).Kind);
+            Assert.True(await connection.QuerySingleAsync<bool>("""
+                SELECT binding.withdrawn_at IS NOT NULL AND binding.admitted_at IS NOT NULL
+                    AND attempt.request_json IS NULL AND attempt.response_json IS NULL
+                FROM knowledge.document_analysis_binding AS binding
+                JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+                WHERE attempt.id = @Id AND binding.admitted_batch_id IS NOT NULL
+                """, new { attempt.Id }));
 
             var withdrawnAttempt = Assert.IsType<DocumentAnalysisAttempt>(retry.Attempt);
             await store.MarkUnknownAsync(withdrawnAttempt.Id, token);
@@ -154,7 +164,7 @@ public sealed class DocumentAnalysisStoreTests
         var submitted = await store.BeginAsync(saved.Claim, savedInput, token);
         Assert.Equal(DocumentAnalysisStartKind.Submit, submitted.Kind);
         var submittedAttempt = Assert.IsType<DocumentAnalysisAttempt>(submitted.Attempt);
-        await store.RecordResponseAsync(submittedAttempt.Id, Response, "resp_test", "{}", 0.01m, token);
+        await store.RecordResponseAsync(submittedAttempt.Id, IncompleteResponse, "resp_test", "{}", 0.01m, token);
         // The worker that opened this lease may have predated the continuation write.
         await connection.ExecuteAsync("""
             UPDATE knowledge.enrichment_request SET continuation = NULL
@@ -181,7 +191,11 @@ public sealed class DocumentAnalysisStoreTests
         var reused = await store.BeginAsync(retried, savedInput, token);
         Assert.Equal(DocumentAnalysisStartKind.Reuse, reused.Kind);
         Assert.Equal(submittedAttempt.Id, reused.Attempt?.Id);
-        Assert.Equal(Response, reused.Attempt?.ResponseJson);
+        Assert.Equal(IncompleteResponse, reused.Attempt?.ResponseJson);
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT validation_outcome IS NULL AND validated_at IS NULL AND validation_reason IS NULL
+            FROM knowledge.document_analysis_attempt WHERE id = @Id
+            """, new { submittedAttempt.Id }));
 
         await connection.ExecuteAsync("""
             UPDATE knowledge.enrichment_request SET documentary_generation = documentary_generation + 1, attempts = 0
@@ -215,8 +229,12 @@ public sealed class DocumentAnalysisStoreTests
             Assert.Equal(timedOutAttempt.Id.ToString(), replay.Continuation);
             Assert.True(localAttempt == 1
                 ? await queue.FinishAsync(replay, "timeout", token, retryable: true)
-                : await queue.FinishAsync(replay, "documented", token));
+                : await queue.FinishAsync(replay, MobilityReadingPilotRun.CapturedOutcome, token));
         }
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT outcome = @CapturedOutcome AND next_attempt_at IS NULL AND continuation IS NULL
+            FROM knowledge.enrichment_request WHERE (kind, request_key) = (@Kind, @RequestKey)
+            """, new { MobilityReadingPilotRun.CapturedOutcome, timedOut.Claim.Kind, timedOut.Claim.RequestKey }));
 
         var late = await AddJobAsync(connection, "last-lease-late", attempts: 6);
         var lateInput = late.Input with { MaximumCostUsd = 0.01m };
@@ -233,7 +251,7 @@ public sealed class DocumentAnalysisStoreTests
         var receivedLate = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
         Assert.True(receivedLate.ResumeResponse);
         Assert.Equal(uncertainAttempt.Id, (await store.BeginAsync(receivedLate, lateInput, token)).Attempt?.Id);
-        Assert.True(await queue.FinishAsync(receivedLate, "documented", token));
+        Assert.True(await queue.FinishAsync(receivedLate, MobilityReadingPilotRun.CapturedOutcome, token));
 
         var refused = await AddJobAsync(connection, "last-lease-refused", attempts: 6);
         var failed = await store.BeginAsync(refused.Claim, refused.Input with { MaximumCostUsd = 0.01m }, token);
@@ -248,7 +266,7 @@ public sealed class DocumentAnalysisStoreTests
             """, new { refused.Claim.Kind, refused.Claim.RequestKey }));
     }
 
-    private static async Task VerifyReturnedEditionAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
+    private static async Task VerifyHistoricalAdmissionAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
         DocumentAnalysisStore analyses, EnrichmentClaim claim, DocumentAnalysisInput input, Guid attemptId,
         CancellationToken token)
     {
@@ -261,25 +279,30 @@ public sealed class DocumentAnalysisStoreTests
             input.OpinionOn, [input.ReferenceUrl]), documentKey + ":subject", "Camille", "Exemple");
         var edition = new ObservationSnapshot(Kind, document, [person], 1, 0, new Dictionary<string, int>(),
             PublicationScope: claim.RequestKey);
-        await analyses.RecordValidationAsync(attemptId, "observations", token);
-        var first = await snapshots.AcceptEvidenceAsync(edition, claim, input.CatalogueObservationId, input.OpinionOn,
-            token, attemptId);
-        Assert.Equal("accepted", first.Outcome);
-        var changed = edition with { Document = document with
-        {
-            Sha256 = Fingerprint("correction"), CollectedAt = document.CollectedAt.AddSeconds(1)
-        } };
-        Assert.Equal("accepted", (await snapshots.AcceptEvidenceAsync(changed, claim, input.CatalogueObservationId,
-            input.OpinionOn, token)).Outcome);
-        var returned = edition with { Document = document with { CollectedAt = document.CollectedAt.AddSeconds(2) } };
-        var latest = await snapshots.AcceptEvidenceAsync(returned, claim, input.CatalogueObservationId, input.OpinionOn,
-            token, attemptId);
-        Assert.Equal("accepted", latest.Outcome);
-        Assert.NotEqual(first.BatchId, latest.BatchId);
-        Assert.Equal(latest.BatchId, await connection.QuerySingleAsync<Guid>("""
-            SELECT admitted_batch_id FROM knowledge.document_analysis_binding
-            WHERE attempt_id = @attemptId AND admitted_batch_id IS NOT NULL
-            """, new { attemptId }));
+        var stored = await snapshots.AcceptEvidenceAsync(edition, claim, input.CatalogueObservationId, input.OpinionOn, token);
+        Assert.Equal("accepted", stored.Outcome);
+
+        await connection.ExecuteAsync("""
+            UPDATE knowledge.document_analysis_attempt
+            SET validation_outcome = 'observations', validation_reason = 'historical',
+                validated_at = TIMESTAMPTZ '2026-03-06 00:00:00+00'
+            WHERE id = @attemptId;
+            UPDATE knowledge.document_analysis_binding
+            SET admitted_batch_id = @BatchId, admitted_at = TIMESTAMPTZ '2026-03-06 00:00:00+00'
+            WHERE attempt_id = @attemptId;
+            """, new { attemptId, stored.BatchId });
+        var reused = await analyses.BeginAsync(claim, input with { MaySubmit = false }, token);
+        Assert.Equal(DocumentAnalysisStartKind.Reuse, reused.Kind);
+        Assert.Equal(attemptId, reused.Attempt?.Id);
+        Assert.Equal(Response, reused.Attempt?.ResponseJson);
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT binding.admitted_batch_id = @BatchId AND binding.admitted_at = TIMESTAMPTZ '2026-03-06 00:00:00+00'
+                AND binding.withdrawn_at IS NULL AND attempt.validation_outcome = 'observations'
+                AND attempt.validation_reason = 'historical' AND attempt.validated_at = TIMESTAMPTZ '2026-03-06 00:00:00+00'
+            FROM knowledge.document_analysis_binding AS binding
+            JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+            WHERE attempt.id = @attemptId
+            """, new { attemptId, stored.BatchId }));
     }
 
     private static string Fingerprint(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
