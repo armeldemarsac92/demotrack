@@ -35,7 +35,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         if (request is null)
             return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "input-too-large");
 
-        var contract = "hatvp-mobility-observations-v" + MobilityDocumentReading.SchemaVersion;
+        var contract = MobilityDocumentReading.ContractVersion;
         var reuseKey = Hash(JsonSerializer.Serialize(new { contract, approval, input, pilot.ProjectId, pilot.Region }));
         var documentVersion = FormattableString.Invariant($"{MobilityDocumentReading.DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
         var start = await analyses.BeginAsync(claim, new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,

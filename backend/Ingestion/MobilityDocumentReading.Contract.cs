@@ -17,8 +17,9 @@ internal sealed record MobilityDocumentReadingResult(string Outcome, string? Rea
 
 internal static partial class MobilityDocumentReading
 {
-    public const string InstructionVersion = "1";
-    public const string SchemaVersion = "2";
+    public const string ContractVersion = "hatvp-mobility-observations-v4";
+    public const string InstructionVersion = "2";
+    public const string SchemaVersion = "3";
     public const string DocumentVersionPrefix = $"responses:{InstructionVersion}:{SchemaVersion}:";
 
     public const string Instructions = """
@@ -46,8 +47,10 @@ internal static partial class MobilityDocumentReading
         document présente l'exercice comme terminé et current s'il est toujours attesté à la date de
         l'avis. planned désigne une activité envisagée ou demandée, même quand l'avis est favorable
         ou favorable avec réserves. Pour planned, renseigne le type professional_affiliation et mets
-        exercise_period à null. Pour exercised, distingue le cabinet ministériel, la collaboration
-        parlementaire et l'affectation administrative des autres fonctions professionnelles.
+        exercise_period à null. Pour exercised, juge la nature du poste d'après l'institution d'exercice.
+        Une fonction exercée au sein d'un cabinet ministériel est ministerial_cabinet, même si son titre
+        mentionne les affaires parlementaires. Le type parliamentary_collaboration désigne une fonction exercée
+        auprès d'un parlementaire. Distingue aussi l'affectation administrative des autres fonctions.
         Ne transforme jamais un projet en exercice effectif.
 
         Dans starts_on et ends_on, conserve le texte exact de la date dans raw. Donne une valeur
@@ -58,13 +61,18 @@ internal static partial class MobilityDocumentReading
 
         Chaque observation a besoin de courts passages probants dans citations, liés chacun à une page
         telle que numérotée dans l'entrée, avec une citation textuelle exacte et continue sur cette page.
-        Choisis une citation unique dans la page à l'aide du contexte immédiat au besoin, ou donne son
+        Choisis une citation unique dans la page à l'aide du contexte immédiat, ou donne son
         start_utf8_offset dans le texte original de la page, à partir de zéro. Mets l'offset à null si
-        la citation est unique. Pour une assertion d'exercice, cite uniquement son passage, en dehors
-        de toute mention du projet envisagé. Même règle pour le nom du titulaire et les organisations
-        attestées dans l'exercice. Les dates, le statut et les libellés proposés s'appuient sur les passages
-        cités. Indique en uncertainty toute incertitude sur une affirmation de l'observation. Une
-        valeur explicitement laissée à null ne constitue pas une affirmation.
+        la citation est unique. Quand l'intitulé de l'avis désigne le titulaire, cite cet intitulé dans
+        l'observation person. Évite une citation limitée au nom et à la civilité, souvent répétés.
+        Les passages cités pour une fonction doivent contenir sa mention du titulaire, son titre,
+        l'organisation indiquée et le texte brut de chaque date renseignée. Prolonge la citation
+        jusqu'à la fin des dates si elles figurent dans la même proposition. Ajoute une citation
+        distincte si une date se trouve dans un autre passage. Pour une assertion d'exercice, cite
+        uniquement les passages qui l'attestent, en dehors de toute mention du projet envisagé.
+        Même règle pour le nom du titulaire et les organisations attestées dans l'exercice.
+        Indique en uncertainty toute incertitude sur une affirmation de l'observation. Une valeur
+        explicitement laissée à null ne constitue pas une affirmation.
 
         Donne les numéros des pages effectivement lues dans coverage.pages et un motif succinct sans
         données personnelles dans coverage.reason lorsque nécessaire. Utilise findings pour une lecture
@@ -136,15 +144,21 @@ internal static partial class MobilityDocumentReading
         // The exporter puts the discriminator on the union. Responses requires each branch to be closed by itself.
         observation.Remove("type");
         observation.Remove("required");
-        foreach (var variant in observation["anyOf"]!.AsArray())
+        var variants = observation["anyOf"]!.AsArray();
+        // The exporter references the first citation schema from other branches. Responses only accepts references to root definitions.
+        var citationSchema = variants.Select(variant => variant!["properties"]!["citations"]!["items"]!.AsObject())
+            .First(items => !items.ContainsKey("$ref"));
+        foreach (var variant in variants)
         {
             variant!["type"] = "object";
-            var type = variant["properties"]!["type"]!.AsObject();
+            var properties = variant["properties"]!;
+            var type = properties["type"]!.AsObject();
             var tag = type["const"]!.GetValue<string>();
             type.Remove("const");
             type["type"] = "string";
             type["enum"] = new JsonArray(JsonValue.Create(tag));
             variant["required"]!.AsArray().Insert(0, JsonValue.Create("type"));
+            properties["citations"]!["items"] = citationSchema.DeepClone();
         }
 
         return JsonSerializer.SerializeToElement(schema);

@@ -43,6 +43,22 @@ public sealed class MobilityDocumentReadingTests
         """;
 
     [Fact]
+    public void Every_observation_variant_declares_its_citation_schema()
+    {
+        var variants = MobilityDocumentReading.Schema.GetProperty("properties").GetProperty("observations")
+            .GetProperty("items").GetProperty("anyOf");
+
+        Assert.All(variants.EnumerateArray(), variant =>
+        {
+            var citation = variant.GetProperty("properties").GetProperty("citations").GetProperty("items");
+            Assert.False(citation.TryGetProperty("$ref", out _));
+            Assert.Equal("object", citation.GetProperty("type").GetString());
+            Assert.Equal(["page", "quote", "start_utf8_offset"],
+                citation.GetProperty("required").EnumerateArray().Select(property => property.GetString()));
+        });
+    }
+
+    [Fact]
     public void Maps_archived_passages_to_holder_office_and_restricted_project()
     {
         var current = Document();
