@@ -354,7 +354,8 @@ internal static class LobbyingDocumentaryIdentityProjection
                    AND role.position_kind = 'professional_affiliation'
                    AND role.normalized_title IN ('directeur general', 'directrice generale'))
         ), usage_name_changes AS MATERIALIZED (
-            SELECT registry.alias_observation_id, registry.canonical_observation_id, registry.siren,
+            SELECT recorded.observation_id AS alias_observation_id, registry.canonical_observation_id,
+                   recorded.reference_id AS siren,
                    unit.normalized_name AS changed_legal_name,
                    read_model.mobility_employer_label_key(registration.usage_name) AS label
             FROM editions
@@ -365,7 +366,9 @@ internal static class LobbyingDocumentaryIdentityProjection
                     registration.registry_identifiers = unit.registry_identifiers OR
                     read_model.mobility_employer_label_key(registration.usage_name) = read_model.mobility_employer_label_key(unit.display_name)
                 )
-            JOIN read_model.lobbying_legal_unit_identity_evidence AS registry ON registry.alias_observation_id = registration.observation_id
+            JOIN knowledge.lobbying_siren_identity_proof AS recorded ON recorded.observation_id = registration.observation_id
+            LEFT JOIN read_model.lobbying_legal_unit_identity_evidence AS registry
+                ON (registry.alias_observation_id, registry.siren) = (recorded.observation_id, recorded.reference_id)
             WHERE @Source = 'entreprises'
         )
         SELECT (EXISTS (
@@ -393,24 +396,30 @@ internal static class LobbyingDocumentaryIdentityProjection
         ) OR EXISTS (
             SELECT FROM usage_name_changes AS changed
             CROSS JOIN LATERAL (
-                SELECT FROM knowledge.lobbying_mobility_leads() AS lead
-                JOIN knowledge.dated_mobility_affiliation AS report ON report.person_name = lead.normalized_name
-                JOIN ingestion.position_observation AS position ON position.observation_id = report.observation_id
-                JOIN ingestion.organization_observation AS employer ON employer.observation_id = report.organization_observation_id
-                    AND (employer.batch_id, employer.source_entity_id) = (position.batch_id, position.organization_key)
-                WHERE (lead.registry_organization_proof, lead.legal_organization_observation_id) =
-                      (changed.alias_observation_id, changed.canonical_observation_id)
-                  AND (changed.siren <> @scope OR changed.changed_legal_name = lead.company_name)
-                  AND employer.normalized_name <> lead.company_name
-                  AND report.attested_on > greatest(lead.opinion_date, lead.cabinet_end)
-                  AND (knowledge.mobility_title_key(report.normalized_title) = lead.proposed_title
-                       OR (report.professional_publication AND EXISTS (
-                           SELECT FROM ingestion.position_observation AS planned
-                           WHERE planned.observation_id = lead.planned_role
-                             AND knowledge.professional_mobility_title_matches(
-                                 report.normalized_title, planned.normalized_title, lead.registry_title)
-                       )))
-                  AND read_model.mobility_employer_label_key(position.affiliation_organization_label) = changed.label
+                SELECT FROM knowledge.lobbying_roster_names_for_sirens(ARRAY[changed.siren]) AS roster
+                JOIN read_model.projected_identity AS applicant USING (normalized_name)
+                CROSS JOIN LATERAL knowledge.lobbying_mobility_leads(applicant.entity_id) AS lead
+                JOIN ingestion.organization_observation AS planned ON planned.observation_id = lead.planned_company
+                WHERE applicant.source = 'hatvp-mobility-opinions' AND applicant.kind = 'person'
+                  AND lead.registry_organization_proof = changed.alias_observation_id
+                  AND (
+                    read_model.mobility_employer_label_key(planned.display_name) = changed.label
+                    OR (lead.legal_organization_observation_id = changed.canonical_observation_id
+                        AND (changed.siren <> @scope OR changed.changed_legal_name = lead.company_name)
+                        AND EXISTS (
+                            SELECT FROM knowledge.dated_mobility_affiliation AS report
+                            JOIN ingestion.position_observation AS position ON position.observation_id = report.observation_id
+                            JOIN ingestion.organization_observation AS employer ON employer.observation_id = report.organization_observation_id
+                                AND (employer.batch_id, employer.source_entity_id) = (position.batch_id, position.organization_key)
+                            JOIN ingestion.position_observation AS proposal ON proposal.observation_id = lead.planned_role
+                            WHERE report.person_name = lead.normalized_name AND employer.normalized_name <> lead.company_name
+                              AND report.attested_on > greatest(lead.opinion_date, lead.cabinet_end)
+                              AND (knowledge.mobility_title_key(report.normalized_title) = lead.proposed_title
+                                   OR (report.professional_publication AND knowledge.professional_mobility_title_matches(
+                                       report.normalized_title, proposal.normalized_title, lead.registry_title)))
+                              AND read_model.mobility_employer_label_key(position.affiliation_organization_label) = changed.label
+                        ))
+                  )
                 LIMIT 1
             ) AS affected
         )))) AS Recheck,

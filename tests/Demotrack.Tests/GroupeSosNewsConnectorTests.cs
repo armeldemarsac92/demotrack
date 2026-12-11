@@ -131,6 +131,25 @@ public sealed class GroupeSosNewsConnectorTests
     }
 
     [Fact]
+    public void SearchesTheVerifiedUsageNameAndPreservesTheQuotedEmployerLabel()
+    {
+        var after = Published.AddDays(-1);
+        GroupeSosAffiliationEnrichment.SearchLead[] leads =
+        [
+            new("jeanne durand", "atelier conseil", after, "atelier conseil"),
+            new("jeanne durand", "eclat studio", after, "éclat+ studio")
+        ];
+        var entry = new GroupeSosCatalogueEntry(Published, "Un projet avec Éclat+ Studio", new Uri("https://www.groupe-sos.org/actus/exemple/"));
+        var role = new GroupeSosNewsRole("Jeanne Durand", "Directrice des opérations", "ÉCLAT+ STUDIO", "Paragraphe 1");
+
+        Assert.Equal(entry, Assert.Single(GroupeSosAffiliationEnrichment.SelectCandidates([entry], leads)));
+        Assert.True(GroupeSosAffiliationEnrichment.HasMatchingAttribution([role], Published, leads));
+        Assert.True(GroupeSosAffiliationEnrichment.HasMatchingAttribution([role with { Organization = "Atelier Conseil" }], Published, leads));
+        Assert.False(GroupeSosAffiliationEnrichment.HasMatchingAttribution([role with { Organization = "Éclat Studio" }], Published, leads));
+        Assert.False(GroupeSosAffiliationEnrichment.HasMatchingAttribution([role with { Organization = "Eclat+ Studio" }], Published, leads));
+    }
+
+    [Fact]
     public async Task MissingPublicTeaserMakesTheAffiliationCatalogueIncomplete()
     {
         var partial = NewsSite.Catalogue.Replace("item_actus_content px-1", "private-metadata");
