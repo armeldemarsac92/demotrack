@@ -82,6 +82,7 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private const string PlannedNamedOrganization = $@"(?<company>(?<type>(?-i:Fédération|Association)) (?<name>\p{{L}}{OrganizationNameCharacters}{{0,106}}[\p{{L}}\p{{M}}\p{{Nd}}]))";
     private const string PlannedTitle = @"(?<title>\p{L}[\p{L}\p{M}\p{Nd}' &-]{1,149})(?<scope> \(périmètre \p{L}[\p{L}\p{M}' -]{0,40}\))?";
     private const string ProjectTiming = @"(?:(?<projectTiming>désormais|à présent) )?";
+    private const string RetrospectiveActivity = @"en qualité de [^,;.!?]{1,250}(?: ?!)?";
     private const string SecondParagraphIntent = $@"(?<subject>l'intéressé(?:e)?|(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) (?:souhaite(?:rait)?|envisage(?:rait)?|projette(?:rait)?)";
     private const string DirectorPortfolioPart = $@"{PortfolioPreposition}(?!et\b){PortfolioWord}(?: (?!et\b){PortfolioWord}){{0,6}}";
     private const string CoordinatedDirectorTitle = $@"(?<title>(?<coordinatedTitle>{Director} {DirectorPortfolioPart}(?:, {DirectorPortfolioPart}){{1,5}}(?: et {DirectorPortfolioPart})?))";
@@ -441,6 +442,11 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
                     anchored = (anchored || (!namesApplicant &&
                         ContinuesDatedNamedCabinetSubject(sentences[^1], explicitSubject, exactApplicant, offices[^1], opinionOn))) &&
                         !NamesCompetingPerson(introductionText, honorific, given, family);
+                if (!anchored && namesApplicant && secondProject.Groups["projectTiming"].Success &&
+                    RetrospectiveCareer().Match(sentences[^1].Trim(' ', '.')) is { Success: true } career &&
+                    exactApplicant.IsMatch(career.Groups["subject"].Value) && !NamedPerson().IsMatch(career.Groups["activities"].Value) &&
+                    !NamesCompetingPerson(introductionText, honorific, given, family) && !NominalProject().IsMatch(introductionText))
+                    anchored = true;
                 if (!MoveIntent().IsMatch(introductionText) &&
                     (!(describedCompany || secondProject.Groups["collective"].Success) || !NominalProject().IsMatch(introductionText)) &&
                     (fullApplicant.IsMatch(secondSubject) || anchored))
@@ -494,7 +500,9 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     private static bool NamesCompetingPerson(string introduction, string honorific, string given, string family)
     {
         var surname = $@"{Regex.Escape(family)}(?![\p{{L}}\p{{M}}'-])";
-        return CaseInsensitive($@"\b{honorific} (?!{Regex.Escape(given)} {surname})(?-i:{NamePart}(?: {NamePart}){{0,2}}) {surname}")
+        var honorifics = honorific.Equals("Madame", StringComparison.OrdinalIgnoreCase)
+            ? $@"(?:{honorific}|Mme\.?|Mlle\.?|Mademoiselle)" : $@"(?:{honorific}|M\.)";
+        return CaseInsensitive($@"\b{honorifics} (?!{Regex.Escape(given)} {surname})(?-i:{NamePart}(?: {NamePart}){{0,2}}) {surname}")
             .IsMatch(introduction);
     }
 
@@ -1079,6 +1087,11 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"\G[^.]{1,500}\.(?= I\. La saisine\b|(?: 1)?\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SecondParagraph();
 
+    [GeneratedRegex(@"\ADepuis la cessation de ses fonctions publiques, (?<subject>(?:Madame|Monsieur) [^,;.!?]{1,120}) " +
+        $@"a exercé, après avis de la Haute Autorité, plusieurs activités, (?<activities>d'abord {RetrospectiveActivity}, " +
+        $@"puis {RetrospectiveActivity})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex RetrospectiveCareer();
+
     [GeneratedRegex($@"\GDepuis (?<start>{Month} {Year}), (?<subject>(?:Madame|Monsieur) (?-i:{NamePart}(?: {NamePart}){{0,3}})) " +
         $@"a rejoint, en qualité de {PlannedTitle}, (?:le|la) {PlannedOrganization}, {PlannedOrganizationType}" +
         $@"(?: spécialisée (?:dans|en) (?<sector>[^.;!?]{{1,220}}))?, après un avis de compatibilité(?: avec réserves?)? de la Haute Autorité en date du (?<prior>{FullDate})\.(?= |\z)",
@@ -1273,7 +1286,8 @@ internal sealed partial class HatvpMobilityOpinionConnector(IHttpClientFactory c
     [GeneratedRegex(@"[«»""“”„‟]", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex QuotedSpeech();
 
-    [GeneratedRegex(@"\b(?:ou|et|ainsi que|société|entreprise|monsieur|madame|titulaire|économie mixte|capitaux publics)\b|\A(?:X+|Anonyme|Non nommée)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\b(?:ou|et|société|entreprise|monsieur|madame|titulaire|économie mixte|capitaux publics)\b" +
+        @"|\bainsi (?:que\b|qu')|\A(?:X+|Anonyme|Non nommée)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AmbiguousCompany();
 
     [GeneratedRegex($@"\b(?:à (?:compter|partir) (?:du|de)|avec effet (?:au|à)|au plus tard|pour une durée|depuis|jusqu'(?:au|en|à)|" +

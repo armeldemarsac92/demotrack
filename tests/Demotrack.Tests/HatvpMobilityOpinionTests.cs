@@ -1262,6 +1262,64 @@ public sealed class HatvpMobilityOpinionTests
             subject.PlannedMove);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReadsTheRestrictedProjectAfterTheApplicantsRetrospectiveCareerSummary(bool programWasSecond)
+    {
+        const string program = "chargée de mission pour le programme Vélo !";
+        const string developmentRole = "directrice du développement de l’Espace Sud";
+        var firstActivity = programWasSecond ? developmentRole : program;
+        var secondActivity = programWasSecond ? program : developmentRole + ".";
+        var page = PreviousOfficePage($"""
+            L’intéressée occupait précédemment, à compter du 17 juillet 2020, les fonctions de conseillère presse au sein du même cabinet.
+            Depuis la cessation de ses fonctions publiques, Madame Durand a exercé, après avis de la Haute Autorité, plusieurs activités,
+            d’abord en qualité de {firstActivity}, puis en qualité de {secondActivity}
+            2. Madame Durand souhaite à présent rejoindre la société par actions simplifiée (SAS) Atelier 7,
+            spécialisée dans la fabrication de vélos, en qualité de directrice des opérations du groupe.
+            """).Replace("I. La saisine", "", StringComparison.Ordinal);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.Employment);
+        Assert.Equal(new HatvpPlannedMove("directrice des opérations du groupe", "Atelier 7", "Page 1, paragraphe 2, phrase 1",
+            "société par actions simplifiée"), subject.PlannedMove);
+        var snapshot = HatvpMobilityOpinionObservations.BuildSnapshot(CatalogueOpinion(),
+            new("pdf-sha256", DateTimeOffset.UtcNow, subject));
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
+        var office = Assert.Single(positions, position => position.Evidence.IsPublic);
+        Assert.Equal(("ministerial_cabinet", "ended"), (office.PositionKind, office.TemporalStatus));
+        var project = Assert.Single(positions, position => !position.Evidence.IsPublic);
+        Assert.Equal(("directrice des opérations du groupe", "planned"), (project.Title, project.TemporalStatus));
+    }
+
+    [Theory]
+    [InlineData("Madame Legrand", "", "", "Atelier 7", "")]
+    [InlineData("Madame Claire Durand", "", "", "Atelier 7", "")]
+    [InlineData("Madame Durand", "Madame Claire Durand a relaté son départ. ", "", "Atelier 7", "")]
+    [InlineData("Madame Durand", "Mme Claire Durand a relaté son départ. ", "", "Atelier 7", "")]
+    [InlineData("Madame Durand", "", " auprès de Madame Legrand", "Atelier 7", "")]
+    [InlineData("Madame Durand", "«, ", "»", "Atelier 7", "")]
+    [InlineData("Madame Durand", "", "", "Atelier 7 ou Atelier 8", "")]
+    [InlineData("Madame Durand", "", "", "Atelier 7 ainsi qu’Atelier 8", "")]
+    [InlineData("Madame Durand", "", "", "Atelier 7", " sous réserve de l’accord du conseil")]
+    [InlineData("Madame Durand", "", "", "Atelier 7", ". Madame Durand souhaite également rejoindre Atelier 8")]
+    public void KeepsTheProjectUnresolvedWhenTheCareerSummaryOrTheProjectIsAmbiguous(
+        string careerSubject, string precedingText, string roleDetails, string company, string projectDetails)
+    {
+        var page = PreviousOfficePage($"""
+            {precedingText}Depuis la cessation de ses fonctions publiques, {careerSubject} a exercé, après avis de la Haute Autorité,
+            plusieurs activités, d’abord en qualité de chargée de mission, puis en qualité de directrice du développement{roleDetails}.
+            2. Madame Durand souhaite à présent rejoindre la société par actions simplifiée (SAS) {company},
+            spécialisée dans la fabrication de vélos, en qualité de directrice des opérations{projectDetails}.
+            """);
+        var subject = Assert.IsType<HatvpMobilitySubject>(HatvpMobilityOpinionConnector.Extract(page, Number, OpinionOn));
+
+        Assert.Single(subject.Offices);
+        Assert.Null(subject.Employment);
+        Assert.Null(subject.PlannedMove);
+    }
+
     [Fact]
     public void ReadsTheAssociationProjectWithAnApplicantNamedBeforeTheFormerOffice()
     {
