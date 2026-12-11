@@ -71,7 +71,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             return await SubmitAsync(attempt, claim, analysisInput, document, token);
 
         return attempt.ResponseJson is { } responseJson
-            ? await StageProposalAsync(attempt.Id, claim, analysisInput, document, responseJson, token)
+            ? await StageProposalAsync(attempt, claim, analysisInput, document, responseJson, token)
             : new EnrichmentResult(attempt.FailureOutcome ?? "openai-permanent-failure");
     }
 
@@ -145,17 +145,17 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         }
         var bindingActive = await analyses.RecordResponseAsync(attempt.Id, claim, input, reply.Json, remoteId, usageJson,
             cost, persistToken);
-        return bindingActive ? await StageProposalAsync(attempt.Id, claim, input, document, reply.Json, token)
+        return bindingActive ? await StageProposalAsync(attempt, claim, input, document, reply.Json, token)
             : new EnrichmentResult("withdrawn");
     }
 
-    private async Task<EnrichmentResult> StageProposalAsync(Guid attemptId, EnrichmentClaim claim,
+    private async Task<EnrichmentResult> StageProposalAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
         DocumentAnalysisInput input, MobilityDocumentReadingDocument document, string responseJson, CancellationToken token)
     {
-        if (MobilityDocumentReading.BuildProposal(document, responseJson, attemptId) is not { } proposal)
+        if (MobilityDocumentReading.BuildProposal(document, responseJson, attempt.Id, attempt.RequestJson) is not { } proposal)
             return new EnrichmentResult(CapturedOutcome);
 
-        var result = await snapshots.AcceptAnalysisProposalAsync(proposal, claim, input, attemptId, responseJson, token);
+        var result = await snapshots.AcceptAnalysisProposalAsync(proposal, claim, input, attempt.Id, responseJson, token);
         return result.Outcome switch
         {
             "accepted" or "unchanged" => new EnrichmentResult(CapturedOutcome),

@@ -288,6 +288,48 @@ public sealed class MobilityDocumentReadingTests
     }
 
     [Theory]
+    [InlineData(true, 27, 32)]
+    [InlineData(false, 7, 12)]
+    public void Quotes_are_located_only_if_unique_on_the_claimed_page_in_the_archived_request(
+        bool excerpt, int start, int end)
+    {
+        var input = excerpt
+            ? """
+              {"excerpts":[{"page":1,"start_utf8_offset":20,"text":"Àvis: rôle ; répété"},
+                           {"page":1,"start_utf8_offset":60,"text":"répété"},
+                           {"page":2,"start_utf8_offset":0,"text":"rôle et hors transfert"}]}
+              """
+            : """
+              {"pages":[{"page":1,"text":"Àvis: rôle ; répété ; répété"},
+                        {"page":2,"text":"rôle et hors transfert"}]}
+              """;
+        var requestJson = JsonSerializer.Serialize(new { input });
+        const string output = """
+            {
+              "issue": "findings",
+              "coverage": {"pages": [1, 2], "reason": null},
+              "observations": [
+                {"type": "person", "id": "p", "uncertainty": null, "given_name": "Camille", "family_name": "Exemple",
+                 "citations": [{"page": 1, "quote": "rôle", "start_utf8_offset": 1},
+                               {"page": 1, "quote": "répété", "start_utf8_offset": 35},
+                               {"page": 1, "quote": "hors transfert", "start_utf8_offset": null}]}
+              ]
+            }
+            """;
+        var document = Document() with { Pages = ["hors transfert", "Page 2"] };
+
+        var proposal = Assert.IsType<ObservationSnapshot>(
+            MobilityDocumentReading.BuildProposal(document, CompletedResponse(output), Guid.NewGuid(), requestJson));
+        var evidence = Assert.Single(proposal.Observations).Evidence;
+        Assert.False(evidence.IsPublic);
+        Assert.Equal(FormattableString.Invariant($"""
+            Citation localisée, page 1, octets UTF-8 [{start}, {end}) — rôle
+            Citation proposée, page 1, décalage UTF-8 proposé 35 — répété
+            Citation proposée, page 1 — hors transfert
+            """), evidence.Locator);
+    }
+
+    [Theory]
     [InlineData(""" "position_kind": null, "proposed_position_kind": "Direction scientifique" """, "Direction scientifique")]
     [InlineData(""" "classification": {"label": "Direction scientifique"} """, "Direction scientifique")]
     [InlineData(""" "position_kind": null, "proposed_position_kind": null """, null)]

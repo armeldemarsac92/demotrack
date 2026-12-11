@@ -9,7 +9,8 @@ internal static partial class MobilityDocumentReading
 {
     public static string ProposalScope(string requestKey, Guid attemptId) => $"{requestKey}:responses:{attemptId:N}";
 
-    public static ObservationSnapshot? BuildProposal(MobilityDocumentReadingDocument document, string responseJson, Guid attemptId)
+    public static ObservationSnapshot? BuildProposal(MobilityDocumentReadingDocument document, string responseJson, Guid attemptId,
+        string? requestJson = null)
     {
         var opinion = document.Opinion;
         if (opinion.Evidence.Document is not { } catalogue ||
@@ -35,11 +36,12 @@ internal static partial class MobilityDocumentReading
             .GroupBy(item => item.Id, StringComparer.Ordinal)
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
+        var transmittedExcerpts = ReadTransmittedExcerpts(requestJson);
         var observations = new List<Observation>();
         foreach (var item in local.Values)
         {
             var key = ObservationKey(item.Id);
-            var evidence = new ObservationEvidence(key, ProposedLocator(item.Citations), "assertion",
+            var evidence = new ObservationEvidence(key, CitationLocator(item.Citations, transmittedExcerpts), "assertion",
                 opinion.OpinionOn, [], IsPublic: false, WithdrawalKeys: withdrawalKeys);
             switch (item)
             {
@@ -100,12 +102,78 @@ internal static partial class MobilityDocumentReading
     // PostgreSQL text cannot hold NUL. The exact character remains in the archived JSON.
     private static string StoredText(string value) => value.Replace("\0", "\\u0000", StringComparison.Ordinal);
 
-    private static string ProposedLocator(ReadingCitation[] citations) => citations.Length == 0
+    private static string CitationLocator(ReadingCitation[] citations, ReadingExcerpt[] transmittedExcerpts) => citations.Length == 0
         ? "Aucune citation proposée"
         : string.Join("\n", citations.Select(citation =>
-            $"Citation proposée, page {citation.Page}" +
-            (citation.StartUtf8Offset is { } offset ? $", décalage UTF-8 proposé {offset}" : "") +
-            $" — {StoredText(citation.Quote)}"));
+            LocateQuote(citation, transmittedExcerpts) is { } location
+                ? FormattableString.Invariant($"Citation localisée, page {citation.Page}, octets UTF-8 [{location.Start}, {location.End}) — {StoredText(citation.Quote)}")
+                : $"Citation proposée, page {citation.Page}" +
+                    (citation.StartUtf8Offset is { } offset ? $", décalage UTF-8 proposé {offset}" : "") +
+                    $" — {StoredText(citation.Quote)}"));
+
+    private static (long Start, long End)? LocateQuote(ReadingCitation citation, ReadingExcerpt[] transmittedExcerpts)
+    {
+        if (citation.Quote.Length == 0)
+            return null;
+
+        long? start = null;
+        foreach (var excerpt in transmittedExcerpts)
+        {
+            if (excerpt.Page != citation.Page)
+                continue;
+
+            var match = excerpt.Text.IndexOf(citation.Quote, StringComparison.Ordinal);
+            if (match < 0)
+                continue;
+            if (start is not null || excerpt.Text.IndexOf(citation.Quote, match + 1, StringComparison.Ordinal) >= 0)
+                return null;
+
+            start = (long)excerpt.StartUtf8Offset + Encoding.UTF8.GetByteCount(excerpt.Text.AsSpan(0, match));
+        }
+
+        return start is { } offset ? (offset, offset + Encoding.UTF8.GetByteCount(citation.Quote)) : null;
+    }
+
+    private static ReadingExcerpt[] ReadTransmittedExcerpts(string? requestJson)
+    {
+        if (requestJson is null)
+            return [];
+
+        try
+        {
+            var options = new JsonDocumentOptions { AllowDuplicateProperties = false };
+            using var request = JsonDocument.Parse(requestJson, options);
+            if (request.RootElement.ValueKind != JsonValueKind.Object ||
+                !request.RootElement.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.String)
+                return [];
+
+            using var transmitted = JsonDocument.Parse(input.GetString()!, options);
+            if (transmitted.RootElement.ValueKind != JsonValueKind.Object)
+                return [];
+
+            var hasPages = transmitted.RootElement.TryGetProperty("pages", out var pages);
+            var hasExcerpts = transmitted.RootElement.TryGetProperty("excerpts", out var excerpts);
+            if (hasPages == hasExcerpts)
+                return [];
+
+            if (hasPages)
+            {
+                var fullPages = pages.Deserialize<ReadingPage[]>(Wire);
+                return fullPages is not null && fullPages.All(page => page is { Page: > 0 })
+                    ? fullPages.Select(page => new ReadingExcerpt(page.Page, 0, page.Text)).ToArray()
+                    : [];
+            }
+
+            var fragments = excerpts.Deserialize<ReadingExcerpt[]>(Wire);
+            return fragments is not null && fragments.All(fragment => fragment is { Page: > 0, StartUtf8Offset: >= 0 })
+                ? fragments : [];
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or NotSupportedException)
+        {
+            // Legacy or unreadable request payloads still have their original proposed citations.
+            return [];
+        }
+    }
 
     private static ReadingEnvelope? ReadCompletedResponse(string responseJson)
     {
