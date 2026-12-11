@@ -2128,6 +2128,14 @@ Pour les nouvelles confirmations appuyées sur une pièce d'employeur, l'audit c
 
 Le reçu de projection conserve la génération du message qui a effectivement appliqué le lot. La base vierge a reçu les migrations et la reprise de la file ordinaire a enregistré trois nouveaux acquittements en génération 0 au premier contrôle. Les reçus antérieurs gardent une génération inconnue. Ce champ permet de distinguer les premières livraisons des reprises commandées dans les qualifications suivantes.
 
+### Historique des admissions à plusieurs sources
+
+L'admission documentaire conserve les groupes exacts d'observations qui ont ouvert ou modifié la demande. Le suivi différé conserve l'événement du registre, les publications intervenues pendant l'attente et les preuves de nomination de chaque piste. Un réveil sans événement attribuable empêche l'archivage complet. La file attache ces éléments à la génération active de la demande, puis les archive lors de la première admission du lot par le worker. Le contrôle du bail empêche l'attribution d'une demande périmée. L'audit suit chaque observation jusqu'au lot qui l'a introduite et aux documents qu'elle utilise. Un reçu manquant ou une génération inconnue laisse l'origine indéterminée en l'absence d'une intervention établie.
+
+La certification des confirmations signées et des parcours issus d'une affiliation externe vérifie les archives, les deux décisions d'appui d'un parcours et leurs événements. Pour un parcours, elle vérifie aussi que les alias employeur et registre proviennent du même arbitrage initial. Une intervention opérateur antérieure et avérée reste visible même lorsque des pièces sont introuvables dans l'historique. Les contrôles PostgreSQL isolés sur des données synthétiques ont exercé les admissions groupées, le bail périmé, les documents réutilisés, les dépendances discordantes et les générations de réception inconnues.
+
+La première file a acquitté 146 avis et publié un seul parcours. Sur une nouvelle base vierge, le planificateur a admis et acquitté le stock JORF de 40 413 entrées en génération 0. Lors de l'essai intermédiaire des admissions groupées, le même parcours a été retrouvé après 25 avis acquittés. Les deux admissions réelles ont archivé sept références d'observations issues de l'avis, du répertoire des représentants d'intérêts et de l'Annuaire des entreprises. Une restauration du stock permet de qualifier les contrôles de causalité ajoutés après la revue.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
