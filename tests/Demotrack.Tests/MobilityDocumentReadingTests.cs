@@ -14,7 +14,7 @@ public sealed class MobilityDocumentReadingTests
     [Fact]
     public void Every_observation_variant_declares_its_citation_schema()
     {
-        var variants = MobilityDocumentReading.Schema.GetProperty("properties").GetProperty("observations")
+        var variants = MobilityDocumentReading.BuildSchema([]).GetProperty("properties").GetProperty("observations")
             .GetProperty("items").GetProperty("anyOf");
 
         Assert.All(variants.EnumerateArray(), variant =>
@@ -30,7 +30,7 @@ public sealed class MobilityDocumentReadingTests
     [Fact]
     public void Schema_has_closed_required_observation_variants()
     {
-        var schema = MobilityDocumentReading.Schema;
+        var schema = MobilityDocumentReading.BuildSchema([]);
         var variants = schema.GetProperty("properties").GetProperty("observations").GetProperty("items").GetProperty("anyOf");
 
         Assert.Equal("object", schema.GetProperty("type").GetString());
@@ -45,15 +45,17 @@ public sealed class MobilityDocumentReadingTests
         });
     }
 
-    [Fact]
-    public void Responses_request_serializes_nullable_enum_types_as_JSON_Schema_strings()
+    [Theory]
+    [InlineData("ministerial_office", "Membre du Gouvernement")]
+    [InlineData("research_leadership", "Direction scientifique")]
+    public void Responses_request_uses_the_supplied_position_types(string code, string label)
     {
         using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
         using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
         var pilot = new MobilityReadingPilot(new ConfigurationBuilder().Build(), dataSource);
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
         var input = MobilityDocumentReading.BuildInput(Document());
-        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(input));
+        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(input, [new(code, label)]));
 
         using var body = JsonDocument.Parse(request.Json);
         var format = body.RootElement.GetProperty("text").GetProperty("format");
@@ -61,13 +63,27 @@ public sealed class MobilityDocumentReadingTests
             .GetProperty("items").GetProperty("anyOf")[2].GetProperty("properties");
         var exercisePeriod = properties.GetProperty("exercise_period");
         var precision = properties.GetProperty("starts_on").GetProperty("properties").GetProperty("precision");
+        var kind = properties.GetProperty("position_kind");
+        var proposedKind = properties.GetProperty("proposed_position_kind");
 
         Assert.True(format.GetProperty("strict").GetBoolean());
-        Assert.All(new[] { exercisePeriod, precision }, field =>
+        Assert.All(new[] { exercisePeriod, precision, kind }, field =>
         {
             Assert.Equal(["string", "null"], field.GetProperty("type").EnumerateArray().Select(value => value.GetString()));
             Assert.Contains(field.GetProperty("enum").EnumerateArray(), value => value.ValueKind == JsonValueKind.Null);
         });
+        Assert.Equal([code, null], kind.GetProperty("enum").EnumerateArray().Select(value => value.GetString()));
+        Assert.Equal(["string", "null"], proposedKind.GetProperty("type").EnumerateArray().Select(value => value.GetString()));
+        Assert.False(proposedKind.TryGetProperty("default", out _));
+
+        using var baseInput = JsonDocument.Parse(input);
+        using var providerInput = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
+        Assert.All(baseInput.RootElement.EnumerateObject(), field =>
+            Assert.True(JsonElement.DeepEquals(field.Value, providerInput.RootElement.GetProperty(field.Name))));
+        Assert.False(baseInput.RootElement.TryGetProperty("position_types", out _));
+        var option = Assert.Single(providerInput.RootElement.GetProperty("position_types").EnumerateArray());
+        Assert.Equal(code, option.GetProperty("code").GetString());
+        Assert.Equal(label, option.GetProperty("label").GetString());
     }
 
     [Fact]
@@ -120,10 +136,38 @@ public sealed class MobilityDocumentReadingTests
         Assert.Equal("responsable de projet", position.Title);
         Assert.Equal("planned", position.TemporalStatus);
         Assert.Equal("professional_affiliation", position.PositionKind);
+        Assert.Null(position.PositionTypeLabel);
         Assert.Equal(new DateOnly(2025, 2, 1), position.EffectiveFrom);
         Assert.Equal("month", position.EffectiveFromPrecision);
         Assert.Equal("en février 2025", position.EffectiveFromRaw);
         Assert.Equal("Citation proposée, page 99, décalage UTF-8 proposé 140 — Passage absent du PDF", position.Evidence.Locator);
+    }
+
+    [Fact]
+    public void Completed_response_keeps_a_proposed_position_type_on_the_restricted_observation()
+    {
+        const string output = """
+            {
+              "issue": "findings",
+              "coverage": {"pages": [1, 2], "reason": null},
+              "observations": [
+                {"type": "person", "id": "p", "citations": [], "uncertainty": null,
+                 "given_name": "Camille", "family_name": "Exemple"},
+                {"type": "position", "id": "r", "person_ref": "p", "organization_ref": null,
+                 "holder_mention": "l'intéressée", "attribution": "anaphoric", "title": "directrice scientifique",
+                 "normalized_title": null, "position_kind": null, "proposed_position_kind": "Direction scientifique",
+                 "state": "exercised", "exercise_period": "current", "starts_on": null, "ends_on": null,
+                 "citations": [], "uncertainty": "Intitulé à confirmer"}
+              ]
+            }
+            """;
+
+        var snapshot = Assert.IsType<ObservationSnapshot>(
+            MobilityDocumentReading.BuildProposal(Document(), CompletedResponse(output), Guid.NewGuid()));
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+        Assert.Equal("", position.PositionKind);
+        Assert.Equal("Direction scientifique", position.PositionTypeLabel);
+        Assert.False(position.Evidence.IsPublic);
     }
 
     [Fact]

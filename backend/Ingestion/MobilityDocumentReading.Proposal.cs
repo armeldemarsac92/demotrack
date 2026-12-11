@@ -54,9 +54,10 @@ internal static partial class MobilityDocumentReading
                     (position.OrganizationRef is null || local.GetValueOrDefault(position.OrganizationRef) is ReadingOrganization):
                     observations.Add(new PositionObservation(evidence, ObservationKey(position.PersonRef),
                         position.OrganizationRef is { } organizationRef ? ObservationKey(organizationRef) : null,
-                        position.Title, JsonNamingPolicy.SnakeCaseLower.ConvertName(position.PositionKind.ToString()),
+                        position.Title, position.PositionKind ?? "",
                         TemporalStatus(position), position.StartsOn?.Value, position.EndsOn?.Value,
-                        Precision(position.StartsOn), Precision(position.EndsOn), position.StartsOn?.Raw, position.EndsOn?.Raw));
+                        Precision(position.StartsOn), Precision(position.EndsOn), position.StartsOn?.Raw, position.EndsOn?.Raw,
+                        PositionTypeLabel: position.PositionKind is null ? position.ProposedPositionKind : null));
                     break;
             }
         }

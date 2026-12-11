@@ -18,13 +18,13 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
     private const int MaxRequestBytes = 64 * 1024;
     private const int InputFramingAllowance = 8192;
 
-    public MobilityResponsesRequest? Prepare(string input)
+    public MobilityResponsesRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types)
     {
         var json = JsonSerializer.Serialize(new
         {
             model = Model,
             instructions = MobilityDocumentReading.Instructions,
-            input,
+            input = MobilityDocumentReading.BuildProviderInput(input, types),
             store = false,
             background = false,
             max_output_tokens = MaxOutputTokens,
@@ -44,7 +44,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
                     type = "json_schema",
                     name = "mobility_observations",
                     strict = true,
-                    schema = MobilityDocumentReading.Schema
+                    schema = MobilityDocumentReading.BuildSchema(types)
                 }
             }
         });
