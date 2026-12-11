@@ -23,7 +23,7 @@ internal static class NominalDecisionProjection
             await connection.ExecuteAsync(new CommandDefinition(
                 SelectTouchedArticles + AdvanceTextVersions + CaptureCabinetCoverageChanges +
                 CaptureTouchedReferences + CaptureTouchedDecisionNames + RemoveTouchedDecisions +
-                WriteDecisions + PublishTouchedPeople + CaptureTouchedDecisionNames,
+                WriteDecisions + PublishTouchedPeople + IndexAppointmentDecisions + CaptureTouchedDecisionNames,
                 parameters, transaction, cancellationToken: token));
             return;
         }
@@ -31,7 +31,7 @@ internal static class NominalDecisionProjection
         await IndexReferencesAsync(connection, transaction, importId, token);
         await connection.ExecuteAsync(new CommandDefinition(
             CaptureScopeClaims + CaptureScopeClaimants + CaptureSourceReferences + CaptureDecisionNames +
-            RemoveSnapshot + WriteDecisions + WriteReferenceClaims + WriteDatedClaims +
+            RemoveSnapshot + WriteDecisions + IndexAppointmentDecisions + WriteReferenceClaims + WriteDatedClaims +
             CaptureScopeClaims + CaptureSourceReferences + CaptureDecisionNames,
             parameters, transaction, cancellationToken: token));
     }
@@ -48,7 +48,7 @@ internal static class NominalDecisionProjection
         await IndexReferencesAsync(connection, transaction, importId, token);
         await connection.ExecuteAsync(new CommandDefinition(
             CaptureScopeClaims + CaptureScopeClaimants + CaptureScopedDecisions +
-            ReplaceScopeClaims + RemoveScopedDecisions + WriteDecisions + WriteReferenceClaims + WriteDatedClaims +
+            ReplaceScopeClaims + RemoveScopedDecisions + WriteDecisions + IndexAppointmentDecisions + WriteReferenceClaims + WriteDatedClaims +
             CaptureScopeClaims + CaptureScopedDecisions, parameters, transaction, cancellationToken: token));
         return true;
     }
@@ -478,6 +478,10 @@ internal static class NominalDecisionProjection
         """;
 
     private const string CaptureWithdrawnDecisionInputs = """
+        SELECT knowledge.refresh_reconciliation_appointments(ARRAY(
+            SELECT observation_id FROM nominal_withdrawn_decision
+        ));
+
         INSERT INTO nominal_changed_reference (id)
         SELECT reference.id
         FROM nominal_withdrawn_decision AS decision
@@ -731,6 +735,13 @@ internal static class NominalDecisionProjection
             SELECT FROM ingestion.batch AS batch
             WHERE (batch.source, batch.revision) = (present.source, present.revision) AND batch.publication_scope <> ''
         ) AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = EXCLUDED.observation_id);
+        """;
+
+    private const string IndexAppointmentDecisions = """
+        SELECT knowledge.refresh_reconciliation_appointments(ARRAY(
+            SELECT observation_id FROM ingestion.nominal_decision_observation
+            WHERE batch_id = @importId AND decision_kind = 'nomination'
+        ));
         """;
 
     private const string WriteReferenceClaims = """
