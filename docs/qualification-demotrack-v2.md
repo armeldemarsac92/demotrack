@@ -39,17 +39,21 @@ Avec le schéma 2, les réponses simulées vide et tronquée ont gardé la captu
 
 Les 281 tests ciblés passent après les corrections. Le test de reprise PostgreSQL couvre aussi la réponse tardive, la remise en file de la demande corrélée, le retrait du titulaire pendant l’appel et le retour d’une édition déjà connue.
 
+Après arrêt du worker au dernier bail, la file reprend la réponse persistée depuis la liaison documentaire courante. Elle retrouve aussi le bail d’origine pour une tentative créée avant que la corrélation soit enregistrée dans la demande. Un délai dépassé après persistance ouvre un compteur de reprise locale. Un refus définitif reçu tardivement clôture la demande. Ces cas ont été vérifiés sur PostgreSQL 18.7. Avec le PDF officiel, la CLI a simulé l’expiration du cinquième bail et refusé la reprise lorsque le manifeste avait changé. Elle a repris la réponse compatible après l’expiration du sixième bail. Ces deux parcours ont laissé les six tentatives, les trois lots de mobilité et les deux marqueurs d’admission au même nombre.
+
 L’appel réel à Responses et son relevé d’usage restent à établir. Le corpus comparatif, la réconciliation intersources, les critères de bascule et la qualification en charge restent ouverts.
 
 ### Taille du chemin pendant la comparaison
 
 Le relevé au commit `86bd79b` inclut les déplacements de l’hôte et le chemin complet du pilote. Par rapport à `8dcd189`, le diff backend compte 1 693 lignes C# ajoutées et 396 supprimées, soit un solde de +1 297. La migration ajoute 66 lignes SQL, trois tables, cinq index de contrainte ou d’unicité et deux colonnes dans la file existante. Les tests ajoutent 353 lignes. Le pilote réutilise le contrat `IEnrichmentProvider`, les baux, l’outbox et le reçu. Il comporte une consigne versionnée et un schéma strict dérivé des types. Les six fichiers du lecteur HATVP et de son mapping de référence comptaient 1 833 lignes C# à la base. Ils coexistent avec le pilote pour la comparaison. Le solde après retrait se mesure à la bascule qualifiée.
 
+Au commit `6121776`, le diff backend compte 1 920 lignes C# ajoutées et 427 supprimées, soit un solde de +1 493. Les migrations 306 à 308 ajoutent 242 lignes SQL, dont les contrôles de retrait de la file et le remplacement ciblé de deux jointures nominales. Les tests ajoutent 599 lignes. La reprise du dernier bail utilise les colonnes existantes. La réduction globale attendue reste à démontrer lors du retrait des chemins remplacés.
+
 ## Lot 3 — Préparation des candidats sur corpus complet
 
 Le journal et la trace d’origine attestent une expiration dans la résolution nominale lors du rejeu du stock JORF. Une copie isolée sur couche d’écriture en mémoire a confirmé une révision 9 publiée et la présence des lots 9 et 10. Les files de réexamen observées dans cet état étaient vides. Les 7 457 réexamens du journal historique demandent donc une reproduction spécifique.
 
-L’essai `EXPLAIN (ANALYZE, BUFFERS)` sur la branche de recherche par citation avec 64 identités a atteint la limite mémoire de 2 Gio du conteneur avant de produire un plan. Les écritures dans la couche de copie empêchent d’attribuer cette consommation au nœud SQL. Le coût dominant et la correction PostgreSQL restent à établir.
+L’essai `EXPLAIN (ANALYZE, BUFFERS)` sur la branche de recherche par citation avec 64 identités a atteint la limite mémoire de 2 Gio du conteneur avant de produire un plan. Les écritures dans la couche de copie empêchent d’attribuer cette consommation au nœud SQL. Ce premier essai a laissé indéterminé le nœud dominant du plan.
 
 Une seconde copie a confirmé les 1 887 836 observations, les 813 lots et un reçu pour JORF 9. JORF 10 est présent sans reçu. Sur cette copie, arrêtée à la migration 264, l’union des candidats de citation et de date retrouve 7 457 identités. La file introduite par la migration 278 n’y existe pas.
 
@@ -57,4 +61,14 @@ Après actualisation des statistiques, la préparation sur quatre identités aya
 
 La migration 308 applique cette correction à la fonction active. Les 306 scripts de migration ont été appliqués sur une base PostgreSQL 18.7 vide. Sur la copie du corpus, l’appel complet de la fonction sur les quatre identités de l’échantillon citation est passé de 15,24 s à 0,64 s. Les comparaisons `EXCEPT ALL` dans les deux sens n’ont relevé aucune différence sur les groupes citation, date et cessation. Avec un budget de 1, les quatre débordements et les cinq observations bloquées sont identiques. Dans ce dernier essai les deux appels partagent la transaction, qui conserve les premières inscriptions. Le retrait d’un article JORF et le retrait d’une observation ont écarté les mêmes décisions avant et après.
 
-La projection complète du stock, son reçu et le traitement des 7 457 réexamens restent à qualifier. Les requêtes et les plans sont conservés dans `nominal-sample-plans.tar.gz`. Les comparaisons de la fonction et des retraits sont conservées dans `nominal-308-verification.tar.gz`. [Migration 308](../backend/Canonical/Migrations/308_bound_nominal_candidate_visibility_lookups.sql)
+Les requêtes et les plans sont conservés dans `nominal-sample-plans.tar.gz`. Les comparaisons de la fonction et des retraits sont conservées dans `nominal-308-verification.tar.gz`. [Migration 308](../backend/Canonical/Migrations/308_bound_nominal_candidate_visibility_lookups.sql)
+
+### Projection du stock intégral
+
+Sur une copie issue du même corpus, la CLI du binaire `215d624` a appliqué les migrations et retrouvé les 813 lots et 1 887 836 observations. `retry-outbox` a remis en file JORF 10. PostgreSQL a enregistré le reçu `canonical_identity` de génération 1 le 11 décembre 2026 à 16 h 30 min 47 s, heure de Paris, soit 123,335 s après la publication RabbitMQ. Les 40 413 décisions de la révision 10 sont visibles. Les quinze rapprochements de carrière restent confirmés avec les mêmes paires d’observations. L’API a renvoyé la preuve d’un article. Les retraits d’un article et d’une observation ont masqué les deux décisions ciblées en conservant les observations. La troisième décision de contrôle est restée visible. Le broker et le worker partagent une boucle locale isolée avec la collecte et l’enrichissement externe désactivés.
+
+### Réexamens nominatifs historiques
+
+La migration 278 a reproduit la file des 7 457 identités. Au premier arrêt de qualification, 384 réexamens étaient terminés, aucun en échec et 7 073 immédiatement éligibles sans tentative. Le débit mesuré aux réglages d’origine était de 29 à 30 identités par minute tant que les files nominale et de citations d’avis avançaient ensemble.
+
+Le journal du worker attribue au stage nominal une médiane de 11,863 s sur six lots et à la sélection des citations d’avis de 15,436 à 15,739 s sur cinq passages. Le plan de cette seconde file a consacré 18,478 s sur 19,740 s à 46 évaluations de la fonction de preuve de l’avis cité. Sur deux groupes de seize identités, le rafraîchissement des statistiques de `pg_temp.nominal_affected_claimant` a ramené le stage de 11,675–12,229 s à 0,672–0,855 s. Les preuves obtenues sont identiques et aucun débordement n’a été observé. L’application actualise désormais ces statistiques avant la préparation des candidats. Le rapport et les preuves de la première reprise intégrale sont conservés dans `nominal-full-replay.tar.gz`.
