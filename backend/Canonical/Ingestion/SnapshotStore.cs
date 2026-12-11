@@ -800,6 +800,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 WHERE NOT suppressed AND ingestion.jorf_stock_observation_is_withdrawn(@Version, @Sha256, observed_on)
                 """, new { snapshot.Document.Version, snapshot.Document.Sha256 }, transaction, cancellationToken: token));
         }
+        await ResolveProposedPositionTypesAsync(connection, transaction, observations, token);
         var count = await connection.QuerySingleAsync<int>(new CommandDefinition(ObservationStaging.Persist,
             new { id }, transaction, commandTimeout: 120, cancellationToken: token));
         await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.PersistWithdrawalKeys,
@@ -809,6 +810,43 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (DocumentaryReviewStaging.IsSource(snapshot.Source))
             await DocumentaryReviewStaging.PersistAsync(snapshot, connection, transaction, id, token);
         return count;
+    }
+
+    private static async Task ResolveProposedPositionTypesAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, IReadOnlyList<Observation> observations, CancellationToken token)
+    {
+        var proposed = observations.OfType<PositionObservation>()
+            .Where(position => position.PositionTypeLabel is not null)
+            .ToDictionary(position => position.Evidence.ExternalId, position => position.PositionTypeLabel!, StringComparer.Ordinal);
+        if (proposed.Count == 0)
+            return;
+
+        var retained = await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT external_id FROM observation_stage WHERE NOT suppressed AND external_id = ANY(@keys)
+            ORDER BY external_id COLLATE "C"
+            """, new { keys = proposed.Keys.ToArray() }, transaction, cancellationToken: token));
+        var keys = new List<string>();
+        var codes = new List<string>();
+        var labels = retained.GroupBy(key => ObservationNames.Normalize(proposed[key]), StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal);
+        foreach (var group in labels)
+        {
+            var code = await PositionTypeCatalog.ResolveAsync(connection, transaction, proposed[group.First()], token);
+            foreach (var key in group)
+            {
+                keys.Add(key);
+                codes.Add(code);
+            }
+        }
+
+        if (keys.Count > 0)
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE observation_stage AS stage SET business_kind = resolved.code
+                FROM unnest(@keys, @codes) AS resolved(external_id, code)
+                WHERE stage.external_id = resolved.external_id
+                """, new { keys = keys.ToArray(), codes = codes.ToArray() }, transaction, cancellationToken: token));
+        }
     }
 
     private static Observation IncludeSourceWithdrawalKeys(Observation observation, string source)

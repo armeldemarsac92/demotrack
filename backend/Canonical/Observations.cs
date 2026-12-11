@@ -59,7 +59,7 @@ internal sealed record PositionObservation(
     DateOnly? SourcePublishedOn = null, string? EmployerPersonKey = null, string? EmployerPositionKey = null,
     string? MunicipalityCode = null, string? MunicipalityCodeLocator = null,
     AffiliationIdentityRole? AffiliationIdentityRole = null, DateOnly? AffiliationHearingOn = null,
-    string? AffiliationOrganizationLabel = null)
+    string? AffiliationOrganizationLabel = null, string? PositionTypeLabel = null)
     : Observation(Evidence);
 internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,
