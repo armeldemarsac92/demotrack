@@ -17,7 +17,7 @@ internal static partial class MobilityDocumentReading
 {
     public const string ContractVersion = "hatvp-mobility-observations-v4";
     public const string InstructionVersion = "3";
-    public const string SchemaVersion = "4";
+    public const string SchemaVersion = "5";
     // Document identity persists across provider prompt and schema versions.
     public const string DocumentVersionPrefix = "responses:2:3:";
 
@@ -134,10 +134,10 @@ internal static partial class MobilityDocumentReading
         // The exporter references the first citation schema from other branches. Responses only accepts references to root definitions.
         var citationSchema = variants.Select(variant => variant!["properties"]!["citations"]!["items"]!.AsObject())
             .First(items => !items.ContainsKey("$ref"));
-        foreach (var variant in variants)
+        foreach (var variant in variants.ToArray())
         {
             variant!["type"] = "object";
-            var properties = variant["properties"]!;
+            var properties = variant["properties"]!.AsObject();
             var type = properties["type"]!.AsObject();
             var tag = type["const"]!.GetValue<string>();
             type.Remove("const");
@@ -145,15 +145,27 @@ internal static partial class MobilityDocumentReading
             type["enum"] = new JsonArray(JsonValue.Create(tag));
             variant["required"]!.AsArray().Insert(0, JsonValue.Create("type"));
             properties["citations"]!["items"] = citationSchema.DeepClone();
-            if (tag == "position")
+            if (tag != "position")
+                continue;
+
+            // Both branches keep the same fields, with a different first property for Responses anyOf.
+            variant["required"]!.AsArray().Add(JsonValue.Create("proposed_position_kind"));
+            properties["position_kind"] = new JsonObject { ["type"] = "null" };
+            properties.Remove("proposed_position_kind");
+            properties.Insert(0, "proposed_position_kind", new JsonObject { ["type"] = "string", ["minLength"] = 1 });
+            if (types.Count == 0)
+                continue;
+
+            var known = variant.DeepClone();
+            var knownProperties = known["properties"]!.AsObject();
+            knownProperties["proposed_position_kind"] = new JsonObject { ["type"] = "null" };
+            knownProperties.Remove("position_kind");
+            knownProperties.Insert(0, "position_kind", new JsonObject
             {
-                var kinds = new JsonArray(types.Select(option => JsonValue.Create(option.Code)).ToArray());
-                kinds.Add((JsonNode?)null);
-                properties["position_kind"]!["enum"] = kinds;
-                // The field stays optional when reading historic responses, but Responses requires it.
-                properties["proposed_position_kind"]!.AsObject().Remove("default");
-                variant["required"]!.AsArray().Add(JsonValue.Create("proposed_position_kind"));
-            }
+                ["type"] = "string",
+                ["enum"] = new JsonArray(types.Select(option => JsonValue.Create(option.Code)).ToArray())
+            });
+            variants.Insert(variants.IndexOf(variant), known);
         }
 
         return JsonSerializer.SerializeToElement(schema);

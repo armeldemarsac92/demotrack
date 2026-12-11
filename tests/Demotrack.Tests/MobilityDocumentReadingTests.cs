@@ -14,7 +14,8 @@ public sealed class MobilityDocumentReadingTests
     [Fact]
     public void Every_observation_variant_declares_its_citation_schema()
     {
-        var variants = MobilityDocumentReading.BuildSchema([]).GetProperty("properties").GetProperty("observations")
+        var variants = MobilityDocumentReading.BuildSchema([new("research_leadership", "Direction scientifique")])
+            .GetProperty("properties").GetProperty("observations")
             .GetProperty("items").GetProperty("anyOf");
 
         Assert.All(variants.EnumerateArray(), variant =>
@@ -30,12 +31,12 @@ public sealed class MobilityDocumentReadingTests
     [Fact]
     public void Schema_has_closed_required_observation_variants()
     {
-        var schema = MobilityDocumentReading.BuildSchema([]);
+        var schema = MobilityDocumentReading.BuildSchema([new("research_leadership", "Direction scientifique")]);
         var variants = schema.GetProperty("properties").GetProperty("observations").GetProperty("items").GetProperty("anyOf");
 
         Assert.Equal("object", schema.GetProperty("type").GetString());
         Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
-        Assert.Equal(["person", "organization", "position"], variants.EnumerateArray().Select(variant =>
+        Assert.Equal(["person", "organization", "position", "position"], variants.EnumerateArray().Select(variant =>
             variant.GetProperty("properties").GetProperty("type").GetProperty("enum")[0].GetString()));
         Assert.All(variants.EnumerateArray(), variant =>
         {
@@ -43,6 +44,18 @@ public sealed class MobilityDocumentReadingTests
             Assert.Equal(variant.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order(),
                 variant.GetProperty("required").EnumerateArray().Select(property => property.GetString()).Order());
         });
+    }
+
+    [Fact]
+    public void Schema_with_an_empty_catalogue_only_allows_a_proposed_position_kind()
+    {
+        var variants = MobilityDocumentReading.BuildSchema([]).GetProperty("properties").GetProperty("observations")
+            .GetProperty("items").GetProperty("anyOf");
+
+        var position = Assert.Single(variants.EnumerateArray().Select(variant => variant.GetProperty("properties")),
+            properties => properties.GetProperty("type").GetProperty("enum")[0].GetString() == "position");
+        Assert.Equal("null", position.GetProperty("position_kind").GetProperty("type").GetString());
+        Assert.Equal("string", position.GetProperty("proposed_position_kind").GetProperty("type").GetString());
     }
 
     [Theory]
@@ -59,22 +72,31 @@ public sealed class MobilityDocumentReadingTests
 
         using var body = JsonDocument.Parse(request.Json);
         var format = body.RootElement.GetProperty("text").GetProperty("format");
-        var properties = format.GetProperty("schema").GetProperty("properties").GetProperty("observations")
-            .GetProperty("items").GetProperty("anyOf")[2].GetProperty("properties");
-        var exercisePeriod = properties.GetProperty("exercise_period");
-        var precision = properties.GetProperty("starts_on").GetProperty("properties").GetProperty("precision");
-        var kind = properties.GetProperty("position_kind");
-        var proposedKind = properties.GetProperty("proposed_position_kind");
+        var variants = format.GetProperty("schema").GetProperty("properties").GetProperty("observations")
+            .GetProperty("items").GetProperty("anyOf");
+        var known = variants[2].GetProperty("properties");
+        var proposal = variants[3].GetProperty("properties");
+        var exercisePeriod = known.GetProperty("exercise_period");
+        var precision = known.GetProperty("starts_on").GetProperty("properties").GetProperty("precision");
+        var knownKind = known.GetProperty("position_kind");
+        var proposedKind = proposal.GetProperty("proposed_position_kind");
 
         Assert.True(format.GetProperty("strict").GetBoolean());
-        Assert.All(new[] { exercisePeriod, precision, kind }, field =>
+        Assert.All(new[] { exercisePeriod, precision }, field =>
         {
             Assert.Equal(["string", "null"], field.GetProperty("type").EnumerateArray().Select(value => value.GetString()));
             Assert.Contains(field.GetProperty("enum").EnumerateArray(), value => value.ValueKind == JsonValueKind.Null);
         });
-        Assert.Equal([code, null], kind.GetProperty("enum").EnumerateArray().Select(value => value.GetString()));
-        Assert.Equal(["string", "null"], proposedKind.GetProperty("type").EnumerateArray().Select(value => value.GetString()));
-        Assert.False(proposedKind.TryGetProperty("default", out _));
+        Assert.Equal("position_kind", known.EnumerateObject().First().Name);
+        Assert.Equal("string", knownKind.GetProperty("type").GetString());
+        Assert.Equal([code], knownKind.GetProperty("enum").EnumerateArray().Select(value => value.GetString()));
+        Assert.Equal("null", known.GetProperty("proposed_position_kind").GetProperty("type").GetString());
+
+        Assert.Equal("proposed_position_kind", proposal.EnumerateObject().First().Name);
+        Assert.Equal("null", proposal.GetProperty("position_kind").GetProperty("type").GetString());
+        Assert.Equal("string", proposedKind.GetProperty("type").GetString());
+        Assert.Equal(1, proposedKind.GetProperty("minLength").GetInt32());
+        Assert.False(proposedKind.TryGetProperty("enum", out _));
 
         using var baseInput = JsonDocument.Parse(input);
         using var providerInput = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
@@ -156,9 +178,10 @@ public sealed class MobilityDocumentReadingTests
               "observations": [
                 {"type": "person", "id": "p", "citations": [], "uncertainty": null,
                  "given_name": "Camille", "family_name": "Exemple"},
-                {"type": "position", "id": "r", "person_ref": "p", "organization_ref": null,
+                {"proposed_position_kind": {{JsonSerializer.Serialize(label)}}, "type": "position",
+                 "id": "r", "person_ref": "p", "organization_ref": null,
                  "holder_mention": "l'intéressée", "attribution": "anaphoric", "title": "directrice scientifique",
-                 "normalized_title": null, "position_kind": null, "proposed_position_kind": {{JsonSerializer.Serialize(label)}},
+                 "normalized_title": null, "position_kind": null,
                  "state": "exercised", "exercise_period": "current", "starts_on": null, "ends_on": null,
                  "citations": [], "uncertainty": "Intitulé à confirmer"}
               ]
