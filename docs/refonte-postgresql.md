@@ -2042,6 +2042,18 @@ La commande applicative a remis en file l’événement de la révision 10, qui 
 
 Un deuxième essai a chargé les preuves par groupes de 64 identités, puis arbitré tous les candidats dans la même transaction. Sur PostgreSQL isolé, le contrôle d’un groupe d’homonymes réparti sur deux lots a différé les deux concurrents. Une édition concurrente a déclenché une reprise uniquement lorsque sa source pouvait modifier les preuves. Sur la copie intégrale, un appel de chargement a encore dépassé le délai de lecture après découpage. La révision 10 a échoué sans reçu. Les 15 rapprochements confirmés et les 7 457 réexamens en attente ont été conservés. Le découpage essayé n’est pas livré.
 
+### Corroboration d’avis HATVP par le stock JORF corrigé
+
+Sur une base initialement vierge sous PostgreSQL 18.7 avec RabbitMQ, le planificateur du binaire `06ddd19` a publié le catalogue HATVP de 855 avis et ouvert 827 demandes. Le corpus JORF a été importé depuis le stock officiel archivé du 8 novembre 2026 avec le lecteur 24 sur toute la plage de 1990 à la date du stock. Les 40 413 décisions, dont 2 675 avec une autorité signataire renseignée, ont été projetées et le lot a reçu son acquittement. [Catalogue officiel des avis HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/) · [Stock officiel JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
+
+Les 14 avis de mobilité datés de février 2026 et marqués « in extenso » dans le catalogue ont tous été admis par le lot planifié. Les échéances des 813 autres demandes ont été décalées sur la copie pour isoler ce mois. Le worker a produit 14 lots, chacun avec une empreinte PDF distincte, le lien vers l’événement d’admission et un reçu de projection. Onze avis ne fournissent aucune observation documentaire. Trois établissent une ancienne fonction de cabinet avec ses dates de début et de fin.
+
+Deux de ces fonctions ont été reliées à deux nominations distinctes du JORF, avec les dates concordantes et une autorité signataire vérifiable. L’API d’identité expose les deux pièces et leurs localisateurs pour chacun des rapprochements. La troisième fonction reste sans lien. Le stock contient une nomination du même nom, mais aucune dont la date de prise d’effet ou de signature concorde avec le début déclaré. Les deux confirmations sont calculées par le pipeline à partir des sources, sans sélection par personne. Le rapport les classe `operator_assisted` car le stock JORF a été admis depuis l’archive locale. La qualification de la prise de poste effective et du parcours de représentation d’intérêts reste ouverte.
+
+Le planificateur a ensuite collecté l’export intégral du répertoire des représentants d’intérêts. Le lot de 184 238 entrées a été projeté après une reprise et a reçu son acquittement. Les deux rapprochements nominatifs et leurs pièces sont restés publiés. Aucune carrière de représentation d’intérêts n’a été confirmée pour cette cohorte. [Répertoire ouvert HATVP](https://www.hatvp.fr/open-data-repertoire/)
+
+Le retrait a porté sur le premier des deux articles selon l’ordre de leur identifiant officiel. La commande applicative l’a retiré sur la copie. Le rapprochement correspondant est passé à « remplacé » et l’API conserve la fonction documentée par l’avis HATVP. Le second rapprochement garde ses deux pièces publiques. Après reconstruction du JORF, l’API donne le même résultat et les 17 reçus de projection d’origine sont conservés.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
