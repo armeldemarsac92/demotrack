@@ -380,8 +380,6 @@ public sealed class DocumentAnalysisStoreTests
             (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId, token)).Outcome);
         Assert.Equal(MobilityReadingPilotRun.CapturedOutcome,
             (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId, token)).Outcome);
-        Assert.True(await queue.FinishAsync(replay, MobilityReadingPilotRun.CapturedOutcome, token));
-
         var batchId = await connection.QuerySingleAsync<Guid>("""
             SELECT proposal_batch_id FROM knowledge.document_analysis_binding
             WHERE attempt_id = @attemptId AND catalogue_observation_id = @CatalogueObservationId
@@ -409,10 +407,81 @@ public sealed class DocumentAnalysisStoreTests
         Assert.Equal(budget, await connection.QuerySingleAsync<decimal>(
             "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
 
+        var aliasOne = await AddJobAsync(connection, "proposal-withdrawal-alias-one");
+        var aliasTwo = await AddJobAsync(connection, "proposal-withdrawal-alias-two");
+        var reuseKey = await connection.QuerySingleAsync<string>("""
+            SELECT reuse_key FROM knowledge.document_analysis_attempt WHERE id = @attemptId
+            """, new { attemptId });
+        foreach (var alias in new[] { aliasOne, aliasTwo })
+            Assert.Equal(attemptId, (await store.BeginAsync(alias.Claim, alias.Input with { ReuseKey = reuseKey }, token)).Attempt?.Id);
+
+        var independent = replay with { ResumeResponse = false };
+        var edition = input with { MaximumCostUsd = 0.01m };
+        var second = await store.BeginAsync(independent, edition, token);
+        Assert.Equal(DocumentAnalysisStartKind.Submit, second.Kind);
+        var otherId = Assert.IsType<DocumentAnalysisAttempt>(second.Attempt).Id;
+        await store.RecordResponseAsync(otherId, independent, edition, completed, "resp_other_test", "{}", 0.01m, token);
+        var otherProposal = Assert.IsType<ObservationSnapshot>(MobilityDocumentReading.BuildProposal(
+            new MobilityDocumentReadingDocument(opinion, edition.DocumentSha256, ["Page 1"], DateTimeOffset.UtcNow),
+            completed, otherId));
+        var otherBatch = await new SnapshotStore(dataSource).AcceptAnalysisProposalAsync(
+            otherProposal, independent, edition, otherId, completed, token);
+        Assert.Equal("accepted", otherBatch.Outcome);
+
         await connection.ExecuteAsync("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             SELECT @Kind, 'observation', external_id FROM ingestion.observation WHERE batch_id = @batchId AND kind = 'position'
             """, new { Kind, batchId });
+        Assert.Equal("withdrawn", (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal(DocumentAnalysisStartKind.Reuse, (await store.BeginAsync(independent, edition, token)).Kind);
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT binding.withdrawn_at IS NOT NULL AND attempt.response_json = @completed
+            FROM knowledge.document_analysis_binding AS binding
+            JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+            WHERE attempt.id = @attemptId AND binding.request_key = @RequestKey
+            """, new { attemptId, claim.RequestKey, completed }));
+
+        await connection.ExecuteAsync("""
+            INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'document', @proposalKey)
+            """, new { Kind, proposalKey = otherProposal.Document.ExternalId });
+        Assert.Equal(DocumentAnalysisStartKind.Withdrawn, (await store.BeginAsync(independent, edition, token)).Kind);
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT binding.withdrawn_at IS NOT NULL AND attempt.response_json IS NULL
+                AND NOT EXISTS (SELECT FROM ingestion.observation WHERE batch_id = @BatchId)
+            FROM knowledge.document_analysis_binding AS binding
+            JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+            WHERE attempt.id = @otherId AND binding.proposal_batch_id = @BatchId
+            """, new { otherId, otherBatch.BatchId }));
+
+        await connection.ExecuteAsync("""
+            UPDATE knowledge.enrichment_request SET documentary_generation = documentary_generation + 1
+            WHERE kind = @Kind AND request_key = @RequestKey
+            """, claim);
+        var regenerated = independent with { DocumentaryGeneration = independent.DocumentaryGeneration + 1 };
+        Assert.Equal("withdrawn", (await run.ObserveAsync(opinion, regenerated, input.CatalogueObservationId, token)).Outcome);
+        Assert.True(await queue.FinishAsync(regenerated, "withdrawn", token));
+
+        // The second alias withdrawal must see the first one commit before deciding whether to redact the attempt.
+        await using var otherConnection = await dataSource.OpenConnectionAsync(token);
+        await using var firstWithdrawal = await connection.BeginTransactionAsync(token);
+        const string withdrawAlias = """
+            INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'document', @ReferenceUrl)
+            """;
+        await connection.ExecuteAsync(new CommandDefinition(withdrawAlias,
+            new { Kind, aliasOne.Input.ReferenceUrl }, firstWithdrawal, cancellationToken: token));
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var secondWithdrawal = otherConnection.ExecuteAsync(new CommandDefinition(withdrawAlias,
+            new { Kind, aliasTwo.Input.ReferenceUrl }, cancellationToken: wait.Token));
+        while (!secondWithdrawal.IsCompleted && !await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+                   SELECT @blocker = ANY(pg_blocking_pids(@waiting))
+                   """, new { blocker = connection.ProcessID, waiting = otherConnection.ProcessID },
+                   firstWithdrawal, cancellationToken: wait.Token)))
+            await Task.Delay(TimeSpan.FromMilliseconds(20), wait.Token);
+        var serialized = !secondWithdrawal.IsCompleted;
+        await firstWithdrawal.CommitAsync(token);
+        await secondWithdrawal;
+        Assert.True(serialized);
+
         Assert.True(await connection.QuerySingleAsync<bool>("""
             SELECT binding.withdrawn_at IS NOT NULL AND binding.proposal_batch_id = @batchId
                 AND attempt.response_json IS NULL AND attempt.request_json IS NULL
@@ -421,8 +490,8 @@ public sealed class DocumentAnalysisStoreTests
                 AND EXISTS (SELECT FROM ingestion.observation WHERE batch_id = @legacyBatchId)
             FROM knowledge.document_analysis_binding AS binding
             JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
-            WHERE attempt.id = @attemptId
-            """, new { attemptId, batchId, legacyBatchId = legacy.BatchId }));
+            WHERE attempt.id = @attemptId AND binding.request_key = @RequestKey
+            """, new { attemptId, batchId, claim.RequestKey, legacyBatchId = legacy.BatchId }));
     }
 
     private static (EthicsOpinionObservation, byte[]) PilotDocument(EnrichmentClaim claim, DocumentAnalysisInput input)

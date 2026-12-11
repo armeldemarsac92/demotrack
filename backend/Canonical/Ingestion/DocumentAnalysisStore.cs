@@ -68,6 +68,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 
         // Distinct catalogue requests can select the same analysis. The database index also enforces that selection.
         await ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended('document-analysis:' || @ReuseKey, 0))", input);
+        Guid? recoveryAttempt = claim.ResumeResponse && Guid.TryParse(claim.Continuation, out var attemptIdToResume)
+            ? attemptIdToResume : null;
         var eligibility = await connection.QuerySingleAsync<AnalysisEligibility>(new CommandDefinition("""
             SELECT EXISTS (
                 SELECT FROM read_model.prevention_proof AS proof
@@ -75,10 +77,10 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 WHERE proof.id = @CatalogueObservationId AND proof.external_id = @RequestKey
                   AND opinion.reference_url = @ReferenceUrl AND opinion.opinion_on = @OpinionOn::date
             ) AS "CatalogueCurrent", knowledge.hatvp_analysis_withdrawn(
-                @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256) AS "Withdrawn"
+                @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256, @recoveryAttempt) AS "Withdrawn"
             """, new
         {
-            claim.RequestKey, input.CatalogueObservationId, input.ReferenceUrl, input.DocumentVersion, input.DocumentSha256,
+            claim.RequestKey, input.CatalogueObservationId, input.ReferenceUrl, input.DocumentVersion, input.DocumentSha256, recoveryAttempt,
             OpinionOn = FormattableString.Invariant($"{input.OpinionOn:yyyy-MM-dd}")
         }, transaction, cancellationToken: token));
         if (eligibility.Withdrawn)
@@ -99,12 +101,12 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             """, new { attemptId, claim.LeaseToken, binding.CatalogueObservationId, binding.Kind, binding.RequestKey,
                 binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion });
 
-        Guid? recoveryAttempt = claim.ResumeResponse && Guid.TryParse(claim.Continuation, out var attemptIdToResume)
-            ? attemptIdToResume : null;
         var selected = await connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition("""
             SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
                    CASE WHEN attempt.status = 'permanent_failure' THEN attempt.validation_outcome END AS "FailureOutcome",
                    attempt.status,
+                   knowledge.hatvp_analysis_withdrawn(@CatalogueObservationId, @RequestKey, @DocumentVersion,
+                       @DocumentSha256, attempt.id) AS "Withdrawn",
                    EXISTS (
                        SELECT FROM knowledge.enrichment_request AS origin
                        WHERE (origin.kind, origin.request_key, origin.lease_token) =
@@ -140,7 +142,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 
         if (selected is not null)
         {
-            if (selected.RequestJson is null)
+            if (selected.Withdrawn || selected.RequestJson is null)
                 return new(DocumentAnalysisStartKind.Withdrawn);
             var kind = selected.Status switch
             {
@@ -289,5 +291,5 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     private sealed record AnalysisEligibility(bool CatalogueCurrent, bool Withdrawn);
 
     private sealed record SelectedAttempt(Guid Id, string? RequestJson, string? ResponseJson, string? FailureOutcome,
-        string Status, bool OriginLeaseCurrent);
+        string Status, bool Withdrawn, bool OriginLeaseCurrent);
 }

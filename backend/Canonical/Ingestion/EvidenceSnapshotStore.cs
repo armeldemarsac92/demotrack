@@ -111,7 +111,7 @@ internal sealed partial class SnapshotStore
                 FOR NO KEY UPDATE OF binding
             )
             SELECT (locked.withdrawn_at IS NOT NULL OR knowledge.hatvp_analysis_withdrawn(
-                @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256)) AS "Withdrawn",
+                @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256, @attemptId)) AS "Withdrawn",
                 EXISTS (
                     SELECT FROM knowledge.document_analysis_attempt
                     WHERE id = @attemptId AND status = 'response_received' AND response_json = @responseJson
