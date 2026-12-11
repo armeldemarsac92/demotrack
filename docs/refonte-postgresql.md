@@ -2108,6 +2108,14 @@ Sur une base initialement vierge, le planificateur a admis et projeté le stock 
 
 Tant que le collecteur signale des éditions en attente après un passage réussi, le planificateur reprend au prochain intervalle de scrutation et remet le compteur d'essais à zéro. Sur une copie où le stock avait déjà été projeté, l'intervalle de 30 secondes a permis au planificateur d'admettre et d'acquitter 24 éditions quotidiennes successives à la génération 0, sans remise en file par l'opérateur. Le stock de cette copie conserve son origine d'import manuel.
 
+### Première publication d'un parcours avec les collectes planifiées
+
+Une restauration du stock JORF admis par le planificateur a servi de point de départ. Sur cette base, les collectes planifiées ont admis les 855 avis du catalogue HATVP et les 184 238 entrées du répertoire des représentants d'intérêts. Le registre a été publié dès la première projection. Lorsque le 48ᵉ lot PDF a reçu son acquittement, la recherche d'affiliation avait produit trois observations sur le site d'un employeur. Le projecteur avait confirmé deux liens concernant une seule personne, vers le registre et vers la fiche issue du site employeur. Le JORF, le registre, l'avis, la réponse juridique et la pièce d'employeur ont été admis par les collectes ou la file habituelle et les lots utiles ont reçu leur acquittement à la génération 0. La qualification a suivi l'ordre de la file sans requête par personne ni remise en file par l'opérateur.
+
+L'audit rattache chaque lien à la transition de nomination et à la transition de rapprochement juridique. Il classe encore les deux liens `undetermined`. La réponse de l'Annuaire qui a déclenché la recherche d'affiliation n'a pas d'événement d'admission archivé. L'affiliation référence cette réponse et la chaîne d'attribution s'y interrompt. Pendant le traitement différé du registre, d'autres avis ont modifié les données d'entrée. Dans ce cas, le suivi lance le réexamen sans événement déclencheur unique, tandis que l'admission documentaire attend un événement unique partagé par le groupe de pièces. La qualification d'exécution constate un parcours publié. La certification d'audit et la découverte d'autres parcours indépendants restent à établir.
+
+Le rattrapage JORF sur la copie séparée a finalement admis et acquitté 62 éditions quotidiennes. Le dernier passage a enregistré le résultat `partial` et repris la cadence journalière.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
