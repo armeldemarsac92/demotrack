@@ -332,3 +332,17 @@ L’initialisation explicite des reports du stock utilise la file d’affiliatio
 Une attestation d’identité indépendante ajoutée dans un essai PostgreSQL fait passer un bloc de 21 à 20 représentants. Le report se ferme et l’arbitrage est relancé pour les 21 candidats documentaires. Le retrait de l’attestation ramène le bloc à 21 représentants et rouvre le report alors que le lien projeté est encore présent. Les 1 957 lignes de l’index régional et les 22 entrées de documents de mandat gardent leur empreinte dans cet essai. Les preuves synthétiques du contrôle distinguent aussi un cycle, qui laisse deux titulaires séparés, et un lien de mandat, qui reste écarté du calcul des représentants indépendants. Les relevés et le contrôle de restauration sont conservés dans `regional-independent-proof-qualification.tar.gz`.
 
 Le fonctionnement borné est qualifié sur ces scénarios d’archive. La bascule reste à vérifier sur la projection du stock complet, les concurrents sous plusieurs workers et le bilan de code actif après retrait du sélecteur historique.
+
+## Lot 7 — Lectures du graphe
+
+L’explorateur demande les voisins en mode résumé. Les parcours en largeur sélectionnent les arêtes publiques par groupes de huit nœuds, dans l’ordre du parcours et dans la limite du budget restant. Le format historique charge les preuves des seules arêtes renvoyées. Le mode résumé conserve les libellés, les périodes et le signalement des dates contradictoires.
+
+La route de preuve retrouve une arête par son identifiant ou dans le voisinage d’une racine indiquée. Elle vérifie la publication de l’arête, de ses extrémités et de ses preuves dans le même snapshot PostgreSQL. La première preuve figure sur chaque page. Les corroborations et avis BODACC supplémentaires sont limités en SQL et utilisent des curseurs ordonnés par identifiant de preuve ou de document. L’explorateur ouvre les sources de la relation choisie. Une relation retirée ramène vers la page filtrée et ferme le détail.
+
+Sur l’archive locale, les routes HTTP ont retrouvé les deux preuves de la relation RNE et Île-de-France. Le retrait annulé de l’appui a laissé la preuve principale visible. Le retrait de la preuve principale a masqué l’arête. La route BODACC a retrouvé une corroboration et deux avis sur trois pages à un élément. Les empreintes de l’archive concordent après les essais.
+
+Le rendu Next.js relié aux routes PostgreSQL a affiché le voisinage sans sources détaillées puis les deux références à l’ouverture du lien. L’ancienne réponse et son résumé contenaient la même arête. Sur cette page témoin, le corps JSON passe de 2 581 à 650 octets. Les scripts et relevés sont conservés dans `graph-summary-evidence-qualification.tar.gz`.
+
+Un chemin de deux sauts avec les plafonds maximaux a dépassé le délai de deux secondes dans le lecteur historique et dans la nouvelle lecture. Le profil SQL situe le délai dans la sélection des voisins de l’organisation, avant le chargement des preuves. La migration 328 écarte les comparaisons d’une arête datée avec elle-même avant de vérifier les preuves concurrentes. Les 182 faits datés publics de l’archive concordent après la modification. Dans le plan comparatif, l’exécution du voisinage à 235 arêtes passe de 2,383 à 1,805 s hors planification. Ce gain SQL laisse le délai du parcours complet à qualifier.
+
+Les paliers de charge du corpus complet, l’identification des usages du format historique et le retrait de ce format restent à qualifier.

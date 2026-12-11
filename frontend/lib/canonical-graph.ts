@@ -16,8 +16,7 @@ export type CanonicalSource = {
   source: string;
 };
 
-type CanonicalGraphProof = CanonicalSource & {
-  revision: number;
+type CanonicalGraphSummary = {
   title: string | null;
   observedOn: string | null;
   effectiveFrom: string | null;
@@ -27,14 +26,22 @@ type CanonicalGraphProof = CanonicalSource & {
   temporalConflict: boolean;
 };
 
+type CanonicalGraphProof = CanonicalSource & CanonicalGraphSummary & { revision: number };
+
 type CanonicalGraphEdge = {
   edgeId: number;
   from: Entity;
   to: Entity;
   relationshipType: string;
+  summary: CanonicalGraphSummary;
+};
+
+type CanonicalGraphEdgeEvidence = {
+  edgeId: number;
   proof: CanonicalGraphProof;
-  corroboratingProofs?: { edgeId: number; proof: CanonicalGraphProof }[];
+  corroboratingProofs: { edgeId: number; proof: CanonicalGraphProof }[];
   corporateMandateNotices?: BodaccNotice[];
+  next: string | null;
 };
 
 type CanonicalGraph = {
@@ -158,6 +165,11 @@ export function canonicalCursor(value: string) {
   return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? value : undefined;
 }
 
+export function canonicalEvidenceCursor(value: string) {
+  const key = /^(?:proof|notice):([1-9]\d{0,18})$/.exec(value)?.[1];
+  return key && BigInt(key) <= 9223372036854775807n ? value : undefined;
+}
+
 export function chronologyCursor(value: string) {
   const parts = /^(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})\/([1-9]\d{0,18})$/.exec(value);
   if (!parts) return undefined;
@@ -224,21 +236,26 @@ export function canonicalDecision(decision: CanonicalDecision): Decision {
   };
 }
 
-export async function readCanonicalGraph(id: string, filters: { neighborKind?: Kind; from?: string; to?: string; after?: string }) {
-  const graph = await getApi<CanonicalGraph>(withQuery(
+export function readCanonicalGraph(id: string, filters: { neighborKind?: Kind; from?: string; to?: string; after?: string }) {
+  return getApi<CanonicalGraph>(withQuery(
     `/api/canonical/graph/${encodeURIComponent(id)}/neighbors`,
-    { ...filters, limit: 30 },
+    { ...filters, limit: 30, view: "summary" },
   ));
-  if (!graph) return graph;
+}
+
+export async function readCanonicalGraphEdgeEvidence(rootId: string, edgeId: number, after?: string) {
+  const evidence = await getApi<CanonicalGraphEdgeEvidence>(withQuery(
+    `/api/canonical/graph/edges/${edgeId}/evidence`,
+    { rootId, after, limit: 25 },
+  ));
+  if (!evidence) return null;
+
   return {
-    ...graph,
-    items: graph.items.map((item) => ({
-      ...item,
-      proof: graphProofReference(item.edgeId, item.proof),
-      corroboratingProofs: item.corroboratingProofs?.map(({ edgeId, proof }) => ({
-        edgeId,
-        proof: graphProofReference(edgeId, proof),
-      })),
+    ...evidence,
+    proof: graphProofReference(evidence.edgeId, evidence.proof),
+    corroboratingProofs: evidence.corroboratingProofs.map(({ edgeId, proof }) => ({
+      edgeId,
+      proof: graphProofReference(edgeId, proof),
     })),
   };
 }

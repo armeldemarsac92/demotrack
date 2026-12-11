@@ -56,7 +56,7 @@ internal sealed class CanonicalBodaccReads(NpgsqlDataSource dataSource)
         }).ToList();
     }
 
-    private const string NoticeFields = """
+    private const string NoticeColumns = """
         SELECT mandate.position_observation_id AS PositionEvidenceId, mandate.position_key AS PositionKey,
                mandate.position_locator AS PositionLocator, mandate.declaration_observation_id AS DeclarationEvidenceId,
                mandate.declaration_locator AS DeclarationLocator, mandate.person_id AS PersonId,
@@ -65,6 +65,9 @@ internal sealed class CanonicalBodaccReads(NpgsqlDataSource dataSource)
                document.external_id AS DocumentKey, document.url AS DocumentUrl, document.sha256 AS DocumentSha256,
                document.producer, document.title AS Document, document.license, document.published_on AS PublishedOn,
                document.collected_at AS DocumentCollectedAt, proof.record_url AS RecordUrl, proof.locator, proof.nature
+        """;
+
+    private const string NoticeFields = NoticeColumns + "\n" + """
         FROM matches AS mandate
         JOIN ingestion.bodacc_mandate_notice AS proof ON proof.batch_id = mandate.batch_id
         JOIN ingestion.document AS document ON document.id = proof.document_id
@@ -125,6 +128,25 @@ internal sealed class CanonicalBodaccReads(NpgsqlDataSource dataSource)
         )
 
         """ + NoticeFields;
+
+    internal const string ForPositionBatchNoticePage = """
+        WITH matches AS MATERIALIZED (
+            SELECT * FROM read_model.bodacc_mandate WHERE batch_id = @batch AND position_observation_id = @id
+        ), page AS MATERIALIZED (
+            SELECT DISTINCT ON (proof.document_id) proof.*
+            FROM matches AS mandate
+            JOIN ingestion.bodacc_mandate_notice AS proof ON proof.batch_id = mandate.batch_id
+            WHERE proof.document_id > @afterNotice
+              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document AS withdrawn WHERE withdrawn.id = proof.document_id)
+            ORDER BY proof.document_id, proof.ordinal
+            LIMIT @limit
+        )
+        """ + "\n" + NoticeColumns + "\n" + """
+        FROM matches AS mandate
+        JOIN page AS proof ON proof.batch_id = mandate.batch_id
+        JOIN ingestion.document AS document ON document.id = proof.document_id
+        ORDER BY proof.document_id
+        """;
 
     internal sealed record MandateProof(long PositionEvidenceId, string PositionKey, string PositionLocator,
         long DeclarationEvidenceId, string DeclarationLocator, Guid PersonId, Guid OrganizationId, string Siren,

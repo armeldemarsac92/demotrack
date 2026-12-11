@@ -73,10 +73,10 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Pub
   );
 }
 
-export function EvidenceList({ sources, label }: { sources: Evidence[]; label?: string }) {
+export function EvidenceList({ sources, label, open }: { sources: Evidence[]; label?: string; open?: boolean }) {
   if (sources.length === 0) return <p className="muted note">Aucune référence associée.</p>;
   return (
-    <details className="evidence">
+    <details className="evidence" open={open}>
       <summary>
         <FileText size={17} aria-hidden="true" />
         {label || (sources.length === 1 ? "Voir la preuve" : `Voir les ${formatNumber(sources.length)} preuves`)}

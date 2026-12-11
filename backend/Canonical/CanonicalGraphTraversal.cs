@@ -1,0 +1,176 @@
+namespace Demotrack.Canonical;
+
+internal static class CanonicalGraphTraversal
+{
+    public const int MaxDepth = 4;
+    public const int MaxNodes = 256;
+    public const int MaxEdges = 1000;
+    private const int FrontierBatchSize = 8;
+
+    public sealed record Limits(int Depth, int Nodes, int Edges);
+    public sealed record Result(IReadOnlyList<CanonicalGraphNode> Nodes,
+        IReadOnlyList<CanonicalGraphEdge> Edges, bool Found, bool Truncated);
+    public sealed record CommonResult(IReadOnlyList<CommonNeighbor> Items, bool Truncated);
+    public sealed record CommonNeighbor(CanonicalGraphNode Node,
+        IReadOnlyList<CanonicalGraphEdge> LeftEdges, IReadOnlyList<CanonicalGraphEdge> RightEdges);
+
+    private sealed record Visit(CanonicalGraphReadNode Node, int Depth, CanonicalGraphLink? Via);
+    private sealed record Selection(IReadOnlyList<Guid> NodeIds,
+        IReadOnlyList<CanonicalGraphLink> Links, bool Found, bool Truncated);
+
+    public static async Task<Result> ReadAsync(CanonicalGraphSession session, CanonicalGraphNode root,
+        Guid? target, CanonicalGraphFilter filter, Limits limits, CancellationToken token)
+    {
+        var selection = await TraverseAsync(session, new(root.Id, root.Kind), target, filter, limits, token);
+        var nodes = new Dictionary<Guid, CanonicalGraphNode> { [root.Id] = root };
+        var edges = new Dictionary<long, CanonicalGraphEdge>();
+
+        // Each read root was discovered by an earlier selected edge or is the initial root.
+        foreach (var group in selection.Links.GroupBy(link => link.RootId))
+        {
+            var selected = await session.ReadSelectedEdgesAsync(nodes[group.Key], filter,
+                group.Select(link => link.EdgeId).ToArray(), token);
+            foreach (var edge in selected)
+            {
+                edges.Add(edge.EdgeId, edge);
+                var neighbor = Other(edge, group.Key);
+                nodes.TryAdd(neighbor.Id, neighbor);
+            }
+        }
+
+        return new(selection.NodeIds.Select(id => nodes[id]).ToArray(),
+            selection.Links.Select(link => edges[link.EdgeId]).ToArray(), selection.Found, selection.Truncated);
+    }
+
+    public static async Task<CommonResult> ReadCommonAsync(CanonicalGraphSession session, CanonicalGraphNode left,
+        CanonicalGraphNode right, CanonicalGraphFilter filter, int maxEdges, CancellationToken token)
+    {
+        var sameRoot = left.Id == right.Id;
+        // Each inspected edge can introduce a distinct node, including when there are no matches.
+        var budget = Math.Min(maxEdges, MaxNodes - (sameRoot ? 1 : 2));
+        var leftSize = budget / 2;
+        var leftEdges = await session.ReadLinksAsync([new(left.Id, left.Kind)], filter, 0, leftSize + 1, [], token);
+        if (leftEdges.Count == 0)
+            return new([], Truncated: false);
+
+        var rightSize = budget - Math.Min(leftEdges.Count, leftSize);
+        var rightEdges = sameRoot && leftSize == rightSize ? leftEdges : await session.ReadLinksAsync(
+            [new(right.Id, right.Kind)], filter, 0, rightSize + 1, [], token);
+        if (rightEdges.Count == 0)
+            return new([], Truncated: false);
+
+        if (leftEdges.Count > leftSize && rightEdges.Count < rightSize)
+        {
+            leftSize = budget - rightEdges.Count;
+            var additional = await session.ReadLinksAsync([new(left.Id, left.Kind)], filter, leftEdges[^1].EdgeId,
+                leftSize + 1 - leftEdges.Count, [], token);
+            leftEdges = [.. leftEdges, .. additional];
+        }
+
+        var truncated = leftEdges.Count > leftSize || rightEdges.Count > rightSize;
+        var rightByNeighbor = rightEdges.Take(rightSize).ToLookup(edge => Other(edge).Id);
+        var matches = leftEdges.Take(leftSize).GroupBy(edge => Other(edge).Id)
+            .Where(group => group.Key != left.Id && group.Key != right.Id && rightByNeighbor.Contains(group.Key))
+            .ToArray();
+        if (matches.Length == 0)
+            return new([], truncated);
+
+        var leftIds = matches.SelectMany(group => group).Select(edge => edge.EdgeId);
+        var rightIds = matches.SelectMany(group => rightByNeighbor[group.Key]).Select(edge => edge.EdgeId);
+        var leftDetails = (await session.ReadSelectedEdgesAsync(left, filter,
+            (sameRoot ? leftIds.Union(rightIds) : leftIds).ToArray(), token)).ToDictionary(edge => edge.EdgeId);
+        var rightDetails = sameRoot ? leftDetails : (await session.ReadSelectedEdgesAsync(right, filter,
+            rightIds.ToArray(), token)).ToDictionary(edge => edge.EdgeId);
+
+        var items = matches.Select(group =>
+        {
+            var leftMatches = group.Select(edge => leftDetails[edge.EdgeId]).ToArray();
+            var rightMatches = rightByNeighbor[group.Key].Select(edge => rightDetails[edge.EdgeId]).ToArray();
+            return new CommonNeighbor(Other(leftMatches[0], left.Id), leftMatches, rightMatches);
+        }).ToArray();
+        return new(items, truncated);
+    }
+
+    private static async Task<Selection> TraverseAsync(CanonicalGraphSession session, CanonicalGraphReadNode root,
+        Guid? target, CanonicalGraphFilter filter, Limits limits, CancellationToken token)
+    {
+        var nodes = new List<Guid> { root.Id };
+        var links = new List<CanonicalGraphLink>();
+        if (target == root.Id)
+            return new(nodes, links, Found: true, Truncated: false);
+
+        var first = new Visit(root, 0, null);
+        var discovered = new Dictionary<Guid, Visit> { [root.Id] = first };
+        var edgeIds = new HashSet<long>();
+        var queue = new Queue<Visit>();
+        queue.Enqueue(first);
+
+        while (queue.TryPeek(out var next))
+        {
+            var depth = next.Depth;
+            if (depth == limits.Depth)
+                return Incomplete(truncated: true);
+
+            var frontier = new List<Visit>(FrontierBatchSize);
+            while (frontier.Count < FrontierBatchSize && queue.TryPeek(out next) && next.Depth == depth)
+                frontier.Add(queue.Dequeue());
+
+            // Each duplicate accepted at an earlier root in this batch has already consumed an edge slot.
+            var neighbors = await session.ReadLinksAsync(frontier.Select(visit => visit.Node).ToArray(), filter, 0,
+                limits.Edges - links.Count + 1, edgeIds.ToArray(), token);
+            var neighborsByRoot = neighbors.ToLookup(edge => edge.RootId);
+            foreach (var current in frontier)
+            {
+                foreach (var edge in neighborsByRoot[current.Node.Id])
+                {
+                    if (!edgeIds.Add(edge.EdgeId))
+                        continue;
+
+                    var neighbor = Other(edge);
+                    var isNew = !discovered.ContainsKey(neighbor.Id);
+                    if (links.Count == limits.Edges || (isNew && nodes.Count == limits.Nodes))
+                        return Incomplete(truncated: true);
+
+                    links.Add(edge);
+                    if (!isNew)
+                        continue;
+
+                    var visit = new Visit(neighbor, current.Depth + 1, edge);
+                    discovered.Add(neighbor.Id, visit);
+                    nodes.Add(neighbor.Id);
+                    if (neighbor.Id == target)
+                        return TracePath(visit, discovered);
+
+                    queue.Enqueue(visit);
+                }
+            }
+        }
+
+        return Incomplete(truncated: false);
+
+        Selection Incomplete(bool truncated) => target.HasValue
+            ? new([], [], Found: false, Truncated: truncated)
+            : new(nodes, links, Found: false, Truncated: truncated);
+    }
+
+    private static Selection TracePath(Visit last, Dictionary<Guid, Visit> discovered)
+    {
+        var nodes = new List<Guid> { last.Node.Id };
+        var links = new List<CanonicalGraphLink>();
+        while (last.Via is { } edge)
+        {
+            links.Add(edge);
+            last = discovered[edge.RootId];
+            nodes.Add(last.Node.Id);
+        }
+
+        nodes.Reverse();
+        links.Reverse();
+        return new(nodes, links, Found: true, Truncated: false);
+    }
+
+    private static CanonicalGraphReadNode Other(CanonicalGraphLink edge) => edge.FromId == edge.RootId
+        ? new(edge.ToId, edge.ToKind) : new(edge.FromId, edge.FromKind);
+
+    private static CanonicalGraphNode Other(CanonicalGraphEdge edge, Guid id) => edge.From.Id == id ? edge.To : edge.From;
+}

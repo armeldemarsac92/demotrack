@@ -11,6 +11,18 @@ internal sealed record CanonicalGraphNode(Guid Id, string Kind, string Name);
 internal sealed record CanonicalGraphFilter(
     string Direction, string? RelationshipType, string? NeighborKind, DateOnly? From, DateOnly? To);
 
+internal sealed record CanonicalGraphReadNode(Guid Id, string Kind);
+
+internal sealed record CanonicalGraphLink(
+    Guid RootId, long EdgeId, Guid FromId, Guid ToId, string FromKind, string ToKind);
+
+internal sealed record CanonicalGraphSummary(
+    long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphDates Summary);
+
+internal sealed record CanonicalGraphDates(
+    string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
+    string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
+
 internal sealed record CanonicalGraphEdge(
     long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphProof Proof,
     IReadOnlyList<CanonicalGraphCorroboration> CorroboratingProofs,
@@ -52,23 +64,56 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         connection.QuerySingleOrDefaultAsync<CanonicalGraphNode>(new CommandDefinition(
             ResolveNode, new { id }, transaction, commandTimeout: 2, cancellationToken: token));
 
-    public async Task<IReadOnlyList<CanonicalGraphEdge>> NeighborsAsync(
-        CanonicalGraphNode root, CanonicalGraphFilter filter, long after, int limit, CancellationToken token)
+    public async Task<IReadOnlyList<CanonicalGraphNode>> FindEdgeRootsAsync(long edgeId, CancellationToken token) =>
+        (await connection.QueryAsync<CanonicalGraphNode>(new CommandDefinition(
+            CanonicalGraphEvidence.FindEdgeRootsSql, new { edgeId }, transaction, commandTimeout: 2,
+            cancellationToken: token))).AsList();
+
+    public async Task<IReadOnlyList<CanonicalGraphLink>> ReadLinksAsync(
+        CanonicalGraphReadNode[] roots, CanonicalGraphFilter filter, long after, int limit, long[] excludeEdgeIds,
+        CancellationToken token)
     {
-        var sql = filter.Direction switch
-        {
-            "outgoing" => OutgoingNeighbors,
-            "incoming" => IncomingNeighbors,
-            _ => AllNeighbors,
-        };
+        if (roots.Length == 0)
+            return [];
+
+        var sql = SelectDirection(filter, OutgoingLinks, IncomingLinks, AllLinks);
         var parameters = new
         {
-            id = root.Id, RootKind = root.Kind, RootName = root.Name, after, limit, filter.RelationshipType, filter.NeighborKind,
+            RootIds = roots.Select(root => root.Id).ToArray(),
+            RootKinds = roots.Select(root => root.Kind).ToArray(),
+            after,
+            limit,
+            filter.RelationshipType,
+            filter.NeighborKind,
+            excludeEdgeIds,
+            EdgeIds = (long[]?)null,
             FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         };
+        return (await connection.QueryAsync<CanonicalGraphLink>(new CommandDefinition(sql, parameters, transaction,
+            commandTimeout: 2, cancellationToken: token))).AsList();
+    }
+
+    public async Task<IReadOnlyList<CanonicalGraphSummary>> ReadSummariesAsync(
+        CanonicalGraphNode root, CanonicalGraphFilter filter, long after, int limit, CancellationToken token)
+    {
+        var sql = SelectDirection(filter, OutgoingSummaries, IncomingSummaries, AllSummaries);
         var rows = await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(
-            sql, parameters, transaction, commandTimeout: 2, cancellationToken: token));
+            sql, Selection(root, filter, after, limit, null), transaction, commandTimeout: 2, cancellationToken: token));
+        return rows.Select(row => new CanonicalGraphSummary(row.EdgeId,
+            new CanonicalGraphNode(row.FromId, row.FromKind, row.FromName),
+            new CanonicalGraphNode(row.ToId, row.ToKind, row.ToName), row.RelationshipType,
+            new CanonicalGraphDates(row.Title, row.ObservedOn, row.EffectiveFrom, row.EffectiveTo,
+                row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict))).ToArray();
+    }
+
+    public async Task<IReadOnlyList<CanonicalGraphEdge>> ReadSelectedEdgesAsync(
+        CanonicalGraphNode root, CanonicalGraphFilter filter, long[] edgeIds, CancellationToken token)
+    {
+        if (edgeIds.Length == 0)
+            return [];
+
+        var rows = await ReadProofRowsAsync(root, filter, edgeIds, null, null, token);
         var mandateRows = rows.Where(row => row.MandateBatchId.HasValue).ToArray();
         var mandates = mandateRows.Length == 0 ? [] : await CanonicalBodaccReads.ReadAsync(connection,
             CanonicalBodaccReads.ForPositionBatches, new
@@ -77,17 +122,69 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                 batchIds = mandateRows.Select(row => row.MandateBatchId.GetValueOrDefault()).ToArray(),
             }, transaction, token);
         var noticesByPosition = mandates.ToDictionary(mandate => mandate.PositionEvidenceId, mandate => mandate.Notices);
-        return rows.GroupBy(row => row.EdgeId).Select(group =>
-        {
-            var row = group.First();
-            return new CanonicalGraphEdge(row.EdgeId,
-                new CanonicalGraphNode(row.FromId, row.FromKind, row.FromName),
-                new CanonicalGraphNode(row.ToId, row.ToKind, row.ToName), row.RelationshipType, Proof(row),
-                group.Skip(1).Select(corroboration =>
-                    new CanonicalGraphCorroboration(corroboration.ProofEdgeId, Proof(corroboration))).ToArray(),
-                row.MandateBatchId.HasValue ? noticesByPosition.GetValueOrDefault(row.EvidenceId) : null);
-        }).ToArray();
+        return rows.GroupBy(row => row.EdgeId)
+            .Select(group => ToEdge(group.First(), group.Skip(1), noticesByPosition.GetValueOrDefault(group.First().EvidenceId)))
+            .ToArray();
     }
+
+    public async Task<CanonicalGraphEdge?> ReadEvidencePageAsync(CanonicalGraphNode root, CanonicalGraphFilter filter,
+        long edgeId, bool noticesOnly, long cursor, int size, CancellationToken token)
+    {
+        var rows = await ReadProofRowsAsync(root, filter, [edgeId], noticesOnly ? null : cursor,
+            noticesOnly ? 0 : size + 1, token);
+        if (rows.Count == 0)
+            return null;
+
+        var main = rows[0];
+        var notices = main.MandateBatchId is { } batch && rows.Count < size + 2
+            ? (await CanonicalBodaccReads.ReadAsync(connection, CanonicalBodaccReads.ForPositionBatchNoticePage,
+                new { id = main.EvidenceId, batch, afterNotice = noticesOnly ? cursor : 0, limit = size + 2 - rows.Count },
+                transaction, token)).SingleOrDefault()?.Notices
+            : null;
+        return ToEdge(main, rows.Skip(1), notices);
+    }
+
+    private async Task<IReadOnlyList<GraphEdgeRow>> ReadProofRowsAsync(CanonicalGraphNode root, CanonicalGraphFilter filter,
+        long[] edgeIds, long? afterProof, int? proofLimit, CancellationToken token)
+    {
+        var sql = SelectDirection(filter, OutgoingNeighbors, IncomingNeighbors, AllNeighbors);
+        return (await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(
+            sql, Selection(root, filter, 0, edgeIds.Length, edgeIds, afterProof, proofLimit),
+            transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+    }
+
+    private static CanonicalGraphEdge ToEdge(GraphEdgeRow main, IEnumerable<GraphEdgeRow> supports,
+        CanonicalBodaccReads.NoticeProof[]? notices) =>
+        new(main.EdgeId, new(main.FromId, main.FromKind, main.FromName), new(main.ToId, main.ToKind, main.ToName),
+            main.RelationshipType, Proof(main),
+            supports.Select(row => new CanonicalGraphCorroboration(row.ProofEdgeId, Proof(row))).ToArray(), notices);
+
+    private static object Selection(CanonicalGraphNode root, CanonicalGraphFilter filter, long after, int limit, long[]? edgeIds,
+        long? afterProof = null, int? proofLimit = null) =>
+        new
+        {
+            id = root.Id,
+            RootKind = root.Kind,
+            RootName = root.Name,
+            after,
+            limit,
+            filter.RelationshipType,
+            filter.NeighborKind,
+            edgeIds,
+            ExcludeEdgeIds = Array.Empty<long>(),
+            afterProof,
+            proofLimit,
+            FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        };
+
+    private static string SelectDirection(CanonicalGraphFilter filter, string outgoing, string incoming, string both) =>
+        filter.Direction switch
+        {
+            "outgoing" => outgoing,
+            "incoming" => incoming,
+            _ => both,
+        };
 
     private static CanonicalGraphProof Proof(GraphEdgeRow row) =>
         new(row.EvidenceId, row.FactKind, row.Source, row.Revision, row.Title, row.ObservedOn,
@@ -141,14 +238,15 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         ) ELSE true END
         """;
 
-    private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, string edgeSource, bool ordinary = false,
-        bool supportingOrganization = false) => $$"""
+    private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, string edgeSource, bool includeDetails,
+        bool ordinary = false, bool supportingOrganization = false) => $$"""
         SELECT matched.*
         FROM {{(supportingOrganization ? "supporting_organization_positions" : "members")}}
         CROSS JOIN LATERAL (
-            SELECT edge.*, origin.id AS canonical_from,
+            SELECT {{(includeDetails ? "edge.*," : "edge.edge_id,")}} origin.id AS canonical_from,
                    {{(outgoing ? "neighbor.entity_id" : "@id")}} AS canonical_to,
-                   neighbor.kind AS neighbor_kind, neighbor.display_name AS neighbor_name, kind.value AS published_type,
+                   neighbor.kind AS neighbor_kind,
+                   {{(includeDetails ? "neighbor.display_name AS neighbor_name, kind.value AS published_type," : "")}}
                    {{(outgoing ? "true" : "false")}} AS outgoing
             FROM {{edgeSource}} AS edge
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(coalesce(
@@ -168,6 +266,8 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                 )
                 """ : $"edge.{localEnd} = members.entity_id")}}
               AND edge.edge_id > @after
+              AND (@EdgeIds::bigint[] IS NULL OR edge.edge_id = ANY(@EdgeIds))
+              AND edge.edge_id <> ALL(@ExcludeEdgeIds::bigint[])
               AND neighbor.entity_id <> @id
               AND (@RelationshipType::text IS NULL OR edge.relationship_type = @RelationshipType
                   {{(ordinary ? """
@@ -191,12 +291,13 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                        WHEN 'month' THEN (date_trunc('month', edge.effective_to) + interval '1 month - 1 day')::date
                        ELSE edge.effective_to
                    END, CASE WHEN edge.effective_from IS NULL THEN edge.observed_on END, 'infinity'::date) >= @FromDate::date)
-              {{(ordinary ? GraphPositionPublication : "")}}
+              {{(ordinary ? GraphPositionPublication :
+                  "AND EXISTS (SELECT FROM ingestion.public_observation_by_id(edge.observation_id))")}}
             ORDER BY edge.edge_id LIMIT @limit
         ) AS matched
         """;
 
-    private static string NeighborQuery(string incidentEdges) => $$"""
+    private static string NeighborSelection(string incidentEdges) => $$"""
         WITH equivalent_organizations(entity_id) AS MATERIALIZED (
             SELECT @id::uuid WHERE @RootKind = 'organization'
             UNION ALL
@@ -228,28 +329,71 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             WHERE pair.primary_edge_id > @after AND pair.organization_anchor_id <> organization.entity_id
               AND NOT EXISTS (SELECT FROM members WHERE members.entity_id = pair.organization_anchor_id)
         ), page AS MATERIALIZED (
-            SELECT * FROM ({{incidentEdges}}) AS incident ORDER BY edge_id LIMIT @limit
+            SELECT DISTINCT ON (edge_id) *
+            FROM ({{incidentEdges}}) AS incident
+            ORDER BY edge_id, outgoing DESC, canonical_to, canonical_from
+            LIMIT @limit
         )
-        SELECT page.edge_id AS EdgeId, page.canonical_from AS FromId, page.canonical_to AS ToId,
-               CASE WHEN page.outgoing THEN @RootKind ELSE page.neighbor_kind END AS FromKind,
-               CASE WHEN page.outgoing THEN @RootName ELSE page.neighbor_name END AS FromName,
-               CASE WHEN page.outgoing THEN page.neighbor_kind ELSE @RootKind END AS ToKind,
-               CASE WHEN page.outgoing THEN page.neighbor_name ELSE @RootName END AS ToName,
-               page.published_type AS RelationshipType, proof.edge_id AS ProofEdgeId,
+        """;
+
+    private static string DisplayColumns(string row) => $$"""
+        {{row}}.title, {{row}}.observed_on::text AS ObservedOn,
+        CASE {{row}}.effective_from_precision
+            WHEN 'year' THEN to_char({{row}}.effective_from, 'YYYY')
+            WHEN 'month' THEN to_char({{row}}.effective_from, 'YYYY-MM')
+            WHEN 'second' THEN {{row}}.effective_from::text || 'T' || right(detail.effective_from_raw, 8)
+            ELSE {{row}}.effective_from::text END AS EffectiveFrom,
+        CASE {{row}}.effective_to_precision
+            WHEN 'year' THEN to_char({{row}}.effective_to, 'YYYY')
+            WHEN 'month' THEN to_char({{row}}.effective_to, 'YYYY-MM')
+            WHEN 'second' THEN {{row}}.effective_to::text || 'T' || right(detail.effective_to_raw, 8)
+            ELSE {{row}}.effective_to::text END AS EffectiveTo,
+        {{row}}.effective_from_precision AS EffectiveFromPrecision, {{row}}.effective_to_precision AS EffectiveToPrecision,
+        coalesce(detail.temporal_conflict, false) AS TemporalConflict
+        """;
+
+    private const string EdgeColumns = """
+        page.edge_id AS EdgeId, page.canonical_from AS FromId, page.canonical_to AS ToId,
+        CASE WHEN page.outgoing THEN @RootKind ELSE page.neighbor_kind END AS FromKind,
+        CASE WHEN page.outgoing THEN @RootName ELSE page.neighbor_name END AS FromName,
+        CASE WHEN page.outgoing THEN page.neighbor_kind ELSE @RootKind END AS ToKind,
+        CASE WHEN page.outgoing THEN page.neighbor_name ELSE @RootName END AS ToName,
+        page.published_type AS RelationshipType
+        """;
+
+    private static readonly string SupplementaryProofs = $$"""
+        SELECT support.edge_id, support.observation_id, support.fact_kind, support.source, support.revision,
+               support.title, support.observed_on, support.effective_from, support.effective_to,
+               support.effective_from_precision, support.effective_to_precision,
+               support.assertion_kind, support.locator, support.document_id
+        FROM (
+            SELECT pair.supporting_edge_id FROM corroboration AS pair
+            WHERE (pair.primary_edge_id, pair.canonical_id) = (page.edge_id, page.canonical_from)
+            UNION ALL
+            SELECT pair.supporting_edge_id FROM read_model.current_dated_official_position_fact AS pair
+            WHERE page.fact_kind = 'position'
+              AND (pair.primary_edge_id, pair.primary_observation_id) = (page.edge_id, page.observation_id)
+              AND {{DatedPositionScope}}
+        ) AS matching_support
+        JOIN read_model.graph_edge AS support ON support.edge_id = matching_support.supporting_edge_id
+        UNION ALL
+        SELECT page.edge_id, unit.id, unit.kind, batch.source, batch.revision,
+               NULL, unit.observed_on, NULL, NULL, NULL, NULL, unit.assertion_kind, unit.locator, batch.document_id
+        FROM (
+            SELECT legal_unit_observation_id
+            FROM knowledge.organization_legal_graph_proof AS existing
+            WHERE (existing.edge_id, existing.claim_observation_id) = (page.edge_id, page.observation_id)
+            UNION ALL
+            SELECT mandate.legal_unit_observation_id WHERE mandate.legal_unit_observation_id IS NOT NULL
+        ) AS legal_proof
+        JOIN ingestion.observation AS unit ON unit.id = legal_proof.legal_unit_observation_id
+        JOIN ingestion.batch AS batch ON batch.id = unit.batch_id
+        """;
+
+    private static string NeighborQuery(string incidentEdges) => NeighborSelection(incidentEdges) + "\n" + $$"""
+        SELECT {{EdgeColumns}}, proof.edge_id AS ProofEdgeId,
                proof.observation_id AS EvidenceId, proof.fact_kind AS FactKind,
-               proof.source, proof.revision, proof.title, proof.observed_on::text AS ObservedOn,
-               CASE proof.effective_from_precision
-                   WHEN 'year' THEN to_char(proof.effective_from, 'YYYY')
-                   WHEN 'month' THEN to_char(proof.effective_from, 'YYYY-MM')
-                   WHEN 'second' THEN proof.effective_from::text || 'T' || right(detail.effective_from_raw, 8)
-                   ELSE proof.effective_from::text END AS EffectiveFrom,
-               CASE proof.effective_to_precision
-                   WHEN 'year' THEN to_char(proof.effective_to, 'YYYY')
-                   WHEN 'month' THEN to_char(proof.effective_to, 'YYYY-MM')
-                   WHEN 'second' THEN proof.effective_to::text || 'T' || right(detail.effective_to_raw, 8)
-                   ELSE proof.effective_to::text END AS EffectiveTo,
-               proof.effective_from_precision AS EffectiveFromPrecision, proof.effective_to_precision AS EffectiveToPrecision,
-               coalesce(detail.temporal_conflict, false) AS TemporalConflict,
+               proof.source, proof.revision, {{DisplayColumns("proof")}},
                proof.assertion_kind AS AssertionKind, proof.locator, observation.external_id AS ObservationKey,
                document.title AS Document, document.external_id AS DocumentKey, document.version AS DocumentVersion,
                document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer, document.license,
@@ -263,58 +407,76 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             SELECT page.edge_id, page.observation_id, page.fact_kind, page.source, page.revision, page.title, page.observed_on,
                    page.effective_from, page.effective_to, page.effective_from_precision, page.effective_to_precision,
                    page.assertion_kind, page.locator, page.document_id, 0 AS precedence
-            UNION ALL
-            SELECT support.edge_id, support.observation_id, support.fact_kind, support.source, support.revision,
-                   support.title, support.observed_on, support.effective_from, support.effective_to,
-                   support.effective_from_precision, support.effective_to_precision,
-                   support.assertion_kind, support.locator, support.document_id, 1
-            FROM (
-                SELECT pair.supporting_edge_id FROM corroboration AS pair
-                WHERE (pair.primary_edge_id, pair.canonical_id) = (page.edge_id, page.canonical_from)
-                UNION ALL
-                SELECT pair.supporting_edge_id FROM read_model.current_dated_official_position_fact AS pair
-                WHERE page.fact_kind = 'position'
-                  AND (pair.primary_edge_id, pair.primary_observation_id) = (page.edge_id, page.observation_id)
-                  AND {{DatedPositionScope}}
-            ) AS matching_support
-            JOIN read_model.graph_edge AS support ON support.edge_id = matching_support.supporting_edge_id
-            UNION ALL
-            SELECT page.edge_id, unit.id, unit.kind, batch.source, batch.revision,
-                   NULL, unit.observed_on, NULL, NULL, NULL, NULL, unit.assertion_kind, unit.locator, batch.document_id, 1
-            FROM (
-                SELECT legal_unit_observation_id
-                FROM knowledge.organization_legal_graph_proof AS existing
-                WHERE (existing.edge_id, existing.claim_observation_id) = (page.edge_id, page.observation_id)
-                UNION ALL
-                SELECT mandate.legal_unit_observation_id WHERE mandate.legal_unit_observation_id IS NOT NULL
-            ) AS legal_proof
-            JOIN ingestion.observation AS unit ON unit.id = legal_proof.legal_unit_observation_id
-            JOIN ingestion.batch AS batch ON batch.id = unit.batch_id
+            UNION ALL (
+                SELECT DISTINCT ON (support.observation_id) support.*, 1 AS precedence
+                FROM ({{SupplementaryProofs}}) AS support
+                WHERE support.observation_id <> page.observation_id
+                  AND (@AfterProof::bigint IS NULL OR support.observation_id > @AfterProof)
+                  AND EXISTS (SELECT FROM ingestion.public_observation_by_id(support.observation_id))
+                ORDER BY support.observation_id, support.edge_id
+                LIMIT @ProofLimit::int
+            )
         ) AS proof
-        JOIN ingestion.observation AS observation ON observation.id = proof.observation_id
+        CROSS JOIN LATERAL ingestion.public_observation_by_id(proof.observation_id) AS observation
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
         JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, proof.document_id)
         LEFT JOIN ingestion.position_observation AS detail ON proof.fact_kind = 'position' AND detail.observation_id = proof.observation_id
-        ORDER BY page.edge_id, proof.precedence, proof.edge_id
+        ORDER BY page.edge_id, proof.precedence, proof.edge_id, proof.observation_id
         """;
 
-    private static string IncidentEdgesForDirection(string localEnd, string otherEnd, bool outgoing) =>
-        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.graph_edge", ordinary: true) + "\nUNION ALL\n" +
+    private static string SummaryQuery(string incidentEdges) => NeighborSelection(incidentEdges) + "\n" + $$"""
+        SELECT {{EdgeColumns}}, {{DisplayColumns("page")}}
+        FROM page
+        LEFT JOIN ingestion.position_observation AS detail ON page.fact_kind = 'position' AND detail.observation_id = page.observation_id
+        ORDER BY page.edge_id
+        """;
+
+    private static string FrontierQuery(string incidentEdges)
+    {
+        var selection = NeighborSelection(incidentEdges)
+            .Replace("@id", "root.id", StringComparison.Ordinal)
+            .Replace("@RootKind", "root.kind", StringComparison.Ordinal);
+        return $$"""
+            SELECT root.id AS RootId, page.edge_id AS EdgeId, page.canonical_from AS FromId, page.canonical_to AS ToId,
+                   CASE WHEN page.outgoing THEN root.kind ELSE page.neighbor_kind END AS FromKind,
+                   CASE WHEN page.outgoing THEN page.neighbor_kind ELSE root.kind END AS ToKind
+            FROM unnest(@RootIds::uuid[], @RootKinds::text[]) WITH ORDINALITY AS root(id, kind, ordinal)
+            CROSS JOIN LATERAL (
+                {{selection}}
+                SELECT * FROM page
+            ) AS page
+            ORDER BY root.ordinal, page.edge_id
+            """;
+    }
+
+    private static string IncidentEdgesForDirection(string localEnd, string otherEnd, bool outgoing, bool includeDetails) =>
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.graph_edge", includeDetails, ordinary: true) + "\nUNION ALL\n" +
         IncidentEdges(localEnd, otherEnd, outgoing, $"""
             read_model.declared_graph_edges_at(
                 CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
                      THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
-            """) + "\nUNION ALL\n" +
-        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge") + "\nUNION ALL\n" +
-        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.corporate_mandate_graph_edge");
+            """, includeDetails) + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge", includeDetails) + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.corporate_mandate_graph_edge", includeDetails);
 
-    private static readonly string OutgoingEdges = IncidentEdgesForDirection("from_id", "to_id", outgoing: true);
-    private static readonly string IncomingEdges = IncidentEdgesForDirection("to_id", "from_id", outgoing: false) + "\nUNION ALL\n(" +
-        IncidentEdges("to_id", "from_id", outgoing: false, "read_model.graph_edge", ordinary: true, supportingOrganization: true) +
+    private static string IncomingEdges(bool includeDetails) =>
+        IncidentEdgesForDirection("to_id", "from_id", outgoing: false, includeDetails) + "\nUNION ALL\n(" +
+        IncidentEdges("to_id", "from_id", outgoing: false, "read_model.graph_edge", includeDetails, ordinary: true, supportingOrganization: true) +
         "\nORDER BY supporting_organization_positions.primary_edge_id LIMIT @limit)";
+
+    private static readonly string OutgoingEdges = IncidentEdgesForDirection("from_id", "to_id", outgoing: true, includeDetails: true);
+    private static readonly string IncomingDetailedEdges = IncomingEdges(includeDetails: true);
+    private static readonly string OutgoingLinkEdges = IncidentEdgesForDirection("from_id", "to_id", outgoing: true, includeDetails: false);
+    private static readonly string IncomingLinkEdges = IncomingEdges(includeDetails: false);
     private static readonly string OutgoingNeighbors = NeighborQuery(OutgoingEdges);
-    private static readonly string IncomingNeighbors = NeighborQuery(IncomingEdges);
-    private static readonly string AllNeighbors = NeighborQuery(OutgoingEdges + "\nUNION ALL\n" + IncomingEdges);
+    private static readonly string IncomingNeighbors = NeighborQuery(IncomingDetailedEdges);
+    private static readonly string AllNeighbors = NeighborQuery(OutgoingEdges + "\nUNION ALL\n" + IncomingDetailedEdges);
+    private static readonly string OutgoingSummaries = SummaryQuery(OutgoingEdges);
+    private static readonly string IncomingSummaries = SummaryQuery(IncomingDetailedEdges);
+    private static readonly string AllSummaries = SummaryQuery(OutgoingEdges + "\nUNION ALL\n" + IncomingDetailedEdges);
+    private static readonly string OutgoingLinks = FrontierQuery(OutgoingLinkEdges);
+    private static readonly string IncomingLinks = FrontierQuery(IncomingLinkEdges);
+    private static readonly string AllLinks = FrontierQuery(OutgoingLinkEdges + "\nUNION ALL\n" + IncomingLinkEdges);
 
     private sealed class GraphEdgeRow
     {
