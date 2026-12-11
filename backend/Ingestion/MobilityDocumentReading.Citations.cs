@@ -4,6 +4,24 @@ namespace Demotrack.Ingestion;
 
 internal static partial class MobilityDocumentReading
 {
+    private static void ValidatePublicPassages(IReadOnlyList<MobilityPublicPassage> passages, IReadOnlyList<string> originals)
+    {
+        Require(passages.Count > 0 && passages.All(passage => passage is not null &&
+            passage.Page > 0 && passage.Page <= originals.Count && passage.StartUtf8Offset >= 0 &&
+            passage.StartUtf8Offset < passage.EndUtf8Offset), "invalid_approved_passages", Incomplete);
+
+        foreach (var group in passages.GroupBy(passage => passage.Page))
+        {
+            var bytes = Encoding.UTF8.GetBytes(originals[group.Key - 1]);
+            Require(group.All(passage => passage.EndUtf8Offset <= bytes.Length &&
+                IsUtf8Boundary(bytes, passage.StartUtf8Offset) && IsUtf8Boundary(bytes, passage.EndUtf8Offset)),
+                "invalid_approved_passages", Incomplete);
+        }
+    }
+
+    private static bool IsUtf8Boundary(byte[] bytes, int offset) =>
+        offset == bytes.Length || (bytes[offset] & 0b1100_0000) != 0b1000_0000;
+
     private static AnchoredCitation[] BindCitations(ReadingCitation[] citations, IReadOnlyList<string> originals,
         NormalizedPage[] pages)
     {
@@ -109,5 +127,8 @@ internal static partial class MobilityDocumentReading
         public string Locator => FormattableString.Invariant($"Page {Page}, octets UTF-8 [{Start}, {End}) · « {Original} »");
 
         public bool Overlaps(AnchoredCitation other) => Page == other.Page && Start < other.End && other.Start < End;
+
+        public bool IsWithin(MobilityPublicPassage approved) =>
+            Page == approved.Page && Start >= approved.StartUtf8Offset && End <= approved.EndUtf8Offset;
     }
 }

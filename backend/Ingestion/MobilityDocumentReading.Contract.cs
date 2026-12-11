@@ -10,13 +10,15 @@ namespace Demotrack.Ingestion;
 internal sealed record MobilityDocumentReadingDocument(EthicsOpinionObservation Opinion, string Sha256,
     DateTimeOffset CollectedAt, IReadOnlyList<string> Pages);
 
+internal sealed record MobilityPublicPassage(int Page, int StartUtf8Offset, int EndUtf8Offset);
+
 internal sealed record MobilityDocumentReadingResult(string Outcome, string? Reason = null,
     ObservationSnapshot? Snapshot = null);
 
 internal static partial class MobilityDocumentReading
 {
     public const string InstructionVersion = "1";
-    public const string SchemaVersion = "1";
+    public const string SchemaVersion = "2";
     public const string DocumentVersionPrefix = $"responses:{InstructionVersion}:{SchemaVersion}:";
 
     public const string Instructions = """
@@ -125,7 +127,7 @@ internal static partial class MobilityDocumentReading
             {
                 if (node is JsonObject shape && shape["enum"] is JsonArray values && !shape.ContainsKey("type"))
                     shape["type"] = values.Any(value => value is null)
-                        ? new JsonArray(JsonValue.Create("string"), null)
+                        ? new JsonArray(JsonValue.Create("string"), JsonValue.Create("null"))
                         : JsonValue.Create("string");
                 return node;
             }

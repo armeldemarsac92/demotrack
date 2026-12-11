@@ -2,7 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Xunit;
 
 namespace Demotrack.Tests;
@@ -44,7 +48,7 @@ public sealed class MobilityDocumentReadingTests
         var current = Document();
         var input = MobilityDocumentReading.BuildInput(current);
         var archived = MobilityDocumentReading.ReadInput(current with { Pages = [] }, input);
-        var result = MobilityDocumentReading.ReadPersisted(archived, Completed(Reading()));
+        var result = MobilityDocumentReading.ReadPersisted(archived, Completed(Reading()), ApprovedPublicPassages());
 
         Assert.Equal("observations", result.Outcome);
         var snapshot = Assert.IsType<ObservationSnapshot>(result.Snapshot);
@@ -85,7 +89,7 @@ public sealed class MobilityDocumentReadingTests
     public void Rejects_unsupported_or_incomplete_findings(string original, string replacement, string outcome, string reason)
     {
         var result = MobilityDocumentReading.ReadPersisted(Document(),
-            Completed(Reading().Replace(original, replacement, StringComparison.Ordinal)));
+            Completed(Reading().Replace(original, replacement, StringComparison.Ordinal)), ApprovedPublicPassages());
 
         Assert.Equal(outcome, result.Outcome);
         Assert.Equal(reason, result.Reason);
@@ -99,7 +103,7 @@ public sealed class MobilityDocumentReadingTests
         var page = document.Pages[0];
         var repeated = document with { Pages = [page + "\nMme Zoé Martin.", document.Pages[1]] };
 
-        var ambiguous = MobilityDocumentReading.ReadPersisted(repeated, Completed(Reading()));
+        var ambiguous = MobilityDocumentReading.ReadPersisted(repeated, Completed(Reading()), ApprovedPublicPassages());
         Assert.Equal("ambiguous_citation", ambiguous.Reason);
         Assert.Null(ambiguous.Snapshot);
 
@@ -107,7 +111,7 @@ public sealed class MobilityDocumentReadingTests
             "\"quote\":\"Mme Zoé Martin.\",\"start_utf8_offset\":null",
             $"\"quote\":\"Mme Zoé Martin.\",\"start_utf8_offset\":{Encoding.UTF8.GetByteCount("Édition intégrale\r\n")}",
             StringComparison.Ordinal);
-        Assert.NotNull(MobilityDocumentReading.ReadPersisted(repeated, Completed(chosen)).Snapshot);
+        Assert.NotNull(MobilityDocumentReading.ReadPersisted(repeated, Completed(chosen), ApprovedPublicPassages()).Snapshot);
     }
 
     [Fact]
@@ -120,9 +124,45 @@ public sealed class MobilityDocumentReadingTests
                 "\"page\":2,\"quote\":\"Mme Zoé Martin.\"", StringComparison.Ordinal)
             .Replace(Project, projectPassage, StringComparison.Ordinal);
 
-        var result = MobilityDocumentReading.ReadPersisted(input, Completed(reading));
+        var result = MobilityDocumentReading.ReadPersisted(input, Completed(reading), ApprovedPublicPassages());
 
         Assert.Equal("public_citation_overlaps_planned_project", result.Reason);
+        Assert.Null(result.Snapshot);
+    }
+
+    [Fact]
+    public void Blocks_an_exact_public_citation_containing_another_reference_to_the_project()
+    {
+        var document = Document();
+        var input = document with { Pages = [document.Pages[0] + "\n" + Project, document.Pages[1]] };
+        var reading = Reading().Replace(Exercise, Exercise + " " + Project, StringComparison.Ordinal);
+
+        var result = MobilityDocumentReading.ReadPersisted(input, Completed(reading), ApprovedPublicPassages());
+
+        Assert.Equal("public_citation_outside_approved_passage", result.Reason);
+        Assert.Null(result.Snapshot);
+    }
+
+    [Fact]
+    public void Blocks_a_project_misclassified_as_exercised()
+    {
+        var reading = Reading().Replace("\"state\":\"planned\",\"exercise_period\":null",
+            "\"state\":\"exercised\",\"exercise_period\":\"current\"", StringComparison.Ordinal);
+
+        var result = MobilityDocumentReading.ReadPersisted(Document(), Completed(reading), ApprovedPublicPassages());
+
+        Assert.Equal("public_citation_outside_approved_passage", result.Reason);
+        Assert.Null(result.Snapshot);
+    }
+
+    [Fact]
+    public void Rejects_approved_passage_starting_inside_a_UTF8_character()
+    {
+        var passage = Assert.Single(ApprovedPublicPassages());
+        var result = MobilityDocumentReading.ReadPersisted(Document(), Completed(Reading()),
+            [passage with { StartUtf8Offset = 1 }]);
+
+        Assert.Equal("invalid_approved_passages", result.Reason);
         Assert.Null(result.Snapshot);
     }
 
@@ -134,7 +174,8 @@ public sealed class MobilityDocumentReadingTests
     public void Retains_non_admitted_outcome(string issue, string coverage, string reason, string outcome)
     {
         var result = MobilityDocumentReading.ReadPersisted(Document(),
-            Completed($$"""{"issue":"{{issue}}","coverage":{"pages":{{coverage}},"reason":{{reason}}},"observations":[]}"""));
+            Completed($$"""{"issue":"{{issue}}","coverage":{"pages":{{coverage}},"reason":{{reason}}},"observations":[]}"""),
+            ApprovedPublicPassages());
 
         Assert.Equal(outcome, result.Outcome);
         Assert.Null(result.Snapshot);
@@ -148,7 +189,7 @@ public sealed class MobilityDocumentReadingTests
         """, "provider_refusal")]
     public void Distinguishes_provider_incompleteness_and_refusal(string response, string outcome)
     {
-        var result = MobilityDocumentReading.ReadPersisted(Document(), response);
+        var result = MobilityDocumentReading.ReadPersisted(Document(), response, ApprovedPublicPassages());
         Assert.Equal(outcome, result.Outcome);
         Assert.Null(result.Snapshot);
     }
@@ -171,6 +212,31 @@ public sealed class MobilityDocumentReadingTests
         });
     }
 
+    [Fact]
+    public void Responses_request_serializes_nullable_enum_types_as_JSON_Schema_strings()
+    {
+        using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
+        var pilot = new MobilityReadingPilot(new ConfigurationBuilder().Build(), dataSource);
+        var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
+        var input = MobilityDocumentReading.BuildInput(Document());
+        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(input));
+
+        using var body = JsonDocument.Parse(request.Json);
+        var format = body.RootElement.GetProperty("text").GetProperty("format");
+        var properties = format.GetProperty("schema").GetProperty("properties").GetProperty("observations")
+            .GetProperty("items").GetProperty("anyOf")[2].GetProperty("properties");
+        var exercisePeriod = properties.GetProperty("exercise_period");
+        var precision = properties.GetProperty("starts_on").GetProperty("properties").GetProperty("precision");
+
+        Assert.True(format.GetProperty("strict").GetBoolean());
+        Assert.All(new[] { exercisePeriod, precision }, field =>
+        {
+            Assert.Equal(["string", "null"], field.GetProperty("type").EnumerateArray().Select(value => value.GetString()));
+            Assert.Contains(field.GetProperty("enum").EnumerateArray(), value => value.ValueKind == JsonValueKind.Null);
+        });
+    }
+
     private static MobilityDocumentReadingDocument Document()
     {
         const string url = "https://www.hatvp.fr/wordpress/wp-content/uploads/2025/02/deliberation-2025-12.pdf";
@@ -188,6 +254,9 @@ public sealed class MobilityDocumentReadingTests
 
     private static string Reading() => Findings.Replace("__EXERCISE__", Exercise, StringComparison.Ordinal)
         .Replace("__PROJECT__", Project, StringComparison.Ordinal);
+
+    private static MobilityPublicPassage[] ApprovedPublicPassages() =>
+        [new(1, 0, Encoding.UTF8.GetByteCount(Document().Pages[0]))];
 
     private static string Completed(string output) => JsonSerializer.Serialize(new
     {

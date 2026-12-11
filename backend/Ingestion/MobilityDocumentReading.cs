@@ -12,7 +12,8 @@ internal static partial class MobilityDocumentReading
     private const string ModelError = "model_error";
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
-    public static MobilityDocumentReadingResult ReadPersisted(MobilityDocumentReadingDocument document, string responsesJson)
+    public static MobilityDocumentReadingResult ReadPersisted(MobilityDocumentReadingDocument document, string responsesJson,
+        IReadOnlyList<MobilityPublicPassage> publicPassages)
     {
         try
         {
@@ -57,7 +58,7 @@ internal static partial class MobilityDocumentReading
             if (reading is null || !JsonElement.DeepEquals(output.RootElement, JsonSerializer.SerializeToElement(reading, Wire)))
                 return new(ModelError, "invalid_structured_output");
 
-            return ValidateAndMap(document, reading);
+            return ValidateAndMap(document, reading, publicPassages);
         }
         catch (ReadingValidationException error)
         {
@@ -69,7 +70,8 @@ internal static partial class MobilityDocumentReading
         }
     }
 
-    private static MobilityDocumentReadingResult ValidateAndMap(MobilityDocumentReadingDocument document, ReadingEnvelope reading)
+    private static MobilityDocumentReadingResult ValidateAndMap(MobilityDocumentReadingDocument document,
+        ReadingEnvelope reading, IReadOnlyList<MobilityPublicPassage> publicPassages)
     {
         Require(HatvpMobilityOpinionObservations.IsCandidate(document.Opinion) &&
             document.Sha256.Length == 64 && document.Sha256.All(char.IsAsciiHexDigit), "invalid_document_binding");
@@ -146,6 +148,9 @@ internal static partial class MobilityDocumentReading
             .SelectMany(item => citations[item.Id]));
         Require(!publicEvidence.Any(publicCitation => planned.Any(publicCitation.Overlaps)),
             "public_citation_overlaps_planned_project", Incomplete);
+        ValidatePublicPassages(publicPassages, document.Pages);
+        Require(publicEvidence.All(citation => publicPassages.Any(citation.IsWithin)),
+            "public_citation_outside_approved_passage", Incomplete);
 
         return new("observations", Snapshot: BuildSnapshot(document, person, organizations, positions, citations,
             exercisedOrganizations));
@@ -223,7 +228,7 @@ internal static partial class MobilityDocumentReading
             new("document", opinion.ReferenceUrl), new("document", documentKey), new("document", scope),
             new("observation", scope)
         ];
-        ObservationWithdrawalKey[] positionKeys = [..documentKeys, new("observation", personKey)];
+        ObservationWithdrawalKey[] positionKeys = [.. documentKeys, new("observation", personKey)];
         ObservationEvidence Evidence(ReadingObservation item, string key, bool isPublic, ObservationWithdrawalKey[] keys) =>
             new(key, string.Join(" | ", citations[item.Id].Select(citation => citation.Locator)),
                 isPublic ? "official_record" : "assertion", opinion.OpinionOn, [], isPublic, scope, keys);
@@ -267,7 +272,7 @@ internal static partial class MobilityDocumentReading
                 _ => $"{documentKey}:office:{Hash($"{title}|{from}|{to}")}"
             };
             ObservationWithdrawalKey[] keys = status == "ended"
-                ? [..positionKeys, new("observation", $"{documentKey}:office:{Hash($"{position.Title}|{position.StartsOn?.Raw}|{position.EndsOn?.Raw}")}")]
+                ? [.. positionKeys, new("observation", $"{documentKey}:office:{Hash($"{position.Title}|{position.StartsOn?.Raw}|{position.EndsOn?.Raw}")}")]
                 : positionKeys;
             var evidence = Evidence(position, positionKey, isPublic, keys);
             observations.Add(new PositionObservation(evidence, personKey, organizationKey, position.Title,
