@@ -2194,6 +2194,8 @@ Les essais PostgreSQL ont exercé les admissions groupées, le cas d'une directi
 
 Sur l'API locale, les trois profils ont répondu HTTP 200 pour leurs fonctions et leurs justificatifs d'identité après un premier délai de lecture dépassé. La route d'identité a présenté deux liens de carrière et neuf pièces par lien pour chaque profil.
 
+La poursuite de la file ordinaire a porté le total de la vue publique à douze liens pour six personnes distinctes. Les publications couvrent deux parcours appuyés par les sites d'employeurs, deux par des rapports de l'Assemblée, un par le Groupe SOS et un par le Sénat. Les quatre lots parlementaires et Groupe SOS ont été admis par le worker et acquittés en génération 0. Les deux parcours de l'Assemblée et celui du Groupe SOS sont rattachés à la projection du lot qui a apporté leur pièce. Pour le parcours appuyé par le Sénat, la confirmation dépend d'un autre événement de projection. Les quatre parcours supplémentaires restent à certifier au même niveau d'audit que les deux premiers.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
