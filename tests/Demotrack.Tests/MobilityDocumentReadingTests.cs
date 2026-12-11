@@ -93,20 +93,8 @@ public sealed class MobilityDocumentReadingTests
               ]
             }
             """;
-        var responseJson = JsonSerializer.Serialize(new
-        {
-            status = "completed",
-            output = new[]
-            {
-                new
-                {
-                    type = "message", status = "completed", role = "assistant",
-                    content = new[] { new { type = "output_text", text = output } }
-                }
-            }
-        });
-
-        var snapshot = Assert.IsType<ObservationSnapshot>(MobilityDocumentReading.BuildProposal(document, responseJson, attempt));
+        var snapshot = Assert.IsType<ObservationSnapshot>(
+            MobilityDocumentReading.BuildProposal(document, CompletedResponse(output), attempt));
         var person = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
         var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
         var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
@@ -137,6 +125,27 @@ public sealed class MobilityDocumentReadingTests
         Assert.Equal("en février 2025", position.EffectiveFromRaw);
         Assert.Equal("Citation proposée, page 99, décalage UTF-8 proposé 140 — Passage absent du PDF", position.Evidence.Locator);
     }
+
+    [Fact]
+    public void Observation_without_type_leaves_the_response_unmapped()
+    {
+        const string output = """{"issue":"findings","coverage":{"pages":[1,2],"reason":null},"observations":[{}]}""";
+
+        Assert.Null(MobilityDocumentReading.BuildProposal(Document(), CompletedResponse(output), Guid.NewGuid()));
+    }
+
+    private static string CompletedResponse(string output) => JsonSerializer.Serialize(new
+    {
+        status = "completed",
+        output = new[]
+        {
+            new
+            {
+                type = "message", status = "completed", role = "assistant",
+                content = new[] { new { type = "output_text", text = output } }
+            }
+        }
+    });
 
     private static MobilityDocumentReadingDocument Document()
     {

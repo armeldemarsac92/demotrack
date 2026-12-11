@@ -126,7 +126,7 @@ internal static partial class MobilityDocumentReading
                 reading.Observations.All(item => item is not null && item.Citations.All(citation => citation is not null))
                 ? reading : null;
         }
-        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        catch (Exception error) when (error is JsonException or InvalidOperationException or NotSupportedException)
         {
             return null;
         }
