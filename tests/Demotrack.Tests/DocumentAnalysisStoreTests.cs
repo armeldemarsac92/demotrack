@@ -526,7 +526,8 @@ public sealed class DocumentAnalysisStoreTests
         }).Build();
         var pilot = new MobilityReadingPilot(configuration, dataSource);
         return new MobilityReadingPilotRun(pilot, new HatvpMobilityOpinionConnector(transport, TimeProvider.System),
-            new MobilityResponsesClient(transport, pilot, TimeProvider.System), store, new SnapshotStore(dataSource));
+            new MobilityResponsesClient(transport, pilot, TimeProvider.System), store, new SnapshotStore(dataSource),
+            new PositionTypeCatalog(dataSource));
     }
 
     private static async Task VerifyHistoricalAdmissionAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,

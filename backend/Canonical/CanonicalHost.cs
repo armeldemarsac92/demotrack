@@ -113,6 +113,7 @@ internal static class CanonicalHost
         services.AddSingleton<MobilityReadingPilotRun>();
         services.AddSingleton<MobilityResponsesClient>();
         services.AddSingleton<DocumentAnalysisStore>();
+        services.AddSingleton<PositionTypeCatalog>();
         services.AddHttpClient(MobilityResponsesClient.ClientName, http => http.Timeout = TimeSpan.FromSeconds(75))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddSingleton<EmployerAffiliationConnector>();

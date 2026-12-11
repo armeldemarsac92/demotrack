@@ -7,7 +7,7 @@ using Demotrack.Ingestion;
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpMobilityOpinionConnector connector,
-    MobilityResponsesClient responses, DocumentAnalysisStore analyses, SnapshotStore snapshots)
+    MobilityResponsesClient responses, DocumentAnalysisStore analyses, SnapshotStore snapshots, PositionTypeCatalog positionTypes)
 {
     public const string RecoveryInputChanged = "openai-recovery-input-changed";
     public const string CapturedOutcome = "openai-captured";
@@ -32,7 +32,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "unreadable");
 
         var input = MobilityDocumentReading.BuildInput(document);
-        var request = responses.Prepare(input);
+        var request = responses.Prepare(input, await positionTypes.ReadAsync(token));
         if (request is null)
             return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "input-too-large");
 

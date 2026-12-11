@@ -52,12 +52,17 @@ internal static partial class MobilityDocumentReading
                     break;
                 case ReadingPosition position when local.GetValueOrDefault(position.PersonRef) is ReadingPerson &&
                     (position.OrganizationRef is null || local.GetValueOrDefault(position.OrganizationRef) is ReadingOrganization):
+                    var typeLabel = position.PositionKind is null ? position.ProposedPositionKind : null;
+                    if (string.IsNullOrWhiteSpace(position.PositionKind) &&
+                        (typeLabel is null || ObservationNames.Normalize(typeLabel).Length == 0))
+                        break;
+
                     observations.Add(new PositionObservation(evidence, ObservationKey(position.PersonRef),
                         position.OrganizationRef is { } organizationRef ? ObservationKey(organizationRef) : null,
                         position.Title, position.PositionKind ?? "",
                         TemporalStatus(position), position.StartsOn?.Value, position.EndsOn?.Value,
                         Precision(position.StartsOn), Precision(position.EndsOn), position.StartsOn?.Raw, position.EndsOn?.Raw,
-                        PositionTypeLabel: position.PositionKind is null ? position.ProposedPositionKind : null));
+                        PositionTypeLabel: typeLabel));
                     break;
             }
         }

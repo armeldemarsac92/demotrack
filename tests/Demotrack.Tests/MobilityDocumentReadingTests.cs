@@ -143,10 +143,13 @@ public sealed class MobilityDocumentReadingTests
         Assert.Equal("Citation proposée, page 99, décalage UTF-8 proposé 140 — Passage absent du PDF", position.Evidence.Locator);
     }
 
-    [Fact]
-    public void Completed_response_keeps_a_proposed_position_type_on_the_restricted_observation()
+    [Theory]
+    [InlineData("Direction scientifique")]
+    [InlineData(null)]
+    [InlineData("---")]
+    public void A_position_without_an_existing_code_needs_a_proposed_label(string? label)
     {
-        const string output = """
+        var output = $$"""
             {
               "issue": "findings",
               "coverage": {"pages": [1, 2], "reason": null},
@@ -155,7 +158,7 @@ public sealed class MobilityDocumentReadingTests
                  "given_name": "Camille", "family_name": "Exemple"},
                 {"type": "position", "id": "r", "person_ref": "p", "organization_ref": null,
                  "holder_mention": "l'intéressée", "attribution": "anaphoric", "title": "directrice scientifique",
-                 "normalized_title": null, "position_kind": null, "proposed_position_kind": "Direction scientifique",
+                 "normalized_title": null, "position_kind": null, "proposed_position_kind": {{JsonSerializer.Serialize(label)}},
                  "state": "exercised", "exercise_period": "current", "starts_on": null, "ends_on": null,
                  "citations": [], "uncertainty": "Intitulé à confirmer"}
               ]
@@ -164,9 +167,14 @@ public sealed class MobilityDocumentReadingTests
 
         var snapshot = Assert.IsType<ObservationSnapshot>(
             MobilityDocumentReading.BuildProposal(Document(), CompletedResponse(output), Guid.NewGuid()));
+        if (label != "Direction scientifique")
+        {
+            Assert.Empty(snapshot.Observations.OfType<PositionObservation>());
+            return;
+        }
         var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
         Assert.Equal("", position.PositionKind);
-        Assert.Equal("Direction scientifique", position.PositionTypeLabel);
+        Assert.Equal(label, position.PositionTypeLabel);
         Assert.False(position.Evidence.IsPublic);
     }
 
