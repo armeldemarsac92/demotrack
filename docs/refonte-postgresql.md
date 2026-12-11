@@ -2196,6 +2196,12 @@ Sur l'API locale, les trois profils ont répondu HTTP 200 pour leurs fonctions e
 
 La poursuite de la file ordinaire a porté le total de la vue publique à douze liens pour six personnes distinctes. Les publications couvrent deux parcours appuyés par les sites d'employeurs, deux par des rapports de l'Assemblée, un par le Groupe SOS et un par le Sénat. Les quatre lots parlementaires et Groupe SOS ont été admis par le worker et acquittés en génération 0. Les deux parcours de l'Assemblée et celui du Groupe SOS sont rattachés à la projection du lot qui a apporté leur pièce. Pour le parcours appuyé par le Sénat, la confirmation dépend d'un autre événement de projection. Les quatre parcours supplémentaires restent à certifier au même niveau d'audit que les deux premiers.
 
+Les migrations 302 et 303 relient les nouvelles confirmations à l'observation exacte de la personne du registre et au groupe ayant ouvert la recherche. L'audit vérifie les pièces de nomination et de SIREN, puis l'ordre des reçus. Il accepte un déclenchement documenté par la publication ou par le contrôle juridique qui la complète. Il exige les deux liens lorsque la personne du rapport et celle du registre sont deux alias distincts.
+
+Les essais PostgreSQL ont certifié un rapport, une actualité d'employeur et une direction de branche réconciliée à l'arrivée du contrôle juridique. L'audit exige que la personne, la fonction et l'organisme soient attestés dans le même document. Les contrôles ont écarté un groupe avec une pièce étrangère, une audition postérieure à la publication, une nomination absente du contexte et un groupe juridique dépourvu de la relation de branche exigée. La relecture ciblée de la sauvegarde du corpus conserve quatre confirmations certifiées pour les deux parcours établis. Les huit confirmations historiques issues des rapports et des actualités restent sans admission exacte vérifiable.
+
+Une nouvelle pièce de site employeur a été admise par le worker avec ses entrées exactes et acquittée en génération 0. Le répertoire et l'avis portent des intitulés différents pour la fonction. Cette famille exige leur concordance pour ouvrir le rapprochement. La pièce reste disponible comme observation.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

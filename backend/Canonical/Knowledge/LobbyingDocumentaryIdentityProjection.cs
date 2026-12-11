@@ -472,7 +472,7 @@ internal static class LobbyingDocumentaryIdentityProjection
             @PublicationSource, @PublicationScope, @PublicationRevision, @PreviousRevision, @Mentions,
             @governmentRefresh, scope_government_requests => true, record_identity_dependencies => true) AS proof
         LEFT JOIN LATERAL ingestion.public_observation_by_id(
-            knowledge.lobbying_employer_registry_person(proof.evidence)) AS registry_person ON true;
+            knowledge.lobbying_documentary_registry_person(proof.evidence)) AS registry_person ON true;
 
         WITH request_scope AS MATERIALIZED (
             SELECT scope.*, CASE WHEN scope.stage_is_current AND stage.arbitration_initialized
