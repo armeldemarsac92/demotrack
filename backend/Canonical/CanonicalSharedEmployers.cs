@@ -80,10 +80,10 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
         var identityProofs = identityPairs.Length == 0
             ? []
             : (await connection.QueryAsync<BridgeRow>(Command(BridgeProofSql, new
-                {
-                    aliases = identityPairs.Select(pair => pair.Alias).ToArray(),
-                    anchors = identityPairs.Select(pair => pair.Canonical).ToArray()
-                }, transaction, token))).ToDictionary(row => (row.AliasId, row.CanonicalId), row => row.Sources());
+            {
+                aliases = identityPairs.Select(pair => pair.Alias).ToArray(),
+                anchors = identityPairs.Select(pair => pair.Canonical).ToArray()
+            }, transaction, token))).ToDictionary(row => (row.AliasId, row.CanonicalId), row => row.Sources());
 
         var items = visibleGroups.Select(group =>
         {
@@ -113,16 +113,16 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
             SearchExport.WriteRow(csv, "metadata", metadata, new string?[columns.Length]);
 
         foreach (var group in page.Items)
-        foreach (var employment in group.Positions)
-        {
-            var role = employment.Position;
-            WriteProof(new CanonicalSource(role.Source, role.Producer, role.Document, role.DocumentUrl, role.DocumentVersion,
-                role.License, role.AssertionKind, role.Locator, role.ObservationKey, role.OtherReferences), "employment");
-            foreach (var proof in employment.Corroboration)
-                WriteProof(proof, "corroboration");
+            foreach (var employment in group.Positions)
+            {
+                var role = employment.Position;
+                WriteProof(new CanonicalSource(role.Source, role.Producer, role.Document, role.DocumentUrl, role.DocumentVersion,
+                    role.License, role.AssertionKind, role.Locator, role.ObservationKey, role.OtherReferences), "employment");
+                foreach (var proof in employment.Corroboration)
+                    WriteProof(proof, "corroboration");
 
-            void WriteProof(CanonicalSource proof, string evidenceRole) => SearchExport.WriteRow(csv, "result", metadata,
-                [group.Id.ToString(), group.Employer.Name, group.Employer.Kind, group.Employer.Siren,
+                void WriteProof(CanonicalSource proof, string evidenceRole) => SearchExport.WriteRow(csv, "result", metadata,
+                    [group.Id.ToString(), group.Employer.Name, group.Employer.Kind, group.Employer.Siren,
                     group.PersonCount.ToString(CultureInfo.InvariantCulture), group.PositionsTruncated ? "true" : "false",
                     group.PositionsNext?.ToString(CultureInfo.InvariantCulture),
                     employment.Person.Id.ToString(), employment.Person.Name, role.PersonId.ToString(), role.OrganizationId?.ToString(),
@@ -130,7 +130,7 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
                     role.EffectiveFrom, role.EffectiveFromPrecision, role.EffectiveTo, role.EffectiveToPrecision, role.ObservedOn,
                     role.PublishedOn, page.Next?.ToString(), evidenceRole, proof.Source, proof.Producer, proof.Document, proof.DocumentUrl,
                     proof.DocumentVersion, proof.License, proof.AssertionKind, proof.Locator, proof.ObservationKey]);
-        }
+            }
 
         return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", ExportName + ".csv");
     }
@@ -149,16 +149,20 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
         ), link_candidates AS MATERIALIZED (
             SELECT canonical_id AS id FROM knowledge.identity_link_candidate_endpoints
             UNION SELECT alias_id FROM knowledge.identity_link_candidate_endpoints
-        ), eligible_workers AS MATERIALIZED (
-            SELECT worker.person_id
-            FROM (SELECT DISTINCT person_id FROM possible_employments) AS worker
-            WHERE CASE WHEN EXISTS (
+        ), worker_flags AS MATERIALIZED (
+            SELECT worker.person_id, EXISTS (
                 SELECT FROM read_model.career_fact AS fact
                 WHERE fact.person_id = worker.person_id AND fact.institutional
-            ) THEN true
-            WHEN worker.person_id IN (SELECT id FROM link_candidates)
-                THEN EXISTS (SELECT FROM read_model.identity_link_neighbors(worker.person_id))
-            ELSE false END
+            ) AS institutional
+            FROM (SELECT DISTINCT person_id FROM possible_employments) AS worker
+        ), eligible_workers AS MATERIALIZED (
+            SELECT person_id FROM worker_flags WHERE institutional
+            UNION ALL
+            SELECT DISTINCT link.member_id
+            FROM read_model.identity_link_neighbors(ARRAY(
+                SELECT person_id FROM worker_flags
+                WHERE NOT institutional AND person_id IN (SELECT id FROM link_candidates)
+            ), '{}'::text[]) AS link
         ), candidates AS MATERIALIZED (
             -- Verify public employment proofs only for the selected observation keys.
             SELECT employment.* FROM read_model.shared_employment_candidate AS employment
