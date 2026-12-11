@@ -2168,6 +2168,16 @@ Le second inscrit une direction dans le répertoire. L'avis contient un rattache
 
 Le rattrapage du JORF a encore admis 62 éditions quotidiennes avec le lecteur 25. Elles regroupent 485 entrées et ont toutes reçu un acquittement en génération 0. La collecte a enregistré un résultat partiel pour la période.
 
+L'archive quotidienne écartée contient un sommaire officiel et six chemins dans la liste de suppression, dont deux articles et deux couples structure–version. Le lecteur ne prend pas en charge ce manifeste. Aucun de ces identifiants ne correspond à une décision nominative dans les deux copies contrôlées. La documentation publique consultée détaille la diffusion des modifications, sans préciser comment ordonner une suppression et une éventuelle republication. Le traitement de cette liste reste à qualifier avant d'attester la couverture des retraits fournisseur. [Archive examinée](https://echanges.dila.gouv.fr/OPENDATA/JORF/JORF_20261210-114907.tar.gz) · [Présentation de la DILA](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
+
+Une collecte planifiée sur la copie des catalogues a élargi le corpus aux déclarations HATVP, à l'Assemblée, à ses archives, au Sénat et à l'annuaire DILA. Les lots HATVP et Sénat ont été projetés. Les lots Assemblée, archives et DILA ont atteint leur délai de lecture durant la projection et sont restés sans acquittement. Leur admission ne complète donc pas la qualification du corpus élargi.
+
+### Parcours découverts lors de la reprise ordinaire
+
+La file acquittée des avis a conduit à six premières confirmations de carrière pour trois personnes, trois nominations et trois employeurs distincts. Deux parcours, avec deux alias chacun, proviennent de pièces collectées chez les employeurs. Pour leurs quatre confirmations, l'audit M295 valide l'ensemble des pièces, les admissions et le déclenchement automatique. Il ne relève aucune intervention opérateur ni origine indéterminée. Le troisième parcours a été projeté après une collecte automatique de publications du Groupe SOS. Le contrôle renforcé de M295 couvre la collecte des pièces chez l'employeur. Le troisième parcours reste à certifier avec le même niveau d'audit.
+
+Sur l'API locale, les trois profils ont répondu HTTP 200 pour leurs fonctions et leurs justificatifs d'identité après un premier délai de lecture dépassé. La route d'identité a présenté deux liens de carrière et neuf pièces par lien pour chaque profil.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
