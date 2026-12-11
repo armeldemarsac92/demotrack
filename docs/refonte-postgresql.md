@@ -2066,6 +2066,12 @@ Le stock du 8 novembre 2026 a ensuite été importé depuis l’archive locale e
 
 Le planificateur a accepté les 184 238 entrées du répertoire des représentants d’intérêts sur cette même pile. La projection a échoué pendant le rapprochement des carrières, après un délai de lecture dépassé. Le lot reste sans acquittement de projection. Les six liens de nomination restent publiés. Cette étape laisse la qualification des carrières de représentation d’intérêts ouverte. [Répertoire ouvert HATVP](https://www.hatvp.fr/open-data-repertoire/)
 
+### Rejeu de la projection des carrières sur le répertoire intégral
+
+La copie contient les 19 avis HATVP projetés et les 184 238 entrées acceptées du répertoire. Les avis décrivent quatre projets de mobilité. Pour l’un d’eux, une déclaration du répertoire concorde sur le nom normalisé et sur l’organisation. Ce recoupement donne une piste documentaire. Les pièces admises n’établissent aucune prise de poste effective pour ces projets. Aucun des quatre dossiers ne réunit dans le même avis les observations d’association et de rattachement nécessaires à la recherche d’une filiale.
+
+Le rejeu de l’événement avec le worker standard et RabbitMQ isolés atteint le délai de lecture dans la préparation des pistes de carrière. Deux essais ont limité le traitement aux dossiers qui réunissent les observations nécessaires, puis présenté aux vérifications de visibilité les seules déclarations concordant sur le nom et sur l’employeur. Le dernier rejeu s’interrompt encore dans `lobbying_mobility_leads`. La collecte planifiée reste enregistrée, avec zéro rejet d’entrée. L’événement reste sans reçu de projection. Les six rapprochements de nomination concernant quatre personnes sont toujours confirmés et aucun candidat de carrière n’a été enregistré. La migration expérimentale a été écartée.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
