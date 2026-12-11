@@ -21,6 +21,7 @@ internal static class CanonicalSnapshotSources
         Snapshot<RecusalArchiveObservations>(RecusalArchiveObservations.Source, 168, DilaConnector.Source, ownHttpClient: false),
         Snapshot<IleDeFranceCouncillorObservations>(IleDeFranceCouncillorObservations.Source, 24),
         Snapshot<RneRegionalCouncillorObservations>(RneRegionalCouncillorObservations.Source, 168),
+        Snapshot<MorbihanEnergiesCommitteeObservations>(MorbihanEnergiesCommitteeObservations.Source, 168),
         Snapshot<AssembleeArchiveObservations>(AssembleeConnector.ArchiveSource, 168, AssembleeConnector.Source)
     ];
 

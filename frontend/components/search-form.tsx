@@ -12,6 +12,7 @@ const sources = [
   ["bercy-biographies", "Nominations de Bercy"],
   ["idf-regional-councillors", "Conseil régional d’Île-de-France"],
   ["rne-regional-councillors", "Conseillers régionaux (RNE)"],
+  ["morbihan-energies-committee", "Comité syndical de Morbihan Énergies"],
   ["documented-transitions", "Parcours professionnels documentés"],
 ] as const;
 

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.VisualBasic.FileIO;
@@ -10,10 +9,8 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
 {
     public const string Source = "rne-regional-councillors";
     private const string ResourceId = "430e13f9-834b-4411-a1a8-da0b4b6e715c";
-    private const string ResourceUrl = "https://www.data.gouv.fr/api/1/datasets/r/" + ResourceId;
     private const string DatasetUrl =
         "https://www.data.gouv.fr/datasets/repertoire-national-des-elus-1?resource_id=" + ResourceId;
-    private const int MaximumBytes = 1024 * 1024;
     private const int MaximumRows = 10_000;
 
     private static readonly string[] RequiredColumns =
@@ -28,9 +25,8 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
         using var client = clients.CreateClient(Source);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        var (body, providerUpdatedAt) = await DownloadAsync(client, timeout.Token);
+        var (body, providerUpdatedAt) = await DataGouvCsvResource.DownloadAsync(
+            client, ResourceId, "RNE des conseillers régionaux", cancellationToken);
 
         using var activity = Telemetry.Activities.StartActivity("canonical.normalize");
         var collectedAt = clock.GetUtcNow();
@@ -141,42 +137,6 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
                 collectedAt, null, Convert.ToHexStringLower(SHA256.HashData(body)), providerUpdatedAt),
             observations, rowCount, 0,
             new Dictionary<string, int> { ["person"] = 1, ["organization"] = 1, ["position"] = 1 });
-    }
-
-    private static async Task<(byte[] Body, DateTimeOffset? ProviderUpdatedAt)> DownloadAsync(
-        HttpClient client, CancellationToken token)
-    {
-        using var resource = await client.GetAsync(ResourceUrl, HttpCompletionOption.ResponseHeadersRead, token);
-        if (resource.StatusCode == HttpStatusCode.OK)
-            return await ReadBodyAsync(resource, token);
-
-        if (resource.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
-            HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect) ||
-            resource.Headers.Location is not { IsAbsoluteUri: true } target ||
-            target.Scheme != Uri.UriSchemeHttps || target.Host != "static.data.gouv.fr" ||
-            !target.IsDefaultPort || target.UserInfo.Length != 0)
-        {
-            throw new InvalidDataException("La redirection du fichier RNE des conseillers régionaux est inattendue.");
-        }
-
-        using var response = await client.GetAsync(target, HttpCompletionOption.ResponseHeadersRead, token);
-        return await ReadBodyAsync(response, token);
-    }
-
-    private static async Task<(byte[] Body, DateTimeOffset? ProviderUpdatedAt)> ReadBodyAsync(
-        HttpResponseMessage response, CancellationToken token)
-    {
-        response.EnsureSuccessStatusCode();
-        var length = response.Content.Headers.ContentLength;
-        if (response.StatusCode != HttpStatusCode.OK || length is 0 or > MaximumBytes)
-            throw new InvalidDataException("La taille du fichier RNE des conseillers régionaux est inattendue.");
-
-        await response.Content.LoadIntoBufferAsync(MaximumBytes, token);
-        var body = await response.Content.ReadAsByteArrayAsync(token);
-        if (body.Length == 0 || length is { } expected && body.Length != expected)
-            throw new InvalidDataException("Le fichier RNE des conseillers régionaux est incomplet.");
-
-        return (body, response.Content.Headers.LastModified);
     }
 
     private static bool ValidLabel(string text) => text.Length > 0 && !text.Any(char.IsControl);
