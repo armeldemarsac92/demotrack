@@ -26,24 +26,28 @@ public sealed class EthicsConnectorTests
         Assert.Equal(Reference, opinion.ReferenceUrl);
         Assert.Equal(Mobility, opinion.Category);
         Assert.Equal("Compatibilité", opinion.Outcome);
+        Assert.Equal("in_extenso", opinion.PublicationFormat);
         Assert.Equal("Anne-Marie Claire d’Aubigné", opinion.NominalSubjectName);
     }
 
     [Theory]
-    [InlineData("""<span class="uppercase">Dupont</span> Anne Marie""", "(résumé)", Mobility)]
-    [InlineData("""<span class="uppercase">Dupont</span> Anne Marie""", "", Mobility)]
-    [InlineData("""<span class="uppercase">Dupont</span> Anne Marie""", "(in extenso)", "Prénomination")]
-    [InlineData("Anne Marie Dupont", "(in extenso)", Mobility)]
-    [InlineData("""<span class="uppercase">Dupont</span>""", "(in extenso)", Mobility)]
-    [InlineData("""<span class="uppercase">Dupont</span> Anne, directrice du cabinet""", "(in extenso)", Mobility)]
-    [InlineData("""<span class="uppercase">SOCIÉTÉ</span> Acme""", "(in extenso)", Mobility)]
+    [InlineData("""<span class="uppercase">Dupont</span> Anne Marie""", "(résumé)", Mobility, "summary")]
+    [InlineData("""<span class="uppercase">Dupont</span> Anne Marie""", "", Mobility, null)]
+    [InlineData("""<span class="uppercase">Dupont</span> Anne Marie""", "(in extenso) (résumé)", Mobility, null)]
+    [InlineData("""<span class="uppercase">Dupont</span> Anne Marie""", "(in extenso)", "Prénomination", "in_extenso")]
+    [InlineData("Anne Marie Dupont", "(in   extenso)", Mobility, "in_extenso")]
+    [InlineData("""<span class="uppercase">Dupont</span>""", "(in extenso)", Mobility, "in_extenso")]
+    [InlineData("""<span class="uppercase">Dupont</span> Anne, directrice du cabinet""", "(in extenso)", Mobility, "in_extenso")]
+    [InlineData("""<span class="uppercase">SOCIÉTÉ</span> Acme""", "(in extenso)", Mobility, "in_extenso")]
     [InlineData("""<span class="uppercase">Dupont</span> Anne <span class="uppercase">Durand</span>""",
-        "(in extenso)", Mobility)]
-    public async Task IneligibleKeywordsLeaveTheOpinionUsable(string keywords, string format, string category)
+        "(in extenso)", Mobility, "in_extenso")]
+    public async Task IneligibleNominalHintsLeaveTheOpinionUsable(string keywords, string format, string category,
+        string? expectedFormat)
     {
         var opinion = Assert.Single(await ReadAsync(Catalogue(true, Row(true, keywords, format, category))));
 
         Assert.Null(opinion.NominalSubjectName);
+        Assert.Equal(expectedFormat, opinion.PublicationFormat);
         Assert.Equal(Reference, opinion.ReferenceUrl);
     }
 
@@ -89,7 +93,7 @@ public sealed class EthicsConnectorTests
     }
 
     [Fact]
-    public async Task NominalHintRequiresAnUnambiguousPdfLink()
+    public async Task PublicationFormatAndNominalHintRequireAnUnambiguousPdfLink()
     {
         var otherReference = Reference.Replace(".pdf", "-suite.pdf", StringComparison.Ordinal);
         var row = Row(true, NominalKeywords).Replace("</a>", $"""</a><a href="{otherReference}">PDF</a>""",
@@ -97,6 +101,18 @@ public sealed class EthicsConnectorTests
         var opinion = Assert.Single(await ReadAsync(Catalogue(true, row)));
 
         Assert.Equal(Reference, opinion.ReferenceUrl);
+        Assert.Null(opinion.PublicationFormat);
+        Assert.Null(opinion.NominalSubjectName);
+    }
+
+    [Fact]
+    public async Task MultiplePublicationMarkersLeaveTheFormatUnknown()
+    {
+        const string marker = """<span class="formatDelib">(in extenso)</span>""";
+        var row = Row(true, NominalKeywords).Replace(marker, marker + marker, StringComparison.Ordinal);
+        var opinion = Assert.Single(await ReadAsync(Catalogue(true, row)));
+
+        Assert.Null(opinion.PublicationFormat);
         Assert.Null(opinion.NominalSubjectName);
     }
 
@@ -112,6 +128,14 @@ public sealed class EthicsConnectorTests
 
         Assert.Equal(2, opinions.Count);
         Assert.All(opinions, opinion => Assert.Null(opinion.NominalSubjectName));
+        Assert.Equal("in_extenso", Assert.Single(opinions, opinion => opinion.ReferenceUrl == Reference).PublicationFormat);
+        Assert.Equal("summary", Assert.Single(opinions, opinion => opinion.ReferenceUrl == otherReference).PublicationFormat);
+
+        var conflictingFormat = Row(true, NominalKeywords, "(résumé)");
+        var conflicted = Assert.Single(await ReadAsync(Catalogue(true, row, conflictingFormat, row)));
+        Assert.Null(conflicted.PublicationFormat);
+        Assert.Null(conflicted.NominalSubjectName);
+
         var conflictingDate = Row(true, NominalKeywords, date: "2024/03/06");
         await Assert.ThrowsAsync<InvalidDataException>(() => ReadAsync(Catalogue(true, row, conflictingDate)));
     }
@@ -130,7 +154,9 @@ public sealed class EthicsConnectorTests
     private static string Row(bool compact, string keywords, string format = "(in extenso)", string category = Mobility,
         string date = "2024/03/05", string reference = Reference, string number = Number)
     {
-        var deliberation = $"""<a href="{reference}">{number}</a><div class="formatDelib">{format}</div>""";
+        var formatTag = compact ? "span" : "div";
+        var formatMarker = format.Length == 0 ? "" : $"""<{formatTag} class="formatDelib">{format}</{formatTag}>""";
+        var deliberation = $"""<a href="{reference}">{number}</a>{formatMarker}""";
         var cells = compact
             ? CompactCells("td", date, deliberation, category, keywords, "Compatibilité")
             : $"<td>{category}</td><td>{deliberation}</td><td>{date}</td><td>{keywords}</td><td>Compatibilité</td>";

@@ -28,7 +28,7 @@ internal static class ObservationStaging
             affiliation_identity_role text, affiliation_hearing_on date, affiliation_organization_label text,
             lobbying_exercise_id bigint, lobbying_published_at timestamp, lobbying_publication_value text,
             lobbying_domains text[], lobbying_former_client boolean, lobbying_expense_band_euro text, lobbying_actions jsonb,
-            prevention_reference_url text, ethics_outcome text, recusal_scope text, recusal_transfer_to text,
+            prevention_reference_url text, ethics_outcome text, ethics_publication_format text, recusal_scope text, recusal_transfer_to text,
             declaration_key text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
             suppressed boolean NOT NULL DEFAULT false
         ) ON COMMIT DROP
@@ -244,8 +244,9 @@ internal static class ObservationStaging
         FROM observation_stage WHERE NOT suppressed AND kind = 'lobbying_client';
 
         INSERT INTO ingestion.ethics_opinion_observation (
-            observation_id, batch_id, opinion_number, opinion_on, category, outcome, reference_url, normalized_subject_name)
-        SELECT observation_id, @id, second_label, observed_on, first_label, ethics_outcome, prevention_reference_url, normalized_label
+            observation_id, batch_id, opinion_number, opinion_on, category, outcome, reference_url, normalized_subject_name, publication_format)
+        SELECT observation_id, @id, second_label, observed_on, first_label, ethics_outcome, prevention_reference_url,
+               normalized_label, ethics_publication_format
         FROM observation_stage WHERE NOT suppressed AND kind = 'ethics_opinion';
 
         INSERT INTO ingestion.recusal_observation (
@@ -311,7 +312,7 @@ internal static class ObservationStaging
                 affiliation_identity_role, affiliation_hearing_on, affiliation_organization_label,
                 lobbying_exercise_id, lobbying_published_at,
                 lobbying_publication_value, lobbying_domains, lobbying_former_client, lobbying_expense_band_euro, lobbying_actions,
-                prevention_reference_url, ethics_outcome, recusal_scope, recusal_transfer_to,
+                prevention_reference_url, ethics_outcome, ethics_publication_format, recusal_scope, recusal_transfer_to,
                 declaration_key, capital_percentage, share_count, valuation_euro)
             FROM STDIN (FORMAT BINARY)
             """, cancellationToken);
@@ -436,6 +437,7 @@ internal static class ObservationStaging
                 await import.WriteNullAsync(cancellationToken);
             await WriteTextAsync(opinion?.ReferenceUrl ?? recusal?.ReferenceUrl);
             await WriteTextAsync(opinion?.Outcome);
+            await WriteTextAsync(opinion?.PublicationFormat);
             await WriteTextAsync(recusal?.Scope);
             await WriteTextAsync(recusal?.TransferTo);
             var interest = observation as InterestObservation;

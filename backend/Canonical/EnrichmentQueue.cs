@@ -24,7 +24,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var mobility = kind == HatvpMobilityOpinionObservations.Source;
         var documentaryPriority = mobility
-            ? "evidence_priority AS MATERIALIZED (SELECT * FROM knowledge.mobility_opinion_career_priorities()), "
+            ? "evidence_priority AS MATERIALIZED (SELECT * FROM knowledge.mobility_opinion_documentary_priorities()), "
             : "";
         var priority = mobility
             ? "request.priority::bigint + coalesce((SELECT lead.bonus FROM evidence_priority AS lead WHERE lead.request_key = request.request_key), 0)"

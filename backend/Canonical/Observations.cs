@@ -86,7 +86,7 @@ internal sealed record LobbyingClientObservation(
     string Name, bool? IsFormer) : Observation(Evidence);
 internal sealed record EthicsOpinionObservation(
     ObservationEvidence Evidence, string Number, DateOnly OpinionOn, string Category, string? Outcome,
-    string ReferenceUrl, string? NormalizedSubjectName = null) : Observation(Evidence);
+    string ReferenceUrl, string? NormalizedSubjectName = null, string? PublicationFormat = null) : Observation(Evidence);
 internal sealed record RecusalObservation(
     ObservationEvidence Evidence, string ActNumber, string Role, DateOnly SignedOn, string ReferenceUrl,
     string? Scope = null, string? TransferTo = null, DateOnly? EffectiveOn = null, string? Excerpt = null)

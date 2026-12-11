@@ -2054,6 +2054,14 @@ Le planificateur a ensuite collecté l’export intégral du répertoire des rep
 
 Le retrait a porté sur le premier des deux articles selon l’ordre de leur identifiant officiel. La commande applicative l’a retiré sur la copie. Le rapprochement correspondant est passé à « remplacé » et l’API conserve la fonction documentée par l’avis HATVP. Le second rapprochement garde ses deux pièces publiques. Après reconstruction du JORF, l’API donne le même résultat et les 17 reçus de projection d’origine sont conservés.
 
+### Priorité documentaire des avis de mobilité
+
+Le catalogue conserve le format indiqué pour chaque PDF. Un marqueur manquant, ambigu ou contradictoire laisse le format indéterminé. La file ajoute six points aux avis complets encore publics dans l’édition courante projetée. Cet écart peut l’emporter sur les cinq points de récence. Les signaux documentaires du répertoire des représentants d’intérêts et du JORF restent pris en compte. Le calcul à la prise de bail conserve la cadence, les échéances et la provenance des demandes. Le format sert à ordonner la collecte des PDF. Les preuves d’identité et d’emploi restent soumises aux règles du résolveur. [Catalogue officiel des avis HATVP](https://www.hatvp.fr/consulter-les-deliberations-et-avis/)
+
+Le passage de la migration 285 à 286 a conservé les 827 demandes de mobilité et leur événement d’admission, champ par champ. La collecte suivante a projeté 719 avis complets et 136 résumés. Dans les 855 observations de l’édition antérieure, le format reste indéterminé. Les 247 tests ciblés sur le catalogue et les avis de mobilité passent.
+
+Sur une base vierge, le planificateur a admis les 827 demandes du catalogue officiel. Le classement précédent, appliqué à cette même file, place 11 avis complets et un résumé parmi les 12 premières demandes. Avec le bonus, les 12 premiers PDF acceptés et projetés sont des avis complets. La file a programmé la reprise d’une demande après un délai de lecture dépassé, puis traité la suivante. Les 12 lots conservent leur admission par le catalogue planifié et leur reçu de projection. Quatre avis apportent sept anciennes fonctions de cabinet. Trois projets de mobilité restent en diffusion restreinte. Le contrôle transactionnel du retrait d’une référence a également supprimé son bonus. Cette qualification couvre l’acquisition des preuves. La corroboration des nouvelles fonctions reste à vérifier avec le JORF.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
