@@ -16,7 +16,8 @@ internal enum DocumentAnalysisStartKind
     BudgetDeferred,
     TooExpensive,
     Withdrawn,
-    Superseded
+    Superseded,
+    RecoveryInputChanged
 }
 
 internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, string ContractVersion, string PromptVersion,
@@ -87,14 +88,20 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             return new(DocumentAnalysisStartKind.Superseded);
 
         Task BindAsync(Guid attemptId) => ExecuteAsync("""
-            INSERT INTO knowledge.document_analysis_binding (attempt_id, catalogue_observation_id, kind, request_key,
-                input_revision, documentary_generation, document_sha256, document_version)
-            VALUES (@attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
-                @DocumentSha256, @DocumentVersion)
-            ON CONFLICT DO NOTHING
-            """, new { attemptId, binding.CatalogueObservationId, binding.Kind, binding.RequestKey,
+            WITH binding AS (
+                INSERT INTO knowledge.document_analysis_binding (attempt_id, catalogue_observation_id, kind, request_key,
+                    input_revision, documentary_generation, document_sha256, document_version)
+                VALUES (@attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
+                    @DocumentSha256, @DocumentVersion)
+                ON CONFLICT DO NOTHING
+            )
+            UPDATE knowledge.enrichment_request SET continuation = @attemptId::text
+            WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+            """, new { attemptId, claim.LeaseToken, binding.CatalogueObservationId, binding.Kind, binding.RequestKey,
                 binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion });
 
+        Guid? recoveryAttempt = claim.ResumeResponse && Guid.TryParse(claim.Continuation, out var attemptIdToResume)
+            ? attemptIdToResume : null;
         var selected = await connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition("""
             SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
                    attempt.validation_outcome AS "ValidationOutcome", attempt.status,
@@ -109,10 +116,26 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             WHERE attempt.reuse_key = @ReuseKey AND (
                 attempt.status IN ('submission_started', 'outcome_unknown', 'response_received') OR
                 (attempt.status = 'permanent_failure' AND attempt.request_sha256 = @RequestSha256))
+              AND (NOT @ResumeResponse OR (
+                  attempt.id = @recoveryAttempt AND attempt.status = 'response_received'
+                  AND EXISTS (
+                      SELECT FROM knowledge.document_analysis_binding AS binding
+                      WHERE binding.attempt_id = attempt.id AND binding.withdrawn_at IS NULL
+                        AND (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation,
+                             binding.catalogue_observation_id, binding.document_sha256, binding.document_version) =
+                            (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
+                             @CatalogueObservationId, @DocumentSha256, @DocumentVersion)
+                  )
+              ))
             ORDER BY (attempt.status = 'permanent_failure')
             LIMIT 1
             FOR UPDATE OF attempt
-            """, input, transaction, cancellationToken: token));
+            """, new
+        {
+            input.ReuseKey, input.RequestSha256, claim.ResumeResponse, recoveryAttempt,
+            binding.Kind, binding.RequestKey, binding.InputRevision, binding.DocumentaryGeneration,
+            binding.CatalogueObservationId, binding.DocumentSha256, binding.DocumentVersion
+        }, transaction, cancellationToken: token));
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
@@ -133,6 +156,9 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             return new(kind, new(selected.Id, selected.RequestJson, selected.ResponseJson, selected.ValidationOutcome,
                 selected.ValidationReason));
         }
+
+        if (claim.ResumeResponse)
+            return new(DocumentAnalysisStartKind.RecoveryInputChanged);
 
         if (!input.MaySubmit)
             return new(DocumentAnalysisStartKind.NoProviderAccess);

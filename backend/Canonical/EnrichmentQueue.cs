@@ -53,20 +53,44 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                                    AND analysis.payload_redacted_at IS NULL)
                   ))
             """ : "";
-        var terminalUnknown = mobility
-            ? "request.next_attempt_at IS NULL AND request.outcome = @AnalysisUnknown"
+        // Keep the response correlation while waiting for OpenAI or retrying local processing.
+        var awaitingResponse = mobility
+            ? "request.outcome = @AnalysisUnknown AND request.continuation IS NOT NULL"
             : "false";
-        var responseReady = mobility ? $"""
-                  OR ({terminalUnknown} AND knowledge.document_analysis_response_ready(
-                      request.kind, request.request_key, request.input_revision, request.documentary_generation,
-                      request.continuation))
+        var responseReady = mobility ? """
+            knowledge.document_analysis_response_ready(
+                request.kind, request.request_key, request.input_revision, request.documentary_generation, request.continuation)
+            """ : "false";
+        var resumeResponse = $"""
+            (({awaitingResponse}) OR (@Mobility AND request.attempts >= @MaxAttempts AND request.lease_expires_at IS NOT NULL))
+              AND {responseReady}
+            """;
+        var responseDue = mobility ? $"""
+                  OR (request.next_attempt_at IS NULL AND {awaitingResponse} AND {responseReady})
             """ : "";
+        var expiredAnalysisOutcome = mobility ? """
+            CASE WHEN request.attempts >= @MaxAttempts AND request.lease_expires_at IS NOT NULL THEN (
+                SELECT CASE WHEN attempt.status = 'permanent_failure' THEN attempt.validation_outcome ELSE @AnalysisUnknown END
+                FROM knowledge.document_analysis_attempt AS attempt
+                WHERE attempt.id = CASE WHEN pg_input_is_valid(request.continuation, 'uuid') THEN request.continuation::uuid END
+                  AND attempt.status IN ('submission_started', 'outcome_unknown', 'permanent_failure')
+                  AND attempt.payload_redacted_at IS NULL
+                  AND EXISTS (
+                      SELECT FROM knowledge.document_analysis_binding AS binding
+                      JOIN read_model.prevention_proof AS proof ON proof.id = binding.catalogue_observation_id
+                      WHERE binding.attempt_id = attempt.id AND binding.withdrawn_at IS NULL
+                        AND (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
+                            (request.kind, request.request_key, request.input_revision, request.documentary_generation)
+                  )
+            ) END
+            """ : "NULL::text";
         return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition($"""
             WITH {documentaryPriority}candidate AS (
-                SELECT request.kind, request.request_key, ({terminalUnknown}) IS TRUE AS resume_response
+                SELECT request.kind, request.request_key, ({resumeResponse}) IS TRUE AS resume_response,
+                       ({awaitingResponse}) IS TRUE AS awaiting_response, {expiredAnalysisOutcome} AS expired_analysis_outcome
                 FROM knowledge.enrichment_request AS request
                 WHERE request.kind = @Kind AND (request.next_attempt_at <= statement_timestamp()
-                  {budgetReady} {responseReady})
+                  {budgetReady} {responseDue})
                   AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
                   AND NOT EXISTS (
                       SELECT 1 FROM knowledge.enrichment_provider_cooldown
@@ -79,29 +103,34 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 FOR UPDATE OF request SKIP LOCKED
             ), claimed AS (
                 UPDATE knowledge.enrichment_request AS request
-                SET lease_token = CASE WHEN candidate.resume_response OR attempts < @MaxAttempts THEN @LeaseToken END,
-                    lease_expires_at = CASE WHEN candidate.resume_response OR attempts < @MaxAttempts
+                SET lease_token = CASE WHEN candidate.resume_response OR (attempts < @MaxAttempts AND NOT candidate.awaiting_response)
+                        THEN @LeaseToken END,
+                    lease_expires_at = CASE WHEN candidate.resume_response OR (attempts < @MaxAttempts AND NOT candidate.awaiting_response)
                         THEN statement_timestamp() + @LeaseSeconds * interval '1 second' END,
                     next_attempt_at = CASE WHEN candidate.resume_response THEN statement_timestamp()
-                        WHEN attempts < @MaxAttempts THEN next_attempt_at END,
-                    outcome = CASE WHEN candidate.resume_response THEN NULL
-                        WHEN attempts >= @MaxAttempts THEN 'lease_expired' ELSE outcome END,
-                    continuation = CASE WHEN NOT candidate.resume_response AND attempts < @MaxAttempts THEN continuation END,
-                    attempts = CASE WHEN candidate.resume_response THEN 1 ELSE LEAST(attempts + 1, @MaxAttempts) END,
+                        WHEN attempts < @MaxAttempts AND NOT candidate.awaiting_response THEN next_attempt_at END,
+                    outcome = CASE WHEN candidate.resume_response THEN @AnalysisUnknown
+                        WHEN attempts >= @MaxAttempts OR candidate.awaiting_response
+                            THEN COALESCE(candidate.expired_analysis_outcome, 'lease_expired') ELSE outcome END,
+                    continuation = CASE WHEN candidate.resume_response OR candidate.expired_analysis_outcome = @AnalysisUnknown
+                        OR (NOT @Mobility AND attempts < @MaxAttempts) THEN continuation END,
+                    attempts = CASE WHEN candidate.resume_response AND (NOT candidate.awaiting_response OR next_attempt_at IS NULL)
+                        THEN 1 ELSE LEAST(attempts + 1, @MaxAttempts) END,
                     analysis_budget_wait_usd = NULL,
                     analysis_budget_wait_key = NULL
                 FROM candidate
                 WHERE (request.kind, request.request_key) = (candidate.kind, candidate.request_key)
                 RETURNING request.kind, request.request_key, request.input_revision, request.attempts, request.lease_token,
-                          request.documentary_generation, request.continuation, request.admission_event_id
+                          request.documentary_generation, request.continuation, request.admission_event_id, candidate.resume_response
             )
             SELECT kind AS "Kind", request_key AS "RequestKey", input_revision AS "InputRevision",
                 attempts AS "Attempts", lease_token AS "LeaseToken", CAST(@Provider AS text) AS "Provider",
-                documentary_generation AS "DocumentaryGeneration", continuation AS "Continuation", admission_event_id AS "AdmissionEventId"
+                documentary_generation AS "DocumentaryGeneration", continuation AS "Continuation", admission_event_id AS "AdmissionEventId",
+                resume_response AS "ResumeResponse"
             FROM claimed WHERE lease_token IS NOT NULL
             """, new
         {
-            Kind = kind, Provider = provider, UseCollectionCooldown = UsesCollectionCooldown(provider),
+            Kind = kind, Provider = provider, Mobility = mobility, UseCollectionCooldown = UsesCollectionCooldown(provider),
             DocumentAnalysisStore.DailyLimitUsd, AnalysisUnknown,
             LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
         },
@@ -124,7 +153,10 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         return await connection.QuerySingleAsync<bool>(new CommandDefinition($"""
             WITH locked AS MATERIALIZED ({LockClaimLease}), settled AS (
                 UPDATE knowledge.enrichment_request
-                SET outcome = CASE WHEN locked.current_input THEN @Outcome END,
+                SET outcome = CASE
+                        WHEN locked.current_input AND @ResumeResponse AND @Retryable AND attempts < @MaxAttempts THEN @AnalysisUnknown
+                        WHEN locked.current_input THEN @Outcome
+                    END,
                     next_attempt_at = CASE
                         WHEN NOT locked.current_input THEN statement_timestamp()
                         WHEN NOT @Retryable THEN @NextAttemptAt
@@ -136,6 +168,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                                     THEN 0 ELSE attempts END,
                     continuation = CASE
                         WHEN NOT locked.current_input THEN NULL
+                        WHEN @ResumeResponse AND @Retryable AND attempts < @MaxAttempts THEN continuation
                         WHEN @Retryable AND attempts < @MaxAttempts THEN COALESCE(@Continuation, continuation)
                         WHEN NOT @Retryable AND (@NextAttemptAt IS NOT NULL OR @Outcome = @AnalysisUnknown) THEN @Continuation
                     END,
@@ -161,7 +194,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             SELECT COALESCE((SELECT current_input FROM settled), false)
             """, new
             {
-                claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration,
+                claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration, claim.ResumeResponse,
                 claim.Provider, MaxAttempts, UseCollectionCooldown = UsesCollectionCooldown(claim.Provider),
                 Outcome = outcome, AnalysisUnknown, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
                 RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds,
@@ -171,7 +204,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 }
 
 internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,
-    string Provider, long DocumentaryGeneration, string? Continuation = null, Guid? AdmissionEventId = null)
+    string Provider, long DocumentaryGeneration, string? Continuation = null, Guid? AdmissionEventId = null,
+    bool ResumeResponse = false)
 {
     public EnrichmentExecution Execution { get; init; }
 

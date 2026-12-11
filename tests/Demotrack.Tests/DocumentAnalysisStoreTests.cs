@@ -69,10 +69,7 @@ public sealed class DocumentAnalysisStoreTests
                 """, new { deferred.Claim.RequestKey }));
 
             // A successor cannot send after a process died while the remote outcome was unknown.
-            await connection.ExecuteAsync("""
-                UPDATE knowledge.enrichment_request SET lease_expires_at = statement_timestamp()
-                WHERE request_key = @RequestKey
-                """, new { winner.Claim.RequestKey });
+            await ExpireLeaseAsync(connection, winner.Claim);
             var successor = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
             var restarted = new DocumentAnalysisStore(dataSource);
             var uncertain = await restarted.BeginAsync(successor, winner.Input, token);
@@ -145,11 +142,91 @@ public sealed class DocumentAnalysisStoreTests
             }, token);
             Assert.Equal(DocumentAnalysisStartKind.Submit, corrected.Kind);
             Assert.NotEqual(badBody.Attempt.Id, corrected.Attempt?.Id);
+
+            await VerifyLastLeaseAsync(connection, store, queue, winner.Input.ReuseKey, token);
         }
         finally
         {
             await admin.ExecuteAsync($"DROP DATABASE {settings.Database}");
         }
+    }
+
+    private static async Task VerifyLastLeaseAsync(NpgsqlConnection connection, DocumentAnalysisStore store,
+        EnrichmentQueue queue, string otherResponseKey, CancellationToken token)
+    {
+        var saved = await AddJobAsync(connection, "last-lease-saved", attempts: 6);
+        var savedInput = saved.Input with { MaximumCostUsd = 0.01m };
+        var submitted = await store.BeginAsync(saved.Claim, savedInput, token);
+        Assert.Equal(DocumentAnalysisStartKind.Submit, submitted.Kind);
+        var submittedAttempt = Assert.IsType<DocumentAnalysisAttempt>(submitted.Attempt);
+        await store.RecordResponseAsync(submittedAttempt.Id, Response, "resp_test", "{}", 0.01m, token);
+        await ExpireLeaseAsync(connection, saved.Claim);
+        var resumed = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
+        Assert.Equal(saved.Claim.RequestKey, resumed.RequestKey);
+        Assert.True(resumed.ResumeResponse);
+        Assert.Equal(submittedAttempt.Id.ToString(), resumed.Continuation);
+
+        Assert.True(await queue.FinishAsync(resumed, "timeout", token, retryable: true));
+        Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
+        await connection.ExecuteAsync("""
+            UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+            WHERE kind = @Kind AND request_key = @RequestKey
+            """, new { resumed.Kind, resumed.RequestKey });
+        var retried = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
+        Assert.True(retried.ResumeResponse);
+        Assert.Equal(resumed.Continuation, retried.Continuation);
+        var budget = await connection.QuerySingleAsync<decimal>(
+            "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget");
+        Assert.Equal(DocumentAnalysisStartKind.RecoveryInputChanged, (await store.BeginAsync(retried,
+            savedInput with { DocumentSha256 = Fingerprint("changed-pdf") }, token)).Kind);
+        Assert.Equal(DocumentAnalysisStartKind.RecoveryInputChanged, (await store.BeginAsync(retried,
+            savedInput with { ReuseKey = otherResponseKey }, token)).Kind);
+        Assert.Equal(budget, await connection.QuerySingleAsync<decimal>(
+            "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
+        var reused = await store.BeginAsync(retried, savedInput, token);
+        Assert.Equal(DocumentAnalysisStartKind.Reuse, reused.Kind);
+        Assert.Equal(submittedAttempt.Id, reused.Attempt?.Id);
+        Assert.Equal(Response, reused.Attempt?.ResponseJson);
+
+        await connection.ExecuteAsync("""
+            UPDATE knowledge.enrichment_request SET documentary_generation = documentary_generation + 1, attempts = 0
+            WHERE kind = @Kind AND request_key = @RequestKey
+            """, new { retried.Kind, retried.RequestKey });
+        Assert.Equal(DocumentAnalysisStartKind.Superseded, (await store.BeginAsync(retried, savedInput, token)).Kind);
+        Assert.False(await queue.FinishAsync(retried, "documented", token));
+        var regenerated = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
+        Assert.Equal(retried.DocumentaryGeneration + 1, regenerated.DocumentaryGeneration);
+        Assert.False(regenerated.ResumeResponse);
+        Assert.Null(regenerated.Continuation);
+        Assert.True(await queue.FinishAsync(regenerated, "documented", token));
+
+        var late = await AddJobAsync(connection, "last-lease-late", attempts: 6);
+        var lateInput = late.Input with { MaximumCostUsd = 0.01m };
+        var uncertain = await store.BeginAsync(late.Claim, lateInput, token);
+        Assert.Equal(DocumentAnalysisStartKind.Submit, uncertain.Kind);
+        var uncertainAttempt = Assert.IsType<DocumentAnalysisAttempt>(uncertain.Attempt);
+        await ExpireLeaseAsync(connection, late.Claim);
+        Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT outcome = @Unknown AND continuation = @Id::text AND next_attempt_at IS NULL AND lease_token IS NULL
+            FROM knowledge.enrichment_request WHERE kind = @Kind AND request_key = @RequestKey
+            """, new { Unknown, uncertainAttempt.Id, late.Claim.Kind, late.Claim.RequestKey }));
+        await store.RecordResponseAsync(uncertainAttempt.Id, Response, "resp_test", "{}", 0.01m, token);
+        var receivedLate = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
+        Assert.True(receivedLate.ResumeResponse);
+        Assert.Equal(uncertainAttempt.Id, (await store.BeginAsync(receivedLate, lateInput, token)).Attempt?.Id);
+        Assert.True(await queue.FinishAsync(receivedLate, "documented", token));
+
+        var refused = await AddJobAsync(connection, "last-lease-refused", attempts: 6);
+        var failed = await store.BeginAsync(refused.Claim, refused.Input with { MaximumCostUsd = 0.01m }, token);
+        Assert.Equal(DocumentAnalysisStartKind.Submit, failed.Kind);
+        await store.RecordFailureAsync(failed.Attempt!.Id, "openai-request-refused", false, token);
+        await ExpireLeaseAsync(connection, refused.Claim);
+        Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT outcome = 'openai-request-refused' AND continuation IS NULL AND next_attempt_at IS NULL
+            FROM knowledge.enrichment_request WHERE kind = @Kind AND request_key = @RequestKey
+            """, new { refused.Claim.Kind, refused.Claim.RequestKey }));
     }
 
     private static async Task VerifyReturnedEditionAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
@@ -188,8 +265,13 @@ public sealed class DocumentAnalysisStoreTests
 
     private static string Fingerprint(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
+    private static Task ExpireLeaseAsync(NpgsqlConnection connection, EnrichmentClaim claim) => connection.ExecuteAsync("""
+        UPDATE knowledge.enrichment_request SET lease_expires_at = statement_timestamp()
+        WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+        """, claim);
+
     private static async Task<(EnrichmentClaim Claim, DocumentAnalysisInput Input)> AddJobAsync(
-        NpgsqlConnection connection, string key)
+        NpgsqlConnection connection, string key, int attempts = 1)
     {
         var lease = Guid.NewGuid();
         var url = $"https://example.test/{key}.pdf";
@@ -209,11 +291,11 @@ public sealed class DocumentAnalysisStoreTests
         await connection.ExecuteAsync("""
             INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority, lease_token,
                 lease_expires_at, attempts)
-            VALUES (@Kind, @key, 1, 0, @lease, statement_timestamp() + interval '2 minutes', 1)
-            """, new { Kind, key, lease });
+            VALUES (@Kind, @key, 1, 0, @lease, statement_timestamp() + interval '2 minutes', @attempts)
+            """, new { Kind, key, lease, attempts });
         var request = $$"""{"input":"{{key}}"}""";
         var fingerprint = Fingerprint(request);
-        return (new(Kind, key, 1, 1, lease, Kind, 0), new(fingerprint, "model", "1", "1", "1", "1", fingerprint,
+        return (new(Kind, key, 1, attempts, lease, Kind, 0), new(fingerprint, "model", "1", "1", "1", "1", fingerprint,
             request, 0.40m, observationId, new DateOnly(2026, 3, 5), url, Fingerprint(url), "1"));
     }
 
