@@ -119,7 +119,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                     lease_expires_at = CASE WHEN candidate.resume_response OR candidate.claim_normally
                         THEN statement_timestamp() + @LeaseSeconds * interval '1 second' END,
                     next_attempt_at = CASE WHEN candidate.resume_response THEN statement_timestamp()
-                        WHEN candidate.claim_normally THEN COALESCE(next_attempt_at, statement_timestamp()) END,
+                        WHEN candidate.claim_normally THEN LEAST(next_attempt_at, statement_timestamp()) END,
                     outcome = CASE WHEN candidate.claim_normally THEN CASE WHEN NOT candidate.awaiting_response THEN outcome END
                         ELSE COALESCE(candidate.analysis_outcome, 'lease_expired') END,
                     continuation = CASE WHEN candidate.analysis_outcome = @AnalysisUnknown THEN candidate.analysis_id::text

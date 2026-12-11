@@ -167,7 +167,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 _ => DocumentAnalysisStartKind.Unknown
             };
             if (kind == DocumentAnalysisStartKind.Unknown && selected.Status == "submission_started")
-                await ExecuteAsync(MarkUnknown, new { attemptId = selected.Id });
+                await ExecuteAsync(MarkUnknown, new { attemptId = selected.Id, remoteId = (string?)null });
             await BindAsync(selected.Id);
             await transaction.CommitAsync(token);
             return new(kind, new(selected.Id, selected.RequestJson, selected.ResponseJson, selected.FailureOutcome));
@@ -185,7 +185,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (request.MaximumCostUsd > OpenAiBudget.DailyLimitUsd)
             return new(DocumentAnalysisStartKind.TooExpensive);
 
-        var (budgetDay, reserved) = await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
+        var (budgetDay, reservedAt, reserved) = await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
@@ -200,15 +200,15 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         await ExecuteAsync("""
             INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
                 schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
-                origin_lease_token, budget_day, reserved_cost_usd, status)
+                origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at)
             VALUES (@attemptId, @ReuseKey, @Model, @ContractVersion, @PromptVersion, @SchemaVersion, @PricingVersion,
                 @RequestSha256, @RequestJson, @Kind, @RequestKey, @LeaseToken, @budgetDay::date,
-                @MaximumCostUsd, 'submission_started')
+                @MaximumCostUsd, 'submission_started', @reservedAt)
             """, new
         {
             attemptId, input.ReuseKey, input.Model, input.ContractVersion, input.PromptVersion, input.SchemaVersion,
             request.PricingVersion, RequestSha256 = requestSha256, RequestJson = request.Json,
-            claim.Kind, claim.RequestKey, claim.LeaseToken, budgetDay, request.MaximumCostUsd
+            claim.Kind, claim.RequestKey, claim.LeaseToken, budgetDay, reservedAt, request.MaximumCostUsd
         });
         await BindAsync(attemptId);
         await transaction.CommitAsync(token);
@@ -258,12 +258,12 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 
     private const string MarkUnknown = """
         UPDATE knowledge.document_analysis_attempt
-        SET status = 'outcome_unknown', updated_at = clock_timestamp()
+        SET status = 'outcome_unknown', remote_id = COALESCE(remote_id, @remoteId), updated_at = clock_timestamp()
         WHERE id = @attemptId AND status = 'submission_started'
         """;
 
-    public Task MarkUnknownAsync(Guid attemptId, CancellationToken token) =>
-        ExecuteAsync(MarkUnknown, new { attemptId }, token);
+    public Task MarkUnknownAsync(Guid attemptId, CancellationToken token, string? remoteId = null) =>
+        ExecuteAsync(MarkUnknown, new { attemptId, remoteId }, token);
 
     private async Task ExecuteAsync(string sql, object parameters, CancellationToken token)
     {

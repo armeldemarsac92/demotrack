@@ -15,6 +15,9 @@ internal sealed class ConceptDecisionEnrichment(ConceptDecisionStore decisions, 
         new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database == database &&
         configuration[Section + "ProjectId"]?.StartsWith("proj_", StringComparison.Ordinal) == true;
 
+    public bool CanRun(EnrichmentExecution execution) => CanQualify &&
+        (execution == EnrichmentExecution.CommandLine || !string.IsNullOrWhiteSpace(configuration["OPENAI_API_KEY"]));
+
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
         if (!CanQualify)
@@ -82,7 +85,7 @@ internal sealed class ConceptDecisionEnrichment(ConceptDecisionStore decisions, 
             return new("openai-request-refused");
         }
 
-        await attempts.MarkUnknownAsync(attempt.Id, persistToken);
+        await attempts.MarkUnknownAsync(attempt.Id, persistToken, reply.ProviderRequestId);
         return new("openai-outcome-unknown", Continuation: attempt.Id.ToString());
     }
 

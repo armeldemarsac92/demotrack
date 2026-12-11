@@ -34,9 +34,11 @@ internal sealed class ConceptDecisionStore(NpgsqlDataSource dataSource)
                 VALUES (@key, @ContractVersion, @PromptVersion, @LeftLabel, @LeftScope, @RightLabel, @RightScope)
                 ON CONFLICT DO NOTHING
             )
-            INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority)
+            INSERT INTO knowledge.enrichment_request AS queued (kind, request_key, input_revision, priority)
             VALUES (@Kind, @key, 1, 0)
-            ON CONFLICT DO NOTHING
+            ON CONFLICT (kind, request_key) DO UPDATE
+            SET outcome = NULL, next_attempt_at = statement_timestamp(), attempts = 0
+            WHERE queued.lease_token IS NULL AND queued.outcome = 'openai-access-rejected'
             """, new
         {
             key, ContractVersion, ConceptDecisionsClient.PromptVersion, Kind, LeftLabel = left.Label, LeftScope = left.Scope,
@@ -84,7 +86,7 @@ internal sealed class ConceptDecisionStore(NpgsqlDataSource dataSource)
             return new(DocumentAnalysisStartKind.InputTooLarge);
         if (request.MaximumCostUsd > OpenAiBudget.DailyLimitUsd)
             return new(DocumentAnalysisStartKind.TooExpensive);
-        var (budgetDay, reserved) = await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
+        var (budgetDay, reservedAt, reserved) = await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
         if (!reserved)
@@ -98,9 +100,9 @@ internal sealed class ConceptDecisionStore(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
                 schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
-                origin_lease_token, budget_day, reserved_cost_usd, status)
+                origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at)
             VALUES (@id, @RequestKey, @Model, @ContractVersion, @PromptVersion, '1', @PricingVersion, @sha256,
-                @Json, @Kind, @RequestKey, @LeaseToken, @budgetDay::date, @MaximumCostUsd, 'submission_started');
+                @Json, @Kind, @RequestKey, @LeaseToken, @budgetDay::date, @MaximumCostUsd, 'submission_started', @reservedAt);
 
             UPDATE knowledge.enrichment_request SET continuation = @id::text
             WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
@@ -108,7 +110,7 @@ internal sealed class ConceptDecisionStore(NpgsqlDataSource dataSource)
         {
             id, claim.Kind, claim.RequestKey, claim.LeaseToken, input.ContractVersion, input.PromptVersion,
             ConceptDecisionsClient.Model, request.PricingVersion, sha256 = Digest(request.Json), request.Json,
-            budgetDay, request.MaximumCostUsd
+            budgetDay, reservedAt, request.MaximumCostUsd
         }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
         return new(DocumentAnalysisStartKind.Submit, new(id, request.Json, null, null));

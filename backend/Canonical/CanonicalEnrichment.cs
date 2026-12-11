@@ -67,6 +67,9 @@ internal sealed class CanonicalEnrichment(EnrichmentQueue queue, TimeProvider cl
 
     public async Task<string?> RunOneAsync(IEnrichmentProvider provider, EnrichmentExecution execution, CancellationToken token)
     {
+        if (provider is ConceptDecisionEnrichment concepts && !concepts.CanRun(execution))
+            return null;
+
         var claim = await queue.ClaimAsync(provider.Kind, EnrichmentQueue.ProviderFor(provider.Kind), token);
         if (claim is null)
             return null;

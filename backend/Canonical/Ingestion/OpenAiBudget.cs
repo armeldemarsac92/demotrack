@@ -8,22 +8,33 @@ internal static class OpenAiBudget
     public const decimal DailyLimitUsd = 10m;
     public const string DeferredOutcome = "openai-daily-budget";
 
-    public static async Task<(string Day, bool Reserved)> ReserveAsync(NpgsqlConnection connection,
+    public static async Task<(string Day, DateTime ReservedAt, bool Reserved)> ReserveAsync(NpgsqlConnection connection,
         NpgsqlTransaction transaction, decimal maximumCostUsd, CancellationToken token)
     {
-        var day = await connection.QuerySingleAsync<string>(new CommandDefinition("""
-            SELECT (clock_timestamp() AT TIME ZONE 'Europe/Paris')::date::text
+        Task<BudgetInstant> NowAsync() => connection.QuerySingleAsync<BudgetInstant>(new CommandDefinition("""
+            WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS "At")
+            SELECT ("At" AT TIME ZONE 'Europe/Paris')::date::text AS "Day", "At" FROM instant
             """, transaction: transaction, cancellationToken: token));
-        await connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO knowledge.document_analysis_daily_budget (budget_day) VALUES (@day::date)
-            ON CONFLICT DO NOTHING
-            """, new { day }, transaction, cancellationToken: token));
-        var reserved = await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE knowledge.document_analysis_daily_budget
-            SET reserved_usd = reserved_usd + @maximumCostUsd
-            WHERE budget_day = @day::date AND settled_usd + reserved_usd + @maximumCostUsd <= @DailyLimitUsd
-            """, new { day, maximumCostUsd, DailyLimitUsd }, transaction, cancellationToken: token));
-        return (day, reserved == 1);
+        var instant = await NowAsync();
+        while (true)
+        {
+            var day = instant.Day;
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO knowledge.document_analysis_daily_budget (budget_day) VALUES (@day::date)
+                ON CONFLICT DO NOTHING;
+                SELECT budget_day FROM knowledge.document_analysis_daily_budget WHERE budget_day = @day::date FOR UPDATE;
+                """, new { day }, transaction, cancellationToken: token));
+            instant = await NowAsync();
+            if (instant.Day != day)
+                continue;
+
+            var reserved = await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE knowledge.document_analysis_daily_budget
+                SET reserved_usd = reserved_usd + @maximumCostUsd
+                WHERE budget_day = @day::date AND settled_usd + reserved_usd + @maximumCostUsd <= @DailyLimitUsd
+                """, new { day, maximumCostUsd, DailyLimitUsd }, transaction, cancellationToken: token));
+            return (day, instant.At, reserved == 1);
+        }
     }
 
     public static Task DeferAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, EnrichmentClaim claim,
@@ -58,4 +69,6 @@ internal static class OpenAiBudget
                 settled_usd = budget.settled_usd + received.settled_cost_usd
             FROM received WHERE budget.budget_day = received.budget_day AND received.settled_cost_usd IS NOT NULL
             """, new { attemptId, responseJson, remoteId, usageJson, costUsd }, transaction, cancellationToken: token));
+
+    private sealed record BudgetInstant(string Day, DateTime At);
 }
