@@ -2160,6 +2160,8 @@ Deux notices du Sénat mènent à des couvertures HTML dépourvues de sommaire. 
 
 La collecte planifiée a admis ce PDF et obtenu un reçu en génération 0. Une affiliation est projetée avec trois observations publiques et une preuve située à la page 91. Un retrait du PDF ou de sa couverture masque chacune des trois observations dans le contrôle transactionnel. Le retour arrière rétablit leur visibilité. L'autre notice n'a pas de PDF intégral et la collecte reste partielle. [Seconde couverture](https://www.senat.fr/rap/r26-218/r26-218.html)
 
+Le 11 décembre 2026 à 09 h 45 (heure de Paris), une transaction en lecture seule sur le corpus des parcours a examiné les 122 fonctions de cabinet terminées et projetées depuis les avis de mobilité. Les dates satisfaisaient aux critères de cohérence pour les 122 fonctions. Un projet professionnel encore éligible était associé à 32 d'entre elles. Parmi ces 32 fonctions, 18 avaient une preuve de rapprochement avec une nomination du JORF. Les 12 liens de carrière publics concernaient six personnes. Le premier écart de couverture se situe entre la lecture des fonctions de cabinet et la qualification des projets professionnels.
+
 ### Accès aux preuves de direction déclarée
 
 Sur la file d'avis traitée, huit projets distincts réunissaient les preuves requises de l'ancienne fonction de cabinet. Cinq employeurs prévus figuraient au répertoire sous la même dénomination normalisée. Deux de ces employeurs avaient une mention au même nom, avec concordance des nom et prénom séparés et du SIREN de l'organisme. Le premier inscrit la personne comme représentante d'intérêts et a donné lieu au parcours déjà certifié.
