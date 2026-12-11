@@ -12,13 +12,6 @@ internal static class LobbyingDocumentaryIdentityProjection
     private const int EmployerLookupPriority = 90;
     private const string StagedCareerSavepoint = "staged_lobbying_careers";
 
-    private static bool UsesSource(string source) => source is
-        LobbyingConnector.Source or HistoricalManualSources.DocumentedTransitions or JorfConnector.Source
-        or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or AssembleeVotes.Source
-        or DilaConnector.Source or HatvpConnector.Source or SenatConnector.Source or SenatVotes.Source
-        or EthicsConnector.Source or HatvpMobilityOpinionObservations.Source or AssembleeHearingConnector.Source
-        or EntrepriseConnector.Source or EmployerAffiliationConnector.Source;
-
     public static async Task RefreshPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationBatchAccepted message, string scope, long previousRevision, bool upstreamChanged,
         CancellationToken token, bool rebuild = false)
@@ -52,7 +45,8 @@ internal static class LobbyingDocumentaryIdentityProjection
                 WHERE kind = 'careers' AND (event_id <> @EventId OR failed_at IS NOT NULL);
                 """, new { message.EventId }, transaction, cancellationToken: token));
 
-        if (upstreamChanged || (scope.Length == 0 && UsesSource(message.Source)) ||
+        if (upstreamChanged || (scope.Length == 0 && await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                "SELECT knowledge.lobbying_career_uses_source(@Source)", new { message.Source }, transaction, cancellationToken: token))) ||
             ((scope.Length == 0 || previousRevision != 0) &&
              await ResumesDeferredRefreshAsync(connection, transaction, message.Source, token)))
         {
@@ -89,9 +83,9 @@ internal static class LobbyingDocumentaryIdentityProjection
             await RefreshAsync(connection, transaction, token);
     }
 
-    internal static async Task<bool> DependsOnSourcesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    internal static Task<bool> DependsOnSourcesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string[] sources, CancellationToken token) =>
-        sources.Any(UsesSource) || await connection.ExecuteScalarAsync<bool>(new CommandDefinition(HasDocumentaryAffiliations,
+        connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT knowledge.lobbying_career_depends_on_sources(@sources)",
             new { sources }, transaction, cancellationToken: token));
 
     public static async Task RefreshParliamentaryProofChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -293,21 +287,10 @@ internal static class LobbyingDocumentaryIdentityProjection
             transaction: transaction, cancellationToken: token));
     }
 
-    private static async Task<bool> PublicationPendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        CancellationToken token)
-    {
-        var sources = (await connection.QueryAsync<string>(new CommandDefinition("""
-            SELECT accepted.source FROM ingestion.batch AS accepted
-            LEFT JOIN knowledge.source_projection AS projected USING (source)
-            WHERE accepted.publication_scope = ''
-              AND accepted.revision > coalesce(projected.revision, 0)
-            UNION
-            SELECT accepted.source FROM ingestion.source_scope AS accepted
-            JOIN knowledge.scope_projection AS projected USING (source, scope)
-            WHERE accepted.revision > projected.revision;
-            """, transaction: transaction, cancellationToken: token))).ToArray();
-        return sources.Length != 0 && await DependsOnSourcesAsync(connection, transaction, sources, token);
-    }
+    private static Task<bool> PublicationPendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token) =>
+        connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT knowledge.lobbying_career_publication_pending()",
+            transaction: transaction, cancellationToken: token));
 
     private static Task RetainDeferredContextAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         bool repairGraph, Guid? eventId, bool inputsChanged, CancellationToken token) =>
@@ -397,7 +380,9 @@ internal static class LobbyingDocumentaryIdentityProjection
         ) OR EXISTS (
             SELECT FROM knowledge.identity_candidate
             WHERE (method, rule_version, reference_id) = (@Method, @Version, 'siren:' || @scope)
-        ) OR EXISTS (
+        ) OR (@Source = 'entreprises' AND EXISTS (
+            SELECT FROM knowledge.lobbying_branch_management_leads(NULL, @scope)
+        )) OR EXISTS (
             SELECT FROM editions
             JOIN ingestion.organization_observation AS unit ON unit.batch_id = editions.id
                 AND unit.organization_kind = 'legal_unit'
@@ -459,24 +444,6 @@ internal static class LobbyingDocumentaryIdentityProjection
             CROSS JOIN LATERAL knowledge.lobbying_mobility_report_candidates(applicants.entity_id) AS evidence
             JOIN mentions ON mentions.observation_id = (evidence.proof).publisher_position_observation_id
         );
-        """;
-
-    private const string HasDocumentaryAffiliations = """
-        SELECT EXISTS (
-            SELECT FROM ingestion.batch AS batch
-            JOIN ingestion.position_observation AS role ON role.batch_id = batch.id
-            WHERE batch.source = ANY(@sources) AND role.affiliation_identity_role = 'mention'
-              AND ((role.position_kind = 'institutional_relations'
-                    AND (role.affiliation_hearing_on IS NOT NULL OR role.source_published_on IS NOT NULL))
-                   OR (role.position_kind = 'professional_affiliation' AND role.affiliation_hearing_on IS NOT NULL
-                       AND role.normalized_title IN ('directeur general', 'directrice generale'))
-                   OR (role.position_kind = 'professional_affiliation' AND role.temporal_status = 'observed_current'
-                       AND role.source_published_on IS NOT NULL)
-                   OR (role.position_kind = 'professional_affiliation' AND role.temporal_status = 'unknown'
-                       AND EXISTS (SELECT FROM ingestion.observation AS assertion
-                                   WHERE assertion.id = role.observation_id AND assertion.assertion_kind = 'declaration')
-                       AND role.source_published_on IS NOT NULL))
-        )
         """;
 
     private const string StageProofs = """
