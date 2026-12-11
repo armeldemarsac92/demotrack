@@ -36,6 +36,7 @@ internal sealed class GroupeSosAffiliationEnrichment(NpgsqlDataSource dataSource
 
         var catalogue = await news.ReadAffiliationCatalogueAsync(firstCutoff.AddDays(1), today, token);
         var candidates = SelectCandidates(catalogue, leads);
+        var documentaryInput = new DocumentarySearchInput(rows[0].Fingerprint, rows[0].PremiseObservationIds);
         var documented = false;
         var corrected = false;
         var withdrawn = false;
@@ -56,7 +57,7 @@ internal sealed class GroupeSosAffiliationEnrichment(NpgsqlDataSource dataSource
 
             var matches = HasMatchingAttribution(article.Roles, candidate.PublishedOn, leads);
             var snapshot = GroupeSosNewsObservations.BuildSnapshot(article);
-            var stored = await snapshots.AcceptGroupeSosSearchResultAsync(snapshot, claim, rows[0].DocumentaryInput, matches, token);
+            var stored = await snapshots.AcceptGroupeSosSearchResultAsync(snapshot, claim, documentaryInput, matches, token);
             if (stored.Outcome == "superseded")
                 return new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1));
 
@@ -78,16 +79,17 @@ internal sealed class GroupeSosAffiliationEnrichment(NpgsqlDataSource dataSource
         await using var connection = await dataSource.OpenConnectionAsync(token);
         var rows = await connection.QueryAsync<LeadRow>(new CommandDefinition("""
             WITH leads AS MATERIALIZED (
-                SELECT given_name, family_name, employer_name, after_on, proofs
+                SELECT given_name, family_name, employer_name, after_on, proofs, premise_observation_ids
                 FROM knowledge.groupe_sos_affiliation_search_lead WHERE request_key = @RequestKey
             )
             SELECT given_name AS GivenName, family_name AS FamilyName, employer_name AS EmployerName,
-                   min(after_on) AS AfterOn, inputs.fingerprint AS DocumentaryInput
+                   min(after_on) AS AfterOn, inputs.fingerprint AS Fingerprint, inputs.premises AS PremiseObservationIds
             FROM leads CROSS JOIN (
-                SELECT sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8')) AS fingerprint
+                SELECT sha256(convert_to(jsonb_agg(DISTINCT proofs ORDER BY proofs)::text, 'UTF8')) AS fingerprint,
+                       knowledge.professional_affiliation_search_premises(array_agg(premise_observation_ids)) AS premises
                 FROM leads
             ) AS inputs
-            GROUP BY given_name, family_name, employer_name, inputs.fingerprint
+            GROUP BY given_name, family_name, employer_name, inputs.fingerprint, inputs.premises
             ORDER BY GivenName, FamilyName, EmployerName
             LIMIT @Limit
             """, new { RequestKey = requestKey, Limit = MaxLeads + 1 }, cancellationToken: token));
@@ -123,8 +125,15 @@ internal sealed class GroupeSosAffiliationEnrichment(NpgsqlDataSource dataSource
             return leads.Any(lead => publishedOn > lead.AfterOn && lead.FullName == fullName && lead.Employer == employer);
         });
 
-    private sealed record LeadRow(string GivenName, string FamilyName, string EmployerName, DateOnly AfterOn,
-        byte[] DocumentaryInput);
+    private sealed class LeadRow
+    {
+        public string GivenName { get; init; } = "";
+        public string FamilyName { get; init; } = "";
+        public string EmployerName { get; init; } = "";
+        public DateOnly AfterOn { get; init; }
+        public byte[] Fingerprint { get; init; } = [];
+        public long[] PremiseObservationIds { get; init; } = [];
+    }
 
     internal sealed record SearchLead(string FullName, string Employer, DateOnly AfterOn);
 }

@@ -252,7 +252,7 @@ internal static class LobbyingDocumentaryIdentityProjection
         }
 
         await connection.ExecuteAsync(new CommandDefinition(RefreshSearchRequests,
-            new { searchApplicants }, transaction, cancellationToken: token));
+            new { searchApplicants, anchorEventId, deferred.ContextEventIds }, transaction, cancellationToken: token));
 
         if (repairGraph)
             await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.repair_graph_documentary_position_pairs()",
@@ -767,7 +767,7 @@ internal static class LobbyingDocumentaryIdentityProjection
                            staged.planned_organization_observation_id, staged.legal_organization_observation_id,
                            staged.branch_relationship_observation_id)::knowledge.lobbying_documented_candidate
                 FROM lobbying_documentary_evidence AS staged
-            ), @searchApplicants
+            ), @searchApplicants, @anchorEventId, @ContextEventIds
         );
         """;
 

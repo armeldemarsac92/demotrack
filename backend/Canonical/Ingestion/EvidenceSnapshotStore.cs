@@ -19,7 +19,7 @@ internal sealed partial class SnapshotStore
     }
 
     public Task<SnapshotResult> AcceptGroupeSosSearchResultAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
-        byte[]? documentaryInput, bool matchesLead, CancellationToken token)
+        DocumentarySearchInput? documentaryInput, bool matchesLead, CancellationToken token)
     {
         if (snapshot.Source != GroupeSosNewsConnector.Source || claim.Kind != snapshot.Source ||
             !snapshot.TrackDocumentCorrections || snapshot.PublicationScope != snapshot.Document.ExternalId)
@@ -28,7 +28,8 @@ internal sealed partial class SnapshotStore
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken),
             token, claim, requireGroupeSosCorrection: !matchesLead,
-            documentaryInput: matchesLead ? documentaryInput : null);
+            documentaryInput: matchesLead ? documentaryInput?.Fingerprint : null,
+            documentaryPremiseObservationIds: matchesLead ? documentaryInput?.PremiseObservationIds : null);
     }
 
     private static Task<bool> IsGroupeSosCorrectionAsync(ObservationSnapshot snapshot, string publicationScope,

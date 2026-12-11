@@ -25,14 +25,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             collectionLease: collectionLease, senateHearing: new(fromCatalogue ? "catalogue" : "manual", selector));
 
     public Task<SnapshotResult> AcceptSenateSearchResultAsync(ObservationSnapshot snapshot, Uri report,
-        EnrichmentClaim claim, byte[]? documentaryInput, CancellationToken token)
+        EnrichmentClaim claim, DocumentarySearchInput? documentaryInput, CancellationToken token)
     {
         if (snapshot.Source != SenatHearingObservations.Source || claim.Kind != SenateAffiliationEnrichment.Source)
             throw new ArgumentException("Le rapport ne correspond pas à la recherche d’affiliation du Sénat.", nameof(snapshot));
 
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token,
-            claim, senateHearing: new("search", report.AbsoluteUri), documentaryInput: documentaryInput);
+            claim, senateHearing: new("search", report.AbsoluteUri), documentaryInput: documentaryInput?.Fingerprint,
+            documentaryPremiseObservationIds: documentaryInput?.PremiseObservationIds);
     }
 
     private sealed record SenateHearingCollection(string Mode, string Selector);
@@ -48,14 +49,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         };
 
     public Task<SnapshotResult> AcceptAssembleeSearchResultAsync(ObservationSnapshot snapshot,
-        EnrichmentClaim claim, byte[]? documentaryInput, CancellationToken token)
+        EnrichmentClaim claim, DocumentarySearchInput? documentaryInput, CancellationToken token)
     {
         if (snapshot.Source != AssembleeHearingConnector.Source || claim.Kind != AssembleeAffiliationEnrichment.Source)
             throw new ArgumentException("Le rapport ne correspond pas à la recherche d’affiliation de l’Assemblée.", nameof(snapshot));
 
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token, claim,
-            documentaryInput: documentaryInput);
+            documentaryInput: documentaryInput?.Fingerprint,
+            documentaryPremiseObservationIds: documentaryInput?.PremiseObservationIds);
     }
 
     private const string HasCurrentScope = """
@@ -239,7 +241,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
         CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null,
         SenateHearingCollection? senateHearing = null, CheckBatchSupport? checkUnchangedSupport = null,
-        bool requireGroupeSosCorrection = false, byte[]? documentaryInput = null)
+        bool requireGroupeSosCorrection = false, byte[]? documentaryInput = null,
+        long[]? documentaryPremiseObservationIds = null)
     {
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
@@ -313,8 +316,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
                 if (recordOrigin && result is { Outcome: "accepted", BatchId: { } acceptedBatch })
                 {
-                    var requestedScope = snapshot.Source == claim.Kind && scope == claim.RequestKey;
-                    var requestedSiren = requestedScope && snapshot.Source == EntrepriseConnector.Source;
+                    var requestedSiren = snapshot.Source == EntrepriseConnector.Source &&
+                        snapshot.Source == claim.Kind && scope == claim.RequestKey;
                     var inputObservation = bodaccPositionId ?? supportingEvidence?.ObservationId;
                     // The proof may still be valid when the exact input or priority no longer has the original attribution.
                     if (claim.AdmissionEventId is { } admissionEventId &&
@@ -335,9 +338,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                                 requestedSiren, documentaryInput, inputObservation
                             });
 
-                    if (claim.Execution == EnrichmentExecution.Worker &&
-                        (requestedSiren || (requestedScope && snapshot.Source == EmployerAffiliationConnector.Source &&
-                                            documentaryInput is not null)))
+                    // A search result can use a document scope different from its request key.
+                    if (claim.Execution == EnrichmentExecution.Worker && (requestedSiren || documentaryInput is not null))
                         await ExecuteAsync("""
                             INSERT INTO ingestion.batch_documentary_admission (
                                 batch_id, anchor_event_id, input_hash, proof_groups, context_event_ids, context_observation_ids
@@ -349,10 +351,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                                 = (@Kind, @RequestKey, @LeaseToken, @InputRevision, @DocumentaryGeneration)
                               AND documentary_anchor_event_id IS NOT NULL
                               AND (@requestedSiren OR documentary_input = @documentaryInput)
+                              AND (@documentaryPremiseObservationIds::bigint[] IS NULL
+                                   OR documentary_context_observation_ids = @documentaryPremiseObservationIds)
                             """, new
                             {
                                 acceptedBatch, claim.Kind, claim.RequestKey, claim.LeaseToken, claim.InputRevision,
-                                claim.DocumentaryGeneration, requestedSiren, documentaryInput
+                                claim.DocumentaryGeneration, requestedSiren, documentaryInput, documentaryPremiseObservationIds
                             });
                 }
             }
