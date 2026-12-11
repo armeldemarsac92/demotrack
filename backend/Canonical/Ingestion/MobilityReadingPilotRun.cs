@@ -39,10 +39,11 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         var contract = MobilityDocumentReading.ContractVersion;
         var reuseKey = Hash(JsonSerializer.Serialize(new { contract, approval, input, pilot.ProjectId, pilot.Region }));
         var documentVersion = FormattableString.Invariant($"{MobilityDocumentReading.DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
-        var start = await analyses.BeginAsync(claim, new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,
+        var analysisInput = new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,
             contract, MobilityDocumentReading.InstructionVersion, MobilityDocumentReading.SchemaVersion, request.PricingVersion,
             Hash(request.Json), request.Json, request.MaximumCostUsd, catalogueObservationId, opinion.OpinionOn,
-            opinion.ReferenceUrl, document.Sha256, documentVersion, MaySubmit: !string.IsNullOrWhiteSpace(pilot.ApiKey)), token);
+            opinion.ReferenceUrl, document.Sha256, documentVersion, MaySubmit: !string.IsNullOrWhiteSpace(pilot.ApiKey));
+        var start = await analyses.BeginAsync(claim, analysisInput, token);
 
         switch (start.Kind)
         {
@@ -66,13 +67,14 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
 
         var attempt = start.Attempt ?? throw new InvalidOperationException("Tentative OpenAI absente.");
         if (start.Kind == DocumentAnalysisStartKind.Submit)
-            return await SubmitAsync(attempt, token);
+            return await SubmitAsync(attempt, claim, analysisInput, token);
 
         return new EnrichmentResult(attempt.ResponseJson is not null
             ? CapturedOutcome : attempt.FailureOutcome ?? "openai-permanent-failure");
     }
 
-    private async Task<EnrichmentResult> SubmitAsync(DocumentAnalysisAttempt attempt, CancellationToken token)
+    private async Task<EnrichmentResult> SubmitAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
+        DocumentAnalysisInput input, CancellationToken token)
     {
         MobilityResponsesReply reply;
         try
@@ -139,8 +141,9 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         {
             // A malformed envelope retains its raw body and full reservation.
         }
-        await analyses.RecordResponseAsync(attempt.Id, reply.Json, remoteId, usageJson, cost, persistToken);
-        return new EnrichmentResult(CapturedOutcome);
+        var bindingActive = await analyses.RecordResponseAsync(attempt.Id, claim, input, reply.Json, remoteId, usageJson,
+            cost, persistToken);
+        return new EnrichmentResult(bindingActive ? CapturedOutcome : "withdrawn");
     }
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

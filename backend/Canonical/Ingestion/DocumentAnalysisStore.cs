@@ -213,25 +213,49 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         return new(DocumentAnalysisStartKind.Submit, new(attemptId, input.RequestJson, null, null));
     }
 
-    public Task RecordResponseAsync(Guid attemptId, string responseJson, string? remoteId, string? usageJson,
-        decimal? costUsd, CancellationToken token) => ExecuteAsync("""
-        WITH received AS (
-            UPDATE knowledge.document_analysis_attempt
-            SET status = 'response_received',
-                response_json = CASE WHEN payload_redacted_at IS NULL THEN @responseJson END,
-                remote_id = COALESCE(remote_id, @remoteId),
-                usage_json = COALESCE(usage_json, @usageJson::jsonb), settled_cost_usd = @costUsd,
-                updated_at = clock_timestamp()
-            WHERE id = @attemptId AND (status IN ('submission_started', 'outcome_unknown') OR
-                (status = 'response_received' AND (response_json = @responseJson OR payload_redacted_at IS NOT NULL)
-                 AND settled_cost_usd IS NULL AND @costUsd::numeric IS NOT NULL))
-            RETURNING budget_day, reserved_cost_usd, settled_cost_usd
-        )
-        UPDATE knowledge.document_analysis_daily_budget AS budget
-        SET reserved_usd = budget.reserved_usd - received.reserved_cost_usd,
-            settled_usd = budget.settled_usd + received.settled_cost_usd
-        FROM received WHERE budget.budget_day = received.budget_day AND received.settled_cost_usd IS NOT NULL
-        """, new { attemptId, responseJson, remoteId, usageJson, costUsd }, token);
+    public async Task<bool> RecordResponseAsync(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
+        string responseJson, string? remoteId, string? usageJson, decimal? costUsd, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+
+        // Withdrawals lock the binding before redacting the attempt. Serialize settlement in that same order.
+        var bindingActive = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM knowledge.document_analysis_binding
+                WHERE (attempt_id, catalogue_observation_id, kind, request_key, input_revision,
+                       documentary_generation, document_sha256, document_version) =
+                      (@attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision,
+                       @DocumentaryGeneration, @DocumentSha256, @DocumentVersion)
+                  AND withdrawn_at IS NULL
+                FOR SHARE
+            )
+            """, new
+        {
+            attemptId, input.CatalogueObservationId, claim.Kind, claim.RequestKey, claim.InputRevision,
+            claim.DocumentaryGeneration, input.DocumentSha256, input.DocumentVersion
+        }, transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition("""
+            WITH received AS (
+                UPDATE knowledge.document_analysis_attempt
+                SET status = 'response_received',
+                    response_json = CASE WHEN payload_redacted_at IS NULL THEN @responseJson END,
+                    remote_id = COALESCE(remote_id, @remoteId),
+                    usage_json = COALESCE(usage_json, @usageJson::jsonb), settled_cost_usd = @costUsd,
+                    updated_at = clock_timestamp()
+                WHERE id = @attemptId AND (status IN ('submission_started', 'outcome_unknown') OR
+                    (status = 'response_received' AND (response_json = @responseJson OR payload_redacted_at IS NOT NULL)
+                     AND settled_cost_usd IS NULL AND @costUsd::numeric IS NOT NULL))
+                RETURNING budget_day, reserved_cost_usd, settled_cost_usd
+            )
+            UPDATE knowledge.document_analysis_daily_budget AS budget
+            SET reserved_usd = budget.reserved_usd - received.reserved_cost_usd,
+                settled_usd = budget.settled_usd + received.settled_cost_usd
+            FROM received WHERE budget.budget_day = received.budget_day AND received.settled_cost_usd IS NOT NULL
+            """, new { attemptId, responseJson, remoteId, usageJson, costUsd }, transaction, cancellationToken: token));
+        await transaction.CommitAsync(token);
+        return bindingActive;
+    }
 
     // The caller has established that the provider never executed this submission.
     public Task RecordFailureAsync(Guid attemptId, string outcome, bool retryable, CancellationToken token) => ExecuteAsync("""

@@ -1,9 +1,17 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
+using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
+using UglyToad.PdfPig.Writer;
 using Xunit;
 
 namespace Demotrack.Tests;
@@ -22,7 +30,7 @@ public sealed class DocumentAnalysisStoreTests
         var token = CancellationToken.None;
         var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
         {
-            Database = "analysis_test_" + Guid.NewGuid().ToString("N"),
+            Database = "demotrack_qualification_test_" + Guid.NewGuid().ToString("N"),
             Pooling = false
         };
         await using var admin = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(settings.ConnectionString)
@@ -76,7 +84,7 @@ public sealed class DocumentAnalysisStoreTests
             Assert.Equal(0.40m, await connection.QuerySingleAsync<decimal>(
                 "SELECT reserved_usd FROM knowledge.document_analysis_daily_budget"));
 
-            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", null, token);
+            await restarted.RecordResponseAsync(attempt.Id, winner.Claim, winner.Input, Response, "resp_test", "{}", null, token);
             var recovery = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token)) with
                 { Execution = EnrichmentExecution.Worker };
             Assert.Equal(winner.Claim.RequestKey, recovery.RequestKey);
@@ -85,8 +93,8 @@ public sealed class DocumentAnalysisStoreTests
             Assert.Equal(attempt.Id, resumed.Attempt?.Id);
             Assert.Equal(winner.Input.RequestJson, resumed.Attempt?.RequestJson);
             Assert.Equal(Response, resumed.Attempt?.ResponseJson);
-            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
-            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
+            await restarted.RecordResponseAsync(attempt.Id, winner.Claim, winner.Input, Response, "resp_test", "{}", 0.10m, token);
+            await restarted.RecordResponseAsync(attempt.Id, winner.Claim, winner.Input, Response, "resp_test", "{}", 0.10m, token);
             Assert.Equal(9.50m, await connection.QuerySingleAsync<decimal>(
                 "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
             await VerifyHistoricalAdmissionAsync(dataSource, connection, store, recovery, winner.Input, attempt.Id, token);
@@ -127,7 +135,8 @@ public sealed class DocumentAnalysisStoreTests
                 INSERT INTO ingestion.withdrawal (source, scope, external_id)
                 VALUES (@Kind, 'observation', @Kind || ':' || @RequestKey || ':subject')
                 """, new { Kind, retryClaim.RequestKey });
-            await store.RecordResponseAsync(withdrawnAttempt.Id, Response, "resp_test", "{}", 0.20m, token);
+            Assert.False(await store.RecordResponseAsync(withdrawnAttempt.Id, retryClaim, deferred.Input,
+                Response, "resp_test", "{}", 0.20m, token));
             Assert.True(await connection.QuerySingleAsync<bool>("""
                 SELECT request_json IS NULL AND response_json IS NULL AND settled_cost_usd = 0.20
                 FROM knowledge.document_analysis_attempt WHERE id = @Id
@@ -149,6 +158,7 @@ public sealed class DocumentAnalysisStoreTests
             Assert.NotEqual(badBody.Attempt.Id, corrected.Attempt?.Id);
 
             await VerifyLeaseRecoveryAsync(connection, store, queue, winner.Input.ReuseKey, token);
+            await VerifyActiveLeaseWithdrawalAsync(dataSource, connection, store, queue, token);
         }
         finally
         {
@@ -164,7 +174,8 @@ public sealed class DocumentAnalysisStoreTests
         var submitted = await store.BeginAsync(saved.Claim, savedInput, token);
         Assert.Equal(DocumentAnalysisStartKind.Submit, submitted.Kind);
         var submittedAttempt = Assert.IsType<DocumentAnalysisAttempt>(submitted.Attempt);
-        await store.RecordResponseAsync(submittedAttempt.Id, IncompleteResponse, "resp_test", "{}", 0.01m, token);
+        await store.RecordResponseAsync(submittedAttempt.Id, saved.Claim, savedInput,
+            IncompleteResponse, "resp_test", "{}", 0.01m, token);
         // The worker that opened this lease may have predated the continuation write.
         await connection.ExecuteAsync("""
             UPDATE knowledge.enrichment_request SET continuation = NULL
@@ -214,7 +225,7 @@ public sealed class DocumentAnalysisStoreTests
         var timedOutStart = await store.BeginAsync(timedOut.Claim, timedOutInput, token);
         Assert.Equal(DocumentAnalysisStartKind.Submit, timedOutStart.Kind);
         var timedOutAttempt = Assert.IsType<DocumentAnalysisAttempt>(timedOutStart.Attempt);
-        await store.RecordResponseAsync(timedOutAttempt.Id, Response, "resp_test", "{}", 0.01m, token);
+        await store.RecordResponseAsync(timedOutAttempt.Id, timedOut.Claim, timedOutInput, Response, "resp_test", "{}", 0.01m, token);
         Assert.True(await queue.FinishAsync(timedOut.Claim, "timeout", token, retryable: true));
         for (var localAttempt = 1; localAttempt <= 2; localAttempt++)
         {
@@ -247,7 +258,7 @@ public sealed class DocumentAnalysisStoreTests
             SELECT outcome = @Unknown AND continuation = @Id::text AND next_attempt_at IS NULL AND lease_token IS NULL
             FROM knowledge.enrichment_request WHERE kind = @Kind AND request_key = @RequestKey
             """, new { Unknown, uncertainAttempt.Id, late.Claim.Kind, late.Claim.RequestKey }));
-        await store.RecordResponseAsync(uncertainAttempt.Id, Response, "resp_test", "{}", 0.01m, token);
+        await store.RecordResponseAsync(uncertainAttempt.Id, late.Claim, lateInput, Response, "resp_test", "{}", 0.01m, token);
         var receivedLate = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
         Assert.True(receivedLate.ResumeResponse);
         Assert.Equal(uncertainAttempt.Id, (await store.BeginAsync(receivedLate, lateInput, token)).Attempt?.Id);
@@ -264,6 +275,66 @@ public sealed class DocumentAnalysisStoreTests
             SELECT outcome = 'openai-request-refused' AND continuation IS NULL AND next_attempt_at IS NULL
             FROM knowledge.enrichment_request WHERE kind = @Kind AND request_key = @RequestKey
             """, new { refused.Claim.Kind, refused.Claim.RequestKey }));
+    }
+
+    private static async Task VerifyActiveLeaseWithdrawalAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
+        DocumentAnalysisStore store, EnrichmentQueue queue, CancellationToken token)
+    {
+        const string url = "https://www.hatvp.fr/wordpress/wp-content/uploads/2026/03/opinion-test.pdf";
+        var (claim, input) = await AddJobAsync(connection, "active-lease-withdrawal", referenceUrl: url);
+        var alias = await AddJobAsync(connection, "active-response-alias");
+        var catalogue = new ObservationDocument(EthicsConnector.Source, "1", "HATVP", "Catalogue",
+            EthicsConnector.CatalogueUrl, "test", DateTimeOffset.UnixEpoch, null, Fingerprint("catalogue"));
+        var opinion = new EthicsOpinionObservation(new ObservationEvidence(claim.RequestKey, "1", "official_record",
+            input.OpinionOn, [url], Document: catalogue), "2026-01", input.OpinionOn,
+            "Reconversion professionnelle (agent)", null, url);
+        var pdf = new PdfDocumentBuilder();
+        pdf.AddPage(PageSize.A4).AddText("Avis de mobilite fictif", 10, new PdfPoint(40, 750),
+            pdf.AddStandard14Font(Standard14Font.Helvetica));
+        var bytes = pdf.Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:MobilityReadingPilot:Database"] = connection.Database,
+            ["Canonical:MobilityReadingPilot:RequestKey"] = claim.RequestKey,
+            ["Canonical:MobilityReadingPilot:ApprovedSha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            ["Canonical:MobilityReadingPilot:TransferAuthorization"] = "test",
+            ["Canonical:MobilityReadingPilot:HolderName"] = "Camille Exemple",
+            ["Canonical:MobilityReadingPilot:PublicPassages:0:Page"] = "1",
+            ["Canonical:MobilityReadingPilot:PublicPassages:0:StartUtf8Offset"] = "0",
+            ["Canonical:MobilityReadingPilot:PublicPassages:0:EndUtf8Offset"] = "20",
+            ["Canonical:MobilityReadingPilot:ProjectId"] = "proj_test",
+            ["Canonical:MobilityReadingPilot:Region"] = "Global",
+            ["OPENAI_API_KEY"] = "test-only"
+        }).Build();
+        const string lateResponse = """
+            {"id":"resp_late_test","status":"incomplete","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":0},"output_tokens":20}}
+            """;
+        using var transport = new LateResponseTransport(bytes, async () =>
+        {
+            var reuseKey = await connection.QuerySingleAsync<string>("""
+                SELECT reuse_key FROM knowledge.document_analysis_attempt WHERE origin_lease_token = @LeaseToken
+                """, claim);
+            var shared = await store.BeginAsync(alias.Claim, alias.Input with { ReuseKey = reuseKey, MaySubmit = false }, token);
+            Assert.Equal(DocumentAnalysisStartKind.InProgress, shared.Kind);
+            await connection.ExecuteAsync("""
+                INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'document', @url)
+                """, new { Kind, url });
+            return lateResponse;
+        });
+        var pilot = new MobilityReadingPilot(configuration, dataSource);
+        var run = new MobilityReadingPilotRun(pilot, new HatvpMobilityOpinionConnector(transport, TimeProvider.System),
+            new MobilityResponsesClient(transport, pilot, TimeProvider.System), store, new SnapshotStore(dataSource));
+
+        var result = await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token);
+        Assert.Equal(new EnrichmentResult("withdrawn"), result);
+        Assert.True(await queue.FinishAsync(claim, result.Outcome, token));
+        Assert.True(await connection.QuerySingleAsync<bool>("""
+            SELECT attempt.response_json = @lateResponse AND attempt.settled_cost_usd = 0.00002
+                AND request.outcome = 'withdrawn' AND request.next_attempt_at IS NULL
+            FROM knowledge.document_analysis_attempt AS attempt
+            JOIN knowledge.enrichment_request AS request ON (request.kind, request.request_key) = (@Kind, @RequestKey)
+            WHERE attempt.origin_lease_token = @LeaseToken
+            """, new { lateResponse, claim.Kind, claim.RequestKey, claim.LeaseToken }));
     }
 
     private static async Task VerifyHistoricalAdmissionAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
@@ -313,10 +384,10 @@ public sealed class DocumentAnalysisStoreTests
         """, claim);
 
     private static async Task<(EnrichmentClaim Claim, DocumentAnalysisInput Input)> AddJobAsync(
-        NpgsqlConnection connection, string key, int attempts = 1)
+        NpgsqlConnection connection, string key, int attempts = 1, string? referenceUrl = null)
     {
         var lease = Guid.NewGuid();
-        var url = $"https://example.test/{key}.pdf";
+        var url = referenceUrl ?? $"https://example.test/{key}.pdf";
         var observationId = await connection.QuerySingleAsync<long>("""
             WITH proof AS (
                 INSERT INTO ingestion.observation (batch_id, external_id, source_record_id, kind, locator,
@@ -339,6 +410,19 @@ public sealed class DocumentAnalysisStoreTests
         var fingerprint = Fingerprint(request);
         return (new(Kind, key, 1, attempts, lease, Kind, 0), new(fingerprint, "model", "1", "1", "1", "1", fingerprint,
             request, 0.40m, observationId, new DateOnly(2026, 3, 5), url, Fingerprint(url), "1"));
+    }
+
+    private sealed class LateResponseTransport(byte[] pdf, Func<Task<string>> response) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpContent content = request.Method == HttpMethod.Get
+                ? new ByteArrayContent(pdf) { Headers = { ContentType = new MediaTypeHeaderValue("application/pdf") } }
+                : new StringContent(await response(), Encoding.UTF8, "application/json");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content, RequestMessage = request };
+        }
     }
 
     private sealed class PostgreSqlFactAttribute : FactAttribute
