@@ -22,11 +22,11 @@ internal static class CanonicalGraphTraversal
 
     public static async Task<Result<TEdge>> ReadAsync<TEdge>(CanonicalGraphSession session, CanonicalGraphNode root,
         Guid? target, CanonicalGraphFilter filter, Limits limits,
-        Func<IReadOnlyList<CanonicalGraphLink>, CanonicalGraphFilter, CancellationToken, Task<IReadOnlyList<TEdge>>> readEdges,
+        Func<IReadOnlyList<CanonicalGraphLink>, CancellationToken, Task<IReadOnlyList<TEdge>>> readEdges,
         CancellationToken token) where TEdge : ICanonicalGraphEdge
     {
         var selection = await TraverseAsync(session, new(root.Id, root.Kind), target, filter, limits, token);
-        var edges = (await readEdges(selection.Links, filter, token)).ToDictionary(edge => edge.EdgeId);
+        var edges = (await readEdges(selection.Links, token)).ToDictionary(edge => edge.EdgeId);
         var nodes = new Dictionary<Guid, CanonicalGraphNode> { [root.Id] = root };
         foreach (var link in selection.Links)
         {

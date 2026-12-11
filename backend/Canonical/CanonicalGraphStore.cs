@@ -14,7 +14,8 @@ internal sealed record CanonicalGraphFilter(
 internal sealed record CanonicalGraphReadNode(Guid Id, string Kind);
 
 internal sealed record CanonicalGraphLink(
-    Guid RootId, long EdgeId, Guid FromId, Guid ToId, string FromKind, string ToKind);
+    Guid RootId, long EdgeId, Guid FromId, Guid ToId, string FromKind, string ToKind,
+    string RelationshipType, string SummarySource);
 
 internal interface ICanonicalGraphEdge
 {
@@ -128,24 +129,6 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             return [];
 
         var sql = SelectDirection(filter, OutgoingTraversalProofs, IncomingTraversalProofs, AllTraversalProofs);
-        var rows = await ReadTraversalRowsAsync(links, filter, sql, token);
-        return await HydrateEdgesAsync(rows, token);
-    }
-
-    public async Task<IReadOnlyList<CanonicalGraphSummary>> ReadTraversalSummariesAsync(
-        IReadOnlyList<CanonicalGraphLink> links, CanonicalGraphFilter filter, CancellationToken token)
-    {
-        if (links.Count == 0)
-            return [];
-
-        var sql = SelectDirection(filter, OutgoingTraversalSummaries, IncomingTraversalSummaries, AllTraversalSummaries);
-        var rows = await ReadTraversalRowsAsync(links, filter, sql, token);
-        return rows.Select(ToSummary).ToArray();
-    }
-
-    private async Task<IReadOnlyList<GraphEdgeRow>> ReadTraversalRowsAsync(IReadOnlyList<CanonicalGraphLink> links,
-        CanonicalGraphFilter filter, string sql, CancellationToken token)
-    {
         var parameters = new
         {
             RootIds = links.Select(link => link.RootId).ToArray(),
@@ -157,8 +140,29 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         };
-        return (await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(sql, parameters, transaction,
+        var rows = (await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(sql, parameters, transaction,
             commandTimeout: 2, cancellationToken: token))).AsList();
+        return await HydrateEdgesAsync(rows, token);
+    }
+
+    public async Task<IReadOnlyList<CanonicalGraphSummary>> ReadTraversalSummariesAsync(
+        IReadOnlyList<CanonicalGraphLink> links, CancellationToken token)
+    {
+        if (links.Count == 0)
+            return [];
+
+        // The traversal verified these edges and their canonical endpoints in this snapshot.
+        var sources = links.Select(link => link.SummarySource).ToArray();
+        var sql = TraversalSummaryQuery(sources.Distinct().Order(StringComparer.Ordinal));
+        var rows = await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(sql, new
+        {
+            EdgeIds = links.Select(link => link.EdgeId).ToArray(),
+            FromIds = links.Select(link => link.FromId).ToArray(),
+            ToIds = links.Select(link => link.ToId).ToArray(),
+            Types = links.Select(link => link.RelationshipType).ToArray(),
+            sources,
+        }, transaction, commandTimeout: 2, cancellationToken: token));
+        return rows.Select(ToSummary).ToArray();
     }
 
     private async Task<IReadOnlyList<CanonicalGraphEdge>> HydrateEdgesAsync(
@@ -294,14 +298,15 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         """;
 
     private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, string edgeSource, bool includeDetails,
-        bool ordinary = false, bool supportingOrganization = false) => $$"""
+        bool ordinary = false, bool supportingOrganization = false, string summarySource = "graph_edge") => $$"""
         SELECT matched.*
         FROM {{(supportingOrganization ? "supporting_organization_positions" : "members")}}
         CROSS JOIN LATERAL (
             SELECT {{(includeDetails ? "edge.*," : "edge.edge_id,")}} origin.id AS canonical_from,
                    {{(outgoing ? "neighbor.entity_id" : "@id")}} AS canonical_to,
                    neighbor.kind AS neighbor_kind,
-                   {{(includeDetails ? "neighbor.display_name AS neighbor_name, kind.value AS published_type," : "")}}
+                   kind.value AS published_type,
+                   {{(includeDetails ? "neighbor.display_name AS neighbor_name," : $"'{summarySource}' AS summary_source,")}}
                    {{(outgoing ? "true" : "false")}} AS outgoing
             FROM {{edgeSource}} AS edge
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(coalesce(
@@ -494,7 +499,8 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         return $$"""
             SELECT root.id AS RootId, page.edge_id AS EdgeId, page.canonical_from AS FromId, page.canonical_to AS ToId,
                    CASE WHEN page.outgoing THEN root.kind ELSE page.neighbor_kind END AS FromKind,
-                   CASE WHEN page.outgoing THEN page.neighbor_kind ELSE root.kind END AS ToKind
+                   CASE WHEN page.outgoing THEN page.neighbor_kind ELSE root.kind END AS ToKind,
+                   page.published_type AS RelationshipType, page.summary_source AS SummarySource
             FROM unnest(@RootIds::uuid[], @RootKinds::text[]) WITH ORDINALITY AS root(id, kind, ordinal)
             CROSS JOIN LATERAL (
                 {{selection}}
@@ -504,7 +510,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             """;
     }
 
-    private static string TraversalQuery(string neighborQuery, string orderBy)
+    private static string TraversalProofQuery(string neighborQuery)
     {
         var selection = neighborQuery
             .Replace("@id", "root.id", StringComparison.Ordinal)
@@ -528,7 +534,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             CROSS JOIN LATERAL (
                 {{selection}}
             ) AS detail
-            ORDER BY detail.EdgeId{{orderBy}}
+            ORDER BY detail.EdgeId, detail.ProofPrecedence, detail.ProofEdgeId, detail.EvidenceId
             """;
     }
 
@@ -538,8 +544,9 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             read_model.declared_graph_edges_at(
                 CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
                      THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
-            """, includeDetails) + "\nUNION ALL\n" +
-        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge", includeDetails) + "\nUNION ALL\n" +
+            """, includeDetails, summarySource: "declared_employment") + "\nUNION ALL\n" +
+        IncidentEdges(localEnd, otherEnd, outgoing, "read_model.organization_legal_graph_edge", includeDetails,
+            summarySource: "organization_legal") + "\nUNION ALL\n" +
         IncidentEdges(localEnd, otherEnd, outgoing, "read_model.corporate_mandate_graph_edge", includeDetails);
 
     private static string IncomingEdges(bool includeDetails) =>
@@ -560,13 +567,63 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
     private static readonly string OutgoingLinks = FrontierQuery(OutgoingLinkEdges);
     private static readonly string IncomingLinks = FrontierQuery(IncomingLinkEdges);
     private static readonly string AllLinks = FrontierQuery(OutgoingLinkEdges + "\nUNION ALL\n" + IncomingLinkEdges);
-    private const string ProofOrder = ", detail.ProofPrecedence, detail.ProofEdgeId, detail.EvidenceId";
-    private static readonly string OutgoingTraversalProofs = TraversalQuery(OutgoingNeighbors, ProofOrder);
-    private static readonly string IncomingTraversalProofs = TraversalQuery(IncomingNeighbors, ProofOrder);
-    private static readonly string AllTraversalProofs = TraversalQuery(AllNeighbors, ProofOrder);
-    private static readonly string OutgoingTraversalSummaries = TraversalQuery(OutgoingSummaries, "");
-    private static readonly string IncomingTraversalSummaries = TraversalQuery(IncomingSummaries, "");
-    private static readonly string AllTraversalSummaries = TraversalQuery(AllSummaries, "");
+    private static readonly string OutgoingTraversalProofs = TraversalProofQuery(OutgoingNeighbors);
+    private static readonly string IncomingTraversalProofs = TraversalProofQuery(IncomingNeighbors);
+    private static readonly string AllTraversalProofs = TraversalProofQuery(AllNeighbors);
+
+    private const string SummaryFields = """
+        edge.fact_kind, edge.observation_id, edge.title, edge.observed_on,
+        edge.effective_from, edge.effective_to, edge.effective_from_precision, edge.effective_to_precision
+        """;
+
+    // Corporate mandate links use the same summary as the stored position and a different endpoint.
+    // OFFSET 0 keeps each metadata lookup bound to its selected edge before joining the other views.
+    private static string TraversalSummaryQuery(IEnumerable<string> sources) => $$"""
+        WITH selected AS MATERIALIZED (
+            SELECT *
+            FROM unnest(@EdgeIds::bigint[], @FromIds::uuid[], @ToIds::uuid[], @Types::text[], @Sources::text[])
+                AS selected(edge_id, from_id, to_id, relationship_type, summary_source)
+        ), endpoints AS (
+            SELECT from_id AS id FROM selected
+            UNION
+            SELECT to_id FROM selected
+        ), labels AS MATERIALIZED (
+            SELECT endpoint.id, visible.kind, visible.display_name
+            FROM endpoints AS endpoint
+            CROSS JOIN LATERAL (
+                SELECT identity.kind, identity.display_name FROM read_model.identity
+                WHERE identity.entity_id = endpoint.id LIMIT 1
+            ) AS visible
+        )
+        SELECT selected.edge_id AS EdgeId, selected.from_id AS FromId, selected.to_id AS ToId,
+               origin.kind AS FromKind, origin.display_name AS FromName, destination.kind AS ToKind,
+               destination.display_name AS ToName, selected.relationship_type AS RelationshipType,
+               {{DisplayColumns("summary")}}
+        FROM selected
+        JOIN labels AS origin ON origin.id = selected.from_id
+        JOIN labels AS destination ON destination.id = selected.to_id
+        CROSS JOIN LATERAL (
+            {{string.Join("\nUNION ALL\n", sources.Select(StoredSummaryLookup))}}
+            OFFSET 0
+        ) AS summary
+        LEFT JOIN ingestion.position_observation AS detail ON summary.fact_kind = 'position'
+            AND detail.observation_id = summary.observation_id
+        """;
+
+    private static string StoredSummaryLookup(string source)
+    {
+        var view = source switch
+        {
+            "graph_edge" => "read_model.graph_edge",
+            "declared_employment" => "read_model.declared_employment_graph_edge",
+            "organization_legal" => "read_model.organization_legal_graph_edge",
+            _ => throw new InvalidOperationException("Unknown graph summary source."),
+        };
+        return $$"""
+            SELECT {{SummaryFields}} FROM {{view}} AS edge
+            WHERE selected.summary_source = '{{source}}' AND edge.edge_id = selected.edge_id
+            """;
+    }
 
     private sealed class GraphEdgeRow
     {
