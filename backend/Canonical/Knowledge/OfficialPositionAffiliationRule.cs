@@ -27,7 +27,10 @@ internal static class OfficialPositionAffiliationRule
         CancellationToken token)
     {
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-                "SELECT EXISTS (SELECT FROM knowledge.official_affiliation_link_recheck)",
+                """
+                SELECT EXISTS (SELECT FROM knowledge.official_affiliation_link_recheck)
+                    OR EXISTS (SELECT FROM knowledge.official_affiliation_recheck)
+                """,
                 transaction: transaction, cancellationToken: token)))
             await RefreshAsync(connection, transaction, null, null, token);
     }
@@ -81,25 +84,51 @@ internal static class OfficialPositionAffiliationRule
     }
 
     private const string EvaluateReadyClaimants = """
-        WITH waiting_aliases AS MATERIALIZED (
+        WITH RECURSIVE eligible AS MATERIALIZED (
+            SELECT candidate.*
+            FROM (SELECT @claimants::uuid[] AS ids WHERE cardinality(@claimants::uuid[]) > 0) AS selection
+            CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(NULL, selection.ids) AS candidate
+        ), registry_aliases AS MATERIALIZED (
+            SELECT candidate.subject_id AS alias_id
+            FROM eligible AS candidate
+            WHERE knowledge.official_affiliation_waits_for_registry(candidate.subject_id)
+            UNION
+            SELECT candidate.subject_id FROM knowledge.identity_candidate AS candidate
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version)
+              AND candidate.claimant_id = ANY(@claimants) AND candidate.state <> 'superseded'
+              AND knowledge.official_affiliation_waits_for_registry(candidate.subject_id)
+        ), registry_requests AS (
+            INSERT INTO knowledge.official_affiliation_link_recheck (alias_id)
+            SELECT alias_id FROM registry_aliases ON CONFLICT DO NOTHING
+        ), waiting_aliases AS MATERIALIZED (
             SELECT alias_id FROM unnest(@Aliases) AS alias(alias_id)
             WHERE knowledge.official_affiliation_link_waits_for_projection(alias_id)
+               OR knowledge.official_affiliation_waits_for_registry(alias_id)
+            UNION
+            SELECT alias_id FROM registry_aliases
         ), completed AS (
             DELETE FROM knowledge.official_affiliation_link_recheck AS request
             WHERE request.alias_id = ANY(@Aliases)
               AND NOT EXISTS (SELECT FROM waiting_aliases AS retained WHERE retained.alias_id = request.alias_id)
-        ), waiting AS MATERIALIZED (
+        ), directly_waiting AS MATERIALIZED (
             SELECT pending.claimant_id FROM knowledge.official_affiliation_pending_claimants(@Method, @Version, @claimants)
                 AS pending(claimant_id)
             UNION
-            SELECT candidate.claimant_id
-            FROM (SELECT array_agg(alias_id) AS ids FROM waiting_aliases HAVING count(*) > 0) AS affected
-            CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(NULL, @claimants, affected.ids) AS candidate
+            SELECT candidate.claimant_id FROM eligible AS candidate
+            JOIN waiting_aliases ON waiting_aliases.alias_id = candidate.subject_id
             UNION
             SELECT candidate.claimant_id FROM waiting_aliases
             JOIN knowledge.identity_candidate AS candidate ON candidate.subject_id = waiting_aliases.alias_id
             WHERE (candidate.method, candidate.rule_version) = (@Method, @Version)
               AND candidate.claimant_id = ANY(@claimants) AND candidate.state <> 'superseded'
+        ), waiting(claimant_id) AS (
+            SELECT claimant_id FROM directly_waiting
+            UNION
+            -- A new competing candidate may not have a persisted decision yet.
+            SELECT competitor.claimant_id
+            FROM waiting
+            JOIN eligible AS deferred USING (claimant_id)
+            JOIN eligible AS competitor USING (subject_id)
         ), queued AS (
             INSERT INTO knowledge.official_affiliation_recheck (claimant_id)
             SELECT claimant_id FROM waiting ON CONFLICT DO NOTHING
@@ -107,9 +136,7 @@ internal static class OfficialPositionAffiliationRule
             SELECT requested.claimant_id FROM unnest(@claimants) AS requested(claimant_id)
             WHERE NOT EXISTS (SELECT FROM waiting WHERE waiting.claimant_id = requested.claimant_id)
         ), evaluated AS MATERIALIZED (
-            SELECT candidate.*
-            FROM (SELECT array_agg(claimant_id) AS ids FROM ready HAVING count(*) > 0) AS selection
-            CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(NULL, selection.ids) AS candidate
+            SELECT candidate.* FROM eligible AS candidate JOIN ready USING (claimant_id)
             WHERE NOT knowledge.official_position_has_competing_link(candidate.claimant_id, candidate.subject_id)
         )
         SELECT ready.claimant_id AS ClaimantId, evaluated.subject_id AS SubjectId, evaluated.claim_observation_id AS ClaimObservationId,
@@ -127,16 +154,24 @@ internal static class OfficialPositionAffiliationRule
             SELECT subject_id FROM knowledge.identity_candidate
             WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded' AND claimant_id = ANY(@ready)
         ), competitors AS (
-            SELECT DISTINCT candidate.claimant_id
+            SELECT DISTINCT candidate.claimant_id, candidate.subject_id
             FROM affected JOIN knowledge.identity_candidate AS candidate ON affected.id IN (candidate.claimant_id, candidate.subject_id)
             WHERE (candidate.method, candidate.rule_version) = (@Method, @Version)
               AND candidate.state IN ('eligible', 'confirmed', 'ambiguous') AND candidate.claimant_id <> ALL(@ready)
+        ), registry_waiting AS MATERIALIZED (
+            SELECT claimant_id, subject_id FROM competitors
+            WHERE knowledge.official_affiliation_waits_for_registry(subject_id)
+        ), queued_registry AS (
+            INSERT INTO knowledge.official_affiliation_link_recheck (alias_id)
+            SELECT DISTINCT subject_id FROM registry_waiting ON CONFLICT DO NOTHING
         ), deferred AS MATERIALIZED (
             SELECT pending.claimant_id FROM knowledge.official_affiliation_pending_claimants(
                 @Method, @Version, ARRAY(SELECT claimant_id FROM competitors)) AS pending(claimant_id)
             UNION
             SELECT competitor.claimant_id FROM competitors AS competitor
             JOIN knowledge.official_affiliation_recheck AS queued USING (claimant_id)
+            UNION
+            SELECT claimant_id FROM registry_waiting
         ), queued AS (
             INSERT INTO knowledge.official_affiliation_recheck (claimant_id)
             SELECT claimant_id FROM deferred ON CONFLICT DO NOTHING
@@ -194,6 +229,8 @@ internal static class OfficialPositionAffiliationRule
         ), aliases AS MATERIALIZED (
             SELECT array_agg(alias_id) AS ids FROM pending HAVING count(*) > 0
         ), claimants AS (
+            SELECT claimant_id FROM knowledge.official_affiliation_recheck
+            UNION
             SELECT candidate.claimant_id FROM aliases
             CROSS JOIN LATERAL knowledge.official_position_affiliation_candidates(NULL, NULL, aliases.ids) AS candidate
             UNION

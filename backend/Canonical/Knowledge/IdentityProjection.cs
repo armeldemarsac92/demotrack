@@ -99,7 +99,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             Guid[] projectedBatchIds = [];
             if (scope.Length != 0)
             {
-                await ProjectScopeAsync(connection, transaction, message, scope, current.Revision, token);
+                await ProjectScopeAsync(connection, transaction, message, scope, current.Revision, token, rebuild);
             }
             else
             {
@@ -166,9 +166,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     },
                     transaction, cancellationToken: token));
             }
-            // The original consumer committed these durable requests with its receipt.
-            if (!current.Received)
+            var fullRegistry = message.Source == LobbyingConnector.Source && scope.Length == 0;
+            var repairsDirectory = rebuild && fullRegistry && await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                "SELECT EXISTS (SELECT FROM knowledge.registry_followup WHERE kind = 'directory')",
+                transaction: transaction, cancellationToken: token));
+            // The online registry path commits its follow-up requests with its receipt.
+            if (repairsDirectory || (!current.Received && (rebuild || !fullRegistry)))
                 await EnrichmentAdmission.QueueAsync(connection, transaction, message, current.Revision, projectedBatchIds, rebuild, token);
+            if (repairsDirectory)
+                await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.registry_followup WHERE kind = 'directory'",
+                    transaction: transaction, cancellationToken: token));
             await connection.ExecuteAsync(new CommandDefinition("""
                 INSERT INTO knowledge.batch_publication (batch_id) VALUES (@ImportId)
                 ON CONFLICT (batch_id) DO NOTHING
@@ -205,7 +212,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
     }
 
     private static async Task ProjectScopeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationBatchAccepted message, string scope, long previousRevision, CancellationToken token)
+        ObservationBatchAccepted message, string scope, long previousRevision, CancellationToken token, bool rebuild)
     {
         var parameters = new { message.ImportId, message.Source, message.Revision, scope, previousRevision };
         await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + RemoveScopedProjection + PublishFacts,
@@ -242,7 +249,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         var governmentAffected = await GovernmentIdentityProjection.RefreshPublicationAsync(connection, transaction,
             message, scope, previousRevision, nominalChangesStaged, [], token);
         await LobbyingDocumentaryIdentityProjection.RefreshPublicationAsync(connection, transaction,
-            message, scope, previousRevision, nominalAffected || governmentAffected, token);
+            message, scope, previousRevision, nominalAffected || governmentAffected, token, rebuild);
     }
 
     private static async Task<Guid[]> ProjectIdentitiesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,

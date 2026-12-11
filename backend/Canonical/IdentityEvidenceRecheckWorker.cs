@@ -1,7 +1,7 @@
 namespace Demotrack.Canonical;
 
-internal sealed class NominalEvidenceRecheckWorker(
-    CanonicalMaintenance maintenance, ILogger<NominalEvidenceRecheckWorker> logger) : BackgroundService
+internal sealed class IdentityEvidenceRecheckWorker(
+    CanonicalMaintenance maintenance, ILogger<IdentityEvidenceRecheckWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -15,6 +15,15 @@ internal sealed class NominalEvidenceRecheckWorker(
             catch (Exception error) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogWarning("Cycle de réexamen des preuves de nomination interrompu ({ErrorType}).",
+                    error.GetType().Name);
+            }
+            try
+            {
+                processed |= await maintenance.RunRegistryFollowupAsync(stoppingToken);
+            }
+            catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning("Cycle de suivi du registre interrompu ({ErrorType}).",
                     error.GetType().Name);
             }
 

@@ -64,7 +64,7 @@ internal static class CanonicalHost
             });
             worker.Services.Configure<MassTransitHostOptions>(options => options.WaitUntilStarted = true);
             worker.Services.AddHostedService<ObservationOutboxRelay>();
-            worker.Services.AddHostedService<NominalEvidenceRecheckWorker>();
+            worker.Services.AddHostedService<IdentityEvidenceRecheckWorker>();
             RegisterEnrichment(worker.Services);
             if (worker.Configuration.GetValue("Canonical:Enrichment:Enabled", true))
                 worker.Services.AddHostedService<CanonicalEnrichmentWorker>();
@@ -201,8 +201,9 @@ internal static class CanonicalHost
                 var store = app.Services.GetRequiredService<CollectionScheduleStore>();
                 var schedules = await store.StatusAsync(stopping.Token);
                 var backlog = await store.ProjectionBacklogAsync(stopping.Token);
-                var documentaryReview = await app.Services.GetRequiredService<CanonicalMaintenance>()
-                    .DocumentaryReviewStatusAsync(stopping.Token);
+                var maintenance = app.Services.GetRequiredService<CanonicalMaintenance>();
+                var documentaryReview = await maintenance.DocumentaryReviewStatusAsync(stopping.Token);
+                var registryFollowups = await maintenance.RegistryFollowupsStatusAsync(stopping.Token);
                 var outbox = app.Services.GetRequiredService<PostgreSqlOutbox>();
                 var failedObservations = await outbox.RecentFailedObservationsAsync(stopping.Token);
                 var failedProjections = await outbox.RecentFailedProjectionsAsync(stopping.Token);
@@ -210,7 +211,7 @@ internal static class CanonicalHost
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
                     schedules, backlog.PendingProjections, backlog.ActivePendingProjections,
-                    failedObservations, failedProjections, documentaryReview, publishedWithoutReceipt
+                    failedObservations, failedProjections, documentaryReview, registryFollowups, publishedWithoutReceipt
                 }, JsonSerializerOptions.Web));
                 return 0;
             }

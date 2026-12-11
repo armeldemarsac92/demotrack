@@ -13,6 +13,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 {
     private const int NominalEvidenceRecheckBatchSize = 16;
     private const string NominalEvidenceSavepoint = "nominal_evidence_recheck";
+    private const string RegistryFollowupSavepoint = "registry_followup";
 
     public async Task RecheckIdentityProofsAsync(CancellationToken token)
     {
@@ -161,6 +162,77 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
     }
 
     private sealed record PendingNominalEvidenceRecheck(Guid ClaimantId, int Attempts);
+
+    internal async Task<bool> RunRegistryFollowupAsync(CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(IdentityResolution.TryLock,
+                transaction: transaction, cancellationToken: token)))
+            return false;
+
+        var request = await connection.QuerySingleOrDefaultAsync<PendingRegistryFollowup>(new CommandDefinition("""
+            SELECT job.kind, job.other_inputs_changed AS OtherInputsChanged,
+                   event.event_id AS EventId, event.import_id AS ImportId, event.source, event.revision,
+                   event.contract_version AS ContractVersion
+            FROM knowledge.registry_followup AS job
+            JOIN events.event_journal AS event ON event.event_id = job.event_id
+            JOIN ingestion.source AS accepted ON (accepted.key, accepted.revision) = (event.source, event.revision)
+            JOIN knowledge.source_projection AS published ON (published.source, published.revision) = (event.source, event.revision)
+            WHERE job.failed_at IS NULL AND job.next_attempt_at <= statement_timestamp()
+            ORDER BY job.kind DESC
+            LIMIT 1 FOR UPDATE OF job
+            """, transaction: transaction, cancellationToken: token));
+        if (request is null)
+            return false;
+
+        await transaction.SaveAsync(RegistryFollowupSavepoint, token);
+        try
+        {
+            if (request.Kind == "directory")
+            {
+                var message = new ObservationBatchAccepted(request.EventId, request.ImportId, request.Source,
+                    request.Revision, request.ContractVersion);
+                await EnrichmentAdmission.QueueAsync(connection, transaction, message, 0, [], rebuild: false, token);
+                if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                        SELECT EXISTS (SELECT FROM ingestion.source WHERE (key, revision) = (@Source, @Revision))
+                        """, request, transaction, cancellationToken: token)))
+                    return false;
+            }
+            else if (!await LobbyingDocumentaryIdentityProjection.RecheckRegistryAsync(connection, transaction,
+                         request.EventId, request.OtherInputsChanged, token))
+                return false;
+
+            await connection.ExecuteAsync(new CommandDefinition("""
+                DELETE FROM knowledge.registry_followup WHERE (kind, event_id) = (@Kind, @EventId)
+                """, request, transaction, cancellationToken: token));
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            await transaction.RollbackAsync(RegistryFollowupSavepoint, token);
+            var terminal = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+                UPDATE knowledge.registry_followup
+                SET attempts = attempts + 1,
+                    next_attempt_at = CASE attempts
+                        WHEN 0 THEN statement_timestamp() + interval '1 minute'
+                        WHEN 1 THEN statement_timestamp() + interval '5 minutes'
+                        ELSE next_attempt_at
+                    END,
+                    failed_at = CASE WHEN attempts + 1 = 3 THEN statement_timestamp() END
+                WHERE (kind, event_id) = (@Kind, @EventId)
+                RETURNING failed_at IS NOT NULL
+                """, request, transaction, cancellationToken: token));
+
+            var failure = error is PostgresException postgres ? postgres.SqlState : error.GetType().Name;
+            logger.LogWarning("Suivi du registre {Kind} interrompu ({Failure}). Échec définitif {Terminal}.",
+                request.Kind, failure, terminal);
+        }
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
+    private sealed record PendingRegistryFollowup(string Kind, bool OtherInputsChanged,
+        Guid EventId, Guid ImportId, string Source, long Revision, int ContractVersion);
 
     private static async Task<bool> DocumentaryPublicationPendingAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
@@ -391,6 +463,20 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             ORDER BY source, kind
             """, commandTimeout: 10, cancellationToken: token))).AsList();
     }
+
+    public async Task<IReadOnlyList<RegistryFollowupStatus>> RegistryFollowupsStatusAsync(CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return (await connection.QueryAsync<RegistryFollowupStatus>(new CommandDefinition("""
+            SELECT request.kind, event.revision, request.attempts, request.next_attempt_at AS NextAttemptAt,
+                   request.failed_at AS FailedAt
+            FROM knowledge.registry_followup AS request
+            JOIN events.event_journal AS event ON event.event_id = request.event_id
+            ORDER BY request.kind
+            """, commandTimeout: 10, cancellationToken: token))).AsList();
+    }
+
+    public sealed record RegistryFollowupStatus(string Kind, long Revision, int Attempts, DateTime NextAttemptAt, DateTime? FailedAt);
 
     public async Task<bool> RebuildAsync(string source, CancellationToken cancellationToken)
     {
