@@ -1,0 +1,243 @@
+using System.Security.Cryptography;
+using System.Text;
+using Dapper;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical.Ingestion;
+
+internal enum DocumentAnalysisStartKind
+{
+    Submit,
+    Reuse,
+    InProgress,
+    Unknown,
+    NoProviderAccess,
+    BudgetDeferred,
+    TooExpensive,
+    Superseded
+}
+
+internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, string ContractVersion, string PromptVersion,
+    string SchemaVersion, string PricingVersion, string RequestSha256, string RequestJson, decimal MaximumCostUsd,
+    long CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
+    string DocumentVersion, bool MaySubmit = true)
+{
+    public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
+}
+
+internal sealed record DocumentAnalysisAttempt(Guid Id, string RequestJson, string? ResponseJson, string? ValidationOutcome)
+{
+    public override string ToString() => $"{nameof(DocumentAnalysisAttempt)} {{ Id = {Id} }}";
+}
+
+internal sealed record DocumentAnalysisStart(DocumentAnalysisStartKind Kind, DocumentAnalysisAttempt? Attempt = null);
+
+internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
+{
+    public const decimal DailyLimitUsd = 10m;
+    public const string BudgetDeferredOutcome = "openai-daily-budget";
+
+    private const string SelectedStatuses = "'submission_started', 'outcome_unknown', 'response_received', 'permanent_failure'";
+
+    public async Task<DocumentAnalysisStart> BeginAsync(EnrichmentClaim claim, DocumentAnalysisInput input,
+        CancellationToken token)
+    {
+        if (claim.Kind != HatvpMobilityOpinionObservations.Source || input.MaximumCostUsd <= 0m ||
+            string.IsNullOrEmpty(input.DocumentSha256) || string.IsNullOrEmpty(input.DocumentVersion) ||
+            input.RequestSha256 != Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input.RequestJson))))
+            throw new ArgumentException("La soumission documentaire ne correspond pas au contrat de stockage.", nameof(input));
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        Task<int> ExecuteAsync(string sql, object args) => connection.ExecuteAsync(new CommandDefinition(sql, args,
+            transaction, cancellationToken: token));
+
+        var binding = new
+        {
+            claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration,
+            input.CatalogueObservationId, input.DocumentSha256, input.DocumentVersion
+        };
+
+        // Respect the same source -> request lock order as SnapshotStore.
+        await ExecuteAsync("""
+            SELECT revision FROM ingestion.source WHERE key IN (@Catalogue, @Kind) ORDER BY key FOR SHARE
+            """, new { Catalogue = EthicsConnector.Source, claim.Kind });
+        if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
+            return new(DocumentAnalysisStartKind.Superseded);
+
+        // Distinct catalogue requests can select the same analysis. The database index also enforces that selection.
+        await ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended('document-analysis:' || @ReuseKey, 0))", input);
+        if (!await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM read_model.prevention_proof AS proof
+                JOIN ingestion.ethics_opinion_observation AS opinion ON opinion.observation_id = proof.id
+                WHERE proof.id = @CatalogueObservationId AND proof.external_id = @RequestKey
+                  AND opinion.reference_url = @ReferenceUrl AND opinion.opinion_on = @OpinionOn::date
+            ) AND NOT EXISTS (
+                SELECT FROM ingestion.withdrawal AS withdrawal
+                WHERE withdrawal.source = @Kind AND (
+                    (withdrawal.scope = 'document' AND withdrawal.external_id = ANY (
+                        ingestion.document_withdrawal_keys(@Kind, @DocumentKey, @DocumentVersion, @DocumentSha256)
+                        || ARRAY[@RequestKey, @ReferenceUrl])) OR
+                    (withdrawal.scope = 'observation' AND withdrawal.external_id IN (@RequestKey, @DocumentKey)))
+            )
+            """, new
+        {
+            claim.Kind, claim.RequestKey, input.CatalogueObservationId, input.ReferenceUrl, input.DocumentVersion,
+            input.DocumentSha256, DocumentKey = $"{claim.Kind}:{claim.RequestKey}",
+            OpinionOn = FormattableString.Invariant($"{input.OpinionOn:yyyy-MM-dd}")
+        }, transaction, cancellationToken: token)))
+            return new(DocumentAnalysisStartKind.Superseded);
+
+        Task BindAsync(Guid attemptId) => ExecuteAsync("""
+            INSERT INTO knowledge.document_analysis_binding (attempt_id, catalogue_observation_id, kind, request_key,
+                input_revision, documentary_generation, document_sha256, document_version)
+            VALUES (@attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
+                @DocumentSha256, @DocumentVersion)
+            ON CONFLICT DO NOTHING
+            """, new { attemptId, binding.CatalogueObservationId, binding.Kind, binding.RequestKey,
+                binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion });
+
+        var selected = await connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition($"""
+            SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
+                   attempt.validation_outcome AS "ValidationOutcome", attempt.status,
+                   EXISTS (
+                       SELECT FROM knowledge.enrichment_request AS origin
+                       WHERE (origin.kind, origin.request_key, origin.lease_token) =
+                           (attempt.origin_kind, attempt.origin_request_key, attempt.origin_lease_token)
+                         AND origin.lease_expires_at > clock_timestamp()
+                   ) AS "OriginLeaseCurrent"
+            FROM knowledge.document_analysis_attempt AS attempt
+            WHERE attempt.reuse_key = @ReuseKey AND attempt.status IN ({SelectedStatuses})
+            FOR UPDATE OF attempt
+            """, input, transaction, cancellationToken: token));
+        if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
+            return new(DocumentAnalysisStartKind.Superseded);
+
+        if (selected is not null)
+        {
+            var kind = selected.Status switch
+            {
+                "response_received" or "permanent_failure" => DocumentAnalysisStartKind.Reuse,
+                "submission_started" when selected.OriginLeaseCurrent => DocumentAnalysisStartKind.InProgress,
+                _ => DocumentAnalysisStartKind.Unknown
+            };
+            if (kind == DocumentAnalysisStartKind.Unknown && selected.Status == "submission_started")
+                await ExecuteAsync(MarkUnknown, new { attemptId = selected.Id });
+            await BindAsync(selected.Id);
+            await transaction.CommitAsync(token);
+            return new(kind, new(selected.Id, selected.RequestJson, selected.ResponseJson, selected.ValidationOutcome));
+        }
+
+        if (!input.MaySubmit)
+            return new(DocumentAnalysisStartKind.NoProviderAccess);
+
+        if (input.MaximumCostUsd > DailyLimitUsd)
+            return new(DocumentAnalysisStartKind.TooExpensive);
+
+        var budgetDay = await connection.QuerySingleAsync<string>(new CommandDefinition("""
+            SELECT (clock_timestamp() AT TIME ZONE 'Europe/Paris')::date::text
+            """, transaction: transaction, cancellationToken: token));
+        await ExecuteAsync("""
+            INSERT INTO knowledge.document_analysis_daily_budget (budget_day) VALUES (@budgetDay::date)
+            ON CONFLICT DO NOTHING
+            """, new { budgetDay });
+        var reserved = await ExecuteAsync("""
+            UPDATE knowledge.document_analysis_daily_budget
+            SET reserved_usd = reserved_usd + @MaximumCostUsd
+            WHERE budget_day = @budgetDay::date AND settled_usd + reserved_usd + @MaximumCostUsd <= @DailyLimitUsd
+            """, new { budgetDay, input.MaximumCostUsd, DailyLimitUsd });
+        if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
+            return new(DocumentAnalysisStartKind.Superseded);
+
+        if (reserved == 0)
+        {
+            await ExecuteAsync("""
+                UPDATE knowledge.enrichment_request
+                SET outcome = @BudgetDeferredOutcome,
+                    next_attempt_at = (@budgetDay::date + 1)::timestamp AT TIME ZONE 'Europe/Paris',
+                    attempts = GREATEST(0, attempts - 1), lease_token = NULL, lease_expires_at = NULL,
+                    analysis_budget_wait_usd = @MaximumCostUsd, analysis_budget_wait_key = @ReuseKey
+                WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+                """, new { BudgetDeferredOutcome, budgetDay, input.MaximumCostUsd, input.ReuseKey,
+                    claim.Kind, claim.RequestKey, claim.LeaseToken });
+            await transaction.CommitAsync(token);
+            return new(DocumentAnalysisStartKind.BudgetDeferred);
+        }
+
+        var attemptId = Guid.NewGuid();
+        await ExecuteAsync("""
+            INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
+                schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
+                origin_lease_token, budget_day, reserved_cost_usd, status)
+            VALUES (@attemptId, @ReuseKey, @Model, @ContractVersion, @PromptVersion, @SchemaVersion, @PricingVersion,
+                @RequestSha256, @RequestJson, @Kind, @RequestKey, @LeaseToken, @budgetDay::date,
+                @MaximumCostUsd, 'submission_started')
+            """, new
+        {
+            attemptId, input.ReuseKey, input.Model, input.ContractVersion, input.PromptVersion, input.SchemaVersion,
+            input.PricingVersion, input.RequestSha256, input.RequestJson, claim.Kind, claim.RequestKey, claim.LeaseToken,
+            budgetDay, input.MaximumCostUsd
+        });
+        await BindAsync(attemptId);
+        await transaction.CommitAsync(token);
+        return new(DocumentAnalysisStartKind.Submit, new(attemptId, input.RequestJson, null, null));
+    }
+
+    public Task RecordResponseAsync(Guid attemptId, string responseJson, string? remoteId, string? usageJson,
+        decimal? costUsd, CancellationToken token) => ExecuteAsync("""
+        WITH received AS (
+            UPDATE knowledge.document_analysis_attempt
+            SET status = 'response_received', response_json = @responseJson, remote_id = COALESCE(remote_id, @remoteId),
+                usage_json = COALESCE(usage_json, @usageJson::jsonb), settled_cost_usd = @costUsd,
+                updated_at = clock_timestamp()
+            WHERE id = @attemptId AND (status IN ('submission_started', 'outcome_unknown') OR
+                (status = 'response_received' AND response_json = @responseJson
+                 AND settled_cost_usd IS NULL AND @costUsd::numeric IS NOT NULL))
+            RETURNING budget_day, reserved_cost_usd, settled_cost_usd
+        )
+        UPDATE knowledge.document_analysis_daily_budget AS budget
+        SET reserved_usd = budget.reserved_usd - received.reserved_cost_usd,
+            settled_usd = budget.settled_usd + received.settled_cost_usd
+        FROM received WHERE budget.budget_day = received.budget_day AND received.settled_cost_usd IS NOT NULL
+        """, new { attemptId, responseJson, remoteId, usageJson, costUsd }, token);
+
+    // The caller has established that the provider never executed this submission.
+    public Task RecordFailureAsync(Guid attemptId, string outcome, bool retryable, CancellationToken token) => ExecuteAsync("""
+        WITH failed AS (
+            UPDATE knowledge.document_analysis_attempt
+            SET status = @status, settled_cost_usd = 0, validation_outcome = @outcome,
+                updated_at = clock_timestamp(), validated_at = clock_timestamp()
+            WHERE id = @attemptId AND status IN ('submission_started', 'outcome_unknown')
+            RETURNING budget_day, reserved_cost_usd
+        )
+        UPDATE knowledge.document_analysis_daily_budget AS budget
+        SET reserved_usd = budget.reserved_usd - failed.reserved_cost_usd
+        FROM failed WHERE budget.budget_day = failed.budget_day
+        """, new { attemptId, outcome, status = retryable ? "retryable_failure" : "permanent_failure" }, token);
+
+    private const string MarkUnknown = """
+        UPDATE knowledge.document_analysis_attempt
+        SET status = 'outcome_unknown', updated_at = clock_timestamp()
+        WHERE id = @attemptId AND status = 'submission_started'
+        """;
+
+    public Task MarkUnknownAsync(Guid attemptId, CancellationToken token) =>
+        ExecuteAsync(MarkUnknown, new { attemptId }, token);
+
+    public Task RecordValidationAsync(Guid attemptId, string outcome, CancellationToken token) => ExecuteAsync("""
+        UPDATE knowledge.document_analysis_attempt
+        SET validation_outcome = @outcome, validated_at = clock_timestamp(), updated_at = clock_timestamp()
+        WHERE id = @attemptId AND status = 'response_received' AND validation_outcome IS DISTINCT FROM @outcome
+        """, new { attemptId, outcome }, token);
+
+    private async Task ExecuteAsync(string sql, object parameters, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await connection.ExecuteAsync(new CommandDefinition(sql, parameters, cancellationToken: token));
+    }
+
+    private sealed record SelectedAttempt(Guid Id, string RequestJson, string? ResponseJson, string? ValidationOutcome,
+        string Status, bool OriginLeaseCurrent);
+}

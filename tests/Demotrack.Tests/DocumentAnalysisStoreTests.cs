@@ -1,0 +1,152 @@
+using System.Security.Cryptography;
+using System.Text;
+using Dapper;
+using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Npgsql;
+using Xunit;
+
+namespace Demotrack.Tests;
+
+public sealed class DocumentAnalysisStoreTests
+{
+    private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
+    private const string Kind = HatvpMobilityOpinionObservations.Source;
+    private const string Response = "{\"id\":\"resp_test\",\"status\":\"completed\"}";
+
+    [PostgreSqlFact]
+    public async Task BudgetConcurrentEtRepriseSurLaReponsePersistée()
+    {
+        var token = CancellationToken.None;
+        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
+        {
+            Database = "analysis_test_" + Guid.NewGuid().ToString("N"),
+            Pooling = false
+        };
+        await using var admin = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(settings.ConnectionString)
+            { Database = "postgres" }.ConnectionString);
+        await admin.OpenAsync(token);
+        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+            await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            var store = new DocumentAnalysisStore(dataSource);
+            var queue = new EnrichmentQueue(dataSource);
+            await connection.ExecuteAsync("""
+                INSERT INTO ingestion.source (key, revision) VALUES ('ethics', 1), (@Kind, 0)
+                ON CONFLICT (key) DO UPDATE SET revision = EXCLUDED.revision;
+                WITH document AS (
+                    INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license,
+                        collected_at, sha256)
+                    VALUES ('ethics', 'catalogue', '1', 'test', 'catalogue', 'https://example.test', 'test',
+                        statement_timestamp(), repeat('a', 64))
+                    RETURNING id
+                )
+                INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected)
+                SELECT gen_random_uuid(), 'ethics', 1, id, 1, 4, 0 FROM document;
+                INSERT INTO knowledge.source_projection (source, revision) VALUES ('ethics', 1);
+                INSERT INTO knowledge.document_analysis_daily_budget (budget_day, settled_usd)
+                VALUES ((clock_timestamp() AT TIME ZONE 'Europe/Paris')::date, 9.40);
+                """, new { Kind });
+
+            var jobs = new[] { await AddJobAsync(connection, "first"), await AddJobAsync(connection, "second") };
+            var starts = await Task.WhenAll(jobs.Select(job => store.BeginAsync(job.Claim, job.Input, token)));
+            var accepted = Assert.Single(starts, start => start.Kind == DocumentAnalysisStartKind.Submit);
+            Assert.Single(starts, start => start.Kind == DocumentAnalysisStartKind.BudgetDeferred);
+            var winner = jobs[Array.IndexOf(starts, accepted)];
+            var deferred = jobs[1 - Array.IndexOf(starts, accepted)];
+            var attempt = Assert.IsType<DocumentAnalysisAttempt>(accepted.Attempt);
+            Assert.Equal(0.40m, await connection.QuerySingleAsync<decimal>(
+                "SELECT reserved_usd FROM knowledge.document_analysis_daily_budget"));
+            Assert.True(await connection.QuerySingleAsync<bool>("""
+                SELECT attempts = 0 AND lease_token IS NULL AND outcome = 'openai-daily-budget'
+                   AND next_attempt_at = (((statement_timestamp() AT TIME ZONE 'Europe/Paris')::date + 1)::timestamp
+                       AT TIME ZONE 'Europe/Paris')
+                FROM knowledge.enrichment_request WHERE request_key = @RequestKey
+                """, new { deferred.Claim.RequestKey }));
+
+            // A successor cannot send after a process died while the remote outcome was unknown.
+            await connection.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET lease_expires_at = statement_timestamp()
+                WHERE request_key = @RequestKey
+                """, new { winner.Claim.RequestKey });
+            var successor = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
+            var restarted = new DocumentAnalysisStore(dataSource);
+            var uncertain = await restarted.BeginAsync(successor, winner.Input, token);
+            Assert.Equal(DocumentAnalysisStartKind.Unknown, uncertain.Kind);
+            Assert.Equal(attempt.Id, uncertain.Attempt?.Id);
+            Assert.Equal(0.40m, await connection.QuerySingleAsync<decimal>(
+                "SELECT reserved_usd FROM knowledge.document_analysis_daily_budget"));
+
+            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
+            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
+            var resumed = await store.BeginAsync(successor, winner.Input with { MaySubmit = false }, token);
+            Assert.Equal(DocumentAnalysisStartKind.Reuse, resumed.Kind);
+            Assert.Equal(attempt.Id, resumed.Attempt?.Id);
+            Assert.Equal(winner.Input.RequestJson, resumed.Attempt?.RequestJson);
+            Assert.Equal(Response, resumed.Attempt?.ResponseJson);
+            Assert.Equal(9.50m, await connection.QuerySingleAsync<decimal>(
+                "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
+
+            var retryClaim = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
+            Assert.Equal(deferred.Claim.RequestKey, retryClaim.RequestKey);
+            Assert.Equal(DocumentAnalysisStartKind.Submit, (await restarted.BeginAsync(retryClaim, deferred.Input, token)).Kind);
+
+            var copy = await AddJobAsync(connection, "copy");
+            var compatible = winner.Input with { CatalogueObservationId = copy.Input.CatalogueObservationId,
+                ReferenceUrl = copy.Input.ReferenceUrl, MaySubmit = false };
+            Assert.Equal(attempt.Id, (await store.BeginAsync(copy.Claim, compatible, token)).Attempt?.Id);
+            Assert.Equal(2, await connection.QuerySingleAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_binding WHERE attempt_id = @Id
+                """, new { attempt.Id }));
+            await connection.ExecuteAsync("""
+                INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'document', @ReferenceUrl)
+                """, new { Kind, copy.Input.ReferenceUrl });
+            Assert.Equal(DocumentAnalysisStartKind.Superseded, (await store.BeginAsync(copy.Claim, compatible, token)).Kind);
+        }
+        finally
+        {
+            await admin.ExecuteAsync($"DROP DATABASE {settings.Database}");
+        }
+    }
+
+    private static async Task<(EnrichmentClaim Claim, DocumentAnalysisInput Input)> AddJobAsync(
+        NpgsqlConnection connection, string key)
+    {
+        var lease = Guid.NewGuid();
+        var url = $"https://example.test/{key}.pdf";
+        var observationId = await connection.QuerySingleAsync<long>("""
+            WITH proof AS (
+                INSERT INTO ingestion.observation (batch_id, external_id, source_record_id, kind, locator,
+                    assertion_kind, visibility, document_references)
+                SELECT id, @key, @key, 'ethics_opinion', '1', 'official_record', 'public', ARRAY[@url]
+                FROM ingestion.batch WHERE source = 'ethics' AND revision = 1
+                RETURNING id, batch_id
+            )
+            INSERT INTO ingestion.ethics_opinion_observation (observation_id, batch_id, opinion_number, opinion_on,
+                category, reference_url)
+            SELECT id, batch_id, @key, DATE '2026-03-05', 'Reconversion professionnelle (agent)', @url FROM proof
+            RETURNING observation_id
+            """, new { key, url });
+        await connection.ExecuteAsync("""
+            INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority, lease_token,
+                lease_expires_at, attempts)
+            VALUES (@Kind, @key, 1, 0, @lease, statement_timestamp() + interval '2 minutes', 1)
+            """, new { Kind, key, lease });
+        var request = $$"""{"input":"{{key}}"}""";
+        var fingerprint = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(request)));
+        return (new(Kind, key, 1, 1, lease, Kind, 0), new(fingerprint, "model", "1", "1", "1", "1", fingerprint,
+            request, 0.40m, observationId, new DateOnly(2026, 3, 5), url, new string('b', 64), "1"));
+    }
+
+    private sealed class PostgreSqlFactAttribute : FactAttribute
+    {
+        public PostgreSqlFactAttribute()
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DatabaseVariable)))
+                Skip = $"Définir {DatabaseVariable} vers une instance PostgreSQL de test.";
+        }
+    }
+}
