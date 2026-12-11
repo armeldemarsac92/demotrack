@@ -1970,6 +1970,16 @@ Sur le corpus restauré, 14 des 15 premières confirmations de carrière du lobb
 
 Sur PostgreSQL 18.7, l’import canonique a accepté des éditions manuelles et planifiées qui réutilisent des documents. Les doublons ont conservé la première introduction et un bail invalide a annulé l’écriture. Sept premières confirmations injectées pour tester le rapport ont donné trois origines avec intervention d’opérateur, deux origines automatiques attestées et deux indéterminées. Un contrôle ciblé a aussi vérifié le cas d’un document principal ancien d’origine inconnue accompagné d’une pièce planifiée dont l’origine est connue.
 
+### Rattachement des archives à la première confirmation
+
+La migration 280 vérifie que l’empreinte des pièces archivées correspond à celle de la première transition confirmée. Le contrôle réutilise le calcul d’empreinte de chaque règle pour les rapprochements HATVP–Parlement, les nominations gouvernementales, les biographies du Sénat et les carrières du lobbying. Le rapport conserve les observations des deux identités. Lorsque l’archive est absente ou que son empreinte diffère, l’origine des pièces complémentaires reste indéterminée.
+
+Sur le corpus restauré, chacune des onze premières confirmations gouvernementales porte huit versions archivées de la preuve et une empreinte de transition inconnue. L’origine des pièces complémentaires reste donc indéterminée pour ces confirmations. Les archives des quinze premières confirmations de carrière du lobbying correspondent toutes aux empreintes enregistrées. La qualification d’une découverte autonome demande aussi la provenance des décisions intermédiaires.
+
+Sept scénarios synthétiques sur PostgreSQL 18.7 ont comparé le rapport avant et après migration. Les archives gouvernementales sans empreinte ou discordantes ont cessé d’attribuer à la première confirmation une pièce manuelle non vérifiable. Une pièce manuelle d’une archive concordante reste attribuée. Une preuve HATVP–Parlement complète et planifiée conserve sa qualification automatique. Une empreinte discordante ou un catalogue absent laisse l’origine indéterminée.
+
+Deux contrôles supplémentaires ont associé une déclaration parlementaire à la transition d’un autre rapprochement. Le rapport a conservé le classement des deux premières confirmations valides en vérifiant aussi la méthode, sa version et les deux observations de la paire.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
