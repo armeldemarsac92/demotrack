@@ -16,8 +16,16 @@ internal sealed record CanonicalGraphReadNode(Guid Id, string Kind);
 internal sealed record CanonicalGraphLink(
     Guid RootId, long EdgeId, Guid FromId, Guid ToId, string FromKind, string ToKind);
 
+internal interface ICanonicalGraphEdge
+{
+    long EdgeId { get; }
+    CanonicalGraphNode From { get; }
+    CanonicalGraphNode To { get; }
+}
+
 internal sealed record CanonicalGraphSummary(
-    long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphDates Summary);
+    long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphDates Summary)
+    : ICanonicalGraphEdge;
 
 internal sealed record CanonicalGraphDates(
     string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
@@ -27,7 +35,7 @@ internal sealed record CanonicalGraphEdge(
     long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphProof Proof,
     IReadOnlyList<CanonicalGraphCorroboration> CorroboratingProofs,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    CanonicalBodaccReads.NoticeProof[]? CorporateMandateNotices);
+    CanonicalBodaccReads.NoticeProof[]? CorporateMandateNotices) : ICanonicalGraphEdge;
 
 internal sealed record CanonicalGraphCorroboration(long EdgeId, CanonicalGraphProof Proof);
 
@@ -100,11 +108,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         var sql = SelectDirection(filter, OutgoingSummaries, IncomingSummaries, AllSummaries);
         var rows = await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(
             sql, Selection(root, filter, after, limit, null), transaction, commandTimeout: 2, cancellationToken: token));
-        return rows.Select(row => new CanonicalGraphSummary(row.EdgeId,
-            new CanonicalGraphNode(row.FromId, row.FromKind, row.FromName),
-            new CanonicalGraphNode(row.ToId, row.ToKind, row.ToName), row.RelationshipType,
-            new CanonicalGraphDates(row.Title, row.ObservedOn, row.EffectiveFrom, row.EffectiveTo,
-                row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict))).ToArray();
+        return rows.Select(ToSummary).ToArray();
     }
 
     public async Task<IReadOnlyList<CanonicalGraphEdge>> ReadSelectedEdgesAsync(
@@ -124,6 +128,24 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             return [];
 
         var sql = SelectDirection(filter, OutgoingTraversalProofs, IncomingTraversalProofs, AllTraversalProofs);
+        var rows = await ReadTraversalRowsAsync(links, filter, sql, token);
+        return await HydrateEdgesAsync(rows, token);
+    }
+
+    public async Task<IReadOnlyList<CanonicalGraphSummary>> ReadTraversalSummariesAsync(
+        IReadOnlyList<CanonicalGraphLink> links, CanonicalGraphFilter filter, CancellationToken token)
+    {
+        if (links.Count == 0)
+            return [];
+
+        var sql = SelectDirection(filter, OutgoingTraversalSummaries, IncomingTraversalSummaries, AllTraversalSummaries);
+        var rows = await ReadTraversalRowsAsync(links, filter, sql, token);
+        return rows.Select(ToSummary).ToArray();
+    }
+
+    private async Task<IReadOnlyList<GraphEdgeRow>> ReadTraversalRowsAsync(IReadOnlyList<CanonicalGraphLink> links,
+        CanonicalGraphFilter filter, string sql, CancellationToken token)
+    {
         var parameters = new
         {
             RootIds = links.Select(link => link.RootId).ToArray(),
@@ -135,9 +157,8 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         };
-        var rows = (await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(sql, parameters, transaction,
+        return (await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(sql, parameters, transaction,
             commandTimeout: 2, cancellationToken: token))).AsList();
-        return await HydrateEdgesAsync(rows, token);
     }
 
     private async Task<IReadOnlyList<CanonicalGraphEdge>> HydrateEdgesAsync(
@@ -181,6 +202,11 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             sql, Selection(root, filter, 0, edgeIds.Length, edgeIds, afterProof, proofLimit),
             transaction, commandTimeout: 2, cancellationToken: token))).AsList();
     }
+
+    private static CanonicalGraphSummary ToSummary(GraphEdgeRow row) =>
+        new(row.EdgeId, new(row.FromId, row.FromKind, row.FromName), new(row.ToId, row.ToKind, row.ToName), row.RelationshipType,
+            new(row.Title, row.ObservedOn, row.EffectiveFrom, row.EffectiveTo,
+                row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict));
 
     private static CanonicalGraphEdge ToEdge(GraphEdgeRow main, IEnumerable<GraphEdgeRow> supports,
         CanonicalBodaccReads.NoticeProof[]? notices) =>
@@ -478,7 +504,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             """;
     }
 
-    private static string TraversalProofQuery(string neighborQuery)
+    private static string TraversalQuery(string neighborQuery, string orderBy)
     {
         var selection = neighborQuery
             .Replace("@id", "root.id", StringComparison.Ordinal)
@@ -502,7 +528,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             CROSS JOIN LATERAL (
                 {{selection}}
             ) AS detail
-            ORDER BY detail.EdgeId, detail.ProofPrecedence, detail.ProofEdgeId, detail.EvidenceId
+            ORDER BY detail.EdgeId{{orderBy}}
             """;
     }
 
@@ -534,9 +560,13 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
     private static readonly string OutgoingLinks = FrontierQuery(OutgoingLinkEdges);
     private static readonly string IncomingLinks = FrontierQuery(IncomingLinkEdges);
     private static readonly string AllLinks = FrontierQuery(OutgoingLinkEdges + "\nUNION ALL\n" + IncomingLinkEdges);
-    private static readonly string OutgoingTraversalProofs = TraversalProofQuery(OutgoingNeighbors);
-    private static readonly string IncomingTraversalProofs = TraversalProofQuery(IncomingNeighbors);
-    private static readonly string AllTraversalProofs = TraversalProofQuery(AllNeighbors);
+    private const string ProofOrder = ", detail.ProofPrecedence, detail.ProofEdgeId, detail.EvidenceId";
+    private static readonly string OutgoingTraversalProofs = TraversalQuery(OutgoingNeighbors, ProofOrder);
+    private static readonly string IncomingTraversalProofs = TraversalQuery(IncomingNeighbors, ProofOrder);
+    private static readonly string AllTraversalProofs = TraversalQuery(AllNeighbors, ProofOrder);
+    private static readonly string OutgoingTraversalSummaries = TraversalQuery(OutgoingSummaries, "");
+    private static readonly string IncomingTraversalSummaries = TraversalQuery(IncomingSummaries, "");
+    private static readonly string AllTraversalSummaries = TraversalQuery(AllSummaries, "");
 
     private sealed class GraphEdgeRow
     {

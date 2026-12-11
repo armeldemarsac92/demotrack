@@ -55,12 +55,12 @@ internal static class CanonicalGraphEndpoints
         });
     }
 
-    private static Task<IResult> ExpandAsync(Guid id, int? maxDepth, int? maxNodes, int? maxEdges,
+    private static Task<IResult> ExpandAsync(Guid id, int? maxDepth, int? maxNodes, int? maxEdges, string? view,
         [AsParameters] GraphFilters filters, CanonicalGraphStore store, CancellationToken token)
     {
         var filter = filters.Parse();
         var limits = ParseLimits(maxDepth ?? 2, maxNodes, maxEdges);
-        if (filter is null || limits is null)
+        if (filter is null || limits is null || view is not (null or "summary"))
             return Task.FromResult(Results.BadRequest());
 
         return ReadAsync(store, token, async (session, deadline) =>
@@ -69,17 +69,24 @@ internal static class CanonicalGraphEndpoints
             if (root is null)
                 return Results.NotFound();
 
-            var result = await CanonicalGraphTraversal.ReadAsync(session, root, null, filter, limits, deadline);
-            return Results.Ok(new { requestedId = id, root, result.Nodes, result.Edges, result.Truncated });
+            if (view == "summary")
+                return Expansion(await CanonicalGraphTraversal.ReadAsync(session, root, null, filter, limits,
+                    session.ReadTraversalSummariesAsync, deadline));
+
+            return Expansion(await CanonicalGraphTraversal.ReadAsync(session, root, null, filter, limits,
+                session.ReadTraversalEdgesAsync, deadline));
+
+            IResult Expansion<TEdge>(CanonicalGraphTraversal.Result<TEdge> result) =>
+                Results.Ok(new { requestedId = id, root, result.Nodes, result.Edges, result.Truncated });
         });
     }
 
-    private static Task<IResult> PathAsync(Guid fromId, Guid toId, int? maxDepth, int? maxNodes, int? maxEdges,
+    private static Task<IResult> PathAsync(Guid fromId, Guid toId, int? maxDepth, int? maxNodes, int? maxEdges, string? view,
         [AsParameters] GraphFilters filters, CanonicalGraphStore store, CancellationToken token)
     {
         var filter = filters.Parse();
         var limits = ParseLimits(maxDepth ?? CanonicalGraphTraversal.MaxDepth, maxNodes, maxEdges);
-        if (filter is null || limits is null)
+        if (filter is null || limits is null || view is not (null or "summary"))
             return Task.FromResult(Results.BadRequest());
 
         return ReadAsync(store, token, async (session, deadline) =>
@@ -92,8 +99,15 @@ internal static class CanonicalGraphEndpoints
             if (to is null)
                 return Results.NotFound();
 
-            var result = await CanonicalGraphTraversal.ReadAsync(session, from, to.Id, filter, limits, deadline);
-            return Results.Ok(new { fromId, toId, from, to, result.Found, result.Nodes, result.Edges, result.Truncated });
+            if (view == "summary")
+                return Path(await CanonicalGraphTraversal.ReadAsync(session, from, to.Id, filter, limits,
+                    session.ReadTraversalSummariesAsync, deadline));
+
+            return Path(await CanonicalGraphTraversal.ReadAsync(session, from, to.Id, filter, limits,
+                session.ReadTraversalEdgesAsync, deadline));
+
+            IResult Path<TEdge>(CanonicalGraphTraversal.Result<TEdge> result) =>
+                Results.Ok(new { fromId, toId, from, to, result.Found, result.Nodes, result.Edges, result.Truncated });
         });
     }
 

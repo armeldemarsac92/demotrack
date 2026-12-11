@@ -10,8 +10,8 @@ internal static class CanonicalGraphTraversal
     private const int NextPathPageSize = 128;
 
     public sealed record Limits(int Depth, int Nodes, int Edges);
-    public sealed record Result(IReadOnlyList<CanonicalGraphNode> Nodes,
-        IReadOnlyList<CanonicalGraphEdge> Edges, bool Found, bool Truncated);
+    public sealed record Result<TEdge>(IReadOnlyList<CanonicalGraphNode> Nodes,
+        IReadOnlyList<TEdge> Edges, bool Found, bool Truncated);
     public sealed record CommonResult(IReadOnlyList<CommonNeighbor> Items, bool Truncated);
     public sealed record CommonNeighbor(CanonicalGraphNode Node,
         IReadOnlyList<CanonicalGraphEdge> LeftEdges, IReadOnlyList<CanonicalGraphEdge> RightEdges);
@@ -20,11 +20,13 @@ internal static class CanonicalGraphTraversal
     private sealed record Selection(IReadOnlyList<Guid> NodeIds,
         IReadOnlyList<CanonicalGraphLink> Links, bool Found, bool Truncated);
 
-    public static async Task<Result> ReadAsync(CanonicalGraphSession session, CanonicalGraphNode root,
-        Guid? target, CanonicalGraphFilter filter, Limits limits, CancellationToken token)
+    public static async Task<Result<TEdge>> ReadAsync<TEdge>(CanonicalGraphSession session, CanonicalGraphNode root,
+        Guid? target, CanonicalGraphFilter filter, Limits limits,
+        Func<IReadOnlyList<CanonicalGraphLink>, CanonicalGraphFilter, CancellationToken, Task<IReadOnlyList<TEdge>>> readEdges,
+        CancellationToken token) where TEdge : ICanonicalGraphEdge
     {
         var selection = await TraverseAsync(session, new(root.Id, root.Kind), target, filter, limits, token);
-        var edges = (await session.ReadTraversalEdgesAsync(selection.Links, filter, token)).ToDictionary(edge => edge.EdgeId);
+        var edges = (await readEdges(selection.Links, filter, token)).ToDictionary(edge => edge.EdgeId);
         var nodes = new Dictionary<Guid, CanonicalGraphNode> { [root.Id] = root };
         foreach (var link in selection.Links)
         {
@@ -181,5 +183,5 @@ internal static class CanonicalGraphTraversal
     private static CanonicalGraphReadNode Other(CanonicalGraphLink edge) => edge.FromId == edge.RootId
         ? new(edge.ToId, edge.ToKind) : new(edge.FromId, edge.FromKind);
 
-    private static CanonicalGraphNode Other(CanonicalGraphEdge edge, Guid id) => edge.From.Id == id ? edge.To : edge.From;
+    private static CanonicalGraphNode Other(ICanonicalGraphEdge edge, Guid id) => edge.From.Id == id ? edge.To : edge.From;
 }
