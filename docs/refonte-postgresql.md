@@ -2096,6 +2096,12 @@ Les deux confirmations sont classées `operator_assisted`. La pièce d’employe
 
 Sur une nouvelle restauration antérieure à la publication du registre, le worker reprend son lot réel par l’outbox. Quand la demande SIREN passe en priorité 90, sa génération documentaire passe à 1 et l’admission référence la révision 1 du registre, issue de la collecte planifiée et munie de son reçu. Chaque entrée groupée dans la demande doit citer une observation du lot déclencheur pour conserver cette attribution. Le retrait applicatif du dernier avis qui justifie la priorité documentaire conserve la demande SIREN et efface son empreinte documentaire ainsi que son événement d’admission. L’audit des lots déjà acceptés conserve leurs attributions historiques.
 
+### Suite de l'enrichissement des avis et traçabilité juridique des parcours
+
+Sur la copie qui contient le registre intégral et le parcours confirmé, les quatre lots déjà acceptés ont été rejoués et acquittés. La file ordinaire a ensuite traité 27 avis de mobilité et 28 réponses de l'Annuaire des entreprises, tous acquittés. Les avis ont fourni douze observations, dont quatre anciennes fonctions de cabinet. Les deux liens confirmés pour une même personne restent le seul parcours confirmé sur cette copie.
+
+La migration 289 enregistre, à la confirmation d'un lien de carrière, la transition déjà confirmée qui rapproche l'unité légale de l'organisation du registre par son SIREN. Le projecteur recherche cette transition dans le même instantané que les pièces du parcours. Sur la copie antérieure à la confirmation, le rejeu de la pièce réelle d'employeur a publié le lot et acquitté sa génération 1. Pour chacun des deux liens, la décision archivée référence la transition de nomination et la transition juridique. Les deux observations d'organisation et le SIREN de cette dernière concordent avec la preuve de carrière. Les deux liens restent classés `operator_assisted`.
+
 ### Reprise du retard de collecte du JORF
 
 Sur une base initialement vierge, le planificateur a admis et projeté le stock officiel du 8 novembre 2026 et trois éditions quotidiennes. Le stock contient 40 413 entrées et les trois éditions quotidiennes en contiennent 54. Les quatre lots ont une origine `scheduled_collection` et un reçu à la génération 0. Le catalogue annonçait 64 éditions quotidiennes. Après le premier passage, l'ancien planificateur a reporté la prochaine collecte de 24 heures malgré cette file d'attente. [Catalogue officiel du JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
