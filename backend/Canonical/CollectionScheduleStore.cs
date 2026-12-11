@@ -178,6 +178,7 @@ internal sealed class CollectionScheduleStore(NpgsqlDataSource dataSource)
                 SET next_due_at = CASE WHEN NOT (@ArchiveRetry AND @Succeeded)
                         THEN finishing.finished_at + COALESCE(@RetrySeconds * interval '1 second', schedule.cadence) END,
                     attempts = CASE WHEN @Outcome = 'interrupted' THEN schedule.attempts - 1
+                        WHEN @Outcome = 'catch-up' THEN 0
                         WHEN @RetrySeconds IS NULL AND schedule.cadence IS NOT NULL THEN 0
                         ELSE schedule.attempts END,
                     lease_token = NULL,

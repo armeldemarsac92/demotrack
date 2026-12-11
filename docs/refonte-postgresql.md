@@ -2096,6 +2096,12 @@ Les deux confirmations sont classées `operator_assisted`. La pièce d’employe
 
 Sur une nouvelle restauration antérieure à la publication du registre, le worker reprend son lot réel par l’outbox. Quand la demande SIREN passe en priorité 90, sa génération documentaire passe à 1 et l’admission référence la révision 1 du registre, issue de la collecte planifiée et munie de son reçu. Chaque entrée groupée dans la demande doit citer une observation du lot déclencheur pour conserver cette attribution. Le retrait applicatif du dernier avis qui justifie la priorité documentaire conserve la demande SIREN et efface son empreinte documentaire ainsi que son événement d’admission. L’audit des lots déjà acceptés conserve leurs attributions historiques.
 
+### Reprise du retard de collecte du JORF
+
+Sur une base initialement vierge, le planificateur a admis et projeté le stock officiel du 8 novembre 2026 et trois éditions quotidiennes. Le stock contient 40 413 entrées et les trois éditions quotidiennes en contiennent 54. Les quatre lots ont une origine `scheduled_collection` et un reçu à la génération 0. Le catalogue annonçait 64 éditions quotidiennes. Après le premier passage, l'ancien planificateur a reporté la prochaine collecte de 24 heures malgré cette file d'attente. [Catalogue officiel du JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
+
+Tant que le collecteur signale des éditions en attente après un passage réussi, le planificateur reprend au prochain intervalle de scrutation et remet le compteur d'essais à zéro. Sur une copie où le stock avait déjà été projeté, l'intervalle de 30 secondes a permis au planificateur d'admettre et d'acquitter 24 éditions quotidiennes successives à la génération 0, sans remise en file par l'opérateur. Le stock de cette copie conserve son origine d'import manuel.
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.
