@@ -520,7 +520,7 @@ internal static class NominalDecisionProjection
 
         SELECT knowledge.queue_dated_positions_for_people(ARRAY(
             SELECT DISTINCT subject_id FROM nominal_withdrawn_decision
-        )) WHERE EXISTS (SELECT FROM nominal_withdrawn_decision);
+        ), true) WHERE EXISTS (SELECT FROM nominal_withdrawn_decision);
 
         DROP TABLE nominal_withdrawn_decision;
         """;

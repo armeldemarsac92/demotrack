@@ -25,14 +25,16 @@ internal static class OfficialPositionAffiliationRule
             """, new { Method, Version, source, scope, key }, token);
 
     public static async Task RefreshPendingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        CancellationToken token)
+        CancellationToken token, bool regionalOnly = false)
     {
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
                 """
-                SELECT EXISTS (SELECT FROM knowledge.official_affiliation_link_recheck)
-                    OR EXISTS (SELECT FROM knowledge.official_affiliation_recheck)
+                SELECT EXISTS (
+                    SELECT FROM knowledge.official_affiliation_link_recheck
+                    WHERE NOT @regionalOnly OR (recheck_regional AND current_setting('demotrack.qualification_regional_index', true) = 'on')
+                ) OR (NOT @regionalOnly AND EXISTS (SELECT FROM knowledge.official_affiliation_recheck))
                 """,
-                transaction: transaction, cancellationToken: token)))
+                new { regionalOnly }, transaction, cancellationToken: token)))
             await RefreshAsync(connection, transaction, null, null, token);
     }
 
@@ -109,7 +111,7 @@ internal static class OfficialPositionAffiliationRule
             SELECT alias_id FROM registry_aliases
         ), completed AS (
             DELETE FROM knowledge.official_affiliation_link_recheck AS request
-            WHERE request.alias_id = ANY(@Aliases)
+            WHERE request.alias_id = ANY(@Aliases) AND NOT request.recheck_regional
               AND NOT EXISTS (SELECT FROM waiting_aliases AS retained WHERE retained.alias_id = request.alias_id)
         ), directly_waiting AS MATERIALIZED (
             SELECT pending.claimant_id FROM knowledge.official_affiliation_pending_claimants(@Method, @Version, @claimants)

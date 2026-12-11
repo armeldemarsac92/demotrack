@@ -13,9 +13,9 @@ internal static class NamedDocumentCitationRule
         string source, string scope, bool rebuild, CancellationToken token) => source switch
         {
             HatvpMobilityOpinionObservations.Source when scope.Length != 0 && !rebuild =>
-                RefreshAsync(connection, transaction, [scope], token),
+                RefreshAsync(connection, transaction, [scope], token, visibilityChanged: true),
             HatvpMobilityOpinionObservations.Source or EthicsConnector.Source =>
-                RefreshAsync(connection, transaction, null, token),
+                RefreshAsync(connection, transaction, null, token, visibilityChanged: true),
             _ => Task.CompletedTask
         };
 
@@ -28,12 +28,12 @@ internal static class NamedDocumentCitationRule
         var scopes = (await connection.QueryAsync<string>(new CommandDefinition("""
             SELECT scope FROM knowledge.mobility_opinion_withdrawal_scopes(@source, @scope, @key)
             """, new { source, scope, key }, transaction, cancellationToken: token))).ToArray();
-        await RefreshAsync(connection, transaction, scopes, token);
+        await RefreshAsync(connection, transaction, scopes, token, visibilityChanged: true);
         return scopes;
     }
 
     public static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        string[]? scopes, CancellationToken token)
+        string[]? scopes, CancellationToken token, bool visibilityChanged = false)
     {
         if (scopes is { Length: 0 })
             return;
@@ -54,7 +54,18 @@ internal static class NamedDocumentCitationRule
             FROM knowledge.named_document_citation_candidate
             WHERE claimant_id = ANY(@claimants)
             """, new { claimants }, transaction, cancellationToken: token));
-        await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, claimants, candidates.AsList(), token);
+        var changed = await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, claimants, candidates.AsList(), token);
+        if (visibilityChanged)
+            await connection.ExecuteAsync(new CommandDefinition("""
+                SELECT knowledge.queue_dated_positions_for_people(ARRAY(
+                    SELECT DISTINCT endpoint.id FROM knowledge.identity_candidate AS link
+                    CROSS JOIN LATERAL (VALUES (link.claimant_id), (link.subject_id)) AS endpoint(id)
+                    WHERE (link.method, link.rule_version) = (@Method, @Version)
+                      AND link.claimant_id = ANY(@claimants) AND link.state = 'confirmed'
+                ), true) WHERE current_setting('demotrack.qualification_regional_index', true) = 'on';
+                """, new { Method, Version, claimants }, transaction, cancellationToken: token));
+        if (changed || visibilityChanged)
+            await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token, regionalOnly: true);
     }
 
     private const string AllClaimants = """
