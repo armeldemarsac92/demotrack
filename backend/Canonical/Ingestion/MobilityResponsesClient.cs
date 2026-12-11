@@ -59,6 +59,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
         var host = pilot.EuropeanRegion ? "eu.api.openai.com" : "api.openai.com";
         using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/v1/responses");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pilot.ApiKey);
+        request.Headers.Add("OpenAI-Project", pilot.ProjectId);
         request.Headers.Add("X-Client-Request-Id", attemptId.ToString("N"));
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         using var client = clients.CreateClient(ClientName);

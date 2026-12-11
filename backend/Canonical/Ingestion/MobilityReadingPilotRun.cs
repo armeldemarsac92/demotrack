@@ -22,7 +22,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             return new EnrichmentResult(result.Outcome, TimeSpan.FromDays(7));
         }
 
-        if (document is null || pilot.Authorize(document) is not { } authorization)
+        if (document is null || pilot.Authorize(document) is not { } approval)
             return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
         if (document.Pages.Any(string.IsNullOrWhiteSpace))
             return new EnrichmentResult("unreadable");
@@ -32,8 +32,8 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         if (request is null)
             return new EnrichmentResult("input-too-large");
 
-        const string contract = "hatvp-mobility-observations-v1";
-        var reuseKey = Hash(JsonSerializer.Serialize(new[] { contract, authorization, input }));
+        var contract = "hatvp-mobility-observations-v" + MobilityDocumentReading.SchemaVersion;
+        var reuseKey = Hash(JsonSerializer.Serialize(new { contract, approval, input, pilot.ProjectId, pilot.Region }));
         var documentVersion = FormattableString.Invariant($"{MobilityDocumentReading.DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
         var start = await analyses.BeginAsync(claim, new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,
             contract, MobilityDocumentReading.InstructionVersion, MobilityDocumentReading.SchemaVersion, request.PricingVersion,
@@ -47,11 +47,13 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             case DocumentAnalysisStartKind.InProgress:
                 return new EnrichmentResult("openai-in-progress", TimeSpan.FromMinutes(2));
             case DocumentAnalysisStartKind.Unknown:
-                return new EnrichmentResult("openai-outcome-unknown");
+                return new EnrichmentResult("openai-outcome-unknown", Continuation: start.Attempt?.Id.ToString());
             case DocumentAnalysisStartKind.TooExpensive:
                 return new EnrichmentResult("openai-too-expensive");
             case DocumentAnalysisStartKind.NoProviderAccess:
                 return new EnrichmentResult("openai-access-pending", TimeSpan.FromHours(1));
+            case DocumentAnalysisStartKind.Withdrawn:
+                return new EnrichmentResult("withdrawn");
             case DocumentAnalysisStartKind.Superseded:
                 return new EnrichmentResult("superseded", TimeSpan.FromMinutes(1));
         }
@@ -70,8 +72,10 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
 
         using var persistedRequest = JsonDocument.Parse(attempt.RequestJson);
         var persistedInput = persistedRequest.RootElement.GetProperty("input").GetString()!;
-        var reading = MobilityDocumentReading.ReadPersisted(MobilityDocumentReading.ReadInput(document, persistedInput), responseJson);
-        await analyses.RecordValidationAsync(attempt.Id, reading.Outcome, token);
+        var annotatedDocument = document with { Opinion = opinion with { NormalizedSubjectName = approval.HolderName } };
+        var reading = MobilityDocumentReading.ReadPersisted(MobilityDocumentReading.ReadInput(annotatedDocument, persistedInput),
+            responseJson, approval.PublicPassages);
+        await analyses.RecordValidationAsync(attempt.Id, reading.Outcome, token, reading.Reason);
         if (reading.Snapshot is null)
             return new EnrichmentResult(reading.Outcome);
 
@@ -92,12 +96,18 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         {
             reply = await responses.CreateAsync(attempt.Id, attempt.RequestJson, token);
         }
+        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.NameResolutionError)
+        {
+            using var dnsTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await analyses.RecordFailureAsync(attempt.Id, "openai-dns-error", retryable: true, dnsTimeout.Token);
+            return (null, new EnrichmentResult("openai-dns-error", Retryable: true));
+        }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
         {
             using var unknownTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await analyses.MarkUnknownAsync(attempt.Id, unknownTimeout.Token);
             token.ThrowIfCancellationRequested();
-            return (null, new EnrichmentResult("openai-outcome-unknown"));
+            return (null, new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString()));
         }
 
         using var persistTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -106,7 +116,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         {
             const string outcome = "openai-access-rejected";
             await analyses.RecordFailureAsync(attempt.Id, outcome, retryable: true, persistToken);
-            return (null, new EnrichmentResult(outcome, TimeSpan.FromHours(1)));
+            return (null, new EnrichmentResult(outcome));
         }
         if (reply.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadRequest or
             HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
@@ -120,7 +130,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         if (reply.StatusCode != HttpStatusCode.OK)
         {
             await analyses.MarkUnknownAsync(attempt.Id, persistToken);
-            return (null, new EnrichmentResult("openai-outcome-unknown"));
+            return (null, new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString()));
         }
 
         // The raw response is saved before any local interpretation or admission. A malformed envelope retains

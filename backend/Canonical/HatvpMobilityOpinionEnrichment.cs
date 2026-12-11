@@ -19,7 +19,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             [entry.ReferenceUrl], Document: new ObservationDocument(entry.DocumentKey, entry.Version, entry.Producer,
                 entry.Title, entry.Url, entry.License, new DateTimeOffset(entry.CollectedAt), entry.PublishedOn, entry.Sha256));
         var opinion = new EthicsOpinionObservation(evidence, entry.Number, entry.OpinionOn,
-            entry.Category, entry.Outcome, entry.ReferenceUrl);
+            entry.Category, entry.Outcome, entry.ReferenceUrl, NormalizedSubjectName: entry.NormalizedSubjectName);
         if (!HatvpMobilityOpinionObservations.IsCandidate(opinion))
             return new EnrichmentResult("unsupported");
 
@@ -43,7 +43,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         await using var connection = await dataSource.OpenConnectionAsync(token);
         return await connection.QuerySingleOrDefaultAsync<CatalogueEntry>(new CommandDefinition("""
             SELECT proof.id AS ObservationId, proof.external_id AS ExternalId, proof.locator,
-                   opinion.opinion_number AS Number, opinion.opinion_on AS OpinionOn, opinion.category, opinion.outcome,
+                   opinion.opinion_number AS Number, opinion.opinion_on AS OpinionOn, opinion.category, opinion.outcome, opinion.normalized_subject_name AS NormalizedSubjectName,
                    opinion.reference_url AS ReferenceUrl, document.external_id AS DocumentKey, document.version,
                    document.producer, document.title, document.url, document.license, document.collected_at AS CollectedAt,
                    document.published_on AS PublishedOn, document.sha256
@@ -60,6 +60,6 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
     }
 
     private sealed record CatalogueEntry(long ObservationId, string ExternalId, string Locator, string Number,
-        DateOnly OpinionOn, string Category, string? Outcome, string ReferenceUrl, string DocumentKey, string Version,
+        DateOnly OpinionOn, string Category, string? Outcome, string? NormalizedSubjectName, string ReferenceUrl, string DocumentKey, string Version,
         string Producer, string Title, string Url, string License, DateTime CollectedAt, DateOnly? PublishedOn, string Sha256);
 }
