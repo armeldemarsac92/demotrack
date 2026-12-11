@@ -110,7 +110,17 @@ Sur ces cinq avis, le lecteur 41 a relevé deux fonctions et zéro projet. Respo
 
 Les cinq demandes ont renvoyé `openai-captured`. Le nouveau parcours a enregistré leurs cinq réponses brutes et cinq lots structurés dans PostgreSQL, avec cinq personnes, onze organismes et seize fonctions ou projets à diffusion restreinte. Les cinq appels ont coûté 0,0064911 USD. Le journal parisien totalise 0,0232957 USD pour les dix-sept appels du pilote et des essais, avec zéro réservation restante. Les neuf lots de propositions sont absents des périmètres actifs et du journal de projection. Le lot public du pilote est toujours actif. [Avis HATVP, droits de reproduction réservés et strictement limités](https://www.hatvp.fr/mentions-legales/)
 
-Deux annotations indépendantes ont couvert cinq avis supplémentaires de la réserve, de 2022 à 2026. Elles concordent sur vingt et un épisodes exercés et quatre projets. La revue des dix-huit pages rendues a contrôlé les occultations apparentes. Ces cinq avis sont restés locaux. Les passages nominatifs sur les risques ou manquements et le projet auprès d’un parti politique restent à qualifier pour le transfert.
+Deux annotations indépendantes ont couvert cinq avis supplémentaires de la réserve, de 2022 à 2026. Elles concordent sur vingt et un épisodes exercés et quatre projets. La revue des dix-huit pages rendues a contrôlé les occultations apparentes. À cette étape, les cinq avis étaient encore traités localement.
+
+### Comparaison sur extraits autorisés
+
+La qualification suivante a porté sur les titres et les extraits professionnels de ces cinq avis. Les passages sur les risques ou manquements nominatifs sont restés locaux. Le dernier énoncé de l’avis 2025-294, relatif à un projet d’emploi auprès d’un parti, a également été écarté du transfert. Les extraits couvrent donc vingt et un épisodes exercés et trois projets annotés. Le manifeste contrôle l’empreinte du PDF, les plages en octets UTF-8 et l’empreinte exacte de leur entrée sérialisée. La base a enregistré le corps de chaque requête. La vérification octet par octet a confirmé les limites des extraits de chacune. Les identifiants de pièce, pages et repères d’origine restent disponibles pour comparer les propositions aux sources. [Mentions légales HATVP](https://www.hatvp.fr/mentions-legales/)
+
+Le lecteur 41 a été exécuté hors ligne au commit `8dcd189` sur les cinq PDF archivés. Il a produit une fonction de cabinet terminée, dans l’avis 2025-294, et zéro projet. Les quatre autres avis ont donné zéro observation. Cette exécution a reproduit les comptages du premier groupe aveugle.
+
+Le premier passage Responses a produit quatre réponses complètes pour treize fonctions exercées et deux projets. L’avis 2024-244 a atteint la limite de 5 000 jetons avec huit positions amorcées. Le même périmètre a été soumis dans un essai distinct, plafonné à 8 000 jetons, et a produit une réponse complète de neuf positions en 2 875 jetons. Les deux réponses sont conservées. La première intégration des neuf positions s’est arrêtée sur des caractères NUL reproduits dans deux citations. La représentation destinée aux colonnes texte affiche désormais ces caractères avec une notation échappée. Le rejeu sans clé a enregistré les neuf positions et le coût n’a pas bougé. Le retrait temporaire du document de proposition a effacé son contenu et ses observations, en préservant la première tentative de cet avis, le règlement et le lot public du pilote.
+
+Les cinq réponses complètes ont été enregistrées dans cinq lots restreints, avec vingt et une fonctions exercées, trois projets, zéro observation publique et zéro événement de projection. Le projet écarté du transfert est absent des propositions. Les éléments de preuve restent à qualifier. Quatorze des vingt-quatre citations de positions correspondent textuellement à un passage transmis et quatre décalages UTF-8 correspondent à leur citation dans le texte source. Un siège au conseil d’administration d’une société a été proposé comme mandat public, et des fonctions auprès de la Présidence ont été proposées comme fonctions en cabinet ministériel.
 
 ### Référentiel PostgreSQL des types de fonctions
 
@@ -125,6 +135,21 @@ Le schéma 5 exprime le choix dans deux variantes complètes de la position. La 
 Le schéma 6 imbrique le choix entre code et libellé dans une seule structure de position. Sur l’avis 2022-280, OpenAI a terminé en 1 434 jetons de sortie et a utilisé les codes du référentiel pour les deux fonctions ministérielles et le projet. Le code du projet correspond au type proposé et créé lors de l’essai précédent. L’appel a coûté 0,001369 USD. Sur la base isolée, la demande a été réarmée après les essais successifs. Le rejeu sans clé a renvoyé `openai-captured` et conservé le lot `df6cc5c1-97ca-48a8-aa44-54d73c9e9d1b`. Le journal reste à vingt tentatives et 0,0291790 USD réglés, avec zéro réservation. Les onze lots de propositions ont zéro observation publique et zéro événement de projection.
 
 Un retrait successif des deux lots qui attestent le type proposé a conservé le type et le contenu du lot restant au premier retrait. Le second retrait a effacé les deux contenus et le type. Le pilotage budgétaire a conservé les deux coûts, et les cinq observations et l’événement du lot historique du pilote ont été vérifiés. Ce contrôle a annulé sa transaction.
+
+### Première calibration Decisions sur le vocabulaire professionnel
+
+La commande `queue-concept-decision` inscrit une paire revue de descriptions professionnelles anonymes dans la file PostgreSQL de qualification. Les deux orientations produisent la même clé. Le worker réserve le coût maximal dans le journal parisien partagé avec Responses. La table `knowledge.concept_decision_question` conserve le résultat typé et son lien avec la tentative, la réponse brute et l’usage. La qualification de vocabulaire laisse l’autorité de rapprochement à la preuve documentaire. [Référence Decisions](https://developers.openai.com/api/reference/resources/decisions/methods/create)
+
+| Exemple de calibration | Annotation | Probabilité retournée |
+| --- | --- | ---: |
+| DRH et directeur des ressources humaines | Équivalent | 0,46 |
+| Deux formulations d’un poste de relations presse | Équivalent | 0,99 |
+| Directeur de cabinet et directeur adjoint | Différent | 0,16 |
+| Membre et président d’un conseil d’administration | Différent | 0,00 |
+| Responsable de pôle et chef de pôle sans missions renseignées | Indéterminé | 0,48 |
+| Sigle DA sans développement attesté et directeur adjoint | Indéterminé | 0,13 |
+
+Les six réponses ont été conservées sous forme brute et typée pour 0,0001924 USD. Le transfert s’est limité à ces paires de concepts professionnels. Le rejeu sans clé de la paire « DRH » a repris le jugement existant. Le journal partagé de qualification reste à trente-deux appels et 0,0387216 USD, avec zéro réservation restante. Les exemples « DRH » et « DA » demandent une validation sur un corpus distinct avant de choisir des seuils. Un test PostgreSQL a vérifié le report à budget épuisé, la reprise le jour même après libération de crédit, le rejeu après expiration du bail et le réarmement explicite après un refus d’accès.
 
 ## Lot 3 — Préparation des candidats sur corpus complet
 
