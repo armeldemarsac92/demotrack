@@ -263,6 +263,7 @@ internal sealed partial class CanonicalImports(
                 continue;
             logger.LogInformation("Rapport d’audition du Sénat découvert par catalogue {Report} {Outcome}, révision {Revision}. {Count} observations.",
                 report.Url.AbsolutePath, result.Outcome, result.Revision, result.Observations);
+            failed |= result.Outcome == "partial";
             accepted |= result.Outcome == "accepted";
             if (result.BatchId is not null && result.Revision >= summary.Revision)
                 summary = summary with { BatchId = result.BatchId, Revision = result.Revision };

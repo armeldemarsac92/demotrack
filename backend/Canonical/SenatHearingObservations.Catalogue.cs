@@ -92,8 +92,14 @@ internal sealed partial class SenatHearingObservations
             throw new InvalidDataException("La date de dépôt de la couverture diffère de celle du catalogue du Sénat.");
 
         var contents = cover.QuerySelectorAll(".page-content section.section #toc");
-        if (contents.Length == 0 && IsUnpaginatedConferenceReport(cover, reportUrl))
-            return new SenateHearingEdition(scope, null);
+        if (contents.Length == 0)
+        {
+            if (IsUnpaginatedConferenceReport(cover, reportUrl))
+                return new SenateHearingEdition(scope, null);
+            if (ReadIntegralPdfLink(cover, reportUrl, path) is { } pdf)
+                return new SenateHearingEdition(scope,
+                    await ReadPdfAppendixAsync(client, reportUrl, pdf, scope, edition, path, timeout.Token));
+        }
         if (contents is not [var toc] || toc.QuerySelector("li > a[href]") is null)
             throw new InvalidDataException("Le sommaire officiel du rapport du Sénat est introuvable.");
 
@@ -105,7 +111,7 @@ internal sealed partial class SenatHearingObservations
             if (entries.Any(link => PossibleHearingHeading().IsMatch(link.Title) || !IsNativeSectionLink(reportUrl, link.Href)))
                 return new SenateHearingEdition(scope, null);
 
-            var document = SenateDocument(scope, edition, edition.Title, reportUrl, coverBytes);
+            var document = SenateDocument(scope, (edition.Title, edition.Date), edition.Title, reportUrl, coverBytes);
             return new SenateHearingEdition(scope, BuildSnapshot(scope, document, reportUrl, reportUrl, [], edition.Date));
         }
         if (links is not [var appendix] || !TryReadOfficialLink(reportUrl, appendix.Href, out var linked) ||

@@ -63,6 +63,7 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
             if (stored.Outcome == "superseded")
                 return new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1));
 
+            incomplete |= stored.Outcome == "partial";
             if (mentionsLead && stored.Outcome is "accepted" or "unchanged")
                 mentionedScopes.Add(scope);
             else if (stored.Outcome is "accepted" or "unchanged" or "withdrawn")

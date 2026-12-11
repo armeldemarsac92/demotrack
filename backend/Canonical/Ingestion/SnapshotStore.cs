@@ -366,6 +366,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             !await connection.QuerySingleAsync<bool>(new CommandDefinition(HasCurrentScope,
                 new { source = snapshot.Source, scope }, transaction, cancellationToken: cancellationToken)))
             return new SnapshotResult(null, 0, "no-result", 0);
+
         if (bodaccPositionId is { } positionId &&
             !await BodaccMandateStaging.IsCurrentAsync(connection, transaction, positionId, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
@@ -422,6 +423,32 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         if (!rne && await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
+
+        // A PDF fallback can read only part of the roster, so absence alone cannot remove a public affiliation.
+        if (senateHearing is not null && document.Version.StartsWith(SenatHearingObservations.PdfVersionPrefix, StringComparison.Ordinal))
+        {
+            var positions = snapshot.Observations.OfType<PositionObservation>()
+                .Select(position => position.Evidence.ExternalId).ToArray();
+            var preserved = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+                SELECT NOT EXISTS (
+                    SELECT FROM ingestion.source_scope AS current
+                    JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                        = (current.source, current.scope, current.revision)
+                    JOIN ingestion.document AS document ON (document.source, document.id) = (batch.source, batch.document_id)
+                    WHERE (current.source, current.scope) = (@Source, @scope) AND (
+                        NOT starts_with(document.version, @pdfPrefix) OR EXISTS (
+                            SELECT FROM ingestion.observation AS previous
+                            WHERE previous.batch_id = batch.id AND previous.kind = 'position'
+                                AND NOT (previous.external_id = ANY(@positions))
+                                AND EXISTS (SELECT FROM ingestion.public_observation_by_id(previous.id))
+                        )
+                    )
+                )
+                """, new { snapshot.Source, scope, positions, pdfPrefix = SenatHearingObservations.PdfVersionPrefix },
+                transaction, cancellationToken: cancellationToken));
+            if (!preserved)
+                return new SnapshotResult(null, revision, "partial", 0);
+        }
 
         var existing = capturedCatalogue || rne ? null : await connection.QuerySingleOrDefaultAsync<ExistingBatch>(new CommandDefinition(
             """

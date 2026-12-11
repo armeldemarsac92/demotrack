@@ -51,13 +51,14 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     }
 
     private async Task<ObservationSnapshot?> ReadAppendixAsync(HttpClient client, Uri reportUrl, Uri linked,
-        string title, (string Title, DateOnly Date) edition, Match path, CancellationToken token,
+        string title, SenateReportEdition edition, Match path, CancellationToken token,
         string? archiveSession = null)
     {
         var appendixUrl = new Uri(linked.GetLeftPart(UriPartial.Path));
         var appendixBytes = await DownloadAsync(client, appendixUrl, token);
         using var appendix = await ParseAsync(appendixBytes, token);
-        if (ReadEdition(appendix, reportUrl, path, archiveSession) != edition)
+        var appendixEdition = ReadEdition(appendix, reportUrl, path, archiveSession);
+        if ((appendixEdition.Title, appendixEdition.Date) != (edition.Title, edition.Date))
             throw new InvalidDataException("Le titre ou la date de l’annexe diffère du sommaire du Sénat.");
 
         var anchor = linked.Fragment[1..];
@@ -76,7 +77,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             return null;
 
         var scope = $"{path.Groups["report"].Value}:hearings";
-        var document = SenateDocument(scope, edition, $"{edition.Title} — {title}", appendixUrl, appendixBytes, AppendixMappingVersion);
+        var document = SenateDocument(scope, (edition.Title, edition.Date), $"{edition.Title} — {title}", appendixUrl, appendixBytes, AppendixMappingVersion);
         return BuildSnapshot(scope, document, reportUrl, linked, affiliations, edition.Date);
     }
 
@@ -126,7 +127,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         return await new HtmlParser().ParseDocumentAsync(stream, token);
     }
 
-    private static (string Title, DateOnly Date) ReadEdition(IDocument html, Uri reportUrl, Match path,
+    private static SenateReportEdition ReadEdition(IDocument html, Uri reportUrl, Match path,
         string? archiveSession = null)
     {
         var canonical = html.QuerySelectorAll("head link[rel='canonical']");
@@ -154,7 +155,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             throw new InvalidDataException("Le numéro ou la date de dépôt du rapport du Sénat est introuvable.");
         }
 
-        return (Text(titles[0]), date);
+        return new SenateReportEdition(Text(titles[0]), date, deposit.Groups["session"].Value);
     }
 
     private static List<Affiliation> ReadAffiliations(IElement heading, DateOnly depositedOn, CancellationToken token)
@@ -356,8 +357,10 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             var personKey = $"{proofScope}:person:{organizationHash}:{personHash}";
             var positionKey = $"{proofScope}:affiliation:{organizationHash}:{personHash}:{Hash(group.Key.Role)}";
 
-            var locator = affiliation.HearingReference?.AbsoluteUri ??
-                $"{anchor.AbsoluteUri} / dépôt du {date} / paragraphe {affiliation.Paragraph}";
+            var locator = affiliation.PdfLocation is { } pdf
+                ? FormattableString.Invariant($"{document.Url}#page={pdf.Page} / dépôt du {date} / ligne {pdf.Line}")
+                : affiliation.HearingReference?.AbsoluteUri ??
+                    $"{anchor.AbsoluteUri} / dépôt du {date} / paragraphe {affiliation.Paragraph}";
             if (affiliation.HearingOn is { } hearingOn)
                 locator += $" / audition du {hearingOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
             var evidence = new ObservationEvidence(positionKey, locator,
@@ -455,6 +458,8 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
 
+    private sealed record SenateReportEdition(string Title, DateOnly Date, string Session);
+
     private sealed record Affiliation(string Organization, string Name, string Role, int Paragraph, DateOnly? HearingOn,
-        Uri? HearingReference = null);
+        Uri? HearingReference = null, (int Page, int Line)? PdfLocation = null);
 }
