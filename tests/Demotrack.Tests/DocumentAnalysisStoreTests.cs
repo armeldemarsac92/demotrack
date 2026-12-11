@@ -196,10 +196,16 @@ public sealed class DocumentAnalysisStoreTests
             saved.Input with { ReuseKey = otherResponseKey }, token)).Kind);
         Assert.Equal(budget, await connection.QuerySingleAsync<decimal>(
             "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
-        var reused = await StartAsync(store, retried, saved.Input, token);
+        var reused = await StartAsync(store, retried, saved.Input with
+        {
+            ReuseKey = Fingerprint("excerpt-experimental-contract"), AlternateRecoveryReuseKey = saved.Input.ReuseKey,
+            MaySubmit = false
+        }, token);
         Assert.Equal(DocumentAnalysisStartKind.Reuse, reused.Kind);
         Assert.Equal(submittedAttempt.Id, reused.Attempt?.Id);
         Assert.Equal(IncompleteResponse, reused.Attempt?.ResponseJson);
+        Assert.Equal(budget, await connection.QuerySingleAsync<decimal>(
+            "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
         Assert.True(await connection.QuerySingleAsync<bool>("""
             SELECT validation_outcome IS NULL AND validated_at IS NULL AND validation_reason IS NULL
             FROM knowledge.document_analysis_attempt WHERE id = @Id

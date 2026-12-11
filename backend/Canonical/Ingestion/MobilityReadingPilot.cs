@@ -25,6 +25,7 @@ internal sealed class MobilityReadingPilot(IConfiguration configuration, NpgsqlD
     public string? ProjectId => configuration[Section + "ProjectId"];
     public string? Region => configuration[Section + "Region"];
     public bool EuropeanRegion => Region == "Europe";
+    public bool CalibrateRoleEvidence => configuration.GetValue<bool>(Section + "CalibrateRoleEvidence");
     public string? ApiKey => configuration["OPENAI_API_KEY"];
 
     public MobilityAuthorizedTransfer? Authorize(MobilityDocumentReadingDocument document)

@@ -33,17 +33,29 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "unreadable");
 
         var input = excerptInput ?? MobilityDocumentReading.BuildInput(document);
-        var contract = isExcerpt ? MobilityDocumentReading.ExcerptContractVersion : MobilityDocumentReading.ContractVersion;
-        var promptVersion = isExcerpt ? MobilityDocumentReading.ExcerptInstructionVersion : MobilityDocumentReading.InstructionVersion;
+        var calibrateRoleEvidence = isExcerpt && pilot.CalibrateRoleEvidence;
+        var canUseProvider = !calibrateRoleEvidence || claim.Execution == EnrichmentExecution.CommandLine;
+        var (contract, promptVersion) = (isExcerpt, calibrateRoleEvidence) switch
+        {
+            (true, true) => (MobilityDocumentReading.RoleEvidenceContractVersion, MobilityDocumentReading.RoleEvidenceInstructionVersion),
+            (true, false) => (MobilityDocumentReading.ExcerptContractVersion, MobilityDocumentReading.ExcerptInstructionVersion),
+            _ => (MobilityDocumentReading.ContractVersion, MobilityDocumentReading.InstructionVersion)
+        };
         var schemaVersion = isExcerpt ? MobilityDocumentReading.ExcerptSchemaVersion : MobilityDocumentReading.SchemaVersion;
         var reuseKey = ReuseKey(contract, approval, input, pilot.ProjectId, pilot.Region);
+        var alternateRecoveryKey = isExcerpt && claim.ResumeResponse
+            ? ReuseKey(calibrateRoleEvidence ? MobilityDocumentReading.ExcerptContractVersion : MobilityDocumentReading.RoleEvidenceContractVersion,
+                approval, input, pilot.ProjectId, pilot.Region)
+            : null;
         var documentVersion = FormattableString.Invariant($"{MobilityDocumentReading.DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
         var analysisInput = new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,
             contract, promptVersion, schemaVersion,
             catalogueObservationId, opinion.OpinionOn,
-            opinion.ReferenceUrl, document.Sha256, documentVersion, MaySubmit: !string.IsNullOrWhiteSpace(pilot.ApiKey));
+            opinion.ReferenceUrl, document.Sha256, documentVersion,
+            MaySubmit: canUseProvider && !string.IsNullOrWhiteSpace(pilot.ApiKey), AlternateRecoveryReuseKey: alternateRecoveryKey);
         var start = await analyses.BeginAsync(claim, analysisInput, async (connection, transaction, cancellationToken) =>
-            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken), isExcerpt), token);
+            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken),
+                isExcerpt, calibrateRoleEvidence), token);
 
         switch (start.Kind)
         {
@@ -58,7 +70,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             case DocumentAnalysisStartKind.InputTooLarge:
                 return new EnrichmentResult("input-too-large");
             case DocumentAnalysisStartKind.NoProviderAccess:
-                return new EnrichmentResult("openai-access-pending", TimeSpan.FromHours(1));
+                return new EnrichmentResult(canUseProvider ? "openai-access-pending" : "openai-calibration-cli-required", TimeSpan.FromHours(1));
             case DocumentAnalysisStartKind.Withdrawn:
                 return new EnrichmentResult("withdrawn");
             case DocumentAnalysisStartKind.RecoveryInputChanged:
@@ -69,7 +81,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
 
         var attempt = start.Attempt ?? throw new InvalidOperationException("Tentative OpenAI absente.");
         if (start.Kind == DocumentAnalysisStartKind.Submit)
-            return await SubmitAsync(attempt, claim, analysisInput, document, token);
+            return await SubmitAsync(attempt, claim, analysisInput, document, isExcerpt, token);
 
         return attempt.ResponseJson is { } responseJson
             ? await StageProposalAsync(attempt, claim, analysisInput, document, responseJson, token)
@@ -77,7 +89,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
     }
 
     private async Task<EnrichmentResult> SubmitAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
-        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, CancellationToken token)
+        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, bool isExcerpt, CancellationToken token)
     {
         MobilityResponsesReply reply;
         try
@@ -136,7 +148,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
                 if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                 {
                     usageJson = usage.GetRawText();
-                    cost = responses.Cost(usage, input.ContractVersion == MobilityDocumentReading.ExcerptContractVersion);
+                    cost = responses.Cost(usage, isExcerpt);
                 }
             }
         }

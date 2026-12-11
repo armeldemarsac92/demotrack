@@ -193,6 +193,18 @@ public sealed class MobilityDocumentReadingTests
         Assert.True(JsonElement.DeepEquals(numbered.RootElement, providerInput.RootElement.GetProperty("excerpts")));
         Assert.True(JsonElement.DeepEquals(MobilityDocumentReading.BuildSchema([], isExcerpt: true),
             body.RootElement.GetProperty("text").GetProperty("format").GetProperty("schema")));
+
+        var calibrationRequest = Assert.IsType<MobilityResponsesRequest>(
+            client.Prepare(transfer.ExcerptInput!, [], isExcerpt: true, calibrateRoleEvidence: true));
+        using var calibrated = JsonDocument.Parse(calibrationRequest.Json);
+        Assert.Equal(MobilityDocumentReading.RoleEvidenceInstructions, calibrated.RootElement.GetProperty("instructions").GetString());
+        Assert.All(body.RootElement.EnumerateObject().Where(field => field.Name != "instructions"), field =>
+            Assert.True(JsonElement.DeepEquals(field.Value, calibrated.RootElement.GetProperty(field.Name))));
+        Assert.NotEqual(
+            MobilityReadingPilotRun.ReuseKey(MobilityDocumentReading.ExcerptContractVersion, transfer.Approval,
+                transfer.ExcerptInput!, pilot.ProjectId, pilot.Region),
+            MobilityReadingPilotRun.ReuseKey(MobilityDocumentReading.RoleEvidenceContractVersion, transfer.Approval,
+                transfer.ExcerptInput!, pilot.ProjectId, pilot.Region));
     }
 
     [Fact]

@@ -18,8 +18,10 @@ internal static partial class MobilityDocumentReading
 {
     public const string ContractVersion = "hatvp-mobility-observations-v4";
     public const string ExcerptContractVersion = "hatvp-mobility-observations-v4-excerpt";
+    public const string RoleEvidenceContractVersion = ExcerptContractVersion + "-p" + RoleEvidenceInstructionVersion;
     public const string InstructionVersion = "4";
     public const string ExcerptInstructionVersion = "6";
+    public const string RoleEvidenceInstructionVersion = "7";
     public const string SchemaVersion = "6";
     public const string ExcerptSchemaVersion = "7";
     // Document identity persists across provider prompt and schema versions.
@@ -114,6 +116,25 @@ internal static partial class MobilityDocumentReading
         ni projet, empty si la conclusion n'est pas étayée, unreadable si le texte nécessaire est
         illisible, incomplete si un passage manque pour interpréter une fonction ou l'attribuer.
         Seule findings comporte des observations.
+        """;
+
+    public const string RoleEvidenceInstructions = ExcerptInstructions + "\n\n" + """
+        Distingue les épisodes par intitulé, rattachement et période. Relève aussi l'épisode qui
+        précède une série de périodes. Si « les mêmes fonctions » renvoie à un intitulé explicite,
+        reprends cet intitulé et cite aussi son passage d'origine. Une date qui introduit une série
+        de fonctions successives ne fixe pas le jour du changement de titre. Laisse la transition
+        inconnue quand le texte ne la date pas. Un grade ou un corps, seul, n'atteste aucun poste.
+
+        Donne un organization_ref dès que le texte identifie le rattachement de la fonction.
+        Résous « son cabinet », « le même cabinet » et les autres renvois dans les extraits.
+        Cite le passage qui identifie le rattachement. Si le texte distingue les portefeuilles
+        de deux cabinets d'un même responsable, conserve cette distinction et ses termes attestés.
+        Laisse organization_ref à null quand le rattachement reste indéterminé.
+
+        La classification décrit le rôle exercé ou envisagé. Elle ne décrit ni sa modalité
+        temporelle ni un niveau de responsabilité absent du titre. Être membre d'un organe
+        n'atteste pas sa présidence. Choisis un code existant uniquement si son libellé est
+        compatible avec le rôle attesté. À défaut, propose un libellé générique pour ce rôle.
         """;
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);

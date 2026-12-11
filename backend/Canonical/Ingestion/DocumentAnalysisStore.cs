@@ -23,7 +23,7 @@ internal enum DocumentAnalysisStartKind
 
 internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, string ContractVersion, string PromptVersion,
     string SchemaVersion, long CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
-    string DocumentVersion, bool MaySubmit = true)
+    string DocumentVersion, bool MaySubmit = true, string? AlternateRecoveryReuseKey = null)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
 }
@@ -100,6 +100,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             """, new { attemptId, claim.LeaseToken, binding.CatalogueObservationId, binding.Kind, binding.RequestKey,
                 binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion });
 
+        string[] reuseKeys = claim.ResumeResponse && input.AlternateRecoveryReuseKey is { } alternate
+            ? [input.ReuseKey, alternate] : [input.ReuseKey];
         Task<SelectedAttempt?> SelectAsync(string? expectedRequestSha256) =>
             connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition("""
             SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
@@ -114,7 +116,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                          AND origin.lease_expires_at > clock_timestamp()
                    ) AS "OriginLeaseCurrent"
             FROM knowledge.document_analysis_attempt AS attempt
-            WHERE attempt.reuse_key = @ReuseKey AND (
+            WHERE attempt.reuse_key = ANY(@reuseKeys) AND (
                 (@expectedRequestSha256 IS NULL AND attempt.status IN ('submission_started', 'outcome_unknown', 'response_received')) OR
                 (attempt.status = 'permanent_failure' AND attempt.request_sha256 = @expectedRequestSha256))
               AND (NOT @ResumeResponse OR (
@@ -132,7 +134,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             FOR UPDATE OF attempt
             """, new
         {
-            input.ReuseKey, expectedRequestSha256, claim.ResumeResponse, recoveryAttempt,
+            reuseKeys, expectedRequestSha256, claim.ResumeResponse, recoveryAttempt,
             binding.Kind, binding.RequestKey, binding.InputRevision, binding.DocumentaryGeneration,
             binding.CatalogueObservationId, binding.DocumentSha256, binding.DocumentVersion
         }, transaction, cancellationToken: token));
