@@ -447,10 +447,12 @@ internal static class LobbyingDocumentaryIdentityProjection
                knowledge.lobbying_identity_proof_fingerprint(proof.evidence, proof.planned_position_observation_id,
                    proof.planned_organization_observation_id, proof.legal_organization_observation_id,
                    proof.branch_relationship_observation_id) AS proof_fingerprint,
-               proof.identity_dependencies
+               proof.identity_dependencies, registry_person.id AS registry_person_observation_id
         FROM knowledge.stage_lobbying_career_candidates(
             @PublicationSource, @PublicationScope, @PublicationRevision, @PreviousRevision, @Mentions,
-            @governmentRefresh, scope_government_requests => true, record_identity_dependencies => true) AS proof;
+            @governmentRefresh, scope_government_requests => true, record_identity_dependencies => true) AS proof
+        LEFT JOIN LATERAL ingestion.public_observation_by_id(
+            knowledge.lobbying_employer_registry_person(proof.evidence)) AS registry_person ON true;
 
         WITH request_scope AS MATERIALIZED (
             SELECT scope.*, CASE WHEN scope.stage_is_current AND stage.arbitration_initialized
@@ -724,6 +726,11 @@ internal static class LobbyingDocumentaryIdentityProjection
         FROM lobbying_documentary_transitions
         WHERE legal_organization_observation_id IS NOT NULL
         ON CONFLICT DO NOTHING;
+
+        INSERT INTO knowledge.lobbying_employer_registry_person_evidence (transition_id, registry_person_observation_id)
+        SELECT id, registry_person_observation_id
+        FROM lobbying_documentary_transitions
+        WHERE id > @previousTransitionId AND registry_person_observation_id IS NOT NULL;
 
         INSERT INTO knowledge.identity_resolution_dependency (transition_id, supporting_transition_id)
         SELECT recorded.id, support.id
