@@ -70,20 +70,15 @@ public sealed class DocumentAnalysisStoreTests
 
             // A successor cannot send after a process died while the remote outcome was unknown.
             await ExpireLeaseAsync(connection, winner.Claim);
-            var successor = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
+            Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
             var restarted = new DocumentAnalysisStore(dataSource);
-            var uncertain = await restarted.BeginAsync(successor, winner.Input, token);
-            Assert.Equal(DocumentAnalysisStartKind.Unknown, uncertain.Kind);
-            Assert.Equal(attempt.Id, uncertain.Attempt?.Id);
             Assert.Equal(0.40m, await connection.QuerySingleAsync<decimal>(
                 "SELECT reserved_usd FROM knowledge.document_analysis_daily_budget"));
 
-            Assert.True(await queue.FinishAsync(successor, Unknown, token, continuation: attempt.Id.ToString()));
-            Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
             await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", null, token);
             var recovery = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token)) with
                 { Execution = EnrichmentExecution.Worker };
-            Assert.Equal(successor.RequestKey, recovery.RequestKey);
+            Assert.Equal(winner.Claim.RequestKey, recovery.RequestKey);
             await restarted.RecordValidationAsync(attempt.Id, "incomplete", token, "missing_section");
             var resumed = await store.BeginAsync(recovery, winner.Input with { MaySubmit = false }, token);
             Assert.Equal(DocumentAnalysisStartKind.Reuse, resumed.Kind);
@@ -143,7 +138,7 @@ public sealed class DocumentAnalysisStoreTests
             Assert.Equal(DocumentAnalysisStartKind.Submit, corrected.Kind);
             Assert.NotEqual(badBody.Attempt.Id, corrected.Attempt?.Id);
 
-            await VerifyLastLeaseAsync(connection, store, queue, winner.Input.ReuseKey, token);
+            await VerifyLeaseRecoveryAsync(connection, store, queue, winner.Input.ReuseKey, token);
         }
         finally
         {
@@ -151,27 +146,27 @@ public sealed class DocumentAnalysisStoreTests
         }
     }
 
-    private static async Task VerifyLastLeaseAsync(NpgsqlConnection connection, DocumentAnalysisStore store,
+    private static async Task VerifyLeaseRecoveryAsync(NpgsqlConnection connection, DocumentAnalysisStore store,
         EnrichmentQueue queue, string otherResponseKey, CancellationToken token)
     {
-        var saved = await AddJobAsync(connection, "last-lease-saved", attempts: 6);
+        var saved = await AddJobAsync(connection, "response-before-last-lease", attempts: 5);
         var savedInput = saved.Input with { MaximumCostUsd = 0.01m };
         var submitted = await store.BeginAsync(saved.Claim, savedInput, token);
         Assert.Equal(DocumentAnalysisStartKind.Submit, submitted.Kind);
         var submittedAttempt = Assert.IsType<DocumentAnalysisAttempt>(submitted.Attempt);
         await store.RecordResponseAsync(submittedAttempt.Id, Response, "resp_test", "{}", 0.01m, token);
+        // The worker that opened this lease may have predated the continuation write.
+        await connection.ExecuteAsync("""
+            UPDATE knowledge.enrichment_request SET continuation = NULL
+            WHERE kind = @Kind AND request_key = @RequestKey
+            """, saved.Claim);
         await ExpireLeaseAsync(connection, saved.Claim);
         var resumed = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
         Assert.Equal(saved.Claim.RequestKey, resumed.RequestKey);
         Assert.True(resumed.ResumeResponse);
         Assert.Equal(submittedAttempt.Id.ToString(), resumed.Continuation);
+        await ExpireLeaseAsync(connection, resumed);
 
-        Assert.True(await queue.FinishAsync(resumed, "timeout", token, retryable: true));
-        Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
-        await connection.ExecuteAsync("""
-            UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
-            WHERE kind = @Kind AND request_key = @RequestKey
-            """, new { resumed.Kind, resumed.RequestKey });
         var retried = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
         Assert.True(retried.ResumeResponse);
         Assert.Equal(resumed.Continuation, retried.Continuation);
@@ -200,6 +195,29 @@ public sealed class DocumentAnalysisStoreTests
         Assert.Null(regenerated.Continuation);
         Assert.True(await queue.FinishAsync(regenerated, "documented", token));
 
+        var timedOut = await AddJobAsync(connection, "last-lease-timeout", attempts: 6);
+        var timedOutInput = timedOut.Input with { MaximumCostUsd = 0.01m };
+        var timedOutStart = await store.BeginAsync(timedOut.Claim, timedOutInput, token);
+        Assert.Equal(DocumentAnalysisStartKind.Submit, timedOutStart.Kind);
+        var timedOutAttempt = Assert.IsType<DocumentAnalysisAttempt>(timedOutStart.Attempt);
+        await store.RecordResponseAsync(timedOutAttempt.Id, Response, "resp_test", "{}", 0.01m, token);
+        Assert.True(await queue.FinishAsync(timedOut.Claim, "timeout", token, retryable: true));
+        for (var localAttempt = 1; localAttempt <= 2; localAttempt++)
+        {
+            Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
+            await connection.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE kind = @Kind AND request_key = @RequestKey AND next_attempt_at IS NOT NULL
+                """, timedOut.Claim);
+            var replay = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
+            Assert.True(replay.ResumeResponse);
+            Assert.Equal(localAttempt, replay.Attempts);
+            Assert.Equal(timedOutAttempt.Id.ToString(), replay.Continuation);
+            Assert.True(localAttempt == 1
+                ? await queue.FinishAsync(replay, "timeout", token, retryable: true)
+                : await queue.FinishAsync(replay, "documented", token));
+        }
+
         var late = await AddJobAsync(connection, "last-lease-late", attempts: 6);
         var lateInput = late.Input with { MaximumCostUsd = 0.01m };
         var uncertain = await store.BeginAsync(late.Claim, lateInput, token);
@@ -220,8 +238,9 @@ public sealed class DocumentAnalysisStoreTests
         var refused = await AddJobAsync(connection, "last-lease-refused", attempts: 6);
         var failed = await store.BeginAsync(refused.Claim, refused.Input with { MaximumCostUsd = 0.01m }, token);
         Assert.Equal(DocumentAnalysisStartKind.Submit, failed.Kind);
-        await store.RecordFailureAsync(failed.Attempt!.Id, "openai-request-refused", false, token);
         await ExpireLeaseAsync(connection, refused.Claim);
+        Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
+        await store.RecordFailureAsync(failed.Attempt!.Id, "openai-request-refused", false, token);
         Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
         Assert.True(await connection.QuerySingleAsync<bool>("""
             SELECT outcome = 'openai-request-refused' AND continuation IS NULL AND next_attempt_at IS NULL
