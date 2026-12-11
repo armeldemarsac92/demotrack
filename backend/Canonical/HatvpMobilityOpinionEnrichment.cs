@@ -11,9 +11,13 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
 
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
+        var usePilot = pilot.Matches(claim.RequestKey);
+        if (claim.ResumeResponse && !usePilot)
+            return new EnrichmentResult(MobilityReadingPilotRun.RecoveryInputChanged);
+
         var entry = await ReadCatalogueEntryAsync(claim.RequestKey, token);
         if (entry is null)
-            return new EnrichmentResult("catalogue-entry-unavailable", TimeSpan.FromDays(7));
+            return new EnrichmentResult("catalogue-entry-unavailable", claim.ResumeResponse ? null : TimeSpan.FromDays(7));
 
         var evidence = new ObservationEvidence(entry.ExternalId, entry.Locator, "official_record", entry.OpinionOn,
             [entry.ReferenceUrl], Document: new ObservationDocument(entry.DocumentKey, entry.Version, entry.Producer,
@@ -23,7 +27,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         if (!HatvpMobilityOpinionObservations.IsCandidate(opinion))
             return new EnrichmentResult("unsupported");
 
-        if (pilot.Matches(claim.RequestKey))
+        if (usePilot)
             return await pilot.ObserveAsync(opinion, claim, entry.ObservationId, token);
 
         var snapshot = await opinions.ReadAsync(opinion, token);

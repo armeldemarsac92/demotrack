@@ -9,6 +9,8 @@ namespace Demotrack.Canonical.Ingestion;
 internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpMobilityOpinionConnector connector,
     MobilityResponsesClient responses, DocumentAnalysisStore analyses, SnapshotStore snapshots)
 {
+    public const string RecoveryInputChanged = "openai-recovery-input-changed";
+
     public bool Matches(string requestKey) => pilot.Matches(requestKey);
 
     public async Task<EnrichmentResult> ObserveAsync(EthicsOpinionObservation opinion, EnrichmentClaim claim,
@@ -19,18 +21,19 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         {
             var withdrawal = HatvpMobilityOpinionObservations.BuildSnapshot(opinion, unavailable);
             var result = await snapshots.AcceptEvidenceAsync(withdrawal, claim, catalogueObservationId, opinion.OpinionOn, token);
-            return new EnrichmentResult(result.Outcome, TimeSpan.FromDays(7));
+            return new EnrichmentResult(result.Outcome, claim.ResumeResponse ? null : TimeSpan.FromDays(7));
         }
 
         if (document is null || pilot.Authorize(document) is not { } approval)
-            return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
+            return claim.ResumeResponse ? new EnrichmentResult(RecoveryInputChanged)
+                : new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
         if (document.Pages.Any(string.IsNullOrWhiteSpace))
-            return new EnrichmentResult("unreadable");
+            return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "unreadable");
 
         var input = MobilityDocumentReading.BuildInput(document);
         var request = responses.Prepare(input);
         if (request is null)
-            return new EnrichmentResult("input-too-large");
+            return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "input-too-large");
 
         var contract = "hatvp-mobility-observations-v" + MobilityDocumentReading.SchemaVersion;
         var reuseKey = Hash(JsonSerializer.Serialize(new { contract, approval, input, pilot.ProjectId, pilot.Region }));
@@ -54,8 +57,10 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
                 return new EnrichmentResult("openai-access-pending", TimeSpan.FromHours(1));
             case DocumentAnalysisStartKind.Withdrawn:
                 return new EnrichmentResult("withdrawn");
+            case DocumentAnalysisStartKind.RecoveryInputChanged:
+                return new EnrichmentResult(RecoveryInputChanged);
             case DocumentAnalysisStartKind.Superseded:
-                return new EnrichmentResult("superseded", TimeSpan.FromMinutes(1));
+                return new EnrichmentResult("superseded", claim.ResumeResponse ? null : TimeSpan.FromMinutes(1));
         }
 
         var attempt = start.Attempt ?? throw new InvalidOperationException("Tentative OpenAI absente.");
@@ -84,7 +89,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         return stored.Outcome switch
         {
             "accepted" or "unchanged" => new EnrichmentResult("documented", TimeSpan.FromDays(30)),
-            "superseded" => new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1)),
+            "superseded" => new EnrichmentResult(stored.Outcome, claim.ResumeResponse ? null : TimeSpan.FromMinutes(1)),
             _ => new EnrichmentResult(stored.Outcome)
         };
     }
