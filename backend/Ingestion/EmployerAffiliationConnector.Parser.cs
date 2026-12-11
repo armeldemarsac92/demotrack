@@ -11,8 +11,13 @@ internal sealed partial class EmployerAffiliationConnector
     private const string Month = "(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)";
     private const string RoleTitle = "(?:consultant(?:e)?|conseill(?:er|ère)|direct(?:eur|rice)|responsable|chef(?:fe)?|président(?:e)?|chargé(?:e)?|associé(?:e)?|collaborat(?:eur|rice)|juriste|avocat(?:e)?|délégué(?:e)?)";
     private const string RoleModifier = "(?:adjoint(?:e)?|général(?:e)?|exécut(?:if|ive)|principal(?:e)?|senior|junior|juridique|technique|stratégique|chargé(?:e)?)";
+    private const string ModifiedRole = $@"{RoleTitle}(?:[ -]{RoleModifier}){{0,2}}";
     private const string RoleField = @"(?:(?:au pôle|en|de la|du|des|aux|à la|à l'équipe) |(?:de l'|d'))";
     private const string FieldWord = @"[\p{L}\p{M}][\p{L}\p{M}'&-]*";
+    // A compact card supplies no surrounding sentence to distinguish a duty from an organization.
+    private const string TeamRoleField = @"(?:affaires (?:publiques|institutionnelles|européennes)|" +
+        @"relations (?:institutionnelles|publiques|extérieures)|communication(?: interne| externe| institutionnelle)?|" +
+        @"investissements?|stratégie|développement|opérations|finances?)";
     private const string Headings = "h1, h2, h3, h4, h5, h6";
     private const string WebsiteOwner = @"\Apropriétaire(?: du site(?: internet| web)?)? ?: *";
 
@@ -224,10 +229,10 @@ internal sealed partial class EmployerAffiliationConnector
     [GeneratedRegex(@"\A(?:est(?: actuellement)?|occupe (?:actuellement )?le poste de|exerce (?:actuellement )?les fonctions de) ", FrenchText)]
     private static partial Regex PresentStatement();
 
-    [GeneratedRegex($@"\A(?<role>{RoleTitle}(?:[ -]{RoleModifier}){{0,2}}(?: de (?:projet|mission)| {RoleField}{FieldWord}(?: {FieldWord}){{0,7}}?)?)(?: depuis (?<start>[^,.;:!?]{{1,45}}))?(?:(?<comma>, )|[.!?](?= |\z)|\z)", FrenchText, 100)]
+    [GeneratedRegex($@"\A(?<role>{ModifiedRole}(?: de (?:projet|mission)| {RoleField}{FieldWord}(?: {FieldWord}){{0,7}}?)?)(?: depuis (?<start>[^,.;:!?]{{1,45}}))?(?:(?<comma>, )|[.!?](?= |\z)|\z)", FrenchText, 100)]
     private static partial Regex IntroductoryRole();
 
-    [GeneratedRegex($@"\A{RoleTitle}(?:[ -]{RoleModifier}){{0,2}}(?: de (?:projet|mission))?\z", FrenchText, 100)]
+    [GeneratedRegex($@"\A{ModifiedRole}(?: de (?:projet|mission)| {RoleField}{TeamRoleField}(?: (?:et|&) (?:{RoleField})?{TeamRoleField})?)?\z", FrenchText, 100)]
     private static partial Regex TeamCardRole();
 
     [GeneratedRegex(@"\b(?:auparavant|autrefois|ancien(?:ne)?|externe|ex-|futur(?:e)?|indépendant(?:e)?|freelance|chez|auprès|pour|cabinet|groupe|société|entreprise|ministère|association|depuis|jusqu|ne|plus|travaille|travaillait|occupait|exerçait)\b", FrenchText)]

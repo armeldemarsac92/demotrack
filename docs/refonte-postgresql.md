@@ -1956,6 +1956,12 @@ Sur PostgreSQL 18.7 isolé, un verrou de test a suspendu l'extraction d'une dema
 
 Un second essai a mis en attente une édition de l'Assemblée alors qu'un rapprochement HATVP–archives de l'Assemblée était confirmé. Le filtre de réexamen a conservé la demande concernée et laissé un autre dossier poursuivre son traitement. La projection de l'édition a rétabli la preuve parlementaire, puis la demande différée a repris. Cet essai ciblait le filtre SQL et la file avec des pièces synthétiques.
 
+### Intitulés qualifiés dans les cartes d’équipe
+
+Sur le site d’un employeur dont les mentions légales attestent le SIREN, une carte d’équipe au nom exact peut établir un intitulé comme « directrice des affaires publiques et de la communication ». Le lecteur reconnaît les domaines de fonction dans l’intitulé complet. Une désignation d’un autre organisme ou une mention de retraite conduit à un refus. La carte atteste la fonction à la date d’observation. Les dates de début et de publication restent inconnues.
+
+Les nouveaux intitulés ont été qualifiés sur des cartes de test passées par le connecteur, avec contrôle des mentions légales, de l’empreinte et du localisateur de la page. La relecture de pages d’équipes publiques a retrouvé des cartes à intitulés courts et des intitulés qualifiés dans d’autres structures HTML. [Équipe de Taddeo](https://www.taddeo.fr/) · [Équipe du GICAT](https://gicat.com/notre-equipe/)
+
 ## Suites de la livraison
 
 1. Qualifier la réponse réelle du RNE avec un compte habilité, les pièces historiques et les éditions successives des avis, déports et biographies.

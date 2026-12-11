@@ -77,18 +77,23 @@ public sealed class EmployerAffiliationConnectorTests
         Assert.Null(evidence.StartRaw);
     }
 
-    [Fact]
-    public async Task ReadsExactTeamCardAndOwnerRegistrationWithoutInventingDates()
+    [Theory]
+    [InlineData("Consultante senior")]
+    [InlineData("Directrice des affaires publiques")]
+    [InlineData("Directrice des affaires publiques et de la communication")]
+    [InlineData("Responsable de l'investissement")]
+    public async Task ReadsExactTeamCardAndOwnerRegistrationWithoutInventingDates(string title)
     {
-        var (connector, site) = CreateTeamSite();
+        var card = TeamCard.Replace("Consultante senior", title, StringComparison.Ordinal);
+        var (connector, site) = CreateTeamSite(card);
 
         var evidence = Assert.IsType<EmployerAffiliationEvidence>(await ReadAsync(connector));
 
-        Assert.Equal("Consultante senior", evidence.Role);
+        Assert.Equal(title, evidence.Role);
         Assert.Equal("https://atelier.example/legal/", evidence.PublisherDocument.Url);
         Assert.Equal("Mentions légales, paragraphe « Propriétaire », SIRET", evidence.PublisherLocator);
         Assert.Equal("https://atelier.example/#personnes", evidence.ProfileDocument.Url);
-        Assert.Equal(Hash(TeamHome(TeamCard)), evidence.ProfileDocument.Sha256);
+        Assert.Equal(Hash(TeamHome(card)), evidence.ProfileDocument.Sha256);
         Assert.Equal("Rubrique « Notre équipe », carte « Maëlle d'Arcy-Durand », fonction", evidence.ProfileLocator);
         Assert.Equal("2026-04-04T00:00:00.0000000+00:00", evidence.ProfileDocument.CollectedAt);
         Assert.Null(evidence.ProfileDocument.PublishedAt);
@@ -117,6 +122,13 @@ public sealed class EmployerAffiliationConnectorTests
     [Theory]
     [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6></article><article><h6>Camille Dubois</h6><p>Consultante senior</p></article>")]
     [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Consultante externe</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Présidente du MEDEF</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Conseillère à la Commission européenne</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Consultante à la retraite</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Directrice des affaires publiques retraitée</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Directrice des affaires publiques chez un autre employeur</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Directrice des affaires publiques au Parlement européen</p></article>")]
+    [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Directrice des affaires publiques à la retraite</p></article>")]
     [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p>Consultante senior</p></article><article><h6>Maëlle d’Arcy‑Durand</h6><p>Directrice</p></article>")]
     [InlineData("<article><h6>Maëlle d’Arcy‑Durand</h6><p hidden>Consultante senior</p></article>")]
     [InlineData("<article><h6>Camille Dubois</h6><p>Consultante senior</p></article>")]
