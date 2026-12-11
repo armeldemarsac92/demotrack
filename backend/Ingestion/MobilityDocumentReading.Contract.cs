@@ -16,8 +16,8 @@ internal sealed record MobilityPublicPassage(int Page, int StartUtf8Offset, int 
 internal static partial class MobilityDocumentReading
 {
     public const string ContractVersion = "hatvp-mobility-observations-v4";
-    public const string InstructionVersion = "3";
-    public const string SchemaVersion = "5";
+    public const string InstructionVersion = "4";
+    public const string SchemaVersion = "6";
     // Document identity persists across provider prompt and schema versions.
     public const string DocumentVersionPrefix = "responses:2:3:";
 
@@ -49,10 +49,9 @@ internal static partial class MobilityDocumentReading
         ou favorable avec réserves. Pour planned, mets exercise_period à null. Ne transforme jamais un
         projet en exercice effectif.
 
-        Pour chaque position, choisis dans position_types le code qui décrit le mieux la nature de la
-        fonction et mets-le dans position_kind. Mets alors proposed_position_kind à null. Si aucun type
-        ne convient, mets position_kind à null et propose dans proposed_position_kind un libellé générique
-        en français, sans nom de personne ni d'organisation. Pour choisir, tiens compte de l'institution
+        Dans classification, donne le code de position_types qui décrit le mieux la fonction. Si aucun type
+        ne convient, donne dans label un libellé générique en français, sans nom de personne ni
+        d'organisation. Pour choisir, tiens compte de l'institution
         d'exercice. Distingue une fonction de membre du Gouvernement, par exemple secrétaire d'État,
         d'un poste en cabinet ministériel. Un poste en cabinet peut porter sur les affaires parlementaires.
         Distingue-le d'une fonction exercée auprès d'un parlementaire ou d'une affectation administrative.
@@ -134,7 +133,7 @@ internal static partial class MobilityDocumentReading
         // The exporter references the first citation schema from other branches. Responses only accepts references to root definitions.
         var citationSchema = variants.Select(variant => variant!["properties"]!["citations"]!["items"]!.AsObject())
             .First(items => !items.ContainsKey("$ref"));
-        foreach (var variant in variants.ToArray())
+        foreach (var variant in variants)
         {
             variant!["type"] = "object";
             var properties = variant["properties"]!.AsObject();
@@ -148,28 +147,30 @@ internal static partial class MobilityDocumentReading
             if (tag != "position")
                 continue;
 
-            // Both branches keep the same fields, with a different first property for Responses anyOf.
-            variant["required"]!.AsArray().Add(JsonValue.Create("proposed_position_kind"));
-            properties["position_kind"] = new JsonObject { ["type"] = "null" };
+            properties.Remove("position_kind");
             properties.Remove("proposed_position_kind");
-            properties.Insert(0, "proposed_position_kind", new JsonObject { ["type"] = "string", ["minLength"] = 1 });
-            if (types.Count == 0)
-                continue;
-
-            var known = variant.DeepClone();
-            var knownProperties = known["properties"]!.AsObject();
-            knownProperties["proposed_position_kind"] = new JsonObject { ["type"] = "null" };
-            knownProperties.Remove("position_kind");
-            knownProperties.Insert(0, "position_kind", new JsonObject
+            variant["required"]!.AsArray().Add(JsonValue.Create("classification"));
+            var proposal = ClassificationChoice("label", new JsonObject { ["type"] = "string", ["minLength"] = 1 });
+            var known = ClassificationChoice("code", new JsonObject
             {
                 ["type"] = "string",
                 ["enum"] = new JsonArray(types.Select(option => JsonValue.Create(option.Code)).ToArray())
             });
-            variants.Insert(variants.IndexOf(variant), known);
+            properties["classification"] = types.Count == 0
+                ? proposal
+                : new JsonObject { ["anyOf"] = new JsonArray(known, proposal) };
         }
 
         return JsonSerializer.SerializeToElement(schema);
     }
+
+    private static JsonObject ClassificationChoice(string field, JsonObject shape) => new()
+    {
+        ["type"] = "object",
+        ["properties"] = new JsonObject { [field] = shape },
+        ["required"] = new JsonArray(JsonValue.Create(field)),
+        ["additionalProperties"] = false
+    };
 
     private sealed record ReadingInput(string Producer, string OpinionNumber, DateOnly OpinionOn, string Category,
         ReadingPage[] Pages);
@@ -198,6 +199,9 @@ internal static partial class MobilityDocumentReading
 
     private sealed record ReadingPosition(string Id, ReadingCitation[] Citations, string? Uncertainty, string PersonRef,
         string? OrganizationRef, string HolderMention, HolderAttribution Attribution, string Title, string? NormalizedTitle,
-        string? PositionKind, ReadingState State, ExercisePeriod? ExercisePeriod, ReadingDate? StartsOn,
-        ReadingDate? EndsOn, string? ProposedPositionKind = null) : ReadingObservation(Id, Citations, Uncertainty);
+        ReadingState State, ExercisePeriod? ExercisePeriod, ReadingDate? StartsOn, ReadingDate? EndsOn,
+        ReadingPositionClassification? Classification = null, string? PositionKind = null,
+        string? ProposedPositionKind = null) : ReadingObservation(Id, Citations, Uncertainty);
+
+    private sealed record ReadingPositionClassification(string? Code = null, string? Label = null);
 }
