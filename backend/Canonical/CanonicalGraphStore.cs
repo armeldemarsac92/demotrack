@@ -114,6 +114,35 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             return [];
 
         var rows = await ReadProofRowsAsync(root, filter, edgeIds, null, null, token);
+        return await HydrateEdgesAsync(rows, token);
+    }
+
+    public async Task<IReadOnlyList<CanonicalGraphEdge>> ReadTraversalEdgesAsync(
+        IReadOnlyList<CanonicalGraphLink> links, CanonicalGraphFilter filter, CancellationToken token)
+    {
+        if (links.Count == 0)
+            return [];
+
+        var sql = SelectDirection(filter, OutgoingTraversalProofs, IncomingTraversalProofs, AllTraversalProofs);
+        var parameters = new
+        {
+            RootIds = links.Select(link => link.RootId).ToArray(),
+            RootKinds = links.Select(link => link.FromId == link.RootId ? link.FromKind : link.ToKind).ToArray(),
+            SelectedIds = links.Select(link => link.EdgeId).ToArray(),
+            limit = links.Count,
+            filter.RelationshipType,
+            filter.NeighborKind,
+            FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        };
+        var rows = (await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(sql, parameters, transaction,
+            commandTimeout: 2, cancellationToken: token))).AsList();
+        return await HydrateEdgesAsync(rows, token);
+    }
+
+    private async Task<IReadOnlyList<CanonicalGraphEdge>> HydrateEdgesAsync(
+        IReadOnlyList<GraphEdgeRow> rows, CancellationToken token)
+    {
         var mandateRows = rows.Where(row => row.MandateBatchId.HasValue).ToArray();
         var mandates = mandateRows.Length == 0 ? [] : await CanonicalBodaccReads.ReadAsync(connection,
             CanonicalBodaccReads.ForPositionBatches, new
@@ -391,7 +420,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         """;
 
     private static string NeighborQuery(string incidentEdges) => NeighborSelection(incidentEdges) + "\n" + $$"""
-        SELECT {{EdgeColumns}}, proof.edge_id AS ProofEdgeId,
+        SELECT {{EdgeColumns}}, proof.edge_id AS ProofEdgeId, proof.precedence AS ProofPrecedence,
                proof.observation_id AS EvidenceId, proof.fact_kind AS FactKind,
                proof.source, proof.revision, {{DisplayColumns("proof")}},
                proof.assertion_kind AS AssertionKind, proof.locator, observation.external_id AS ObservationKey,
@@ -449,6 +478,34 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             """;
     }
 
+    private static string TraversalProofQuery(string neighborQuery)
+    {
+        var selection = neighborQuery
+            .Replace("@id", "root.id", StringComparison.Ordinal)
+            .Replace("@RootKind", "root.kind", StringComparison.Ordinal)
+            .Replace("@RootName", "visible.display_name", StringComparison.Ordinal)
+            .Replace("@EdgeIds", "root.edge_ids", StringComparison.Ordinal)
+            .Replace("@ExcludeEdgeIds", "'{}'", StringComparison.Ordinal)
+            .Replace("@after", "0", StringComparison.Ordinal)
+            .Replace("@AfterProof", "NULL", StringComparison.Ordinal)
+            .Replace("@ProofLimit", "NULL", StringComparison.Ordinal);
+        return $$"""
+            SELECT detail.*
+            FROM (
+                SELECT id, kind, array_agg(edge_id) AS edge_ids
+                FROM unnest(@RootIds::uuid[], @RootKinds::text[], @SelectedIds::bigint[]) AS wanted(id, kind, edge_id)
+                GROUP BY id, kind
+            ) AS root
+            CROSS JOIN LATERAL (
+                SELECT actual.display_name FROM read_model.identity AS actual WHERE actual.entity_id = root.id LIMIT 1
+            ) AS visible
+            CROSS JOIN LATERAL (
+                {{selection}}
+            ) AS detail
+            ORDER BY detail.EdgeId, detail.ProofPrecedence, detail.ProofEdgeId, detail.EvidenceId
+            """;
+    }
+
     private static string IncidentEdgesForDirection(string localEnd, string otherEnd, bool outgoing, bool includeDetails) =>
         IncidentEdges(localEnd, otherEnd, outgoing, "read_model.graph_edge", includeDetails, ordinary: true) + "\nUNION ALL\n" +
         IncidentEdges(localEnd, otherEnd, outgoing, $"""
@@ -477,6 +534,9 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
     private static readonly string OutgoingLinks = FrontierQuery(OutgoingLinkEdges);
     private static readonly string IncomingLinks = FrontierQuery(IncomingLinkEdges);
     private static readonly string AllLinks = FrontierQuery(OutgoingLinkEdges + "\nUNION ALL\n" + IncomingLinkEdges);
+    private static readonly string OutgoingTraversalProofs = TraversalProofQuery(OutgoingNeighbors);
+    private static readonly string IncomingTraversalProofs = TraversalProofQuery(IncomingNeighbors);
+    private static readonly string AllTraversalProofs = TraversalProofQuery(AllNeighbors);
 
     private sealed class GraphEdgeRow
     {

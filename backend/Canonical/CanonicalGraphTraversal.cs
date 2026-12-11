@@ -6,6 +6,8 @@ internal static class CanonicalGraphTraversal
     public const int MaxNodes = 256;
     public const int MaxEdges = 1000;
     private const int FrontierBatchSize = 8;
+    private const int FirstPathPageSize = 32;
+    private const int NextPathPageSize = 128;
 
     public sealed record Limits(int Depth, int Nodes, int Edges);
     public sealed record Result(IReadOnlyList<CanonicalGraphNode> Nodes,
@@ -22,20 +24,12 @@ internal static class CanonicalGraphTraversal
         Guid? target, CanonicalGraphFilter filter, Limits limits, CancellationToken token)
     {
         var selection = await TraverseAsync(session, new(root.Id, root.Kind), target, filter, limits, token);
+        var edges = (await session.ReadTraversalEdgesAsync(selection.Links, filter, token)).ToDictionary(edge => edge.EdgeId);
         var nodes = new Dictionary<Guid, CanonicalGraphNode> { [root.Id] = root };
-        var edges = new Dictionary<long, CanonicalGraphEdge>();
-
-        // Each read root was discovered by an earlier selected edge or is the initial root.
-        foreach (var group in selection.Links.GroupBy(link => link.RootId))
+        foreach (var link in selection.Links)
         {
-            var selected = await session.ReadSelectedEdgesAsync(nodes[group.Key], filter,
-                group.Select(link => link.EdgeId).ToArray(), token);
-            foreach (var edge in selected)
-            {
-                edges.Add(edge.EdgeId, edge);
-                var neighbor = Other(edge, group.Key);
-                nodes.TryAdd(neighbor.Id, neighbor);
-            }
+            var neighbor = Other(edges[link.EdgeId], link.RootId);
+            nodes.TryAdd(neighbor.Id, neighbor);
         }
 
         return new(selection.NodeIds.Select(id => nodes[id]).ToArray(),
@@ -116,37 +110,52 @@ internal static class CanonicalGraphTraversal
                 frontier.Add(queue.Dequeue());
 
             // Each duplicate accepted at an earlier root in this batch has already consumed an edge slot.
+            var firstPageSize = target.HasValue ? Math.Min(Remaining(), FirstPathPageSize) : Remaining();
             var neighbors = await session.ReadLinksAsync(frontier.Select(visit => visit.Node).ToArray(), filter, 0,
-                limits.Edges - links.Count + 1, edgeIds.ToArray(), token);
+                firstPageSize, edgeIds.ToArray(), token);
             var neighborsByRoot = neighbors.ToLookup(edge => edge.RootId);
             foreach (var current in frontier)
             {
-                foreach (var edge in neighborsByRoot[current.Node.Id])
+                IReadOnlyList<CanonicalGraphLink> page = neighborsByRoot[current.Node.Id].ToArray();
+                var pageSize = firstPageSize;
+                while (page.Count > 0)
                 {
-                    if (!edgeIds.Add(edge.EdgeId))
-                        continue;
+                    foreach (var edge in page)
+                    {
+                        if (!edgeIds.Add(edge.EdgeId))
+                            continue;
 
-                    var neighbor = Other(edge);
-                    var isNew = !discovered.ContainsKey(neighbor.Id);
-                    if (links.Count == limits.Edges || (isNew && nodes.Count == limits.Nodes))
-                        return Incomplete(truncated: true);
+                        var neighbor = Other(edge);
+                        var isNew = !discovered.ContainsKey(neighbor.Id);
+                        if (links.Count == limits.Edges || (isNew && nodes.Count == limits.Nodes))
+                            return Incomplete(truncated: true);
 
-                    links.Add(edge);
-                    if (!isNew)
-                        continue;
+                        links.Add(edge);
+                        if (!isNew)
+                            continue;
 
-                    var visit = new Visit(neighbor, current.Depth + 1, edge);
-                    discovered.Add(neighbor.Id, visit);
-                    nodes.Add(neighbor.Id);
-                    if (neighbor.Id == target)
-                        return TracePath(visit, discovered);
+                        var visit = new Visit(neighbor, current.Depth + 1, edge);
+                        discovered.Add(neighbor.Id, visit);
+                        nodes.Add(neighbor.Id);
+                        if (neighbor.Id == target)
+                            return TracePath(visit, discovered);
 
-                    queue.Enqueue(visit);
+                        queue.Enqueue(visit);
+                    }
+
+                    if (!target.HasValue || page.Count < pageSize)
+                        break;
+
+                    pageSize = Math.Min(Remaining(), NextPathPageSize);
+                    page = await session.ReadLinksAsync([current.Node], filter, page[^1].EdgeId, pageSize,
+                        edgeIds.ToArray(), token);
                 }
             }
         }
 
         return Incomplete(truncated: false);
+
+        int Remaining() => limits.Edges - links.Count + 1;
 
         Selection Incomplete(bool truncated) => target.HasValue
             ? new([], [], Found: false, Truncated: truncated)
