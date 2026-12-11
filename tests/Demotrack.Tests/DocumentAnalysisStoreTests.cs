@@ -13,6 +13,7 @@ public sealed class DocumentAnalysisStoreTests
     private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
     private const string Kind = HatvpMobilityOpinionObservations.Source;
     private const string Response = "{\"id\":\"resp_test\",\"status\":\"completed\"}";
+    private const string Unknown = "openai-outcome-unknown";
 
     [PostgreSqlFact]
     public async Task BudgetConcurrentEtRepriseSurLaReponsePersistée()
@@ -80,19 +81,29 @@ public sealed class DocumentAnalysisStoreTests
             Assert.Equal(0.40m, await connection.QuerySingleAsync<decimal>(
                 "SELECT reserved_usd FROM knowledge.document_analysis_daily_budget"));
 
-            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
-            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
-            var resumed = await store.BeginAsync(successor, winner.Input with { MaySubmit = false }, token);
+            Assert.True(await queue.FinishAsync(successor, Unknown, token, continuation: attempt.Id.ToString()));
+            Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
+            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", null, token);
+            var recovery = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token)) with
+                { Execution = EnrichmentExecution.Worker };
+            Assert.Equal(successor.RequestKey, recovery.RequestKey);
+            await restarted.RecordValidationAsync(attempt.Id, "incomplete", token, "missing_section");
+            var resumed = await store.BeginAsync(recovery, winner.Input with { MaySubmit = false }, token);
             Assert.Equal(DocumentAnalysisStartKind.Reuse, resumed.Kind);
             Assert.Equal(attempt.Id, resumed.Attempt?.Id);
             Assert.Equal(winner.Input.RequestJson, resumed.Attempt?.RequestJson);
             Assert.Equal(Response, resumed.Attempt?.ResponseJson);
+            Assert.Equal("missing_section", resumed.Attempt?.ValidationReason);
+            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
+            await restarted.RecordResponseAsync(attempt.Id, Response, "resp_test", "{}", 0.10m, token);
             Assert.Equal(9.50m, await connection.QuerySingleAsync<decimal>(
                 "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
+            await VerifyReturnedEditionAsync(dataSource, connection, store, recovery, winner.Input, attempt.Id, token);
 
             var retryClaim = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token));
             Assert.Equal(deferred.Claim.RequestKey, retryClaim.RequestKey);
-            Assert.Equal(DocumentAnalysisStartKind.Submit, (await restarted.BeginAsync(retryClaim, deferred.Input, token)).Kind);
+            var retry = await restarted.BeginAsync(retryClaim, deferred.Input, token);
+            Assert.Equal(DocumentAnalysisStartKind.Submit, retry.Kind);
 
             var copy = await AddJobAsync(connection, "copy");
             var compatible = winner.Input with { CatalogueObservationId = copy.Input.CatalogueObservationId,
@@ -104,13 +115,78 @@ public sealed class DocumentAnalysisStoreTests
             await connection.ExecuteAsync("""
                 INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'document', @ReferenceUrl)
                 """, new { Kind, copy.Input.ReferenceUrl });
-            Assert.Equal(DocumentAnalysisStartKind.Superseded, (await store.BeginAsync(copy.Claim, compatible, token)).Kind);
+            Assert.Equal(DocumentAnalysisStartKind.Withdrawn, (await store.BeginAsync(copy.Claim, compatible, token)).Kind);
+            Assert.Equal(Response, (await store.BeginAsync(recovery, winner.Input, token)).Attempt?.ResponseJson);
+
+            var withdrawnAttempt = Assert.IsType<DocumentAnalysisAttempt>(retry.Attempt);
+            await store.MarkUnknownAsync(withdrawnAttempt.Id, token);
+            Assert.True(await queue.FinishAsync(retryClaim, Unknown, token, continuation: withdrawnAttempt.Id.ToString()));
+            await connection.ExecuteAsync("""
+                INSERT INTO ingestion.withdrawal (source, scope, external_id)
+                VALUES (@Kind, 'observation', @Kind || ':' || @RequestKey || ':subject')
+                """, new { Kind, retryClaim.RequestKey });
+            await store.RecordResponseAsync(withdrawnAttempt.Id, Response, "resp_test", "{}", 0.20m, token);
+            Assert.True(await connection.QuerySingleAsync<bool>("""
+                SELECT request_json IS NULL AND response_json IS NULL AND settled_cost_usd = 0.20
+                FROM knowledge.document_analysis_attempt WHERE id = @Id
+                """, new { withdrawnAttempt.Id }));
+            Assert.Null(await queue.ClaimAsync(Kind, Kind, token));
+
+            var refused = await AddJobAsync(connection, "refused");
+            var cheap = refused.Input with { MaximumCostUsd = 0.20m };
+            var badBody = await store.BeginAsync(refused.Claim, cheap, token);
+            Assert.Equal(DocumentAnalysisStartKind.Submit, badBody.Kind);
+            await store.RecordFailureAsync(badBody.Attempt!.Id, "openai-request-refused", false, token);
+            Assert.Equal(badBody.Attempt.Id, (await store.BeginAsync(refused.Claim, cheap, token)).Attempt?.Id);
+            var changed = cheap.RequestJson + " ";
+            var corrected = await store.BeginAsync(refused.Claim, cheap with
+            {
+                RequestJson = changed, RequestSha256 = Fingerprint(changed)
+            }, token);
+            Assert.Equal(DocumentAnalysisStartKind.Submit, corrected.Kind);
+            Assert.NotEqual(badBody.Attempt.Id, corrected.Attempt?.Id);
         }
         finally
         {
             await admin.ExecuteAsync($"DROP DATABASE {settings.Database}");
         }
     }
+
+    private static async Task VerifyReturnedEditionAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
+        DocumentAnalysisStore analyses, EnrichmentClaim claim, DocumentAnalysisInput input, Guid attemptId,
+        CancellationToken token)
+    {
+        SqlMapper.AddTypeHandler(new PostgreSqlDateHandler());
+        var snapshots = new SnapshotStore(dataSource);
+        var documentKey = $"{Kind}:{claim.RequestKey}";
+        var document = new ObservationDocument(documentKey, input.DocumentVersion, "test", "avis test", input.ReferenceUrl,
+            "test", DateTimeOffset.UtcNow, null, input.DocumentSha256);
+        var person = new PersonObservation(new ObservationEvidence(documentKey + ":subject", "Page 1", "official_record",
+            input.OpinionOn, [input.ReferenceUrl]), documentKey + ":subject", "Camille", "Exemple");
+        var edition = new ObservationSnapshot(Kind, document, [person], 1, 0, new Dictionary<string, int>(),
+            PublicationScope: claim.RequestKey);
+        await analyses.RecordValidationAsync(attemptId, "observations", token);
+        var first = await snapshots.AcceptEvidenceAsync(edition, claim, input.CatalogueObservationId, input.OpinionOn,
+            token, attemptId);
+        Assert.Equal("accepted", first.Outcome);
+        var changed = edition with { Document = document with
+        {
+            Sha256 = Fingerprint("correction"), CollectedAt = document.CollectedAt.AddSeconds(1)
+        } };
+        Assert.Equal("accepted", (await snapshots.AcceptEvidenceAsync(changed, claim, input.CatalogueObservationId,
+            input.OpinionOn, token)).Outcome);
+        var returned = edition with { Document = document with { CollectedAt = document.CollectedAt.AddSeconds(2) } };
+        var latest = await snapshots.AcceptEvidenceAsync(returned, claim, input.CatalogueObservationId, input.OpinionOn,
+            token, attemptId);
+        Assert.Equal("accepted", latest.Outcome);
+        Assert.NotEqual(first.BatchId, latest.BatchId);
+        Assert.Equal(latest.BatchId, await connection.QuerySingleAsync<Guid>("""
+            SELECT admitted_batch_id FROM knowledge.document_analysis_binding
+            WHERE attempt_id = @attemptId AND admitted_batch_id IS NOT NULL
+            """, new { attemptId }));
+    }
+
+    private static string Fingerprint(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     private static async Task<(EnrichmentClaim Claim, DocumentAnalysisInput Input)> AddJobAsync(
         NpgsqlConnection connection, string key)
@@ -136,9 +212,9 @@ public sealed class DocumentAnalysisStoreTests
             VALUES (@Kind, @key, 1, 0, @lease, statement_timestamp() + interval '2 minutes', 1)
             """, new { Kind, key, lease });
         var request = $$"""{"input":"{{key}}"}""";
-        var fingerprint = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(request)));
+        var fingerprint = Fingerprint(request);
         return (new(Kind, key, 1, 1, lease, Kind, 0), new(fingerprint, "model", "1", "1", "1", "1", fingerprint,
-            request, 0.40m, observationId, new DateOnly(2026, 3, 5), url, new string('b', 64), "1"));
+            request, 0.40m, observationId, new DateOnly(2026, 3, 5), url, Fingerprint(url), "1"));
     }
 
     private sealed class PostgreSqlFactAttribute : FactAttribute

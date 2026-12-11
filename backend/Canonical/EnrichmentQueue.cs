@@ -9,6 +9,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 {
     private const int LeaseSeconds = 120;
     private const int MaxAttempts = 6;
+    private const string AnalysisUnknown = "openai-outcome-unknown";
 
     public static IReadOnlyDictionary<string, string> CollectionCooldownRoutes { get; } = new Dictionary<string, string>
     {
@@ -48,14 +49,24 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                           + request.analysis_budget_wait_usd <= @DailyLimitUsd
                       OR EXISTS (SELECT FROM knowledge.document_analysis_attempt AS analysis
                                  WHERE analysis.reuse_key = request.analysis_budget_wait_key
-                                   AND analysis.status IN ('submission_started', 'response_received', 'outcome_unknown', 'permanent_failure'))
+                                   AND analysis.status IN ('submission_started', 'response_received', 'outcome_unknown')
+                                   AND analysis.payload_redacted_at IS NULL)
                   ))
+            """ : "";
+        var terminalUnknown = mobility
+            ? "request.next_attempt_at IS NULL AND request.outcome = @AnalysisUnknown"
+            : "false";
+        var responseReady = mobility ? $"""
+                  OR ({terminalUnknown} AND knowledge.document_analysis_response_ready(
+                      request.kind, request.request_key, request.input_revision, request.documentary_generation,
+                      request.continuation))
             """ : "";
         return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition($"""
             WITH {documentaryPriority}candidate AS (
-                SELECT request.kind, request.request_key FROM knowledge.enrichment_request AS request
+                SELECT request.kind, request.request_key, ({terminalUnknown}) IS TRUE AS resume_response
+                FROM knowledge.enrichment_request AS request
                 WHERE request.kind = @Kind AND (request.next_attempt_at <= statement_timestamp()
-                  {budgetReady})
+                  {budgetReady} {responseReady})
                   AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
                   AND NOT EXISTS (
                       SELECT 1 FROM knowledge.enrichment_provider_cooldown
@@ -68,13 +79,15 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 FOR UPDATE OF request SKIP LOCKED
             ), claimed AS (
                 UPDATE knowledge.enrichment_request AS request
-                SET lease_token = CASE WHEN attempts < @MaxAttempts THEN @LeaseToken END,
-                    lease_expires_at = CASE WHEN attempts < @MaxAttempts
+                SET lease_token = CASE WHEN candidate.resume_response OR attempts < @MaxAttempts THEN @LeaseToken END,
+                    lease_expires_at = CASE WHEN candidate.resume_response OR attempts < @MaxAttempts
                         THEN statement_timestamp() + @LeaseSeconds * interval '1 second' END,
-                    next_attempt_at = CASE WHEN attempts < @MaxAttempts THEN next_attempt_at END,
-                    outcome = CASE WHEN attempts >= @MaxAttempts THEN 'lease_expired' ELSE outcome END,
-                    continuation = CASE WHEN attempts < @MaxAttempts THEN continuation END,
-                    attempts = LEAST(attempts + 1, @MaxAttempts),
+                    next_attempt_at = CASE WHEN candidate.resume_response THEN statement_timestamp()
+                        WHEN attempts < @MaxAttempts THEN next_attempt_at END,
+                    outcome = CASE WHEN candidate.resume_response THEN NULL
+                        WHEN attempts >= @MaxAttempts THEN 'lease_expired' ELSE outcome END,
+                    continuation = CASE WHEN NOT candidate.resume_response AND attempts < @MaxAttempts THEN continuation END,
+                    attempts = CASE WHEN candidate.resume_response THEN 1 ELSE LEAST(attempts + 1, @MaxAttempts) END,
                     analysis_budget_wait_usd = NULL,
                     analysis_budget_wait_key = NULL
                 FROM candidate
@@ -89,7 +102,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             """, new
         {
             Kind = kind, Provider = provider, UseCollectionCooldown = UsesCollectionCooldown(provider),
-            DocumentAnalysisStore.DailyLimitUsd,
+            DocumentAnalysisStore.DailyLimitUsd, AnalysisUnknown,
             LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
         },
             cancellationToken: cancellationToken));
@@ -124,7 +137,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                     continuation = CASE
                         WHEN NOT locked.current_input THEN NULL
                         WHEN @Retryable AND attempts < @MaxAttempts THEN COALESCE(@Continuation, continuation)
-                        WHEN NOT @Retryable AND @NextAttemptAt IS NOT NULL THEN @Continuation
+                        WHEN NOT @Retryable AND (@NextAttemptAt IS NOT NULL OR @Outcome = @AnalysisUnknown) THEN @Continuation
                     END,
                     lease_token = NULL,
                     lease_expires_at = NULL
@@ -150,7 +163,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             {
                 claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration,
                 claim.Provider, MaxAttempts, UseCollectionCooldown = UsesCollectionCooldown(claim.Provider),
-                Outcome = outcome, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
+                Outcome = outcome, AnalysisUnknown, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
                 RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds,
                 Continuation = continuation
             }, cancellationToken: cancellationToken));
