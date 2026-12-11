@@ -35,6 +35,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     public const string Source = "jorf";
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
     internal const int ExtractionVersion = 26;
+    // Version 26 only changes the daily archive reader.
+    internal const int MinimumStockExtractionVersion = 25;
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
