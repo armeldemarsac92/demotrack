@@ -535,7 +535,15 @@ Au premier essai, OpenAI retrouve les 51 bénéficiaires du ministère de la Jus
 
 La consigne révisée coûte 0,067160 USD sur quatre appels. Les essais terminés coûtent ensemble 0,122882 USD. Une tentative sans réponse exploitable conserve 0,135130 USD de réservation et n’a pas été relancée. Le relevé agrégé et les empreintes des entrées sont dans `jorf-responses-qualification.tsv`.
 
-Le résultat est meilleur sur ces actes. La simplification se mesure sur le chemin utilisé par les collectes de stock et les éditions quotidiennes, après retrait de la lecture sémantique remplacée. L’essai utilise le client Responses et le budget commun. Le JORF utilise encore le parseur dans les imports. Le raccordement au chemin partagé doit reprendre les corrections et les retraits d’articles, ainsi que l’identité des mesures déjà publiées.
+#### Import JORF avec la file documentaire
+
+L’interprétation 27 capture les articles de mesure après vérification de leur appartenance au texte officiel. PostgreSQL conserve l’archive préparée et les articles en attente. Le worker réutilise la file documentaire et son budget partagé. L’archive entre dans le même chemin d’acceptation et de projection que l’interprétation 26 lorsque toutes ses lectures sont disponibles. Un retrait fournisseur prend effet dès la collecte de son manifeste.
+
+Sur une base isolée, un stock de référence conserve sa preuve pendant l’attente d’une édition quotidienne. Au plafond de 10 USD, la demande reste en file avec zéro soumission. Le rejeu des réponses collectées le 8 décembre publie 17 décisions supplémentaires. Une édition ultérieure retire huit décisions avant la fin de ses propres analyses. La liaison de la réponse retirée est révoquée et son contenu expurgé. Le rejeu de l’édition précédente laisse les huit décisions retirées.
+
+Un appel réel dans le budget commun a ensuite traité un article du stock pour un maintien en détachement. PostgreSQL conserve la réponse. La décision projetée reprend l’identifiant historique et la date d’effet du 1ᵉʳ septembre 2025. Le rejeu retourne la même édition. L’unique appel coûte 0,002920 USD. [Arrêté de maintien](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000052143740)
+
+Le parcours 27 s’active en qualification avec `Canonical__JorfResponses__Enabled=true`. L’interprétation 26 reste utilisée par défaut. Le rejeu du stock complet et le retrait du parseur historique restent nécessaires pour établir la simplification du parcours entier.
 
 ## Lot 6 — Traitement différé par Batch
 

@@ -73,7 +73,6 @@ internal static class CanonicalHost
 
         services.AddSingleton<SenatAgasConnector>();
         services.AddSingleton<CanonicalSenatAgas>();
-        services.AddSingleton<JorfConnector>();
         services.AddSingleton<HatvpParliamentReferences>();
         services.AddSingleton<CanonicalHatvpParliamentIdentity>();
         services.AddSingleton<HatvpMunicipalRegistryConnector>();
@@ -86,11 +85,9 @@ internal static class CanonicalHost
         services.AddSingleton<ParliamentVoteObservations>();
         services.AddSingleton<AmendmentsConnector>();
         services.AddSingleton<ParliamentAmendmentObservations>();
-        services.AddSingleton<JorfObservations>();
         InpiConnector.AddClient(services);
         services.AddSingleton<InpiConnector>();
         services.AddSingleton<CanonicalRneObservations>();
-        services.AddSingleton<JorfCatalogueReader>();
         services.AddSingleton<CanonicalImports>();
     }
 
@@ -113,6 +110,10 @@ internal static class CanonicalHost
         services.AddSingleton<MobilityResponsesClient>();
         services.AddSingleton<DocumentAnalysisStore>();
         services.AddSingleton<DocumentResponsesRun>();
+        services.AddSingleton<JorfConnector>();
+        services.AddSingleton<JorfObservations>();
+        services.AddSingleton<JorfCatalogueReader>();
+        services.AddSingleton<JorfArchiveMeasures>();
         services.AddSingleton<ConceptDecisionsClient>();
         services.AddSingleton<ConceptDecisionStore>();
         services.AddSingleton<ConceptDecisionEnrichment>();
@@ -131,6 +132,7 @@ internal static class CanonicalHost
         services.AddSingleton<IEnrichmentProvider, BodaccMandateEnrichment>();
         services.AddSingleton<IEnrichmentProvider, HatvpMobilityOpinionEnrichment>();
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<ConceptDecisionEnrichment>());
+        services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<JorfArchiveMeasures>());
         services.AddSingleton<IEnrichmentProvider, EmployerAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider, SenateAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<SenateHearingAnalysisEnrichment>());

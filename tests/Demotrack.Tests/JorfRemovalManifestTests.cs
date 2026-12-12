@@ -62,6 +62,71 @@ public sealed class JorfRemovalManifestTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CaptureRetainsOnlyMatchedMeasureArticlesWithAllSegments(bool stock)
+    {
+        const string title = "Arrêté portant délégation de signature";
+        const string individual = "Délégation est donnée à Mme Ana MOREL, à l’effet de signer les décisions.";
+        const string alternate = "Mme Léa PETIT reçoit délégation pour signer les actes de la direction.";
+        const string otherArticleId = "JORFARTI000000000003";
+        const string chronicle = $"""
+            <META_TEXTE_CHRONICLE><CID>{TextId}</CID><DATE_PUBLI>2026-12-10</DATE_PUBLI></META_TEXTE_CHRONICLE>
+            """;
+        var prefix = stock ? "jorf/global/" : Edition + "/jorf/global/";
+        var structurePath = $"texte/struct/JORF/TEXT/{TextId}.xml";
+        var versionPath = $"texte/version/JORF/TEXT/{TextId}.xml";
+        var articlePath = ArticlePath + ".xml";
+        var otherArticlePath = $"article/JORF/ARTI/{otherArticleId}.xml";
+        var archive = Gzip(Tar(
+            Xml(structurePath, $"""
+                <TEXTELR>{Meta(TextId, structurePath, $"<META_SPEC>{chronicle}</META_SPEC>")}<STRUCT>
+                  <LIEN_ART id="{ArticleId}"/><LIEN_ART id="{otherArticleId}"/>
+                </STRUCT></TEXTELR>
+                """),
+            Xml(versionPath, $"""
+                <TEXTE_VERSION>{Meta(TextId, versionPath, $"""
+                    <META_SPEC>{chronicle}<META_TEXTE_VERSION><TITREFULL>{title}</TITREFULL></META_TEXTE_VERSION></META_SPEC>
+                    """)}</TEXTE_VERSION>
+                """),
+            Xml(articlePath, Article(ArticleId, articlePath, title)),
+            Xml(otherArticlePath, Article(otherArticleId, otherArticlePath, "Arrêté portant maintien en détachement"))));
+
+        var connector = new JorfConnector(new ArchiveClientFactory(archive), TimeProvider.System);
+        var edition = new JorfStockEdition($"Freemium_jorf_global_{Edition}.tar.gz", new DateTime(2026, 12, 10));
+        var legacy = await Read();
+        var captured = await Read(captureMeasureArticles: true);
+
+        Assert.Null(legacy.MeasureArticles);
+        Assert.Equal(individual, Assert.Single(Assert.Single(legacy.Acts).Facts).Excerpt);
+        var measure = Assert.Single(captured.MeasureArticles!);
+        Assert.Equal((TextId, ArticleId, prefix + articlePath, title, "delegation_signature"),
+            (measure.TextId, measure.ArticleId, measure.Path, measure.Title, measure.Kind));
+        Assert.Equal([individual, alternate], measure.Segments);
+        Assert.Equal(TextId, Assert.Single(captured.Acts).JorfText);
+        Assert.Empty(captured.Acts[0].Facts);
+        Assert.Equal(legacy.ReplacedArticles, captured.ReplacedArticles);
+
+        Task<JorfSnapshot> Read(bool captureMeasureArticles = false) => stock
+            ? connector.ReadFullStockAsync(CancellationToken.None, edition, captureMeasureArticles)
+            : connector.ReadAsync($"JORF_{Edition}.tar.gz", CancellationToken.None, captureMeasureArticles);
+
+        (string, byte[]) Xml(string path, string xml) => (prefix + path, Encoding.UTF8.GetBytes(xml));
+        static string Meta(string id, string path, string spec = "") => $"""
+            <META><META_COMMUN><ID>{id}</ID><ORIGINE>JORF</ORIGINE><URL>{path}</URL><NATURE>ARRETE</NATURE>
+            </META_COMMUN>{spec}</META>
+            """;
+        static string Article(string id, string path, string articleTitle) => $"""
+            <ARTICLE>{Meta(id, path)}
+              <CONTEXTE><TEXTE cid="{TextId}" nature="ARRETE" date_publi="2026-12-10">
+                <TITRE_TXT id_txt="{TextId}">{articleTitle}</TITRE_TXT>
+              </TEXTE></CONTEXTE>
+              <BLOC_TEXTUEL><CONTENU><p>{individual}</p><p>{alternate}</p></CONTENU></BLOC_TEXTUEL>
+            </ARTICLE>
+            """;
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData(ContainerRemoval)]
     [InlineData(ArticleRemoval + "\njorf/global/unknown/" + ArticleId)]
@@ -141,6 +206,6 @@ public sealed class JorfRemovalManifestTests
     private sealed class ArchiveHandler(byte[] archive) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(archive) });
+            Task.FromResult(new HttpResponseMessage { RequestMessage = request, Content = new ByteArrayContent(archive) });
     }
 }

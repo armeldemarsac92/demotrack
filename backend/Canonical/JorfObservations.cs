@@ -16,9 +16,17 @@ internal sealed class JorfObservations(JorfConnector connector)
     public async Task<ObservationSnapshot> ReadAsync(string selector, CancellationToken token,
         JorfStockEdition? stockEdition = null)
     {
-        var snapshot = selector == "stock"
-            ? await connector.ReadFullStockAsync(token, stockEdition)
-            : await connector.ReadAsync(selector, token);
+        var snapshot = await ReadArchiveAsync(selector, token, stockEdition);
+        return BuildSnapshot(snapshot, token);
+    }
+
+    internal Task<JorfSnapshot> ReadArchiveAsync(string selector, CancellationToken token,
+        JorfStockEdition? stockEdition, bool captureMeasureArticles = false) => selector == "stock"
+        ? connector.ReadFullStockAsync(token, stockEdition, captureMeasureArticles)
+        : connector.ReadAsync(selector, token, captureMeasureArticles, stockEdition);
+
+    internal static ObservationSnapshot BuildSnapshot(JorfSnapshot snapshot, CancellationToken token)
+    {
         if (snapshot.Stock is not null && (snapshot.Texts == 0 || snapshot.Articles == 0))
         {
             throw new InvalidDataException("Le flux JORF n’a fourni aucun document exploitable.");
@@ -28,7 +36,8 @@ internal sealed class JorfObservations(JorfConnector connector)
         var document = snapshot.Document;
         var archiveDate = ReadDate(document.PublishedAt!);
         var collectedAt = DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture);
-        var version = FormattableString.Invariant($"rules:{JorfConnector.ExtractionVersion}:{snapshot.Stock?.Selector ?? "daily"}");
+        var extraction = snapshot.MeasureArticles is null ? JorfConnector.ExtractionVersion : JorfArchiveMeasures.ExtractionVersion;
+        var version = FormattableString.Invariant($"rules:{extraction}:{snapshot.Stock?.Selector ?? "daily"}");
         var observations = new List<Observation>();
         var occurrences = new Dictionary<string, (JorfAct Act, JorfFact Fact)>(StringComparer.Ordinal);
         var received = 0;
@@ -64,7 +73,7 @@ internal sealed class JorfObservations(JorfConnector connector)
             }
         }
 
-        return new ObservationSnapshot(SourceKey,
+        return new ObservationSnapshot(JorfConnector.Source,
             new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
                 document.Url, document.License, collectedAt, archiveDate, document.Sha256, snapshot.ProviderUpdatedAt),
             observations, received, Rejected: 0, MinimumCoverage: snapshot.Stock is null ? DailyCoverage : StockCoverage,

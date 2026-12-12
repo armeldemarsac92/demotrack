@@ -180,7 +180,7 @@ internal sealed class CanonicalCollectionWorker(
                         CanonicalImports.ParseHearingPublicationWindow(selector).HasValue,
                     _ => false
                 };
-                var retry = result.Outcome == "catch-up" ? options.PollInterval
+                var retry = result.Outcome is "catch-up" or "analysis-pending" ? options.PollInterval
                     : retryable ? RetryDelay(lease.Attempts) : null;
                 var verified = result.Outcome is "accepted" or "unchanged" or "no-result" or "withdrawn" or "superseded";
                 var deferred = retryable && retry is null && (archive is not null || recent is not null);

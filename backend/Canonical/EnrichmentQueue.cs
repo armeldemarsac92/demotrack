@@ -64,7 +64,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var mobility = kind == HatvpMobilityOpinionObservations.Source;
-        var documentAnalysis = mobility || kind == SenatHearingObservations.Source;
+        var documentAnalysis = DocumentAnalysisStore.IsDocumentAnalysis(kind);
         var conceptDecision = kind == ConceptDecisionStore.Kind;
         var openAi = documentAnalysis || conceptDecision;
         var correlatedAnalysis = conceptDecision ? CorrelatedConceptDecision : CorrelatedAnalysis;
@@ -165,7 +165,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         string? continuation = null)
     {
         var retrySeconds = retryable ? Math.Min(900, 60 * (1 << (claim.Attempts - 1))) : 0;
-        var documentAnalysis = claim.Kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source;
+        var documentAnalysis = DocumentAnalysisStore.IsDocumentAnalysis(claim.Kind);
         var conceptDecision = claim.Kind == ConceptDecisionStore.Kind;
         var correlatedAnalysis = conceptDecision ? CorrelatedConceptDecision : CorrelatedAnalysis;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);

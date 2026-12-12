@@ -38,6 +38,8 @@ internal sealed record DocumentAnalysisStart(DocumentAnalysisStartKind Kind, Doc
 internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 {
     public const string BudgetDeferredOutcome = OpenAiBudget.DeferredOutcome;
+    internal static bool IsDocumentAnalysis(string kind) =>
+        kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source or JorfConnector.Source;
 
     public async Task<string> QueueSenateDocumentAsync(ObservationDocument document, string[] aliases,
         byte[] fingerprint, CollectionLease? collectionLease, CancellationToken token)
@@ -98,7 +100,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         var supported = claim.Kind switch
         {
             HatvpMobilityOpinionObservations.Source => input.CatalogueObservationId.HasValue && input.InputDocumentId is null,
-            SenatHearingObservations.Source => input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
+            SenatHearingObservations.Source or JorfConnector.Source =>
+                input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
                 && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 },
             _ => false
         };
