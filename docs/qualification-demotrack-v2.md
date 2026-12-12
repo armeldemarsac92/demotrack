@@ -938,6 +938,33 @@ La migration 357 avait fait perdre la recherche indexée de l’organisation dan
 
 Après application des migrations, l’API de la copie renvoie HTTP 200 avec douze positions de chronologie et une transition privée vers publique. Les premiers appels prennent respectivement 662 ms et 493 ms. Les requêtes suivantes reprennent la réponse Redis en 8 ms et 2 ms.
 
+### Charge combinée sur la copie intégrale
+
+Le scénario k6 utilise la copie restaurée et analysée de `demotrack_full_qualification` avec les migrations 001 à 359. Le poste de qualification a 16 processeurs logiques. PostgreSQL héberge une base dédiée à l’essai. L’API, le worker, RabbitMQ et Redis utilisent des instances ou connexions locales dédiées. L’API garde 16 lectures actives et quatre en attente. Le mode `private-to-public` renvoie une transition positive. [Scénario k6](qualification-lectures.k6.js)
+
+Les trois paliers API seule durent chacun 60 s puis laissent finir les itérations en cours. Ils servent **120**, **1 190** et **5 956** réponses HTTP 200, soit 1,83, 17,92 et 89,14 réponses par seconde. Redis sert respectivement 100, 1 170 et 5 936 réponses. Le palier combiné à dix utilisateurs sert **120 réponses HTTP 200** sur les 60 premières secondes, puis 357 sur l’ensemble des 180 s. Redis sert 185 des 357 réponses. Aucun palier ne relève de refus HTTP, d’erreur HTTP ou d’expiration.
+
+| Lecture | API seule, 10 | API seule, 100 | API seule, 500 | Combiné, 10 |
+|---|---:|---:|---:|---:|
+| Fiche personne | 2 / 23,5 / 31,9 | 2 / 3 / 11,5 | 1 / 2 / 3 | 2,5 / 17,2 / 18,6 |
+| Fiche organisation | 2 / 16,8 / 18,6 | 2 / 3 / 12 | 1 / 2 / 3 | 3 / 16,6 / 20 |
+| Recherche textuelle | 2 / 26,6 / 30,1 | 2 / 2 / 15,2 | 1 / 2 / 5 | 2 / 24,2 / 25 |
+| Chronologie | 2 / 86,6 / 122,1 | 2 / 3 / 43,2 | 1 / 2 / 8,1 | 2 / 68,2 / 79,2 |
+| Relations directes | 2 / 46,5 / 56,5 | 2 / 3 / 23,7 | 1 / 2 / 3 | 27 / 42,2 / 51,2 |
+| Expansion | 2 / 120,3 / 170,5 | 2 / 3 / 60,2 | 1 / 2 / 4,4 | 2 / 81,2 / 89,3 |
+| Multicritère | 2 / 301,6 / 340,3 | 2 / 4,7 / 200,8 | 1 / 3 / 59,7 | 91 / 249 / 264,8 |
+| Chemin borné | 2 / 58,2 / 86 | 2 / 2,8 / 23,5 | 1 / 2 / 3 | 2 / 46 / 62,4 |
+| Employeurs communs | 2 / 438,8 / 515,8 | 2 / 3 / 297 | 1 / 2 / 186,6 | 137,5 / 564,5 / 575,6 |
+| Transition privée vers publique | 2 / 254,7 / 266,1 | 2 / 3 / 483,5 | 1 / 2 / 42,8 | 196 / 364 / 391,9 |
+
+Chaque cellule donne p50, p95 et p99 en millisecondes, côté client. Le palier combiné fournit 35 à 36 mesures par route. Le palier API seule à 500 en fournit 589 à 604. Sur le poste, le pic CPU utilisateur et système échantillonné toutes les deux secondes passe de 12 % au palier API seule à 500 à 26 % pour le scénario combiné à dix. Les maxima RSS des processus de qualification atteignent 215 Mio pour l’API et 166 Mio pour le worker pendant la campagne.
+
+Le collecteur admet l’édition DILA du 12 décembre 2026 avec 38 021 observations, à partir de 28 885 entrées reçues dont 1 964 rejetées. Son empreinte de JSON concorde avec celle de l’export archivé. Le worker publie le lot via RabbitMQ et rapporte le reçu `canonical_identity` 51,919 s après l’admission. L’événement produit 54 confirmations nominales et neuf confirmations d’affiliation, et supplante les décisions correspondantes de l’édition précédente. Les cinq rapprochements Assemblée–DILA de référence conservent leurs identités et une preuve visible. [Référentiel DILA](https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat)
+
+L’enrichissement d’une unité légale par l’Annuaire des entreprises démarre pendant que la projection DILA attend son reçu. Il confirme l’unité et réutilise le résultat déjà enregistré. Le collecteur JORF met en file 41 articles de l’archive quotidienne `JORF_20261212-004531.tar.gz`. Le journal comptabilise zéro tentative OpenAI. [Annuaire des entreprises](https://www.data.gouv.fr/dataservices/api-recherche-entreprises) · [Archives JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
+
+Une nouvelle arête DILA répond HTTP 200 sous charge. Le retrait par la CLI rend sa preuve inaccessible en HTTP 404 alors que la même charge est encore active. La réponse de la preuve indépendante de l’Assemblée reste identique. À la fin du scénario, la file de publication compte zéro envoi en attente et zéro échec. Les 41 articles JORF restent différés pendant l’essai. Les archives officielles et le relevé des demandes sont conservés pour le rejeu. La copie de qualification a été supprimée après l’export des mesures. Les paliers combinés à 100 et 500 utilisateurs, les mesures prolongées à 200 lectures par route sur les petits paliers et la mesure des débits de production restent ouverts.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
