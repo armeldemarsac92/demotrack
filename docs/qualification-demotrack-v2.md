@@ -930,6 +930,14 @@ Sur la copie intégrale, l’ancienne requête de l’annuaire examinait 7 911
 
 La comparaison SQL sur cette copie retrouve les mêmes lignes, dans le même ordre, avant et après le curseur. Le retrait d’un rattachement fait apparaître l’ancien enfant au premier niveau, le retrait de la preuve d’une organisation masque cette organisation, et le retrait de l’édition donne une liste vide. Les deux requêtes produisent le même résultat dans les trois cas. Les retraits de qualification ont été annulés dans la transaction.
 
+### Chronologie et preuves BODACC sur la copie restaurée
+
+Un premier palier de 60 s à dix utilisateurs sur le corpus complet restauré sert 74 réponses HTTP 200 et 19 réponses HTTP 500. Les neuf demandes de chronologie et les dix recherches de transition privée vers publique dépassent leur délai. Le scénario contient une transition positive et le worker est arrêté pendant ce palier.
+
+La migration 357 avait fait perdre la recherche indexée de l’organisation dans la vue des positions. La migration 359 borne cette lecture par l’identité de l’organisation de la position. La chronologie du témoin retrouve les mêmes douze lignes, dont une sans organisation, et la même deuxième page au curseur. L’exécution SQL prend environ 72 ms sur les deux bases. La migration 358 commence la lecture des mandats BODACC par la clé HATVP de la position courante. Sur la base source, les deux preuves sont identiques avant et après. Sur la copie, le retrait temporaire d’une annonce commune masque les deux preuves BODACC qui en dépendent. Elles reviennent après annulation. [Migration 358](../backend/Canonical/Migrations/358_lookup_career_bodacc_proofs_by_position.sql) · [Migration 359](../backend/Canonical/Migrations/359_lookup_position_organization_by_identity.sql)
+
+Après application des migrations, l’API de la copie renvoie HTTP 200 avec douze positions de chronologie et une transition privée vers publique. Les premiers appels prennent respectivement 662 ms et 493 ms. Les requêtes suivantes reprennent la réponse Redis en 8 ms et 2 ms.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
