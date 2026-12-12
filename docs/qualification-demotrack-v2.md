@@ -634,6 +634,8 @@ Le worker peut utiliser Batch pour le stock de délégations de signature. Postg
 
 Le rejeu PostgreSQL du worker avec les six réponses réelles simule la perte des accusés de réception du téléversement et de la création du lot. Les deux reprises retrouvent les mêmes ressources. Un résultat temporairement indisponible est relu. Le résultat partiel conserve les lignes terminées et seule la ligne explicitement expirée repart en file. Le résultat d’un article retiré est comptabilisé et expurgé. Le stock est ensuite projeté par son parcours habituel et les fichiers du lot sont supprimés.
 
+Le pilote suivant traite deux autres articles DILA avec le worker et le projet de qualification. Un garde-fou du pilote interrompt le premier passage avant tout appel distant. Le client Batch téléverse une fois le manifeste vérifié, puis le worker redémarré retrouve ce fichier, crée le lot, lit les réponses et règle les deux tentatives. Chaque article fournit une délégation et atteint l’état `analysis-ready`. Le lot coûte 0,002570 USD sur 0,11118375 USD réservés dans le journal commun. La création, le traitement et la suppression prennent 27 min 8 s. Les fichiers d’entrée et de sortie répondent HTTP 404 après suppression. Les deux décisions restent en qualification avant publication.
+
 ## Lot 7 — Lectures du graphe
 
 Le voisinage, l’expansion, le chemin et les voisins communs renvoient les arêtes en résumé. Les parcours en largeur sélectionnent les arêtes publiques par groupes de huit nœuds, dans l’ordre du parcours et dans la limite du budget restant. Chaque résumé conserve les libellés, les périodes et le signalement des dates contradictoires.
@@ -836,3 +838,14 @@ Une archive de qualification indépendante, restaurée et mise à jour, contient
 Sur l’archive positive, le rejeu SQL à chaud passe de 7,37 à 6,60 s pour les recherches comparées. La réponse HTTP des cinq parcours est identique. Un appel à chaud passe de 3,09 à 2,81 s, sur la même API locale. Les paliers combinés restent à mesurer après cette migration.
 
 Sur la copie intégrale, un palier local à 100 utilisateurs avec le scénario courant sert 1 132 réponses HTTP 200 et relève zéro erreur HTTP. Le débit mesuré est de 16,64 requêtes par seconde, avec un p95 global de 1,45 s. Le p95 de la route cabinet-vers-lobbying atteint 2,38 s, celui des employeurs communs 851 ms et celui de l’expansion 344 ms. La recherche cabinet-vers-lobbying renvoie zéro parcours sur cette copie. L’archive positive ci-dessus qualifie la lecture des résultats, et ce palier mesure la charge sur l’API seule. La preuve témoin reste en HTTP 200 et les empreintes des 11 retraits et des 182 faits datés concordent avant et après.
+
+### Charge avec cinq parcours et publication concurrente
+
+Une deuxième copie contient cinq parcours de cabinet avec preuves HATVP et registre des représentants d’intérêts. L’API, PostgreSQL, le worker et RabbitMQ fonctionnent dans un réseau local isolé. Le scénario k6 utilise des identifiants présents dans cette archive pour la fiche personne, la fiche organisation et l’exploration du graphe. PostgreSQL analyse toutes les tables après la restauration.
+
+| Utilisateurs | Réponses 200 | Réponses 429 | Réponses 500 | p95 des parcours de cabinet | p95 de l’expansion |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 893 | 141 | 1 | 7,51 s | 786 ms |
+| 500 | 914 | 4 818 | 0 | 7,68 s | 998 ms |
+
+Durant chaque palier, trois observations témoins sont admises et le worker confirme leur projection. Leur nouvelle preuve répond HTTP 200, puis 404 après retrait. L’arête HATVP indépendante garde la même réponse. Les cinq parcours restent accessibles pendant le palier à 500. Le débit réussi atteint 12,97 puis 13,10 requêtes par seconde. L’unique HTTP 500 du palier à 100 correspond à une expiration SQL pendant le chargement des faits de position de la recherche multicritère. Les objectifs de latence et de refus du lot 7 restent à atteindre.
