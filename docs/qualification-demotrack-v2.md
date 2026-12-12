@@ -376,7 +376,13 @@ L’initialisation explicite des reports du stock utilise la file d’affiliatio
 
 Une attestation d’identité indépendante ajoutée dans un essai PostgreSQL fait passer un bloc de 21 à 20 représentants. Le report se ferme et l’arbitrage est relancé pour les 21 candidats documentaires. Le retrait de l’attestation ramène le bloc à 21 représentants et rouvre le report alors que le lien projeté est encore présent. Les 1 957 lignes de l’index régional et les 22 entrées de documents de mandat gardent leur empreinte dans cet essai. Les preuves synthétiques du contrôle distinguent aussi un cycle, qui laisse deux titulaires séparés, et un lien de mandat, qui reste écarté du calcul des représentants indépendants. Les relevés et le contrôle de restauration sont conservés dans `regional-independent-proof-qualification.tar.gz`.
 
-Le fonctionnement borné est qualifié sur ces scénarios d’archive. La bascule reste à vérifier sur la projection du stock complet, les concurrents sous plusieurs workers et le bilan de code actif après retrait du sélecteur historique.
+La migration 331 rend la présélection bornée active pour les mandats régionaux et retire le commutateur de qualification. Sur la copie d’archive, la comparaison dans les deux sens retrouve les 191 candidatures et les 182 faits datés à l’identique. La lecture exhaustive des candidatures prend 1,396 s, contre 0,791 s pour l’ancien sélecteur sur ce relevé. La lecture des faits datés prend 0,851 s, contre 0,946 s.
+
+Dans le scénario de bascule avec 22 références admissibles, l’initialisation ouvre le report et met 21 titulaires en file. La preuve du rapprochement et le fait corroboré sont masqués tant que le report est ouvert. L’arête conserve sa preuve directe RNE. Deux retraits ferment le même report et rendent 20 paires évaluables. Les preuves de l’ancienne décision restent masquées tant qu’elle attend son réexamen et qu’un rival demeure. L’annulation de l’essai restitue les 182 faits datés et les 11 retraits d’origine. [Migration 331](../backend/Canonical/Migrations/331_activate_regional_mandate_selection.sql)
+
+Le rejeu par le service C# retire la confirmation initiale, traite les retraits des 21 références concurrentes et confirme de nouveau la seule paire restante. La file est consommée et les deux preuves documentaires d’origine redeviennent publiques.
+
+Après application de la migration par la CLI, les reconstructions RNE et Île-de-France se terminent avec le code de sortie 0. Le relevé PostgreSQL montre les deux sessions actives et l’attente sur le verrou d’identité. Les empreintes restent identiques pour les 191 décisions confirmées, les 191 preuves d’affiliation publiques, les 182 faits datés, les 11 retraits et l’index régional. Les deux jeux d’éditions conservent leurs reçus. Ces contrôles utilisent une copie isolée sans appel OpenAI. Les relevés et scripts sont conservés dans `regional-mandate-cutover-qualification.tar.gz`.
 
 ## Lot 7 — Lectures du graphe
 

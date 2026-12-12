@@ -62,7 +62,7 @@ internal static class NamedDocumentCitationRule
                     CROSS JOIN LATERAL (VALUES (link.claimant_id), (link.subject_id)) AS endpoint(id)
                     WHERE (link.method, link.rule_version) = (@Method, @Version)
                       AND link.claimant_id = ANY(@claimants) AND link.state = 'confirmed'
-                ), true) WHERE current_setting('demotrack.qualification_regional_index', true) = 'on';
+                ), true);
                 """, new { Method, Version, claimants }, transaction, cancellationToken: token));
         if (changed || visibilityChanged)
             await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token, regionalOnly: true);

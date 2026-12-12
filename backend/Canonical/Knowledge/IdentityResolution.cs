@@ -287,7 +287,13 @@ internal static class IdentityResolution
         WHERE (candidate.method, candidate.rule_version) = (@method, @version)
           AND (candidate.claim_observation_id, candidate.decision_observation_id) =
               (resolution.claim_observation_id, resolution.decision_observation_id)
-          AND candidate.state <> resolution.state;
+          AND (candidate.state <> resolution.state OR (
+              @method = 'official_position_affiliation' AND candidate.claimant_id = ANY(@affectedClaimants)
+              AND EXISTS (
+                  SELECT FROM knowledge.identity_resolution_deferral AS report
+                  WHERE report.regional_block_value IS NOT NULL AND report.closed_at > candidate.evaluated_at
+              )
+          ));
         """;
 
     private const string RecordTransitions = """

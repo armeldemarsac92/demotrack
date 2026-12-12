@@ -31,7 +31,7 @@ internal static class OfficialPositionAffiliationRule
                 """
                 SELECT EXISTS (
                     SELECT FROM knowledge.official_affiliation_link_recheck
-                    WHERE NOT @regionalOnly OR (recheck_regional AND current_setting('demotrack.qualification_regional_index', true) = 'on')
+                    WHERE NOT @regionalOnly OR recheck_regional
                 ) OR (NOT @regionalOnly AND EXISTS (SELECT FROM knowledge.official_affiliation_recheck))
                 """,
                 new { regionalOnly }, transaction, cancellationToken: token)))
