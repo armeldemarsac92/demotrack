@@ -486,7 +486,7 @@ Sur l’annexe r24-895, un budget entièrement réservé a reporté la demande �
 
 Le retrait du sommaire ou de l’annexe masque les sept arêtes et purge les requête et réponse liées. Le retrait d’une fonction masque sa seule arête et purge également la charge de l’analyse. Les coûts et reçus subsistent. Les 127 tests ciblés passent, dont les tests HATVP, Decisions et Sénat. Les résultats administratifs du rejeu sont archivés dans `senate-durable-338-qualification.tar.gz`.
 
-Cette tranche s’applique aux sélecteurs explicitement approuvés. Le catalogue automatique utilise encore ses lecteurs HTML historiques. La bascule du catalogue et la suppression du code remplacé demandent une comparaison sur les annexes déjà lues.
+Cette première tranche s’appliquait aux sélecteurs explicitement approuvés lors de l’import manuel. Le catalogue automatique utilisait alors ses lecteurs HTML historiques.
 
 ### Comparaison sur deux annexes déjà lues
 
@@ -532,7 +532,13 @@ Les deux appels reprennent les mêmes 118 paragraphes autorisés et utilisent le
 
 Terra et Sol produisent 51 fonctions avec des identifiants, dates d’audition et repères identiques. Les deux conservent les libellés historiques des §§116–118 et le rattachement historique du §46. Ils reprennent aussi la date d’audition du 30 mai donnée au §93 pour la fonction du §96, jusque-là sans date, et laissent les dates d’emploi vides. Sol ajoute au §67 une fonction dont le cabinet est explicitement nommé. Le §66 annonce une table ronde. Les deux lectures s’abstiennent sur les fonctions des §§68–70, dont l’organisme n’est pas écrit dans ces paragraphes. [Annexe de la commission d’enquête sur les entreprises et le climat](https://www.senat.fr/rap/r24-046/r24-04622.html#toc655)
 
-Dans deux bases isolées, l’admission canonique de l’édition de référence produit 28 arêtes. Le rejeu local des réponses enregistrées publie ensuite 52 arêtes pour Sol et 51 pour Terra, avec un reçu et tous les repères vérifiés par la lecture du graphe. Le retrait du sommaire pour Sol et de l’annexe pour Terra masque toutes les arêtes concernées. Le rejeu de l’événement et de l’édition ne les rétablit pas. Le catalogue courant utilise encore le lecteur HTML. Le test n’établit pas le gain de maintenance sur l’ensemble des annexes éligibles.
+Dans deux bases isolées, l’admission canonique de l’édition de référence produit 28 arêtes. Le rejeu local des réponses enregistrées publie ensuite 52 arêtes pour Sol et 51 pour Terra, avec un reçu et tous les repères vérifiés par la lecture du graphe. Le retrait du sommaire pour Sol et de l’annexe pour Terra masque toutes les arêtes concernées. Le rejeu de l’événement et de l’édition ne les rétablit pas.
+
+### Collecte des annexes autorisées
+
+L’autorisation `Canonical:SenateReading:Authorizations` associe `VerbatimOrganization=true`, le sélecteur, l’empreinte de l’annexe, les numéros de paragraphes et la référence d’autorisation. Le catalogue et les archives placent cette sélection dans la file après vérification du sommaire et de l’annexe. Un écart d’empreinte laisse l’édition courante en place. Le comptage du budget et la reprise utilisent la file documentaire commune. La migration 350 conserve l’origine de la première mise en file pour chaque génération, même si le document est ensuite retrouvé par un autre point d’entrée. Les annexes qui utilisent encore le lecteur HTML, les PDF et les comptes rendus suivent leur parcours existant. [Migration 350](../backend/Canonical/Migrations/350_record_senate_analysis_collection_origin.sql)
+
+Le rejeu du catalogue sur l’annexe climat conserve les 28 fonctions historiques pendant l’attente et le report budgétaire. Une réponse complète amputée d’une preuve échoue au contrôle de publication. Le worker reproduit la requête à l’octet près, puis la réponse Sol enregistrée publie 52 fonctions via la file et le projecteur existants. Les 28 repères historiques de fonction subsistent et les repères des personnes et organismes déjà publiés sont identiques. Une collecte identique réutilise le lot courant. Le retrait d’une observation masque sa propre arête. Le retrait du sommaire masque l’édition entière, purge les contenus des analyses et empêche le rejeu de les rétablir. Cette qualification réutilise la réponse enregistrée sans appel distant.
 
 ### Journal officiel — Délégations de signature et maintien en détachement
 

@@ -33,7 +33,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     }
 
     private async Task<VerifiedAppendix> ReadSelectedAppendixAsync(HttpClient client, string selector,
-        CancellationToken token)
+        CancellationToken token, string? archiveSession = null)
     {
         var path = AppendixPath().Match(selector);
         if (!path.Success)
@@ -44,26 +44,19 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         var reportUrl = new Uri(Origin, $"/rap/{report}/{report}.html");
         var coverBytes = await DownloadAsync(client, reportUrl, token);
         using var cover = await ParseAsync(coverBytes, token);
-        var edition = ReadEdition(cover, reportUrl, path);
+        var edition = ReadEdition(cover, reportUrl, path, archiveSession);
 
         var links = cover.QuerySelectorAll(".page-content section.section li > a[href]")
-            .Where(link => AppendixHeading().IsMatch(Text(link))).ToArray();
-        if (links is not [var link] || !Uri.TryCreate(reportUrl, link.GetAttribute("href"), out var linked) ||
+            .Select(link => (Title: Text(link), Href: link.GetAttribute("href")))
+            .Where(link => AppendixHeading().IsMatch(link.Title)).Distinct().ToArray();
+        if (links is not [var link] || !Uri.TryCreate(reportUrl, link.Href, out var linked) ||
             linked.GetLeftPart(UriPartial.Query) != appendixUrl.AbsoluteUri || !AppendixAnchor().IsMatch(linked.Fragment))
         {
             throw new InvalidDataException("Le sommaire du Sénat ne désigne pas cette page comme annexe d’auditions unique.");
         }
 
-        return await ReadVerifiedAppendixAsync(client, reportUrl, linked, Text(link), edition, path, token);
-    }
-
-    private async Task<ObservationSnapshot?> ReadAppendixAsync(HttpClient client, Uri reportUrl, Uri linked,
-        string title, SenateReportEdition edition, Match path, CancellationToken token,
-        string? archiveSession = null)
-    {
-        using var appendix = await ReadVerifiedAppendixAsync(client, reportUrl, linked, title, edition, path, token,
+        return await ReadVerifiedAppendixAsync(client, reportUrl, linked, link.Title, edition, path, token,
             archiveSession);
-        return ReadAppendix(appendix, token);
     }
 
     private async Task<VerifiedAppendix> ReadVerifiedAppendixAsync(HttpClient client, Uri reportUrl, Uri linked,

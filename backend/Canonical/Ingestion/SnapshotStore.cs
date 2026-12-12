@@ -36,7 +36,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             documentaryPremiseObservationIds: documentaryInput?.PremiseObservationIds);
     }
 
-    private sealed record SenateHearingCollection(string Mode, string Selector);
+    private sealed record SenateHearingCollection(string Mode, string Selector, string? Origin = null);
 
     internal static string ExecutionOrigin(EnrichmentExecution? enrichment, bool scheduled, bool operatorSelected) =>
         enrichment switch
@@ -253,8 +253,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (collectionLease is not null && collectionLease.Source != snapshot.Source)
             throw new ArgumentException("La source du bail diffère de celle de l’observation.", nameof(collectionLease));
 
-        var executionOrigin = senateHearing is { Mode: "manual" } ? "manual_import"
-            : ExecutionOrigin(claim?.Execution, scheduled: collectionLease is not null, operatorSelected: false);
+        var executionOrigin = senateHearing?.Origin ?? (senateHearing is { Mode: "manual" } ? "manual_import"
+            : ExecutionOrigin(claim?.Execution, scheduled: collectionLease is not null, operatorSelected: false));
         var scope = snapshot.PublicationScope ?? "";
         var stagesProposal = analysis is { Publishes: false };
         var publishesAnalysis = analysis is { Publishes: true };
@@ -460,7 +460,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             return await CommitResultAsync(new SnapshotResult(reusableBatch, reusableRevision, "unchanged", 0));
 
         if (analysis is { Publishes: true } && snapshot.Source != CanonicalBodaccMandates.Source &&
-            await analysis.CheckPublicationAsync(connection, transaction, revision, cancellationToken) is { } publication)
+            await analysis.CheckPublicationAsync(connection, transaction, snapshot, revision, cancellationToken) is { } publication)
             return publication;
 
         if (snapshot.Source == SenatHearingObservations.Source && analysis is null &&
@@ -472,8 +472,19 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                     JOIN knowledge.document_analysis_binding AS binding ON binding.admitted_batch_id = batch.id
                         AND (binding.kind, binding.request_key) = (current.source, current.scope)
                     WHERE (current.source, current.scope) = (@Source, @scope)
+                ) OR EXISTS (
+                    SELECT FROM knowledge.enrichment_request AS request
+                    JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
+                    WHERE (request.kind, request.request_key) = (@Source, @scope) AND captured.sha256 = @Sha256
+                      AND starts_with(captured.version, 'analysis-input:' || @verbatimContract || ':')
                 )
-                """, new { snapshot.Source, scope }, transaction, cancellationToken: cancellationToken)))
+                """, new
+            {
+                snapshot.Source,
+                scope,
+                document.Sha256,
+                verbatimContract = SenateHearingAnalysisEnrichment.VerbatimOrganizationContract
+            }, transaction, cancellationToken: cancellationToken)))
             return new SnapshotResult(null, revision, "preserved-current-edition", 0);
 
         // A PDF fallback can read only part of the roster, so absence alone cannot remove a public affiliation.

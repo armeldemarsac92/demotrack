@@ -70,7 +70,8 @@ internal sealed partial class SnapshotStore
     }
 
     public Task<SnapshotResult> AcceptAnalysisPublicationAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
-        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token)
+        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token,
+        SenateAnalysisCapture? capture = null)
     {
         var sourceMatches = claim.Kind switch
         {
@@ -83,23 +84,51 @@ internal sealed partial class SnapshotStore
         };
         if (!sourceMatches || snapshot.Source != claim.Kind || snapshot.PublicationScope != claim.RequestKey ||
             snapshot.Document.Url != input.ReferenceUrl || snapshot.Document.Sha256 != input.DocumentSha256 ||
-            snapshot.Document.Version != input.DocumentVersion)
+            snapshot.Document.Version != input.DocumentVersion ||
+            (capture is not null && snapshot.Source != SenatHearingObservations.Source))
             throw new ArgumentException("Le lot publié doit correspondre à la réponse et au document.", nameof(snapshot));
 
         if (!snapshot.Observations.Any(observation => observation is PositionObservation))
             return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
 
-        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true);
+        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true, capture);
     }
 
     private Task<SnapshotResult> AcceptAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
-        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes) =>
-        AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
-            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token, claim,
+        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes,
+        SenateAnalysisCapture? capture = null) =>
+        AcceptAsync(snapshot, async (connection, transaction, id, previous, cancellationToken) =>
+        {
+            var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken);
+            if (IsSenateCutover(snapshot, input))
+                await PreserveSenateIdentityLocatorsAsync(connection, transaction, snapshot, id, cancellationToken);
+            return count;
+        }, token, claim,
             supportingEvidence: input.CatalogueObservationId is { } catalogueObservationId
                 ? new EvidenceCatalogueReference(catalogueObservationId, claim.RequestKey, input.OpinionOn) : null,
-            senateHearing: input.InputDocumentId.HasValue ? new("manual", new Uri(input.ReferenceUrl).AbsolutePath) : null,
+            senateHearing: capture is not null ? new(capture.Mode, capture.Selector, capture.ExecutionOrigin)
+                : input.InputDocumentId.HasValue ? new("manual", new Uri(input.ReferenceUrl).AbsolutePath) : null,
             analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes));
+
+    private static bool IsSenateCutover(ObservationSnapshot snapshot, DocumentAnalysisInput input) =>
+        snapshot.Source == SenatHearingObservations.Source &&
+        input.ContractVersion == SenateHearingAnalysisEnrichment.VerbatimOrganizationContract;
+
+    private static Task PreserveSenateIdentityLocatorsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationSnapshot snapshot, Guid batchId, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE ingestion.observation AS next SET locator = proof.locator
+            FROM ingestion.source_scope AS current
+            JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                = (current.source, current.scope, current.revision)
+            JOIN ingestion.document AS document ON document.id = batch.document_id
+            JOIN ingestion.observation AS previous ON previous.batch_id = batch.id
+            JOIN LATERAL ingestion.public_observation_by_id(previous.id) AS proof ON true
+            WHERE (current.source, current.scope) = (@Source, @PublicationScope) AND document.sha256 = @Sha256
+              AND next.batch_id = @batchId AND next.kind IN ('person', 'organization')
+              AND (next.kind, next.external_id) = (proof.kind, proof.external_id) AND next.locator <> proof.locator
+            """, new { snapshot.Source, snapshot.PublicationScope, snapshot.Document.Sha256, batchId },
+            transaction, cancellationToken: token));
 
     private sealed record EvidenceCatalogueReference(long ObservationId, string RequestKey, DateOnly OpinionOn);
 
@@ -177,8 +206,15 @@ internal sealed partial class SnapshotStore
             """, Parameters(), transaction, cancellationToken: token));
 
         public async Task<SnapshotResult?> CheckPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-            long sourceRevision, CancellationToken token)
+            ObservationSnapshot snapshot, long sourceRevision, CancellationToken token)
         {
+            // A Senate cutover needs the same public observations on the same document. Position locators
+            // may add passages. Person and organization locators are copied from that edition on acceptance.
+            var proposed = IsSenateCutover(snapshot, input)
+                ? snapshot.Observations.Select(observation => observation.Evidence).ToArray() : null;
+            var parameters = new DynamicParameters(Parameters());
+            parameters.Add("proofKeys", proposed?.Select(proof => proof.ExternalId).ToArray());
+            parameters.Add("proofLocators", proposed?.Select(proof => proof.Locator).ToArray());
             var current = await connection.QuerySingleAsync<CurrentAnalysisPublication>(new CommandDefinition($"""
                 WITH current_batch AS (
                     SELECT batch.id, batch.revision, document.sha256, document.version
@@ -198,11 +234,20 @@ internal sealed partial class SnapshotStore
                           AND current_batch.sha256 = @DocumentSha256
                     ) AS "Reused",
                     EXISTS (
-                        SELECT FROM ingestion.position_observation AS position
-                        JOIN LATERAL ingestion.public_observation_by_id(position.observation_id) AS proof ON true
-                        WHERE position.batch_id = current_batch.id
+                        SELECT FROM ingestion.observation AS previous
+                        JOIN LATERAL ingestion.public_observation_by_id(previous.id) AS proof ON true
+                        WHERE previous.batch_id = current_batch.id
+                          AND (EXISTS (SELECT FROM ingestion.position_observation AS position
+                               WHERE (position.observation_id, position.batch_id) = (previous.id, current_batch.id)) OR
+                               (@proofKeys::text[] IS NOT NULL AND previous.kind IN ('person', 'organization')))
                           AND (current_batch.sha256 = @DocumentSha256 OR starts_with(current_batch.version, 'rules:')
                                OR @InputDocumentId IS NOT NULL)
+                          AND (@proofKeys::text[] IS NULL OR current_batch.sha256 <> @DocumentSha256 OR NOT EXISTS (
+                              SELECT FROM unnest(@proofKeys::text[], @proofLocators::text[]) AS proposed(key, locator)
+                              WHERE proposed.key = proof.external_id
+                                AND (proof.kind <> 'position' OR proposed.locator = proof.locator
+                                     OR starts_with(proposed.locator, proof.locator || ' / '))
+                          ))
                     ) AS "PreservesPublicEvidence",
                     EXISTS (
                         SELECT FROM knowledge.document_analysis_binding AS binding
@@ -210,7 +255,7 @@ internal sealed partial class SnapshotStore
                           AND (binding.attempt_id <> @attemptId OR binding.withdrawn_at IS NOT NULL)
                     ) AS "AdmissionBlocked"
                 FROM (VALUES (1)) AS requested LEFT JOIN current_batch ON true
-                """, Parameters(), transaction, cancellationToken: token));
+                """, parameters, transaction, cancellationToken: token));
 
             if (current is { BatchId: { } batchId, Revision: { } revision })
             {

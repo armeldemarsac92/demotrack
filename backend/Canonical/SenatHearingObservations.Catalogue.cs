@@ -6,7 +6,8 @@ namespace Demotrack.Canonical;
 
 internal sealed record SenateHearingReport(Uri Url, (string Session, DateOnly Date)? ArchivedDeposit = null);
 internal sealed record SenateHearingCatalogue(IReadOnlyList<SenateHearingReport> Reports, IReadOnlyList<string> InvalidRows);
-internal sealed record SenateHearingEdition(string Scope, ObservationSnapshot? Snapshot);
+internal sealed record SenateHearingEdition(string Scope, ObservationSnapshot? Snapshot,
+    bool AnalysisRequested = false, SenateHearingAnalysisDocument? AnalysisInput = null);
 
 internal sealed partial class SenatHearingObservations
 {
@@ -69,7 +70,8 @@ internal sealed partial class SenatHearingObservations
         return report.Success ? (url, report.Groups["report"].Value, cover.Success) : null;
     }
 
-    public async Task<SenateHearingEdition> ReadCatalogueReportAsync(SenateHearingReport entry, CancellationToken token)
+    public async Task<SenateHearingEdition> ReadCatalogueReportAsync(SenateHearingReport entry, CancellationToken token,
+        Func<string, SenateHearingAnalysisSelection?>? selectAnalysis = null)
     {
         var report = entry.Url;
         if (!TryReadOfficialLink(CatalogueUrl, report.AbsoluteUri, out _) || report.Fragment != "" ||
@@ -119,8 +121,14 @@ internal sealed partial class SenatHearingObservations
             AppendixPath().Match(linked.AbsolutePath).Groups["report"].Value != path.Groups["report"].Value)
             throw new InvalidDataException("Le sommaire du Sénat ne désigne pas une annexe d’auditions unique du rapport.");
 
-        var snapshot = await ReadAppendixAsync(client, reportUrl, linked, appendix.Title, edition, path, timeout.Token, archiveSession);
-        return new SenateHearingEdition(scope, snapshot);
+        var selection = selectAnalysis?.Invoke(linked.AbsolutePath);
+        using var verified = await ReadVerifiedAppendixAsync(client, reportUrl, linked, appendix.Title, edition, path,
+            timeout.Token, archiveSession);
+        if (selection is not null)
+            return new SenateHearingEdition(scope, null, AnalysisRequested: true,
+                AnalysisInput: ReadAnalysisInput(verified, selection, timeout.Token));
+
+        return new SenateHearingEdition(scope, ReadAppendix(verified, timeout.Token));
     }
 
     private static bool IsNativeSectionLink(Uri reportUrl, string? href) =>

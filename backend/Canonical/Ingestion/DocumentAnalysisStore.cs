@@ -37,6 +37,8 @@ internal sealed record DocumentAnalysisAttempt(Guid Id, string RequestJson, stri
 
 internal sealed record DocumentAnalysisStart(DocumentAnalysisStartKind Kind, DocumentAnalysisAttempt? Attempt = null);
 
+internal sealed record SenateAnalysisCapture(string Mode, string Selector, string? ArchiveSession, string ExecutionOrigin);
+
 internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 {
     public const string BudgetDeferredOutcome = OpenAiBudget.DeferredOutcome;
@@ -70,7 +72,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     }
 
     public async Task<string> QueueSenateDocumentAsync(ObservationDocument document, string[] aliases,
-        byte[] fingerprint, CollectionLease? collectionLease, CancellationToken token)
+        byte[] fingerprint, CollectionLease? collectionLease, CancellationToken token,
+        SenateAnalysisCapture? capture = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
@@ -95,13 +98,23 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 SET collected_at = GREATEST(document.collected_at, EXCLUDED.collected_at)
                 RETURNING id
             )
-            INSERT INTO knowledge.enrichment_request AS request (kind, request_key, input_revision, documentary_input, priority)
-            SELECT @kind, @ExternalId, id, @fingerprint, 0 FROM captured
+            INSERT INTO knowledge.enrichment_request AS request
+                (kind, request_key, input_revision, documentary_input, priority, senate_analysis_capture)
+            SELECT @kind, @ExternalId, id, @fingerprint, 0,
+                   CASE WHEN @Mode::text IS NOT NULL THEN jsonb_build_object(
+                       'Mode', @Mode::text, 'Selector', @Selector::text, 'ArchiveSession', @ArchiveSession::text,
+                       'ExecutionOrigin', @ExecutionOrigin::text)
+                   END
+            FROM captured
             ON CONFLICT (kind, request_key) DO UPDATE
             SET input_revision = EXCLUDED.input_revision, documentary_input = EXCLUDED.documentary_input,
                 documentary_generation = request.documentary_generation + CASE
                     WHEN (request.input_revision, request.documentary_input) IS DISTINCT FROM
                          (EXCLUDED.input_revision, EXCLUDED.documentary_input) THEN 1 ELSE 0 END,
+                senate_analysis_capture = CASE
+                    WHEN (request.input_revision, request.documentary_input) IS DISTINCT FROM
+                         (EXCLUDED.input_revision, EXCLUDED.documentary_input) THEN EXCLUDED.senate_analysis_capture
+                    ELSE request.senate_analysis_capture END,
                 next_attempt_at = statement_timestamp(),
                 outcome = NULL, attempts = 0, analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
             WHERE ((request.input_revision, request.documentary_input) IS DISTINCT FROM
@@ -112,13 +125,41 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                             AND previous.collected_at <= @CollectedAt)
             """, new
         {
-            kind, document.ExternalId, document.Version, document.Producer, document.Title, document.Url,
-            document.License, document.CollectedAt, document.Sha256, fingerprint
+            kind,
+            document.ExternalId,
+            document.Version,
+            document.Producer,
+            document.Title,
+            document.Url,
+            document.License,
+            document.CollectedAt,
+            document.Sha256,
+            fingerprint,
+            capture?.Mode,
+            capture?.Selector,
+            capture?.ArchiveSession,
+            capture?.ExecutionOrigin
         }, transaction, cancellationToken: token));
         if (collectionLease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, token);
         await transaction.CommitAsync(token);
         return count == 0 ? "unchanged" : "analysis-queued";
+    }
+
+    internal async Task<SenateAnalysisCapture?> ReadSenateCaptureAsync(EnrichmentClaim claim,
+        CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleOrDefaultAsync<SenateAnalysisCapture>(new CommandDefinition("""
+            SELECT senate_analysis_capture->>'Mode' AS "Mode", senate_analysis_capture->>'Selector' AS "Selector",
+                   senate_analysis_capture->>'ArchiveSession' AS "ArchiveSession",
+                   senate_analysis_capture->>'ExecutionOrigin' AS "ExecutionOrigin"
+            FROM knowledge.enrichment_request
+            WHERE (kind, request_key, input_revision, documentary_generation, lease_token) =
+                  (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @LeaseToken)
+              AND senate_analysis_capture IS NOT NULL
+            """, new { claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration, claim.LeaseToken },
+            cancellationToken: token));
     }
 
     public async Task<DocumentAnalysisStart> BeginAsync(EnrichmentClaim claim, DocumentAnalysisInput input,

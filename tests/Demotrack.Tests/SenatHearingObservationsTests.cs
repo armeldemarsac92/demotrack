@@ -44,6 +44,13 @@ public sealed class SenatHearingObservationsTests
         Assert.EndsWith("/ date au paragraphe 1 / organisme au paragraphe 2", position.Evidence.Locator);
         Assert.Equal(hearingOn, position.AffiliationHearingOn);
         Assert.Null(position.EffectiveFrom);
+        var copied = SenatHearingObservations.BuildAnalysisSnapshot(source, [reading with { Organization = null }]);
+        var copiedPosition = Assert.Single(copied.Observations.OfType<PositionObservation>());
+        Assert.Equal(position.Evidence.ExternalId, copiedPosition.Evidence.ExternalId);
+        Assert.Equal(position.Evidence.Locator, copiedPosition.Evidence.Locator);
+        Assert.Equal("Agence des conventions", copiedPosition.AffiliationOrganizationLabel);
+        Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source,
+            [reading with { Organization = null, OrganizationParagraph = reading.RoleParagraph }]));
         Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source,
             [reading with { OrganizationParagraph = 4 }]));
         Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source,
@@ -308,6 +315,29 @@ public sealed class SenatHearingObservationsTests
         Assert.Equal(selected.Observations.Select(item => item.Evidence.ExternalId),
             snapshot.Observations.Select(item => item.Evidence.ExternalId));
         Assert.True(snapshot.TrackDocumentCorrections);
+    }
+
+    [Fact]
+    public async Task ReadsOnlyApprovedParagraphsThroughAnArchivedNoticeWithRepeatedContentsLinks()
+    {
+        var link = $"""<li><a href="l25-5207.html#toc11">{Heading}</a></li>""";
+        var source = new SenatHearingObservations(new Pages(Heading, Standalone,
+            coverContents: $"""<div id="toc"><ul>{link}{link}</ul></div>"""), TimeProvider.System);
+        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var selection = new SenateHearingAnalysisSelection(snapshot.Document.Sha256, new HashSet<int> { 2 });
+        var report = new SenateHearingReport(new Uri(NoticeUrl), ("2025-2026", new DateOnly(2026, 3, 5)));
+
+        var edition = await source.ReadCatalogueReportAsync(report, CancellationToken.None,
+            selector => selector == Selector ? selection : null);
+        Assert.True(edition.AnalysisRequested);
+        Assert.Null(edition.Snapshot);
+        var input = Assert.IsType<SenateHearingAnalysisDocument>(edition.AnalysisInput);
+        Assert.Equal(2, Assert.Single(input.Paragraphs).Number);
+
+        var replay = await source.ReadForAnalysisAsync(Selector, selection.Sha256, selection.Paragraphs,
+            CancellationToken.None, report.ArchivedDeposit?.Session);
+        Assert.Equal(input.Anchor, replay?.Anchor);
+        Assert.Equal(input.Paragraphs.ToArray(), replay?.Paragraphs.ToArray());
     }
 
     [Theory]

@@ -240,7 +240,7 @@ internal sealed partial class CanonicalImports(
             SenateHearingEdition edition;
             try
             {
-                edition = await senateHearings.ReadCatalogueReportAsync(report, token);
+                edition = await senateHearings.ReadCatalogueReportAsync(report, token, senateAnalysis.FindCatalogueSelection);
             }
             catch (Exception error) when (!token.IsCancellationRequested &&
                 error is InvalidDataException or IOException or OperationCanceledException
@@ -248,6 +248,20 @@ internal sealed partial class CanonicalImports(
             {
                 failed = true;
                 logger.LogWarning("Rapport d’audition du Sénat {Report} non importé. {Reason}", report.Url.AbsolutePath, error.Message);
+                continue;
+            }
+
+            if (edition.AnalysisRequested)
+            {
+                var outcome = edition.AnalysisInput is { } input
+                    ? (await senateAnalysis.QueueCatalogueAsync(input, report, lease, token)).Outcome
+                    : "transfer-pending";
+                logger.LogInformation("Analyse des auditions du rapport du Sénat {Report} découvert par catalogue. {Outcome}.",
+                    report.Url.AbsolutePath, outcome);
+                if (outcome is "analysis-queued" or "unchanged")
+                    summary = summary with { Outcome = "unchanged" };
+                else if (outcome is not ("withdrawn" or "superseded"))
+                    failed = true;
                 continue;
             }
 
