@@ -318,7 +318,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         LEFT JOIN read_model.projected_identity AS canonical_organization
             ON canonical_organization.entity_id = read_model.equivalent_organization_anchor(position.organization_id)
         LEFT JOIN LATERAL read_model.declared_parliamentary_employer_at(
-            CASE WHEN position.source = 'hatvp' THEN position.observation_id END
+            CASE WHEN position.source = 'hatvp' AND (position.employer_person_id IS NULL
+                  OR position.employer_position_observation_id IS NULL) THEN position.observation_id END
         ) AS declared_employment ON true
         LEFT JOIN read_model.projected_identity AS employer
             ON employer.entity_id = coalesce(position.employer_person_id, declared_employment.employer_person_id)

@@ -165,11 +165,10 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
             ), '{}'::text[]) AS link
         ), candidates AS MATERIALIZED (
             -- Verify public employment proofs only for the selected observation keys.
-            SELECT employment.* FROM read_model.shared_employment_candidate AS employment
-            WHERE employment.observation_id = ANY(ARRAY(
+            SELECT employment.* FROM read_model.shared_employments_at(ARRAY(
                 SELECT DISTINCT possible.observation_id FROM possible_employments AS possible
                 JOIN eligible_workers AS worker USING (person_id)
-            ))
+            )) AS employment
         ), employer_seeds AS MATERIALIZED (
             SELECT DISTINCT employer_id AS id FROM candidates WHERE siren IS NULL
         ), parliamentarians AS MATERIALIZED (

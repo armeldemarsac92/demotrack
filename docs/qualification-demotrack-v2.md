@@ -564,3 +564,19 @@ Deux passages k6 de 60 s à 500 utilisateurs comparent les migrations 333 et 334
 | p95 des transitions après les dix premières secondes | 1 166 ms (221 réponses) | 986 ms (238 réponses) |
 
 Le taux de refus reste supérieur à 1 %. Les empreintes des 182 faits datés, des 11 retraits d’origine et des preuves publiques des mandats régionaux concordent après le passage. Les contrôles et les relevés sont conservés dans `career-bodacc-scope-qualification.tar.gz`.
+
+### Réutilisation des preuves des employeurs communs
+
+La lecture réutilise le plan qui contrôle les emplois candidats sur les seuls identifiants d’observation sélectionnés. Les champs d’employeur déjà renseignés sont utilisés directement. La fiche et les recherches conservent le contrôle du rattachement parlementaire lorsqu’un des deux champs manque. Sur le premier plan relevé, ce changement évite trois vérifications qui prenaient 145 ms au total. [Migration 337](../backend/Canonical/Migrations/337_reuse_shared_employer_candidates_plan.sql)
+
+Sur la requête préparée à chaud, l’exécution passe de 434 à 416 ms. Sur la requête ad hoc, la préparation du plan passe de 405 à 54 ms et le total préparation et exécution de 1 237 à 765 ms. La comparaison SQL reproduit les trois positions de la première page et la même preuve d’employeur. Le filtre nominatif, les deux curseurs et la recherche vide concordent. Le retrait temporaire de la preuve de fonction de l’employeur masque les trois positions dans les deux versions. Le retour arrière les restitue.
+
+| API seule, paliers de 60 s | Avant | Après |
+|---|---:|---:|
+| Réponses HTTP 200 à 100 utilisateurs | 1 135 | 1 142 |
+| p95 des employeurs communs à 100 utilisateurs | 1 283 ms | 1 155 ms |
+| Réponses HTTP 200 à 500 utilisateurs | 2 512 | 2 693 |
+| Refus HTTP 429 à 500 utilisateurs | 3 216 | 3 051 |
+| p95 des employeurs communs à 500 utilisateurs | 2 200 ms | 1 722 ms |
+
+À 100 utilisateurs, les deux passages servent toutes les requêtes. À 500, le taux de refus passe de 56,15 % à 53,12 %. Le CPU atteint au moins 97 % d’activité sur 59 échantillons sur 68 dans chacun des deux passages à 500. Aucun fichier temporaire, interblocage ou code 503 n’a été relevé. Le palier à 500 reste au-dessus de l’objectif de refus.
