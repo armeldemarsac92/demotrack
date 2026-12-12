@@ -13,8 +13,6 @@ internal sealed partial class JorfConnector
     private const long MaxStockBytes = 4L * 1024 * 1024 * 1024;
     private const long MaxStockTarBytes = 32L * 1024 * 1024 * 1024;
     private const int MaxStockEntries = 15_000_000;
-    // The complete November 2026 stock retains 338 MiB with signature delegations enabled.
-    private const long MaxStockRetainedBytes = 384L * 1024 * 1024;
 
     internal Task<JorfSnapshot> ReadFullStockAsync(
         CancellationToken cancellationToken, JorfStockEdition? edition = null, bool captureMeasureArticles = false) =>
@@ -145,20 +143,6 @@ internal sealed partial class JorfConnector
 
     [GeneratedRegex(@"\AFreemium_jorf_global_(?<timestamp>[0-9]{8}-[0-9]{6})\.tar\.gz\z", RegexOptions.CultureInvariant)]
     private static partial Regex StockFilename();
-
-    private sealed class StockRetention
-    {
-        private long estimatedBytes;
-
-        // Charge retained strings, arrays and overhead for the join indexes, not the streamed XML.
-        public void Add(long bytes)
-        {
-            if ((estimatedBytes += bytes) > MaxStockRetainedBytes)
-            {
-                throw new InvalidDataException("Le stock JORF dépasse le budget de mémoire des données à rapprocher.");
-            }
-        }
-    }
 
     private sealed class StockReadStream(
         Stream inner, long maximumBytes, CancellationToken cancellationToken, IncrementalHash? hash = null) : Stream

@@ -385,11 +385,7 @@ internal sealed partial class JorfConnector
             && !CabinetCharge().IsMatch(directOffice) && !OtherCabinetAuthority().IsMatch(directOffice) ? directOffice : null;
     }
 
-    private sealed record CabinetSignature(JorfCabinetIssuer Issuer, string AuthorityRole)
-    {
-        public long RetainedBytes => 120 + 2L * (AuthorityRole.Length + Issuer.AuthorityExcerpt.Length
-            + Issuer.AuthorityLocator.Length + Issuer.SignatureExcerpt.Length + Issuer.SignatureLocator.Length);
-    }
+    private sealed record CabinetSignature(JorfCabinetIssuer Issuer, string AuthorityRole);
 
     [GeneratedRegex(@"\A(?<article>Le|La) (?<role>" + CabinetOfficePrefix + @".+|" + PrimeMinisterOffice + @"),\z",
         RegexOptions.CultureInvariant)]
