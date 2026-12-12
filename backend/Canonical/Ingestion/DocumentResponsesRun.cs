@@ -71,7 +71,7 @@ internal sealed class DocumentResponsesRun(MobilityResponsesClient responses, Do
         {
             const string outcome = "openai-access-rejected";
             await analyses.RecordFailureAsync(attempt.Id, outcome, retryable: true, persistToken);
-            return new EnrichmentResult(outcome);
+            return new EnrichmentResult(outcome, TimeSpan.FromHours(1));
         }
         if (reply.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadRequest or
             HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)

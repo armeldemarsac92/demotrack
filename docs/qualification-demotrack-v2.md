@@ -565,6 +565,12 @@ Les trois appels coûtent 0,039092 USD dans le budget commun. Les réponses ont 
 
 La réinterprétation d’une édition déjà admise en version 27 réutilise ses quatre réponses sans soumission supplémentaire. Le manifeste suivant retire huit décisions avant la fin de ses analyses. Les deux versions révoquent leurs liaisons et la réponse commune est expurgée. Un rejeu de l’édition antérieure laisse les huit décisions retirées.
 
+#### Inventaire du parseur historique sur le stock
+
+Le rejeu local sur les 170 745 articles préparés du stock du 8 novembre trouve 28 380 délégations de signature dans 23 904 articles et 153 maintiens en détachement dans 153 articles. Une date d’effet est associée à 28 délégations et 117 maintiens. Les 153 articles de maintien avec décision et 12 articles où le lecteur est muet ont été encodés pour la comparaison. Cet inventaire et son encodage ont consommé zéro appel OpenAI.
+
+Un refus d’accès simulé libère la réservation et conserve l’article en file. Le stock admis reste visible pendant l’attente. Au rejeu après rétablissement de l’accès, le worker reprend la demande et l’édition peut être projetée.
+
 ## Lot 6 — Traitement différé par Batch
 
 Le lot fictif reprend la requête Sol déjà passée en direct sur les cinq affiliations inventées. Il ajoute une variante fictive à sortie volontairement limitée à 128 jetons pour vérifier la reprise. La confirmation distante rattache le lot à une tentative et à sa réservation dans le budget commun. Un nouveau processus reprend le suivi à partir de cette confirmation.
