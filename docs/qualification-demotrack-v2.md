@@ -546,7 +546,7 @@ Le connecteur délimite les annexes et numérote leurs paragraphes avant d’int
 
 La copie intégrale contient 20 fonctions publiques pour l’annexe 16 du rapport budgétaire n° 3291. Les cinq rapprochements qualifiés retrouvent chacun une preuve d’audition et une preuve DILA. Dans deux essais annulés dans la même transaction, le retrait d’une mention puis celui d’une affectation DILA dans un autre rapprochement masquent chacun le seul lien concerné. Après annulation, les cinq liens sont de nouveau accessibles. [Annexe de l’Assemblée](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3291-tIII-a16.html) · [Référentiel DILA](https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat)
 
-Le serveur officiel n’a pas renvoyé le HTML pendant la qualification. PostgreSQL conserve l’empreinte et les observations de l’édition. La comparaison de l’extraction attend la pièce officielle et les passages professionnels autorisés. Les conditions du site de documents parlementaires demandent une diffusion gratuite et non commerciale, l’intégrité du document reproduit et l’attribution de la source. [Mentions du site des documents parlementaires](https://www.assemblee-nationale.fr/dyn/info-site)
+Après un premier délai d’attente, le serveur officiel a renvoyé le HTML de 1 274 088 octets. L’empreinte `6688cb4ac24f0d78cc5a8a2d288c152154b5b0fb73b9bf07a3fcccd4f9215afe` concorde avec celle de l’édition en base. Les vingt paragraphes conservés et les cinq rapprochements retrouvent leurs repères dans cette copie. L’annexe ne date pas la prise de fonctions. La comparaison Sol et Terra sur les passages professionnels autorisés reste ouverte. Les conditions du site de documents parlementaires demandent une diffusion gratuite et non commerciale, l’intégrité du document reproduit et l’attribution de la source. [Mentions du site des documents parlementaires](https://www.assemblee-nationale.fr/dyn/info-site)
 
 ### Journal officiel — Délégations de signature et maintien en détachement
 
@@ -963,7 +963,41 @@ Le collecteur admet l’édition DILA du 12 décembre 2026 avec 38 021 observa
 
 L’enrichissement d’une unité légale par l’Annuaire des entreprises démarre pendant que la projection DILA attend son reçu. Il confirme l’unité et réutilise le résultat déjà enregistré. Le collecteur JORF met en file 41 articles de l’archive quotidienne `JORF_20261212-004531.tar.gz`. Le journal comptabilise zéro tentative OpenAI. [Annuaire des entreprises](https://www.data.gouv.fr/dataservices/api-recherche-entreprises) · [Archives JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/)
 
-Une nouvelle arête DILA répond HTTP 200 sous charge. Le retrait par la CLI rend sa preuve inaccessible en HTTP 404 alors que la même charge est encore active. La réponse de la preuve indépendante de l’Assemblée reste identique. À la fin du scénario, la file de publication compte zéro envoi en attente et zéro échec. Les 41 articles JORF restent différés pendant l’essai. Les archives officielles et le relevé des demandes sont conservés pour le rejeu. La copie de qualification a été supprimée après l’export des mesures. Les paliers combinés à 100 et 500 utilisateurs, les mesures prolongées à 200 lectures par route sur les petits paliers et la mesure des débits de production restent ouverts.
+Une nouvelle arête DILA répond HTTP 200 sous charge. Le retrait par la CLI rend sa preuve inaccessible en HTTP 404 alors que la même charge est encore active. La réponse de la preuve indépendante de l’Assemblée reste identique. À la fin du scénario, la file de publication compte zéro envoi en attente et zéro échec. Les 41 articles JORF restent différés pendant l’essai. Les archives officielles et le relevé des demandes sont conservés pour le rejeu. La copie de qualification a été supprimée après l’export des mesures.
+
+#### Paliers combinés à 100 et 500 utilisateurs
+
+Chaque palier repart d’une nouvelle restauration analysée du même corpus et fait rejouer les mêmes archives DILA et JORF, le même enrichissement d’entreprise et un retrait en cours de charge. Avant le palier à 100, la première lecture à froid de la preuve témoin a répondu 503. Le même appel a répondu 200 au contrôle suivant, puis a été servi par Redis. Les mesures de charge commencent après ce contrôle de disponibilité.
+
+| Palier | HTTP 200 sur les 60 premières secondes | HTTP 200 sur le palier | Réponses Redis | Réponses/s | Mesures par route après 10 s |
+|---|---:|---:|---:|---:|---:|
+| 100 utilisateurs | 1 187 | 3 579 | 3 264 | 19,21 | 338 à 341 |
+| 500 utilisateurs | 5 932 | 17 896 | 17 500 | 95,72 | 1 685 à 1 701 |
+
+Tous les appels prévus pendant les paliers reçoivent HTTP 200. Les huit opérations avec une cible de p95 la respectent dans ce scénario. Les valeurs sont des mesures côté client en millisecondes, dans l’ordre p50, p95, p99.
+
+| Lecture | Combiné, 100 | Combiné, 500 |
+|---|---:|---:|
+| Fiche personne | 2 / 13,1 / 19,6 | 1 / 2 / 18,1 |
+| Fiche organisation | 2 / 14 / 18 | 1 / 2 / 16 |
+| Recherche textuelle | 2 / 19 / 24,6 | 1 / 2 / 24 |
+| Chronologie | 2 / 65 / 88,2 | 1 / 3 / 82 |
+| Relations directes | 2 / 38 / 59,7 | 1 / 2 / 45 |
+| Expansion | 2 / 64,6 / 91,3 | 1 / 3 / 89 |
+| Multicritère | 2 / 211 / 278,6 | 1 / 187 / 492 |
+| Chemin borné | 2 / 34,1 / 82,5 | 1 / 2 / 51,3 |
+| Employeurs communs | 2 / 548,4 / 656 | 1 / 519 / 821 |
+| Transition privée vers publique | 2 / 313,3 / 431,2 | 1 / 284,4 / 747,7 |
+
+Le pic CPU utilisateur et système atteint 37 % puis 47 %. PostgreSQL compte au plus 13 puis 23 sessions, dont 6 puis 16 pour l’API et 3 pour le worker à chaque palier. L’échantillonnage observe au plus une session en attente de verrou à chaque palier et respectivement une et quatre sessions en attente d’E/S. Les deux essais enregistrent zéro interblocage et environ 8,4 Mio de données temporaires. À 500, les maxima RSS des processus atteignent 227 Mio pour l’API et 172 Mio pour le worker.
+
+Chaque admission DILA ajoute 38 021 observations et reçoit le reçu de projection après 62,391 s puis 63,424 s. Les cinq rapprochements Assemblée–DILA conservent leurs preuves. La nouvelle arête répond 200, puis 200 depuis Redis et 404 après retrait alors que la charge continue. La preuve témoin indépendante garde exactement le même contenu. Les 41 analyses JORF restent différées, avec zéro tentative OpenAI. Le contrôle de l’unité légale aboutit dans les deux essais. La file de publication redescend à zéro attente et zéro échec. Un événement de l’édition JORF 10 sans reçu date déjà du 9 décembre dans le corpus de départ.
+
+#### Bornes du graphe et lectures restantes
+
+Sur un nœud à fort degré du corpus, l’expansion bornée à 2 niveaux, 30 nœuds et 50 arêtes répond 200 en 1,709 s et indique la troncature à 30 nœuds et 29 arêtes. La preuve est ensuite chargée par sa propre route en 1,343 s pour 1 143 octets. Deux pages de trois voisins suivent l’ordre des identifiants. Le sens entrant renvoie trois arêtes du bon côté et le sens sortant une liste vide pour ce nœud. Un chemin positif contient une arête et un filtre sans relation renvoie un chemin absent sans troncature. Au maximum de 4 niveaux, 256 nœuds et 1 000 arêtes, deux lectures répondent 503 après environ 2 s. Ce cas reste à corriger et la mesure isolée à fort degré dépasse la cible de 300 ms.
+
+Les paliers prolongés jusqu’à 200 lectures par route restent à terminer pour l’API seule à 10 et 100 utilisateurs et pour le scénario combiné à 10. Les paliers combinés qualifient les collectes rejouées et le retrait, et la mesure au débit quotidien de production reste ouverte.
 
 ### Chiffres de couverture
 
@@ -974,6 +1008,8 @@ La comparaison retrouve exactement les mêmes 204 404 observations publiques s
 L’API de prévisualisation renvoie 63 960 organisations, 85 281 personnes, 154 717 fonctions et 7 907 liens hiérarchiques. La première lecture des chiffres renvoie HTTP 200 en 9,40 s, puis la réponse Redis en 5 ms. Pour `/api/canonical/quality`, les lectures correspondantes prennent 8,34 s et 2 ms. Le cache ASP.NET Core associe les réponses au snapshot PostgreSQL courant. Les mesures HTTP portent sur des appels isolés. Le rejeu SQL avec un retrait fournisseur JORF prend 10,86 s et masque une personne. La commande SQL dispose de 15 s et le chargement de ces chiffres de 17 s, pendant que l’accueil affiche les accès aux données.
 
 Chrome affiche les cinq indicateurs sur l’accueil local. Après un changement de snapshot témoin sans modification des données, l’API recalcule les mêmes chiffres en 8,78 s et la requête suivante reçoit la réponse Redis en 3 ms.
+
+Après le signalement d’un HTTP 500 dans l’annuaire, la vérification distingue la route HTTP du frontend, la lecture PostgreSQL et la réponse servie depuis Redis. Le profil de prévisualisation utilise le corpus `demotrack_full_qualification` et le cache ASP.NET Core dans Redis. Le relevé suivant affiche cinq organisations de premier niveau, 24 entrées dans chacune des deux premières pages de la liste complète et 24 personnes dans chacune des deux premières pages, en HTTP 200. Les appels répétés à l’API portent l’en-tête `Age` et prennent 2 ms. La cause du 500 initial reste indéterminée.
 
 ### Biographies du ministère de la Transition écologique
 
