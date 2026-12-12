@@ -517,6 +517,19 @@ Sur les mêmes 118 paragraphes de l’annexe climat, une consigne de copie exact
 
 Les deux appels ont coûté 0,126716 USD. Les réponses et les coûts sont enregistrés dans PostgreSQL. L’expérience établit que la copie depuis un intertitre résout la graphie, mais l’affiliation et son ancre restent incorrectes dans d’autres cas. Le catalogue conserve ses 28 fonctions et leurs preuves. Aucune des deux variantes n’est intégrée. Le relevé des résultats est dans `senate-source-spelling-trials.tar.gz`.
 
+## Lot 6 — Traitement différé par Batch
+
+Le lot fictif reprend la requête Sol déjà passée en direct sur les cinq affiliations inventées. Il ajoute une variante fictive à sortie volontairement limitée à 128 jetons pour vérifier la reprise. La confirmation distante rattache le lot à une tentative et à sa réservation dans le budget commun. Un nouveau processus reprend le suivi à partir de cette confirmation.
+
+| Même requête de référence | Affiliations exactes | Coût calculé selon l’usage | Délai |
+|---|---:|---:|---:|
+| Responses en direct | 5 sur 5 | 0,005112 USD | 6,06 s |
+| Responses dans Batch | 5 sur 5 | 0,002486 USD | 36 s pour le lot |
+
+Les deux lignes du lot reçoivent HTTP 200. La deuxième réponse est incomplète à cause de sa limite de sortie. Le règlement enregistre les deux usages, soit 0,003617 USD au total. Après lecture, le fichier d’entrée et le fichier de résultat sont supprimés et l’API confirme leur absence. [API Batch](https://developers.openai.com/api/docs/guides/batch) · [Tarifs OpenAI](https://developers.openai.com/api/docs/pricing)
+
+La reprise soumet uniquement la ligne incomplète, avec la limite de sortie de la requête de référence. Elle retrouve ses cinq affiliations inventées en 27 s pour 0,002626 USD. Ses deux fichiers distants sont supprimés et leur absence est vérifiée. Le journal PostgreSQL contient deux tentatives réglées à partir de leurs usages, pour 0,006243 USD et sans réservation Batch restante. Le chemin direct reste en service. Les coûts, les empreintes des entrées et les contrôles de suppression sont conservés dans `batch-fictional-qualification.tar.gz`.
+
 ## Lot 7 — Lectures du graphe
 
 Le voisinage, l’expansion, le chemin et les voisins communs renvoient les arêtes en résumé. Les parcours en largeur sélectionnent les arêtes publiques par groupes de huit nœuds, dans l’ordre du parcours et dans la limite du budget restant. Chaque résumé conserve les libellés, les périodes et le signalement des dates contradictoires.
