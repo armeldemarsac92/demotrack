@@ -34,7 +34,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
             $"Droits de reproduction réservés et strictement limités ({EthicsConnector.TermsUrl}).");
 
     public OpenAiRequest? PrepareDocument(string instructions, string input, string schemaName, object schema,
-        string source, string reproduction, JsonSerializerOptions? options = null)
+        string source, string reproduction, JsonSerializerOptions? options = null, string reasoningEffort = "high")
     {
         var json = JsonSerializer.Serialize(new
         {
@@ -44,7 +44,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
             store = false,
             background = false,
             max_output_tokens = MaxOutputTokens,
-            reasoning = new { effort = "high" },
+            reasoning = new { effort = reasoningEffort },
             service_tier = "default",
             truncation = "disabled",
             prompt_cache_options = new { mode = "explicit" },

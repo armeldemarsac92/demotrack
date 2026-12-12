@@ -300,6 +300,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var revision = await connection.QuerySingleAsync<long>(new CommandDefinition(
             "SELECT revision FROM ingestion.source WHERE key = @Source FOR NO KEY UPDATE",
             new { snapshot.Source }, transaction, cancellationToken: cancellationToken));
+        if (analysis?.ExpectedSourceRevision is { } expectedRevision && revision != expectedRevision)
+            return new SnapshotResult(null, revision, "superseded", 0);
 
         Task<bool> HasUnchangedSupportAsync(Guid batchId) => checkUnchangedSupport is null ? Task.FromResult(true)
             : checkUnchangedSupport(connection, transaction, batchId, cancellationToken);
@@ -459,9 +461,27 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (binding is { ReusableBatchId: { } reusableBatch, ReusableRevision: { } reusableRevision })
             return await CommitResultAsync(new SnapshotResult(reusableBatch, reusableRevision, "unchanged", 0));
 
-        if (analysis is { Publishes: true } && snapshot.Source != CanonicalBodaccMandates.Source &&
+        if (analysis is { Publishes: true } &&
+            snapshot.Source is not (CanonicalBodaccMandates.Source or EcologieBiographyConnector.Source) &&
             await analysis.CheckPublicationAsync(connection, transaction, snapshot, revision, cancellationToken) is { } publication)
             return publication;
+
+        if (snapshot.Source == EcologieBiographyConnector.Source && analysis is null &&
+            await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.batch AS current
+                    JOIN knowledge.document_analysis_binding AS binding ON binding.admitted_batch_id = current.id
+                    WHERE (current.source, current.revision, binding.kind) = (@Source, @revision, @Source)
+                ) OR EXISTS (
+                    SELECT FROM knowledge.enrichment_request AS request
+                    JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
+                    WHERE request.kind = @Source AND captured.version = 'analysis-input:' || @contract
+                      AND captured.analysis_input IS NOT NULL
+                      AND (request.next_attempt_at IS NOT NULL OR request.lease_token IS NOT NULL)
+                )
+                """, new { snapshot.Source, revision, contract = EcologieBiographyReading.Contract },
+                transaction, cancellationToken: cancellationToken)))
+            return new SnapshotResult(null, revision, "preserved-current-edition", 0);
 
         if (snapshot.Source == SenatHearingObservations.Source && analysis is null &&
             await connection.QuerySingleAsync<bool>(new CommandDefinition("""

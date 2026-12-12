@@ -24,7 +24,7 @@ internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, stri
     string SchemaVersion, long? CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
     string DocumentVersion, bool MaySubmit = true, IReadOnlyList<string>? RecoveryReuseKeys = null,
     long? InputDocumentId = null, string[]? DocumentAliases = null, byte[]? DocumentaryInput = null,
-    string? BatchProjectId = null)
+    string? BatchProjectId = null, long? ExpectedSourceRevision = null)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
 }
@@ -45,7 +45,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     public const string BatchPendingOutcome = "openai-batch-pending";
     internal static bool IsDocumentAnalysis(string kind) =>
         kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source or JorfConnector.Source
-            or CanonicalBodaccMandates.Source;
+            or CanonicalBodaccMandates.Source or EcologieBiographyConnector.Source;
 
     public async Task<long> CaptureBodaccInputAsync(string requestKey, long positionObservationId, string sha256,
         string version, DateTimeOffset collectedAt, CancellationToken token)
@@ -89,11 +89,22 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (withdrawn)
             return "withdrawn";
 
+        var outcome = await QueueCapturedDocumentAsync(connection, transaction, kind, document, fingerprint,
+            collectionLease, token, capture: capture);
+        await transaction.CommitAsync(token);
+        return outcome;
+    }
+
+    internal static async Task<string> QueueCapturedDocumentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string kind, ObservationDocument document, byte[] fingerprint, CollectionLease? collectionLease,
+        CancellationToken token, string? analysisInput = null, SenateAnalysisCapture? capture = null)
+    {
         var count = await connection.ExecuteAsync(new CommandDefinition("""
             WITH captured AS (
                 INSERT INTO ingestion.document AS document (source, external_id, version, producer, title, url,
-                    license, collected_at, sha256)
-                VALUES (@kind, @ExternalId, 'analysis-input:' || @Version, @Producer, @Title, @Url, @License, @CollectedAt, @Sha256)
+                    license, collected_at, sha256, analysis_input)
+                VALUES (@kind, @ExternalId, 'analysis-input:' || @Version, @Producer, @Title, @Url, @License,
+                    @CollectedAt, @Sha256, @analysisInput::jsonb)
                 ON CONFLICT (source, external_id, version, sha256) DO UPDATE
                 SET collected_at = GREATEST(document.collected_at, EXCLUDED.collected_at)
                 RETURNING id
@@ -119,7 +130,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 outcome = NULL, attempts = 0, analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
             WHERE ((request.input_revision, request.documentary_input) IS DISTINCT FROM
                     (EXCLUDED.input_revision, EXCLUDED.documentary_input)
-                    OR (request.outcome IN ('openai-access-rejected', 'openai-recovery-input-changed') AND request.lease_token IS NULL))
+                    OR (request.lease_token IS NULL AND (request.outcome IN ('openai-access-rejected', 'openai-recovery-input-changed')
+                        OR (@kind = 'ecologie-biographies' AND request.outcome IN ('transfer-pending', 'ecologie-capture-changed')))))
               AND EXISTS (SELECT FROM ingestion.document AS previous
                           WHERE (previous.source, previous.id) = (request.kind, request.input_revision)
                             AND previous.collected_at <= @CollectedAt)
@@ -135,6 +147,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             document.CollectedAt,
             document.Sha256,
             fingerprint,
+            analysisInput,
             capture?.Mode,
             capture?.Selector,
             capture?.ArchiveSession,
@@ -142,7 +155,6 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         }, transaction, cancellationToken: token));
         if (collectionLease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, token);
-        await transaction.CommitAsync(token);
         return count == 0 ? "unchanged" : "analysis-queued";
     }
 
@@ -172,6 +184,10 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             SenatHearingObservations.Source or JorfConnector.Source =>
                 input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
                 && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 },
+            EcologieBiographyConnector.Source =>
+                input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
+                && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 }
+                && input.ExpectedSourceRevision.HasValue,
             CanonicalBodaccMandates.Source =>
                 input.CatalogueObservationId is null && input.InputDocumentId is not null && input.DocumentAliases is { Length: > 0 },
             _ => false
@@ -230,13 +246,17 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                       WHERE (request.kind, request.request_key, request.input_revision, request.documentary_input) =
                             (@Kind, @RequestKey, @InputDocumentId, @DocumentaryInput)
                   ) END
+                  AND (@ExpectedSourceRevision::bigint IS NULL OR (captured.analysis_input IS NOT NULL AND EXISTS (
+                      SELECT FROM ingestion.source WHERE key = @Kind AND revision = @ExpectedSourceRevision
+                  )))
             ) END AS "InputCurrent", knowledge.document_analysis_withdrawn(
                 @Kind, @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256,
                 @recoveryAttempt, @DocumentAliases) AS "Withdrawn"
             """, new
         {
             claim.Kind, claim.RequestKey, input.CatalogueObservationId, input.ReferenceUrl, input.DocumentVersion,
-            input.DocumentSha256, input.InputDocumentId, input.DocumentAliases, input.DocumentaryInput, recoveryAttempt,
+            input.DocumentSha256, input.InputDocumentId, input.DocumentAliases, input.DocumentaryInput,
+            input.ExpectedSourceRevision, recoveryAttempt,
             OpinionOn = FormattableString.Invariant($"{input.OpinionOn:yyyy-MM-dd}")
         }, transaction, cancellationToken: token));
         if (eligibility.Withdrawn)

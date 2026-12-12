@@ -94,6 +94,56 @@ internal sealed partial class SnapshotStore
         return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true, capture);
     }
 
+    internal Task<SnapshotResult> AcceptEcologieAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
+        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token)
+    {
+        if (snapshot.Source != EcologieBiographyConnector.Source || snapshot.Source != claim.Kind ||
+            snapshot.PublicationScope is not null || snapshot.Document.ExternalId != claim.RequestKey ||
+            snapshot.Document.Version != input.DocumentVersion || snapshot.Document.Url != input.ReferenceUrl ||
+            snapshot.Document.Sha256 != input.DocumentSha256 || input.InputDocumentId != claim.InputRevision ||
+            input.ExpectedSourceRevision is null || input.ContractVersion != EcologieBiographyReading.Contract)
+            throw new ArgumentException("La collection ne correspond pas à la capture des notices du ministère.", nameof(snapshot));
+        if (!snapshot.Observations.Any(observation => observation is PositionObservation))
+            return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
+
+        return AcceptAsync(snapshot, async (connection, transaction, id, previous, cancellationToken) =>
+        {
+            var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken);
+            if (previous.FirstOrDefault() is { } prior &&
+                !await PreservesEcologieProofsAsync(connection, transaction, prior.BatchId, id, cancellationToken))
+                throw new InvalidDataException("La lecture des notices a modifié une preuve publique qualifiée.");
+            return count;
+        }, token, claim, analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes: true));
+    }
+
+    private static Task<bool> PreservesEcologieProofsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid previous, Guid next, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT NOT EXISTS (
+                SELECT FROM ingestion.public_observation AS proof
+                LEFT JOIN ingestion.person_observation AS former_person ON former_person.observation_id = proof.id
+                LEFT JOIN ingestion.position_observation AS former_role ON former_role.observation_id = proof.id
+                LEFT JOIN ingestion.organization_observation AS former_org ON former_org.observation_id = proof.id
+                WHERE proof.batch_id = @previous AND proof.kind IN ('person', 'organization', 'position')
+                  AND (proof.kind <> 'organization' OR read_model.biography_organization_proof(proof.id) IS NOT NULL)
+                  AND NOT EXISTS (
+                      SELECT FROM ingestion.observation AS accepted
+                      LEFT JOIN ingestion.person_observation AS person ON person.observation_id = accepted.id
+                      LEFT JOIN ingestion.position_observation AS role ON role.observation_id = accepted.id
+                      LEFT JOIN ingestion.organization_observation AS org ON org.observation_id = accepted.id
+                      WHERE accepted.batch_id = @next AND accepted.visibility = 'public'
+                        AND (accepted.kind, accepted.external_id, accepted.locator) = (proof.kind, proof.external_id, proof.locator)
+                        AND (person.source_entity_id, person.given_name, person.family_name) IS NOT DISTINCT FROM
+                            (former_person.source_entity_id, former_person.given_name, former_person.family_name)
+                        AND (role.person_key, role.organization_key, role.title, role.position_kind,
+                             role.effective_from_raw, role.effective_to_raw) IS NOT DISTINCT FROM
+                            (former_role.person_key, former_role.organization_key, former_role.title, former_role.position_kind,
+                             former_role.effective_from_raw, former_role.effective_to_raw)
+                        AND (org.display_name, org.sector, org.original_type, org.acronym) IS NOT DISTINCT FROM
+                            (former_org.display_name, former_org.sector, former_org.original_type, former_org.acronym)
+                  )
+            )
+            """, new { previous, next }, transaction, cancellationToken: token));
+
     private Task<SnapshotResult> AcceptAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes,
         SenateAnalysisCapture? capture = null) =>
@@ -151,6 +201,7 @@ internal sealed partial class SnapshotStore
         string responseJson, bool publishes)
     {
         public bool Publishes { get; } = publishes;
+        public long? ExpectedSourceRevision => input.ExpectedSourceRevision;
 
         private const string AdmissionKey = """
             (binding.kind, binding.request_key, binding.documentary_generation,

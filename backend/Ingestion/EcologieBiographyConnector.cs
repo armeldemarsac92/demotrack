@@ -392,14 +392,14 @@ internal sealed partial class EcologieBiographyConnector(
 
     private static string Fingerprint(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    private static string OrganizationId(string name, string type)
+    internal static string OrganizationId(string name, string type)
     {
         var normalizedName = CompareText(name).ToLowerInvariant();
         return type == "Entreprise" ? "entreprise-" + Fingerprint(normalizedName)[..24]
             : "organisme-" + Fingerprint($"{type}|{normalizedName}")[..24];
     }
 
-    private static (string Id, string GroupId, string LegacyId) RoleIds(string organizationId, string title, string? start, string? end)
+    internal static (string Id, string GroupId, string LegacyId) RoleIds(string organizationId, string title, string? start, string? end)
     {
         var groupId = Fingerprint($"{organizationId}|{CompareText(title).ToLowerInvariant()}")[..32];
         return (Fingerprint($"{groupId}|term|{start}|{end}")[..32], groupId, LegacyStartId(organizationId, title, start));

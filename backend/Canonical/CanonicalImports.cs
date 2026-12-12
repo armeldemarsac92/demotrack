@@ -20,7 +20,7 @@ internal sealed partial class CanonicalImports(
     JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
     CanonicalHatvpParliamentIdentity hatvpParliament, IdentityProjection projection, CanonicalHatvpMunicipalRegistry municipalRegistry,
     CanonicalRneObservations rne, AssembleeHearingConnector hearings, SenatHearingObservations senateHearings,
-    SenateHearingAnalysisEnrichment senateAnalysis,
+    SenateHearingAnalysisEnrichment senateAnalysis, EcologieBiographyAnalysisEnrichment ecologieAnalysis,
     FranceInvestStudiesConnector franceInvest, GroupeSosNewsConnector groupeSos, JorfArchiveMeasures jorfMeasures,
     ILogger<CanonicalImports> logger)
 {
@@ -83,6 +83,8 @@ internal sealed partial class CanonicalImports(
                 return await store.AcceptAmendmentsAsync(source, year, amendments.ReadAsync(source, year, token), token, lease);
             case AssembleeHearingConnector.Source:
                 return await ImportAssembleeHearingsAsync(selector, token, lease);
+            case EcologieBiographyConnector.Source when ecologieAnalysis.Enabled:
+                return await ecologieAnalysis.QueueAsync(lease, token);
             case SenatHearingObservations.Source:
                 if (selector == "auto")
                     return await ImportSenateHearingCatalogueAsync(await senateHearings.ReadRecentReportsAsync(token), token, lease);
