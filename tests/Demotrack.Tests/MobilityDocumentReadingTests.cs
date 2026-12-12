@@ -13,28 +13,31 @@ namespace Demotrack.Tests;
 
 public sealed class MobilityDocumentReadingTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Every_observation_variant_declares_its_citation_schema(bool excerpt)
+    [Fact]
+    public void Every_observation_variant_uses_single_line_citations_and_only_positions_name_supported_fields()
     {
-        var variants = MobilityDocumentReading.BuildSchema([new("research_leadership", "Direction scientifique")], excerpt)
-            .GetProperty("properties").GetProperty("observations")
-            .GetProperty("items").GetProperty("anyOf");
+        var variants = MobilityDocumentReading.BuildSchema([new("research_leadership", "Direction scientifique")])
+            .GetProperty("properties").GetProperty("observations").GetProperty("items").GetProperty("anyOf");
 
         Assert.All(variants.EnumerateArray(), variant =>
         {
-            var citation = variant.GetProperty("properties").GetProperty("citations").GetProperty("items");
+            var properties = variant.GetProperty("properties");
+            var position = properties.GetProperty("type").GetProperty("enum")[0].GetString() == "position";
+            var citation = properties.GetProperty("citations").GetProperty("items");
             Assert.False(citation.TryGetProperty("$ref", out _));
             Assert.False(citation.GetProperty("additionalProperties").GetBoolean());
             Assert.Equal("object", citation.GetProperty("type").GetString());
-            Assert.Equal(excerpt ? ["first_line_id", "last_line_id"] : new[] { "page", "quote", "start_utf8_offset" },
-                citation.GetProperty("required").EnumerateArray().Select(property => property.GetString()));
-            if (excerpt)
+            string[] fields = position ? ["line_id", "supports"] : ["line_id"];
+            Assert.Equal(fields, citation.GetProperty("required").EnumerateArray().Select(property => property.GetString()));
+            var citationProperties = citation.GetProperty("properties");
+            Assert.Equal(fields, citationProperties.EnumerateObject().Select(property => property.Name));
+            Assert.Equal("integer", citationProperties.GetProperty("line_id").GetProperty("type").GetString());
+            if (position)
             {
-                var ids = citation.GetProperty("properties").EnumerateObject().ToArray();
-                Assert.Equal(["first_line_id", "last_line_id"], ids.Select(property => property.Name));
-                Assert.All(ids, property => Assert.Equal("integer", property.Value.GetProperty("type").GetString()));
+                var supports = citationProperties.GetProperty("supports");
+                Assert.Equal("array", supports.GetProperty("type").GetString());
+                Assert.Equal(["holder", "role", "organization", "modality", "start", "end", "classification"],
+                    supports.GetProperty("items").GetProperty("enum").EnumerateArray().Select(value => value.GetString()));
             }
         });
     }
@@ -81,7 +84,7 @@ public sealed class MobilityDocumentReadingTests
         using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
         var pilot = new MobilityReadingPilot(new ConfigurationBuilder().Build(), dataSource);
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
-        var input = MobilityDocumentReading.BuildInput(Document());
+        var input = MobilityDocumentReading.BuildInput(Document(), [new(1, 0, 6)], [])!;
         var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(input, [new(code, label)]));
 
         using var body = JsonDocument.Parse(request.Json);
@@ -112,7 +115,7 @@ public sealed class MobilityDocumentReadingTests
 
         using var baseInput = JsonDocument.Parse(input);
         using var providerInput = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
-        Assert.All(baseInput.RootElement.EnumerateObject(), field =>
+        Assert.All(baseInput.RootElement.EnumerateObject().Where(field => field.Name != "excerpts"), field =>
             Assert.True(JsonElement.DeepEquals(field.Value, providerInput.RootElement.GetProperty(field.Name))));
         Assert.False(baseInput.RootElement.TryGetProperty("position_types", out _));
         var option = Assert.Single(providerInput.RootElement.GetProperty("position_types").EnumerateArray());
@@ -121,28 +124,62 @@ public sealed class MobilityDocumentReadingTests
     }
 
     [Fact]
-    public void Full_transfer_preserves_the_original_input_instructions_and_approval_shape()
+    public void Approved_full_transfer_uses_the_same_numbered_wire_and_keeps_its_approval()
+    {
+        using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
+        var document = Document();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(ApprovalSettings(document)).Build();
+        var pilot = new MobilityReadingPilot(configuration, dataSource);
+        var transfer = Assert.IsType<MobilityAuthorizedTransfer>(pilot.Authorize(document));
+        var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
+        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(transfer.ExcerptInput, []));
+        using var body = JsonDocument.Parse(request.Json);
+        using var providerInput = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
+
+        Assert.Equal("""{"Reference":"review-1","HolderName":"Camille Exemple","PublicPassages":[{"Page":1,"StartUtf8Offset":0,"EndUtf8Offset":6}]}""",
+            JsonSerializer.Serialize(transfer.Approval));
+        Assert.Equal("""{"producer":"HATVP","opinion_number":"2025-12","opinion_on":"2025-02-01","category":"Reconversion professionnelle (resp.)","pages":[{"page":1,"text":"Page 1"},{"page":2,"text":"Page 2"}]}""",
+            MobilityDocumentReading.BuildInput(document));
+        Assert.False(providerInput.RootElement.TryGetProperty("pages", out _));
+        var lines = providerInput.RootElement.GetProperty("excerpts").EnumerateArray().Select(
+            excerpt => Assert.Single(excerpt.GetProperty("lines").EnumerateArray()));
+        Assert.Equal([1, 2], lines.Select(line => line.GetProperty("id").GetInt32()));
+        Assert.Equal(document.Pages, lines.Select(line => line.GetProperty("text").GetString()));
+
+        Assert.Equal("hatvp-mobility-observations-v4-excerpt-p10-fields-sol", MobilityDocumentReading.ContractVersion);
+        Assert.Equal("10", MobilityDocumentReading.InstructionVersion);
+        Assert.Equal("9", MobilityDocumentReading.SchemaVersion);
+        Assert.Equal("responses:2:3:", MobilityDocumentReading.DocumentVersionPrefix);
+        Assert.Equal(MobilityDocumentReading.Instructions, body.RootElement.GetProperty("instructions").GetString());
+        Assert.Equal("gpt-6.2-sol", body.RootElement.GetProperty("model").GetString());
+        Assert.Equal("high", body.RootElement.GetProperty("reasoning").GetProperty("effort").GetString());
+        Assert.Equal(8000, body.RootElement.GetProperty("max_output_tokens").GetInt32());
+        Assert.False(body.RootElement.GetProperty("store").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("Global", "sol-standard-2026-12-12")]
+    [InlineData("Europe", "sol-standard-eu-2026-12-12")]
+    public void Responses_reserves_and_accounts_for_sol_usage_at_the_regional_price(string region, string version)
     {
         using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
         using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
         var document = Document();
         var settings = ApprovalSettings(document);
+        settings["Canonical:MobilityReadingPilot:Region"] = region;
         var pilot = new MobilityReadingPilot(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), dataSource);
-        var approval = Assert.IsType<MobilityAuthorizedTransfer>(pilot.Authorize(document));
-        var input = MobilityDocumentReading.BuildInput(document);
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
+        var input = MobilityDocumentReading.BuildInput(document, [new(1, 0, 6)], [])!;
         var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(input, []));
-        using var body = JsonDocument.Parse(request.Json);
-
-        Assert.Null(approval.ExcerptInput);
-        Assert.Equal("""{"Reference":"review-1","HolderName":"Camille Exemple","PublicPassages":[{"Page":1,"StartUtf8Offset":0,"EndUtf8Offset":6}]}""",
-            JsonSerializer.Serialize(approval.Approval));
-        Assert.Equal("""{"producer":"HATVP","opinion_number":"2025-12","opinion_on":"2025-02-01","category":"Reconversion professionnelle (resp.)","pages":[{"page":1,"text":"Page 1"},{"page":2,"text":"Page 2"}]}""",
-            input);
-        Assert.Equal("hatvp-mobility-observations-v4", MobilityDocumentReading.ContractVersion);
-        Assert.Equal("4", MobilityDocumentReading.InstructionVersion);
-        Assert.Equal("6", MobilityDocumentReading.SchemaVersion);
-        Assert.Equal(MobilityDocumentReading.Instructions, body.RootElement.GetProperty("instructions").GetString());
+        using var usage = JsonDocument.Parse("""
+            {"input_tokens":1000,"input_tokens_details":{"cached_tokens":600,"cache_write_tokens":300},"output_tokens":500}
+            """);
+        var multiplier = region == "Europe" ? 1.10m : 1m;
+        Assert.Equal(version, request.PricingVersion);
+        Assert.Equal(multiplier * (0.08m + (Encoding.UTF8.GetByteCount(request.Json) + 8192) * 0.0000025m),
+            request.MaximumCostUsd);
+        Assert.Equal(multiplier * 0.00601m, client.Cost(usage.RootElement));
     }
 
     [Fact]
@@ -171,40 +208,28 @@ public sealed class MobilityDocumentReadingTests
         var transfer = Assert.IsType<MobilityAuthorizedTransfer>(pilot.Authorize(document));
         Assert.Equal(expectedInput, transfer.ExcerptInput);
 
-        const string originalContract = "hatvp-mobility-observations-v4-excerpt";
-        var originalIdentity = JsonSerializer.Serialize(new
+        const string qualifiedContract = "hatvp-mobility-observations-v4-excerpt-p10-fields-sol";
+        var qualifiedIdentity = JsonSerializer.Serialize(new
         {
-            contract = originalContract, approval = transfer.Approval, input = expectedInput, pilot.ProjectId, pilot.Region
+            contract = qualifiedContract, approval = transfer.Approval, input = expectedInput, pilot.ProjectId, pilot.Region
         });
-        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(originalIdentity))),
-            MobilityReadingPilotRun.ReuseKey(MobilityDocumentReading.ExcerptContractVersion, transfer.Approval,
-                transfer.ExcerptInput!, pilot.ProjectId, pilot.Region));
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(qualifiedIdentity))),
+            MobilityReadingPilotRun.ReuseKey(MobilityDocumentReading.ContractVersion, transfer.Approval,
+                transfer.ExcerptInput, pilot.ProjectId, pilot.Region));
 
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
-        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(transfer.ExcerptInput!, [], isExcerpt: true));
+        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(transfer.ExcerptInput, []));
         using var body = JsonDocument.Parse(request.Json);
         using var providerInput = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
-        Assert.Equal(MobilityDocumentReading.ExcerptInstructions, body.RootElement.GetProperty("instructions").GetString());
+        Assert.Equal(MobilityDocumentReading.Instructions, body.RootElement.GetProperty("instructions").GetString());
         Assert.Equal("Haute Autorité pour la transparence de la vie publique",
             body.RootElement.GetProperty("metadata").GetProperty("source").GetString());
         Assert.Equal(["producer", "opinion_number", "opinion_on", "category", "excerpts", "position_types"],
             providerInput.RootElement.EnumerateObject().Select(field => field.Name));
         using var numbered = JsonDocument.Parse(expectedExcerpts);
         Assert.True(JsonElement.DeepEquals(numbered.RootElement, providerInput.RootElement.GetProperty("excerpts")));
-        Assert.True(JsonElement.DeepEquals(MobilityDocumentReading.BuildSchema([], isExcerpt: true),
+        Assert.True(JsonElement.DeepEquals(MobilityDocumentReading.BuildSchema([]),
             body.RootElement.GetProperty("text").GetProperty("format").GetProperty("schema")));
-
-        var calibrationRequest = Assert.IsType<MobilityResponsesRequest>(
-            client.Prepare(transfer.ExcerptInput!, [], isExcerpt: true, calibrateRoleEvidence: true));
-        using var calibrated = JsonDocument.Parse(calibrationRequest.Json);
-        Assert.Equal(MobilityDocumentReading.RoleEvidenceInstructions, calibrated.RootElement.GetProperty("instructions").GetString());
-        Assert.All(body.RootElement.EnumerateObject().Where(field => field.Name != "instructions"), field =>
-            Assert.True(JsonElement.DeepEquals(field.Value, calibrated.RootElement.GetProperty(field.Name))));
-        Assert.NotEqual(
-            MobilityReadingPilotRun.ReuseKey(MobilityDocumentReading.ExcerptContractVersion, transfer.Approval,
-                transfer.ExcerptInput!, pilot.ProjectId, pilot.Region),
-            MobilityReadingPilotRun.ReuseKey(MobilityDocumentReading.RoleEvidenceContractVersion, transfer.Approval,
-                transfer.ExcerptInput!, pilot.ProjectId, pilot.Region));
     }
 
     [Fact]
@@ -222,21 +247,28 @@ public sealed class MobilityDocumentReadingTests
                 {"type":"person","id":"p","uncertainty":null,"given_name":"Camille","family_name":"Exemple",
                  "citations":[{"first_line_id":1,"last_line_id":2},
                               {"first_line_id":5,"last_line_id":5},
+                              {"line_id":3},
                               {"first_line_id":3,"last_line_id":4},
                               {"first_line_id":4,"last_line_id":5},
                               {"first_line_id":2,"last_line_id":1},
                               {"first_line_id":0,"last_line_id":1},
                               {"first_line_id":5,"last_line_id":999},
-                              {"first_line_id":5,"last_line_id":999999999999}]}]}
+                              {"first_line_id":5,"last_line_id":999999999999}]},
+                {"type":"position","id":"r","person_ref":"p","organization_ref":null,
+                 "holder_mention":"l'intéressée","attribution":"anaphoric","title":"rôle","normalized_title":null,
+                 "state":"exercised","exercise_period":null,"starts_on":null,"ends_on":null,
+                 "classification":{"label":"Direction"},"uncertainty":null,
+                 "citations":[{"line_id":2,"supports":["role","classification"]}]}]}
             """;
         var document = Document() with { Pages = ["", "Texte récupéré depuis une autre version.", "", ""] };
         var proposal = Assert.IsType<ObservationSnapshot>(MobilityDocumentReading.BuildProposal(document,
             CompletedResponse(output), Guid.NewGuid(), JsonSerializer.Serialize(new { input })));
-        var evidence = Assert.Single(proposal.Observations).Evidence;
+        var evidence = Assert.Single(proposal.Observations.OfType<PersonObservation>()).Evidence;
 
         Assert.False(evidence.IsPublic);
         Assert.Equal("Citation localisée, page 2, octets UTF-8 [20, 33) — Àvis\r\nrôle\n\n" + """
             Citation localisée, page 4, octets UTF-8 [4, 10) — Projet
+            Citation localisée, page 2, octets UTF-8 [33, 36) — fin
             Citation non résolue, lignes proposées [3, 4]
             Citation non résolue, lignes proposées [4, 5]
             Citation non résolue, lignes proposées [2, 1]
@@ -244,6 +276,9 @@ public sealed class MobilityDocumentReadingTests
             Citation non résolue, lignes proposées [5, 999]
             Citation non résolue, identifiants de ligne invalides
             """, evidence.Locator);
+        var position = Assert.Single(proposal.Observations.OfType<PositionObservation>());
+        Assert.False(position.Evidence.IsPublic);
+        Assert.Equal("Citation localisée, page 2, octets UTF-8 [27, 33) — rôle\n", position.Evidence.Locator);
     }
 
     [Theory]
@@ -292,7 +327,40 @@ public sealed class MobilityDocumentReadingTests
 
         var transfer = pilot.Authorize(document);
         Assert.Equal(authorized, transfer is not null);
-        Assert.Null(transfer?.ExcerptInput);
+        if (authorized)
+            Assert.NotNull(transfer?.ExcerptInput);
+    }
+
+    [Fact]
+    public void Publication_requires_coverage_on_the_cited_page_and_retains_explicit_references()
+    {
+        const string page1 = "Camille Exemple. Vu : l'avis n° 2024-A-45 du 1er août 2024 relatif à la mobilité professionnelle de Madame Camille Exemple ;";
+        const string page2 = "Directrice (JORFTEXT012345678901)";
+        var document = Document() with { Pages = [page1, page2] };
+        MobilityPublicPassage[] transfer =
+            [new(1, 0, Encoding.UTF8.GetByteCount(page1)), new(2, 0, Encoding.UTF8.GetByteCount(page2))];
+        var input = MobilityDocumentReading.BuildInput(document, transfer, [transfer[0]])!;
+        var wire = JsonSerializer.Serialize(new { input = MobilityDocumentReading.BuildProviderInput(input, []) });
+        var response = CompletedResponse("""
+            {"issue":"findings","coverage":{"pages":[1,2],"reason":null},"observations":[
+              {"type":"person","id":"p","given_name":"Camille","family_name":"Exemple",
+               "citations":[{"line_id":1}],"uncertainty":null},
+              {"type":"position","id":"r","person_ref":"p","organization_ref":null,"holder_mention":"Camille Exemple",
+               "attribution":"named","title":"Directrice","normalized_title":null,
+               "classification":{"code":"administrative_assignment"},"state":"exercised","exercise_period":"ended",
+               "starts_on":null,"ends_on":null,"citations":[{"line_id":2,"supports":["role"]}],"uncertainty":null}
+            ]}
+            """);
+        var attempt = Guid.NewGuid();
+
+        Assert.Null(MobilityDocumentReading.BuildPublication(document, response, attempt, wire,
+            new("test", "Camille Exemple", [transfer[0]])));
+        var published = Assert.IsType<ObservationSnapshot>(MobilityDocumentReading.BuildPublication(document, response,
+            attempt, wire, new("test", "Camille Exemple", [transfer[1], transfer[0]])));
+        Assert.Equal("hatvp-mobility-opinion:2024-45:2024-08-01",
+            Assert.Single(Assert.Single(published.Observations.OfType<PersonObservation>()).Evidence.References));
+        Assert.Equal("https://www.legifrance.gouv.fr/jorf/id/JORFTEXT012345678901",
+            Assert.Single(Assert.Single(published.Observations.OfType<PositionObservation>()).Evidence.References));
     }
 
     [Fact]
@@ -438,8 +506,10 @@ public sealed class MobilityDocumentReadingTests
             """;
 
         var document = Document();
-        var input = MobilityDocumentReading.BuildProviderInput(MobilityDocumentReading.BuildInput(document),
-            [new("scientific_direction", "Direction scientifique")], isExcerpt: false);
+        const string input = """
+            {"pages":[{"page":1,"text":"Page 1"},{"page":2,"text":"Page 2"}],
+             "position_types":[{"code":"scientific_direction","label":"Direction scientifique"}]}
+            """;
         var request = JsonSerializer.Serialize(new { input });
         var snapshot = Assert.IsType<ObservationSnapshot>(
             MobilityDocumentReading.BuildProposal(document, CompletedResponse(output), Guid.NewGuid(), request));

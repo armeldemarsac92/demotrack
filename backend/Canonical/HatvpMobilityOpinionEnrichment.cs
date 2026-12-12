@@ -4,17 +4,12 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource,
-    HatvpMobilityOpinionObservations opinions, SnapshotStore snapshots, MobilityReadingPilotRun pilot) : IEnrichmentProvider
+internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource, MobilityReadingPilotRun reader) : IEnrichmentProvider
 {
     public string Kind => HatvpMobilityOpinionObservations.Source;
 
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
-        var usePilot = pilot.Matches(claim.RequestKey);
-        if (claim.ResumeResponse && !usePilot)
-            return new EnrichmentResult(MobilityReadingPilotRun.RecoveryInputChanged);
-
         var entry = await ReadCatalogueEntryAsync(claim.RequestKey, token);
         if (entry is null)
             return new EnrichmentResult("catalogue-entry-unavailable", claim.ResumeResponse ? null : TimeSpan.FromDays(7));
@@ -27,19 +22,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         if (!HatvpMobilityOpinionObservations.IsCandidate(opinion))
             return new EnrichmentResult("unsupported");
 
-        if (usePilot)
-            return await pilot.ObserveAsync(opinion, claim, entry.ObservationId, token);
-
-        var snapshot = await opinions.ReadAsync(opinion, token);
-        var stored = await snapshots.AcceptEvidenceAsync(snapshot, claim, entry.ObservationId, entry.OpinionOn, token);
-        if (stored.Outcome == "superseded")
-            return new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1));
-        if (stored.Outcome is not ("accepted" or "unchanged"))
-            return new EnrichmentResult(stored.Outcome);
-
-        return snapshot.Observations.Count > 0
-            ? new EnrichmentResult("documented", TimeSpan.FromDays(30))
-            : new EnrichmentResult("no-documentary-claim", TimeSpan.FromDays(90));
+        return await reader.ObserveAsync(opinion, claim, entry.ObservationId, token);
     }
 
     private async Task<CatalogueEntry?> ReadCatalogueEntryAsync(string key, CancellationToken token)

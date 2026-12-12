@@ -108,7 +108,6 @@ internal static class CanonicalHost
         services.AddSingleton<CanonicalLegalUnits>();
         services.AddSingleton<CanonicalBodaccMandates>();
         services.AddSingleton<HatvpMobilityOpinionConnector>();
-        services.AddSingleton<HatvpMobilityOpinionObservations>();
         services.AddSingleton<MobilityReadingPilot>();
         services.AddSingleton<MobilityReadingPilotRun>();
         services.AddSingleton<MobilityResponsesClient>();

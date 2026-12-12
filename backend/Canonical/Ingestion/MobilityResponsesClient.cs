@@ -12,32 +12,27 @@ internal sealed record MobilityResponsesReply(HttpStatusCode StatusCode, string 
 internal sealed class MobilityResponsesClient(IHttpClientFactory clients, MobilityReadingPilot pilot, TimeProvider clock)
 {
     public const string ClientName = "mobility-openai-responses";
-    public const string Model = "gpt-6-luna";
-    private const int MaxOutputTokens = 5000;
-    private const int MaxExcerptOutputTokens = 8000;
+    public const string Model = "gpt-6.2-sol";
+    private const int MaxOutputTokens = 8000;
     private const int MaxResponseBytes = 256 * 1024;
     private const int MaxRequestBytes = 64 * 1024;
     private const int InputFramingAllowance = 8192;
+    private const decimal InputPrice = 2m;
+    private const decimal CachedInputPrice = 0.10m;
+    private const decimal CacheWritePrice = 2.50m;
+    private const decimal OutputPrice = 10m;
 
-    public MobilityResponsesRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types, bool isExcerpt = false,
-        bool calibrateRoleEvidence = false)
+    public MobilityResponsesRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types)
     {
-        var maxOutputTokens = isExcerpt ? MaxExcerptOutputTokens : MaxOutputTokens;
-        var instructions = (isExcerpt, calibrateRoleEvidence) switch
-        {
-            (true, true) => MobilityDocumentReading.RoleEvidenceInstructions,
-            (true, false) => MobilityDocumentReading.ExcerptInstructions,
-            _ => MobilityDocumentReading.Instructions
-        };
         var json = JsonSerializer.Serialize(new
         {
             model = Model,
-            instructions,
-            input = MobilityDocumentReading.BuildProviderInput(input, types, isExcerpt),
+            instructions = MobilityDocumentReading.Instructions,
+            input = MobilityDocumentReading.BuildProviderInput(input, types),
             store = false,
             background = false,
-            max_output_tokens = maxOutputTokens,
-            reasoning = new { effort = "low" },
+            max_output_tokens = MaxOutputTokens,
+            reasoning = new { effort = "high" },
             service_tier = "default",
             truncation = "disabled",
             prompt_cache_options = new { mode = "explicit" },
@@ -53,7 +48,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
                     type = "json_schema",
                     name = "mobility_observations",
                     strict = true,
-                    schema = MobilityDocumentReading.BuildSchema(types, isExcerpt)
+                    schema = MobilityDocumentReading.BuildSchema(types)
                 }
             }
         });
@@ -63,9 +58,9 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
 
         // The serialized envelope overcounts UTF-8 bytes visible to the tokenizer. Reserve extra framing and
         // the most expensive short-context input rate even without a cache breakpoint.
-        var maximum = ((bytes + InputFramingAllowance) * 0.125m + maxOutputTokens * 0.50m) / 1_000_000;
+        var maximum = ((bytes + InputFramingAllowance) * CacheWritePrice + MaxOutputTokens * OutputPrice) / 1_000_000;
         return new MobilityResponsesRequest(json, maximum * RegionalMultiplier,
-            pilot.EuropeanRegion ? "luna-standard-eu-2026-12-11" : "luna-standard-2026-12-11");
+            pilot.EuropeanRegion ? "sol-standard-eu-2026-12-12" : "sol-standard-2026-12-12");
     }
 
     public async Task<MobilityResponsesReply> CreateAsync(Guid attemptId, string json, CancellationToken token)
@@ -84,16 +79,17 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
         return new MobilityResponsesReply(response.StatusCode, await response.Content.ReadAsStringAsync(token), delay);
     }
 
-    public decimal? Cost(JsonElement usage, bool isExcerpt = false)
+    public decimal? Cost(JsonElement usage)
     {
         if (!TryCount(usage, "input_tokens", out var input) || !TryCount(usage, "output_tokens", out var output) ||
-            input > MaxRequestBytes + InputFramingAllowance || output > (isExcerpt ? MaxExcerptOutputTokens : MaxOutputTokens) ||
+            input > MaxRequestBytes + InputFramingAllowance || output > MaxOutputTokens ||
             !usage.TryGetProperty("input_tokens_details", out var details) ||
             !TryCount(details, "cached_tokens", out var cached) ||
             !TryCount(details, "cache_write_tokens", out var written, optional: true) || cached + (long)written > input)
             return null;
 
-        return RegionalMultiplier * ((input - cached - written) * 0.10m + cached * 0.01m + written * 0.125m + output * 0.50m) / 1_000_000;
+        return RegionalMultiplier * ((input - cached - written) * InputPrice + cached * CachedInputPrice +
+            written * CacheWritePrice + output * OutputPrice) / 1_000_000;
     }
 
     private decimal RegionalMultiplier => pilot.EuropeanRegion ? 1.10m : 1m;

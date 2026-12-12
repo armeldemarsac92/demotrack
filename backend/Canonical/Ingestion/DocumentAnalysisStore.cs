@@ -23,12 +23,13 @@ internal enum DocumentAnalysisStartKind
 
 internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, string ContractVersion, string PromptVersion,
     string SchemaVersion, long CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
-    string DocumentVersion, bool MaySubmit = true, string? AlternateRecoveryReuseKey = null)
+    string DocumentVersion, bool MaySubmit = true, IReadOnlyList<string>? RecoveryReuseKeys = null)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
 }
 
-internal sealed record DocumentAnalysisAttempt(Guid Id, string RequestJson, string? ResponseJson, string? FailureOutcome)
+internal sealed record DocumentAnalysisAttempt(Guid Id, string RequestJson, string? ResponseJson, string? FailureOutcome,
+    string ContractVersion)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisAttempt)} {{ Id = {Id} }}";
 }
@@ -100,13 +101,13 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             """, new { attemptId, claim.LeaseToken, binding.CatalogueObservationId, binding.Kind, binding.RequestKey,
                 binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion });
 
-        string[] reuseKeys = claim.ResumeResponse && input.AlternateRecoveryReuseKey is { } alternate
-            ? [input.ReuseKey, alternate] : [input.ReuseKey];
+        string[] reuseKeys = claim.ResumeResponse && input.RecoveryReuseKeys is { } historical
+            ? [input.ReuseKey, ..historical] : [input.ReuseKey];
         Task<SelectedAttempt?> SelectAsync(string? expectedRequestSha256) =>
             connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition("""
             SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
                    CASE WHEN attempt.status = 'permanent_failure' THEN attempt.validation_outcome END AS "FailureOutcome",
-                   attempt.status,
+                   attempt.status, attempt.contract_version AS "ContractVersion",
                    knowledge.hatvp_analysis_withdrawn(@CatalogueObservationId, @RequestKey, @DocumentVersion,
                        @DocumentSha256, attempt.id) AS "Withdrawn",
                    EXISTS (
@@ -172,7 +173,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 await ExecuteAsync(MarkUnknown, new { attemptId = selected.Id, remoteId = (string?)null });
             await BindAsync(selected.Id);
             await transaction.CommitAsync(token);
-            return new(kind, new(selected.Id, selected.RequestJson, selected.ResponseJson, selected.FailureOutcome));
+            return new(kind, new(selected.Id, selected.RequestJson, selected.ResponseJson, selected.FailureOutcome,
+                selected.ContractVersion));
         }
 
         if (claim.ResumeResponse)
@@ -214,7 +216,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         });
         await BindAsync(attemptId);
         await transaction.CommitAsync(token);
-        return new(DocumentAnalysisStartKind.Submit, new(attemptId, request.Json, null, null));
+        return new(DocumentAnalysisStartKind.Submit, new(attemptId, request.Json, null, null, input.ContractVersion));
     }
 
     public async Task<bool> RecordResponseAsync(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
@@ -276,5 +278,5 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     private sealed record AnalysisEligibility(bool CatalogueCurrent, bool Withdrawn);
 
     private sealed record SelectedAttempt(Guid Id, string? RequestJson, string? ResponseJson, string? FailureOutcome,
-        string Status, bool Withdrawn, bool OriginLeaseCurrent);
+        string Status, string ContractVersion, bool Withdrawn, bool OriginLeaseCurrent);
 }

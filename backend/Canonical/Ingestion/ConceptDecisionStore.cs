@@ -74,7 +74,7 @@ internal sealed class ConceptDecisionStore(NpgsqlDataSource dataSource)
         {
             var start = existing.Status is "response_received" or "permanent_failure"
                 ? DocumentAnalysisStartKind.Reuse : DocumentAnalysisStartKind.Unknown;
-            return new(start, new(existing.Id, existing.RequestJson, existing.ResponseJson, existing.FailureOutcome));
+            return new(start, new(existing.Id, existing.RequestJson, existing.ResponseJson, existing.FailureOutcome, input.ContractVersion));
         }
         if (claim.ResumeResponse || input.ContractVersion != ContractVersion || input.PromptVersion != ConceptDecisionsClient.PromptVersion)
             return new(DocumentAnalysisStartKind.RecoveryInputChanged);
@@ -113,7 +113,7 @@ internal sealed class ConceptDecisionStore(NpgsqlDataSource dataSource)
             budgetDay, reservedAt, request.MaximumCostUsd
         }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
-        return new(DocumentAnalysisStartKind.Submit, new(id, request.Json, null, null));
+        return new(DocumentAnalysisStartKind.Submit, new(id, request.Json, null, null, input.ContractVersion));
     }
 
     public async Task RecordResponseAsync(Guid attemptId, string json, string? remoteId, string? usageJson,

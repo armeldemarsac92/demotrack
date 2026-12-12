@@ -242,7 +242,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null,
         SenateHearingCollection? senateHearing = null, CheckBatchSupport? checkUnchangedSupport = null,
         bool requireGroupeSosCorrection = false, byte[]? documentaryInput = null,
-        long[]? documentaryPremiseObservationIds = null, AnalysisProposal? analysisProposal = null)
+        long[]? documentaryPremiseObservationIds = null, AnalysisBinding? analysis = null)
     {
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
@@ -253,6 +253,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var executionOrigin = ExecutionOrigin(claim?.Execution, scheduled: collectionLease is not null,
             operatorSelected: senateHearing is { Mode: "manual" });
         var scope = snapshot.PublicationScope ?? "";
+        var stagesProposal = analysis is { Publishes: false };
+        var publishesAnalysis = analysis is { Publishes: true };
         var documentaryReview = DocumentaryReviewStaging.IsSource(snapshot.Source);
         var rne = snapshot.Source == InpiConnector.Source;
         if (documentaryReview && (scope.Length == 0 || snapshot.Observations.Any(observation =>
@@ -314,12 +316,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
                     return new SnapshotResult(null, revision, "superseded", 0);
 
-                if (analysisProposal is not null && result.BatchId is { } proposalBatch)
+                if (analysis is { Publishes: false } && result.BatchId is { } proposalBatch)
                 {
-                    await analysisProposal.LinkAsync(connection, transaction, proposalBatch, cancellationToken);
+                    await analysis.LinkProposalAsync(connection, transaction, proposalBatch, cancellationToken);
                 }
                 else if (recordOrigin && result is { Outcome: "accepted", BatchId: { } acceptedBatch })
                 {
+                    if (analysis is { Publishes: true })
+                        await analysis.LinkPublicationAsync(connection, transaction, acceptedBatch, cancellationToken);
+
                     var requestedSiren = snapshot.Source == EntrepriseConnector.Source &&
                         snapshot.Source == claim.Kind && scope == claim.RequestKey;
                     var inputObservation = bodaccPositionId ?? supportingEvidence?.ObservationId;
@@ -393,11 +398,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             """, new { scope }, transaction, cancellationToken: cancellationToken)))
             return new SnapshotResult(null, revision, "superseded", 0);
 
-        var binding = analysisProposal is not null
-            ? await analysisProposal.LockAsync(connection, transaction, cancellationToken) : null;
+        var binding = analysis is not null
+            ? await analysis.LockAsync(connection, transaction, cancellationToken) : null;
         if (binding is { Withdrawn: true })
             return new SnapshotResult(null, revision, "withdrawn", 0);
-        if (analysisProposal is not null && binding is not { ResponseCurrent: true })
+        if (analysis is not null && binding is not { ResponseCurrent: true })
             return new SnapshotResult(null, revision, "superseded", 0);
 
         if (supportingEvidence is { } support && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
@@ -443,6 +448,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             return new SnapshotResult(boundBatch, boundRevision, "unchanged", 0);
         if (binding is { ReusableBatchId: { } reusableBatch, ReusableRevision: { } reusableRevision })
             return await CommitResultAsync(new SnapshotResult(reusableBatch, reusableRevision, "unchanged", 0));
+
+        if (analysis is { Publishes: true } &&
+            await analysis.CheckPublicationAsync(connection, transaction, revision, cancellationToken) is { } publication)
+            return publication;
 
         // A PDF fallback can read only part of the roster, so absence alone cannot remove a public affiliation.
         if (senateHearing is not null && document.Version.StartsWith(SenatHearingObservations.PdfVersionPrefix, StringComparison.Ordinal))
@@ -598,7 +607,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 var versionPrefix = document.Version + ":capture:";
                 if (previousCatalogue is { } catalogue)
                 {
-                    if (catalogue.ExternalId == document.ExternalId && catalogue.Sha256 == document.Sha256 &&
+                    // A publication can reuse only the admitted Responses batch checked earlier.
+                    if (!publishesAnalysis && catalogue.ExternalId == document.ExternalId && catalogue.Sha256 == document.Sha256 &&
                         (catalogue.Version == document.Version || catalogue.Version.StartsWith(versionPrefix, StringComparison.Ordinal)))
                     {
                         if (document.CollectedAt.UtcDateTime > catalogue.CollectedAt)
@@ -613,7 +623,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                         return currentCapture || senateHearing is not null
                             ? await CommitResultAsync(unchanged, recordOrigin: currentCapture) : unchanged;
                     }
-                    if (document.CollectedAt.UtcDateTime <= catalogue.CollectedAt)
+                    if (document.CollectedAt.UtcDateTime <= catalogue.CollectedAt &&
+                        (!publishesAnalysis || catalogue.Sha256 != document.Sha256))
                         return new SnapshotResult(catalogue.BatchId, catalogue.Revision, "superseded", 0);
                 }
 
@@ -709,11 +720,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var count = withdrawalsOnly ? 0 : await write(connection, transaction, id, previous, cancellationToken);
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
+        if (publishesAnalysis && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT FROM ingestion.position_observation WHERE batch_id = @id)", new { id }, transaction,
+            cancellationToken: cancellationToken)))
+            return new SnapshotResult(null, revision, "withdrawn", 0);
         if (registry)
             await RecordRegistryObservationAsync();
         if (rne)
             await CanonicalRneObservations.RecordAcceptanceAsync(connection, transaction, snapshot, cancellationToken);
-        if (scope.Length != 0 && analysisProposal is null)
+        if (scope.Length != 0 && !stagesProposal)
         {
             await ExecuteAsync(
                 """
@@ -725,8 +740,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         await ExecuteAsync("UPDATE ingestion.source SET revision = @acceptedRevision WHERE key = @Source",
             new { snapshot.Source, acceptedRevision });
 
-        // A Responses proposal stays in ingestion until it has a separate admission path.
-        if (analysisProposal is null)
+        // A private Responses proposal stays in ingestion.
+        if (!stagesProposal)
             await PostgreSqlOutbox.RecordAsync(connection, transaction,
                 ObservationBatchAccepted.Create(id, snapshot.Source, acceptedRevision), cancellationToken);
         if (senateHearing is not null)

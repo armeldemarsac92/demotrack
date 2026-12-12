@@ -66,11 +66,30 @@ internal sealed partial class SnapshotStore
             snapshot.Observations.Any(observation => observation.Evidence.IsPublic))
             throw new ArgumentException("Le lot de propositions doit être restreint et rattaché à sa réponse.", nameof(snapshot));
 
-        return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
+        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: false);
+    }
+
+    public Task<SnapshotResult> AcceptAnalysisPublicationAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
+        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token)
+    {
+        if (snapshot.Source != HatvpMobilityOpinionObservations.Source || snapshot.Source != claim.Kind ||
+            snapshot.PublicationScope != claim.RequestKey || snapshot.Document.ExternalId != $"{claim.Kind}:{claim.RequestKey}" ||
+            snapshot.Document.Url != input.ReferenceUrl || snapshot.Document.Sha256 != input.DocumentSha256 ||
+            snapshot.Document.Version != input.DocumentVersion)
+            throw new ArgumentException("Le lot publié doit correspondre à la réponse et au document HATVP.", nameof(snapshot));
+
+        if (!snapshot.Observations.Any(observation => observation is PositionObservation))
+            return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
+
+        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true);
+    }
+
+    private Task<SnapshotResult> AcceptAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
+        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes) =>
+        AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token, claim,
             supportingEvidence: new EvidenceCatalogueReference(input.CatalogueObservationId, claim.RequestKey, input.OpinionOn),
-            analysisProposal: new AnalysisProposal(attemptId, claim, input, responseJson));
-    }
+            analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes));
 
     private sealed record EvidenceCatalogueReference(long ObservationId, string RequestKey, DateOnly OpinionOn);
 
@@ -83,31 +102,40 @@ internal sealed partial class SnapshotStore
         )
         """;
 
-    private sealed record ProposalBindingState(bool Withdrawn, bool ResponseCurrent, Guid? BoundBatchId, long? BoundRevision,
+    private sealed record AnalysisBindingState(bool Withdrawn, bool ResponseCurrent, Guid? BoundBatchId, long? BoundRevision,
         Guid? ReusableBatchId, long? ReusableRevision);
 
-    private sealed class AnalysisProposal(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
-        string responseJson)
+    private sealed record CurrentAnalysisPublication(Guid? BatchId, long? Revision, bool Reused,
+        bool PreservesPublicEvidence, bool AdmissionBlocked);
+
+    private sealed class AnalysisBinding(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
+        string responseJson, bool publishes)
     {
-        private const string BindingKey = """
-            (binding.attempt_id, binding.catalogue_observation_id, binding.kind, binding.request_key, binding.input_revision,
-             binding.documentary_generation, binding.document_sha256, binding.document_version) =
-            (@attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision,
-             @DocumentaryGeneration, @DocumentSha256, @DocumentVersion)
+        public bool Publishes { get; } = publishes;
+
+        private const string AdmissionKey = """
+            (binding.catalogue_observation_id, binding.kind, binding.request_key, binding.documentary_generation,
+             binding.document_sha256, binding.document_version) =
+            (@CatalogueObservationId, @Kind, @RequestKey, @DocumentaryGeneration, @DocumentSha256, @DocumentVersion)
             """;
+        private const string BindingKey = AdmissionKey + " AND binding.attempt_id = @attemptId AND binding.input_revision = @InputRevision";
 
         private object Parameters(Guid? batchId = null) => new
         {
             attemptId, claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration,
-            input.CatalogueObservationId, input.DocumentSha256, input.DocumentVersion, responseJson, batchId
+            input.CatalogueObservationId, input.ReferenceUrl, input.DocumentSha256, input.DocumentVersion,
+            responseJson, batchId, Publishes
         };
 
-        public Task<ProposalBindingState?> LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-            CancellationToken token) => connection.QuerySingleOrDefaultAsync<ProposalBindingState>(new CommandDefinition($"""
+        public Task<AnalysisBindingState?> LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+            CancellationToken token) => connection.QuerySingleOrDefaultAsync<AnalysisBindingState>(new CommandDefinition($"""
             WITH locked AS MATERIALIZED (
-                SELECT binding.withdrawn_at, coalesce(binding.proposal_batch_id, binding.admitted_batch_id) AS batch_id
+                SELECT binding.input_revision, binding.withdrawn_at,
+                    CASE WHEN NOT @Publishes THEN coalesce(binding.proposal_batch_id, binding.admitted_batch_id) END AS batch_id
                 FROM knowledge.document_analysis_binding AS binding
-                WHERE {BindingKey}
+                WHERE {AdmissionKey} AND binding.attempt_id = @attemptId
+                  AND (binding.input_revision = @InputRevision OR (@Publishes AND binding.admitted_batch_id IS NOT NULL))
+                ORDER BY binding.input_revision
                 FOR NO KEY UPDATE OF binding
             )
             SELECT (locked.withdrawn_at IS NOT NULL OR knowledge.hatvp_analysis_withdrawn(
@@ -130,10 +158,56 @@ internal sealed partial class SnapshotStore
                   AND binding.withdrawn_at IS NULL
                 ORDER BY batch.revision DESC
                 LIMIT 1
-            ) AS reusable ON locked.batch_id IS NULL
+            ) AS reusable ON NOT @Publishes AND locked.batch_id IS NULL
+            WHERE locked.input_revision = @InputRevision
             """, Parameters(), transaction, cancellationToken: token));
 
-        public async Task LinkAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
+        public async Task<SnapshotResult?> CheckPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+            long sourceRevision, CancellationToken token)
+        {
+            var current = await connection.QuerySingleAsync<CurrentAnalysisPublication>(new CommandDefinition($"""
+                WITH current_batch AS (
+                    SELECT batch.id, batch.revision, document.sha256, document.version
+                    FROM ingestion.source_scope AS current
+                    JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                        = (current.source, current.scope, current.revision)
+                    JOIN ingestion.document AS document ON document.id = batch.document_id
+                    WHERE (current.source, current.scope, document.url) = (@Kind, @RequestKey, @ReferenceUrl)
+                )
+                SELECT current_batch.id AS "BatchId", current_batch.revision AS "Revision",
+                    EXISTS (
+                        SELECT FROM knowledge.document_analysis_binding AS binding
+                        WHERE binding.admitted_batch_id = current_batch.id AND binding.withdrawn_at IS NULL
+                          AND (binding.attempt_id, binding.kind, binding.request_key, binding.document_sha256, binding.document_version)
+                            = (@attemptId, @Kind, @RequestKey, @DocumentSha256, @DocumentVersion)
+                          AND current_batch.sha256 = @DocumentSha256
+                    ) AS "Reused",
+                    EXISTS (
+                        SELECT FROM ingestion.position_observation AS position
+                        JOIN LATERAL ingestion.public_observation_by_id(position.observation_id) AS proof ON true
+                        WHERE position.batch_id = current_batch.id
+                          AND (current_batch.sha256 = @DocumentSha256 OR starts_with(current_batch.version, 'rules:'))
+                    ) AS "PreservesPublicEvidence",
+                    EXISTS (
+                        SELECT FROM knowledge.document_analysis_binding AS binding
+                        WHERE {AdmissionKey} AND binding.admitted_batch_id IS NOT NULL
+                          AND (binding.attempt_id <> @attemptId OR binding.withdrawn_at IS NOT NULL)
+                    ) AS "AdmissionBlocked"
+                FROM (VALUES (1)) AS requested LEFT JOIN current_batch ON true
+                """, Parameters(), transaction, cancellationToken: token));
+
+            if (current is { BatchId: { } batchId, Revision: { } revision })
+            {
+                if (current.Reused)
+                    return new SnapshotResult(batchId, revision, "unchanged", 0);
+                // Qualified links can depend on the accepted PDF and on observation keys from the former rules.
+                if (current.PreservesPublicEvidence)
+                    return new SnapshotResult(batchId, revision, "preserved-current-edition", 0);
+            }
+            return current.AdmissionBlocked ? new SnapshotResult(null, sourceRevision, "superseded", 0) : null;
+        }
+
+        public async Task LinkProposalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
             CancellationToken token)
         {
             var linked = await connection.ExecuteAsync(new CommandDefinition($"""
@@ -143,6 +217,26 @@ internal sealed partial class SnapshotStore
                 """, Parameters(batchId), transaction, cancellationToken: token));
             if (linked != 1)
                 throw new InvalidOperationException("Le rattachement de la proposition HATVP a changé.");
+        }
+
+        public async Task LinkPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
+            CancellationToken token)
+        {
+            // A reappearing PDF moves this attempt's admission after an intervening capture.
+            // The first admitting input revision owns the pointer. Its former batch stays in the journal.
+            var linked = await connection.ExecuteAsync(new CommandDefinition($"""
+                WITH previous_admission AS (
+                    SELECT binding.input_revision
+                    FROM knowledge.document_analysis_binding AS binding
+                    WHERE {AdmissionKey} AND binding.admitted_batch_id IS NOT NULL
+                )
+                UPDATE knowledge.document_analysis_binding AS binding
+                SET admitted_batch_id = @batchId, admitted_at = transaction_timestamp()
+                WHERE {AdmissionKey} AND binding.attempt_id = @attemptId AND binding.withdrawn_at IS NULL
+                  AND binding.input_revision = coalesce((SELECT input_revision FROM previous_admission), @InputRevision)
+                """, Parameters(batchId), transaction, cancellationToken: token));
+            if (linked != 1)
+                throw new InvalidOperationException("Le rattachement de la publication HATVP a changé.");
         }
     }
 }

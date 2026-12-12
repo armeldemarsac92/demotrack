@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 
@@ -12,7 +14,13 @@ internal static partial class MobilityDocumentReading
     public static string ProposalScope(string requestKey, Guid attemptId) => $"{requestKey}:responses:{attemptId:N}";
 
     public static ObservationSnapshot? BuildProposal(MobilityDocumentReadingDocument document, string responseJson, Guid attemptId,
-        string? requestJson = null)
+        string? requestJson = null) => BuildSnapshot(document, responseJson, attemptId, requestJson, approval: null);
+
+    public static ObservationSnapshot? BuildPublication(MobilityDocumentReadingDocument document, string responseJson, Guid attemptId,
+        string requestJson, MobilityTransferApproval approval) => BuildSnapshot(document, responseJson, attemptId, requestJson, approval);
+
+    private static ObservationSnapshot? BuildSnapshot(MobilityDocumentReadingDocument document, string responseJson, Guid attemptId,
+        string? requestJson, MobilityTransferApproval? approval)
     {
         var opinion = document.Opinion;
         if (opinion.Evidence.Document is not { } catalogue ||
@@ -21,7 +29,7 @@ internal static partial class MobilityDocumentReading
 
         const string source = HatvpMobilityOpinionObservations.Source;
         var requestKey = opinion.Evidence.ExternalId;
-        var scope = ProposalScope(requestKey, attemptId);
+        var scope = approval is null ? ProposalScope(requestKey, attemptId) : requestKey;
         var legacyDocumentKey = $"{source}:{requestKey}";
         var documentKey = $"{source}:{scope}";
         string[] aliases = [opinion.ReferenceUrl, legacyDocumentKey, requestKey];
@@ -39,19 +47,61 @@ internal static partial class MobilityDocumentReading
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
         var transmitted = ReadTransmittedInput(requestJson);
+        var publicIds = new HashSet<string>(StringComparer.Ordinal);
+        string? holderId = null;
+        if (approval is not null)
+        {
+            var holder = ObservationNames.Normalize(approval.HolderName);
+            var holders = local.Values.OfType<ReadingPerson>()
+                .Where(person => ObservationNames.Normalize($"{person.GivenName} {person.FamilyName}") == holder &&
+                    CanPublish(person, transmitted, approval.PublicPassages))
+                .Take(2).ToArray();
+            if (holders.Length != 1)
+                return null;
+
+            holderId = holders[0].Id;
+            foreach (var post in local.Values.OfType<ReadingPosition>())
+            {
+                if (post.State != ReadingState.Exercised || post.PersonRef != holderId ||
+                    !CanPublish(post, transmitted, approval.PublicPassages))
+                    continue;
+
+                if (post.OrganizationRef is { } organizationRef)
+                {
+                    if (local.GetValueOrDefault(organizationRef) is not ReadingOrganization organization ||
+                        !CanPublish(organization, transmitted, approval.PublicPassages))
+                        continue;
+                    publicIds.Add(organizationRef);
+                }
+
+                publicIds.Add(post.Id);
+            }
+            if (publicIds.Count == 0)
+                return null;
+            publicIds.Add(holderId);
+        }
+
         var observations = new List<Observation>();
         foreach (var item in local.Values)
         {
             var key = ObservationKey(item.Id);
-            var evidence = new ObservationEvidence(key, CitationLocator(item.Citations, transmitted), "assertion",
-                opinion.OpinionOn, [], IsPublic: false, WithdrawalKeys: withdrawalKeys);
+            var isPublic = publicIds.Contains(item.Id);
+            var evidence = new ObservationEvidence(key, CitationLocator(item.Citations, transmitted),
+                isPublic ? "official_record" : "assertion", opinion.OpinionOn,
+                isPublic ? PublishedReferences(item, transmitted, opinion, approval!.HolderName) : [],
+                IsPublic: isPublic, WithdrawalKeys: withdrawalKeys);
             switch (item)
             {
                 case ReadingPerson person:
                     observations.Add(new PersonObservation(evidence, key, StoredText(person.GivenName), StoredText(person.FamilyName)));
                     break;
                 case ReadingOrganization organization:
-                    observations.Add(new OrganizationObservation(evidence, key, StoredText(organization.Name),
+                    observations.Add(new OrganizationObservation(evidence with
+                    {
+                        WithdrawalKeys = approval is null ? withdrawalKeys : [..withdrawalKeys,
+                            new("observation", $"{documentKey}:employment-organization:{NameHash(organization.Name)}"),
+                            new("observation", $"{documentKey}:planned-organization:{NameHash(organization.Name)}")]
+                    }, key, StoredText(organization.Name),
                         "documented_organization", "unknown", organization.OriginalType is { } originalType ? StoredText(originalType) : null,
                         [], []));
                     break;
@@ -68,6 +118,8 @@ internal static partial class MobilityDocumentReading
                         (typeLabel is null || ObservationNames.Normalize(typeLabel).Length == 0))
                         break;
 
+                    if (approval is not null)
+                        evidence = evidence with { WithdrawalKeys = [..withdrawalKeys, ..LegacyPositionKeys(position)] };
                     observations.Add(new PositionObservation(evidence, ObservationKey(position.PersonRef),
                         position.OrganizationRef is { } organizationRef ? ObservationKey(organizationRef) : null,
                         StoredText(position.Title), StoredText(kind ?? ""),
@@ -80,7 +132,14 @@ internal static partial class MobilityDocumentReading
             }
         }
 
-        if (observations.Count == 0)
+        if (approval is not null)
+        {
+            observations = observations.OrderByDescending(item => item.Evidence.IsPublic)
+                .DistinctBy(item => item.Evidence.ExternalId).ToList();
+            if (!observations.OfType<PositionObservation>().Any(item => item.Evidence.IsPublic))
+                return null;
+        }
+        else if (observations.Count == 0)
             return null;
 
         var version = FormattableString.Invariant($"{DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
@@ -91,7 +150,52 @@ internal static partial class MobilityDocumentReading
             reading.Observations.Length - observations.Count, new Dictionary<string, int>(),
             PublicationScope: scope, DocumentWithdrawalAliases: aliases);
 
-        string ObservationKey(string id) => $"{documentKey}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)))}";
+        string ObservationKey(string id)
+        {
+            if (approval is null)
+                return $"{documentKey}:{Hash(id)}";
+            return local.GetValueOrDefault(id) switch
+            {
+                ReadingOrganization organization => OrganizationKey(organization),
+                ReadingPosition post => $"{documentKey}:position:{Hash(JsonSerializer.Serialize(new
+                {
+                    Title = ObservationNames.Normalize(post.Title), Person = PersonKey(post.PersonRef),
+                    Organization = post.OrganizationRef is { } org && local.GetValueOrDefault(org) is ReadingOrganization unit
+                        ? OrganizationKey(unit) : null,
+                    post.State, post.ExercisePeriod, Start = DateKey(post.StartsOn), End = DateKey(post.EndsOn)
+                }))}",
+                _ => PersonKey(id)
+            };
+        }
+
+        string PersonKey(string id) => id == holderId ? documentKey + ":subject" : $"{documentKey}:{Hash(id)}";
+        string OrganizationKey(ReadingOrganization item) =>
+            $"{documentKey}:organization:{NameHash(item.Name)}";
+
+        IEnumerable<ObservationWithdrawalKey> LegacyPositionKeys(ReadingPosition post)
+        {
+            var title = ObservationNames.Normalize(post.Title);
+            if (post.State == ReadingState.Exercised)
+            {
+                yield return new("observation", $"{documentKey}:office:{Hash($"{title}|{DateKey(post.StartsOn)}|{DateKey(post.EndsOn)}")}");
+                var rawDates = $"{post.StartsOn?.Raw}|{post.EndsOn?.Raw}";
+                yield return new("observation", $"{documentKey}:office:{Hash($"{post.Title}|{rawDates}")}");
+                yield return new("observation", $"{documentKey}:office:{Hash($"{post.Title},|{rawDates}")}");
+            }
+            if (post.OrganizationRef is { } org && local.GetValueOrDefault(org) is ReadingOrganization unit)
+            {
+                var organization = NameHash(unit.Name);
+                if (post.State == ReadingState.Planned)
+                    yield return new("observation", $"{documentKey}:planned-position:{organization}:{NameHash(post.Title)}");
+                else if (post.ExercisePeriod == ExercisePeriod.Current)
+                    yield return new("observation", $"{documentKey}:employment:{organization}:{Hash($"{title}|{DateKey(post.StartsOn)}")}");
+            }
+        }
+
+        static string? DateKey(ReadingDate? date) => date?.Value is { } value
+            ? FormattableString.Invariant($"{value:yyyy-MM-dd}:{Precision(date)}") : date?.Raw;
+        static string NameHash(string name) => Hash(ObservationNames.Normalize(name));
+        static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }
 
     private static string TemporalStatus(ReadingPosition position) => (position.State, position.ExercisePeriod) switch
@@ -104,28 +208,75 @@ internal static partial class MobilityDocumentReading
 
     private static string? Precision(ReadingDate? date) => date?.Precision?.ToString().ToLowerInvariant();
 
+    private static string[] PublishedReferences(ReadingObservation observation, TransmittedInput transmitted,
+        EthicsOpinionObservation opinion, string holder)
+    {
+        var source = string.Join(' ', observation.Citations.Select(citation => ResolveCitation(citation, transmitted)?.Text));
+        if (observation is ReadingPosition)
+            return JorfReference().Matches(source).Select(match => $"https://www.legifrance.gouv.fr/jorf/id/{match.Value}")
+                .Distinct(StringComparer.Ordinal).ToArray();
+        if (observation is not ReadingPerson)
+            return [];
+
+        var references = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match match in PriorOpinionReference().Matches(source))
+        {
+            var name = ObservationNames.Normalize(match.Groups["holder"].Value);
+            var rawDate = match.Groups["date"].Value.Replace("1er", "1", StringComparison.OrdinalIgnoreCase);
+            var number = OpinionNumber(match.Groups["number"].Value);
+            if (name == ObservationNames.Normalize(holder) && number != OpinionNumber(opinion.Number) &&
+                DateOnly.TryParse(rawDate, CultureInfo.GetCultureInfo("fr-FR"), DateTimeStyles.AllowWhiteSpaces, out var date) &&
+                date < opinion.OpinionOn)
+                references.Add(FormattableString.Invariant($"hatvp-mobility-opinion:{number}:{date:yyyy-MM-dd}"));
+        }
+        return references.Order(StringComparer.Ordinal).ToArray();
+
+        static string OpinionNumber(string value) => value.ToUpperInvariant().Replace("-A-", "-", StringComparison.Ordinal);
+    }
+
+    [GeneratedRegex(@"\bJORF(?:ARTI|TEXT)[0-9]{12}\b", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex JorfReference();
+
+    [GeneratedRegex(@"\bl['’]avis\s+n[°º]\s*(?<number>[0-9]{4}-(?:[A-Z0-9]+-)?[0-9]{1,6})\s+du\s+(?<date>[0-9]{1,2}(?:er)?\s+\p{L}+\s+[0-9]{4})\s+relatif\s+(?:à la|au projet de)\s+(?:mobilité|reconversion)\s+professionnelle\s+de\s+(?:Madame|Monsieur)\s+(?<holder>[^;]{1,120})\s*;",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex PriorOpinionReference();
+
     // PostgreSQL text cannot hold NUL. The exact character remains in the archived JSON.
     private static string StoredText(string value) => value.Replace("\0", "\\u0000", StringComparison.Ordinal);
 
     private static string CitationLocator(ReadingCitation[] citations, TransmittedInput transmitted) => citations.Length == 0
         ? "Aucune citation proposée"
-        : string.Join("\n", citations.Select(citation => citation switch
+        : string.Join("\n", citations.Select(citation => ResolveCitation(citation, transmitted) is { } proof
+            ? LocatedCitation(proof.Page, proof.Start, proof.End, proof.Text) : citation switch
         {
-            ReadingLineCitation lines => LocateLines(lines, transmitted.Numbered)
-                ?? FormattableString.Invariant($"Citation non résolue, lignes proposées [{lines.FirstLineId}, {lines.LastLineId}]"),
+            ReadingLineCitation lines => FormattableString.Invariant(
+                $"Citation non résolue, lignes proposées [{lines.FirstLineId}, {lines.LastLineId}]"),
             InvalidReadingLineCitation => "Citation non résolue, identifiants de ligne invalides",
-            ReadingQuoteCitation quote => LocateQuote(quote, transmitted.Legacy) is { } location
-                ? LocatedCitation(quote.Page, location.Start, location.End, quote.Quote)
-                : $"Citation proposée, page {quote.Page}" +
-                    (quote.StartUtf8Offset is { } offset ? $", décalage UTF-8 proposé {offset}" : "") +
-                    $" — {StoredText(quote.Quote)}",
+            ReadingQuoteCitation quote => $"Citation proposée, page {quote.Page}" +
+                (quote.StartUtf8Offset is { } offset ? $", décalage UTF-8 proposé {offset}" : "") + $" — {StoredText(quote.Quote)}",
             _ => throw new InvalidOperationException("Type de citation inconnu.")
         }));
 
     private static string LocatedCitation(int page, long start, long end, string quote) =>
         FormattableString.Invariant($"Citation localisée, page {page}, octets UTF-8 [{start}, {end}) — {StoredText(quote)}");
 
-    private static string? LocateLines(ReadingLineCitation citation, ReadingExcerptLines[] fragments)
+    private static bool CanPublish(ReadingObservation observation, TransmittedInput transmitted,
+        IReadOnlyList<MobilityPublicPassage> passages) => observation.Citations.Length > 0 &&
+        observation.Citations.All(citation => ResolveCitation(citation, transmitted) is { } proof &&
+            proof.Start <= int.MaxValue && proof.End <= int.MaxValue &&
+            Covers(passages, new MobilityPublicPassage(proof.Page, (int)proof.Start, (int)proof.End)));
+
+    private sealed record CitedPassage(int Page, long Start, long End, string Text);
+
+    private static CitedPassage? ResolveCitation(ReadingCitation citation, TransmittedInput transmitted) => citation switch
+    {
+        ReadingLineCitation lines => LocateLines(lines, transmitted.Numbered),
+        ReadingQuoteCitation quote when LocateQuote(quote, transmitted.Legacy) is { } location =>
+            new(quote.Page, location.Start, location.End, quote.Quote),
+        _ => null
+    };
+
+    private static CitedPassage? LocateLines(ReadingLineCitation citation, ReadingExcerptLines[] fragments)
     {
         if (citation.LastLineId < citation.FirstLineId)
             return null;
@@ -140,7 +291,7 @@ internal static partial class MobilityDocumentReading
             var lines = fragment.Lines[(int)firstIndex..((int)lastIndex + 1)];
             var last = lines[^1];
             var end = (long)last.StartUtf8Offset + StrictUtf8.GetByteCount(last.Text);
-            return LocatedCitation(fragment.Page, lines[0].StartUtf8Offset, end,
+            return new(fragment.Page, lines[0].StartUtf8Offset, end,
                 string.Concat(lines.Select(line => line.Text)));
         }
 
@@ -322,6 +473,9 @@ internal static partial class MobilityDocumentReading
         {
             using var document = JsonDocument.ParseValue(ref reader);
             var citation = document.RootElement;
+            if (citation.ValueKind == JsonValueKind.Object && citation.TryGetProperty("line_id", out var line))
+                return line.ValueKind == JsonValueKind.Number && line.TryGetInt32(out var id)
+                    ? new ReadingLineCitation(id, id) : new InvalidReadingLineCitation();
             if (citation.ValueKind != JsonValueKind.Object ||
                 (!citation.TryGetProperty("first_line_id", out _) && !citation.TryGetProperty("last_line_id", out _)))
                 return citation.Deserialize<ReadingQuoteCitation>(Wire);

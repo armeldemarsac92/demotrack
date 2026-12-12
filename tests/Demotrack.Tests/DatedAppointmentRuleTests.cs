@@ -1,3 +1,4 @@
+using Demotrack.Canonical;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Xunit;
@@ -746,22 +747,10 @@ public sealed class DatedAppointmentRuleTests
     [Fact]
     public void CorroboratesTheFullAdministrativeTitleAndMinistryFromTheOpinion()
     {
-        const string page = """
-            Avis n° 2025-203 du 20 janvier 2025 relatif à la mobilité professionnelle de Madame Camille Robin
-            LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
-            Rend l’avis suivant :
-            1. Le ministre des solidarités a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
-            de Madame Camille Robin, chargée de mission au sein du ministère de l’intérieur du 8 janvier 2025 au 16 janvier 2025.
-            2. Cette activité est envisagée.
-            """;
-        var subject = Assert.IsType<HatvpMobilitySubject>(
-            HatvpMobilityOpinionConnector.Extract(page, "2025-A-203", new(2025, 1, 20)));
-        var office = Assert.Single(subject.Offices);
-        var nomination = InstitutionalNomination() with
+        var nomination = OpinionOffice(
+            "chargée de mission au sein du ministère de l'intérieur", "ministère de l'intérieur",
+            "administrative_assignment") with
         {
-            ClaimedRole = office.Title,
-            ClaimedOrganization = office.Organization,
-            PositionKind = office.Kind,
             Excerpt = "Mme Camille Robin est nommée chargée de mission au sein du ministère de l’intérieur, à compter du 8 janvier 2025."
         };
 
@@ -842,25 +831,32 @@ public sealed class DatedAppointmentRuleTests
         ArticleLocator + $"segment 1 ({ArticleId})", null, null, new DateOnly(2025, 1, 2), new DateOnly(2025, 1, 1),
         new DateOnly(2025, 1, 8), false);
 
-    private static DatedAppointmentCandidate CabinetNomination()
+    private static DatedAppointmentCandidate OpinionOffice(string title, string organization, string kind)
     {
-        const string page = """
-            Avis n° 2025-203 du 20 janvier 2025 relatif à la mobilité professionnelle de Madame Camille Robin
-            LA HAUTE AUTORITE POUR LA TRANSPARENCE DE LA VIE PUBLIQUE,
-            Rend l’avis suivant :
-            1. Le ministre des solidarités a saisi la Haute Autorité d’une demande d’avis sur la mobilité professionnelle
-            de Madame Camille Robin, conseillère affaires européennes et prévention des inondations au sein du cabinet de
-            Monsieur Jules Perrin, alors ministre délégué chargé de l’aménagement du 8 janvier 2025 au 16 janvier 2025.
-            2. Cette activité est envisagée.
-            """;
-        var subject = Assert.IsType<HatvpMobilitySubject>(
-            HatvpMobilityOpinionConnector.Extract(page, "2025-A-203", new(2025, 1, 20)));
-        var office = Assert.Single(subject.Offices);
+        const string documentKey = HatvpMobilityOpinionObservations.Source + ":ethics:2025-A-203";
+        var evidence = new ObservationEvidence(documentKey + ":office", "Page 1, paragraphe 1, phrase 1",
+            "official_record", new(2025, 1, 20), []);
+        var employer = new OrganizationObservation(evidence with { ExternalId = documentKey + ":organization" },
+            documentKey + ":organization", organization, "documented_organization", "public", null, [], []);
+        var office = new PositionObservation(evidence, documentKey + ":subject", employer.SourceEntityId, title, kind,
+            "ended", new(2025, 1, 8), new(2025, 1, 16));
+
         return InstitutionalNomination() with
         {
             ClaimedRole = office.Title,
-            ClaimedOrganization = office.Organization,
-            PositionKind = office.Kind,
+            ClaimedOrganization = employer.DisplayName,
+            PositionKind = office.PositionKind,
+            ClaimedStart = office.EffectiveFrom!.Value,
+            ClaimedEnd = office.EffectiveTo!.Value,
+            ObservedOn = office.Evidence.ObservedOn!.Value
+        };
+    }
+
+    private static DatedAppointmentCandidate CabinetNomination() => OpinionOffice(
+        "conseillère affaires européennes et prévention des inondations au sein du cabinet de Monsieur Jules Perrin, " +
+        "alors ministre délégué chargé de l'aménagement",
+        "cabinet de Monsieur Jules Perrin, alors ministre délégué chargé de l'aménagement", "ministerial_cabinet") with
+        {
             Title = "Arrêté du 1er janvier 2025 portant nomination au cabinet du " + CabinetAuthority,
             Excerpt = "Mme Camille ROBIN, conseillère affaires européennes et prévention des inondations, à compter du 8 janvier 2025.",
             Locator = CabinetArticleLocator + $"segment 3 ({ArticleId})",
@@ -872,5 +868,4 @@ public sealed class DatedAppointmentRuleTests
             SignatureExcerpt = "Fait le 1er janvier 2025.\nJules Perrin",
             SignatureLocator = $"{CabinetVersionPath} :: /TEXTE_VERSION/SIGNATAIRES/CONTENU, segments 1–2 ({CabinetTextId})"
         };
-    }
 }

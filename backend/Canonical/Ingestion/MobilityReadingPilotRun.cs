@@ -12,8 +12,6 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
     public const string RecoveryInputChanged = "openai-recovery-input-changed";
     public const string CapturedOutcome = "openai-captured";
 
-    public bool Matches(string requestKey) => pilot.Matches(requestKey);
-
     public async Task<EnrichmentResult> ObserveAsync(EthicsOpinionObservation opinion, EnrichmentClaim claim,
         long catalogueObservationId, CancellationToken token)
     {
@@ -28,37 +26,20 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         if (document is not null && document.Pages.All(string.IsNullOrWhiteSpace))
             return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "unreadable");
 
-        if (document is null || pilot.Authorize(document) is not { Approval: var approval, ExcerptInput: var excerptInput })
+        if (document is null || pilot.Authorize(document) is not { } authorization)
             return claim.ResumeResponse ? new EnrichmentResult(RecoveryInputChanged)
                 : new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
-        var isExcerpt = excerptInput is not null;
-        if (!isExcerpt && document.Pages.Any(string.IsNullOrWhiteSpace))
-            return new EnrichmentResult(claim.ResumeResponse ? RecoveryInputChanged : "unreadable");
-
-        var input = excerptInput ?? MobilityDocumentReading.BuildInput(document);
-        var calibrateRoleEvidence = isExcerpt && pilot.CalibrateRoleEvidence;
-        var canUseProvider = !calibrateRoleEvidence || claim.Execution == EnrichmentExecution.CommandLine;
-        var (contract, promptVersion) = (isExcerpt, calibrateRoleEvidence) switch
-        {
-            (true, true) => (MobilityDocumentReading.RoleEvidenceContractVersion, MobilityDocumentReading.RoleEvidenceInstructionVersion),
-            (true, false) => (MobilityDocumentReading.ExcerptContractVersion, MobilityDocumentReading.ExcerptInstructionVersion),
-            _ => (MobilityDocumentReading.ContractVersion, MobilityDocumentReading.InstructionVersion)
-        };
-        var schemaVersion = isExcerpt ? MobilityDocumentReading.ExcerptSchemaVersion : MobilityDocumentReading.SchemaVersion;
-        var reuseKey = ReuseKey(contract, approval, input, pilot.ProjectId, pilot.Region);
-        var alternateRecoveryKey = isExcerpt && claim.ResumeResponse
-            ? ReuseKey(calibrateRoleEvidence ? MobilityDocumentReading.ExcerptContractVersion : MobilityDocumentReading.RoleEvidenceContractVersion,
-                approval, input, pilot.ProjectId, pilot.Region)
-            : null;
+        var (approval, input, _) = authorization;
+        var reuseKey = ReuseKey(MobilityDocumentReading.ContractVersion, approval, input, pilot.ProjectId, pilot.Region);
         var documentVersion = FormattableString.Invariant($"{MobilityDocumentReading.DocumentVersionPrefix}{opinion.OpinionOn:yyyy-MM-dd}");
         var analysisInput = new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model,
-            contract, promptVersion, schemaVersion,
+            MobilityDocumentReading.ContractVersion, MobilityDocumentReading.InstructionVersion, MobilityDocumentReading.SchemaVersion,
             catalogueObservationId, opinion.OpinionOn,
             opinion.ReferenceUrl, document.Sha256, documentVersion,
-            MaySubmit: canUseProvider && !string.IsNullOrWhiteSpace(pilot.ApiKey), AlternateRecoveryReuseKey: alternateRecoveryKey);
+            MaySubmit: !string.IsNullOrWhiteSpace(pilot.ApiKey),
+            RecoveryReuseKeys: claim.ResumeResponse ? HistoricalReuseKeys(authorization, document) : null);
         var start = await analyses.BeginAsync(claim, analysisInput, async (connection, transaction, cancellationToken) =>
-            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken),
-                isExcerpt, calibrateRoleEvidence), token);
+            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken)), token);
 
         switch (start.Kind)
         {
@@ -73,7 +54,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             case DocumentAnalysisStartKind.InputTooLarge:
                 return new EnrichmentResult("input-too-large");
             case DocumentAnalysisStartKind.NoProviderAccess:
-                return new EnrichmentResult(canUseProvider ? "openai-access-pending" : "openai-calibration-cli-required", TimeSpan.FromHours(1));
+                return new EnrichmentResult("openai-access-pending", TimeSpan.FromHours(1));
             case DocumentAnalysisStartKind.Withdrawn:
                 return new EnrichmentResult("withdrawn");
             case DocumentAnalysisStartKind.RecoveryInputChanged:
@@ -84,15 +65,15 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
 
         var attempt = start.Attempt ?? throw new InvalidOperationException("Tentative OpenAI absente.");
         if (start.Kind == DocumentAnalysisStartKind.Submit)
-            return await SubmitAsync(attempt, claim, analysisInput, document, isExcerpt, token);
+            return await SubmitAsync(attempt, claim, analysisInput, document, approval, token);
 
         return attempt.ResponseJson is { } responseJson
-            ? await StageProposalAsync(attempt, claim, analysisInput, document, responseJson, token)
+            ? await StoreObservationsAsync(attempt, claim, analysisInput, document, approval, responseJson, token)
             : new EnrichmentResult(attempt.FailureOutcome ?? "openai-permanent-failure");
     }
 
     private async Task<EnrichmentResult> SubmitAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
-        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, bool isExcerpt, CancellationToken token)
+        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, MobilityTransferApproval approval, CancellationToken token)
     {
         MobilityResponsesReply reply;
         try
@@ -136,7 +117,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             return new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString());
         }
 
-        // Inspect only the accounting metadata. The complete response is stored for calibration.
+        // Inspect only the accounting metadata before storing the complete response.
         string? remoteId = null;
         string? usageJson = null;
         decimal? cost = null;
@@ -151,7 +132,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
                 if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                 {
                     usageJson = usage.GetRawText();
-                    cost = responses.Cost(usage, isExcerpt);
+                    cost = responses.Cost(usage);
                 }
             }
         }
@@ -161,23 +142,49 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         }
         var bindingActive = await analyses.RecordResponseAsync(attempt.Id, claim, input, reply.Json, remoteId, usageJson,
             cost, persistToken);
-        return bindingActive ? await StageProposalAsync(attempt, claim, input, document, reply.Json, token)
+        return bindingActive ? await StoreObservationsAsync(attempt, claim, input, document, approval, reply.Json, token)
             : new EnrichmentResult("withdrawn");
     }
 
-    private async Task<EnrichmentResult> StageProposalAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
-        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, string responseJson, CancellationToken token)
+    private async Task<EnrichmentResult> StoreObservationsAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
+        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, MobilityTransferApproval approval,
+        string responseJson, CancellationToken token)
     {
+        if (attempt.ContractVersion == MobilityDocumentReading.ContractVersion &&
+            MobilityDocumentReading.BuildPublication(document, responseJson, attempt.Id, attempt.RequestJson, approval) is { } publication)
+        {
+            var admitted = await snapshots.AcceptAnalysisPublicationAsync(publication, claim, input, attempt.Id, responseJson, token);
+            if (admitted.Outcome != "preserved-current-edition")
+                return admitted.Outcome is "accepted" or "unchanged"
+                    ? new EnrichmentResult("documented", TimeSpan.FromDays(30))
+                    : PublicationOutcome(admitted);
+        }
+
         if (MobilityDocumentReading.BuildProposal(document, responseJson, attempt.Id, attempt.RequestJson) is not { } proposal)
-            return new EnrichmentResult(CapturedOutcome);
+            return new EnrichmentResult(CapturedOutcome, TimeSpan.FromDays(30));
 
         var result = await snapshots.AcceptAnalysisProposalAsync(proposal, claim, input, attempt.Id, responseJson, token);
-        return result.Outcome switch
-        {
-            "accepted" or "unchanged" => new EnrichmentResult(CapturedOutcome),
-            "superseded" when !claim.ResumeResponse => new EnrichmentResult(result.Outcome, TimeSpan.FromMinutes(1)),
-            _ => new EnrichmentResult(result.Outcome)
-        };
+        return result.Outcome is "accepted" or "unchanged"
+            ? new EnrichmentResult(CapturedOutcome, TimeSpan.FromDays(30))
+            : PublicationOutcome(result);
+
+        EnrichmentResult PublicationOutcome(SnapshotResult stored) =>
+            new(stored.Outcome, stored.Outcome == "superseded" && !claim.ResumeResponse ? TimeSpan.FromMinutes(1) : null);
+    }
+
+    private string[] HistoricalReuseKeys(MobilityAuthorizedTransfer authorization, MobilityDocumentReadingDocument document)
+    {
+        const string historical = "hatvp-mobility-observations-v4";
+        const string excerpt = historical + "-excerpt";
+        if (authorization.FullDocument)
+            return [ReuseKey(historical, authorization.Approval, MobilityDocumentReading.BuildInput(document),
+                pilot.ProjectId, pilot.Region)];
+
+        return
+        [
+            ReuseKey(excerpt, authorization.Approval, authorization.ExcerptInput, pilot.ProjectId, pilot.Region),
+            ReuseKey(excerpt + "-p7", authorization.Approval, authorization.ExcerptInput, pilot.ProjectId, pilot.Region)
+        ];
     }
 
     internal static string ReuseKey(string contract, MobilityTransferApproval approval, string input, string? projectId, string? region)
