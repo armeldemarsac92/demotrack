@@ -248,6 +248,23 @@ Sol couvre les 34 épisodes de référence. Une position supplémentaire reste i
 
 Les 70 propositions sont stockées en accès restreint, avec zéro événement de projection. Les 36 tests du lecteur passent. Le rejeu sans clé d’une réponse Sol conserve les localisateurs et le coût. Dans une transaction annulée, le retrait de cette réponse efface ses treize observations et la réponse brute, en conservant les deux autres lectures du même avis, les observations d’un avis indépendant, la publication pilote et les coûts réglés. Les mesures et la variante expérimentale sont archivées dans `hatvp-field-evidence-qualification.tar.gz`.
 
+#### Vérification sur les 32 autres avis
+
+La consigne et le réglage Sol à effort élevé ont été figés avant le traitement des 32 autres avis annotés. Les 32 entrées correspondent octet pour octet aux extraits et options de type archivés de la consigne raccourcie. Chaque demande utilise `store: false`. Trois relecteurs évaluent en aveugle les 223 propositions des deux sorties sur les 114 épisodes du périmètre commun.
+
+| Mesure sur 32 avis | Lecteur 41 | Consigne raccourcie, Luna | Preuves par attribut, Sol |
+|---|---:|---:|---:|
+| Propositions exactes | 19/20 | 64/112 | 101/111 |
+| Épisodes de référence retrouvés | 19/114 | 64/114 | 101/114 |
+| Rappel | 16,67 % | 56,14 % | 88,60 % |
+| Coût fournisseur | — | 0,0423165 USD | 1,200738 USD |
+
+Sol retrouve les 19 épisodes exacts du lecteur 41 et en ajoute 82. Le gain de rappel apparié est de 71,93 points, avec un intervalle à 95 % de 60,61 à 82,09 points par rééchantillonnage des avis. Face à Luna, Sol retrouve 39 épisodes supplémentaires et en perd deux, soit un gain net de 32,46 points, avec un intervalle de 22,33 à 42,74 points. Cette comparaison porte sur les deux configurations complètes, avec des modèles, efforts, consignes et schémas différents.
+
+La précision stricte est de 90,99 % avec Sol, pour neuf propositions incorrectes et une incertaine. Cinq propositions renseignent le mauvais organisme et trois omettent un rattachement attesté. Trois propositions ont un écart de rôle et une a une preuve insuffisante. Ces catégories peuvent se cumuler. Les 438 citations se localisent, et les 111 positions comportent des références pour tous leurs champs applicables. Aucune erreur de modalité n’a été relevée. Le seuil de 98 % reste à atteindre pour l’admission en bloc.
+
+Les 111 propositions de Sol restent privées et n’ont généré aucun événement de projection. La médiane par commande est de 26,927 s et le p95 de 44,309 s, avec quatre analyses concurrentes au maximum. Le coût moyen est de 0,037523 USD par avis. Le journal parisien clôt cette série à 1,6236049 USD réglés sur la journée et zéro réservation, sous le plafond de 10 USD. Les relevés et la variante exécutée sont archivés dans `hatvp-field-evidence-holdout.tar.gz`. [Tarifs OpenAI](https://developers.openai.com/api/docs/pricing)
+
 ### Série difficile
 
 Huit avis distincts de la cohorte représentative ont été sélectionnés à partir de leurs particularités documentaires. Les deux annotations, figées avant les appels, concordent sur 29 fonctions exercées et douze projets. Le lecteur 41 a retrouvé trois épisodes sur le périmètre commun. Responses a retrouvé 39 des 41 épisodes. Il a omis deux mandats municipaux et isolé en une position supplémentaire une mission déjà comprise dans la fonction. Il a aussi donné un statut ministériel erroné, confondu l’employeur prévu avec l’organisme porteur d’un fonds et attribué des dates individuelles quand la pièce ne donnait que les bornes d’une succession.
