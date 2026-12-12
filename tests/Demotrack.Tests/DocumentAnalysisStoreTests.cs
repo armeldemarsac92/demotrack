@@ -688,8 +688,8 @@ public sealed class DocumentAnalysisStoreTests
 
     private static Task<DocumentAnalysisStart> StartAsync(DocumentAnalysisStore store, EnrichmentClaim claim,
         DocumentAnalysisInput input, CancellationToken token, decimal maximumCostUsd = 0.40m, string? json = null) =>
-        store.BeginAsync(claim, input, (_, _, _) => Task.FromResult<MobilityResponsesRequest?>(
-            new MobilityResponsesRequest(json ?? TestRequestJson(claim), maximumCostUsd, "1")), token);
+        store.BeginAsync(claim, input, (_, _, _) => Task.FromResult<OpenAiRequest?>(
+            new OpenAiRequest(json ?? TestRequestJson(claim), maximumCostUsd, "1")), token);
 
     private static string TestRequestJson(EnrichmentClaim claim) => $$"""{"input":"{{claim.RequestKey}}"}""";
 

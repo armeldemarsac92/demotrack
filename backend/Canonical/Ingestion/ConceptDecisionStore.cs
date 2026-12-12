@@ -84,36 +84,19 @@ internal sealed class ConceptDecisionStore(NpgsqlDataSource dataSource)
         var request = ConceptDecisionsClient.Prepare(new(input.LeftLabel, input.LeftScope), new(input.RightLabel, input.RightScope));
         if (request is null)
             return new(DocumentAnalysisStartKind.InputTooLarge);
-        if (request.MaximumCostUsd > OpenAiBudget.DailyLimitUsd)
-            return new(DocumentAnalysisStartKind.TooExpensive);
-        var (budgetDay, reservedAt, reserved) = await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
-        if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
-            return new(DocumentAnalysisStartKind.Superseded);
-        if (!reserved)
+        var result = await OpenAiBudget.StartAttemptAsync(connection, transaction, claim, claim.RequestKey,
+            ConceptDecisionsClient.Model, input.ContractVersion, input.PromptVersion, "1", request, requestSha256: null, token);
+        if (result.Attempt is { } attempt)
         {
-            await OpenAiBudget.DeferAsync(connection, transaction, claim, budgetDay, request.MaximumCostUsd, claim.RequestKey, token);
-            await transaction.CommitAsync(token);
-            return new(DocumentAnalysisStartKind.BudgetDeferred);
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE knowledge.enrichment_request SET continuation = @attemptId::text
+                WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+                """, new { attemptId = attempt.Id, claim.Kind, claim.RequestKey, claim.LeaseToken }, transaction,
+                cancellationToken: token));
         }
-
-        var id = Guid.NewGuid();
-        await connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
-                schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
-                origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at)
-            VALUES (@id, @RequestKey, @Model, @ContractVersion, @PromptVersion, '1', @PricingVersion, @sha256,
-                @Json, @Kind, @RequestKey, @LeaseToken, @budgetDay::date, @MaximumCostUsd, 'submission_started', @reservedAt);
-
-            UPDATE knowledge.enrichment_request SET continuation = @id::text
-            WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
-            """, new
-        {
-            id, claim.Kind, claim.RequestKey, claim.LeaseToken, input.ContractVersion, input.PromptVersion,
-            ConceptDecisionsClient.Model, request.PricingVersion, sha256 = Digest(request.Json), request.Json,
-            budgetDay, reservedAt, request.MaximumCostUsd
-        }, transaction, cancellationToken: token));
-        await transaction.CommitAsync(token);
-        return new(DocumentAnalysisStartKind.Submit, new(id, request.Json, null, null, input.ContractVersion));
+        if (result.Kind is DocumentAnalysisStartKind.Submit or DocumentAnalysisStartKind.BudgetDeferred)
+            await transaction.CommitAsync(token);
+        return result;
     }
 
     public async Task RecordResponseAsync(Guid attemptId, string json, string? remoteId, string? usageJson,

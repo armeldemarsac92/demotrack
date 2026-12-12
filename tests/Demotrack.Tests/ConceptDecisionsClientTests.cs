@@ -108,7 +108,7 @@ public sealed class ConceptDecisionsClientTests
         Assert.Null(reply.Json);
     }
 
-    private static ConceptDecisionsRequest PreparePair() => Assert.IsType<ConceptDecisionsRequest>(
+    private static OpenAiRequest PreparePair() => Assert.IsType<OpenAiRequest>(
         ConceptDecisionsClient.Prepare(new("Responsable des achats", "Dirige les achats"),
             new("Responsable de l’approvisionnement", "Pilote la politique d’approvisionnement")));
 

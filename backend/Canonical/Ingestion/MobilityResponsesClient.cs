@@ -6,7 +6,6 @@ using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical.Ingestion;
 
-internal sealed record MobilityResponsesRequest(string Json, decimal MaximumCostUsd, string PricingVersion);
 internal sealed record MobilityResponsesReply(HttpStatusCode StatusCode, string Json, TimeSpan? RetryAfter);
 
 internal sealed class MobilityResponsesClient(IHttpClientFactory clients, MobilityReadingPilot pilot, TimeProvider clock)
@@ -22,7 +21,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
     private const decimal CacheWritePrice = 2.50m;
     private const decimal OutputPrice = 10m;
 
-    public MobilityResponsesRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types)
+    public OpenAiRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types)
     {
         var json = JsonSerializer.Serialize(new
         {
@@ -59,7 +58,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
         // The serialized envelope overcounts UTF-8 bytes visible to the tokenizer. Reserve extra framing and
         // the most expensive short-context input rate even without a cache breakpoint.
         var maximum = ((bytes + InputFramingAllowance) * CacheWritePrice + MaxOutputTokens * OutputPrice) / 1_000_000;
-        return new MobilityResponsesRequest(json, maximum * RegionalMultiplier,
+        return new OpenAiRequest(json, maximum * RegionalMultiplier,
             pilot.EuropeanRegion ? "sol-standard-eu-2026-12-12" : "sol-standard-2026-12-12");
     }
 

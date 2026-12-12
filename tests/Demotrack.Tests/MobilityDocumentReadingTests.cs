@@ -85,7 +85,7 @@ public sealed class MobilityDocumentReadingTests
         var pilot = new MobilityReadingPilot(new ConfigurationBuilder().Build(), dataSource);
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
         var input = MobilityDocumentReading.BuildInput(Document(), [new(1, 0, 6)], [])!;
-        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(input, [new(code, label)]));
+        var request = Assert.IsType<OpenAiRequest>(client.Prepare(input, [new(code, label)]));
 
         using var body = JsonDocument.Parse(request.Json);
         var format = body.RootElement.GetProperty("text").GetProperty("format");
@@ -133,7 +133,7 @@ public sealed class MobilityDocumentReadingTests
         var pilot = new MobilityReadingPilot(configuration, dataSource);
         var transfer = Assert.IsType<MobilityAuthorizedTransfer>(pilot.Authorize(document));
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
-        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(transfer.ExcerptInput, []));
+        var request = Assert.IsType<OpenAiRequest>(client.Prepare(transfer.ExcerptInput, []));
         using var body = JsonDocument.Parse(request.Json);
         using var providerInput = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
 
@@ -171,7 +171,7 @@ public sealed class MobilityDocumentReadingTests
         var pilot = new MobilityReadingPilot(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), dataSource);
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
         var input = MobilityDocumentReading.BuildInput(document, [new(1, 0, 6)], [])!;
-        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(input, []));
+        var request = Assert.IsType<OpenAiRequest>(client.Prepare(input, []));
         using var usage = JsonDocument.Parse("""
             {"input_tokens":1000,"input_tokens_details":{"cached_tokens":600,"cache_write_tokens":300},"output_tokens":500}
             """);
@@ -218,7 +218,7 @@ public sealed class MobilityDocumentReadingTests
                 transfer.ExcerptInput, pilot.ProjectId, pilot.Region));
 
         var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
-        var request = Assert.IsType<MobilityResponsesRequest>(client.Prepare(transfer.ExcerptInput, []));
+        var request = Assert.IsType<OpenAiRequest>(client.Prepare(transfer.ExcerptInput, []));
         using var body = JsonDocument.Parse(request.Json);
         using var providerInput = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
         Assert.Equal(MobilityDocumentReading.Instructions, body.RootElement.GetProperty("instructions").GetString());

@@ -1,14 +1,62 @@
+using System.Security.Cryptography;
+using System.Text;
 using Dapper;
 using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
+
+internal sealed record OpenAiRequest(string Json, decimal MaximumCostUsd, string PricingVersion)
+{
+    public string ComputeSha256() => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Json)));
+}
 
 internal static class OpenAiBudget
 {
     public const decimal DailyLimitUsd = 10m;
     public const string DeferredOutcome = "openai-daily-budget";
 
-    public static async Task<(string Day, DateTime ReservedAt, bool Reserved)> ReserveAsync(NpgsqlConnection connection,
+    public static async Task<DocumentAnalysisStart> StartAttemptAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, EnrichmentClaim claim, string reuseKey, string model, string contractVersion,
+        string promptVersion, string schemaVersion, OpenAiRequest request, string? requestSha256, CancellationToken token)
+    {
+        if (request.MaximumCostUsd > DailyLimitUsd)
+            return new(DocumentAnalysisStartKind.TooExpensive);
+
+        var (budgetDay, reservedAt, reserved) = await ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
+        if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
+            return new(DocumentAnalysisStartKind.Superseded);
+        if (!reserved)
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE knowledge.enrichment_request
+                SET outcome = @DeferredOutcome,
+                    next_attempt_at = (@budgetDay::date + 1)::timestamp AT TIME ZONE 'Europe/Paris',
+                    attempts = GREATEST(0, attempts - 1), lease_token = NULL, lease_expires_at = NULL,
+                    analysis_budget_wait_usd = @MaximumCostUsd, analysis_budget_wait_key = @reuseKey
+                WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+                """, new { DeferredOutcome, budgetDay, request.MaximumCostUsd, reuseKey, claim.Kind, claim.RequestKey, claim.LeaseToken },
+                transaction, cancellationToken: token));
+            return new(DocumentAnalysisStartKind.BudgetDeferred);
+        }
+
+        var attemptId = Guid.NewGuid();
+        await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
+                schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
+                origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at)
+            VALUES (@attemptId, @reuseKey, @model, @contractVersion, @promptVersion, @schemaVersion, @PricingVersion,
+                @requestSha256, @Json, @Kind, @RequestKey, @LeaseToken, @budgetDay::date,
+                @MaximumCostUsd, 'submission_started', @reservedAt)
+            """, new
+        {
+            attemptId, reuseKey, model, contractVersion, promptVersion, schemaVersion, request.PricingVersion,
+            requestSha256 = requestSha256 ?? request.ComputeSha256(), request.Json,
+            claim.Kind, claim.RequestKey, claim.LeaseToken, budgetDay, reservedAt, request.MaximumCostUsd
+        }, transaction, cancellationToken: token));
+        return new(DocumentAnalysisStartKind.Submit, new(attemptId, request.Json, null, null, contractVersion));
+    }
+
+    private static async Task<(string Day, DateTime ReservedAt, bool Reserved)> ReserveAsync(NpgsqlConnection connection,
         NpgsqlTransaction transaction, decimal maximumCostUsd, CancellationToken token)
     {
         Task<BudgetInstant> NowAsync() => connection.QuerySingleAsync<BudgetInstant>(new CommandDefinition("""
@@ -36,18 +84,6 @@ internal static class OpenAiBudget
             return (day, instant.At, reserved == 1);
         }
     }
-
-    public static Task DeferAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, EnrichmentClaim claim,
-        string day, decimal maximumCostUsd, string reuseKey, CancellationToken token) =>
-        connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE knowledge.enrichment_request
-            SET outcome = @DeferredOutcome,
-                next_attempt_at = (@day::date + 1)::timestamp AT TIME ZONE 'Europe/Paris',
-                attempts = GREATEST(0, attempts - 1), lease_token = NULL, lease_expires_at = NULL,
-                analysis_budget_wait_usd = @maximumCostUsd, analysis_budget_wait_key = @reuseKey
-            WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
-            """, new { DeferredOutcome, day, maximumCostUsd, reuseKey, claim.Kind, claim.RequestKey, claim.LeaseToken },
-            transaction, cancellationToken: token));
 
     public static Task RecordResponseAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid attemptId,
         string responseJson, string? remoteId, string? usageJson, decimal? costUsd, CancellationToken token) =>

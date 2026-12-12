@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Dapper;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -41,7 +39,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     public const string BudgetDeferredOutcome = OpenAiBudget.DeferredOutcome;
 
     public async Task<DocumentAnalysisStart> BeginAsync(EnrichmentClaim claim, DocumentAnalysisInput input,
-        Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<MobilityResponsesRequest?>> prepareRequest,
+        Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<OpenAiRequest?>> prepareRequest,
         CancellationToken token)
     {
         if (claim.Kind != HatvpMobilityOpinionObservations.Source ||
@@ -143,7 +141,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         // A stored response or active submission is independent of the live provider request.
         // Only a permanent refusal requires matching the exact bytes that would be sent now.
         var selected = await SelectAsync(expectedRequestSha256: null);
-        MobilityResponsesRequest? request = null;
+        OpenAiRequest? request = null;
         string? requestSha256 = null;
         if (selected is null && !claim.ResumeResponse)
         {
@@ -152,7 +150,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             {
                 if (request.MaximumCostUsd <= 0m)
                     throw new ArgumentException("La soumission documentaire ne correspond pas au contrat de stockage.", nameof(prepareRequest));
-                requestSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(request.Json)));
+                requestSha256 = request.ComputeSha256();
                 selected = await SelectAsync(requestSha256);
             }
         }
@@ -186,37 +184,13 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (!input.MaySubmit)
             return new(DocumentAnalysisStartKind.NoProviderAccess);
 
-        if (request.MaximumCostUsd > OpenAiBudget.DailyLimitUsd)
-            return new(DocumentAnalysisStartKind.TooExpensive);
-
-        var (budgetDay, reservedAt, reserved) = await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
-        if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
-            return new(DocumentAnalysisStartKind.Superseded);
-
-        if (!reserved)
-        {
-            await OpenAiBudget.DeferAsync(connection, transaction, claim, budgetDay, request.MaximumCostUsd, input.ReuseKey, token);
+        var result = await OpenAiBudget.StartAttemptAsync(connection, transaction, claim, input.ReuseKey, input.Model,
+            input.ContractVersion, input.PromptVersion, input.SchemaVersion, request, requestSha256, token);
+        if (result.Attempt is { } attempt)
+            await BindAsync(attempt.Id);
+        if (result.Kind is DocumentAnalysisStartKind.Submit or DocumentAnalysisStartKind.BudgetDeferred)
             await transaction.CommitAsync(token);
-            return new(DocumentAnalysisStartKind.BudgetDeferred);
-        }
-
-        var attemptId = Guid.NewGuid();
-        await ExecuteAsync("""
-            INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
-                schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
-                origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at)
-            VALUES (@attemptId, @ReuseKey, @Model, @ContractVersion, @PromptVersion, @SchemaVersion, @PricingVersion,
-                @RequestSha256, @RequestJson, @Kind, @RequestKey, @LeaseToken, @budgetDay::date,
-                @MaximumCostUsd, 'submission_started', @reservedAt)
-            """, new
-        {
-            attemptId, input.ReuseKey, input.Model, input.ContractVersion, input.PromptVersion, input.SchemaVersion,
-            request.PricingVersion, RequestSha256 = requestSha256, RequestJson = request.Json,
-            claim.Kind, claim.RequestKey, claim.LeaseToken, budgetDay, reservedAt, request.MaximumCostUsd
-        });
-        await BindAsync(attemptId);
-        await transaction.CommitAsync(token);
-        return new(DocumentAnalysisStartKind.Submit, new(attemptId, request.Json, null, null, input.ContractVersion));
+        return result;
     }
 
     public async Task<bool> RecordResponseAsync(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
