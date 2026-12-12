@@ -32,7 +32,7 @@ internal sealed class CanonicalDirectoryReads(NpgsqlDataSource dataSource)
                 items = rows.Take(size).Select(row => new { row.Id, row.Kind, row.Name, row.Subtitle }),
                 next = rows.Count > size ? $"{scope}/{rows[size - 1].Id:D}/{rows[size - 1].SortName}" : null
             });
-        });
+        }).CacheOutput(CanonicalOutputCache.Policy);
     }
 
     private static bool TryReadCursor(string? value, string scope, out DirectoryCursor? cursor)
@@ -52,13 +52,18 @@ internal sealed class CanonicalDirectoryReads(NpgsqlDataSource dataSource)
     private async Task<List<DirectoryRow>> ReadAsync(string scope, DirectoryCursor? cursor, int limit, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
+        var sql = scope switch
+        {
+            "person" => People,
+            "roots" => OrganizationRoots,
+            _ => Organizations
+        };
         return (await connection.QueryAsync<DirectoryRow>(new CommandDefinition(
-            scope == "person" ? People : Organizations,
-            new { roots = scope == "roots", afterName = cursor?.Name, afterId = cursor?.Id, limit },
+            sql, new { afterName = cursor?.Name, afterId = cursor?.Id, limit },
             commandTimeout: 2, cancellationToken: token))).AsList();
     }
 
-    // Keep publication checks correlated so the ordered directory indexes can stop at the page boundary.
+    // The full listing can stop at the page boundary using the directory index.
     private const string Organizations = """
         WITH page AS MATERIALIZED (
             SELECT entry.entity_id, entry.kind, entry.display_name, entry.normalized_name, entry.observation_id
@@ -72,21 +77,50 @@ internal sealed class CanonicalDirectoryReads(NpgsqlDataSource dataSource)
               )
               AND (@afterName::text IS NULL OR (entry.normalized_name COLLATE "C", entry.entity_id) > (@afterName, @afterId))
               AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = entry.observation_id OFFSET 0)
-              AND (NOT @roots OR NOT EXISTS (
-                  SELECT FROM read_model.graph_edge AS hierarchy
-                  JOIN read_model.projected_identity AS parent ON parent.entity_id = hierarchy.to_id
-                    AND (parent.source, parent.revision, parent.document_id) = (entry.source, entry.revision, entry.document_id)
-                  WHERE hierarchy.from_id = entry.entity_id AND hierarchy.to_id <> entry.entity_id
-                    AND (hierarchy.source, hierarchy.revision, hierarchy.document_id) = (entry.source, entry.revision, entry.document_id)
-                    AND hierarchy.relationship_type IN ('PART_OF', 'DIRECTORY_GROUPING')
-                    AND hierarchy.fact_kind = 'relationship' AND parent.kind = 'organization'
-                    AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = hierarchy.observation_id OFFSET 0)
-                    AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = parent.observation_id OFFSET 0)
-                  OFFSET 0
-              ))
             ORDER BY entry.normalized_name COLLATE "C", entry.entity_id
             LIMIT @limit
         )
+        """ + "\n" + OrganizationRows;
+
+    // Roots may occupy only a handful of places in an entire edition.
+    private const string OrganizationRoots = """
+        WITH active AS MATERIALIZED (
+            SELECT batch.id, batch.revision
+            FROM ingestion.source AS source
+            JOIN knowledge.source_projection AS projection
+              ON (projection.source, projection.revision) = (source.key, source.revision)
+            JOIN ingestion.batch AS batch
+              ON (batch.source, batch.revision) = (source.key, source.revision)
+            WHERE source.key = 'dila'
+        ), visible AS MATERIALIZED (
+            SELECT proof.id FROM ingestion.public_directory_observation_ids((SELECT id FROM active)) AS proof
+        ), directory AS MATERIALIZED (
+            SELECT entry.entity_id, entry.kind, entry.display_name, entry.normalized_name, entry.observation_id, entry.document_id
+            FROM active
+            JOIN read_model.projected_identity AS entry ON entry.source = 'dila' AND entry.revision = active.revision
+            JOIN visible AS proof ON proof.id = entry.observation_id
+            WHERE entry.kind = 'organization'
+        ), children AS MATERIALIZED (
+            SELECT hierarchy.from_id, hierarchy.document_id
+            FROM active
+            JOIN read_model.graph_edge AS hierarchy ON hierarchy.source = 'dila' AND hierarchy.revision = active.revision
+            JOIN visible AS proof ON proof.id = hierarchy.observation_id
+            JOIN directory AS parent ON (parent.entity_id, parent.document_id) = (hierarchy.to_id, hierarchy.document_id)
+            WHERE hierarchy.from_id <> hierarchy.to_id AND hierarchy.fact_kind = 'relationship'
+              AND hierarchy.relationship_type IN ('PART_OF', 'DIRECTORY_GROUPING')
+        ), page AS MATERIALIZED (
+            SELECT entry.entity_id, entry.kind, entry.display_name, entry.normalized_name, entry.observation_id
+            FROM directory AS entry
+            WHERE (@afterName::text IS NULL OR (entry.normalized_name COLLATE "C", entry.entity_id) > (@afterName, @afterId))
+              AND NOT EXISTS (
+                  SELECT FROM children WHERE (children.from_id, children.document_id) = (entry.entity_id, entry.document_id)
+              )
+            ORDER BY entry.normalized_name COLLATE "C", entry.entity_id
+            LIMIT @limit
+        )
+        """ + "\n" + OrganizationRows;
+
+    private const string OrganizationRows = """
         SELECT entry.entity_id AS Id, entry.kind, entry.display_name AS Name,
                CASE WHEN organization.organization_kind = 'directory_group' THEN 'Rubrique de l’annuaire'
                     ELSE organization.original_type END AS Subtitle, entry.normalized_name AS SortName
