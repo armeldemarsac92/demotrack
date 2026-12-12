@@ -1014,7 +1014,38 @@ Chaque admission DILA ajoute 38 021 observations et reçoit le reçu de projec
 
 Sur un nœud à fort degré du corpus, l’expansion bornée à 2 niveaux, 30 nœuds et 50 arêtes répond 200 en 1,709 s et indique la troncature à 30 nœuds et 29 arêtes. La preuve est ensuite chargée par sa propre route en 1,343 s pour 1 143 octets. Deux pages de trois voisins suivent l’ordre des identifiants. Le sens entrant renvoie trois arêtes du bon côté et le sens sortant une liste vide pour ce nœud. Un chemin positif contient une arête et un filtre sans relation renvoie un chemin absent sans troncature. Au maximum de 4 niveaux, 256 nœuds et 1 000 arêtes, deux lectures répondent 503 après environ 2 s. Un troisième essai sur l’aperçu reproduit le 503 en 2,06 s pendant la lecture du voisinage. Les 222 arêtes entrantes ordinaires concernent 209 personnes et une même édition des conseillers régionaux. PostgreSQL lit les arêtes seules en 0,135 ms. Avec le contrôle de publication, la même lecture prend 1 565,5 ms et touche 53 063 buffers. La vérification de l’édition et de l’organisation se répète pour chaque arête. Ce cas reste à corriger et la mesure isolée à fort degré dépasse la cible de 300 ms.
 
-Les paliers prolongés jusqu’à 200 lectures par route restent à terminer pour l’API seule à 10 et 100 utilisateurs et pour le scénario combiné à 10. Les paliers combinés qualifient les collectes rejouées et le retrait, et la mesure au débit quotidien de production reste ouverte.
+#### Pagination selon les bornes restantes
+
+Lorsqu’une expansion demande moins de nœuds que le maximum de l’API, elle borne la première page par le nombre de nœuds et d’arêtes encore disponibles. Une page pleine reste suivie de la suivante lorsqu’il faut déterminer la troncature. Une arête vers un nœud déjà rencontré peut donc encore être rendue à la limite du nombre de nœuds, tant que la limite d’arêtes le permet. L’ordre du parcours et les limites des chemins sont conservés.
+
+Le profil de la requête complète a isolé les contrôles répétés des preuves de fonctions datées. Leur coût domine celui du prédicat de publication ordinaire pris seul. La variante SQL intégrée au voisinage a ralenti la route malgré un gain dans l’essai isolé. Le rejeu de la pagination sur la copie intégrale retrouve les mêmes 30 nœuds, 29 arêtes et la même troncature que l’aperçu. Les deux pages de voisins, leurs sens, le chemin positif, le chemin filtré absent et les deux routes de preuve renvoient le même JSON. La lecture isolée à 30 nœuds prend 1,372 s sur la copie. Les deux versions rendent les mêmes 294 arêtes pour 237 nœuds à profondeur 1. Elles rendent aussi les mêmes dix arêtes et signalent la troncature quand la limite d’arêtes passe à dix. Le parcours à profondeur 4 et 256 nœuds expire encore à 2,033 s.
+
+#### Palier API seule à 100 utilisateurs
+
+Le palier prolongé de 130 s sur la copie intégrale utilise le parcours avec transition privée vers publique. Il sert 2 588 réponses HTTP 200, dont 2 539 depuis Redis, à 18,94 réponses par seconde. Chaque ligne donne le nombre de lectures après les dix premières secondes et les latences p50, p95 et p99 en millisecondes.
+
+| Lecture | Mesures | p50 / p95 / p99 |
+|---|---:|---:|
+| Fiche personne | 240 | 2 / 2 / 12,6 |
+| Fiche organisation | 239 | 2 / 2 / 11,6 |
+| Recherche textuelle | 241 | 2 / 2 / 18 |
+| Chronologie | 242 | 2 / 3 / 53,2 |
+| Relations directes | 237 | 2 / 2 / 28,6 |
+| Expansion | 241 | 2 / 3 / 73,4 |
+| Multicritère | 235 | 2 / 3 / 166,2 |
+| Chemin borné | 241 | 2 / 2 / 30,6 |
+| Employeurs communs | 242 | 2 / 2 / 276,1 |
+| Transition privée vers publique | 240 | 2 / 2 / 192,6 |
+
+Sur la partie échantillonnée du palier, le CPU utilisateur et système atteint 5 % au maximum. PostgreSQL compte au plus quatre sessions pour l’API et aucun interblocage. Le maximum RSS du processus API est de 176 Mio.
+
+#### Chargement et retrait d’une preuve d’arête
+
+Le scénario séparé à 20 utilisateurs sert 279 réponses HTTP 200, dont 276 depuis Redis. Après les dix premières secondes, les 233 mesures donnent 2 ms au p50, 2 ms au p95 et 510,4 ms au p99. La réponse de la preuve mesure 1 080 octets pour chaque lecture.
+
+Sur un voisin de l’institution à fort degré, la preuve et sa fiche source répondent 200. La deuxième lecture de la preuve provient de Redis. Le retrait de l’observation des conseillers régionaux fait disparaître l’arête du voisinage et renvoie 404 sur les deux routes de preuve dès la lecture suivante. La preuve témoin indépendante garde exactement son contenu et les cinq rapprochements Assemblée–DILA conservent leurs preuves.
+
+Les paliers prolongés jusqu’à 200 lectures par route restent à terminer pour l’API seule et le scénario combiné à 10 utilisateurs. Les paliers combinés qualifient les collectes rejouées et le retrait, et la mesure au débit quotidien de production reste ouverte.
 
 ### Chiffres de couverture
 

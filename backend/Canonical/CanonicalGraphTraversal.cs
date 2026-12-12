@@ -90,7 +90,9 @@ internal static class CanonicalGraphTraversal
                 frontier.Add(queue.Dequeue());
 
             // Each duplicate accepted at an earlier root in this batch has already consumed an edge slot.
-            var firstPageSize = target.HasValue ? Math.Min(Remaining(), FirstPathPageSize) : Remaining();
+            var firstPageLimit = target.HasValue ? FirstPathPageSize : limits.Nodes - nodes.Count + 1;
+            var firstPageSize = !target.HasValue && limits.Nodes == MaxNodes
+                ? Remaining() : Math.Min(Remaining(), firstPageLimit);
             var neighbors = await session.ReadLinksAsync(frontier.Select(visit => visit.Node).ToArray(), filter, 0,
                 firstPageSize, edgeIds.ToArray(), token);
             var neighborsByRoot = neighbors.ToLookup(edge => edge.RootId);
@@ -123,7 +125,7 @@ internal static class CanonicalGraphTraversal
                         queue.Enqueue(visit);
                     }
 
-                    if (!target.HasValue || page.Count < pageSize)
+                    if (page.Count < pageSize)
                         break;
 
                     pageSize = Math.Min(Remaining(), NextPathPageSize);
