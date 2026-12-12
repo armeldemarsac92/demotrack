@@ -1,5 +1,7 @@
 # Qualification Demotrack V2
 
+Une famille documentaire bascule quand OpenAI produit de meilleurs résultats sur les mêmes pièces et que le retrait du parseur réduit le code à maintenir sur le trajet complet. La comparaison relève les faits justes gagnés et perdus, les erreurs, les rapprochements déjà qualifiés et les effets des retraits jusqu’au graphe. Les taux décrivent les résultats de l’essai.
+
 ## Lot 1 — Avis HATVP 2024-A-184
 
 La référence est la PR #84 au commit `8dcd189`. L’avis du 16 mai 2024 comporte quatre pages de texte. Le catalogue courant le classe en « Reconversion professionnelle (agent) ». L’empreinte du PDF collecté est `bc94f1c00ffbfe9abc6ba9db04b7e2e31ab0f52b4bb7c0adf46fe7cbc9b6ebf2`. Le premier paragraphe de la page 1 fournit les deux constats attendus pour le titulaire Maxime Cermack. Le titre de l’avis donne son identité dans la plage UTF-8 `[37, 103)` du texte de la page 1. [Avis officiel HATVP, droits de reproduction réservés et strictement limités](https://www.hatvp.fr/wordpress/wp-content/uploads/2024/07/2024-A-184-Maxime-Cermack.pdf#page=1) · [Mentions légales](https://www.hatvp.fr/mentions-legales/)
@@ -346,11 +348,11 @@ La commande `queue-concept-decision` inscrit une paire revue de descriptions pro
 | Responsable de pôle et chef de pôle sans missions renseignées | Indéterminé | 0,48 |
 | Sigle DA sans développement attesté et directeur adjoint | Indéterminé | 0,13 |
 
-Les six réponses ont été conservées sous forme brute et typée pour 0,0001924 USD. Le transfert s’est limité à ces paires de concepts professionnels. Le rejeu sans clé de la paire « DRH » a repris le jugement existant. Le journal partagé de qualification reste à trente-deux appels et 0,0387216 USD, avec zéro réservation restante. Les exemples « DRH » et « DA » demandent une validation sur un corpus distinct avant de choisir des seuils. Un test PostgreSQL a vérifié le report à budget épuisé, la reprise le jour même après libération de crédit, le rejeu après expiration du bail et le réarmement explicite après un refus d’accès.
+Les six réponses ont été conservées sous forme brute et typée pour 0,0001924 USD. Le transfert s’est limité à ces paires de concepts professionnels. Le rejeu sans clé de la paire « DRH » a repris le jugement existant. Le journal partagé de qualification reste à trente-deux appels et 0,0387216 USD, avec zéro réservation restante. Un test PostgreSQL a vérifié le report à budget épuisé, la reprise le jour même après libération de crédit, le rejeu après expiration du bail et le réarmement explicite après un refus d’accès.
 
-Sur 18 nouvelles paires de descriptions anonymes, les deux annotations indépendantes concordent sur six équivalences, six différences et six cas indéterminés. Les bornes inclusives de 0,10 et 0,95, fixées sur la calibration, ont donné cinq équivalences et six différences correctes. Une équivalence est restée en suspens. Quatre cas indéterminés sont restés ouverts, et deux ont été classés à tort comme différents. Le jugement ajoute onze conclusions justes par rapport à l’abstention systématique sur ces paires. Le maintien de l’incertitude atteint quatre cas sur six et échoue au seuil de 90 %. Le prédicat reste consultatif.
+Sur 18 nouvelles paires de descriptions anonymes, les deux annotations indépendantes concordent sur six équivalences, six différences et six cas indéterminés. L’interprétation des scores testée en calibration a donné cinq équivalences et six différences correctes. Une équivalence est restée en suspens. Quatre cas indéterminés sont restés ouverts et le jugement a conclu à tort à une différence sur deux paires. Il reste consultatif pour ces rapprochements.
 
-Les dix-huit appels ont coûté 0,0005972 USD et pris 1,564 s en médiane, commande comprise. Les deux orientations de la première paire ont donné la même clé. Le rejeu sans clé a conservé la requête, la réponse, la tentative et le coût. À cet instant, le journal partagé comptait 127 tentatives, 0,1194467 USD réglés et zéro réservation. Les contrôles portent sur l’équivalence de vocabulaire à candidats constants. La comparaison de bout en bout avec décisions documentaires reste ouverte. Les entrées, annotations, seuils et mesures sont conservés dans `concept-decisions-qualification.tar.gz`.
+Les dix-huit appels ont coûté 0,0005972 USD et pris 1,564 s en médiane, commande comprise. Les deux orientations de la première paire ont donné la même clé. Le rejeu sans clé a conservé la requête, la réponse, la tentative et le coût. À cet instant, le journal partagé comptait 127 tentatives, 0,1194467 USD réglés et zéro réservation. Les contrôles portent sur l’équivalence de vocabulaire à candidats constants. La comparaison de bout en bout avec décisions documentaires reste ouverte. Les entrées, annotations et mesures sont conservées dans `concept-decisions-qualification.tar.gz`.
 
 ## Lot 3 — Préparation des candidats sur corpus complet
 
@@ -494,6 +496,12 @@ La variante `OrganizationContext` peut citer le paragraphe d’organisme en plus
 Les deux lectures, sur 23 paragraphes au total, reprennent les mêmes titulaires, rôles, organismes, dates et repères de fonction après normalisation des libellés. Elles coûtent ensemble 0,023942 USD. Les lots déjà acceptés restent les producteurs de leurs 23 et 28 arêtes. Le retrait de l’annexe climat masque ses 28 arêtes et purge sa réponse. Le retrait du sommaire énergie masque ses 23 arêtes et purge sa réponse. Dans les deux essais annulés, les autres arêtes restent visibles. Le relevé agrégé est dans `senate-organization-controls-qualification.tar.gz`.
 
 Les deux témoins confirment la reprise des fonctions déjà lues sur les extraits comparés. La lecture des annexes entières et le gain net de maintenance demandé pour une bascule restent à établir. La migration 339 retire deux anciennes fonctions SQL remplacées par le parcours commun de reprise et de retrait. Les 128 tests ciblés passent.
+
+### Interprétation et preuves dans le parcours Responses
+
+Responses interprète la date de l’audition et la portée de l’intitulé. Le C# rattache le résultat aux paragraphes autorisés et vérifie que les libellés cités s’y trouvent. Le retrait de la seconde interprétation enlève 20 lignes C# nettes du parcours. Les 83 tests ciblés passent.
+
+Le rejeu en base isolée de la réponse déjà réglée pour le rapport r24-895 publie sept fonctions. La reconstruction produit sept arêtes. Un retrait du sommaire ou de l’annexe masque les sept, et le retrait d’une fonction masque son arête seule. Les trois retraits purgent la charge d’analyse correspondante et laissent le coût de l’appel initial dans le journal. Ce rejeu réutilise la réponse enregistrée et n’effectue aucun appel OpenAI.
 
 ## Lot 7 — Lectures du graphe
 

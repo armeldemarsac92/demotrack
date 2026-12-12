@@ -33,7 +33,7 @@ public sealed class SenatHearingObservationsTests
         var document = new ObservationDocument("l25-520:hearings", "responses:2", "Sénat", "Rapport de qualification",
             AppendixUrl, "Conditions de reproduction du Sénat", TimeProvider.System.GetUtcNow(), null, new string('a', 64));
         var source = new SenateHearingAnalysisDocument(document, new Uri(CoverUrl), new Uri(AppendixUrl + "#toc11"), depositedOn,
-            [new(1, "Mardi 17 février 2026"), new(2, "Agence des conventions"),
+            [new(1, "Séance du mardi 17 février 2026"), new(2, "Agence des conventions"),
              new(3, "Mme Sarah D’ARCI, cheffe du bureau des conventions.")]);
         var reading = new SenateHearingReading("Sarah D’ARCI", "Agence des conventions", "cheffe du bureau des conventions",
             hearingOn, 1, 3, OrganizationParagraph: 2);
@@ -46,10 +46,12 @@ public sealed class SenatHearingObservationsTests
         Assert.Null(position.EffectiveFrom);
         Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source,
             [reading with { OrganizationParagraph = 4 }]));
-        Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source with
-        {
-            HearingDateParagraphs = [1, 2]
-        }, [reading]));
+        Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source,
+            [reading with { DateParagraph = 0 }]));
+        Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source,
+            [reading with { HearingOn = default }]));
+        Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source,
+            [reading with { Role = " " }]));
     }
 
     [Fact]
