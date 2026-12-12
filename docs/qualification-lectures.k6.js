@@ -8,7 +8,7 @@ const person = "/entities/2d61e90f-1521-8c74-815e-7db20115cd63";
 const service = "ff407e1a-3723-82d7-8037-5e8d85cfa320";
 const relatedService = "3b4d974e-688e-8166-8fd9-fe71fee6b913";
 const graphLimits = "view=summary&maxDepth=2&maxNodes=30&maxEdges=50";
-const careerMode = __ENV.DEMOTRACK_LOAD_CAREER || "public-to-private";
+const careerMode = __ENV.DEMOTRACK_LOAD_CAREER || "cabinet-to-lobbying";
 const evidenceEdge = __ENV.DEMOTRACK_LOAD_EVIDENCE_EDGE;
 const readLatency = new Trend("read_latency", true);
 
