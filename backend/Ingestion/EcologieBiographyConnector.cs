@@ -31,18 +31,18 @@ internal sealed partial class EcologieBiographyConnector(
 
     public async Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken)
     {
-        var (profiles, received, indexSha256) = await ReadNoticesAsync(ReadProfile, cancellationToken);
+        var (profiles, received, indexSha256, _) = await ReadNoticesAsync(ReadProfile, cancellationToken);
         return new BiographyCollection(profiles, received, indexSha256);
     }
 
-    internal Task<(IReadOnlyList<Notice> Notices, int Received, string IndexSha256)> CaptureAsync(
+    internal Task<(IReadOnlyList<Notice> Notices, int Received, string IndexSha256, string[] Gone)> CaptureAsync(
         CancellationToken cancellationToken) => ReadNoticesAsync((link, page) =>
         {
             var (section, items) = ReadCareer(link, page);
             return CaptureNotice(link, page, section, items);
         }, cancellationToken);
 
-    private async Task<(IReadOnlyList<T> Notices, int Received, string IndexSha256)> ReadNoticesAsync<T>(
+    private async Task<(IReadOnlyList<T> Notices, int Received, string IndexSha256, string[] Gone)> ReadNoticesAsync<T>(
         Func<MinisterLink, Page, T> readNotice, CancellationToken cancellationToken)
     {
         using var client = clients.CreateClient(Source);
@@ -57,17 +57,18 @@ internal sealed partial class EcologieBiographyConnector(
             activity?.SetTag("biography.notices", links.Length);
         }
         var notices = new List<T>(links.Length);
+        var gone = new List<string>();
         foreach (var link in links)
         {
             await Task.Delay(TimeSpan.FromSeconds(1), clock, cancellationToken);
             var page = await ReadPageAsync(client, link.Url, cancellationToken);
-            if (page is not null)
-            {
+            if (page is null)
+                gone.Add(link.Url.AbsoluteUri);
+            else
                 notices.Add(readNotice(link, page));
-            }
         }
 
-        return (notices, links.Length, index.Hash);
+        return (notices, links.Length, index.Hash, gone.Order(StringComparer.Ordinal).ToArray());
     }
 
     private static MinisterLink[] ReadIndex(string main)

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Demotrack.Ingestion;
@@ -8,11 +9,12 @@ namespace Demotrack.Tests;
 public sealed class EcologieBiographyConnectorTests
 {
     [Fact]
-    public async Task Capture_keeps_the_printed_heading_and_numbered_items_including_uninterpreted_text()
+    public async Task Capture_keeps_numbered_passages_and_identifies_an_officially_removed_notice()
     {
         const string index = """
             <main><h1><span>Ministres</span></h1>
               <h3 class="fr-card__title"><a href="/camille-tisserand">Camille Tisserand</a></h3>
+              <h3 class="fr-card__title"><a href="/charlie-arnaud">Charlie Arnaud</a></h3>
             </main>
             """;
         const string page = """
@@ -31,6 +33,8 @@ public sealed class EcologieBiographyConnectorTests
 
         var capture = await connector.CaptureAsync(CancellationToken.None);
 
+        Assert.Equal(2, capture.Received);
+        Assert.Equal(["https://www.ecologie.gouv.fr/charlie-arnaud"], capture.Gone);
         var notice = Assert.Single(capture.Notices);
         Assert.Equal("Parcours professionel", notice.Section);
         Assert.Equal(["Chargée de mission", "Directrice à l’Agence maritime des marais (2016-2018)"], notice.CareerItems);
@@ -174,7 +178,10 @@ public sealed class EcologieBiographyConnectorTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var html = request.RequestUri!.AbsolutePath switch
+            if (request.RequestUri!.AbsolutePath == "/charlie-arnaud")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Gone) { RequestMessage = request });
+
+            var html = request.RequestUri.AbsolutePath switch
             {
                 "/ministres" => index,
                 "/camille-tisserand" => notice,

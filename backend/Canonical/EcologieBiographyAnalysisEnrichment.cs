@@ -29,7 +29,7 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
     public async Task<SnapshotResult> QueueAsync(CollectionLease? lease, CancellationToken token)
     {
         var collectedAt = clock.GetUtcNow();
-        var (notices, received, indexSha256) = await connector.CaptureAsync(token);
+        var (notices, received, indexSha256, gone) = await connector.CaptureAsync(token);
         var selected = new List<AuthorizedNotice>(notices.Count);
         foreach (var notice in notices)
         {
@@ -53,10 +53,12 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
             """, new { Source, collectedAt }, transaction, cancellationToken: token));
         if (currentRevision is not { } revision)
             return new SnapshotResult(null, 0, "superseded", 0);
-        if (!CanTransfer || selected.Count != received)
+        if (!CanTransfer || selected.Count != notices.Count)
             return await FinishCaptureAsync("transfer-pending");
+        if (selected.Count == 0)
+            return await FinishCaptureAsync("preserved-current-edition");
 
-        var edition = EditionHash(selected, received, indexSha256);
+        var edition = EditionHash(selected, received, indexSha256, gone);
         var existing = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
             SELECT batch.id
             FROM ingestion.batch AS batch
@@ -72,11 +74,14 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         if (existing is { } batchId)
             return await FinishCaptureAsync("unchanged", batchId);
 
-        var prior = await ReadPriorAsync(connection, transaction, revision, token);
         var byUrl = selected.ToDictionary(item => item.Notice.Document.Url, StringComparer.Ordinal);
+        // A notice can return after a 410. Its historical withdrawal keys still restrict transfer.
+        var prior = await ReadPriorAsync(connection, transaction, revision, token, byUrl.Keys.ToArray());
         var aliases = selected.ToDictionary(item => item.Notice.Document.Url, item => NoticeAliases(item.Notice), StringComparer.Ordinal);
         foreach (var row in prior)
         {
+            if (gone.Contains(row.Url, StringComparer.Ordinal))
+                continue;
             var covered = byUrl.TryGetValue(row.Url, out var notice) && UsesApprovedItems(row.Locator, notice);
             if (row.Public && (!covered || row.Acronym is not null && !UsesApprovedItems(row.OrganizationLocator, notice!)))
                 return await FinishCaptureAsync("preserved-current-edition");
@@ -100,7 +105,7 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
             """, new { Source, CollectionInputVersion, collection.ExternalId, collection.Producer, collection.Title,
                 collection.Url, collection.License, collection.CollectedAt, collection.Sha256 }, transaction, cancellationToken: token));
 
-        var members = new List<CaptureMember>(received);
+        var members = new List<CaptureMember>(selected.Count);
         var queued = false;
         foreach (var item in selected)
         {
@@ -119,7 +124,11 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         await connection.ExecuteAsync(new CommandDefinition("""
             UPDATE ingestion.document SET analysis_input = @payload::jsonb
             WHERE id = @collectionId AND analysis_input IS NULL
-            """, new { collectionId, payload = JsonSerializer.Serialize(new Capture(revision, edition, received, indexSha256, members.ToArray())) },
+            """, new
+        {
+            collectionId,
+            payload = JsonSerializer.Serialize(new Capture(revision, edition, received, indexSha256, members.ToArray(), gone))
+        },
             transaction, cancellationToken: token));
         return await FinishCaptureAsync(queued ? "analysis-queued" : "unchanged");
 
@@ -267,7 +276,7 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
                     var members = ready.Select(entry => new EcologieAnalysisMember(entry.RequestKey, entry.InputId,
                         entry.Generation, entry.AttemptId, entry.Response)).ToArray();
                     var accepted = await snapshots.AcceptEcologieAnalysisAsync(snapshot with { Document = document }, claim,
-                        input, attempt.Id, response, selected.CollectionId, members, cancellationToken);
+                        input, attempt.Id, response, selected.CollectionId, members, collection.Gone ?? [], cancellationToken);
                     return new EnrichmentResult(accepted.Outcome is "accepted" or "unchanged" ? "documented" : accepted.Outcome);
                 }
                 catch (InvalidDataException)
@@ -291,11 +300,15 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         return IsAuthorizedCollection(collectionId, collection, payloads.Select(ReadCapture<NoticeCapture>).ToArray());
     }
 
-    private bool IsAuthorizedCollection(long collectionId, Capture collection, IReadOnlyList<NoticeCapture> children) =>
-        children.Count == collection.Received && children.Count == collection.Members.Length &&
-        children.All(child => child.CollectionId == collectionId && IsAuthorized(child.Selected)) &&
-        collection.Edition == EditionHash(children.Select(child => child.Selected).ToArray(),
-            collection.Received, collection.IndexSha256);
+    private bool IsAuthorizedCollection(long collectionId, Capture collection, IReadOnlyList<NoticeCapture> children)
+    {
+        var gone = collection.Gone ?? [];
+        return children.Count + gone.Length == collection.Received && children.Count == collection.Members.Length &&
+            children.All(child => child.CollectionId == collectionId && IsAuthorized(child.Selected) &&
+                !gone.Contains(child.Selected.Notice.Document.Url, StringComparer.Ordinal)) &&
+            collection.Edition == EditionHash(children.Select(child => child.Selected).ToArray(),
+                collection.Received, collection.IndexSha256, gone);
+    }
 
     private string ReuseKey(AuthorizedNotice selected, OpenAiRequest request) =>
         Convert.ToHexStringLower(Hash(new
@@ -358,15 +371,19 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         return new Approval(items.Order().ToArray(), reference);
     }
 
-    private string EditionHash(IReadOnlyList<AuthorizedNotice> notices, int received, string indexSha256) =>
-        Convert.ToHexStringLower(Hash(new
+    private string EditionHash(IReadOnlyList<AuthorizedNotice> notices, int received, string indexSha256, string[] gone)
+    {
+        var edition = new
         {
             Contract, project.Region, project.ProjectId, received, indexSha256,
             notices = notices.Select(item => new
             {
                 item.Notice.Document.Url, item.Notice.Document.Sha256, item.Items, item.Authorization
             }).OrderBy(item => item.Url, StringComparer.Ordinal)
-        }));
+        };
+        // Keep the fingerprint of collections captured before the connector recorded HTTP 410 notices.
+        return Convert.ToHexStringLower(gone.Length == 0 ? Hash(edition) : Hash(new { edition, gone }));
+    }
 
     private static ObservationDocument CollectionDocument(DateTimeOffset collectedAt, string sha256) =>
         new(CollectionKey, CollectionVersion, EcologieBiographyConnector.Producer, "Collection des notices vérifiées dans l’index des ministres",
@@ -385,13 +402,13 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
     private static byte[] Hash<T>(T value) => SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value));
 
     private static async Task<PriorPosition[]> ReadPriorAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction,
-        long revision, CancellationToken token) =>
+        long revision, CancellationToken token, string[]? historyUrls = null) =>
         (await connection.QueryAsync<PriorPosition>(new CommandDefinition("""
             SELECT document.url, proof.locator, role.title, role.effective_from_raw AS StartsAt, role.effective_to_raw AS EndsAt,
                    role.position_kind AS PositionKind, organization.source_entity_id AS OrganizationKey,
                    organization.display_name AS OrganizationName, organization.original_type AS OrganizationType, organization.sector,
                    organization.acronym, organization_proof.locator AS OrganizationLocator,
-                   EXISTS (SELECT FROM ingestion.public_observation_by_id(proof.id)) AS Public,
+                   (batch.revision = @revision AND EXISTS (SELECT FROM ingestion.public_observation_by_id(proof.id))) AS Public,
                    ARRAY(SELECT scope || ':' || external_id
                        FROM ingestion.observation_withdrawal_key
                        WHERE observation_id IN (proof.id, organization_proof.id, person.observation_id)
@@ -413,13 +430,15 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
               ON (organization.batch_id, organization.source_entity_id) = (role.batch_id, role.organization_key)
             JOIN ingestion.observation AS organization_proof ON organization_proof.id = organization.observation_id
             JOIN ingestion.person_observation AS person ON (person.batch_id, person.source_entity_id) = (role.batch_id, role.person_key)
-            WHERE (batch.source, batch.revision) = (@Source, @revision)
+            WHERE batch.source = @Source AND (batch.revision = @revision OR
+                (batch.revision < @revision AND document.url = ANY (@historyUrls)))
             ORDER BY proof.id
-            """, new { Source, revision }, transaction, cancellationToken: token))).ToArray();
+            """, new { Source, revision, historyUrls = historyUrls ?? [] }, transaction, cancellationToken: token))).ToArray();
 
     private sealed record Approval(int[] Items, string Reference);
     private sealed record AuthorizedNotice(EcologieBiographyConnector.Notice Notice, int[] Items, string Authorization);
-    private sealed record Capture(long Basis, string Edition, int Received, string IndexSha256, CaptureMember[] Members);
+    private sealed record Capture(long Basis, string Edition, int Received, string IndexSha256, CaptureMember[] Members,
+        string[]? Gone = null);
     private sealed record CaptureMember(long InputId, string RequestKey);
     private sealed record NoticeCapture(long CollectionId, AuthorizedNotice Selected, string[] Aliases);
     private sealed record CapturedRow(string? Input, string Url, string Sha256, bool Published);

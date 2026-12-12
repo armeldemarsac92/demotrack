@@ -99,7 +99,7 @@ internal sealed partial class SnapshotStore
 
     internal Task<SnapshotResult> AcceptEcologieAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, long collectionInputId,
-        IReadOnlyList<EcologieAnalysisMember> members, CancellationToken token)
+        IReadOnlyList<EcologieAnalysisMember> members, string[] gone, CancellationToken token)
     {
         if (snapshot.Source != EcologieBiographyConnector.Source || snapshot.Source != claim.Kind ||
             snapshot.PublicationScope is not null || snapshot.Document.ExternalId != EcologieBiographyAnalysisEnrichment.CollectionKey ||
@@ -108,7 +108,8 @@ internal sealed partial class SnapshotStore
             input.InputDocumentId != claim.InputRevision || input.CatalogueObservationId is not null ||
             input.ExpectedSourceRevision is null || input.ContractVersion != EcologieBiographyReading.Contract)
             throw new ArgumentException("La collection ne correspond pas à la capture des notices du ministère.", nameof(snapshot));
-        if (!snapshot.Observations.Any(observation => observation is PositionObservation))
+        var allowsPersonOnly = gone.Length > 0 && snapshot.Observations.Any(observation => observation is PersonObservation);
+        if (!allowsPersonOnly && !snapshot.Observations.Any(observation => observation is PositionObservation))
             return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
 
         var responses = members.ToArray();
@@ -121,25 +122,32 @@ internal sealed partial class SnapshotStore
         {
             var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken);
             if (previous.FirstOrDefault() is { } prior &&
-                !await PreservesEcologieProofsAsync(connection, transaction, prior.BatchId, id, cancellationToken))
+                !await PreservesEcologieProofsAsync(connection, transaction, prior.BatchId, id, gone, cancellationToken))
                 throw new InvalidDataException("La lecture des notices a modifié une preuve publique qualifiée.");
             return count;
         }, token, claim, analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes: true,
-            new EcologieCollectionAdmission(snapshot.Document, collectionInputId, responses)));
+            new EcologieCollectionAdmission(snapshot.Document, collectionInputId, responses, allowsPersonOnly)));
     }
 
     private const string EcologieNoticeVersion = "ecologie-biography-notice-v1";
 
-    private sealed record EcologieCollectionAdmission(ObservationDocument Document, long InputId, EcologieAnalysisMember[] Members);
+    private sealed record EcologieCollectionAdmission(ObservationDocument Document, long InputId, EcologieAnalysisMember[] Members,
+        bool AllowsPersonOnly);
 
     private static Task<bool> PreservesEcologieProofsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid previous, Guid next, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
+        Guid previous, Guid next, string[] gone, CancellationToken token) =>
+        connection.QuerySingleAsync<bool>(new CommandDefinition("""
             SELECT NOT EXISTS (
                 SELECT FROM ingestion.public_observation AS proof
                 LEFT JOIN ingestion.person_observation AS former_person ON former_person.observation_id = proof.id
                 LEFT JOIN ingestion.position_observation AS former_role ON former_role.observation_id = proof.id
                 LEFT JOIN ingestion.organization_observation AS former_org ON former_org.observation_id = proof.id
                 WHERE proof.batch_id = @previous AND proof.kind IN ('person', 'organization', 'position')
+                  AND NOT EXISTS (
+                      SELECT FROM ingestion.observation_document AS linked
+                      JOIN ingestion.document AS notice ON notice.id = linked.document_id
+                      WHERE linked.observation_id = proof.id AND notice.url = ANY (@gone)
+                  )
                   AND (proof.kind <> 'organization' OR read_model.biography_organization_proof(proof.id) IS NOT NULL)
                   AND NOT EXISTS (
                       SELECT FROM ingestion.observation AS accepted
@@ -158,7 +166,7 @@ internal sealed partial class SnapshotStore
                             (former_org.display_name, former_org.sector, former_org.original_type, former_org.acronym)
                   )
             )
-            """, new { previous, next }, transaction, cancellationToken: token));
+            """, new { previous, next, gone }, transaction, cancellationToken: token));
 
     private Task<SnapshotResult> AcceptAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes,
@@ -220,6 +228,7 @@ internal sealed partial class SnapshotStore
     {
         public bool Publishes { get; } = publishes;
         public long? ExpectedSourceRevision => input.ExpectedSourceRevision;
+        public bool AllowsPersonOnly => ecologie is { AllowsPersonOnly: true };
 
         private const string AdmissionKey = """
             (binding.kind, binding.request_key, binding.documentary_generation,
