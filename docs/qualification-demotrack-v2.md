@@ -482,6 +482,19 @@ Le retrait du sommaire ou de l’annexe masque les sept arêtes et purge les req
 
 Cette tranche s’applique aux sélecteurs explicitement approuvés. Le catalogue automatique utilise encore ses lecteurs HTML historiques. La bascule du catalogue et la suppression du code remplacé demandent une comparaison sur les annexes déjà lues.
 
+### Comparaison sur deux annexes déjà lues
+
+La variante `OrganizationContext` peut citer le paragraphe d’organisme en plus des paragraphes de date et de fonction. Le repère public associe les trois passages de la même audition quand l’organisme figure en intertitre. La demande à deux repères conserve son contrat et son empreinte.
+
+| Extraits approuvés | Fonctions de référence dans les extraits | Fonctions retrouvées par Responses | Preuves d’organisme séparées |
+|---|---:|---:|---:|
+| [Secteur nucléaire](https://www.senat.fr/rap/l26-223/l26-2237.html#toc53) | 20 | 20 | 0 |
+| [Entreprises et climat](https://www.senat.fr/rap/r24-046/r24-04622.html#toc655) | 6 | 6 | 6 |
+
+Les deux lectures, sur 23 paragraphes au total, reprennent les mêmes titulaires, rôles, organismes, dates et repères de fonction après normalisation des libellés. Elles coûtent ensemble 0,023942 USD. Les lots déjà acceptés restent les producteurs de leurs 23 et 28 arêtes. Le retrait de l’annexe climat masque ses 28 arêtes et purge sa réponse. Le retrait du sommaire énergie masque ses 23 arêtes et purge sa réponse. Dans les deux essais annulés, les autres arêtes restent visibles. Le relevé agrégé est dans `senate-organization-controls-qualification.tar.gz`.
+
+Les deux témoins confirment la reprise des fonctions déjà lues sur les extraits comparés. La lecture des annexes entières et le gain net de maintenance demandé pour une bascule restent à établir. La migration 339 retire deux anciennes fonctions SQL remplacées par le parcours commun de reprise et de retrait. Les 128 tests ciblés passent.
+
 ## Lot 7 — Lectures du graphe
 
 L’explorateur demande les voisins en mode résumé. Les parcours en largeur sélectionnent les arêtes publiques par groupes de huit nœuds, dans l’ordre du parcours et dans la limite du budget restant. Le format historique charge les preuves des seules arêtes renvoyées. Le mode résumé conserve les libellés, les périodes et le signalement des dates contradictoires.

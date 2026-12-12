@@ -408,6 +408,8 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
                 locator += $" / audition du {hearingOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
             if (affiliation.HearingDateParagraph is { } dateParagraph)
                 locator += FormattableString.Invariant($" / date au paragraphe {dateParagraph}");
+            if (affiliation.OrganizationParagraph is { } organizationParagraph && organizationParagraph != affiliation.Paragraph)
+                locator += FormattableString.Invariant($" / organisme au paragraphe {organizationParagraph}");
             var evidence = new ObservationEvidence(positionKey, locator,
                 "official_record", depositedOn ?? affiliation.HearingOn, [], SourceRecordId: scope,
                 WithdrawalKeys: withdrawals, Document: document);
@@ -512,5 +514,6 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     }
 
     private sealed record Affiliation(string Organization, string Name, string Role, int Paragraph, DateOnly? HearingOn,
-        Uri? HearingReference = null, (int Page, int Line)? PdfLocation = null, int? HearingDateParagraph = null);
+        Uri? HearingReference = null, (int Page, int Line)? PdfLocation = null, int? HearingDateParagraph = null,
+        int? OrganizationParagraph = null);
 }
