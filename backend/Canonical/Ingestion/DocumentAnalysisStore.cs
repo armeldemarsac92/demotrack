@@ -89,17 +89,17 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (withdrawn)
             return "withdrawn";
 
-        var outcome = await QueueCapturedDocumentAsync(connection, transaction, kind, document, fingerprint,
+        var (_, outcome) = await QueueCapturedDocumentAsync(connection, transaction, kind, document, fingerprint,
             collectionLease, token, capture: capture);
         await transaction.CommitAsync(token);
         return outcome;
     }
 
-    internal static async Task<string> QueueCapturedDocumentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    internal static async Task<(long Id, string Outcome)> QueueCapturedDocumentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string kind, ObservationDocument document, byte[] fingerprint, CollectionLease? collectionLease,
         CancellationToken token, string? analysisInput = null, SenateAnalysisCapture? capture = null)
     {
-        var count = await connection.ExecuteAsync(new CommandDefinition("""
+        var queued = await connection.QuerySingleAsync<CapturedRequest>(new CommandDefinition("""
             WITH captured AS (
                 INSERT INTO ingestion.document AS document (source, external_id, version, producer, title, url,
                     license, collected_at, sha256, analysis_input)
@@ -108,7 +108,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 ON CONFLICT (source, external_id, version, sha256) DO UPDATE
                 SET collected_at = GREATEST(document.collected_at, EXCLUDED.collected_at)
                 RETURNING id
-            )
+            ), queued AS (
             INSERT INTO knowledge.enrichment_request AS request
                 (kind, request_key, input_revision, documentary_input, priority, senate_analysis_capture)
             SELECT @kind, @ExternalId, id, @fingerprint, 0,
@@ -135,6 +135,9 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
               AND EXISTS (SELECT FROM ingestion.document AS previous
                           WHERE (previous.source, previous.id) = (request.kind, request.input_revision)
                             AND previous.collected_at <= @CollectedAt)
+            RETURNING input_revision
+            )
+            SELECT captured.id, EXISTS (SELECT FROM queued) AS Queued FROM captured
             """, new
         {
             kind,
@@ -155,8 +158,10 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         }, transaction, cancellationToken: token));
         if (collectionLease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, token);
-        return count == 0 ? "unchanged" : "analysis-queued";
+        return (queued.Id, queued.Queued ? "analysis-queued" : "unchanged");
     }
+
+    private sealed record CapturedRequest(long Id, bool Queued);
 
     internal async Task<SenateAnalysisCapture?> ReadSenateCaptureAsync(EnrichmentClaim claim,
         CancellationToken token)

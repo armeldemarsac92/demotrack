@@ -4,6 +4,9 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
+internal sealed record EcologieAnalysisMember(string RequestKey, long InputDocumentId, long Generation,
+    Guid AttemptId, string ResponseJson);
+
 internal sealed partial class SnapshotStore
 {
     public Task<SnapshotResult> AcceptEmployerAffiliationAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
@@ -95,16 +98,24 @@ internal sealed partial class SnapshotStore
     }
 
     internal Task<SnapshotResult> AcceptEcologieAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
-        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token)
+        DocumentAnalysisInput input, Guid attemptId, string responseJson, long collectionInputId,
+        IReadOnlyList<EcologieAnalysisMember> members, CancellationToken token)
     {
         if (snapshot.Source != EcologieBiographyConnector.Source || snapshot.Source != claim.Kind ||
-            snapshot.PublicationScope is not null || snapshot.Document.ExternalId != claim.RequestKey ||
-            snapshot.Document.Version != input.DocumentVersion || snapshot.Document.Url != input.ReferenceUrl ||
-            snapshot.Document.Sha256 != input.DocumentSha256 || input.InputDocumentId != claim.InputRevision ||
+            snapshot.PublicationScope is not null || snapshot.Document.ExternalId != EcologieBiographyAnalysisEnrichment.CollectionKey ||
+            snapshot.Document.Version != EcologieBiographyAnalysisEnrichment.CollectionVersion ||
+            snapshot.Document.Url != EcologieBiographyConnector.Index.AbsoluteUri || input.DocumentVersion != EcologieNoticeVersion ||
+            input.InputDocumentId != claim.InputRevision || input.CatalogueObservationId is not null ||
             input.ExpectedSourceRevision is null || input.ContractVersion != EcologieBiographyReading.Contract)
             throw new ArgumentException("La collection ne correspond pas à la capture des notices du ministère.", nameof(snapshot));
         if (!snapshot.Observations.Any(observation => observation is PositionObservation))
             return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
+
+        var responses = members.ToArray();
+        if (responses.Select(member => member.RequestKey).Distinct(StringComparer.Ordinal).Count() != responses.Length ||
+            !responses.Contains(new EcologieAnalysisMember(claim.RequestKey, claim.InputRevision,
+                claim.DocumentaryGeneration, attemptId, responseJson)))
+            throw new ArgumentException("Les réponses doivent correspondre à des notices distinctes, dont la notice réclamée.", nameof(members));
 
         return AcceptAsync(snapshot, async (connection, transaction, id, previous, cancellationToken) =>
         {
@@ -113,8 +124,13 @@ internal sealed partial class SnapshotStore
                 !await PreservesEcologieProofsAsync(connection, transaction, prior.BatchId, id, cancellationToken))
                 throw new InvalidDataException("La lecture des notices a modifié une preuve publique qualifiée.");
             return count;
-        }, token, claim, analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes: true));
+        }, token, claim, analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes: true,
+            new EcologieCollectionAdmission(snapshot.Document, collectionInputId, responses)));
     }
+
+    private const string EcologieNoticeVersion = "ecologie-biography-notice-v1";
+
+    private sealed record EcologieCollectionAdmission(ObservationDocument Document, long InputId, EcologieAnalysisMember[] Members);
 
     private static Task<bool> PreservesEcologieProofsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid previous, Guid next, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
@@ -198,7 +214,7 @@ internal sealed partial class SnapshotStore
         bool PreservesPublicEvidence, bool AdmissionBlocked);
 
     private sealed class AnalysisBinding(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
-        string responseJson, bool publishes)
+        string responseJson, bool publishes, EcologieCollectionAdmission? ecologie = null)
     {
         public bool Publishes { get; } = publishes;
         public long? ExpectedSourceRevision => input.ExpectedSourceRevision;
@@ -220,8 +236,10 @@ internal sealed partial class SnapshotStore
             responseJson, batchId, Publishes
         };
 
-        public Task<AnalysisBindingState?> LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-            CancellationToken token) => connection.QuerySingleOrDefaultAsync<AnalysisBindingState>(new CommandDefinition($"""
+        public async Task<AnalysisBindingState?> LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+            CancellationToken token)
+        {
+            var state = await connection.QuerySingleOrDefaultAsync<AnalysisBindingState>(new CommandDefinition($"""
             WITH locked AS MATERIALIZED (
                 SELECT binding.input_revision, binding.withdrawn_at,
                     CASE WHEN NOT @Publishes THEN coalesce(binding.proposal_batch_id, binding.admitted_batch_id) END AS batch_id
@@ -255,6 +273,68 @@ internal sealed partial class SnapshotStore
             ) AS reusable ON NOT @Publishes AND locked.batch_id IS NULL
             WHERE locked.input_revision = @InputRevision
             """, Parameters(), transaction, cancellationToken: token));
+            if (ecologie is not null && state is { Withdrawn: false, ResponseCurrent: true } &&
+                !await LockEcologieMembersAsync(connection, transaction, ecologie, token))
+                return state with { ResponseCurrent = false };
+            return state;
+        }
+
+        private object EcologieParameters(EcologieCollectionAdmission collection, Guid? batchId = null) => new
+        {
+            claim.Kind, claim.RequestKey, input.ReferenceUrl, input.DocumentSha256, input.DocumentVersion,
+            input.ContractVersion, input.ExpectedSourceRevision, batchId,
+            CollectionId = collection.InputId, CollectionKey = collection.Document.ExternalId,
+            CollectionVersion = collection.Document.Version, CollectionUrl = collection.Document.Url,
+            CollectionSha256 = collection.Document.Sha256, MemberCount = collection.Members.Length,
+            MemberKeys = collection.Members.Select(member => member.RequestKey).ToArray(),
+            MemberInputs = collection.Members.Select(member => member.InputDocumentId).ToArray(),
+            MemberGenerations = collection.Members.Select(member => member.Generation).ToArray(),
+            MemberAttempts = collection.Members.Select(member => member.AttemptId).ToArray(),
+            MemberResponses = collection.Members.Select(member => member.ResponseJson).ToArray()
+        };
+
+        private Task<bool> LockEcologieMembersAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+            EcologieCollectionAdmission collection, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            WITH slots AS MATERIALIZED (
+                SELECT slot.value -> 'InputId' AS input_id, slot.value ->> 'RequestKey' AS request_key
+                FROM ingestion.document AS parent
+                CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(parent.analysis_input -> 'Members') = 'array'
+                    THEN parent.analysis_input -> 'Members' ELSE '[]'::jsonb END) AS slot
+                WHERE (parent.id, parent.source, parent.external_id, parent.version, parent.url, parent.sha256) =
+                      (@CollectionId, @Kind, @CollectionKey, 'analysis-input:' || @CollectionVersion, @CollectionUrl, @CollectionSha256)
+                  AND parent.analysis_input -> 'Basis' = to_jsonb(@ExpectedSourceRevision::bigint)
+            ), locked AS MATERIALIZED (
+                SELECT request.request_key
+                FROM unnest(@MemberKeys::text[], @MemberInputs::bigint[], @MemberGenerations::bigint[],
+                            @MemberAttempts::uuid[], @MemberResponses::text[])
+                    AS member(request_key, input_id, generation, attempt_id, response_json)
+                JOIN slots AS slot ON (slot.request_key, slot.input_id) = (member.request_key, to_jsonb(member.input_id))
+                JOIN knowledge.enrichment_request AS request
+                  ON (request.kind, request.request_key, request.input_revision, request.documentary_generation) =
+                     (@Kind, member.request_key, member.input_id, member.generation)
+                JOIN ingestion.document AS captured ON (captured.source, captured.id, captured.external_id, captured.version) =
+                    (@Kind, member.input_id, member.request_key, 'analysis-input:' || @DocumentVersion)
+                JOIN knowledge.document_analysis_binding AS binding
+                  ON (binding.attempt_id, binding.kind, binding.request_key, binding.input_revision,
+                      binding.input_document_id, binding.documentary_generation, binding.document_sha256, binding.document_version) =
+                     (member.attempt_id, @Kind, member.request_key, member.input_id,
+                      member.input_id, member.generation, captured.sha256, @DocumentVersion)
+                JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+                WHERE captured.analysis_input -> 'CollectionId' = to_jsonb(@CollectionId::bigint)
+                  AND captured.analysis_input #>> '{Selected,Notice,Document,Url}' = captured.url
+                  AND captured.analysis_input #>> '{Selected,Notice,Document,Sha256}' ~ '^[0-9a-f]{64}$'
+                  AND (member.request_key <> @RequestKey OR (captured.url, captured.sha256) = (@ReferenceUrl, @DocumentSha256))
+                  AND binding.catalogue_observation_id IS NULL AND binding.withdrawn_at IS NULL
+                  AND NOT knowledge.document_analysis_withdrawn(binding.kind, NULL, binding.request_key,
+                      binding.document_version, binding.document_sha256, binding.attempt_id, binding.document_aliases)
+                  AND attempt.contract_version = @ContractVersion AND attempt.status = 'response_received'
+                  AND attempt.payload_redacted_at IS NULL AND attempt.response_json = member.response_json
+                ORDER BY request.request_key
+                FOR NO KEY UPDATE OF binding FOR SHARE OF request, captured, attempt
+            )
+            SELECT (SELECT count(*) FROM slots) = @MemberCount
+               AND (SELECT count(DISTINCT request_key) FROM locked) = @MemberCount
+            """, EcologieParameters(collection), transaction, cancellationToken: token));
 
         public async Task<SnapshotResult?> CheckPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
             ObservationSnapshot snapshot, long sourceRevision, CancellationToken token)
@@ -334,6 +414,25 @@ internal sealed partial class SnapshotStore
         public async Task LinkPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
             CancellationToken token)
         {
+            if (ecologie is not null)
+            {
+                var membersLinked = await connection.ExecuteAsync(new CommandDefinition("""
+                    UPDATE knowledge.document_analysis_binding AS binding
+                    SET admitted_batch_id = @batchId, admitted_at = transaction_timestamp()
+                    FROM unnest(@MemberKeys::text[], @MemberInputs::bigint[], @MemberGenerations::bigint[], @MemberAttempts::uuid[])
+                        AS member(request_key, input_id, generation, attempt_id)
+                    JOIN ingestion.document AS captured ON captured.id = member.input_id
+                    WHERE (binding.attempt_id, binding.kind, binding.request_key, binding.input_revision,
+                           binding.input_document_id, binding.documentary_generation, binding.document_sha256, binding.document_version) =
+                          (member.attempt_id, @Kind, member.request_key, member.input_id,
+                           member.input_id, member.generation, captured.sha256, @DocumentVersion)
+                      AND binding.catalogue_observation_id IS NULL AND binding.withdrawn_at IS NULL
+                    """, EcologieParameters(ecologie, batchId), transaction, cancellationToken: token));
+                if (membersLinked != ecologie.Members.Length)
+                    throw new InvalidDataException("Le rattachement des notices à la collection a changé.");
+                return;
+            }
+
             // A reappearing PDF moves this attempt's admission after an intervening capture.
             // The first admitting input revision owns the pointer. Its former batch stays in the journal.
             var linked = await connection.ExecuteAsync(new CommandDefinition($"""
