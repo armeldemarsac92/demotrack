@@ -36,8 +36,7 @@ internal sealed class JorfObservations(JorfConnector connector)
         var document = snapshot.Document;
         var archiveDate = ReadDate(document.PublishedAt!);
         var collectedAt = DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture);
-        var extraction = snapshot.MeasureArticles is null ? JorfConnector.ExtractionVersion : JorfArchiveMeasures.ExtractionVersion;
-        var version = FormattableString.Invariant($"rules:{extraction}:{snapshot.Stock?.Selector ?? "daily"}");
+        var version = DocumentVersion(snapshot);
         var observations = new List<Observation>();
         var occurrences = new Dictionary<string, (JorfAct Act, JorfFact Fact)>(StringComparer.Ordinal);
         var received = 0;
@@ -83,6 +82,12 @@ internal sealed class JorfObservations(JorfConnector connector)
             ReplacedNominalTexts: snapshot.ReplacedTexts?.Select(scope =>
                 new NominalTextScope(scope.TextId, scope.PublishedOn)).ToArray(),
             RemovedNominalObjects: snapshot.RemovedNominalObjects);
+    }
+
+    internal static string DocumentVersion(JorfSnapshot snapshot)
+    {
+        var extraction = snapshot.AnalysisVersion ?? (snapshot.MeasureArticles is null ? JorfConnector.ExtractionVersion : 27);
+        return FormattableString.Invariant($"rules:{extraction}:{snapshot.Stock?.Selector ?? "daily"}");
     }
 
     private static DateOnly ReadDate(string value) => DateOnly.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture);

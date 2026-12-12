@@ -111,7 +111,7 @@ internal sealed partial class JorfConnector
         return ArticleLines(content);
     }
 
-    private static JorfFact WithCabinetIssuer(JorfFact fact, CabinetSignature signature)
+    internal static JorfFact WithCabinetIssuer(JorfFact fact, CabinetSignature signature)
     {
         if (fact is not { Kind: "nomination", EffectiveAt: not null })
         {
@@ -385,7 +385,7 @@ internal sealed partial class JorfConnector
             && !CabinetCharge().IsMatch(directOffice) && !OtherCabinetAuthority().IsMatch(directOffice) ? directOffice : null;
     }
 
-    private sealed record CabinetSignature(JorfCabinetIssuer Issuer, string AuthorityRole);
+    internal sealed record CabinetSignature(JorfCabinetIssuer Issuer, string AuthorityRole);
 
     [GeneratedRegex(@"\A(?<article>Le|La) (?<role>" + CabinetOfficePrefix + @".+|" + PrimeMinisterOffice + @"),\z",
         RegexOptions.CultureInvariant)]

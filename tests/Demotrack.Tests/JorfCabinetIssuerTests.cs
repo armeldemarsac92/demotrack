@@ -37,6 +37,29 @@ public sealed class JorfCabinetIssuerTests
     private const string PrimeMinisterAuthority = "Le Premier ministre,";
     private const string PrimeMinisterNominee = "Conseiller culture (chef de pôle) : M. Anaël MARTIN, à compter du 3 janvier 2025 ;";
 
+    [Fact]
+    public void RepeatedInstitutionalEvidenceKeepsTheWithdrawableDecisionAndItsIssuer()
+    {
+        var issuer = new JorfCabinetIssuer(Authority, "visas", "Fait le 1er janvier 2025.\nAlix Blanc", "signature");
+        var article = new JorfMeasureArticle(TextId, ArticleId, "article.xml", VersionTitle,
+            JorfConnector.InstitutionalMeasureKind, [Heading, Nominee, Nominee], new(issuer, "La " + Office));
+        var before = JorfConnector.ReadInstitutionalFacts(ArticleId, article.Path, article.Segments).First();
+
+        var after = Assert.Single(JorfConnector.ReadMeasureResponse(article, $$"""
+            {"facts":[
+                {"article":"{{ArticleId}}","kind":"nomination","name":"Camille ROBIN","role":"conseillère",
+                 "effective_at":"2025-01-08","segment":3,"scope_segment":1,"scope_end_segment":null},
+                {"article":"{{ArticleId}}","kind":"nomination","name":"Mme Camille ROBIN","role":"conseillère",
+                 "effective_at":"2025-01-08","segment":2,"scope_segment":1,"scope_end_segment":null}
+            ]}
+            """));
+
+        Assert.Equal(before.Id, after.Id);
+        Assert.Equal(before.Locator, after.Locator);
+        Assert.Equal(before.PersonName, after.PersonName);
+        Assert.Equal(issuer, after.CabinetIssuer);
+    }
+
     [Theory]
     [InlineData("Fait le 1er janvier 2025.", Heading, VersionTitle, true)]
     [InlineData("Fait le 1er janvier 2025.", Heading, null, true)]

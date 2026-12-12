@@ -18,8 +18,9 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
     private const string Ready = "analysis-ready";
     private const string CaptureVersion = "analysis-input:" + DocumentVersion;
     private const int ArticleBatchSize = 512;
-    internal const int ExtractionVersion = 27;
-    private static readonly JsonElement Schema = JsonSerializer.Deserialize<JsonElement>(JorfConnector.MeasureSchema);
+    internal const int ExtractionVersion = JorfConnector.AnalysisExtractionVersion;
+    private static readonly JsonElement MeasureSchema = JsonSerializer.Deserialize<JsonElement>(JorfConnector.MeasureSchema);
+    private static readonly JsonElement InstitutionalSchema = JsonSerializer.Deserialize<JsonElement>(JorfConnector.InstitutionalSchema);
     private static readonly JsonSerializerOptions CompactJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public bool Enabled => configuration.GetValue<bool>("Canonical:JorfResponses:Enabled");
@@ -56,7 +57,8 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
                         Document = removals.Document with { Version = removals.Document.Version + "-removals" }
                     }, token, lease);
                 }
-                await StageAsync(selector, filename, archive, lease, token);
+                if (!await StageAsync(selector, filename, archive, lease, token))
+                    return new SnapshotResult(null, 0, "analysis-pending", 0);
             }
         }
         else
@@ -192,10 +194,11 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             (snapshotArticle.TextId, snapshotArticle.ArticleId, snapshotArticle.Path, snapshotArticle.Title, snapshotArticle.Kind))
             throw new InvalidDataException("Article de l’archive d’analyse JORF incohérent.");
         var text = analysis.Response is { } json ? DocumentResponsesRun.ReadCompletedText(json) : null;
-        return JorfConnector.ReadMeasureResponse(article, text ?? throw new InvalidDataException("Réponse JORF incomplète."));
+        return JorfConnector.ReadMeasureResponse(article with { CabinetSignature = snapshotArticle.CabinetSignature },
+            text ?? throw new InvalidDataException("Réponse JORF incomplète."));
     }
 
-    private async Task StageAsync(string selector, string filename, JorfSnapshot archive,
+    private async Task<bool> StageAsync(string selector, string filename, JorfSnapshot archive,
         CollectionLease? lease, CancellationToken token)
     {
         using var buffer = new MemoryStream();
@@ -211,26 +214,29 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             INSERT INTO ingestion.source (key) VALUES ('jorf') ON CONFLICT DO NOTHING;
             SELECT revision FROM ingestion.source WHERE key = 'jorf' FOR NO KEY UPDATE;
             """, transaction: transaction, cancellationToken: token));
+        var archiveVersion = JorfObservations.DocumentVersion(archive);
         var aliases = await connection.QuerySingleAsync<string[]>(new CommandDefinition("""
             SELECT ingestion.document_withdrawal_keys('jorf', @ExternalId, @Version, @Sha256)
             """, new
         {
             document.ExternalId,
             document.Sha256,
-            Version = $"rules:{ExtractionVersion}:{archive.Stock?.Selector ?? "daily"}"
+            Version = archiveVersion
         }, transaction, cancellationToken: token));
         var dates = archive.Acts.ToDictionary(act => act.JorfText, act => act.PublishedAt, StringComparer.Ordinal);
         var articles = archive.MeasureArticles!;
         var keys = articles.Select(article => InputKey(archive, article)).ToArray();
-        var sha = await connection.QuerySingleAsync<string>(new CommandDefinition("""
+        var (sha, sameKeys) = await connection.QuerySingleAsync<(string, bool)>(new CommandDefinition("""
             INSERT INTO ingestion.jorf_analysis_archive AS old (selector, filename, sha256, snapshot, article_keys)
             VALUES (@selector, @filename, @Sha256, @snapshot, @keys)
-            ON CONFLICT (selector, filename) DO UPDATE SET sha256 = old.sha256 RETURNING sha256
+            ON CONFLICT (selector, filename) DO UPDATE SET sha256 = old.sha256
+            RETURNING sha256, article_keys IS NOT DISTINCT FROM @keys
             """, new { selector, filename, document.Sha256, snapshot = buffer.ToArray(), keys }, transaction, cancellationToken: token));
         if (sha != document.Sha256)
             throw new InvalidDataException("L’archive JORF a changé pendant sa préparation.");
+        if (!sameKeys)
+            return false;
         var collectedAt = DateTimeOffset.Parse(document.CollectedAt, System.Globalization.CultureInfo.InvariantCulture);
-        var archiveVersion = $"rules:{ExtractionVersion}:{archive.Stock?.Selector ?? "daily"}";
         foreach (var group in articles.Chunk(ArticleBatchSize))
         {
             var payloads = group.Select(article => JsonSerializer.Serialize(new
@@ -284,6 +290,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         if (lease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
         await transaction.CommitAsync(token);
+        return true;
     }
 
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
@@ -305,9 +312,10 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         var article = JsonSerializer.Deserialize<JorfMeasureArticle>(captured.Payload)
             ?? throw new InvalidDataException("Article JORF à analyser manquant.");
         var request = PrepareRequest(article);
-        const string contract = "jorf-measure-v1";
+        var institutional = article.Kind == JorfConnector.InstitutionalMeasureKind;
         var input = new DocumentAnalysisInput(request?.ComputeSha256() ?? captured.Sha256, MobilityResponsesClient.Model,
-            contract, "2", "1", null, default, captured.Url, captured.Sha256, DocumentVersion,
+            institutional ? "jorf-institutional-v1" : "jorf-measure-v1", institutional ? "1" : "2", "1",
+            null, default, captured.Url, captured.Sha256, DocumentVersion,
             MaySubmit: Enabled && (access.Region is "Europe" or "Global") && access.ProjectId?.StartsWith("proj_", StringComparison.Ordinal) == true
                 && !string.IsNullOrEmpty(access.ApiKey),
             InputDocumentId: claim.InputRevision, DocumentAliases: captured.Aliases.Cast<string>().ToArray(),
@@ -332,13 +340,20 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
 
     internal OpenAiRequest? PrepareRequest(JorfMeasureArticle article) => Prepare(article, null) ?? Prepare(article, CompactJson);
 
-    private OpenAiRequest? Prepare(JorfMeasureArticle article, JsonSerializerOptions? options) =>
-        responses.PrepareDocument(JorfConnector.MeasureInstructions, JorfConnector.BuildMeasureInput(article, options),
-            "jorf_decisions", Schema, "Direction de l’information légale et administrative (DILA)",
+    private OpenAiRequest? Prepare(JorfMeasureArticle article, JsonSerializerOptions? options)
+    {
+        var institutional = article.Kind == JorfConnector.InstitutionalMeasureKind;
+        return responses.PrepareDocument(institutional ? JorfConnector.InstitutionalInstructions : JorfConnector.MeasureInstructions,
+            JorfConnector.BuildMeasureInput(article, options), institutional ? "jorf_institutional" : "jorf_decisions",
+            institutional ? InstitutionalSchema : MeasureSchema, "Direction de l’information légale et administrative (DILA)",
             "Licence ouverte Etalab 2.0", options);
+    }
 
-    private static string InputKey(JorfSnapshot archive, JorfMeasureArticle article) =>
-        $"{article.ArticleId}:{archive.Document.Sha256}";
+    private static string InputKey(JorfSnapshot archive, JorfMeasureArticle article)
+    {
+        var key = $"{article.ArticleId}:{archive.Document.Sha256}";
+        return archive.AnalysisVersion is null ? key : $"{key}:{JorfObservations.DocumentVersion(archive)}";
+    }
 
     private sealed record Captured(string Url, string Sha256, string Payload, byte[] Fingerprint, Array Aliases);
     private sealed record Staged(string Sha256, string? Outcome);

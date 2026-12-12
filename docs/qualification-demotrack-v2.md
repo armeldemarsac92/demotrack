@@ -561,7 +561,9 @@ Le rejeu par `import jorf auto` a conservé le stock et une édition quotidienne
 
 Le rejeu a comparé le lecteur 26 et Sol en raisonnement élevé sur les mêmes articles XML de trois arrêtés de référence et sur une édition indépendante. OpenAI retrouve les 31 décisions historiques, leurs dates d’effet et les passages qui donnent les 31 identifiants historiques. L’édition indépendante apporte une nomination d’un service pénitentiaire, explicite après l’introduction « Par arrêté », absente de la sortie du parseur. La reconduction et les articles de publication restent hors du résultat. [Nominations de novembre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052987678) · [Nominations d’octobre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052372956) · [Dates communes et exception](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000048991170) · [Édition indépendante](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000055233787)
 
-Les trois appels coûtent 0,039092 USD dans le budget commun. Cet essai qualifie l’extraction des décisions et leur ancrage sur ces articles. La qualification des émetteurs de cabinet et des rapprochements associés reste à faire.
+Les trois appels coûtent 0,039092 USD dans le budget commun. Les réponses ont ensuite été rejouées dans la file documentaire avec l’interprétation 28. Pendant l’attente, les décisions historiques restent accessibles. Après acceptation par PostgreSQL et projection, les 31 décisions gardent leurs identifiants, leurs dates, leurs passages et leurs références. Les 29 preuves d’émetteur de cabinet sont identiques. L’édition indépendante apporte la nomination supplémentaire. Le rejeu du stock réutilise les réponses et les archives préparées avec l’interprétation 27 gardent leur version.
+
+La réinterprétation d’une édition déjà admise en version 27 réutilise ses quatre réponses sans soumission supplémentaire. Le manifeste suivant retire huit décisions avant la fin de ses analyses. Les deux versions révoquent leurs liaisons et la réponse commune est expurgée. Un rejeu de l’édition antérieure laisse les huit décisions retirées.
 
 ## Lot 6 — Traitement différé par Batch
 
