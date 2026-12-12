@@ -1057,7 +1057,7 @@ L’API de prévisualisation renvoie 63 960 organisations, 85 281 personnes,
 
 Chrome affiche les cinq indicateurs sur l’accueil local. Après un changement de snapshot témoin sans modification des données, l’API recalcule les mêmes chiffres en 8,78 s et la requête suivante reçoit la réponse Redis en 3 ms.
 
-Après le signalement d’un HTTP 500 dans l’annuaire, la vérification distingue la route HTTP du frontend, la lecture PostgreSQL et la réponse servie depuis Redis. Le profil de prévisualisation utilise le corpus `demotrack_full_qualification` et le cache ASP.NET Core dans Redis. Le relevé suivant affiche cinq organisations de premier niveau, 24 entrées dans chacune des deux premières pages de la liste complète et 24 personnes dans chacune des deux premières pages, en HTTP 200. Les appels répétés à l’API portent l’en-tête `Age` et prennent 2 ms. La cause du 500 initial reste indéterminée.
+Les quatre erreurs HTTP 500 relevées dans le journal du frontend correspondent aux annulations de l’ancienne requête du premier niveau de l’annuaire dans PostgreSQL. Cette requête répétait les contrôles de visibilité par entrée et dépassait le délai de deux secondes. Le correctif `c902ebf` regroupe ces contrôles sur l’édition DILA active. La prévisualisation utilise le corpus `demotrack_full_qualification` et le cache ASP.NET Core dans Redis. Elle affiche cinq organisations de premier niveau, 24 entrées dans chacune des deux premières pages de la liste complète et 24 personnes dans chacune des deux premières pages, en HTTP 200. Une lecture du premier niveau a pris 342 ms à froid puis 2 ms depuis Redis. Le journal de l’API confirme le service depuis le cache.
 
 ### Biographies du ministère de la Transition écologique
 
