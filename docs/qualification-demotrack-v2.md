@@ -464,4 +464,23 @@ Les dix parcours k6 totalisent 110 réponses HTTP 200. Le p95 de l’expansion a
 
 La requête des employeurs communs résout l’employeur et applique les bornes du curseur avant de résoudre ses collaborateurs. Un groupe avec moins de deux identifiants sources de collaborateur est écarté à ce stade. Le contrôle final exige toujours deux collaborateurs canoniques distincts et les preuves publiques requises.
 
-Sur l’archive, la liste, la pagination des fonctions, le filtre par nom, la page suivante et une recherche vide donnent les mêmes lignes ordonnées et les mêmes preuves. Les deux modes masquent l’observation d’emploi `150045` dans l’essai de retrait. Deux alias de collaborateur ramenés à une seule identité donnent zéro résultat dans les deux modes. Les empreintes des 182 faits datés et des 11 retraits d’origine concordent après annulation. La liste SQL à chaud passe de 2 193 à 1 917 ms et la page de fonctions de 2 114 à 1 052 ms dans ce relevé séquentiel. Les cas de plusieurs alias d’employeur et de double rôle employeur-collaborateur ont été vérifiés à la lecture. Les traces sont conservées dans `shared-employer-early-resolution-qualification.tar.gz`. Le nouveau débit sous charge reste à mesurer.
+Sur l’archive, la liste, la pagination des fonctions, le filtre par nom, la page suivante et une recherche vide donnent les mêmes lignes ordonnées et les mêmes preuves. Les deux modes masquent l’observation d’emploi `150045` dans l’essai de retrait. Deux alias de collaborateur ramenés à une seule identité donnent zéro résultat dans les deux modes. Les empreintes des 182 faits datés et des 11 retraits d’origine concordent après annulation. La liste SQL à chaud passe de 2 193 à 1 917 ms et la page de fonctions de 2 114 à 1 052 ms dans ce relevé séquentiel. Les cas de plusieurs alias d’employeur et de double rôle employeur-collaborateur ont été vérifiés à la lecture. Les traces sont conservées dans `shared-employer-early-resolution-qualification.tar.gz`.
+
+### Réutilisation du plan de lecture de la preuve HATVP
+
+Le profil des employeurs communs mesure 1,10 s dans la résolution des identités des collaborateurs. Le traçage imbriqué retrouve la planification répétée de la vue de preuve HATVP pour chacune des paires résolues. Le registre de publication permet maintenant à un adaptateur de fournir une lecture paramétrée d’une paire. La preuve HATVP réutilise le plan PostgreSQL et relit sa vue dans le snapshot courant. La requête des employeurs communs passe de 1,913 à 0,828 s sur le relevé isolé. Les trois lignes ordonnées, six preuves sources et trois preuves d’identité sont identiques. [Migration 332](../backend/Canonical/Migrations/332_reuse_hatvp_identity_proof_plan.sql)
+
+Les contrôles sur 67 paires, dont toutes les 55 paires HATVP–Parlement projetées, retrouvent les 144 lignes de preuve à l’identique avec leur multiplicité. Ils couvrent les lectures complètes, indépendantes et avec la méthode HATVP ignorée. Dans les essais annulés, le retrait du XML, l’expiration de la référence et l’exclusion du rapprochement masquent chacun la preuve ciblée. Le témoin indépendant reste public et les deux preuves sont restaurées au retour arrière. Les 182 faits datés conservent leur empreinte.
+
+Deux passages k6 de 60 s à 500 utilisateurs sur la même copie comparent les migrations 331 et 332 avec l’API seule. Le limiteur reste à 16 requêtes actives et quatre en file. Les latences du tableau portent sur les réponses réussies.
+
+| Mesure | Migration 331 | Migration 332 |
+|---|---:|---:|
+| Réponses HTTP 200 | 1 286 | 1 905 |
+| Réponses HTTP 429 | 4 446 | 3 822 |
+| Taux de refus | 77,56 % | 66,74 % |
+| p95 des employeurs communs | 4 519 ms | 2 457 ms |
+| p95 de l’expansion | 1 058 ms | 756 ms |
+| p95 du chemin borné | 817 ms | 467 ms |
+
+Le CPU atteint au moins 97 % d’activité sur 62 échantillons des deux passages. Le taux de refus et le p95 d’expansion restent au-dessus de leurs cibles. Le volume de mesures par opération et la charge combinée restent à qualifier. Les 182 faits datés, les 11 retraits d’origine et les preuves publiques des mandats régionaux gardent leurs empreintes après le passage. Les plans, comparaisons et mesures sont conservés dans `hatvp-identity-proof-plan-qualification.tar.gz`.
