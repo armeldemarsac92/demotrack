@@ -1,4 +1,5 @@
 using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Messaging;
 using MassTransit;
 using MassTransit.Middleware;
@@ -66,7 +67,10 @@ internal static class CanonicalWorker
         worker.Services.AddHostedService<IdentityEvidenceRecheckWorker>();
         CanonicalHost.RegisterEnrichment(worker.Services);
         if (worker.Configuration.GetValue("Canonical:Enrichment:Enabled", true))
+        {
             worker.Services.AddHostedService<CanonicalEnrichmentWorker>();
+            worker.Services.AddHostedService<JorfOpenAiBatchWorker>();
+        }
         if (worker.Configuration.GetValue<bool>("Canonical:Collection:Enabled"))
         {
             CanonicalHost.RegisterImports(worker.Services, scheduled: true);

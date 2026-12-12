@@ -17,6 +17,8 @@ Le worker vérifie les sources programmées et publie les éditions validées vi
 
 Le worker analyse les délégations de signature et les maintiens en détachement du JORF dans la file documentaire. Configurez `OPENAI_API_KEY`, `Canonical__MobilityReadingPilot__ProjectId` et `Canonical__MobilityReadingPilot__Region` avec la région du projet (`Europe` ou `Global`). Les analyses sans accès à OpenAI ou reportées par le budget commun de 10 USD par jour restent en file. Pour les imports JORF manuels sous Compose, utilisez `docker compose exec worker dotnet Demotrack.dll import jorf auto`.
 
+`Canonical__JorfResponses__BatchStock=true` regroupe les nouvelles analyses de délégations de signature du stock JORF. Les éditions quotidiennes utilisent Responses directement. Le worker suit les lots déjà engagés avec le projet OpenAI qui les a soumis.
+
 ## Collectes manuelles
 
 ```sh

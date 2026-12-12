@@ -160,7 +160,8 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             status AS NOT MATERIALIZED (
                 SELECT captured.id AS document_id, desired.key,
                     CASE WHEN NOT eligibility.withdrawn THEN response.attempt_id END AS attempt_id,
-                    eligibility.withdrawn, (captured.id IS NOT NULL AND request.outcome <> 'openai-outcome-unknown'
+                    eligibility.withdrawn, (captured.id IS NOT NULL
+                        AND request.outcome NOT IN ('openai-outcome-unknown', 'openai-batch-pending')
                         AND request.next_attempt_at IS NULL AND request.lease_token IS NULL) IS TRUE AS failed
                 FROM requested
                 CROSS JOIN LATERAL unnest(requested.keys) AS desired(key)
@@ -319,6 +320,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             SELECT captured.url, captured.sha256, captured.analysis_input::text AS "Payload",
                 request.documentary_input AS "Fingerprint",
                 split_part(captured.analysis_input ->> 'ArchiveVersion', ':', 2)::integer AS "ExtractionVersion",
+                split_part(captured.analysis_input ->> 'ArchiveVersion', ':', 3) = 'stock' AS "Stock",
                 ARRAY(SELECT jsonb_array_elements_text(captured.analysis_input -> 'Aliases')) AS "Aliases"
             FROM ingestion.document AS captured
             JOIN knowledge.enrichment_request AS request
@@ -337,6 +339,8 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         var clarifiedSignature = article.Kind == JorfConnector.SignatureDelegation
             && captured.ExtractionVersion >= JorfConnector.SignatureAnalysisExtractionVersion;
         var request = PrepareRequest(article, literalSecondment, clarifiedSignature);
+        var batchProjectId = captured.Stock && clarifiedSignature && configuration.GetValue<bool>("Canonical:JorfResponses:BatchStock")
+            ? access.ProjectId : null;
         var promptVersion = institutional ? "1" : literalSecondment ? "5" : clarifiedSignature ? "3" : "2";
         var input = new DocumentAnalysisInput(request?.ComputeSha256() ?? captured.Sha256, MobilityResponsesClient.Model,
             institutional ? "jorf-institutional-v1" : "jorf-measure-v1", promptVersion, "1",
@@ -345,8 +349,9 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
                 && access.ProjectId?.StartsWith("proj_", StringComparison.Ordinal) == true
                 && !string.IsNullOrEmpty(access.ApiKey),
             InputDocumentId: claim.InputRevision, DocumentAliases: captured.Aliases.Cast<string>().ToArray(),
-            DocumentaryInput: captured.Fingerprint);
-        return await run.ReadAsync(claim, input, (_, _, _) => Task.FromResult(request),
+            DocumentaryInput: captured.Fingerprint, BatchProjectId: batchProjectId);
+        return await run.ReadAsync(claim, input,
+            (_, _, _) => Task.FromResult(batchProjectId is not null && request is not null ? responses.ForBatch(request) : request),
             (_, json, _) =>
             {
                 var text = DocumentResponsesRun.ReadCompletedText(json);
@@ -384,7 +389,8 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         return archive.AnalysisVersion is null ? key : $"{key}:{JorfObservations.DocumentVersion(archive)}";
     }
 
-    private sealed record Captured(string Url, string Sha256, string Payload, byte[] Fingerprint, int? ExtractionVersion, Array Aliases);
+    private sealed record Captured(string Url, string Sha256, string Payload, byte[] Fingerprint, int? ExtractionVersion,
+        bool Stock, Array Aliases);
     private sealed record Staged(string Sha256, string? Outcome);
     private sealed record StagedArchive(byte[] Snapshot, Array? ArticleKeys);
     private sealed record ArticleStatus(string Key, bool Withdrawn, string? Outcome, string? Payload, string? Response);

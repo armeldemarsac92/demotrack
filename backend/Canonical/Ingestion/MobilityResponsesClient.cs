@@ -20,6 +20,12 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
     private const decimal CachedInputPrice = 0.10m;
     private const decimal CacheWritePrice = 2.50m;
     private const decimal OutputPrice = 10m;
+    internal const decimal BatchRate = 0.5m;
+
+    internal string BatchPricingVersion => pilot.EuropeanRegion ? "sol-batch-eu-2026-12-12" : "sol-batch-2026-12-12";
+
+    internal OpenAiRequest ForBatch(OpenAiRequest request) =>
+        request with { MaximumCostUsd = request.MaximumCostUsd * BatchRate, PricingVersion = BatchPricingVersion };
 
     public OpenAiRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types) =>
         PrepareDocument(MobilityDocumentReading.Instructions, MobilityDocumentReading.BuildProviderInput(input, types),

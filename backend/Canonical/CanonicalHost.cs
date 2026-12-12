@@ -110,6 +110,7 @@ internal static class CanonicalHost
         services.AddSingleton<MobilityResponsesClient>();
         services.AddSingleton<DocumentAnalysisStore>();
         services.AddSingleton<DocumentResponsesRun>();
+        services.AddSingleton<OpenAiBatchClient>();
         services.AddSingleton<JorfConnector>();
         services.AddSingleton<JorfCatalogueReader>();
         services.AddSingleton<JorfArchiveMeasures>();

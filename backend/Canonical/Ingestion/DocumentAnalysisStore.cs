@@ -7,6 +7,7 @@ namespace Demotrack.Canonical.Ingestion;
 internal enum DocumentAnalysisStartKind
 {
     Submit,
+    BatchPending,
     Reuse,
     InProgress,
     Unknown,
@@ -22,7 +23,8 @@ internal enum DocumentAnalysisStartKind
 internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, string ContractVersion, string PromptVersion,
     string SchemaVersion, long? CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
     string DocumentVersion, bool MaySubmit = true, IReadOnlyList<string>? RecoveryReuseKeys = null,
-    long? InputDocumentId = null, string[]? DocumentAliases = null, byte[]? DocumentaryInput = null)
+    long? InputDocumentId = null, string[]? DocumentAliases = null, byte[]? DocumentaryInput = null,
+    string? BatchProjectId = null)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
 }
@@ -38,6 +40,7 @@ internal sealed record DocumentAnalysisStart(DocumentAnalysisStartKind Kind, Doc
 internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 {
     public const string BudgetDeferredOutcome = OpenAiBudget.DeferredOutcome;
+    public const string BatchPendingOutcome = "openai-batch-pending";
     internal static bool IsDocumentAnalysis(string kind) =>
         kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source or JorfConnector.Source;
 
@@ -105,7 +108,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 },
             _ => false
         };
-        if (!supported ||
+        if (!supported || (input.BatchProjectId is not null && claim.Kind != JorfConnector.Source) ||
             string.IsNullOrEmpty(input.DocumentSha256) || string.IsNullOrEmpty(input.DocumentVersion))
             throw new ArgumentException("La soumission documentaire ne correspond pas au contrat de stockage.", nameof(input));
 
@@ -172,13 +175,20 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion,
                 binding.InputDocumentId, binding.DocumentAliases });
 
+        Task AwaitBatchAsync() => ExecuteAsync("""
+            UPDATE knowledge.enrichment_request
+            SET outcome = @BatchPendingOutcome, next_attempt_at = NULL, lease_token = NULL, lease_expires_at = NULL,
+                analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
+            WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+            """, new { BatchPendingOutcome, claim.Kind, claim.RequestKey, claim.LeaseToken });
+
         string[] reuseKeys = claim.ResumeResponse && input.RecoveryReuseKeys is { } historical
             ? [input.ReuseKey, ..historical] : [input.ReuseKey];
         Task<SelectedAttempt?> SelectAsync(string? expectedRequestSha256) =>
             connection.QuerySingleOrDefaultAsync<SelectedAttempt>(new CommandDefinition("""
             SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
                    CASE WHEN attempt.status = 'permanent_failure' THEN attempt.validation_outcome END AS "FailureOutcome",
-                   attempt.status, attempt.contract_version AS "ContractVersion",
+                   attempt.status, attempt.contract_version AS "ContractVersion", attempt.batch_project_id IS NOT NULL AS "Batch",
                    knowledge.document_analysis_withdrawn(@Kind, @CatalogueObservationId, @RequestKey, @DocumentVersion,
                        @DocumentSha256, attempt.id, @DocumentAliases) AS "Withdrawn",
                    EXISTS (
@@ -239,12 +249,15 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             var kind = selected.Status switch
             {
                 "response_received" or "permanent_failure" => DocumentAnalysisStartKind.Reuse,
+                "submission_started" when selected.Batch => DocumentAnalysisStartKind.BatchPending,
                 "submission_started" when selected.OriginLeaseCurrent => DocumentAnalysisStartKind.InProgress,
                 _ => DocumentAnalysisStartKind.Unknown
             };
             if (kind == DocumentAnalysisStartKind.Unknown && selected.Status == "submission_started")
                 await ExecuteAsync(MarkUnknown, new { attemptId = selected.Id, remoteId = (string?)null });
             await BindAsync(selected.Id);
+            if (kind == DocumentAnalysisStartKind.BatchPending)
+                await AwaitBatchAsync();
             await transaction.CommitAsync(token);
             return new(kind, new(selected.Id, selected.RequestJson, selected.ResponseJson, selected.FailureOutcome,
                 selected.ContractVersion));
@@ -260,12 +273,17 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             return new(DocumentAnalysisStartKind.NoProviderAccess);
 
         var result = await OpenAiBudget.StartAttemptAsync(connection, transaction, claim, input.ReuseKey, input.Model,
-            input.ContractVersion, input.PromptVersion, input.SchemaVersion, request, requestSha256, token);
+            input.ContractVersion, input.PromptVersion, input.SchemaVersion, request, requestSha256, token, input.BatchProjectId);
         if (result.Attempt is { } attempt)
+        {
             await BindAsync(attempt.Id);
+            if (input.BatchProjectId is not null)
+                await AwaitBatchAsync();
+        }
         if (result.Kind is DocumentAnalysisStartKind.Submit or DocumentAnalysisStartKind.BudgetDeferred)
             await transaction.CommitAsync(token);
-        return result;
+        return result.Attempt is not null && input.BatchProjectId is not null
+            ? result with { Kind = DocumentAnalysisStartKind.BatchPending } : result;
     }
 
     public async Task<bool> RecordResponseAsync(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
@@ -329,5 +347,5 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     private sealed record AnalysisEligibility(bool InputCurrent, bool Withdrawn);
 
     private sealed record SelectedAttempt(Guid Id, string? RequestJson, string? ResponseJson, string? FailureOutcome,
-        string Status, string ContractVersion, bool Withdrawn, bool OriginLeaseCurrent);
+        string Status, string ContractVersion, bool Batch, bool Withdrawn, bool OriginLeaseCurrent);
 }

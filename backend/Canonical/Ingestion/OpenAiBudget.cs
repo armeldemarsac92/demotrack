@@ -17,7 +17,8 @@ internal static class OpenAiBudget
 
     public static async Task<DocumentAnalysisStart> StartAttemptAsync(NpgsqlConnection connection,
         NpgsqlTransaction transaction, EnrichmentClaim claim, string reuseKey, string model, string contractVersion,
-        string promptVersion, string schemaVersion, OpenAiRequest request, string? requestSha256, CancellationToken token)
+        string promptVersion, string schemaVersion, OpenAiRequest request, string? requestSha256, CancellationToken token,
+        string? batchProjectId = null)
     {
         if (request.MaximumCostUsd > DailyLimitUsd)
             return new(DocumentAnalysisStartKind.TooExpensive);
@@ -43,15 +44,15 @@ internal static class OpenAiBudget
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
                 schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
-                origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at)
+                origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at, batch_project_id)
             VALUES (@attemptId, @reuseKey, @model, @contractVersion, @promptVersion, @schemaVersion, @PricingVersion,
                 @requestSha256, @Json, @Kind, @RequestKey, @LeaseToken, @budgetDay::date,
-                @MaximumCostUsd, 'submission_started', @reservedAt)
+                @MaximumCostUsd, 'submission_started', @reservedAt, @batchProjectId)
             """, new
         {
             attemptId, reuseKey, model, contractVersion, promptVersion, schemaVersion, request.PricingVersion,
             requestSha256 = requestSha256 ?? request.ComputeSha256(), request.Json,
-            claim.Kind, claim.RequestKey, claim.LeaseToken, budgetDay, reservedAt, request.MaximumCostUsd
+            claim.Kind, claim.RequestKey, claim.LeaseToken, budgetDay, reservedAt, request.MaximumCostUsd, batchProjectId
         }, transaction, cancellationToken: token));
         return new(DocumentAnalysisStartKind.Submit, new(attemptId, request.Json, null, null, contractVersion));
     }

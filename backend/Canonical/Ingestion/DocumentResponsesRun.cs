@@ -15,6 +15,8 @@ internal sealed class DocumentResponsesRun(MobilityResponsesClient responses, Do
         {
             case DocumentAnalysisStartKind.BudgetDeferred:
                 return new EnrichmentResult(DocumentAnalysisStore.BudgetDeferredOutcome, AlreadySettled: true);
+            case DocumentAnalysisStartKind.BatchPending:
+                return new EnrichmentResult(DocumentAnalysisStore.BatchPendingOutcome, AlreadySettled: true);
             case DocumentAnalysisStartKind.InProgress:
                 return new EnrichmentResult("openai-in-progress", TimeSpan.FromMinutes(2));
             case DocumentAnalysisStartKind.Unknown:
@@ -142,10 +144,24 @@ internal sealed class DocumentResponsesRun(MobilityResponsesClient responses, Do
             }
         }
 
-        return text.ValueKind == JsonValueKind.String ? text.GetString() : null;
+        return ReadString(text);
     }
 
     private static bool HasValue(JsonElement element, string property, string expected) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) &&
-        value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
+        ReadString(value) == expected;
+
+    internal static string? ReadString(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.String)
+            return null;
+        try
+        {
+            return element.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 }

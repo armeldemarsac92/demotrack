@@ -86,7 +86,9 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                                    AND analysis.payload_redacted_at IS NULL)
                   ))
             """ : "";
-        const string awaitingResponse = "(@OpenAi AND request.outcome = @AnalysisUnknown AND request.continuation IS NOT NULL) IS TRUE";
+        const string awaitingResponse = """
+            (@OpenAi AND request.outcome IN (@AnalysisUnknown, @BatchPendingOutcome) AND request.continuation IS NOT NULL) IS TRUE
+            """;
         var responseDue = openAi ? $"""
                   OR (request.next_attempt_at IS NULL AND {awaitingResponse}
                       AND analysis.status IN ('response_received', 'permanent_failure', 'retryable_failure'))
@@ -147,7 +149,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         {
             Kind = kind, Provider = provider, DocumentAnalysis = documentAnalysis, OpenAi = openAi,
             UseCollectionCooldown = UsesCollectionCooldown(provider),
-            OpenAiBudget.DailyLimitUsd, AnalysisUnknown,
+            OpenAiBudget.DailyLimitUsd, AnalysisUnknown, DocumentAnalysisStore.BatchPendingOutcome,
             LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
         },
             cancellationToken: cancellationToken));

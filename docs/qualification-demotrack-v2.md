@@ -565,6 +565,10 @@ Les trois appels coûtent 0,039092 USD dans le budget commun. Les réponses ont 
 
 La réinterprétation d’une édition déjà admise en version 27 réutilise ses quatre réponses sans soumission supplémentaire. Le manifeste suivant retire huit décisions avant la fin de ses analyses. Les deux versions révoquent leurs liaisons et la réponse commune est expurgée. Un rejeu de l’édition antérieure laisse les huit décisions retirées.
 
+Sur le stock complet du 8 novembre, la collecte standard produit 11 880 identifiants de nomination ou de fin de fonctions. La version étendue en produit directement 315, dont 274 nominations gouvernementales et 41 nominations par arrêté avec preuve d’émetteur. Elle capture les 7 861 articles qui portent les 11 565 autres identifiants pour les soumettre à Responses. Ce périmètre comprend 8 018 faits d’arrêtés, 3 527 de décrets et 20 de décisions. Parmi eux, 5 669 ont une date d’effet et 2 643 portent une preuve d’émetteur. L’inventaire compare la collecte avant analyse.
+
+Les six articles indépendants couvrent les trois types d’actes, les nominations collectives, les preuves d’émetteur et une clause de publication. Sol rend les dix identifiants historiques avec leurs dates et leurs preuves identiques, et ne relève aucun fait dans la clause de publication. Il propose également de classer une radiation du corps des magistrats comme fin de fonctions. Cette clause atteste la sortie d’un corps. La fin de la fonction précédemment exercée demande une preuve propre. Les six réponses coûtent 0,025554 USD. [Décret de nomination](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000054659042) · [Arrêté collectif](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050960388) · [Décision de nomination](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000054427929)
+
 #### Inventaire du parseur historique sur le stock
 
 Le rejeu local sur les 170 745 articles préparés du stock du 8 novembre trouve 28 380 délégations de signature dans 23 904 articles et 153 maintiens en détachement dans 153 articles. Une date d’effet est associée à 28 délégations et 117 maintiens. Les 153 articles de maintien avec décision et 12 articles où le lecteur est muet ont été encodés pour la comparaison. Cet inventaire et son encodage ont consommé zéro appel OpenAI.
@@ -599,6 +603,12 @@ Le parcours par défaut utilise cette consigne et le parseur C# des délégation
 
 Le parcours quotidien reprend une archive en attente préparée en version 27 et réutilise ses quatre réponses en version 30. L’édition suivante retire huit décisions avant la fin de ses analyses. Le rejeu de l’ancienne édition laisse ces retraits effectifs. Un stock complet déjà admis en version 30 conserve le périmètre institutionnel dans son successeur en version 32 si les soumissions institutionnelles sont désactivées.
 
+### BODACC — Lecture des mentions d’administration
+
+Sept fragments d’avis concernant des personnes morales couvrent trois paires de mentions concordantes et un départ. Le lecteur actuel vérifie les sept fragments quand il reçoit le titulaire et la fonction. Sol en raisonnement élevé extrait les sept faits, avec les citations littérales et les dates de publication. Il distingue le départ des mentions en cours, retrouve les deux dates de modification et relève onze intitulés dans les sept faits. La réponse ne fournit aucune date d’effet dépourvue d’indication dans le document.
+
+L’appel coûte 0,013594 USD dans le budget commun. Le rejeu réutilise le résultat PostgreSQL. L’essai couvre l’interprétation du texte libre et donne le même nombre de faits corroborés. Le collecteur BODACC utilise encore le lecteur actuel. [Avis Orange](https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:B202200792248) · [Avis Enedis](https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:B202000394353) · [Avis AlgoLinked](https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:B201602371983) · [Avis de départ](https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:B202601163185)
+
 ## Lot 6 — Traitement différé par Batch
 
 Le lot fictif reprend la requête Sol déjà passée en direct sur les cinq affiliations inventées. Il ajoute une variante fictive à sortie volontairement limitée à 128 jetons pour vérifier la reprise. La confirmation distante rattache le lot à une tentative et à sa réservation dans le budget commun. Un nouveau processus reprend le suivi à partir de cette confirmation.
@@ -612,7 +622,11 @@ Les deux lignes du lot reçoivent HTTP 200. La deuxième réponse est incomplèt
 
 La reprise soumet uniquement la ligne incomplète, avec la limite de sortie de la requête de référence. Elle retrouve ses cinq affiliations inventées en 27 s pour 0,002626 USD. Ses deux fichiers distants sont supprimés et leur absence est vérifiée. Le journal PostgreSQL contient deux tentatives réglées à partir de leurs usages, pour 0,006243 USD et sans réservation Batch restante. Le chemin direct reste en service. Les coûts, les empreintes des entrées et les contrôles de suppression sont conservés dans `batch-fictional-qualification.tar.gz`.
 
-Un lot du stock JORF reprend les six requêtes Sol de la comparaison des délégations de signature, à empreinte de requête égale. Le rejeu associe chaque réponse à sa tentative après redémarrage du processus de qualification. Les six réponses produisent les mêmes 52 décisions, dates et localisateurs en direct et en Batch. Le coût passe de 0,060778 à 0,030194 USD. Le règlement Batch intervient 86,1 s après la première réservation. L'API confirme la suppression des fichiers distants et PostgreSQL règle les six réservations. Ce traitement utilise le budget commun. Le transport du worker reste direct pendant la qualification. [API Batch](https://developers.openai.com/api/docs/guides/batch)
+Un lot du stock JORF reprend les six requêtes Sol de la comparaison des délégations de signature, à empreinte de requête égale. Le rejeu associe chaque réponse à sa tentative après redémarrage du processus de qualification. Les six réponses produisent les mêmes 52 décisions, dates et localisateurs en direct et en Batch. Le coût passe de 0,060778 à 0,030194 USD. Le règlement Batch intervient 86,1 s après la première réservation. L’API confirme la suppression des fichiers distants et PostgreSQL règle les six réservations dans le budget commun. [API Batch](https://developers.openai.com/api/docs/guides/batch)
+
+Le worker peut utiliser Batch pour le stock de délégations de signature. PostgreSQL conserve les tentatives, les empreintes des fichiers, le rattachement de chaque ligne et les identifiants distants. La collecte quotidienne garde la priorité dans la file. Le règlement est imputé à la journée de réservation. Une provision encore ouverte protège le plafond lorsque l’exécution distante est incertaine.
+
+Le rejeu PostgreSQL du worker avec les six réponses réelles simule la perte des accusés de réception du téléversement et de la création du lot. Les deux reprises retrouvent les mêmes ressources. Un résultat temporairement indisponible est relu. Le résultat partiel conserve les lignes terminées et seule la ligne explicitement expirée repart en file. Le résultat d’un article retiré est comptabilisé et expurgé. Le stock est ensuite projeté par son parcours habituel et les fichiers du lot sont supprimés.
 
 ## Lot 7 — Lectures du graphe
 
