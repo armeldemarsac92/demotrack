@@ -215,7 +215,7 @@ Le parcours séquentiel prend 434,82 s et coûte 0,0540359 USD. La médiane par 
 
 Après harmonisation des deux lots par un relecteur indépendant, la revue stricte retient **81 propositions correctes sur 147**, soit 55,10 %. Elles couvrent 81 des 148 épisodes du périmètre commun, soit 54,73 % de rappel contre 14,19 % pour le lecteur 41. Le gain apparié atteint 40,54 points, avec un intervalle à 95 % de 30,28 à 50,71 points par rééchantillonnage des avis. Quatorze épisodes sont exacts des deux côtés, 67 sont exacts uniquement avec la consigne raccourcie et sept uniquement avec le lecteur 41.
 
-Les écarts les plus fréquents concernent les preuves, avec 29 insuffisances, puis les rattachements, avec 26 erreurs. Les deux erreurs de modalité concernent des exercices attestés dont le statut actuel reste indéterminé dans la pièce. Aucun projet annoté n’est donné comme exercé. La précision attendue pour admettre les propositions demeure à atteindre et les sept épisodes déjà exacts du lecteur 41 demandent un réexamen avant bascule. Les scores et relevés sont conservés dans `hatvp-compact-independent-run.tar.gz`.
+Les écarts les plus fréquents concernent les preuves, avec 29 insuffisances, puis les rattachements, avec 26 erreurs. Les deux erreurs de modalité concernent des exercices attestés dont le statut actuel reste indéterminé dans la pièce. Aucun projet annoté n’est donné comme exercé. Les sept épisodes exacts du lecteur 41 manqués avec cette consigne ont orienté l’essai suivant. Les scores et relevés sont conservés dans `hatvp-compact-independent-run.tar.gz`.
 
 ### Citations par identifiant de ligne
 
@@ -267,7 +267,7 @@ Les 111 propositions de Sol restent privées et n’ont généré aucun événem
 
 ### Remplacement du lecteur de mobilité
 
-La décision s’appuie sur les résultats comparés et le code supprimé. Sol retrouve 101 épisodes exacts contre 19 pour le lecteur maison sur les 32 avis, avec les 19 épisodes préservés. Le parcours ordinaire utilise le contrat Sol éprouvé et demande à PostgreSQL les types de fonctions disponibles avant chaque nouvelle soumission. Le connecteur PDF, la file, le plafond partagé de 10 USD par jour et la projection commune assurent la collecte, l’attente et la publication.
+La bascule se décide sur deux résultats : de meilleures observations sur les mêmes avis et moins de code à maintenir après retrait du parseur. Sur 32 avis, Sol retrouve 101 épisodes exacts, dont les 19 du lecteur maison. La revue relève aussi neuf propositions incorrectes et une incertaine avec Sol. Le parcours ordinaire utilise le contrat Sol éprouvé et demande à PostgreSQL les types de fonctions disponibles avant chaque nouvelle soumission. Le connecteur PDF, la file, le plafond partagé de 10 USD par jour et la projection commune assurent la collecte, l’attente et la publication.
 
 Le parseur maison, ses quatre fichiers spécialisés et son mapping sont retirés. Par rapport à la branche où coexistaient les deux chemins, la bascule retire 1 571 lignes C# nettes dans le backend. Le décompte du trajet C# sur les fichiers du lecteur, du stockage et du budget, y compris les composants partagés, passe de 1 965 à 1 940 lignes par rapport à `8dcd189`. Les deux nouvelles migrations permettent de rattacher une proposition conservée à son lot admis et d’utiliser les projets typés dans le rapprochement existant.
 
