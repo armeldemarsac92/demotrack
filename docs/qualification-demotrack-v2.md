@@ -195,6 +195,14 @@ Le lot proposé pour le nouveau test aveugle comprend 40 avis intégraux et huit
 
 Le lecteur 41, dont les 472 fichiers du backend correspondent à `8dcd189`, produit hors ligne 16 fonctions terminées et six projets sur 13 avis. Le rappel sera mesuré après comparaison aux annotations et au périmètre commun. Les traces et le lot proposé sont conservés dans `hatvp-compact-independent-frame.tar.gz`.
 
+La double annotation des 40 pièces et l’arbitrage à partir des PDF fixent une référence locale de 155 épisodes. Elle comprend 101 fonctions terminées, neuf en cours, six exercices ou créations dont la continuité reste indéterminée, 38 projets et une reprise hypothétique. Un grade sans affectation, une entreprise créée avant le début de ses prestations et une reconduction éventuelle font l’objet de décisions distinctes. Les bornes de carrière restent celles de la pièce concernée, y compris quand deux avis diffèrent d’un jour.
+
+La revue des pages a proposé 155 plages professionnelles, dont 113 dans le sous-ensemble public de comparaison. Le contrôle des bornes UTF-8 retrouve toutes ces plages dans les octets du connecteur. Les clauses attribuant un emploi à un groupe politique restent dans la référence locale et hors de cette sélection. La vérification mécanique retrouve l’ensemble des ancres annotées pour 118 épisodes. La revue des 37 autres cas ramène le périmètre commun à 148 épisodes complètement étayés, dont 110 fonctions ou créations attestées et 38 projets. Un épisode reste partiellement étayé et six restent hors périmètre. Une divergence entre la date du catalogue et celle du PDF est consignée pour l’avis 291.
+
+Le lecteur 41 retrouve correctement 21 des 148 épisodes du périmètre commun, soit 14,19 %. La position restante attribue au titulaire deux bornes précises que la pièce laisse ouvertes. Les 22 localisateurs désignent une phrase pertinente, avec deux phrases communes à plusieurs fonctions et un passage complémentaire nécessaire à la modalité. L’appariement, les revues de portée et les relevés techniques sont conservés dans `hatvp-compact-independent-reference.tar.gz`.
+
+La préparation standard des requêtes, exécutée hors ligne avec les 43 types retournés par PostgreSQL, reproduit les 40 empreintes d’entrée et demande `store: false`. La requête la plus volumineuse fait 26 133 octets avec la consigne 7 et 23 234 avec la consigne raccourcie. La somme des réservations maximales calculées pour les requêtes de référence atteint 0,3194 USD avec ce catalogue. Ce calcul prépare la comparaison et ne constitue pas un relevé de coût fournisseur.
+
 Le parcours complet prend 13,223 s en médiane et 17,746 s au p95 par rang. Les 40 appels coûtent 0,0438543 USD. Le journal parisien de la journée totalise 109 tentatives et 0,1188495 USD réglés, avec zéro réservation restante. La file confirme la capture des 40 réponses. Les relevés de cette campagne sont conservés dans `hatvp-heldout-p7-qualification.tar.gz`.
 
 ### Série difficile
