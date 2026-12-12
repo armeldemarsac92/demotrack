@@ -503,3 +503,21 @@ Deux passages de 60 s à 500 utilisateurs comparent les migrations 332 et 333 su
 | p95 de l’expansion | 796 ms | 739 ms |
 
 Après les dix premières secondes, le p95 de la recherche multicritère est de 980 ms sur 213 réponses réussies avec la migration 333, contre 2 037 ms sur 163 réponses avec la précédente. Le taux de refus et le p95 de la recherche multicritère restent au-dessus de leurs cibles. Le passage exploratoire conserve les empreintes des 182 faits datés, des 11 retraits d’origine et des preuves publiques des mandats régionaux. Les essais associent les mesures SQL, le détail par route et les contrôles d’archive dans `assemblee-identity-proof-plan-qualification.tar.gz`.
+
+### Contrôle BODACC par périmètre de position
+
+La recherche de carrière utilise la clé de la position HATVP courante pour sélectionner le périmètre BODACC. Le contrôle vérifie ensuite l’identifiant de position, l’empreinte de la demande, la projection courante et les deux annonces publiques. Sur douze recherches, dont deux mandats vérifiés et dix recherches vides, l’exécution à chaud passe de 55 à 19 ms et les accès aux buffers partagés de 3 986 à 841. Le premier appel de recherche de transitions du public vers le privé passe de 1 556 à 539 ms et retourne zéro résultat sur cette archive dans les deux cas. [Migration 334](../backend/Canonical/Migrations/334_bind_career_bodacc_proofs_to_scope.sql)
+
+Les deux mandats, les résultats des cinq recherches de carrière, dont la transition du privé vers le public et les carrières mixtes, et leurs identifiants de preuve concordent. Un contrôle dont l’identifiant enregistré diffère de la position courante conserve sa preuve lorsque la clé et l’empreinte concordent. L’essai utilise le seul export HATVP de l’archive et fait varier l’identifiant enregistré. Le changement d’empreinte, la perte de la projection et le retrait par clé masquent le mandat ciblé. Le retrait d’une annonce commune et la restriction du SIREN masquent les deux mandats. Le retour arrière restitue les preuves.
+
+Deux passages k6 de 60 s à 500 utilisateurs comparent les migrations 333 et 334 sur la même copie avec l’API seule. Le scénario, la cadence et la limite de 16 requêtes actives et quatre en file restent identiques. Les percentiles portent sur les réponses réussies.
+
+| Mesure | Migration 333 | Migration 334 |
+|---|---:|---:|
+| Réponses HTTP 200 | 2 400 | 2 523 |
+| Réponses HTTP 429 | 3 328 | 3 218 |
+| Taux de refus | 58,10 % | 56,05 % |
+| p95 des transitions professionnelles | 2 418 ms | 1 339 ms |
+| p95 des transitions après les dix premières secondes | 1 166 ms (221 réponses) | 986 ms (238 réponses) |
+
+Le taux de refus reste supérieur à 1 %. Les empreintes des 182 faits datés, des 11 retraits d’origine et des preuves publiques des mandats régionaux concordent après le passage. Les contrôles et les relevés sont conservés dans `career-bodacc-scope-qualification.tar.gz`.
