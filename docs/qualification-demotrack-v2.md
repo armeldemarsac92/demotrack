@@ -187,6 +187,8 @@ Sur les 175 plages de citation proposées, 169 correspondent à des octets trans
 
 Les 47 propositions correctes couvrent 31,33 à 31,54 % des 149 à 150 épisodes attendus. Le lecteur 41 apporte au plus six épisodes sur les mêmes pièces. En lui attribuant les six comme exacts, le gain de rappel strict est d’au moins 27,33 points. Le rééchantillonnage apparié de 10 000 tirages d’avis place l’intervalle à 95 % autour de 19 à 36 points dans ce scénario. La précision des propositions demeure sous le seuil d’admission de 98 %. La revue porte sur la qualification hors publication. Les scores par proposition et les dénominateurs sont conservés dans `hatvp-heldout-p7-strict-qualification.tar.gz`.
 
+Le parcours complet prend 13,223 s en médiane et 17,746 s au p95 par rang. Les 40 appels coûtent 0,0438543 USD. Le journal parisien de la journée totalise 109 tentatives et 0,1188495 USD réglés, avec zéro réservation restante. La file confirme la capture des 40 réponses. Les relevés de cette campagne sont conservés dans `hatvp-heldout-p7-qualification.tar.gz`.
+
 Les vingt PDF de la réserve concordent avec les empreintes du tirage. Huit ont déjà un rattachement d’analyse dans PostgreSQL, par identifiant de catalogue ou empreinte de document. Les douze autres passent ce contrôle d’antériorité. La validation indépendante de la nouvelle consigne demande aussi de vérifier les titulaires, les éditions et les droits des pièces.
 
 Le tirage complémentaire retient 60 numéros parmi 598 avis du catalogue local absents du premier échantillon et de l’historique des tentatives par numéro. Il est stratifié par année et catégorie. La collecte a obtenu 57 PDF officiels. Les empreintes et titulaires comparables au corpus antérieur laissent 48 candidats à relire, cinq titres de titulaire à vérifier, trois dossiers déjà représentés et un doublon dans le tirage. Les 57 PDF sont conservés localement pour la revue documentaire. Le manifeste, les empreintes et les états de collecte sont conservés dans `hatvp-compact-independent-intake.tar.gz`.
@@ -215,7 +217,20 @@ Après harmonisation des deux lots par un relecteur indépendant, la revue stric
 
 Les écarts les plus fréquents concernent les preuves, avec 29 insuffisances, puis les rattachements, avec 26 erreurs. Les deux erreurs de modalité concernent des exercices attestés dont le statut actuel reste indéterminé dans la pièce. Aucun projet annoté n’est donné comme exercé. La précision attendue pour admettre les propositions demeure à atteindre et les sept épisodes déjà exacts du lecteur 41 demandent un réexamen avant bascule. Les scores et relevés sont conservés dans `hatvp-compact-independent-run.tar.gz`.
 
-Le parcours complet prend 13,223 s en médiane et 17,746 s au p95 par rang. Les 40 appels coûtent 0,0438543 USD. Le journal parisien de la journée totalise 109 tentatives et 0,1188495 USD réglés, avec zéro réservation restante. La file confirme la capture des 40 réponses. Les relevés de cette campagne sont conservés dans `hatvp-heldout-p7-qualification.tar.gz`.
+### Citations par identifiant de ligne
+
+L’essai reprend huit avis de la cohorte indépendante, dont six où une position restait sans citation localisée et deux témoins. Il conserve Luna au même effort, les options de type archivées et les octets transmis, avec `store: false`. Chaque citation de la variante désigne une seule ligne, repérée par son identifiant. Le stockage associe cet identifiant aux offsets UTF-8 d’origine.
+
+| Mesure sur huit avis (34 épisodes de référence) | Plages de lignes | Identifiants de ligne |
+|---|---:|---:|
+| Positions avec au moins une citation localisée | 27/35 | 35/35 |
+| Propositions exactes avec preuve suffisante | 13/35 | 16/35 |
+| Propositions avec preuve insuffisante | 21/35 | 17/35 |
+| Coût fournisseur | 0,0117194 USD | 0,0118935 USD |
+
+La revue en aveugle retrouve huit épisodes exacts avec les identifiants seuls et cinq avec les plages seules. Les 131 citations de la variante se résolvent dans les extraits. Les preuves insuffisantes concernent encore le rattachement, l’attribution et la période. Cet échantillon cible les erreurs de citation observées. La précision mesurée reste sous le seuil de 98 %.
+
+Les 35 positions sont conservées en accès restreint, avec zéro événement de projection. Le rejeu d’un avis sans clé conserve le nombre de tentatives, les localisateurs et le coût. Dans une transaction annulée, le retrait d’une observation efface les douze observations et la réponse de son analyse, en conservant la réponse antérieure du même avis, les preuves d’un avis indépendant et les coûts réglés. La CLI a appliqué la migration 331 sur la base pilote de qualification. Les relevés et la variante expérimentale sont archivés dans `hatvp-single-line-citations-qualification.tar.gz`.
 
 ### Série difficile
 
