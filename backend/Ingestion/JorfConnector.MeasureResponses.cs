@@ -21,6 +21,12 @@ internal sealed partial class JorfConnector
         {"type": "object", "properties": {"facts": {"type": "array", "items": {"type": "object", "properties": {"article": {"type": "string"}, "kind": {"type": "string", "enum": ["delegation_signature", "maintien_detachement"]}, "name": {"type": "string"}, "effective_at": {"type": ["string", "null"]}, "segment": {"type": "integer"}, "scope_segment": {"type": ["integer", "null"]}, "conditional": {"type": "boolean"}, "scope_end_segment": {"type": ["integer", "null"]}}, "required": ["article", "kind", "name", "effective_at", "segment", "scope_segment", "conditional", "scope_end_segment"], "additionalProperties": false}}}, "required": ["facts"], "additionalProperties": false}
         """;
 
+    internal const string ContinuedSecondmentInstructions = MeasureInstructions + """
+        Recense chaque maintien en détachement explicitement prononcé. Si l'article prévoit plusieurs maintiens successifs pour la même personne, donne une ligne pour chaque décision, même lorsque l'administration reste la même. Une clause de maintien unique peut couvrir plusieurs fonctions successives. Dans ce cas, donne une seule ligne et indique le début du maintien. Ignore les clauses qui prononcent un nouveau détachement ou une réintégration.
+
+        Recopie dans name le nom exactement tel qu'il apparaît dans le segment qui désigne le bénéficiaire, sans la civilité. Conserve les prénoms, les noms d'usage, leur ordre, les accents et les traits d'union imprimés. Vérifie que name se lit mot pour mot dans le segment indiqué. Indique les dates explicites sous la forme AAAA-MM-JJ.
+        """ + "\n";
+
     internal const string InstitutionalInstructions = """
         Lis les articles du Journal officiel au regard de leur titre. Relève les nominations et les fins de fonctions institutionnelles prononcées par l'article dans les cabinets ministériels, l'administration centrale ou déconcentrée, les juridictions, le Conseil d'Etat, la Cour des comptes, les préfectures, rectorats et institutions nationales. Donne une ligne par personne et décision. Une personne citée seulement comme signataire, dans une institution ou une référence historique ne constitue pas un fait. Une clause de publication, une promotion de grade seule et un amendement de libellé sans décision individuelle ne constituent pas une nomination ni une fin de fonctions. Inclure les titulaires de chaque entrée d'une liste et garder les nominations et fins distinctes.
 
@@ -54,6 +60,7 @@ internal sealed partial class JorfConnector
     internal static IReadOnlyList<JorfFact> ReadMeasureResponse(JorfMeasureArticle article, string completedOutputText)
     {
         var institutional = article.Kind == InstitutionalMeasureKind;
+        var secondment = article.Kind == ContinuedSecondment;
         MeasureRow?[]? rows;
         try
         {
@@ -78,7 +85,11 @@ internal sealed partial class JorfConnector
         var excerpts = article.Segments;
         foreach (var row in rows)
         {
-            if (row is null || row.Article != article.ArticleId || string.IsNullOrWhiteSpace(row.Name)
+            if (secondment && row?.Kind == SignatureDelegation)
+                continue;
+
+            // A secondment request already binds its single article to the stored response.
+            if (row is null || (!secondment && row.Article != article.ArticleId) || string.IsNullOrWhiteSpace(row.Name)
                 || !(institutional ? row.Kind is "nomination" or "fin_fonctions"
                     : row.Kind is SignatureDelegation or ContinuedSecondment && row.Kind == article.Kind)
                 || row.Segment < 1 || row.Segment > excerpts.Length

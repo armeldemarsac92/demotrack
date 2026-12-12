@@ -17,7 +17,7 @@ internal sealed partial class CanonicalImports(
     SnapshotStore store, IEnumerable<ISourceConnector> connectors, CanonicalSenatAgas agas,
     DecpConnector decp, DecpObservations contracts, CanonicalLegalUnits legalUnits,
     ParliamentVoteObservations ballots, ParliamentAmendmentObservations amendments,
-    JorfObservations jorf, JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
+    JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
     CanonicalHatvpParliamentIdentity hatvpParliament, IdentityProjection projection, CanonicalHatvpMunicipalRegistry municipalRegistry,
     CanonicalRneObservations rne, AssembleeHearingConnector hearings, SenatHearingObservations senateHearings,
     SenateHearingAnalysisEnrichment senateAnalysis,
@@ -302,9 +302,7 @@ internal sealed partial class CanonicalImports(
     private async Task<SnapshotResult> ImportJorfAsync(string selector, CancellationToken token, CollectionLease? lease,
         JorfStockEdition? stockEdition = null)
     {
-        var result = jorfMeasures.Enabled
-            ? await jorfMeasures.ImportAsync(selector, stockEdition, lease, token)
-            : await store.AcceptAsync(await jorf.ReadAsync(selector, token, stockEdition), token, lease);
+        var result = await jorfMeasures.ImportAsync(selector, stockEdition, lease, token);
         logger.LogInformation("Archive JORF {Archive} {Outcome}, révision {Revision}.",
             stockEdition?.Filename ?? selector, result.Outcome, result.Revision);
         return result;
@@ -314,7 +312,6 @@ internal sealed partial class CanonicalImports(
     {
         var catalogue = await jorfCatalogue.ReadAsync(token);
         var edition = catalogue.StockEdition;
-        var responsesEnabled = jorfMeasures.Enabled;
         JorfStock? acceptedStock;
         bool stagedStock;
         var listed = new Dictionary<string, DateTime>(StringComparer.Ordinal);
@@ -332,7 +329,7 @@ internal sealed partial class CanonicalImports(
                 ORDER BY batch.edition_order DESC, batch.revision DESC
                 LIMIT 1
                 """, new { source = JorfConnector.Source }, transaction, cancellationToken: token));
-            stagedStock = responsesEnabled && await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            stagedStock = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
                 SELECT EXISTS (SELECT FROM ingestion.jorf_analysis_archive WHERE (selector, filename) = ('stock', @Filename))
                 """, new { edition.Filename }, transaction, cancellationToken: token));
 
@@ -369,7 +366,7 @@ internal sealed partial class CanonicalImports(
         if (matchingStock is { Withdrawn: true })
             return new SnapshotResult(null, matchingStock.Revision, "invalid-edition", 0);
 
-        var dailyExtraction = responsesEnabled ? JorfArchiveMeasures.ExtractionVersion : JorfConnector.ExtractionVersion;
+        var dailyExtraction = jorfMeasures.ExtractionVersion;
         var result = !stagedStock && matchingStock is { MappingRevision: >= JorfConnector.MinimumStockExtractionVersion }
             ? new SnapshotResult(matchingStock.Id, matchingStock.Revision, "unchanged", 0)
             : await ImportJorfAsync("stock", token, lease, edition);
@@ -414,7 +411,7 @@ internal sealed partial class CanonicalImports(
 
         var acceptedOrders = accepted.Select(daily => daily.EditionOrder).ToHashSet();
         var settledOrders = accepted.Where(daily => daily.Withdrawn ||
-                (daily.MappingRevision >= JorfConnector.ExtractionVersion && (!responsesEnabled || !staged.Contains(daily.Archive))))
+                (daily.MappingRevision >= JorfConnector.ExtractionVersion && !staged.Contains(daily.Archive)))
             .Select(daily => daily.EditionOrder).ToHashSet();
         var unavailableReplay = accepted.Any(daily => daily.EditionOrder > stockOrder && !settledOrders.Contains(daily.EditionOrder) &&
             !listed.ContainsKey(daily.Archive) && !staged.Contains(daily.Archive) &&

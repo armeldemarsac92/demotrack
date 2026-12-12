@@ -25,6 +25,25 @@ public sealed class JorfRemovalManifestTests
             """;
 
     [Fact]
+    public void ReadsASecondmentProofFromItsCapturedArticle()
+    {
+        const string excerpt = "Mme Léa ROBIN est maintenue en détachement à compter du 1er septembre 2026.";
+        var article = new JorfMeasureArticle(TextId, ArticleId, ArticlePath + ".xml", "Décret portant maintien en détachement",
+            JorfConnector.ContinuedSecondment, [excerpt]);
+        var fact = Assert.Single(JorfConnector.ReadMeasureResponse(article, """
+            {"facts":[
+              {"article":"JORFARTI000000000002","kind":"maintien_detachement","name":"Léa ROBIN",
+               "effective_at":"2026-09-01","segment":1,"scope_segment":null,"conditional":false,"scope_end_segment":null},
+              {"article":"JORFARTI000000000002","kind":"delegation_signature","name":"Léa ROBIN",
+               "effective_at":null,"segment":1,"scope_segment":1,"conditional":false,"scope_end_segment":4}]}
+            """));
+
+        Assert.Equal(ArticleId, fact.ArticleId);
+        Assert.Equal(excerpt, fact.Excerpt);
+        Assert.Equal("2026-09-01", fact.EffectiveAt);
+    }
+
+    [Fact]
     public async Task RemovalOnlyEditionPreservesEachObjectKindAndDeduplicatesRepeatedPaths()
     {
         var archive = Gzip(Tar((Manifest, Encoding.UTF8.GetBytes($"""
@@ -70,58 +89,84 @@ public sealed class JorfRemovalManifestTests
         const string individual = "Délégation est donnée à Mme Ana MOREL, à l’effet de signer les décisions.";
         const string alternate = "Mme Léa PETIT reçoit délégation pour signer les actes de la direction.";
         const string otherArticleId = "JORFARTI000000000003";
-        const string chronicle = $"""
-            <META_TEXTE_CHRONICLE><CID>{TextId}</CID><DATE_PUBLI>2026-12-10</DATE_PUBLI></META_TEXTE_CHRONICLE>
-            """;
+        const string secondmentTitle = "Arrêté portant maintien en détachement";
+        const string secondment = "Mme Camille EXEMPLE est maintenue en position de détachement.";
+        const string secondmentTextId = "JORFTEXT000000000004";
+        const string secondmentArticleId = "JORFARTI000000000005";
         var prefix = stock ? "jorf/global/" : Edition + "/jorf/global/";
         var structurePath = $"texte/struct/JORF/TEXT/{TextId}.xml";
         var versionPath = $"texte/version/JORF/TEXT/{TextId}.xml";
         var articlePath = ArticlePath + ".xml";
         var otherArticlePath = $"article/JORF/ARTI/{otherArticleId}.xml";
+        var secondmentStructurePath = $"texte/struct/JORF/TEXT/{secondmentTextId}.xml";
+        var secondmentVersionPath = $"texte/version/JORF/TEXT/{secondmentTextId}.xml";
+        var secondmentArticlePath = $"article/JORF/ARTI/{secondmentArticleId}.xml";
         var archive = Gzip(Tar(
             Xml(structurePath, $"""
-                <TEXTELR>{Meta(TextId, structurePath, $"<META_SPEC>{chronicle}</META_SPEC>")}<STRUCT>
+                <TEXTELR>{Meta(TextId, structurePath, $"<META_SPEC>{Chronicle(TextId)}</META_SPEC>")}<STRUCT>
                   <LIEN_ART id="{ArticleId}"/><LIEN_ART id="{otherArticleId}"/>
                 </STRUCT></TEXTELR>
                 """),
-            Xml(versionPath, $"""
-                <TEXTE_VERSION>{Meta(TextId, versionPath, $"""
-                    <META_SPEC>{chronicle}<META_TEXTE_VERSION><TITREFULL>{title}</TITREFULL></META_TEXTE_VERSION></META_SPEC>
-                    """)}</TEXTE_VERSION>
+            Xml(versionPath, Version(TextId, versionPath, title)),
+            Xml(articlePath, Article(TextId, ArticleId, articlePath, title, $"<p>{individual}</p><p>{alternate}</p>")),
+            Xml(otherArticlePath, Article(TextId, otherArticleId, otherArticlePath, secondmentTitle, $"<p>{secondment}</p>")),
+            Xml(secondmentStructurePath, $"""
+                <TEXTELR>{Meta(secondmentTextId, secondmentStructurePath, $"<META_SPEC>{Chronicle(secondmentTextId)}</META_SPEC>")}
+                  <STRUCT><LIEN_ART id="{secondmentArticleId}"/></STRUCT>
+                </TEXTELR>
                 """),
-            Xml(articlePath, Article(ArticleId, articlePath, title)),
-            Xml(otherArticlePath, Article(otherArticleId, otherArticlePath, "Arrêté portant maintien en détachement"))));
+            Xml(secondmentVersionPath, Version(secondmentTextId, secondmentVersionPath, secondmentTitle)),
+            Xml(secondmentArticlePath, Article(secondmentTextId, secondmentArticleId, secondmentArticlePath, secondmentTitle,
+                $"<p>{secondment}</p>"))));
 
         var connector = new JorfConnector(new ArchiveClientFactory(archive), TimeProvider.System);
         var edition = new JorfStockEdition($"Freemium_jorf_global_{Edition}.tar.gz", new DateTime(2026, 12, 10));
-        var legacy = await Read();
+        var defaultScope = await Read();
         var captured = await Read(captureMeasureArticles: true);
 
-        Assert.Null(legacy.MeasureArticles);
-        Assert.Equal(individual, Assert.Single(Assert.Single(legacy.Acts).Facts).Excerpt);
-        var measure = Assert.Single(captured.MeasureArticles!);
+        Assert.Equal(JorfConnector.SecondmentAnalysisExtractionVersion, defaultScope.AnalysisVersion);
+        var defaultMeasure = Assert.Single(defaultScope.MeasureArticles!);
+        Assert.Equal((secondmentTextId, secondmentArticleId, prefix + secondmentArticlePath, secondmentTitle, "maintien_detachement"),
+            (defaultMeasure.TextId, defaultMeasure.ArticleId, defaultMeasure.Path, defaultMeasure.Title, defaultMeasure.Kind));
+        Assert.Equal([secondment], defaultMeasure.Segments);
+        Assert.Equal(2, defaultScope.Acts.Count);
+        Assert.Empty(Assert.Single(defaultScope.Acts, act => act.JorfText == secondmentTextId).Facts);
+        Assert.Equal(individual, Assert.Single(Assert.Single(defaultScope.Acts, act => act.JorfText == TextId).Facts).Excerpt);
+
+        Assert.Equal(JorfConnector.AnalysisExtractionVersion, captured.AnalysisVersion);
+        Assert.Equal(2, captured.MeasureArticles!.Count);
+        var measure = Assert.Single(captured.MeasureArticles!, article => article.Kind == "delegation_signature");
         Assert.Equal((TextId, ArticleId, prefix + articlePath, title, "delegation_signature"),
             (measure.TextId, measure.ArticleId, measure.Path, measure.Title, measure.Kind));
         Assert.Equal([individual, alternate], measure.Segments);
-        Assert.Equal(TextId, Assert.Single(captured.Acts).JorfText);
-        Assert.Empty(captured.Acts[0].Facts);
-        Assert.Equal(legacy.ReplacedArticles, captured.ReplacedArticles);
+        Assert.Equal(secondmentArticleId, Assert.Single(captured.MeasureArticles!, article => article.Kind == "maintien_detachement").ArticleId);
+        Assert.Equal(2, captured.Acts.Count);
+        Assert.Empty(Assert.Single(captured.Acts, act => act.JorfText == TextId).Facts);
+        Assert.Equal(defaultScope.ReplacedArticles, captured.ReplacedArticles);
 
         Task<JorfSnapshot> Read(bool captureMeasureArticles = false) => stock
             ? connector.ReadFullStockAsync(CancellationToken.None, edition, captureMeasureArticles)
             : connector.ReadAsync($"JORF_{Edition}.tar.gz", CancellationToken.None, captureMeasureArticles);
 
         (string, byte[]) Xml(string path, string xml) => (prefix + path, Encoding.UTF8.GetBytes(xml));
+        static string Chronicle(string textId) => $"""
+            <META_TEXTE_CHRONICLE><CID>{textId}</CID><DATE_PUBLI>2026-12-10</DATE_PUBLI></META_TEXTE_CHRONICLE>
+            """;
+        static string Version(string textId, string path, string title) => $"""
+            <TEXTE_VERSION>{Meta(textId, path, $"""
+                <META_SPEC>{Chronicle(textId)}<META_TEXTE_VERSION><TITREFULL>{title}</TITREFULL></META_TEXTE_VERSION></META_SPEC>
+                """)}</TEXTE_VERSION>
+            """;
         static string Meta(string id, string path, string spec = "") => $"""
             <META><META_COMMUN><ID>{id}</ID><ORIGINE>JORF</ORIGINE><URL>{path}</URL><NATURE>ARRETE</NATURE>
             </META_COMMUN>{spec}</META>
             """;
-        static string Article(string id, string path, string articleTitle) => $"""
+        static string Article(string textId, string id, string path, string articleTitle, string content) => $"""
             <ARTICLE>{Meta(id, path)}
-              <CONTEXTE><TEXTE cid="{TextId}" nature="ARRETE" date_publi="2026-12-10">
-                <TITRE_TXT id_txt="{TextId}">{articleTitle}</TITRE_TXT>
+              <CONTEXTE><TEXTE cid="{textId}" nature="ARRETE" date_publi="2026-12-10">
+                <TITRE_TXT id_txt="{textId}">{articleTitle}</TITRE_TXT>
               </TEXTE></CONTEXTE>
-              <BLOC_TEXTUEL><CONTENU><p>{individual}</p><p>{alternate}</p></CONTENU></BLOC_TEXTUEL>
+              <BLOC_TEXTUEL><CONTENU>{content}</CONTENU></BLOC_TEXTUEL>
             </ARTICLE>
             """;
     }

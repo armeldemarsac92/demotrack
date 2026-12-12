@@ -543,7 +543,7 @@ Sur une base isolée, un stock de référence conserve sa preuve pendant l’att
 
 Un appel réel dans le budget commun a ensuite traité un article du stock pour un maintien en détachement. PostgreSQL conserve la réponse. La décision projetée reprend l’identifiant historique et la date d’effet du 1ᵉʳ septembre 2025. Le rejeu retourne la même édition. L’unique appel coûte 0,002920 USD. [Arrêté de maintien](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000052143740)
 
-Le parcours 27 s’active en qualification avec `Canonical__JorfResponses__Enabled=true`. L’analyse et la projection du stock complet, suivies du retrait du parseur historique, permettront de mesurer la simplification du parcours entier.
+Le parcours 27 a été qualifié avec `Canonical__JorfResponses__Enabled=true`. Ce réglage élargit maintenant la lecture OpenAI aux délégations de signature et aux nominations institutionnelles avec l’interprétation 30. Le retrait des parseurs correspondants reste à qualifier.
 
 #### Préparation et reprise du stock de novembre
 
@@ -575,7 +575,15 @@ Un refus d’accès simulé libère la réservation et conserve l’article en f
 
 La file documentaire traite les 165 articles préparés avec Sol en raisonnement élevé. Les 164 appels coûtent 0,529052 USD dans le budget commun. Un article réutilise une réponse. Le décodeur rejetait 25 réponses qui rendaient la date sous la forme « 1er juin 2025 ». Il accepte désormais ce format du JORF et le convertit au même format canonique que les dates ISO. La migration 345 reprend les réponses déjà conservées. Sur une copie PostgreSQL, 24 demandes deviennent exploitables et aucun nouvel appel n’est effectué.
 
-Sur 164 réponses exploitables, 118 décisions restent identiques. OpenAI ajoute une date d’effet à 31 décisions sans changer leurs autres champs. Sur trois décisions, le nom restitué diffère et la date est reprise du segment précédent. Le passage qui porte le maintien et l’identifiant de preuve restent identiques. Les 19 maintiens supplémentaires correspondent à des bénéficiaires ou des périodes distincts explicitement indiqués dans les articles. Un article reste rejeté, car le nom proposé ne figure pas dans le segment indiqué. Le parseur historique reste actif pour ce périmètre. [Exemple de périodes distinctes](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000036667943) · [Exemple de date reprise au segment précédent](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000023941540) · [Article restant](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000054269137)
+Sur 164 réponses exploitables au premier passage, 118 décisions restent identiques et 31 gagnent une date d’effet. Sur trois décisions, le nom restitué diffère et la date est reprise du segment précédent. Le passage qui porte le maintien et l’identifiant de preuve restent identiques. Les 19 maintiens supplémentaires correspondent à des bénéficiaires ou des périodes distincts explicitement indiqués dans les articles. Ce passage laisse un article rejeté après une erreur de transcription du nom. [Exemple de périodes distinctes](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000036667943) · [Exemple de date reprise au segment précédent](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000023941540)
+
+#### Bascule des maintiens en détachement
+
+L’interprétation 29 transmet le texte en Unicode et distingue les maintiens successifs des fonctions successives au sein d’un seul maintien. Le document capturé fournit l’identifiant de l’article. Le nom et le passage cité restent ancrés dans ce document. Sur le dernier passage, les 165 articles donnent 172 décisions. Les 153 décisions historiques conservent leurs identifiants, passages et dates déjà établies. Parmi elles, 32 gagnent une date d’effet seule et trois reprennent aussi une graphie plus complète. L’article auparavant rejeté retrouve son nom officiel, son identifiant et la date du 31 janvier 2026. [Article](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000054269137)
+
+Le rejeu PostgreSQL du sous-ensemble conserve les 153 preuves pendant l’attente et après projection. Il publie les 19 décisions supplémentaires. L’identifiant historique permet de retirer une décision dans la nouvelle édition et un rejeu du stock laisse la décision retirée. Le dernier passage coûte 0,445940 USD. Les quatre séries de comparaison coûtent 1,850810 USD au total. Le rejeu PostgreSQL consomme zéro appel externe.
+
+La collecte utilise la file pour les maintiens en détachement et le parseur C# correspondant est supprimé. Les éditions déjà admises servent de base pendant la collecte. Le rejeu reprend les demandes préparées en version 27, conserve quatre réponses lors du passage en version 30 et confirme les huit retraits anticipés. Lorsqu’un stock étendu est déjà admis, son successeur conserve ce périmètre et attend les réponses manquantes si les nouvelles soumissions étendues sont désactivées.
 
 ## Lot 6 — Traitement différé par Batch
 

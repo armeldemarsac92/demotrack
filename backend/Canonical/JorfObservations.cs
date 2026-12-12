@@ -3,27 +3,13 @@ using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
-internal sealed class JorfObservations(JorfConnector connector)
+internal static class JorfObservations
 {
     private static readonly IReadOnlyDictionary<string, int> StockCoverage = new Dictionary<string, int>
     {
         ["nominal_decision"] = 1,
     };
     private static readonly IReadOnlyDictionary<string, int> DailyCoverage = new Dictionary<string, int>();
-
-    public string SourceKey => JorfConnector.Source;
-
-    public async Task<ObservationSnapshot> ReadAsync(string selector, CancellationToken token,
-        JorfStockEdition? stockEdition = null)
-    {
-        var snapshot = await ReadArchiveAsync(selector, token, stockEdition);
-        return BuildSnapshot(snapshot, token);
-    }
-
-    internal Task<JorfSnapshot> ReadArchiveAsync(string selector, CancellationToken token,
-        JorfStockEdition? stockEdition, bool captureMeasureArticles = false) => selector == "stock"
-        ? connector.ReadFullStockAsync(token, stockEdition, captureMeasureArticles)
-        : connector.ReadAsync(selector, token, captureMeasureArticles, stockEdition);
 
     internal static ObservationSnapshot BuildSnapshot(JorfSnapshot snapshot, CancellationToken token)
     {

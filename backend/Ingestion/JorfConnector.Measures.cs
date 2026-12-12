@@ -5,7 +5,7 @@ namespace Demotrack.Ingestion;
 internal sealed partial class JorfConnector
 {
     private const string SignatureDelegation = "delegation_signature";
-    private const string ContinuedSecondment = "maintien_detachement";
+    internal const string ContinuedSecondment = "maintien_detachement";
 
     private static string? ReadAdditionalMeasureKind(string? title)
     {
@@ -23,7 +23,7 @@ internal sealed partial class JorfConnector
         return match.Groups["delegation"].Success ? SignatureDelegation : ContinuedSecondment;
     }
 
-    private static List<JorfFact> ReadAdditionalMeasureFacts(string id, string path, string[] excerpts, string kind)
+    private static List<JorfFact> ReadSignatureDelegationFacts(string id, string path, string[] excerpts)
     {
         var facts = new List<JorfFact>();
         (string Excerpt, string Locator, string? EffectiveAt)? collective = null;
@@ -36,20 +36,18 @@ internal sealed partial class JorfConnector
                 continue;
             }
 
-            var match = kind == SignatureDelegation
-                ? IndividualSignatureDelegation().Match(excerpt)
-                : SecondmentContinuation().Match(excerpt);
+            var match = IndividualSignatureDelegation().Match(excerpt);
             if (match.Success && !OtherCabinetSubject().IsMatch(match.Groups["description"].Value) &&
                 !OtherCabinetSubject().IsMatch(match.Groups["operation"].Value) && !ConditionalMeasure().IsMatch(excerpt))
             {
                 collective = null;
-                facts.Add(CreateFact(id, path, index, kind, match.Groups["name"].Value, excerpt,
+                facts.Add(CreateFact(id, path, index, SignatureDelegation, match.Groups["name"].Value, excerpt,
                     ReadMeasureEffectiveDate(match.Groups["operation"].Value)));
                 continue;
             }
 
-            var introduction = kind == SignatureDelegation ? CollectiveSignatureDelegation().Match(excerpt) : null;
-            if (introduction is { Success: true } && !ConditionalMeasure().IsMatch(excerpt))
+            var introduction = CollectiveSignatureDelegation().Match(excerpt);
+            if (introduction.Success && !ConditionalMeasure().IsMatch(excerpt))
             {
                 collective = (excerpt, ArticleLocator(path, id, index),
                     ReadMeasureEffectiveDate(introduction.Groups["operation"].Value));
@@ -72,7 +70,7 @@ internal sealed partial class JorfConnector
             if (!OtherCabinetSubject().IsMatch(memberClause) && !ConditionalMeasure().IsMatch(memberClause) &&
                 !AdditionalSentence().IsMatch(memberClause))
             {
-                facts.Add(CreateFact(id, path, index, kind, member.Groups["name"].Value, excerpt,
+                facts.Add(CreateFact(id, path, index, SignatureDelegation, member.Groups["name"].Value, excerpt,
                     ReadMeasureEffectiveDate(memberClause, heading.EffectiveAt), heading.Locator, heading.Excerpt));
             }
 
@@ -113,12 +111,6 @@ internal sealed partial class JorfConnector
     [GeneratedRegex(@"\A[0-9]{1,2}\. " + NamePattern + @", (?<operation>[^:;]+)[.;]\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex SignatureDelegate();
-
-    [GeneratedRegex(@"\A" + NamePattern +
-        @"(?:, (?<description>[^.;:!?]+),)? est maintenu(?:e)? (?:dans la position de|en position de|en) détachement\b" +
-        @"(?<operation>[, ](?:[^.;:!?]+))?\.?\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex SecondmentContinuation();
 
     [GeneratedRegex(@"\b(?:en cas d(?:e |u |es |['’])|en l['’]absence|sous réserve|à condition|à défaut|dans le cas où|si|" +
         @"dès lors que|pour autant que|(?:et|puis) (?:(?:il|elle) )?(?:(?:est|sera) )?réintégré(?:e)?)\b",

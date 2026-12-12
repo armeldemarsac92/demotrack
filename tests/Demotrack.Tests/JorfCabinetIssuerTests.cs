@@ -538,7 +538,8 @@ public sealed class JorfCabinetIssuerTests
         }
 
         var connector = new JorfConnector(new ArchiveClientFactory(buffer.ToArray()), TimeProvider.System);
-        return await new JorfObservations(connector).ReadAsync(Archive, CancellationToken.None);
+        var archive = await connector.ReadAsync(Archive, CancellationToken.None);
+        return JorfObservations.BuildSnapshot(archive, CancellationToken.None);
     }
 
     private static string Common(string id, string path) =>

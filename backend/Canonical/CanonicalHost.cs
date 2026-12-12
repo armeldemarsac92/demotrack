@@ -111,7 +111,6 @@ internal static class CanonicalHost
         services.AddSingleton<DocumentAnalysisStore>();
         services.AddSingleton<DocumentResponsesRun>();
         services.AddSingleton<JorfConnector>();
-        services.AddSingleton<JorfObservations>();
         services.AddSingleton<JorfCatalogueReader>();
         services.AddSingleton<JorfArchiveMeasures>();
         services.AddSingleton<ConceptDecisionsClient>();

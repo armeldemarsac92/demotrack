@@ -57,6 +57,10 @@ services:
       Canonical__Enrichment__Enabled: ${DEMOTRACK_CANONICAL_ENRICHMENT:-true}
       Canonical__Collection__Enabled: ${DEMOTRACK_CANONICAL_COLLECTION:-true}
       Canonical__Collection__Parallelism: ${DEMOTRACK_CANONICAL_COLLECTION_PARALLELISM:-1}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      Canonical__MobilityReadingPilot__ProjectId: ${Canonical__MobilityReadingPilot__ProjectId:-}
+      Canonical__MobilityReadingPilot__Region: ${Canonical__MobilityReadingPilot__Region:-}
+      Canonical__JorfResponses__Enabled: ${Canonical__JorfResponses__Enabled:-false}
       RabbitMq__Host: rabbitmq
       RabbitMq__Username: demotrack
       RabbitMq__Password: ${RABBITMQ_PASSWORD:?Définir RABBITMQ_PASSWORD}
