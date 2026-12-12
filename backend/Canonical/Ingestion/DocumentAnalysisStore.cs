@@ -42,7 +42,35 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     public const string BudgetDeferredOutcome = OpenAiBudget.DeferredOutcome;
     public const string BatchPendingOutcome = "openai-batch-pending";
     internal static bool IsDocumentAnalysis(string kind) =>
-        kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source or JorfConnector.Source;
+        kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source or JorfConnector.Source
+            or CanonicalBodaccMandates.Source;
+
+    public async Task<long> CaptureBodaccInputAsync(string requestKey, long positionObservationId, string sha256,
+        string version, DateTimeOffset collectedAt, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.source (key) VALUES ('bodacc') ON CONFLICT DO NOTHING
+            """, transaction: transaction, cancellationToken: token));
+        var id = await connection.QuerySingleAsync<long>(new CommandDefinition("""
+            INSERT INTO ingestion.document AS captured
+                (source, external_id, version, producer, title, url, license, collected_at, sha256, analysis_input)
+            VALUES ('bodacc', @requestKey, 'analysis-input:' || @version, 'DILA / BODACC',
+                'Extraits des avis concernant un mandat social déclaré',
+                @CatalogueUrl, 'Licence ouverte 2.0',
+                @collectedAt, @sha256, jsonb_build_object('PositionObservationId', @positionObservationId))
+            ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET sha256 = captured.sha256
+            RETURNING id
+            """, new
+        {
+            requestKey, positionObservationId, sha256, version, collectedAt = collectedAt.ToUniversalTime(),
+            CanonicalBodaccMandates.CatalogueUrl
+        },
+            transaction, cancellationToken: token));
+        await transaction.CommitAsync(token);
+        return id;
+    }
 
     public async Task<string> QueueSenateDocumentAsync(ObservationDocument document, string[] aliases,
         byte[] fingerprint, CollectionLease? collectionLease, CancellationToken token)
@@ -106,6 +134,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             SenatHearingObservations.Source or JorfConnector.Source =>
                 input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
                 && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 },
+            CanonicalBodaccMandates.Source =>
+                input.CatalogueObservationId is null && input.InputDocumentId is not null && input.DocumentAliases is { Length: > 0 },
             _ => false
         };
         if (!supported || (input.BatchProjectId is not null && claim.Kind != JorfConnector.Source) ||
@@ -126,7 +156,16 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         // Respect the same source -> request lock order as SnapshotStore.
         await ExecuteAsync("""
             SELECT revision FROM ingestion.source WHERE key IN (@Catalogue, @Kind) ORDER BY key FOR SHARE
-            """, new { Catalogue = input.CatalogueObservationId.HasValue ? EthicsConnector.Source : claim.Kind, claim.Kind });
+            """, new
+        {
+            Catalogue = claim.Kind switch
+            {
+                HatvpMobilityOpinionObservations.Source => EthicsConnector.Source,
+                CanonicalBodaccMandates.Source => HatvpConnector.Source,
+                _ => claim.Kind
+            },
+            claim.Kind
+        });
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
@@ -140,6 +179,13 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 JOIN ingestion.ethics_opinion_observation AS opinion ON opinion.observation_id = proof.id
                 WHERE proof.id = @CatalogueObservationId AND proof.external_id = @RequestKey
                   AND opinion.reference_url = @ReferenceUrl AND opinion.opinion_on = @OpinionOn::date
+            ) WHEN @Kind = 'bodacc' THEN EXISTS (
+                SELECT FROM ingestion.current_hatvp_bodacc_position AS position
+                JOIN ingestion.document AS captured ON captured.id = @InputDocumentId
+                WHERE position.position_key = @RequestKey
+                  AND (captured.source, captured.external_id, captured.url, captured.sha256, captured.version) =
+                      (@Kind, @RequestKey, @ReferenceUrl, @DocumentSha256, 'analysis-input:' || @DocumentVersion)
+                  AND captured.analysis_input->>'PositionObservationId' = position.position_observation_id::text
             ) ELSE EXISTS (
                 SELECT FROM knowledge.enrichment_request AS request
                 JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)

@@ -5,8 +5,36 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
+internal sealed record BodaccAnalysisAdmission(Guid AttemptId, DocumentAnalysisInput Input, string ResponseJson);
+
 internal static class BodaccMandateStaging
 {
+    public static Task<bool> HasConfirmedCheckAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        long positionObservationId, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
+        SELECT EXISTS (
+            SELECT FROM ingestion.current_hatvp_bodacc_position AS position
+            JOIN ingestion.source_scope AS scope ON (scope.source, scope.scope) = ('bodacc', position.position_key)
+            JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
+                (scope.source, scope.scope, scope.revision)
+            JOIN ingestion.bodacc_mandate_check AS recorded ON recorded.batch_id = batch.id
+            WHERE position.position_observation_id = @positionObservationId AND recorded.request_hash = position.request_hash
+              AND recorded.outcome = 'confirmed'
+        )
+        """, new { positionObservationId }, transaction, cancellationToken: token));
+
+    public static Task<bool> HasWithdrawnNoticeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        BiographyOrganizationAttestation attestation, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
+        SELECT EXISTS (
+            SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = 'bodacc'
+              AND ((withdrawal.scope = 'document' AND withdrawal.external_id = ANY(@ids))
+                OR (withdrawal.scope = 'observation' AND withdrawal.external_id = ANY(@versions)))
+        )
+        """, new
+        {
+            ids = attestation.Sources.Select(proof => proof.Document.ExternalId).ToArray(),
+            versions = attestation.Sources.Select(proof => proof.Document.Id).ToArray()
+        }, transaction, cancellationToken: token));
+
     public static async Task<bool> IsCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         long positionObservationId, CancellationToken token)
     {

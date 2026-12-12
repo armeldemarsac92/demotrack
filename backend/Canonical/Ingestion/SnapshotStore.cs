@@ -84,7 +84,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             CanonicalLegalUnits.HasAcceptanceSupportAsync(connection, transaction, id, details, token));
 
     public Task<SnapshotResult> AcceptBodaccMandateAsync(EnrichmentClaim claim, BodaccMandateCollection result,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, BodaccAnalysisAdmission? analysis = null)
     {
         var notices = result.Attestation?.Sources.Select(evidence => evidence.Document)
             .OrderBy(document => document.ExternalId, StringComparer.Ordinal)
@@ -94,13 +94,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var document = new ObservationDocument($"bodacc:mandate-check:{claim.RequestKey}",
             result.CollectedAt.ToString("O", CultureInfo.InvariantCulture), "DILA / BODACC",
             "Vérification d’un mandat social déclaré",
-            "https://www.bodacc.fr/explore/dataset/annonces-commerciales/",
+            CanonicalBodaccMandates.CatalogueUrl,
             "Licence ouverte 2.0", result.CollectedAt, PublishedOn: null, sha256);
         var snapshot = new ObservationSnapshot(CanonicalBodaccMandates.Source, document, [], 1, 0,
             new Dictionary<string, int>(), PublicationScope: claim.RequestKey);
         return AcceptAsync(snapshot, (connection, transaction, id, previous, token) =>
             BodaccMandateStaging.PersistAsync(connection, transaction, id, claim.RequestKey, result, token),
-            cancellationToken, claim, result.PositionObservationId);
+            cancellationToken, claim, result,
+            analysis: analysis is not null ? new AnalysisBinding(analysis.AttemptId, claim, analysis.Input, analysis.ResponseJson,
+                publishes: true) : null);
     }
 
     public Task<SnapshotResult> AcceptAgasAsync(CollectedSenatAgas collected, CancellationToken cancellationToken,
@@ -238,12 +240,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         Guid batchId, CancellationToken token);
 
     private async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, WriteSnapshot write,
-        CancellationToken cancellationToken, EnrichmentClaim? claim = null, long? bodaccPositionId = null,
+        CancellationToken cancellationToken, EnrichmentClaim? claim = null, BodaccMandateCollection? bodacc = null,
         CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null,
         SenateHearingCollection? senateHearing = null, CheckBatchSupport? checkUnchangedSupport = null,
         bool requireGroupeSosCorrection = false, byte[]? documentaryInput = null,
         long[]? documentaryPremiseObservationIds = null, AnalysisBinding? analysis = null)
     {
+        var bodaccPositionId = bodacc?.PositionObservationId;
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
 
@@ -405,6 +408,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (analysis is not null && binding is not { ResponseCurrent: true })
             return new SnapshotResult(null, revision, "superseded", 0);
 
+        if (bodacc is { Attestation: { } attestation } &&
+            await BodaccMandateStaging.HasWithdrawnNoticeAsync(connection, transaction, attestation, cancellationToken))
+            return new SnapshotResult(null, revision, "withdrawn", 0);
+        if (bodacc is { Attestation: null, ExplicitDeparture: false, PositionObservationId: { } unresolvedPositionId } &&
+            await BodaccMandateStaging.HasConfirmedCheckAsync(connection, transaction, unresolvedPositionId, cancellationToken))
+            return new SnapshotResult(null, revision, "preserved-current-edition", 0);
+
         if (supportingEvidence is { } support && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             EvidenceIsCurrent, new { support.ObservationId, support.RequestKey, support.OpinionOn, snapshot.Document.Url }, transaction,
             cancellationToken: cancellationToken)))
@@ -449,7 +459,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (binding is { ReusableBatchId: { } reusableBatch, ReusableRevision: { } reusableRevision })
             return await CommitResultAsync(new SnapshotResult(reusableBatch, reusableRevision, "unchanged", 0));
 
-        if (analysis is { Publishes: true } &&
+        if (analysis is { Publishes: true } && snapshot.Source != CanonicalBodaccMandates.Source &&
             await analysis.CheckPublicationAsync(connection, transaction, revision, cancellationToken) is { } publication)
             return publication;
 
@@ -733,7 +743,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var count = withdrawalsOnly ? 0 : await write(connection, transaction, id, previous, cancellationToken);
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
-        if (publishesAnalysis && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+        if (publishesAnalysis && bodacc is null && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT EXISTS (SELECT FROM ingestion.position_observation WHERE batch_id = @id)", new { id }, transaction,
             cancellationToken: cancellationToken)))
             return new SnapshotResult(null, revision, "withdrawn", 0);

@@ -39,7 +39,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         WHERE @DocumentAnalysis AND (request.continuation IS NOT NULL OR request.lease_token IS NOT NULL)
           AND (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
               (request.kind, request.request_key, request.input_revision, request.documentary_generation)
-          AND (binding.input_document_id = request.input_revision OR EXISTS (
+          AND (binding.input_document_id = request.input_revision OR binding.kind = 'bodacc' OR EXISTS (
               SELECT FROM read_model.prevention_proof AS proof WHERE proof.id = binding.catalogue_observation_id))
           AND binding.withdrawn_at IS NULL AND attempt.payload_redacted_at IS NULL
           AND CASE WHEN request.continuation IS NOT NULL THEN attempt.id::text = request.continuation

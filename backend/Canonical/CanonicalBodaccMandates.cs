@@ -1,16 +1,24 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
 
 internal sealed record BodaccMandateCollection(string Outcome, long? PositionObservationId, DateTimeOffset CollectedAt,
-    BiographyOrganizationAttestation? Attestation, IReadOnlyList<string>? CorrectedNoticeIds = null);
+    BiographyOrganizationAttestation? Attestation, bool ExplicitDeparture = false);
 
-internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttpClientFactory clients, TimeProvider clock)
+internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttpClientFactory clients, TimeProvider clock,
+    MobilityReadingPilot project, MobilityResponsesClient responses, DocumentResponsesRun reading,
+    DocumentAnalysisStore analyses, SnapshotStore snapshots) : IEnrichmentProvider
 {
     internal const string Source = "bodacc";
+    internal const string CatalogueUrl = "https://www.bodacc.fr/explore/dataset/annonces-commerciales/";
     internal static string[] EligibilityTitles => HatvpBodaccTitles.Eligible;
+    public string Kind => Source;
 
     // The overlap is guaranteed even when the HATVP dates only specify a month or year.
     internal const string EligibleMandates = """
@@ -51,43 +59,160 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
           AND bounds.from_day > DATE '0001-01-01' AND bounds.from_day < bounds.through_day AND bounds.through_day <= @today
         """;
 
-    public async Task<BodaccMandateCollection> CollectAsync(string positionKey, CancellationToken token)
+    public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
         var collectedAt = clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(collectedAt.UtcDateTime);
         MandateRow? mandate;
+        NoticeEdition[] prior;
+        bool withdrawn;
         await using (var connection = await dataSource.OpenConnectionAsync(token))
         {
-            mandate = await connection.QuerySingleOrDefaultAsync<MandateRow>(new CommandDefinition($"""
+            using var state = await connection.QueryMultipleAsync(new CommandDefinition($"""
                 SELECT PositionObservationId, GivenName, FamilyName, OrganizationName, Title, FromDay, ThroughDay,
                        DeclaredStart, DeclaredEnd
                 FROM ({EligibleMandates}) AS eligible
-                WHERE eligible.PositionKey = @positionKey
-                """, new { positionKey, titles = EligibilityTitles, today = DateOnly.FromDateTime(collectedAt.UtcDateTime) },
+                WHERE eligible.PositionKey = @RequestKey;
+                SELECT document.external_id AS "Id", document.published_on AS "PublishedOn"
+                FROM ingestion.source_scope AS scope
+                JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
+                    (scope.source, scope.scope, scope.revision)
+                JOIN ingestion.bodacc_mandate_notice AS notice ON notice.batch_id = batch.id
+                JOIN ingestion.document AS document ON document.id = notice.document_id
+                WHERE scope.source = 'bodacc' AND scope.scope = @RequestKey AND document.published_on IS NOT NULL;
+                SELECT knowledge.document_analysis_withdrawn('bodacc', NULL, @RequestKey, NULL, NULL, NULL, NULL)
+                """, new { claim.RequestKey, titles = EligibilityTitles, today },
                 commandTimeout: 2, cancellationToken: token));
+            mandate = await state.ReadSingleOrDefaultAsync<MandateRow>();
+            prior = (await state.ReadAsync<NoticeEdition>()).ToArray();
+            withdrawn = await state.ReadSingleAsync<bool>();
         }
 
+        if (withdrawn)
+            return new EnrichmentResult("withdrawn");
         if (mandate is null)
-        {
-            return new BodaccMandateCollection("ineligible", null, collectedAt, null);
-        }
+            return new EnrichmentResult("ineligible");
 
         using var client = clients.CreateClient(Source);
         var corrections = new SortedSet<string>(StringComparer.Ordinal);
         try
         {
-            var attestation = await BiographyBodaccEvidence.ObserveMandateAsync(client, clock, mandate.GivenName, mandate.FamilyName,
+            if (prior.Length > 0)
+            {
+                await BodaccNotices.NoCorrectionAsync(client, prior.Select(notice => notice.Id).ToArray(),
+                    prior.Min(notice => notice.PublishedOn), today, token, requireComplete: true, reportCorrection: id => corrections.Add(id));
+                await RecordCorrectionsAsync(token);
+            }
+
+            var input = await BiographyBodaccEvidence.CollectMandateAsync(client, clock, mandate.GivenName, mandate.FamilyName,
                 mandate.OrganizationName, HatvpBodaccTitles.Normalize(mandate.Title), mandate.FromDay, mandate.ThroughDay,
-                mandate.DeclaredStart, mandate.DeclaredEnd, token, reportCorrection: id => corrections.Add(id));
-            return new BodaccMandateCollection(attestation is null ? "no-result" : "confirmed", mandate.PositionObservationId,
-                collectedAt, attestation, corrections.Count == 0 ? null : corrections.ToArray());
+                mandate.DeclaredStart, mandate.DeclaredEnd, token);
+            if (input is null || input.Excerpts is { Count: < 2 })
+                return claim.ResumeResponse ? RecoveryInputChanged() : await PublishAsync(default, token);
+            if (input.Excerpts is not { } excerpts)
+                return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
+
+            var candidateIds = excerpts.Select(excerpt => excerpt.Id).ToArray();
+            HashSet<string> excluded;
+            await using (var connection = await dataSource.OpenConnectionAsync(token))
+            {
+                excluded = (await connection.QueryAsync<string>(new CommandDefinition("""
+                    SELECT external_id FROM ingestion.withdrawal
+                    WHERE source = 'bodacc' AND scope = 'document' AND external_id = ANY(@candidateIds)
+                    """, new { candidateIds }, cancellationToken: token))).ToHashSet(StringComparer.Ordinal);
+            }
+            var current = excerpts.Where(excerpt => !excluded.Contains(excerpt.Id)).ToArray();
+            if (current.Length >= 2 && !await BodaccNotices.NoCorrectionAsync(client, current.Select(excerpt => excerpt.Id).ToArray(),
+                current.Min(excerpt => excerpt.DatePublication), today, token, requireComplete: true,
+                reportCorrection: id => corrections.Add(id)))
+            {
+                excluded.UnionWith(corrections);
+                await RecordCorrectionsAsync(token);
+            }
+            if (excluded.Count > 0)
+            {
+                excerpts = current.Where(excerpt => !excluded.Contains(excerpt.Id)).ToArray();
+                input = input with
+                {
+                    Notices = input.Notices.Where(notice => notice.Id is { } id && !excluded.Contains(id)).ToArray(),
+                    Excerpts = excerpts
+                };
+            }
+            if (excerpts.Count < 2)
+                return claim.ResumeResponse ? RecoveryInputChanged() : await PublishAsync(default, token);
+
+            var request = BodaccAdministrationReading.Prepare(responses, excerpts);
+            if (request is null)
+                return new EnrichmentResult("input-too-large");
+            var version = BodaccAdministrationReading.Contract;
+            var fingerprint = request.ComputeSha256();
+            var reuseKey = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{version}:{fingerprint}")));
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+                FormattableString.Invariant($"{mandate.PositionObservationId}:{reuseKey}"))));
+            var inputDocumentId = await analyses.CaptureBodaccInputAsync(claim.RequestKey, mandate.PositionObservationId,
+                sha256, version, collectedAt, token);
+            var binding = new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model, version, "1", "1",
+                null, default, CatalogueUrl, sha256, version,
+                MaySubmit: project.Region is "Europe" or "Global" && project.ProjectId?.StartsWith("proj_", StringComparison.Ordinal) == true
+                    && !string.IsNullOrEmpty(project.ApiKey),
+                InputDocumentId: inputDocumentId, DocumentAliases: excerpts.Select(excerpt => excerpt.Id).ToArray());
+            var result = await reading.ReadAsync(claim, binding, (_, _, _) => Task.FromResult<OpenAiRequest?>(request),
+                async (attempt, response, cancellationToken) =>
+                {
+                    IReadOnlyDictionary<string, BodaccAdministrationFact[]> facts;
+                    try
+                    {
+                        facts = BodaccAdministrationReading.Read(response, excerpts);
+                    }
+                    catch (Exception error) when (error is JsonException or InvalidDataException)
+                    {
+                        return new EnrichmentResult("analysis-invalid-response");
+                    }
+
+                    var assessment = await BiographyBodaccEvidence.ConfirmMandateAsync(client, clock, input, facts,
+                        cancellationToken, id => corrections.Add(id));
+                    await RecordCorrectionsAsync(cancellationToken);
+                    return await PublishAsync(assessment, cancellationToken,
+                        new BodaccAnalysisAdmission(attempt.Id, binding, response));
+                }, token);
+            return result.Outcome == MobilityReadingPilotRun.RecoveryInputChanged ? RecoveryInputChanged() : result;
         }
         catch (BodaccHistoryIncompleteException)
         {
-            return new BodaccMandateCollection("history-incomplete", mandate.PositionObservationId, collectedAt, null,
-                corrections.Count == 0 ? null : corrections.ToArray());
+            await RecordCorrectionsAsync(token);
+            return new EnrichmentResult("history-incomplete", Retryable: true);
+        }
+
+        async Task RecordCorrectionsAsync(CancellationToken cancellationToken)
+        {
+            if (corrections.Count > 0)
+            {
+                await snapshots.RecordBodaccCorrectionsAsync(corrections.ToArray(), cancellationToken);
+                corrections.Clear();
+            }
+        }
+
+        async Task<EnrichmentResult> PublishAsync(BodaccMandateAssessment assessment,
+            CancellationToken cancellationToken, BodaccAnalysisAdmission? analysis = null)
+        {
+            var (attestation, departure) = assessment;
+            var outcome = attestation is null ? "no-result" : "confirmed";
+            var result = new BodaccMandateCollection(outcome, mandate.PositionObservationId, collectedAt, attestation, departure);
+            var stored = await snapshots.AcceptBodaccMandateAsync(claim, result, cancellationToken, analysis);
+            return stored.Outcome switch
+            {
+                "superseded" => new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1)),
+                "preserved-current-edition" => new EnrichmentResult(stored.Outcome, TimeSpan.FromDays(30)),
+                "accepted" or "unchanged" => new EnrichmentResult(outcome, TimeSpan.FromDays(attestation is null ? 90 : 30)),
+                _ => new EnrichmentResult(stored.Outcome)
+            };
         }
     }
 
+    private static EnrichmentResult RecoveryInputChanged() =>
+        new(MobilityReadingPilotRun.RecoveryInputChanged, TimeSpan.FromMinutes(1));
+
+    private sealed record NoticeEdition(string Id, DateOnly PublishedOn);
     private sealed record MandateRow(long PositionObservationId, string GivenName, string FamilyName, string OrganizationName,
         string Title, DateOnly FromDay, DateOnly ThroughDay, string DeclaredStart, string DeclaredEnd);
 }

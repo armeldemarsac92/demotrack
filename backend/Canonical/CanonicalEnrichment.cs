@@ -31,36 +31,6 @@ internal sealed class LegalUnitEnrichment(CanonicalLegalUnits units, SnapshotSto
     }
 }
 
-internal sealed class BodaccMandateEnrichment(CanonicalBodaccMandates mandates, SnapshotStore snapshots) : IEnrichmentProvider
-{
-    public string Kind => CanonicalBodaccMandates.Source;
-
-    public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
-    {
-        var result = await mandates.CollectAsync(claim.RequestKey, token);
-        if (result.CorrectedNoticeIds is { Count: > 0 } corrected)
-            await snapshots.RecordBodaccCorrectionsAsync(corrected, token);
-
-        if (result.PositionObservationId is null)
-            return new EnrichmentResult(result.Outcome);
-        if (result.Outcome == "history-incomplete")
-            return new EnrichmentResult(result.Outcome, Retryable: true);
-
-        var stored = await snapshots.AcceptBodaccMandateAsync(claim, result, token);
-        if (stored.Outcome == "superseded")
-            return new EnrichmentResult(stored.Outcome, TimeSpan.FromMinutes(1));
-        if (stored.Outcome is not ("accepted" or "unchanged"))
-            return new EnrichmentResult(stored.Outcome);
-
-        return result.Outcome switch
-        {
-            "confirmed" => new EnrichmentResult(result.Outcome, TimeSpan.FromDays(30)),
-            "no-result" => new EnrichmentResult(result.Outcome, TimeSpan.FromDays(90)),
-            _ => new EnrichmentResult(result.Outcome, Retryable: true)
-        };
-    }
-}
-
 internal sealed class CanonicalEnrichment(EnrichmentQueue queue, TimeProvider clock, ILogger<CanonicalEnrichment> logger)
 {
     private static readonly TimeSpan ObservationTimeout = TimeSpan.FromSeconds(90);

@@ -103,7 +103,6 @@ internal static class CanonicalHost
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton<EntrepriseConnector>();
         services.AddSingleton<CanonicalLegalUnits>();
-        services.AddSingleton<CanonicalBodaccMandates>();
         services.AddSingleton<HatvpMobilityOpinionConnector>();
         services.AddSingleton<MobilityReadingPilot>();
         services.AddSingleton<MobilityReadingPilotRun>();
@@ -129,7 +128,7 @@ internal static class CanonicalHost
         services.AddSingleton<ParliamentaryAffiliationSearch>();
         services.AddSingleton<EnrichmentQueue>();
         services.AddSingleton<IEnrichmentProvider, LegalUnitEnrichment>();
-        services.AddSingleton<IEnrichmentProvider, BodaccMandateEnrichment>();
+        services.AddSingleton<IEnrichmentProvider, CanonicalBodaccMandates>();
         services.AddSingleton<IEnrichmentProvider, HatvpMobilityOpinionEnrichment>();
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<ConceptDecisionEnrichment>());
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<JorfArchiveMeasures>());
