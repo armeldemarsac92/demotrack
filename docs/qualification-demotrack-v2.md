@@ -232,6 +232,22 @@ La revue en aveugle retrouve huit épisodes exacts avec les identifiants seuls e
 
 Les 35 positions sont conservées en accès restreint, avec zéro événement de projection. Le rejeu d’un avis sans clé conserve le nombre de tentatives, les localisateurs et le coût. Dans une transaction annulée, le retrait d’une observation efface les douze observations et la réponse de son analyse, en conservant la réponse antérieure du même avis, les preuves d’un avis indépendant et les coûts réglés. La CLI a appliqué la migration 331 sur la base pilote de qualification. Les relevés et la variante expérimentale sont archivés dans `hatvp-single-line-citations-qualification.tar.gz`.
 
+### Preuves rattachées aux attributs
+
+Sur les mêmes huit avis, la variante demande au modèle de désigner les lignes qui étayent le titulaire, le rôle, l’organisme, la modalité, les bornes et le type. Les extraits et les options de type archivés sont identiques dans les trois lectures. Les deux nouveaux passages utilisent Luna à effort faible et Sol à effort élevé avec `store: false`. La comparaison en aveugle évalue si l’ensemble des lignes citées suffit à établir chaque position. Elle réévalue également la variante précédente, dont la revue à deux sorties avait retenu 16 propositions.
+
+| Mesure sur huit avis | Identifiants de ligne, Luna | Preuves par attribut, Luna | Preuves par attribut, Sol |
+|---|---:|---:|---:|
+| Positions exactes | 13/35 | 22/35 | 34/35 |
+| Épisodes de référence retrouvés | 13/34 | 22/34 | 34/34 |
+| Positions avec preuve insuffisante | 19 | 9 | 0 |
+| Citations localisées | 131/131 | 134/134 | 147/147 |
+| Coût fournisseur | 0,0118935 USD | 0,0134533 USD | 0,337250 USD |
+
+Sol couvre les 34 épisodes de référence. Une position supplémentaire reste incertaine. La précision stricte est de 97,14 %, sous le seuil de 98 %. Les références par attribut sont présentes sur 30 positions avec Luna et 35 avec Sol. Une vérification ciblée de 16 positions sur deux avis relève 13 rattachements du titulaire à une ligne insuffisante et deux incertains parmi les positions des deux modèles réunies. La lisibilité d’une citation et son attribution à un champ ne suffisent donc pas à établir ce champ. [Tarifs OpenAI](https://developers.openai.com/api/docs/pricing)
+
+Les 70 propositions sont stockées en accès restreint, avec zéro événement de projection. Les 36 tests du lecteur passent. Le rejeu sans clé d’une réponse Sol conserve les localisateurs et le coût. Dans une transaction annulée, le retrait de cette réponse efface ses treize observations et la réponse brute, en conservant les deux autres lectures du même avis, les observations d’un avis indépendant, la publication pilote et les coûts réglés. Les mesures et la variante expérimentale sont archivées dans `hatvp-field-evidence-qualification.tar.gz`.
+
 ### Série difficile
 
 Huit avis distincts de la cohorte représentative ont été sélectionnés à partir de leurs particularités documentaires. Les deux annotations, figées avant les appels, concordent sur 29 fonctions exercées et douze projets. Le lecteur 41 a retrouvé trois épisodes sur le périmètre commun. Responses a retrouvé 39 des 41 épisodes. Il a omis deux mandats municipaux et isolé en une position supplémentaire une mission déjà comprise dans la fonction. Il a aussi donné un statut ministériel erroné, confondu l’employeur prévu avec l’organisme porteur d’un fonds et attribué des dates individuelles quand la pièce ne donnait que les bornes d’une succession.
