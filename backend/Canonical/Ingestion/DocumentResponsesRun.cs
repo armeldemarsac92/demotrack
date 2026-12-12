@@ -8,7 +8,8 @@ internal sealed class DocumentResponsesRun(MobilityResponsesClient responses, Do
 {
     public async Task<EnrichmentResult> ReadAsync(EnrichmentClaim claim, DocumentAnalysisInput input,
         Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<OpenAiRequest?>> prepare,
-        Func<DocumentAnalysisAttempt, string, CancellationToken, Task<EnrichmentResult>> accept, CancellationToken token)
+        Func<DocumentAnalysisAttempt, string, CancellationToken, Task<EnrichmentResult>> accept, CancellationToken token,
+        ResponsesDestination? destination = null, Func<bool>? stillAuthorized = null)
     {
         var start = await analyses.BeginAsync(claim, input, prepare, token);
         switch (start.Kind)
@@ -37,7 +38,28 @@ internal sealed class DocumentResponsesRun(MobilityResponsesClient responses, Do
 
         var attempt = start.Attempt ?? throw new InvalidOperationException("Tentative OpenAI absente.");
         if (start.Kind == DocumentAnalysisStartKind.Submit)
-            return await SubmitAsync(attempt, claim, input, accept, token);
+        {
+            if (stillAuthorized is not null)
+            {
+                const string outcome = "transfer-pending";
+                var authorized = false;
+                try
+                {
+                    authorized = await analyses.MaySubmitAsync(attempt.Id, claim, input, token) && stillAuthorized();
+                }
+                finally
+                {
+                    if (!authorized)
+                    {
+                        using var persist = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        await analyses.RecordFailureAsync(attempt.Id, outcome, retryable: true, persist.Token);
+                    }
+                }
+                if (!authorized)
+                    return new EnrichmentResult(outcome, TimeSpan.FromDays(1));
+            }
+            return await SubmitAsync(attempt, claim, input, accept, token, destination);
+        }
 
         return attempt.ResponseJson is { } responseJson
             ? await accept(attempt, responseJson, token)
@@ -46,12 +68,12 @@ internal sealed class DocumentResponsesRun(MobilityResponsesClient responses, Do
 
     private async Task<EnrichmentResult> SubmitAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
         DocumentAnalysisInput input, Func<DocumentAnalysisAttempt, string, CancellationToken, Task<EnrichmentResult>> accept,
-        CancellationToken token)
+        CancellationToken token, ResponsesDestination? destination)
     {
         MobilityResponsesReply reply;
         try
         {
-            reply = await responses.CreateAsync(attempt.Id, attempt.RequestJson, token);
+            reply = await responses.CreateAsync(attempt.Id, attempt.RequestJson, token, destination);
         }
         catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.NameResolutionError)
         {
@@ -105,7 +127,7 @@ internal sealed class DocumentResponsesRun(MobilityResponsesClient responses, Do
                 if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                 {
                     usageJson = usage.GetRawText();
-                    cost = responses.Cost(usage);
+                    cost = responses.Cost(usage, input.Model, destination);
                 }
             }
         }

@@ -121,6 +121,7 @@ internal static class CanonicalHost
                 .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddSingleton<EmployerAffiliationConnector>();
         services.AddSingleton<AssembleeHearingConnector>();
+        services.AddSingleton<AssembleeHearingAnalysisEnrichment>();
         services.AddSingleton<SenatHearingObservations>();
         services.AddSingleton<SenateHearingAnalysisEnrichment>();
         services.AddSingleton<EcologieBiographyAnalysisEnrichment>();
@@ -137,6 +138,7 @@ internal static class CanonicalHost
         services.AddSingleton<IEnrichmentProvider, SenateAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<SenateHearingAnalysisEnrichment>());
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<EcologieBiographyAnalysisEnrichment>());
+        services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<AssembleeHearingAnalysisEnrichment>());
         services.AddSingleton<IEnrichmentProvider, AssembleeAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider, GroupeSosAffiliationEnrichment>();
         services.AddSingleton<CanonicalEnrichment>();

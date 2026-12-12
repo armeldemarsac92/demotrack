@@ -10,16 +10,11 @@ internal static class AssembleeHearingObservations
     private const string MappingVersion = "rules:7";
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
-    public static ObservationSnapshot BuildSnapshot(AssembleeHearingReportRead result)
+    public static ObservationSnapshot BuildSnapshot(AssembleeHearingReportRead result, string? analysisContract = null)
     {
         var (report, source, affiliations) = result;
-        if (report.PublishedAt is not { } publishedAt)
-            throw new InvalidDataException($"Le rapport {report.Key} n’indique aucune date de publication web.");
-
-        var publishedOn = AssembleeHearingConnector.CivilDate(publishedAt);
-        var metadata = Hash(publishedAt.ToString("O", CultureInfo.InvariantCulture) + "\n" + report.Title);
-        var document = new ObservationDocument(report.Key, $"{MappingVersion}:{metadata}", source.Producer, report.Title, source.Url,
-            source.License, DateTimeOffset.Parse(source.CollectedAt, CultureInfo.InvariantCulture), publishedOn, source.Sha256);
+        var document = ReadDocument(report, source, analysisContract);
+        var publishedOn = document.PublishedOn;
         var observations = new List<Observation>();
         var people = new HashSet<string>(StringComparer.Ordinal);
         var organizations = new HashSet<string>(StringComparer.Ordinal);
@@ -57,7 +52,20 @@ internal static class AssembleeHearingObservations
         }
 
         return new ObservationSnapshot(AssembleeHearingConnector.Source, document, observations, affiliations.Count, 0,
-            NoMinimumCoverage, PublicationScope: report.Key);
+            NoMinimumCoverage, PublicationScope: report.Key,
+            DocumentWithdrawalAliases: analysisContract is not null ? [document.Url] : null);
+    }
+
+    internal static ObservationDocument ReadDocument(AssembleeHearingReport report, SourceDocument source,
+        string? analysisContract)
+    {
+        if (report.PublishedAt is not { } publishedAt)
+            throw new InvalidDataException($"Le rapport {report.Key} n’indique aucune date de publication web.");
+
+        var publishedOn = AssembleeHearingConnector.CivilDate(publishedAt);
+        var metadata = Hash(publishedAt.ToString("O", CultureInfo.InvariantCulture) + "\n" + report.Title);
+        return new ObservationDocument(report.Key, analysisContract ?? $"{MappingVersion}:{metadata}", source.Producer, report.Title, source.Url,
+            source.License, DateTimeOffset.Parse(source.CollectedAt, CultureInfo.InvariantCulture), publishedOn, source.Sha256);
     }
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

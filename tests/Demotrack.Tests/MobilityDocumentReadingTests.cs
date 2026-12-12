@@ -182,6 +182,34 @@ public sealed class MobilityDocumentReadingTests
         Assert.Equal(multiplier * 0.00601m, client.Cost(usage.RootElement));
     }
 
+    [Theory]
+    [InlineData("Global", "terra-standard-2026-12-12")]
+    [InlineData("Europe", "terra-standard-eu-2026-12-12")]
+    public void Document_responses_selects_terra_at_the_regional_price(string region, string version)
+    {
+        using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=demotrack_qualification");
+        var settings = ApprovalSettings(Document());
+        settings["Canonical:MobilityReadingPilot:Region"] = region;
+        var pilot = new MobilityReadingPilot(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), dataSource);
+        var client = new MobilityResponsesClient(services.GetRequiredService<IHttpClientFactory>(), pilot, TimeProvider.System);
+        var schema = MobilityDocumentReading.BuildSchema([]);
+        var sol = Assert.IsType<OpenAiRequest>(client.PrepareDocument("Read the excerpt", "Excerpt", "positions", schema,
+            "Test document", "Test excerpt"));
+        var terra = Assert.IsType<OpenAiRequest>(client.PrepareDocument("Read the excerpt", "Excerpt", "positions", schema,
+            "Test document", "Test excerpt", model: MobilityResponsesClient.TerraModel));
+        using var usage = JsonDocument.Parse("""
+            {"input_tokens":1000,"input_tokens_details":{"cached_tokens":600,"cache_write_tokens":300},"output_tokens":500}
+            """);
+        var multiplier = region == "Europe" ? 1.10m : 1m;
+
+        Assert.Equal(sol.Json.Replace("\"gpt-6.2-sol\"", "\"gpt-6.1-terra\"", StringComparison.Ordinal), terra.Json);
+        Assert.Equal(version, terra.PricingVersion);
+        Assert.Equal(multiplier * (0.04m + (Encoding.UTF8.GetByteCount(terra.Json) + 8192) * 0.00000125m),
+            terra.MaximumCostUsd);
+        Assert.Equal(multiplier * 0.003005m, client.Cost(usage.RootElement, MobilityResponsesClient.TerraModel));
+    }
+
     [Fact]
     public void Excerpt_transfer_numbers_only_approved_lines_and_keeps_the_approval_and_reuse_identity()
     {

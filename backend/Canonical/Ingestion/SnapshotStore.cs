@@ -483,7 +483,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 transaction, cancellationToken: cancellationToken)))
             return new SnapshotResult(null, revision, "preserved-current-edition", 0);
 
-        if (snapshot.Source == SenatHearingObservations.Source && analysis is null &&
+        if (snapshot.Source is (SenatHearingObservations.Source or AssembleeHearingConnector.Source) && analysis is null &&
             await connection.QuerySingleAsync<bool>(new CommandDefinition("""
                 SELECT EXISTS (
                     SELECT FROM ingestion.source_scope AS current
@@ -495,14 +495,18 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 ) OR EXISTS (
                     SELECT FROM knowledge.enrichment_request AS request
                     JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
-                    WHERE (request.kind, request.request_key) = (@Source, @scope) AND captured.sha256 = @Sha256
-                      AND starts_with(captured.version, 'analysis-input:' || @verbatimContract || ':')
+                    WHERE (request.kind, request.request_key) = (@Source, @scope)
+                      AND ((@Source = @assemblySource AND (starts_with(captured.version, 'analysis-input:' || @assemblyContract || ':')
+                            OR captured.version = 'observed-edition:' || @assemblyContract))
+                        OR (captured.sha256 = @Sha256 AND starts_with(captured.version, 'analysis-input:' || @verbatimContract || ':')))
                 )
                 """, new
             {
                 snapshot.Source,
                 scope,
                 document.Sha256,
+                assemblySource = AssembleeHearingConnector.Source,
+                assemblyContract = AssembleeHearingAnalysisEnrichment.Contract,
                 verbatimContract = SenateHearingAnalysisEnrichment.VerbatimOrganizationContract
             }, transaction, cancellationToken: cancellationToken)))
             return new SnapshotResult(null, revision, "preserved-current-edition", 0);

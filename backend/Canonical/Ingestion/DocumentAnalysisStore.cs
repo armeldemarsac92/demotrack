@@ -37,6 +37,8 @@ internal sealed record DocumentAnalysisAttempt(Guid Id, string RequestJson, stri
 
 internal sealed record DocumentAnalysisStart(DocumentAnalysisStartKind Kind, DocumentAnalysisAttempt? Attempt = null);
 
+internal sealed record CapturedAnalysisInput(string? Payload);
+
 internal sealed record SenateAnalysisCapture(string Mode, string Selector, string? ArchiveSession, string ExecutionOrigin);
 
 internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
@@ -45,7 +47,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     public const string BatchPendingOutcome = "openai-batch-pending";
     internal static bool IsDocumentAnalysis(string kind) =>
         kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source or JorfConnector.Source
-            or CanonicalBodaccMandates.Source or EcologieBiographyConnector.Source;
+            or CanonicalBodaccMandates.Source or EcologieBiographyConnector.Source or AssembleeHearingConnector.Source;
 
     public async Task<long> CaptureBodaccInputAsync(string requestKey, long positionObservationId, string sha256,
         string version, DateTimeOffset collectedAt, CancellationToken token)
@@ -71,13 +73,12 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         }, cancellationToken: token));
     }
 
-    public async Task<string> QueueSenateDocumentAsync(ObservationDocument document, string[] aliases,
+    public async Task<string> QueueDocumentAsync(string kind, ObservationDocument document, string[] aliases,
         byte[] fingerprint, CollectionLease? collectionLease, CancellationToken token,
-        SenateAnalysisCapture? capture = null)
+        SenateAnalysisCapture? capture = null, string? analysisInput = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
-        const string kind = SenatHearingObservations.Source;
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.source (key) VALUES (@kind) ON CONFLICT DO NOTHING;
             SELECT revision FROM ingestion.source WHERE key = @kind FOR NO KEY UPDATE;
@@ -90,7 +91,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             return "withdrawn";
 
         var (_, outcome) = await QueueCapturedDocumentAsync(connection, transaction, kind, document, fingerprint,
-            collectionLease, token, capture: capture);
+            collectionLease, token, analysisInput, capture);
         await transaction.CommitAsync(token);
         return outcome;
     }
@@ -161,7 +162,53 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         return (queued.Id, queued.Queued ? "analysis-queued" : "unchanged");
     }
 
+    internal async Task InvalidateCaptureAsync(string kind, ObservationDocument observed, CollectionLease? collectionLease,
+        CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            SELECT revision FROM ingestion.source WHERE key = @kind FOR NO KEY UPDATE;
+            WITH correction AS (
+                INSERT INTO ingestion.document AS latest
+                    (source, external_id, version, producer, title, url, license, collected_at, sha256)
+                SELECT @kind, @ExternalId, 'observed-edition:' || @Version, @Producer, @Title, @Url, @License, @CollectedAt, @Sha256
+                FROM knowledge.enrichment_request AS request
+                JOIN ingestion.document AS pending ON (pending.source, pending.id) = (request.kind, request.input_revision)
+                WHERE (request.kind, request.request_key) = (@kind, @ExternalId)
+                  AND pending.sha256 <> @Sha256 AND pending.collected_at <= @CollectedAt
+                ON CONFLICT (source, external_id, version, sha256) DO UPDATE
+                SET collected_at = GREATEST(latest.collected_at, EXCLUDED.collected_at)
+                RETURNING id
+            )
+            UPDATE knowledge.enrichment_request AS request
+            SET input_revision = correction.id, documentary_generation = request.documentary_generation + 1,
+                documentary_input = NULL, outcome = 'transfer-pending', next_attempt_at = NULL,
+                lease_token = NULL, lease_expires_at = NULL, continuation = NULL,
+                analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
+            FROM correction
+            WHERE (request.kind, request.request_key) = (@kind, @ExternalId);
+            """, new { kind, observed.ExternalId, observed.Version, observed.Producer, observed.Title, observed.Url,
+                observed.License, observed.Sha256, observed.CollectedAt }, transaction, cancellationToken: token));
+        if (collectionLease is not null)
+            await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, token);
+        await transaction.CommitAsync(token);
+    }
+
     private sealed record CapturedRequest(long Id, bool Queued);
+
+    internal async Task<CapturedAnalysisInput?> ReadCapturedInputAsync(EnrichmentClaim claim, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleOrDefaultAsync<CapturedAnalysisInput>(new CommandDefinition("""
+            SELECT captured.analysis_input::text AS "Payload"
+            FROM knowledge.enrichment_request AS request
+            JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
+            WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation, request.lease_token) =
+                (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @LeaseToken)
+              AND captured.external_id = @RequestKey
+            """, claim, cancellationToken: token));
+    }
 
     internal async Task<SenateAnalysisCapture?> ReadSenateCaptureAsync(EnrichmentClaim claim,
         CancellationToken token)
@@ -186,7 +233,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         var supported = claim.Kind switch
         {
             HatvpMobilityOpinionObservations.Source => input.CatalogueObservationId.HasValue && input.InputDocumentId is null,
-            SenatHearingObservations.Source or JorfConnector.Source =>
+            SenatHearingObservations.Source or JorfConnector.Source or AssembleeHearingConnector.Source =>
                 input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
                 && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 },
             EcologieBiographyConnector.Source =>
@@ -392,6 +439,25 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             await transaction.CommitAsync(token);
         return result.Attempt is not null && input.BatchProjectId is not null
             ? result with { Kind = DocumentAnalysisStartKind.BatchPending } : result;
+    }
+
+    internal async Task<bool> MaySubmitAsync(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
+        CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM knowledge.enrichment_request AS request
+                JOIN knowledge.document_analysis_binding AS binding
+                    ON (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
+                        (request.kind, request.request_key, request.input_revision, request.documentary_generation)
+                WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation, request.lease_token) =
+                        (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @LeaseToken)
+                  AND request.lease_expires_at > statement_timestamp() AND request.documentary_input = @DocumentaryInput
+                  AND binding.attempt_id = @attemptId AND binding.withdrawn_at IS NULL
+            )
+            """, new { attemptId, claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration,
+                claim.LeaseToken, input.DocumentaryInput }, cancellationToken: token));
     }
 
     public async Task<bool> RecordResponseAsync(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,

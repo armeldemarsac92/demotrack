@@ -9,6 +9,8 @@ internal sealed record ParliamentarySearchPage<TReport, TCursor>(
     IReadOnlyList<TReport> Reports, bool Incomplete, TCursor? Next = null)
     where TCursor : class;
 
+internal sealed record PublishedHearingMatch(string Scope, bool? MentionsLead);
+
 internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource, SnapshotStore snapshots)
 {
     public async Task<EnrichmentResult> ObserveAsync<TReport, TCursor>(
@@ -17,7 +19,9 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
             Task<ParliamentarySearchPage<TReport, TCursor>>> search,
         Func<TReport, CancellationToken, Task<ObservationSnapshot?>> read,
         Func<ObservationSnapshot, TReport, EnrichmentClaim, DocumentarySearchInput?, CancellationToken, Task<SnapshotResult>> accept,
-        CancellationToken token) where TCursor : class
+        CancellationToken token,
+        Func<TReport, ProfessionalAffiliationSearchLead, CancellationToken, Task<PublishedHearingMatch?>>? readPublished = null)
+        where TCursor : class
     {
         var lead = await ProfessionalAffiliationSearchLead.ReadAsync(dataSource, claim.RequestKey, token);
         if (lead is null)
@@ -40,6 +44,17 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
             ObservationSnapshot? snapshot;
             try
             {
+                if (readPublished is not null && await readPublished(report, lead, token) is { } published)
+                {
+                    if (published.MentionsLead is true)
+                        mentionedScopes.Add(published.Scope);
+                    else if (published.MentionsLead is false)
+                        mentionedScopes.Remove(published.Scope);
+                    else
+                        incomplete = true;
+                    continue;
+                }
+
                 snapshot = await read(report, token);
             }
             catch (Exception error) when (error is InvalidDataException or HttpRequestException

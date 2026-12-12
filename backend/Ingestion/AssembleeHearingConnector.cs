@@ -128,24 +128,75 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
-        var url = observed.HtmlUrl;
-        var bytes = await DownloadAsync(url, MaxReportBytes, timeout.Token, "text/html");
-        if (!HasCompleteHtml(bytes))
+        var (html, source) = await ReadEditionAsync(observed, timeout.Token);
+        using (html)
         {
-            throw new InvalidDataException("Le document HTML de l’Assemblée est incomplet.");
+            var affiliations = ReadAffiliations(html, reportKey, timeout.Token);
+            if (ReportKey().Match(reportKey).Groups["kind"].Value == "RINF")
+                affiliations = [.. affiliations, .. ReadExplicitGroupAffiliations(html, reportKey, timeout.Token)];
+            return new AssembleeHearingReportRead(observed, source, affiliations);
         }
+    }
+
+    internal async Task<AssembleeHearingAnalysisInput> ReadForAnalysisAsync(AssembleeHearingReport report,
+        string approvedSha256, string anchor, IReadOnlySet<int> approvedParagraphs, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        var (html, source) = await ReadEditionAsync(report, timeout.Token);
+        using (html)
+        {
+            if (source.Sha256 != approvedSha256)
+                return new(report, source, []);
+
+            var section = $"{report.Key}#{anchor} / annexe ";
+            var matches = ReadHearingAppendices(html, report.Key, timeout.Token)
+                .Where(appendix => appendix.Locator.StartsWith(section, StringComparison.Ordinal)).Take(2).ToArray();
+            if (matches is not [var matched])
+                return new(report, source, []);
+
+            var paragraphs = new List<AssembleeHearingParagraph>(approvedParagraphs.Count);
+            var ordinal = 0;
+            foreach (var (_, text, locator) in ReadHearingBlocks(matched, timeout.Token))
+            {
+                if (SectionBoundaryLabel().IsMatch(text))
+                    break;
+                if (locator is not null && approvedParagraphs.Contains(++ordinal))
+                    paragraphs.Add(new(ordinal, locator, text));
+                if (paragraphs.Count == approvedParagraphs.Count)
+                    break;
+            }
+
+            return new(report, source, paragraphs.Count == approvedParagraphs.Count ? paragraphs.ToArray() : []);
+        }
+    }
+
+    private async Task<(IDocument Html, SourceDocument Source)> ReadEditionAsync(AssembleeHearingReport report,
+        CancellationToken token)
+    {
+        var url = report.HtmlUrl;
+        var collectedAt = clock.GetUtcNow();
+        var bytes = await DownloadAsync(url, MaxReportBytes, token, "text/html");
+        if (!HasCompleteHtml(bytes))
+            throw new InvalidDataException("Le document HTML de l’Assemblée est incomplet.");
 
         using var stream = new MemoryStream(bytes);
-        using var html = await new HtmlParser().ParseDocumentAsync(stream, timeout.Token);
-        ValidateReportCover(html, observed);
+        var html = await new HtmlParser().ParseDocumentAsync(stream, token);
+        try
+        {
+            ValidateReportCover(html, report);
+        }
+        catch
+        {
+            html.Dispose();
+            throw;
+        }
+
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        var source = new SourceDocument($"{Source}:{reportKey}:{hash}", "Assemblée nationale", "Rapports et avis parlementaires",
-            reportKey, url.AbsoluteUri, observed.Title, clock.GetUtcNow().ToString("O"), observed.PublishedAt?.ToString("O"),
-            $"{reportKey}.html", "Licence ouverte Etalab", hash);
-        var affiliations = ReadAffiliations(html, reportKey, timeout.Token);
-        if (ReportKey().Match(reportKey).Groups["kind"].Value == "RINF")
-            affiliations = [.. affiliations, .. ReadExplicitGroupAffiliations(html, reportKey, timeout.Token)];
-        return new AssembleeHearingReportRead(observed, source, affiliations);
+        var source = new SourceDocument($"{Source}:{report.Key}:{hash}", "Assemblée nationale", "Rapports et avis parlementaires",
+            report.Key, url.AbsoluteUri, report.Title, collectedAt.ToString("O"), report.PublishedAt?.ToString("O"),
+            $"{report.Key}.html", "Licence ouverte Etalab", hash);
+        return (html, source);
     }
 
     internal static bool IsReportKey(string? key) => key is not null && ReportKey().IsMatch(key);
@@ -651,3 +702,9 @@ internal sealed record AssembleeHearingReportRead(AssembleeHearingReport Report,
     IReadOnlyList<AssembleeHearingAffiliation> Affiliations);
 
 internal sealed record AssembleeHearingAffiliation(string Organization, string RawName, string Role, string Locator, string Excerpt);
+
+
+internal sealed record AssembleeHearingAnalysisInput(AssembleeHearingReport Report, SourceDocument Document,
+    AssembleeHearingParagraph[] Paragraphs);
+
+internal sealed record AssembleeHearingParagraph(int Number, string Locator, string Text);

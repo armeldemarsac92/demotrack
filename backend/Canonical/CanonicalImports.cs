@@ -19,7 +19,8 @@ internal sealed partial class CanonicalImports(
     ParliamentVoteObservations ballots, ParliamentAmendmentObservations amendments,
     JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
     CanonicalHatvpParliamentIdentity hatvpParliament, IdentityProjection projection, CanonicalHatvpMunicipalRegistry municipalRegistry,
-    CanonicalRneObservations rne, AssembleeHearingConnector hearings, SenatHearingObservations senateHearings,
+    CanonicalRneObservations rne, AssembleeHearingConnector hearings, AssembleeHearingAnalysisEnrichment assemblyAnalysis,
+    SenatHearingObservations senateHearings,
     SenateHearingAnalysisEnrichment senateAnalysis, EcologieBiographyAnalysisEnrichment ecologieAnalysis,
     FranceInvestStudiesConnector franceInvest, GroupeSosNewsConnector groupeSos, JorfArchiveMeasures jorfMeasures,
     ILogger<CanonicalImports> logger)
@@ -201,8 +202,9 @@ internal sealed partial class CanonicalImports(
             SnapshotResult result;
             try
             {
-                var read = await hearings.ReadReportAsync(report.Key, report, token);
-                result = await store.AcceptAsync(AssembleeHearingObservations.BuildSnapshot(read), token, lease);
+                result = await assemblyAnalysis.QueueAsync(report, lease, token) ??
+                    await store.AcceptAsync(AssembleeHearingObservations.BuildSnapshot(
+                        await hearings.ReadReportAsync(report.Key, report, token)), token, lease);
             }
             catch (Exception error) when (error is InvalidDataException
                 or HttpRequestException { StatusCode: >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest
@@ -215,6 +217,10 @@ internal sealed partial class CanonicalImports(
 
             logger.LogInformation("Rapport d’audition {Report} {Outcome}, révision {Revision}. {Count} observations.",
                 report.Key, result.Outcome, result.Revision, result.Observations);
+            if (published.Count == 1 && !catalogueError)
+                return result;
+
+            failed |= result.Outcome is "transfer-pending" or "input-too-large";
             accepted |= result.Outcome == "accepted";
             if (result.BatchId is not null && result.Revision >= summary.Revision)
                 summary = summary with { BatchId = result.BatchId, Revision = result.Revision };

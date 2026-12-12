@@ -80,7 +80,7 @@ internal sealed partial class SnapshotStore
         {
             HatvpMobilityOpinionObservations.Source => input.CatalogueObservationId.HasValue &&
                 snapshot.Document.ExternalId == $"{claim.Kind}:{claim.RequestKey}",
-            SenatHearingObservations.Source => input.InputDocumentId == claim.InputRevision &&
+            SenatHearingObservations.Source or AssembleeHearingConnector.Source => input.InputDocumentId == claim.InputRevision &&
                 snapshot.Document.ExternalId == claim.RequestKey && input.DocumentAliases is { } aliases &&
                 snapshot.DocumentWithdrawalAliases is { } expected && aliases.SequenceEqual(expected),
             _ => false
@@ -166,21 +166,23 @@ internal sealed partial class SnapshotStore
         AcceptAsync(snapshot, async (connection, transaction, id, previous, cancellationToken) =>
         {
             var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken);
-            if (IsSenateCutover(snapshot, input))
-                await PreserveSenateIdentityLocatorsAsync(connection, transaction, snapshot, id, cancellationToken);
+            if (IsHearingCutover(snapshot, input))
+                await PreserveHearingIdentityLocatorsAsync(connection, transaction, snapshot, id, cancellationToken);
             return count;
         }, token, claim,
             supportingEvidence: input.CatalogueObservationId is { } catalogueObservationId
                 ? new EvidenceCatalogueReference(catalogueObservationId, claim.RequestKey, input.OpinionOn) : null,
             senateHearing: capture is not null ? new(capture.Mode, capture.Selector, capture.ExecutionOrigin)
-                : input.InputDocumentId.HasValue ? new("manual", new Uri(input.ReferenceUrl).AbsolutePath) : null,
+                : snapshot.Source == SenatHearingObservations.Source && input.InputDocumentId.HasValue
+                    ? new("manual", new Uri(input.ReferenceUrl).AbsolutePath) : null,
             analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes));
 
-    private static bool IsSenateCutover(ObservationSnapshot snapshot, DocumentAnalysisInput input) =>
-        snapshot.Source == SenatHearingObservations.Source &&
-        input.ContractVersion == SenateHearingAnalysisEnrichment.VerbatimOrganizationContract;
+    private static bool IsHearingCutover(ObservationSnapshot snapshot, DocumentAnalysisInput input) =>
+        (snapshot.Source, input.ContractVersion) is
+            (SenatHearingObservations.Source, SenateHearingAnalysisEnrichment.VerbatimOrganizationContract) or
+            (AssembleeHearingConnector.Source, AssembleeHearingAnalysisEnrichment.Contract);
 
-    private static Task PreserveSenateIdentityLocatorsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    private static Task PreserveHearingIdentityLocatorsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationSnapshot snapshot, Guid batchId, CancellationToken token) =>
         connection.ExecuteAsync(new CommandDefinition("""
             UPDATE ingestion.observation AS next SET locator = proof.locator
@@ -339,9 +341,9 @@ internal sealed partial class SnapshotStore
         public async Task<SnapshotResult?> CheckPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
             ObservationSnapshot snapshot, long sourceRevision, CancellationToken token)
         {
-            // A Senate cutover needs the same public observations on the same document. Position locators
+            // A hearing cutover needs the same public observations on the same document. Position locators
             // may add passages. Person and organization locators are copied from that edition on acceptance.
-            var proposed = IsSenateCutover(snapshot, input)
+            var proposed = IsHearingCutover(snapshot, input)
                 ? snapshot.Observations.Select(observation => observation.Evidence).ToArray() : null;
             var parameters = new DynamicParameters(Parameters());
             parameters.Add("proofKeys", proposed?.Select(proof => proof.ExternalId).ToArray());

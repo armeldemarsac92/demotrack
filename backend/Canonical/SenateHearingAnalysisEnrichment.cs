@@ -62,7 +62,7 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
             return null;
         var (prepared, outcome) = await PrepareAsync(approval, null, token);
         if (prepared is not null)
-            outcome = await analyses.QueueSenateDocumentAsync(prepared.Source.Document, prepared.Aliases, prepared.Fingerprint,
+            outcome = await analyses.QueueDocumentAsync(Kind, prepared.Source.Document, prepared.Aliases, prepared.Fingerprint,
                 collectionLease, token, prepared.Contract == VerbatimOrganizationContract
                     ? new SenateAnalysisCapture("manual", selector, null, CaptureOrigin(collectionLease)) : null);
         return new SnapshotResult(null, 0, outcome, 0);
@@ -78,7 +78,7 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
 
         var (prepared, outcome) = Prepare(approval, source);
         if (prepared is not null)
-            outcome = await analyses.QueueSenateDocumentAsync(prepared.Source.Document, prepared.Aliases, prepared.Fingerprint,
+            outcome = await analyses.QueueDocumentAsync(Kind, prepared.Source.Document, prepared.Aliases, prepared.Fingerprint,
                 collectionLease, token, new SenateAnalysisCapture("catalogue", report.Url.AbsoluteUri,
                     report.ArchivedDeposit?.Session, CaptureOrigin(collectionLease)));
         return new SnapshotResult(null, 0, outcome, 0);

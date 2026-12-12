@@ -296,6 +296,40 @@ public sealed class AssembleeHearingConnectorTests
         Assert.Equal("responsable des affaires publiques", affiliation.Role);
     }
 
+    [Fact]
+    public async Task CaptureUsesOnlyApprovedParagraphsOfTheExactAnnex()
+    {
+        const string key = "AVISANR5L17B0101";
+        var html = ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">LISTE DES PERSONNES AUDITIONNÉES</a></p>
+            <p><strong>Agence fictive</strong></p>
+            <p>M. Paul Martin, chef de la mission</p>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            <p>Contributions écrites :</p>
+            <p>M. Louis Brun, directeur</p>
+            """);
+        var raw = Encoding.UTF8.GetBytes(html);
+        var sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(raw));
+        var report = new AssembleeHearingReport(key, "Rapport fictif", new DateOnly(2024, 10, 16),
+            new DateTimeOffset(2024, 10, 18, 20, 0, 0, TimeSpan.FromHours(2)));
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256, "hearing", new HashSet<int> { 1, 3 },
+            CancellationToken.None);
+
+        Assert.NotNull(captured);
+        Assert.Equal(sha256, captured.Document.Sha256);
+        Assert.Collection(captured.Paragraphs,
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(1, $"{key}#hearing / annexe 1 / paragraphe 1",
+                "Agence fictive"), paragraph),
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(3, $"{key}#hearing / annexe 1 / paragraphe 3",
+                "Mme Sarah Laurent, directrice juridique"), paragraph));
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256, "hearing", new HashSet<int> { 5 },
+            CancellationToken.None)).Paragraphs);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, new string('0', 64), "hearing", new HashSet<int> { 1 },
+            CancellationToken.None)).Paragraphs);
+    }
+
     [Theory]
     [InlineData("matching-annex")]
     [InlineData("matching-single-line-title")]
