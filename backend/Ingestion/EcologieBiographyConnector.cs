@@ -31,6 +31,20 @@ internal sealed partial class EcologieBiographyConnector(
 
     public async Task<BiographyCollection> ReadAsync(CancellationToken cancellationToken)
     {
+        var (profiles, received, indexSha256) = await ReadNoticesAsync(ReadProfile, cancellationToken);
+        return new BiographyCollection(profiles, received, indexSha256);
+    }
+
+    internal Task<(IReadOnlyList<Notice> Notices, int Received, string IndexSha256)> CaptureAsync(
+        CancellationToken cancellationToken) => ReadNoticesAsync((link, page) =>
+        {
+            var (section, items) = ReadCareer(link, page);
+            return CaptureNotice(link, page, section, items);
+        }, cancellationToken);
+
+    private async Task<(IReadOnlyList<T> Notices, int Received, string IndexSha256)> ReadNoticesAsync<T>(
+        Func<MinisterLink, Page, T> readNotice, CancellationToken cancellationToken)
+    {
         using var client = clients.CreateClient(Source);
         Page index;
         MinisterLink[] links;
@@ -42,18 +56,18 @@ internal sealed partial class EcologieBiographyConnector(
             activity?.SetTag("source", Source);
             activity?.SetTag("biography.notices", links.Length);
         }
-        var profiles = new List<BiographyProfile>(links.Length);
+        var notices = new List<T>(links.Length);
         foreach (var link in links)
         {
             await Task.Delay(TimeSpan.FromSeconds(1), clock, cancellationToken);
             var page = await ReadPageAsync(client, link.Url, cancellationToken);
             if (page is not null)
             {
-                profiles.Add(ReadNotice(link, page));
+                notices.Add(readNotice(link, page));
             }
         }
 
-        return new BiographyCollection(profiles, links.Length, index.Hash);
+        return (notices, links.Length, index.Hash);
     }
 
     private static MinisterLink[] ReadIndex(string main)
@@ -88,7 +102,7 @@ internal sealed partial class EcologieBiographyConnector(
         return links;
     }
 
-    private BiographyProfile ReadNotice(MinisterLink link, Page page)
+    private static (string Section, string[] Items) ReadCareer(MinisterLink link, Page page)
     {
         if (!MinisterPage().IsMatch(page.Content) || Text(PageTitle().Match(page.Content).Groups[1].Value) != link.Name)
         {
@@ -108,13 +122,25 @@ internal sealed partial class EcologieBiographyConnector(
         }
 
         var section = Text(career[0].Groups[2].Value);
+        return (section, items.Select(item => Text(item.Groups[1].Value)).ToArray());
+    }
+
+    private BiographyProfile ReadProfile(MinisterLink link, Page page)
+    {
+        var (section, items) = ReadCareer(link, page);
         var positions = new List<BiographyPosition>();
-        for (var index = 0; index < items.Count; index++)
+        for (var index = 0; index < items.Length; index++)
         {
-            var item = Text(items[index].Groups[1].Value);
             var locator = $"{section}, élément {index + 1}";
-            positions.AddRange(ReadPositions(item, link.Name, locator));
+            positions.AddRange(ReadPositions(items[index], link.Name, locator));
         }
+        var notice = CaptureNotice(link, page, section, items);
+        return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, notice.Document, notice.UpdatedAt,
+            ConsolidateDocumentedRoles(IdentifyDocumentedAcronyms(positions)).ToArray());
+    }
+
+    private Notice CaptureNotice(MinisterLink link, Page page, string section, IReadOnlyList<string> items)
+    {
         var updatedAt = ReadEditorialDate(page.Content, "Mis à jour le ");
         var publishedAt = ReadEditorialDate(page.Content, "Publié le ");
         if (updatedAt is null && publishedAt is null)
@@ -128,8 +154,7 @@ internal sealed partial class EcologieBiographyConnector(
             "Notices biographiques des ministres", slug, link.Url.AbsoluteUri, link.Name, clock.GetUtcNow().ToString("O"),
             publishedAt, slug, License, page.Hash);
         var space = link.Name.IndexOf(' ');
-        return new BiographyProfile(id, link.Name[..space], link.Name[(space + 1)..], document, updatedAt,
-            ConsolidateDocumentedRoles(IdentifyDocumentedAcronyms(positions)).ToArray());
+        return new Notice(id, link.Name[..space], link.Name[(space + 1)..], document, updatedAt, section, items);
     }
 
     private static async Task<Page?> ReadPageAsync(HttpClient client, Uri url, CancellationToken token)
@@ -453,6 +478,9 @@ internal sealed partial class EcologieBiographyConnector(
 
     private static string Text(string html) => Whitespace().Replace(
         WebUtility.HtmlDecode(Tags().Replace(html, "")).Normalize(NormalizationForm.FormC), " ").Trim();
+
+    internal sealed record Notice(string Id, string GivenName, string FamilyName, SourceDocument Document,
+        string? UpdatedAt, string Section, IReadOnlyList<string> CareerItems);
 
     private sealed record Page(string Content, string Hash);
     private sealed record MinisterLink(Uri Url, string Name);

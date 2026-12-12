@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Demotrack.Ingestion;
 using Xunit;
 
@@ -5,6 +7,37 @@ namespace Demotrack.Tests;
 
 public sealed class EcologieBiographyConnectorTests
 {
+    [Fact]
+    public async Task Capture_keeps_the_printed_heading_and_numbered_items_including_uninterpreted_text()
+    {
+        const string index = """
+            <main><h1><span>Ministres</span></h1>
+              <h3 class="fr-card__title"><a href="/camille-tisserand">Camille Tisserand</a></h3>
+            </main>
+            """;
+        const string page = """
+            <main><article class="node--type-minister">
+              <h1><span>Camille Tisserand</span></h1>
+              <p>Publié le 15 octobre 2025</p>
+              <h2>Parcours professionel</h2>
+              <ul>
+                <li>Chargée de mission</li>
+                <li><strong>Directrice</strong> à l’Agence maritime des marais (2016-2018)</li>
+              </ul>
+            </article></main>
+            """;
+        using var archive = new BiographyPages(index, page);
+        var connector = new EcologieBiographyConnector(archive, TimeProvider.System);
+
+        var capture = await connector.CaptureAsync(CancellationToken.None);
+
+        var notice = Assert.Single(capture.Notices);
+        Assert.Equal("Parcours professionel", notice.Section);
+        Assert.Equal(["Chargée de mission", "Directrice à l’Agence maritime des marais (2016-2018)"], notice.CareerItems);
+        Assert.Equal("2025-10-15", notice.Document.PublishedAt);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(page))), notice.Document.Sha256);
+    }
+
     [Fact]
     public void Expands_a_notice_acronym_without_replacing_the_local_employer()
     {
@@ -133,5 +166,25 @@ public sealed class EcologieBiographyConnectorTests
 
         Assert.Equal(advisor.OrganizationId, chief.OrganizationId);
         Assert.Equal("Cabinet ministériel", chief.OrganizationType);
+    }
+
+    private sealed class BiographyPages(string index, string notice) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var html = request.RequestUri!.AbsolutePath switch
+            {
+                "/ministres" => index,
+                "/camille-tisserand" => notice,
+                _ => throw new InvalidOperationException("Unexpected biography URL.")
+            };
+            return Task.FromResult(new HttpResponseMessage
+            {
+                Content = new StringContent(html, Encoding.UTF8, "text/html"),
+                RequestMessage = request
+            });
+        }
     }
 }
