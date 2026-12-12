@@ -191,6 +191,10 @@ Les vingt PDF de la réserve concordent avec les empreintes du tirage. Huit ont 
 
 Le tirage complémentaire retient 60 numéros parmi 598 avis du catalogue local absents du premier échantillon et de l’historique des tentatives par numéro. Il est stratifié par année et catégorie. La collecte a obtenu 57 PDF officiels. Les empreintes et titulaires comparables au corpus antérieur laissent 48 candidats à relire, cinq titres de titulaire à vérifier, trois dossiers déjà représentés et un doublon dans le tirage. Les 57 PDF sont conservés localement pour la revue documentaire. Le manifeste, les empreintes et les états de collecte sont conservés dans `hatvp-compact-independent-intake.tar.gz`.
 
+Le lot proposé pour le nouveau test aveugle comprend 40 avis intégraux et huit pièces en réserve, avec quotas par année et catégorie. Les 40 empreintes concordent. Les 158 pages ont été extraites avec le même lecteur PDF que le connecteur. PostgreSQL confirme 40 lignes publiques au catalogue, 40 travaux connus de la file et zéro tentative antérieure pour les clés, identifiants de catalogue ou empreintes de ces éditions. La revue des trois résumés montre que leurs sujets restent anonymes dans la pièce. Ils renseignent la limite de couverture de ce lot centré sur les titulaires nommés.
+
+Le lecteur 41, dont les 472 fichiers du backend correspondent à `8dcd189`, produit hors ligne 16 fonctions terminées et six projets sur 13 avis. Le rappel sera mesuré après comparaison aux annotations et au périmètre commun. Les traces et le lot proposé sont conservés dans `hatvp-compact-independent-frame.tar.gz`.
+
 Le parcours complet prend 13,223 s en médiane et 17,746 s au p95 par rang. Les 40 appels coûtent 0,0438543 USD. Le journal parisien de la journée totalise 109 tentatives et 0,1188495 USD réglés, avec zéro réservation restante. La file confirme la capture des 40 réponses. Les relevés de cette campagne sont conservés dans `hatvp-heldout-p7-qualification.tar.gz`.
 
 ### Série difficile
