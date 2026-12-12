@@ -17,7 +17,7 @@ public sealed class BodaccCorrectionTests
         var revoked = new List<string>();
         Task<bool> ReadAsync() => BodaccNotices.NoCorrectionAsync(client, [original, supporting],
             new DateOnly(2020, 1, 1), new DateOnly(2026, 12, 7), CancellationToken.None,
-            requireComplete: true, reportCorrection: revoked.Add);
+            reportCorrection: revoked.Add);
 
         if (incomplete)
             await Assert.ThrowsAsync<BodaccHistoryIncompleteException>(ReadAsync);

@@ -49,11 +49,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         string version, DateTimeOffset collectedAt, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
-        await connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO ingestion.source (key) VALUES ('bodacc') ON CONFLICT DO NOTHING
-            """, transaction: transaction, cancellationToken: token));
-        var id = await connection.QuerySingleAsync<long>(new CommandDefinition("""
+        return await connection.QuerySingleAsync<long>(new CommandDefinition("""
             INSERT INTO ingestion.document AS captured
                 (source, external_id, version, producer, title, url, license, collected_at, sha256, analysis_input)
             VALUES ('bodacc', @requestKey, 'analysis-input:' || @version, 'DILA / BODACC',
@@ -64,12 +60,13 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             RETURNING id
             """, new
         {
-            requestKey, positionObservationId, sha256, version, collectedAt = collectedAt.ToUniversalTime(),
+            requestKey,
+            positionObservationId,
+            sha256,
+            version,
+            collectedAt = collectedAt.ToUniversalTime(),
             CanonicalBodaccMandates.CatalogueUrl
-        },
-            transaction, cancellationToken: token));
-        await transaction.CommitAsync(token);
-        return id;
+        }, cancellationToken: token));
     }
 
     public async Task<string> QueueSenateDocumentAsync(ObservationDocument document, string[] aliases,
@@ -179,20 +176,19 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 JOIN ingestion.ethics_opinion_observation AS opinion ON opinion.observation_id = proof.id
                 WHERE proof.id = @CatalogueObservationId AND proof.external_id = @RequestKey
                   AND opinion.reference_url = @ReferenceUrl AND opinion.opinion_on = @OpinionOn::date
-            ) WHEN @Kind = 'bodacc' THEN EXISTS (
-                SELECT FROM ingestion.current_hatvp_bodacc_position AS position
-                JOIN ingestion.document AS captured ON captured.id = @InputDocumentId
-                WHERE position.position_key = @RequestKey
-                  AND (captured.source, captured.external_id, captured.url, captured.sha256, captured.version) =
-                      (@Kind, @RequestKey, @ReferenceUrl, @DocumentSha256, 'analysis-input:' || @DocumentVersion)
-                  AND captured.analysis_input->>'PositionObservationId' = position.position_observation_id::text
             ) ELSE EXISTS (
-                SELECT FROM knowledge.enrichment_request AS request
-                JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
-                WHERE (request.kind, request.request_key, request.input_revision, request.documentary_input) =
-                      (@Kind, @RequestKey, @InputDocumentId, @DocumentaryInput)
-                  AND (captured.external_id, captured.url, captured.sha256, captured.version) =
-                      (@RequestKey, @ReferenceUrl, @DocumentSha256, 'analysis-input:' || @DocumentVersion)
+                SELECT FROM ingestion.document AS captured
+                WHERE (captured.source, captured.id, captured.external_id, captured.url, captured.sha256, captured.version) =
+                      (@Kind, @InputDocumentId, @RequestKey, @ReferenceUrl, @DocumentSha256, 'analysis-input:' || @DocumentVersion)
+                  AND CASE WHEN @Kind = 'bodacc' THEN EXISTS (
+                      SELECT FROM ingestion.current_hatvp_bodacc_position AS position
+                      WHERE position.position_key = @RequestKey
+                        AND captured.analysis_input->>'PositionObservationId' = position.position_observation_id::text
+                  ) ELSE EXISTS (
+                      SELECT FROM knowledge.enrichment_request AS request
+                      WHERE (request.kind, request.request_key, request.input_revision, request.documentary_input) =
+                            (@Kind, @RequestKey, @InputDocumentId, @DocumentaryInput)
+                  ) END
             ) END AS "InputCurrent", knowledge.document_analysis_withdrawn(
                 @Kind, @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256,
                 @recoveryAttempt, @DocumentAliases) AS "Withdrawn"

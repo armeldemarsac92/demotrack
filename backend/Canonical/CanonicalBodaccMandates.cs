@@ -100,7 +100,7 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
             if (prior.Length > 0)
             {
                 await BodaccNotices.NoCorrectionAsync(client, prior.Select(notice => notice.Id).ToArray(),
-                    prior.Min(notice => notice.PublishedOn), today, token, requireComplete: true, reportCorrection: id => corrections.Add(id));
+                    prior.Min(notice => notice.PublishedOn), today, token, reportCorrection: id => corrections.Add(id));
                 await RecordCorrectionsAsync(token);
             }
 
@@ -121,20 +121,22 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
                     WHERE source = 'bodacc' AND scope = 'document' AND external_id = ANY(@candidateIds)
                     """, new { candidateIds }, cancellationToken: token))).ToHashSet(StringComparer.Ordinal);
             }
-            var current = excerpts.Where(excerpt => !excluded.Contains(excerpt.Id)).ToArray();
-            if (current.Length >= 2 && !await BodaccNotices.NoCorrectionAsync(client, current.Select(excerpt => excerpt.Id).ToArray(),
-                current.Min(excerpt => excerpt.DatePublication), today, token, requireComplete: true,
-                reportCorrection: id => corrections.Add(id)))
+            excerpts = excerpts.Where(excerpt => !excluded.Contains(excerpt.Id)).ToArray();
+            if (excerpts.Count < 2)
+                return claim.ResumeResponse ? RecoveryInputChanged() : await PublishAsync(default, token);
+
+            if (!await BodaccNotices.NoCorrectionAsync(client, excerpts.Select(excerpt => excerpt.Id).ToArray(),
+                excerpts.Min(excerpt => excerpt.DatePublication), today, token, reportCorrection: id => corrections.Add(id)))
             {
                 excluded.UnionWith(corrections);
                 await RecordCorrectionsAsync(token);
             }
             if (excluded.Count > 0)
             {
-                excerpts = current.Where(excerpt => !excluded.Contains(excerpt.Id)).ToArray();
+                excerpts = excerpts.Where(excerpt => !excluded.Contains(excerpt.Id)).ToArray();
                 input = input with
                 {
-                    Notices = input.Notices.Where(notice => notice.Id is { } id && !excluded.Contains(id)).ToArray(),
+                    Notices = input.Notices.Where(notice => !excluded.Contains(notice.Id)).ToArray(),
                     Excerpts = excerpts
                 };
             }

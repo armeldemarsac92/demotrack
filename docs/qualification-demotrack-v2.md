@@ -1,6 +1,6 @@
 # Qualification Demotrack V2
 
-Une famille documentaire bascule quand OpenAI produit de meilleurs résultats sur les mêmes pièces et que le retrait du parseur réduit le code à maintenir sur le trajet complet. La comparaison relève les faits justes gagnés et perdus, les erreurs, les rapprochements déjà qualifiés et les effets des retraits jusqu’au graphe. Les taux décrivent les résultats de l’essai.
+Une famille documentaire bascule quand OpenAI produit de meilleurs résultats sur les mêmes pièces et que le parcours reste justifié par ses responsabilités. Le lecteur remplacé est retiré. Le bilan décrit les obligations qui demandent du code supplémentaire, par exemple la reprise d’une analyse interrompue, la conservation de sa preuve et l’application des retraits. La comparaison relève les faits exacts gagnés et perdus, les erreurs, les rapprochements déjà qualifiés et les effets des retraits jusqu’au graphe.
 
 ## Lot 1 — Avis HATVP 2024-A-184
 
@@ -269,7 +269,7 @@ Les 111 propositions de Sol restent privées et n’ont généré aucun événem
 
 ### Remplacement du lecteur de mobilité
 
-La bascule se décide sur deux résultats : de meilleures observations sur les mêmes avis et moins de code à maintenir après retrait du parseur. Sur 32 avis, Sol retrouve 101 épisodes exacts, dont les 19 du lecteur maison. La revue relève aussi neuf propositions incorrectes et une incertaine avec Sol. Le parcours ordinaire utilise le contrat Sol éprouvé et demande à PostgreSQL les types de fonctions disponibles avant chaque nouvelle soumission. Le connecteur PDF, la file, le plafond partagé de 10 USD par jour et la projection commune assurent la collecte, l’attente et la publication.
+Sur 32 avis, Sol retrouve 101 épisodes exacts, dont les 19 du lecteur maison. La revue relève aussi neuf propositions incorrectes et une incertaine avec Sol. Le parcours ordinaire repose sur le contrat Sol éprouvé, avec les types de fonctions chargés depuis PostgreSQL avant chaque nouvelle soumission. Le connecteur PDF, la file, le plafond partagé de 10 USD par jour et la projection commune assurent la collecte, l’attente et la publication.
 
 Le parseur maison, ses quatre fichiers spécialisés et son mapping sont retirés. Par rapport à la branche où coexistaient les deux chemins, la bascule retire 1 571 lignes C# nettes dans le backend. Le décompte du trajet C# sur les fichiers du lecteur, du stockage et du budget, y compris les composants partagés, passe de 1 965 à 1 940 lignes par rapport à `8dcd189`. Les deux nouvelles migrations permettent de rattacher une proposition conservée à son lot admis et d’utiliser les projets typés dans le rapprochement existant.
 
@@ -631,6 +631,8 @@ Quatre autres avis testent les formulations libres que le lecteur peine à recon
 Le parcours des mandats HATVP utilise la file documentaire pour interpréter les extraits d’administration de personnes morales. Sur les listes structurées, l’extrait suit la zone où figurent le rôle ou le titulaire du mandat. Le rapprochement requiert un SIREN attesté, deux avis distincts et les pièces de la position déclarée. Les contrôles de rectification et la publication des preuves utilisent les tables BODACC existantes. Le découpage et l’interprétation historiques des mentions sont retirés.
 
 Le rejeu PostgreSQL part d’une déclaration HATVP reconstituée, de deux avis DILA bruts et de leurs deux lectures Sol enregistrées. Les champs d’administration de 983 et 1 008 caractères donnent chacun l’extrait contigu de 54 caractères déjà qualifié. Au plafond budgétaire, la demande reste en file sans soumission. Une lecture reçue avant un contrôle d’historique incomplet est reprise depuis PostgreSQL. Deux avis structurés deviennent visibles après projection. Un historique raccourci conserve le mandat confirmé. Le rectificatif retire la preuve et expurge la requête et la réponse correspondantes. Rejouer l’avis et reconstruire l’ancienne projection la laissent retirée. Le retrait du mandat entier interrompt la collecte avant tout appel.
+
+La collecte transmet à la confirmation les références d’avis déjà vérifiées et utilise la lecture complète de l’historique pour tous les mandats. La capture BODACC partage la vérification d’identité des documents avec le Sénat et le JORF. Ce changement retire 42 lignes C# nettes. Les 157 tests ciblés passent. Le rejeu des deux avis retrouve les mêmes extraits et les preuves structurées stockées à l’identique, avec les mêmes effets pour le report, la reprise et les retraits.
 
 ## Lot 6 — Traitement différé par Batch
 
