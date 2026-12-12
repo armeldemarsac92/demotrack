@@ -8,10 +8,11 @@ namespace Demotrack.Canonical;
 
 internal static class CanonicalApi
 {
-    public static void RegisterServices(IServiceCollection services)
+    public static void RegisterServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddProblemDetails();
         services.AddOpenApi();
+        CanonicalOutputCache.Register(services, configuration);
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -47,6 +48,8 @@ internal static class CanonicalApi
     public static async Task<int> RunAsync(WebApplication app)
     {
         app.UseExceptionHandler();
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Redis")))
+            app.UseOutputCache();
         app.UseRateLimiter();
         app.MapOpenApi();
         app.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));

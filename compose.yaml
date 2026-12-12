@@ -35,17 +35,29 @@ services:
       timeout: 5s
       retries: 12
 
+  redis:
+    image: redis:8.10.1-alpine3.23
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - output-cache
+
   backend:
     image: demotrack-canonical:local
     build: ./backend
     environment:
       <<: *backend-environment
       Canonical__PublishReads: ${DEMOTRACK_CANONICAL_PUBLISH_READS:-true}
+      ConnectionStrings__Redis: redis:6379,abortConnect=false,connectTimeout=1000,asyncTimeout=1000
     ports:
       - "127.0.0.1:${DEMOTRACK_API_PORT:-5080}:8080"
+    networks:
+      - default
+      - output-cache
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_started
 
   worker:
     image: demotrack-canonical:local
@@ -83,3 +95,7 @@ services:
 volumes:
   postgres-data:
   rabbitmq-data:
+
+networks:
+  output-cache:
+    internal: true

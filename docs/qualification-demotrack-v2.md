@@ -882,3 +882,18 @@ Une deuxième copie contient cinq parcours de cabinet avec preuves HATVP et regi
 Durant chaque palier, trois observations témoins sont admises et le worker confirme leur projection. Leur nouvelle preuve répond HTTP 200, puis 404 après retrait. L’arête HATVP indépendante garde la même réponse. Les cinq parcours restent accessibles pendant le palier à 500. Le débit réussi atteint 12,97 puis 13,10 requêtes par seconde. L’unique HTTP 500 du palier à 100 correspond à une expiration SQL pendant le chargement des faits de position de la recherche multicritère. Les objectifs de latence et de refus du lot 7 restent à atteindre.
 
 La trace situe cette expiration dans `FactKeys`, qui recherche l’identifiant d’arête public par observation. Sur 20 observations positives de la copie intégrale, PostgreSQL utilise l’index partiel existant. Le premier passage prend de 79 à 111 ms selon la session et les passages suivants prennent environ 12 à 13 ms dans la même session, hors charge. Un prototype qui réutilise la lecture indexée par identifiant de preuve réduit le premier passage d’environ 99 à 62 ms mais ralentit les rejeux à chaud à environ 17 à 20 ms. Le prototype reste écarté et le contrôle de publication reste inchangé. L’échantillon ne reproduit pas l’expiration observée sous charge.
+
+### Cache Redis des lectures publiques
+
+L’Output Cache d’ASP.NET Core passe avant le limiteur de concurrence des parcours SQL. Il varie par paramètres, version de l’application et snapshot courant de PostgreSQL. Tout commit invalide les anciennes clés pour les requêtes suivantes. Les deux configurations utilisent la même copie PostgreSQL avec cinq parcours de cabinet et le même scénario k6. Le worker projette les éditions témoins pendant les deux paliers. La collecte et l’enrichissement planifiés sont désactivés dans cette comparaison. [Output Cache ASP.NET Core](https://learn.microsoft.com/fr-fr/aspnet/core/performance/caching/output?view=aspnetcore-10.0) · [Snapshots PostgreSQL](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-PG-SNAPSHOT)
+
+| Palier de 500 utilisateurs | Réponses 200 | Réponses 429 | Réponses 200/s | Expansion, p95 | Recherche multicritère, p95 | Parcours de cabinet, p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| Sans cache | 1 034 | 4 694 | 14,55 | 1 021 ms | 4 286 ms | 7 420 ms |
+| Avec Redis | 5 883 | 0 | 87,97 | 103 ms | 1 845 ms | 2 817 ms |
+
+Le scénario émet dix formes de requêtes répétées. Avec Redis, 5 817 réponses portent l’en-tête `Age`. Pendant la charge, une seconde instance API relit la preuve déposée dans Redis par la première et renvoie le même JSON. La première lecture après retrait répond 404 sur les deux instances. Une preuve HATVP indépendante garde son contenu. La comparaison dure 60 secondes par palier, puis k6 termine les itérations en cours. Elle couvre la publication et le retrait concurrents. Il reste à qualifier l’ingestion et l’enrichissement simultanés sur une durée prolongée, ainsi qu’à abaisser le p95 de la recherche multicritère.
+
+Avec Redis et le même scénario, les paliers de 10 et 100 utilisateurs servent respectivement 119 et 1 174 réponses, toutes en HTTP 200. Aux deux paliers, la preuve a été relue depuis Redis sur la seconde instance puis a répondu 404 sur les deux instances après retrait. Le palier à 10 ne fournit que 11 à 13 mesures par route. À 100, le p95 atteint 186 ms pour l’expansion et 1 574 ms pour la recherche multicritère.
+
+La lecture distingue les valeurs de pagination. Elle passe directement par PostgreSQL quand la requête porte un en-tête d’autorisation ou contient un paramètre répété. Après arrêt de Redis, la première lecture retrouve la même preuve dans PostgreSQL et répond HTTP 200 en 275 ms.

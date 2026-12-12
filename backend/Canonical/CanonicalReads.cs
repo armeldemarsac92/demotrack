@@ -29,7 +29,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         {
             var entity = await reads.EntityAsync(id, token);
             return entity is null ? Results.NotFound() : Results.Ok(entity);
-        });
+        }).CacheOutput(CanonicalOutputCache.Policy);
 
         routes.MapGet("/entities/{id:guid}/positions", async (Guid id, long? after, int? limit,
             CanonicalReads reads, CancellationToken token) =>
@@ -69,7 +69,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             if (items.Count == 0 && await reads.EntityAsync(id, token) is null)
                 return Results.NotFound();
             return Results.Ok(new { items = items.Take(size), next = items.Count > size ? items[size - 1].ChronologyCursor : null });
-        });
+        }).CacheOutput(CanonicalOutputCache.Policy);
 
         routes.MapGet("/entities/{id:guid}/collaborations", async (Guid id, long? after, int? limit,
             CanonicalReads reads, CancellationToken token) =>
@@ -93,7 +93,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             var size = limit ?? 25;
             var items = await reads.RelationshipsAsync(id, after, size + 1, token);
             return Results.Ok(Page(items, size, item => item.EvidenceId));
-        });
+        }).CacheOutput(CanonicalOutputCache.Policy);
 
         routes.MapGet("/entities/{id:guid}/declarations", async (Guid id, long? after, int? limit,
             CanonicalReads reads, CancellationToken token) =>

@@ -15,7 +15,8 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
     {
         var routes = app.MapGroup("/api/canonical/shared-employers");
         routes.MapGet("", (string? q, Guid? after, int? limit, Guid? employer, int? positionAfter, CanonicalSharedEmployers search,
-            HttpContext context, CancellationToken token) => search.RespondAsync(q, after, limit, employer, positionAfter, null, context, token));
+            HttpContext context, CancellationToken token) => search.RespondAsync(q, after, limit, employer, positionAfter, null, context, token))
+            .CacheOutput(CanonicalOutputCache.Policy);
         routes.MapGet("/export", (string? q, Guid? after, int? limit, Guid? employer, int? positionAfter, string? format,
             CanonicalSharedEmployers search, HttpContext context, CancellationToken token) =>
             search.RespondAsync(q, after, limit, employer, positionAfter, format ?? "json", context, token));

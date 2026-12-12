@@ -11,7 +11,7 @@ internal static class CanonicalGraphEndpoints
 
     public static void Map(WebApplication app)
     {
-        var routes = app.MapGroup("/api/canonical/graph");
+        var routes = app.MapGroup("/api/canonical/graph").CacheOutput(CanonicalOutputCache.Policy);
         routes.MapGet("/{id:guid}/neighbors", NeighborsAsync);
         routes.MapGet("/{id:guid}/expand", ExpandAsync);
         routes.MapGet("/path", PathAsync);

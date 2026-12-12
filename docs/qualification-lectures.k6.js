@@ -1,7 +1,7 @@
 import http from "k6/http";
 import { sleep } from "k6";
 import exec from "k6/execution";
-import { Trend } from "k6/metrics";
+import { Rate, Trend } from "k6/metrics";
 
 const baseUrl = __ENV.DEMOTRACK_LOAD_URL || "http://127.0.0.1:5187";
 const person = "/entities/2d61e90f-1521-8c74-815e-7db20115cd63";
@@ -11,6 +11,7 @@ const graphLimits = "view=summary&maxDepth=2&maxNodes=30&maxEdges=50";
 const careerMode = __ENV.DEMOTRACK_LOAD_CAREER || "cabinet-to-lobbying";
 const evidenceEdge = __ENV.DEMOTRACK_LOAD_EVIDENCE_EDGE;
 const readLatency = new Trend("read_latency", true);
+const cachedResponse = new Rate("cached_response");
 
 if (evidenceEdge && !/^[1-9][0-9]*$/.test(evidenceEdge)) {
   throw new Error("DEMOTRACK_LOAD_EVIDENCE_EDGE must be a positive graph edge ID");
@@ -47,6 +48,7 @@ export default function () {
     responseType: evidenceEdge ? "binary" : "none",
   });
   readLatency.add(Date.now() - started, { name, status: String(response.status) });
+  cachedResponse.add(response.headers.Age !== undefined, { name });
   if (evidenceBytes && response.status === 200) {
     evidenceBytes.add(response.body.byteLength);
   }

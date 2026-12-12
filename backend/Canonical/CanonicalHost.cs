@@ -26,7 +26,7 @@ internal static class CanonicalHost
 
         var builder = WebApplication.CreateBuilder();
         Configure(builder, "demotrack-canonical", maxPoolSize: 32, prepareReads: runApi);
-        CanonicalApi.RegisterServices(builder.Services);
+        CanonicalApi.RegisterServices(builder.Services, builder.Configuration);
 
         await using var app = builder.Build();
         using var stopping = new CancellationTokenSource();

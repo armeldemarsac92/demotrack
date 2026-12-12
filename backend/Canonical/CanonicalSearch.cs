@@ -13,7 +13,7 @@ internal sealed class CanonicalSearch(NpgsqlDataSource dataSource)
     {
         var routes = app.MapGroup("/api/canonical/search");
         routes.MapGet("", ([AsParameters] SearchQuery query, CanonicalSearch search, HttpContext context, CancellationToken token) =>
-            search.RespondAsync(query, null, context, token));
+            search.RespondAsync(query, null, context, token)).CacheOutput(CanonicalOutputCache.Policy);
         routes.MapGet("/export", ([AsParameters] SearchQuery query, string? format, CanonicalSearch search,
             HttpContext context, CancellationToken token) => search.RespondAsync(query, format ?? "json", context, token));
         routes.MapGet("/organization", (string? identity, CanonicalSearch search, CancellationToken token) =>
