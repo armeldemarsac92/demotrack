@@ -484,3 +484,22 @@ Deux passages k6 de 60 s à 500 utilisateurs sur la même copie comparent les mi
 | p95 du chemin borné | 817 ms | 467 ms |
 
 Le CPU atteint au moins 97 % d’activité sur 62 échantillons des deux passages. Le taux de refus et le p95 d’expansion restent au-dessus de leurs cibles. Le volume de mesures par opération et la charge combinée restent à qualifier. Les 182 faits datés, les 11 retraits d’origine et les preuves publiques des mandats régionaux gardent leurs empreintes après le passage. Les plans, comparaisons et mesures sont conservés dans `hatvp-identity-proof-plan-qualification.tar.gz`.
+
+### Réutilisation du plan de lecture des preuves de l’Assemblée
+
+Sur la première page institutionnelle du scénario multicritère, le traçage mesure 525 ms pour treize lectures répétées de la preuve d’identité Assemblée–archives. La migration 333 branche cet adaptateur sur le même mécanisme de plan réutilisable. La première page prend 426 ms, contre 1 189 ms sur le relevé précédent. Les 21 identités et leurs 42 identifiants de position concordent, y compris l’ordre des positions dans chaque résultat. [Migration 333](../backend/Canonical/Migrations/333_reuse_assemblee_identity_proof_plan.sql)
+
+Les contrôles retrouvent les mêmes 447 preuves d’identité en lecture complète et indépendante. Les positions concordent aussi pour le curseur de la page suivante, la recherche par nom d’un alias, les filtres par source, fonction, preuve et organisation, les carrières mixtes et les transitions, dont une transition du privé vers le public et sept résultats de cabinet vers le lobbying. Le retrait de l’observation courante ou de celle d’archives masque la preuve de la paire testée et conserve le témoin indépendant. Le retrait d’une position la masque dans la recherche. Les deux liens sont retrouvés après annulation des essais.
+
+Deux passages de 60 s à 500 utilisateurs comparent les migrations 332 et 333 sur la même copie avec l’API seule. Le scénario et la limite de 16 requêtes actives et quatre en file restent identiques. Les percentiles portent sur les réponses réussies.
+
+| Mesure | Migration 332 | Migration 333 |
+|---|---:|---:|
+| Réponses HTTP 200 | 1 804 | 2 381 |
+| Réponses HTTP 429 | 3 941 | 3 351 |
+| Taux de refus | 68,60 % | 58,46 % |
+| p95 de la recherche multicritère | 2 133 ms | 1 098 ms |
+| p95 des transitions professionnelles | 2 660 ms | 2 487 ms |
+| p95 de l’expansion | 796 ms | 739 ms |
+
+Après les dix premières secondes, le p95 de la recherche multicritère est de 980 ms sur 213 réponses réussies avec la migration 333, contre 2 037 ms sur 163 réponses avec la précédente. Le taux de refus et le p95 de la recherche multicritère restent au-dessus de leurs cibles. Le passage exploratoire conserve les empreintes des 182 faits datés, des 11 retraits d’origine et des preuves publiques des mandats régionaux. Les essais associent les mesures SQL, le détail par route et les contrôles d’archive dans `assemblee-identity-proof-plan-qualification.tar.gz`.
