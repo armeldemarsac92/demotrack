@@ -790,3 +790,11 @@ La lecture directe et la lecture par paire concordent pour les 86 preuves de nom
 Après application de la migration, la route HTTP renvoie les sept parcours avec au moins trois positions chacun. Le premier appel prend 11,63 s et le second 9,23 s. Les deux appels restent sous le délai SQL de 15 s configuré pour la recherche.
 
 Le palier de 60 s à 500 utilisateurs intègre cette recherche positive. Il produit 443 réponses HTTP 200, 5 266 réponses HTTP 429 (91,89 %) et 22 réponses HTTP 500. Les 22 erreurs correspondent à des expirations SQL sur la recherche de parcours. Les 38 recherches de parcours terminées ont un p95 de 17,59 s mesuré de bout en bout. L’accès aux sept parcours est vérifié en appel isolé et le palier à 500 reste ouvert. Les résultats et les traces de preuve sont conservés dans `career-nominal-proof-plan-qualification.tar.gz`.
+
+### Réutilisation de l’ancrage vérifié des nominations de cabinet
+
+La migration 346 retire une seconde vérification de l’identité dans la lecture des preuves de carrière. La vue appelée vérifie déjà l’ancrage de la nomination. Elle conserve le contrôle des pièces visibles. Le contrôle des exclusions et celui de la corroboration continuent à déterminer la publication du lien. [Migration 346](../backend/Canonical/Migrations/346_reuse_cabinet_proof_anchor.sql)
+
+Une archive de qualification indépendante, restaurée et mise à jour, contient cinq parcours de cabinet. Les 28 lignes de comparaison, dont celles des recherches datées et institutionnelles, gardent leurs identifiants de position. Les 12 liens de lobbying visibles ont la même empreinte. Un retrait ciblé dans une transaction ramène les deux versions aux mêmes 26 lignes et aux mêmes observations. Sur la copie intégrale, les 21 lignes institutionnelles et les quatre lignes mixtes gardent aussi leurs empreintes.
+
+Sur l’archive positive, le rejeu SQL à chaud passe de 7,37 à 6,60 s pour les recherches comparées. La réponse HTTP des cinq parcours est identique. Un appel à chaud passe de 3,09 à 2,81 s, sur la même API locale. Les paliers combinés restent à mesurer après cette migration.
