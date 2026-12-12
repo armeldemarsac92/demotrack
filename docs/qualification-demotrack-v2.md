@@ -511,6 +511,12 @@ Sol corrige la graphie de l’organisme dans les trois propositions alors que le
 
 Les deux réponses terminées coûtent 0,081452 USD. La lecture étendue du rapport r24-895 atteint le délai HTTP de 75 s et reste en résultat inconnu sans identifiant distant. Sa réservation de 0,129245 USD reste dans le budget commun. Le relevé agrégé est dans `senate-source-mapping-qualification.tar.gz`. [Annexe climat](https://www.senat.fr/rap/r24-046/r24-04622.html#toc655) · [Conditions de reproduction](https://www.senat.fr/mentions-legales.html)
 
+### Lecture du libellé d’organisme depuis le paragraphe cité
+
+Sur les mêmes 118 paragraphes de l’annexe climat, une consigne de copie exacte reproduit les trois corrections du libellé historique. Une variante permet à OpenAI de désigner un paragraphe qui contient le nom entier et au programme d’en reprendre directement la graphie. Elle produit 56 propositions et retrouve les trois formes littérales qui échouaient auparavant. Elle donne 26 concordances strictes sur les 28 fonctions historiques. Au §96, la date ajoutée figure au §93. Au §46, le résultat remplace le rattachement historique par une expression générique tirée de l’intitulé. Aux §§67–70, quatre propositions désignent leur propre paragraphe de fonction comme nom entier de l’organisme. Le rattachement exige un paragraphe d’organisme distinct dans ce cas.
+
+Les deux appels ont coûté 0,126716 USD. Les réponses et les coûts sont enregistrés dans PostgreSQL. L’expérience établit que la copie depuis un intertitre résout la graphie, mais l’affiliation et son ancre restent incorrectes dans d’autres cas. Le catalogue conserve ses 28 fonctions et leurs preuves. Aucune des deux variantes n’est intégrée. Le relevé des résultats est dans `senate-source-spelling-trials.tar.gz`.
+
 ## Lot 7 — Lectures du graphe
 
 Le voisinage, l’expansion, le chemin et les voisins communs renvoient les arêtes en résumé. Les parcours en largeur sélectionnent les arêtes publiques par groupes de huit nœuds, dans l’ordre du parcours et dans la limite du budget restant. Chaque résumé conserve les libellés, les périodes et le signalement des dates contradictoires.
