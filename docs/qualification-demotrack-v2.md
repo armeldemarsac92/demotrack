@@ -1039,13 +1039,34 @@ Le palier prolongé de 130 s sur la copie intégrale utilise le parcours avec tr
 
 Sur la partie échantillonnée du palier, le CPU utilisateur et système atteint 5 % au maximum. PostgreSQL compte au plus quatre sessions pour l’API et aucun interblocage. Le maximum RSS du processus API est de 176 Mio.
 
+#### Palier prolongé API seule à 10 utilisateurs
+
+La première tentative a commencé alors qu’un checkpoint de la restauration écrivait encore. Elle a relevé un HTTP 500 sur la chronologie et deux HTTP 503 sur l’expansion et le chemin. Les trois lectures ont expiré dans PostgreSQL tandis que l’attente d’E/S du poste atteignait 33 %. La sonde de l’expansion lancée pendant l’analyse de la copie a également répondu 503 en 2,025 s. Ces relevés restent associés à la phase de restauration.
+
+Après la fin des écritures de restauration, l’API Release `3b5f90f` a été redémarrée, Redis vidé et la mesure de 19 minutes lancée sur la même copie analysée. Le scénario conserve les dix opérations, la transition privée vers publique et une pause de trois à sept secondes entre consultations. Il sert 120 réponses HTTP 200 dans la première minute puis 2 271 sur l’ensemble du palier, dont 1 927 depuis Redis. Le débit mesuré est de 1,99 requête par seconde, avec zéro refus, erreur ou expiration. Les huit opérations assorties d’une cible de p95 la respectent. Les latences du tableau sont mesurées côté client et excluent les dix premières secondes.
+
+| Lecture | Mesures | p50 / p95 / p99 en ms |
+|---|---:|---:|
+| Fiche personne | 226 | 2 / 14 / 16 |
+| Fiche organisation | 225 | 2 / 14 / 17,8 |
+| Recherche textuelle | 226 | 2 / 19 / 24,5 |
+| Chronologie | 223 | 2 / 58,9 / 84,2 |
+| Relations directes | 227 | 2 / 34,7 / 80,1 |
+| Expansion | 226 | 2 / 78,5 / 192,5 |
+| Multicritère | 226 | 2 / 201,8 / 310,8 |
+| Chemin borné | 224 | 2 / 36 / 81,3 |
+| Employeurs communs | 224 | 2 / 407,6 / 554,5 |
+| Transition privée vers publique | 225 | 2 / 263,2 / 375,4 |
+
+Le pic de CPU utilisateur et système atteint 23 % sur le poste, l’attente d’E/S 2 % et le pic mémoire du service API environ 131 Mio. PostgreSQL compte au plus trois sessions API et relève 223 710 blocs lus, aucun octet temporaire supplémentaire et zéro interblocage. Les 813 événements et les compteurs d’attente restent stables. Aucun appel OpenAI n’est enregistré.
+
 #### Chargement et retrait d’une preuve d’arête
 
 Le scénario séparé à 20 utilisateurs sert 279 réponses HTTP 200, dont 276 depuis Redis. Après les dix premières secondes, les 233 mesures donnent 2 ms au p50, 2 ms au p95 et 510,4 ms au p99. La réponse de la preuve mesure 1 080 octets pour chaque lecture.
 
 Sur un voisin de l’institution à fort degré, la preuve et sa fiche source répondent 200. La deuxième lecture de la preuve provient de Redis. Le retrait de l’observation des conseillers régionaux fait disparaître l’arête du voisinage et renvoie 404 sur les deux routes de preuve dès la lecture suivante. La preuve témoin indépendante garde exactement son contenu et les cinq rapprochements Assemblée–DILA conservent leurs preuves.
 
-Les paliers prolongés jusqu’à 200 lectures par route restent à terminer pour l’API seule et le scénario combiné à 10 utilisateurs. Les paliers combinés qualifient les collectes rejouées et le retrait, et la mesure au débit quotidien de production reste ouverte.
+Le palier combiné prolongé à 10 utilisateurs reste à terminer. Les paliers combinés qualifient les collectes rejouées et le retrait, et la mesure au débit quotidien de production reste ouverte.
 
 ### Chiffres de couverture
 
