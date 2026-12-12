@@ -456,6 +456,14 @@ La troisième annexe a été rejetée après la vérification de l’édition. S
 
 Ce témoin fixe un manque réel du lecteur à comparer. Les deux autres annexes servent de témoins déjà lus. Pour la bascule, vérifier les mentions exactes gagnées et perdues, les liens DILA et les retraits associés à l’annexe et à son sommaire. L’archive locale `senate-hearings-reader-baseline.tar.gz` contient les six pièces, leurs empreintes et les repères vérifiés. La mesure porte sur le lecteur actuel. [Conditions de reproduction du Sénat](https://www.senat.fr/mentions-legales.html)
 
+### Essai Responses sur la structure des annexes
+
+Huit paragraphes fictifs reprennent les formes de l’annexe rejetée, avec une date sur une ligne à part, plusieurs personnes dans un paragraphe et un organisme indiqué à la fin. Les titulaires, fonctions, organismes et dates sont inventés. Le jeu fixe cinq affiliations attendues, une personne sans rôle explicite et une contribution écrite.
+
+Sol à effort élevé, avec `store: false`, retrouve les cinq affiliations attendues avec les rôles littéraux, leurs organismes, les dates d’audition et les deux numéros de paragraphe. Il écarte les deux cas d’exclusion. Le premier appel, associé au projet d’un ancien fichier pilote, a été refusé et sa réservation intégralement libérée. L’appel sur le projet de qualification approuvé a pris 6,06 s et coûté 0,005112 USD. La réponse est conservée dans le journal PostgreSQL commun. Le rejeu sans clé restitue les mêmes octets. Le budget partagé compte 1,6287169 USD réglés sur la journée et aucune réservation en cours.
+
+L’essai évalue la lecture de cette structure. La comparaison sur une annexe réelle et la réduction du code actif restent à mesurer avant une bascule. Les entrées fictives, la réponse et la comparaison sont conservées dans `senate-hearings-fictional-responses.tar.gz`. [API Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
+
 ## Lot 7 — Lectures du graphe
 
 L’explorateur demande les voisins en mode résumé. Les parcours en largeur sélectionnent les arêtes publiques par groupes de huit nœuds, dans l’ordre du parcours et dans la limite du budget restant. Le format historique charge les preuves des seules arêtes renvoyées. Le mode résumé conserve les libellés, les périodes et le signalement des dates contradictoires.
