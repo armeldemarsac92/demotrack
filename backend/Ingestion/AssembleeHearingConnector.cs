@@ -301,6 +301,75 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         IDocument html, string reportKey, CancellationToken cancellationToken)
     {
         var affiliations = new List<AssembleeHearingAffiliation>();
+        foreach (var appendix in ReadHearingAppendices(html, reportKey, cancellationToken))
+        {
+            string? organization = null;
+            foreach (var (element, text, locator) in ReadHearingBlocks(appendix, cancellationToken))
+            {
+                if (locator is null)
+                {
+                    organization = text.Length > 0 && !HearingDate().IsMatch(text)
+                        ? ReadOrganizationLabel(element, text) : null;
+                    continue;
+                }
+
+                if (element.QuerySelector("a[href], br") is not null ||
+                    ((appendix.SymbolLayout || appendix.BudgetLayout) && HearingDate().IsMatch(text)))
+                {
+                    organization = null;
+                    continue;
+                }
+
+                var personText = appendix.SymbolLayout ? ReadSymbolPersonText(element, text) : text;
+                var dashedLayout = appendix.BudgetLayout ||
+                    (appendix.NumberedLayout && element.ClassList.Contains("assnatANTexte"));
+                var dashed = dashedLayout && text.StartsWith("– ", StringComparison.Ordinal);
+                if (dashed)
+                    personText = text[2..].TrimEnd(' ', ';');
+
+                var person = appendix.BudgetLayout
+                    ? (dashed ? BudgetPersonLine().Match(personText) : Match.Empty) : PersonLine().Match(personText);
+                if (!person.Success)
+                {
+                    organization = dashed ? null : ReadOrganizationLabel(element, dashedLayout ? text.TrimEnd(' ', ':') : text);
+                    continue;
+                }
+
+                var role = person.Groups["role"].Value;
+                if (reportKey.StartsWith("RINF", StringComparison.Ordinal) && IsGroupLabel(organization))
+                {
+                    if (ReadExplicitGroupRole(organization, role) is not { } explicitRole)
+                        continue;
+                    role = explicitRole;
+                }
+                else if (appendix.BudgetLayout && BudgetGroupSuffix().Match(role) is { Success: true } group)
+                {
+                    var namedGroup = group.Groups["organization"].Value;
+                    if (!string.Equals(namedGroup, organization, StringComparison.Ordinal) &&
+                        !(organization?.StartsWith(GroupPrefix, StringComparison.OrdinalIgnoreCase) == true &&
+                            string.Equals(namedGroup, organization[GroupPrefix.Length..], StringComparison.Ordinal)))
+                        continue;
+                    role = role[..group.Index];
+                }
+
+                if (organization is not null && (!appendix.BudgetLayout || BudgetHearingRole().IsMatch(role)) &&
+                    !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role) &&
+                    (!(appendix.SymbolLayout || dashedLayout) || !CapitalizedRoleEnding().IsMatch(role)))
+                {
+                    affiliations.Add(new AssembleeHearingAffiliation(organization, person.Groups["name"].Value, role, locator, text));
+                }
+            }
+        }
+
+        return affiliations;
+    }
+
+    private readonly record struct HearingAppendix(IElement Heading, string Locator, bool SymbolLayout,
+        bool BudgetLayout, bool NumberedLayout);
+
+    private static IEnumerable<HearingAppendix> ReadHearingAppendices(
+        IDocument html, string reportKey, CancellationToken cancellationToken)
+    {
         var sectionNumber = 0;
         foreach (var heading in html.QuerySelectorAll("h1, h2, h3, h4, h5, h6, p"))
         {
@@ -330,101 +399,51 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 continue;
             }
 
-            var numberedLayout = anchoredBody && appendix.Groups["number"].Success;
             sectionNumber++;
             var section = string.IsNullOrWhiteSpace(anchor)
                 ? $"{reportKey} / annexe {sectionNumber}"
                 : $"{reportKey}#{anchor} / annexe {sectionNumber}";
-            var paragraphNumber = 0;
-            string? organization = null;
-            for (var block = heading.NextElementSibling; block is not null; block = block.NextElementSibling)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (symbolLayout && block.LocalName == "ul")
-                {
-                    var item = block.ChildElementCount == 1 ? block.FirstElementChild : null;
-                    organization = null;
-                    if (item is { LocalName: "li" } && item.QuerySelector("ul, ol, p, a[id], a[name], a[href], br") is null)
-                    {
-                        var label = Text(item);
-                        if (SectionBoundaryLabel().IsMatch(label))
-                        {
-                            break;
-                        }
-
-                        if (!HearingDate().IsMatch(label))
-                        {
-                            organization = ReadOrganizationLabel(item, label);
-                        }
-                    }
-                    continue;
-                }
-
-                if (block.LocalName != "p" || ((symbolLayout || budgetLayout) && !string.IsNullOrWhiteSpace(block.Id)))
-                {
-                    break;
-                }
-
-                var text = Text(block);
-                var startsWithDash = text.StartsWith("– ", StringComparison.Ordinal);
-                if (IsSectionHeading(block, ignoreBulletBookmarks: budgetLayout && startsWithDash))
-                    break;
-
-                paragraphNumber++;
-                if (SectionBoundaryLabel().IsMatch(text) && (symbolLayout || budgetLayout || IsBold(block)))
-                {
-                    break;
-                }
-
-                if (block.QuerySelector("a[href], br") is not null || ((symbolLayout || budgetLayout) && HearingDate().IsMatch(text)))
-                {
-                    organization = null;
-                    continue;
-                }
-
-                var personText = symbolLayout ? ReadSymbolPersonText(block, text) : text;
-                var dashedLayout = budgetLayout || (numberedLayout && block.ClassList.Contains("assnatANTexte"));
-                var dashed = dashedLayout && startsWithDash;
-                if (dashed)
-                    personText = text[2..].TrimEnd(' ', ';');
-
-                var person = budgetLayout ? (dashed ? BudgetPersonLine().Match(personText) : Match.Empty) : PersonLine().Match(personText);
-                if (person.Success)
-                {
-                    var role = person.Groups["role"].Value;
-                    if (reportKey.StartsWith("RINF", StringComparison.Ordinal) && IsGroupLabel(organization))
-                    {
-                        if (ReadExplicitGroupRole(organization, role) is not { } explicitRole)
-                            continue;
-                        role = explicitRole;
-                    }
-                    else if (budgetLayout && BudgetGroupSuffix().Match(role) is { Success: true } group)
-                    {
-                        const string groupPrefix = "Groupe ";
-                        var namedGroup = group.Groups["organization"].Value;
-                        if (!string.Equals(namedGroup, organization, StringComparison.Ordinal) &&
-                            !(organization?.StartsWith(groupPrefix, StringComparison.OrdinalIgnoreCase) == true &&
-                                string.Equals(namedGroup, organization[groupPrefix.Length..], StringComparison.Ordinal)))
-                            continue;
-
-                        role = role[..group.Index];
-                    }
-
-                    if (organization is not null && (!budgetLayout || BudgetHearingRole().IsMatch(role)) &&
-                        !AmbiguousRole().IsMatch(role) && !NamedRoleAffiliation().IsMatch(role) &&
-                        (!(symbolLayout || dashedLayout) || !CapitalizedRoleEnding().IsMatch(role)))
-                    {
-                        affiliations.Add(new AssembleeHearingAffiliation(organization, person.Groups["name"].Value, role,
-                            $"{section} / paragraphe {paragraphNumber}", text));
-                    }
-                    continue;
-                }
-
-                organization = dashed ? null : ReadOrganizationLabel(block, dashedLayout ? text.TrimEnd(' ', ':') : text);
-            }
+            yield return new HearingAppendix(heading, section, symbolLayout, budgetLayout,
+                anchoredBody && appendix.Groups["number"].Success);
         }
+    }
 
-        return affiliations;
+    private static IEnumerable<(IElement Element, string Text, string? Locator)> ReadHearingBlocks(
+        HearingAppendix appendix, CancellationToken cancellationToken)
+    {
+        var paragraphNumber = 0;
+        var anchoredLayout = appendix.SymbolLayout || appendix.BudgetLayout;
+        for (var block = appendix.Heading.NextElementSibling; block is not null; block = block.NextElementSibling)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (appendix.SymbolLayout && block.LocalName == "ul")
+            {
+                var item = block.ChildElementCount == 1 ? block.FirstElementChild : null;
+                if (item is { LocalName: "li" } && item.QuerySelector("ul, ol, p, a[id], a[name], a[href], br") is null)
+                {
+                    var label = Text(item);
+                    if (SectionBoundaryLabel().IsMatch(label))
+                        yield break;
+                    yield return (item, label, null);
+                }
+                else
+                {
+                    yield return (block, "", null);
+                }
+                continue;
+            }
+
+            if (block.LocalName != "p" || (anchoredLayout && !string.IsNullOrWhiteSpace(block.Id)))
+                yield break;
+
+            var text = Text(block);
+            if (IsSectionHeading(block, ignoreBulletBookmarks: appendix.BudgetLayout && text.StartsWith("– ", StringComparison.Ordinal)) ||
+                (SectionBoundaryLabel().IsMatch(text) && (anchoredLayout || IsBold(block))))
+                yield break;
+
+            paragraphNumber++;
+            yield return (block, text, $"{appendix.Locator} / paragraphe {paragraphNumber}");
+        }
     }
 
     private static string? ReadOrganizationLabel(IElement element, string text)
