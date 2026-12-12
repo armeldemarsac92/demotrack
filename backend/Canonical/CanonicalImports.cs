@@ -51,7 +51,7 @@ internal sealed partial class CanonicalImports(
         AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => selector == "" ||
             TryAmendmentYear(source, selector, out _),
         SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source or
-        CanonicalHatvpMunicipalRegistry.Source => selector == "",
+        CanonicalHatvpMunicipalRegistry.Source or EcologieBiographyConnector.Source => selector == "",
         _ => selector == "" && CanonicalSnapshotSources.Find(source) is not null
     };
 
@@ -84,7 +84,7 @@ internal sealed partial class CanonicalImports(
                 return await store.AcceptAmendmentsAsync(source, year, amendments.ReadAsync(source, year, token), token, lease);
             case AssembleeHearingConnector.Source:
                 return await ImportAssembleeHearingsAsync(selector, token, lease);
-            case EcologieBiographyConnector.Source when ecologieAnalysis.Enabled:
+            case EcologieBiographyConnector.Source:
                 return await ecologieAnalysis.QueueAsync(lease, token);
             case SenatHearingObservations.Source:
                 if (selector == "auto")

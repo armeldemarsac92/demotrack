@@ -72,6 +72,7 @@ internal sealed record CanonicalCollectionOptions(
     [
         ..CanonicalSnapshotSources.All.Select(source =>
             new CollectionSchedule(source.Key, "", source.Provider, TimeSpan.FromHours(source.IntervalHours))),
+        Recurring(EcologieBiographyConnector.Source, 168),
         Recurring(AssembleeHearingConnector.Source, 24, "auto"),
         Recurring(AssembleeHearingConnector.Source, 24, ArchivedPublicationWindow.ScheduleSelector),
         Recurring(SenatHearingObservations.Source, 24, "auto"),

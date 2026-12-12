@@ -7,20 +7,6 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class EcologieBiographyObservations(EcologieBiographyConnector connector, TimeProvider clock) : ISourceConnector
-{
-    public string SourceKey => EcologieBiographyConnector.Source;
-
-    public async Task<ObservationSnapshot> ReadAsync(CancellationToken token)
-    {
-        var collectedAt = clock.GetUtcNow();
-        var collection = await connector.ReadAsync(token);
-        return CanonicalBiographyObservations.Build(SourceKey, collection, collectedAt, EcologieBiographyConnector.Producer,
-            "Collection des notices vérifiées dans l’index des ministres", EcologieBiographyConnector.Index.AbsoluteUri,
-            EcologieBiographyConnector.License, token);
-    }
-}
-
 internal sealed class BercyBiographyObservations(BercyBiographyConnector connector, TimeProvider clock) : ISourceConnector
 {
     public string SourceKey => BercyBiographyConnector.Source;
@@ -41,7 +27,8 @@ internal static class CanonicalBiographyObservations
         source is EcologieBiographyConnector.Source or BercyBiographyConnector.Source;
 
     public static ObservationSnapshot Build(string source, BiographyCollection collection, DateTimeOffset collectedAt,
-        string producer, string title, string url, string license, CancellationToken token)
+        string producer, string title, string url, string license, CancellationToken token,
+        ObservationDocument? collectionDocument = null)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.normalize");
         var profiles = collection.Profiles.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray();
@@ -52,28 +39,30 @@ internal static class CanonicalBiographyObservations
             ReadProfile(source, profile, observations);
         }
 
-        var sourceDigest = Digest(new
+        if (collectionDocument is null)
         {
-            collection.IndexSha256, collection.Received,
-            Notices = profiles.Select(profile => new
+            var sourceDigest = Digest(new
             {
-                profile.Document.ExternalId, profile.Document.Url, Sha256 = EvidenceSha256(profile)
-            })
-        });
-        var projectionDigest = Digest(observations.OrderBy(observation => observation.Evidence.ExternalId, StringComparer.Ordinal)
-            .Select(observation => (object)(observation with
-            {
-                Evidence = observation.Evidence with { Document = observation.Evidence.Document! with { CollectedAt = default } }
-            })));
-        var format = source == EcologieBiographyConnector.Source ? "ecologie-biography-snapshot-v6" : "biography-snapshot-v2";
-        var document = new ObservationDocument($"{source}:collection", $"{format}:{projectionDigest}",
-            producer, title, url, license, collectedAt, PublishedOn: null, sourceDigest);
+                collection.IndexSha256, collection.Received,
+                Notices = profiles.Select(profile => new
+                {
+                    profile.Document.ExternalId, profile.Document.Url, Sha256 = EvidenceSha256(profile)
+                })
+            });
+            var projectionDigest = Digest(observations.OrderBy(observation => observation.Evidence.ExternalId, StringComparer.Ordinal)
+                .Select(observation => (object)(observation with
+                {
+                    Evidence = observation.Evidence with { Document = observation.Evidence.Document! with { CollectedAt = default } }
+                })));
+            collectionDocument = new ObservationDocument($"{source}:collection", $"biography-snapshot-v2:{projectionDigest}",
+                producer, title, url, license, collectedAt, PublishedOn: null, sourceDigest);
+        }
 
         // The readers check bounded, complete indices. Only Bercy guarantees continuity of the eligible cohort.
         var coverage = source == BercyBiographyConnector.Source
             ? new Dictionary<string, int> { ["person"] = 1 }
             : new Dictionary<string, int>();
-        return new ObservationSnapshot(source, document, observations, collection.Received, Rejected: 0, coverage);
+        return new ObservationSnapshot(source, collectionDocument, observations, collection.Received, Rejected: 0, coverage);
     }
 
     private static void ReadProfile(string source, BiographyProfile profile, List<Observation> observations)

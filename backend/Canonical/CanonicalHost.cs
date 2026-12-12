@@ -59,7 +59,7 @@ internal static class CanonicalHost
             services.AddTransient<CollectionRateLimitHandler>();
         foreach (var source in new[] { JorfConnector.Source, HatvpParliamentReferences.ClientName,
             DecpConnector.Source, AmendmentsConnector.AssembleeSource, AmendmentsConnector.SenatSource,
-            CanonicalHatvpMunicipalRegistry.Source, FranceInvestStudiesConnector.Source })
+            CanonicalHatvpMunicipalRegistry.Source, FranceInvestStudiesConnector.Source, EcologieBiographyConnector.Source })
             RegisterProviderClient(services, source, scheduled);
 
         foreach (var snapshot in CanonicalSnapshotSources.All)
@@ -124,6 +124,7 @@ internal static class CanonicalHost
         services.AddSingleton<AssembleeHearingAnalysisEnrichment>();
         services.AddSingleton<SenatHearingObservations>();
         services.AddSingleton<SenateHearingAnalysisEnrichment>();
+        services.AddSingleton<EcologieBiographyConnector>();
         services.AddSingleton<EcologieBiographyAnalysisEnrichment>();
         services.AddSingleton<GroupeSosNewsConnector>();
         services.AddSingleton<SnapshotStore>();

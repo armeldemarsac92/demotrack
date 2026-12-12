@@ -14,7 +14,6 @@ internal static class CanonicalSnapshotSources
         Snapshot<SenatObservations, SenatConnector>(SenatConnector.Source, 12),
         Snapshot<HatvpObservations, HatvpConnector>(HatvpConnector.Source, 24),
         Snapshot<LobbyingPeopleObservations, LobbyingConnector>(LobbyingConnector.Source, 24, HatvpConnector.Source),
-        Snapshot<EcologieBiographyObservations, EcologieBiographyConnector>(EcologieBiographyConnector.Source, 168),
         Snapshot<BercyBiographyObservations, BercyBiographyConnector>(BercyBiographyConnector.Source, 24),
         Snapshot<EthicsObservations, EthicsConnector>(EthicsConnector.Source, 24, HatvpConnector.Source),
         Snapshot<RecusalObservations, RecusalConnector>(RecusalConnector.Source, 24),

@@ -94,7 +94,8 @@ internal static partial class EcologieBiographyReading
         AllowDuplicateProperties = false
     };
 
-    public static OpenAiRequest? Prepare(MobilityResponsesClient client, IReadOnlyList<EcologieBiographyCase> cases)
+    public static OpenAiRequest? Prepare(MobilityResponsesClient client, IReadOnlyList<EcologieBiographyCase> cases,
+        ResponsesDestination destination)
     {
         var scope = ReadScope(cases);
         if (scope.Count == 0)
@@ -121,7 +122,8 @@ internal static partial class EcologieBiographyReading
             })
         }, Wire);
         return client.PrepareDocument(Instructions, input, "ecologie_biography_positions", Schema,
-            EcologieBiographyConnector.Producer, $"{EcologieBiographyConnector.License}, https://www.ecologie.gouv.fr/mentions-legales.");
+            EcologieBiographyConnector.Producer, $"{EcologieBiographyConnector.License}, https://www.ecologie.gouv.fr/mentions-legales.",
+            destination: destination);
     }
 
     public static IReadOnlyList<BiographyProfile> Read(string response, IReadOnlyList<EcologieBiographyCase> cases)

@@ -97,6 +97,18 @@ internal sealed partial class SnapshotStore
         return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true, capture);
     }
 
+    internal Task<SnapshotResult> AcceptEcologieWithdrawalAsync(ObservationDocument document, int received, string[] gone,
+        CollectionLease? lease, CancellationToken token)
+    {
+        if (received == 0 || gone.Length != received)
+            throw new InvalidDataException("La capture ne prouve pas le retrait de toutes les notices de l’index.");
+
+        var snapshot = new ObservationSnapshot(EcologieBiographyConnector.Source, document, [], received, 0,
+            new Dictionary<string, int>());
+        return AcceptAsync(snapshot, (_, _, _, _, _) => Task.FromResult(0), token, collectionLease: lease,
+            ecologieWithdrawals: gone);
+    }
+
     internal Task<SnapshotResult> AcceptEcologieAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, long collectionInputId,
         IReadOnlyList<EcologieAnalysisMember> members, string[] gone, CancellationToken token)
@@ -135,7 +147,7 @@ internal sealed partial class SnapshotStore
         bool AllowsPersonOnly);
 
     private static Task<bool> PreservesEcologieProofsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid previous, Guid next, string[] gone, CancellationToken token) =>
+        Guid previous, Guid? next, string[] gone, CancellationToken token) =>
         connection.QuerySingleAsync<bool>(new CommandDefinition("""
             SELECT NOT EXISTS (
                 SELECT FROM ingestion.public_observation AS proof

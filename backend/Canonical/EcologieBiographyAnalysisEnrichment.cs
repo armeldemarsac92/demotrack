@@ -9,7 +9,7 @@ using Npgsql;
 namespace Demotrack.Canonical;
 
 internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiographyConnector connector, IConfiguration configuration,
-    MobilityReadingPilot project, MobilityResponsesClient responses, DocumentResponsesRun reading, SnapshotStore snapshots,
+    MobilityResponsesClient responses, DocumentResponsesRun reading, SnapshotStore snapshots,
     NpgsqlDataSource dataSource, TimeProvider clock) : IEnrichmentProvider
 {
     internal const string Source = EcologieBiographyConnector.Source;
@@ -21,15 +21,20 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
     private const string Approvals = "Canonical:EcologieReading:Authorizations";
 
     public string Kind => Source;
-    public bool Enabled => configuration.GetSection(Approvals).GetChildren().Any();
-
-    private bool CanTransfer => project.Region is "Europe" or "Global" &&
-        project.ProjectId?.StartsWith("proj_", StringComparison.Ordinal) == true;
 
     public async Task<SnapshotResult> QueueAsync(CollectionLease? lease, CancellationToken token)
     {
         var collectedAt = clock.GetUtcNow();
         var (notices, received, indexSha256, gone) = await connector.CaptureAsync(token);
+        if (notices.Count == 0)
+        {
+            var withdrawal = CollectionDocument(collectedAt, Convert.ToHexStringLower(Hash(new { indexSha256, gone }))) with
+            {
+                Version = "ecologie-biography-withdrawal-v1"
+            };
+            return await snapshots.AcceptEcologieWithdrawalAsync(withdrawal, received, gone, lease, token);
+        }
+
         var selected = new List<AuthorizedNotice>(notices.Count);
         foreach (var notice in notices)
         {
@@ -46,19 +51,14 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.source (key) VALUES (@Source) ON CONFLICT DO NOTHING
             """, new { Source }, transaction, cancellationToken: token));
-        var currentRevision = await connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition("""
-            UPDATE ingestion.source SET last_biography_capture_at = @collectedAt
-            WHERE key = @Source AND (last_biography_capture_at IS NULL OR last_biography_capture_at <= @collectedAt)
-            RETURNING revision
-            """, new { Source, collectedAt }, transaction, cancellationToken: token));
+        var currentRevision = await RecordCaptureAsync(connection, transaction, collectedAt, token);
         if (currentRevision is not { } revision)
             return new SnapshotResult(null, 0, "superseded", 0);
-        if (!CanTransfer || selected.Count != notices.Count)
+        var destination = responses.CaptureDestination();
+        if (!destination.IsConfigured || selected.Count != notices.Count)
             return await FinishCaptureAsync("transfer-pending");
-        if (selected.Count == 0)
-            return await FinishCaptureAsync("preserved-current-edition");
 
-        var edition = EditionHash(selected, received, indexSha256, gone);
+        var edition = EditionHash(selected, received, indexSha256, gone, destination);
         var existing = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
             SELECT batch.id
             FROM ingestion.batch AS batch
@@ -134,31 +134,9 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
 
         async Task<SnapshotResult> FinishCaptureAsync(string outcome, Guid? batchId = null)
         {
-            // Invalidate pending requests from any older selection, even if a newer selection cannot be submitted.
-            await connection.ExecuteAsync(new CommandDefinition("""
-                UPDATE knowledge.enrichment_request AS request
-                SET documentary_generation = request.documentary_generation + 1,
-                    outcome = 'ecologie-capture-changed', next_attempt_at = NULL,
-                    continuation = NULL, lease_token = NULL, lease_expires_at = NULL,
-                    analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
-                FROM ingestion.document AS captured
-                WHERE request.kind = @Source AND (captured.source, captured.id) = (request.kind, request.input_revision)
-                  AND NOT (request.request_key = ANY (@keep))
-                  AND captured.collected_at <= @collectedAt
-                  AND request.outcome IS DISTINCT FROM 'documented'
-                  AND request.outcome IS DISTINCT FROM 'ecologie-capture-changed'
-                  AND NOT EXISTS (
-                      SELECT FROM knowledge.document_analysis_binding AS admitted
-                      WHERE admitted.admitted_batch_id = @batchId AND
-                          (admitted.kind, admitted.request_key, admitted.input_document_id, admitted.documentary_generation) =
-                          (request.kind, request.request_key, request.input_revision, request.documentary_generation)
-                  )
-                """, new
-            {
-                Source, collectedAt, batchId,
-                keep = outcome is "analysis-queued" || outcome == "unchanged" && batchId is null
-                    ? selected.Select(item => NoticeKey(item.Notice.Document.ExternalId)).ToArray() : []
-            }, transaction, cancellationToken: token));
+            var keep = outcome is "analysis-queued" || outcome == "unchanged" && batchId is null
+                ? selected.Select(item => NoticeKey(item.Notice.Document.ExternalId)).ToArray() : [];
+            await InvalidateOlderRequestsAsync(connection, transaction, collectedAt, keep, batchId, token);
             if (lease is not null)
                 await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
             await transaction.CommitAsync(token);
@@ -166,14 +144,47 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         }
     }
 
+    internal static Task<long?> RecordCaptureAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        DateTimeOffset collectedAt, CancellationToken token) =>
+        connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition("""
+            UPDATE ingestion.source SET last_biography_capture_at = @collectedAt
+            WHERE key = @Source AND (last_biography_capture_at IS NULL OR last_biography_capture_at <= @collectedAt)
+            RETURNING revision
+            """, new { Source, collectedAt }, transaction, cancellationToken: token));
+
+    // A newer capture supersedes pending requests even if it is ineligible for transfer.
+    internal static Task InvalidateOlderRequestsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        DateTimeOffset collectedAt, string[] keep, Guid? batchId, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE knowledge.enrichment_request AS request
+            SET documentary_generation = request.documentary_generation + 1,
+                outcome = 'ecologie-capture-changed', next_attempt_at = NULL,
+                continuation = NULL, lease_token = NULL, lease_expires_at = NULL,
+                analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
+            FROM ingestion.document AS captured
+            WHERE request.kind = @Source AND (captured.source, captured.id) = (request.kind, request.input_revision)
+              AND NOT (request.request_key = ANY (@keep))
+              AND captured.collected_at <= @collectedAt
+              AND request.outcome IS DISTINCT FROM 'documented'
+              AND request.outcome IS DISTINCT FROM 'ecologie-capture-changed'
+              AND NOT EXISTS (
+                  SELECT FROM knowledge.document_analysis_binding AS admitted
+                  WHERE admitted.admitted_batch_id = @batchId AND
+                      (admitted.kind, admitted.request_key, admitted.input_document_id, admitted.documentary_generation) =
+                      (request.kind, request.request_key, request.input_revision, request.documentary_generation)
+              )
+            """, new { Source, collectedAt, batchId, keep }, transaction, cancellationToken: token));
+
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
-        if (!CanTransfer)
+        var destination = responses.CaptureDestination();
+        if (!destination.IsConfigured)
             return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
 
         CapturedRow? captured;
         CollectionRow? parent;
         NoticeCapture selected;
+        NoticeCapture[] children;
         Capture collection;
         PriorPosition[] prior;
         await using (var connection = await dataSource.OpenConnectionAsync(token))
@@ -210,7 +221,8 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
                 captured.Sha256 != Convert.ToHexStringLower(NoticeFingerprint(selected.CollectionId, claim.RequestKey)) ||
                 parent.Sha256 != Convert.ToHexStringLower(Hash(new { edition = collection.Edition, revision = collection.Basis })))
                 return new EnrichmentResult("superseded");
-            if (!await IsAuthorizedCollectionAsync(connection, selected.CollectionId, collection, token))
+            children = await ReadCollectionMembersAsync(connection, collection, token);
+            if (!IsAuthorizedCollection(selected.CollectionId, collection, children, destination))
                 return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
 
             prior = await ReadPriorAsync(connection, null, collection.Basis, token);
@@ -223,7 +235,7 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         OpenAiRequest? request;
         try
         {
-            request = EcologieBiographyReading.Prepare(responses, [current]);
+            request = EcologieBiographyReading.Prepare(responses, [current], destination);
         }
         catch (InvalidDataException)
         {
@@ -233,10 +245,10 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         if (request is null)
             return new EnrichmentResult("input-too-large");
 
-        var reuseKey = ReuseKey(selected.Selected, request);
+        var reuseKey = ReuseKey(selected.Selected, request, destination);
         var document = CollectionDocument(parent.CollectedAt, parent.Sha256);
         var input = new DocumentAnalysisInput(reuseKey, MobilityResponsesClient.Model, Contract, "1", "1",
-            null, default, captured.Url, captured.Sha256, Contract, MaySubmit: !string.IsNullOrWhiteSpace(project.ApiKey),
+            null, default, captured.Url, captured.Sha256, Contract, MaySubmit: !string.IsNullOrWhiteSpace(destination.Key),
             InputDocumentId: claim.InputRevision, DocumentAliases: selected.Aliases, DocumentaryInput: Convert.FromHexString(captured.Sha256),
             ExpectedSourceRevision: collection.Basis);
         return await reading.ReadAsync(claim, input, (_, _, _) => Task.FromResult<OpenAiRequest?>(request),
@@ -252,13 +264,13 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
                         return new EnrichmentResult("notice-recorded");
 
                     var selections = ready.Select(entry => ReadCapture<NoticeCapture>(entry.Input)).ToArray();
-                    if (!IsAuthorizedCollection(selected.CollectionId, collection, selections))
+                    if (!IsAuthorizedCollection(selected.CollectionId, collection, selections, responses.CaptureDestination()))
                         return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
                     foreach (var (entry, notice) in ready.Zip(selections))
                     {
                         var @case = MakeCase(notice.Selected);
-                        var expected = EcologieBiographyReading.Prepare(responses, [@case]);
-                        if (expected is null || entry.ReuseKey != ReuseKey(notice.Selected, expected))
+                        var expected = EcologieBiographyReading.Prepare(responses, [@case], destination);
+                        if (expected is null || entry.ReuseKey != ReuseKey(notice.Selected, expected, destination))
                             return new EnrichmentResult("superseded");
                         profiles.AddRange(EcologieBiographyReading.Read(entry.Response, [@case]));
                     }
@@ -272,10 +284,10 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
                 {
                     var snapshot = CanonicalBiographyObservations.Build(Source,
                         new BiographyCollection(profiles, collection.Received, collection.IndexSha256), document.CollectedAt,
-                        document.Producer, document.Title, document.Url, document.License, cancellationToken);
+                        document.Producer, document.Title, document.Url, document.License, cancellationToken, document);
                     var members = ready.Select(entry => new EcologieAnalysisMember(entry.RequestKey, entry.InputId,
                         entry.Generation, entry.AttemptId, entry.Response)).ToArray();
-                    var accepted = await snapshots.AcceptEcologieAnalysisAsync(snapshot with { Document = document }, claim,
+                    var accepted = await snapshots.AcceptEcologieAnalysisAsync(snapshot, claim,
                         input, attempt.Id, response, selected.CollectionId, members, collection.Gone ?? [], cancellationToken);
                     return new EnrichmentResult(accepted.Outcome is "accepted" or "unchanged" ? "documented" : accepted.Outcome);
                 }
@@ -283,10 +295,11 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
                 {
                     return new EnrichmentResult("preserved-current-edition");
                 }
-            }, token);
+            }, token, destination, () => destination == responses.CaptureDestination() &&
+                IsAuthorizedCollection(selected.CollectionId, collection, children, destination));
     }
 
-    private async Task<bool> IsAuthorizedCollectionAsync(NpgsqlConnection connection, long collectionId,
+    private static async Task<NoticeCapture[]> ReadCollectionMembersAsync(NpgsqlConnection connection,
         Capture collection, CancellationToken token)
     {
         var payloads = await connection.QueryAsync<string>(new CommandDefinition("""
@@ -297,23 +310,24 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
             WHERE child.analysis_input IS NOT NULL
             """, new { Source, InputVersion, keys = collection.Members.Select(member => member.RequestKey).ToArray(),
                 ids = collection.Members.Select(member => member.InputId).ToArray() }, cancellationToken: token));
-        return IsAuthorizedCollection(collectionId, collection, payloads.Select(ReadCapture<NoticeCapture>).ToArray());
+        return payloads.Select(ReadCapture<NoticeCapture>).ToArray();
     }
 
-    private bool IsAuthorizedCollection(long collectionId, Capture collection, IReadOnlyList<NoticeCapture> children)
+    private bool IsAuthorizedCollection(long collectionId, Capture collection, IReadOnlyList<NoticeCapture> children,
+        ResponsesDestination destination)
     {
         var gone = collection.Gone ?? [];
-        return children.Count + gone.Length == collection.Received && children.Count == collection.Members.Length &&
+        return destination.IsConfigured && children.Count + gone.Length == collection.Received && children.Count == collection.Members.Length &&
             children.All(child => child.CollectionId == collectionId && IsAuthorized(child.Selected) &&
                 !gone.Contains(child.Selected.Notice.Document.Url, StringComparer.Ordinal)) &&
             collection.Edition == EditionHash(children.Select(child => child.Selected).ToArray(),
-                collection.Received, collection.IndexSha256, gone);
+                collection.Received, collection.IndexSha256, gone, destination);
     }
 
-    private string ReuseKey(AuthorizedNotice selected, OpenAiRequest request) =>
+    private static string ReuseKey(AuthorizedNotice selected, OpenAiRequest request, ResponsesDestination destination) =>
         Convert.ToHexStringLower(Hash(new
         {
-            Contract, project.Region, project.ProjectId, selected.Authorization, Request = request.ComputeSha256()
+            Contract, destination.Region, ProjectId = destination.Project, selected.Authorization, Request = request.ComputeSha256()
         }));
 
     private async Task<ReadyNotice[]?> ReadyNoticesAsync(Capture collection, CancellationToken token)
@@ -371,11 +385,12 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         return new Approval(items.Order().ToArray(), reference);
     }
 
-    private string EditionHash(IReadOnlyList<AuthorizedNotice> notices, int received, string indexSha256, string[] gone)
+    private static string EditionHash(IReadOnlyList<AuthorizedNotice> notices, int received, string indexSha256,
+        string[] gone, ResponsesDestination destination)
     {
         var edition = new
         {
-            Contract, project.Region, project.ProjectId, received, indexSha256,
+            Contract, destination.Region, ProjectId = destination.Project, received, indexSha256,
             notices = notices.Select(item => new
             {
                 item.Notice.Document.Url, item.Notice.Document.Sha256, item.Items, item.Authorization
