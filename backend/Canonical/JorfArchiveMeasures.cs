@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
@@ -16,8 +17,10 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
     private const string DocumentVersion = "measure-article:1";
     private const string Ready = "analysis-ready";
     private const string CaptureVersion = "analysis-input:" + DocumentVersion;
+    private const int ArticleBatchSize = 512;
     internal const int ExtractionVersion = 27;
     private static readonly JsonElement Schema = JsonSerializer.Deserialize<JsonElement>(JorfConnector.MeasureSchema);
+    private static readonly JsonSerializerOptions CompactJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public bool Enabled => configuration.GetValue<bool>("Canonical:JorfResponses:Enabled");
     public string Kind => JorfConnector.Source;
@@ -29,11 +32,13 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             edition ??= (await catalogue.ReadAsync(token)).StockEdition;
         var filename = edition?.Filename ?? selector;
         await using var connection = dataSource.CreateConnection();
-        var data = await connection.QuerySingleOrDefaultAsync<byte[]>(new CommandDefinition("""
-            SELECT snapshot FROM ingestion.jorf_analysis_archive WHERE (selector, filename) = (@selector, @filename)
-            """, new { selector, filename }, cancellationToken: token));
+        var staged = await ReadStagedAsync(connection, selector, filename, token);
+        if (staged?.Outcome is { } waiting)
+            return new SnapshotResult(null, 0, waiting, 0);
+
         JorfSnapshot archive;
-        if (data is null)
+        Array? stagedKeys = null;
+        if (staged is null)
         {
             archive = await jorf.ReadArchiveAsync(selector, token, edition, captureMeasureArticles: true);
             if (archive.MeasureArticles is { Count: > 0 })
@@ -56,54 +61,59 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         }
         else
         {
-            using var input = new MemoryStream(data);
+            var data = await connection.QuerySingleOrDefaultAsync<StagedArchive>(new CommandDefinition("""
+                SELECT snapshot, article_keys AS "ArticleKeys" FROM ingestion.jorf_analysis_archive
+                WHERE (selector, filename, sha256) = (@selector, @filename, @Sha256)
+                """, new { selector, filename, staged.Sha256 }, cancellationToken: token));
+            if (data is null)
+                return new SnapshotResult(null, 0, "analysis-pending", 0);
+            stagedKeys = data.ArticleKeys;
+            using var input = new MemoryStream(data.Snapshot);
             using var gzip = new GZipStream(input, CompressionMode.Decompress);
             archive = await JsonSerializer.DeserializeAsync<JorfSnapshot>(gzip, cancellationToken: token)
                 ?? throw new InvalidDataException("Archive d’analyse JORF manquante.");
+            if (archive.Document.Sha256 != staged.Sha256 || archive.MeasureArticles is not { Count: > 0 })
+                throw new InvalidDataException("Archive d’analyse JORF incohérente.");
         }
 
         if (archive.MeasureArticles is { Count: > 0 } articles)
         {
-            var keys = articles.Select(article => InputKey(archive, article)).ToArray();
-            var completed = (await connection.QueryAsync<Completed>(new CommandDefinition("""
-                SELECT captured.external_id AS "Key",
-                    CASE WHEN eligibility.withdrawn THEN NULL ELSE response.response_json END AS "Response",
-                    eligibility.withdrawn AS "Withdrawn", (request.outcome <> 'openai-outcome-unknown'
-                        AND request.next_attempt_at IS NULL AND request.lease_token IS NULL) IS TRUE AS "Failed"
-                FROM ingestion.document AS captured
-                JOIN knowledge.enrichment_request AS request
-                    ON (request.kind, request.request_key, request.input_revision) =
-                       ('jorf', captured.external_id, captured.id)
-                LEFT JOIN LATERAL (
-                    SELECT attempt.response_json
-                    FROM knowledge.document_analysis_binding AS binding
-                    JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
-                    WHERE (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
-                          (request.kind, request.request_key, request.input_revision, request.documentary_generation)
-                      AND binding.withdrawn_at IS NULL AND attempt.status = 'response_received'
-                      AND request.outcome = @Ready
-                    ORDER BY binding.bound_at DESC LIMIT 1
-                ) AS response ON true
-                CROSS JOIN LATERAL (SELECT knowledge.document_analysis_withdrawn('jorf', NULL,
-                    captured.external_id, @DocumentVersion, captured.sha256, NULL,
-                    ARRAY(SELECT jsonb_array_elements_text(captured.analysis_input -> 'Aliases'))) AS withdrawn) AS eligibility
-                WHERE captured.source = 'jorf' AND captured.version = @CaptureVersion
-                  AND captured.external_id = ANY (@keys)
-                """, new { keys, CaptureVersion, DocumentVersion, Ready }, cancellationToken: token)))
-                .ToDictionary(item => item.Key, StringComparer.Ordinal);
-            if (completed.Values.Any(item => item.Response is null && !item.Withdrawn && item.Failed))
-                return new SnapshotResult(null, 0, "analysis-failed", 0);
-            if (completed.Count != articles.Count || completed.Values.Any(item => item.Response is null && !item.Withdrawn))
-                return new SnapshotResult(null, 0, "analysis-pending", 0);
+            var snapshotKeys = articles.Select(article => InputKey(archive, article)).ToArray();
+            if (stagedKeys is not null && !stagedKeys.Cast<string>().SequenceEqual(snapshotKeys, StringComparer.Ordinal))
+                throw new InvalidDataException("Articles de l’archive d’analyse JORF incohérents.");
+            if (stagedKeys is null)
+            {
+                if (staged is not null)
+                    await connection.ExecuteAsync(new CommandDefinition("""
+                        UPDATE ingestion.jorf_analysis_archive SET article_keys = @snapshotKeys
+                        WHERE (selector, filename, sha256) = (@selector, @filename, @Sha256) AND article_keys IS NULL
+                        """, new { selector, filename, staged.Sha256, snapshotKeys }, cancellationToken: token));
+                var current = await ReadStagedAsync(connection, selector, filename, token);
+                if (current is null || current.Sha256 != archive.Document.Sha256 || current.Outcome is not null)
+                    return new SnapshotResult(null, 0, current?.Outcome ?? "analysis-pending", 0);
+            }
 
-            var additions = articles.SelectMany(article => completed[InputKey(archive, article)].Response is { } json
-                ? JorfConnector.ReadMeasureResponse(article, DocumentResponsesRun.ReadCompletedText(json) ??
-                    throw new InvalidDataException("Réponse JORF incomplète.")).Select(fact => (article.TextId, Fact: fact))
-                : []).ToLookup(item => item.TextId, item => item.Fact, StringComparer.Ordinal);
+            var facts = new Dictionary<string, List<JorfFact>>(StringComparer.Ordinal);
+            foreach (var group in articles.Chunk(ArticleBatchSize))
+            {
+                var completed = await ReadArticleStatusAsync(connection, group.Select(article => InputKey(archive, article)).ToArray(), token);
+                var failure = completed.Values.FirstOrDefault()?.Outcome;
+                if (failure is not null || completed.Count != group.Length)
+                    return new SnapshotResult(null, 0, failure ?? "analysis-pending", 0);
+                foreach (var article in group)
+                {
+                    var analysis = completed[InputKey(archive, article)];
+                    if (analysis.Withdrawn)
+                        continue;
+                    if (!facts.TryGetValue(article.TextId, out var additional))
+                        facts.Add(article.TextId, additional = []);
+                    additional.AddRange(ReadMeasureFacts(article, analysis));
+                }
+            }
             archive = archive with
             {
-                Acts = archive.Acts.Select(act =>
-                act with { Facts = act.Facts.Concat(additions[act.JorfText]).ToArray() }).ToArray()
+                Acts = archive.Acts.Select(act => facts.TryGetValue(act.JorfText, out var additional)
+                    ? act with { Facts = act.Facts.Concat(additional).ToArray() } : act).ToArray()
             };
         }
 
@@ -115,12 +125,85 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         return result;
     }
 
+    private static Task<Staged?> ReadStagedAsync(NpgsqlConnection connection, string selector, string filename,
+        CancellationToken token) => connection.QuerySingleOrDefaultAsync<Staged>(new CommandDefinition($"""
+            WITH staged AS (
+                SELECT sha256, article_keys FROM ingestion.jorf_analysis_archive
+                WHERE (selector, filename) = (@selector, @filename)
+            ), requested AS (SELECT article_keys AS keys FROM staged),
+            {ArticleStatusSql}
+            SELECT staged.sha256, summary.outcome FROM staged CROSS JOIN summary
+            """, new { selector, filename, CaptureVersion, DocumentVersion, Ready }, cancellationToken: token));
+
+    private const string ArticleStatusSql = """
+            status AS NOT MATERIALIZED (
+                SELECT captured.id AS document_id, desired.key,
+                    CASE WHEN NOT eligibility.withdrawn THEN response.attempt_id END AS attempt_id,
+                    eligibility.withdrawn, (captured.id IS NOT NULL AND request.outcome <> 'openai-outcome-unknown'
+                        AND request.next_attempt_at IS NULL AND request.lease_token IS NULL) IS TRUE AS failed
+                FROM requested
+                CROSS JOIN LATERAL unnest(requested.keys) AS desired(key)
+                LEFT JOIN knowledge.enrichment_request AS request
+                    ON (request.kind, request.request_key) = ('jorf', desired.key)
+                LEFT JOIN ingestion.document AS captured
+                    ON (captured.source, captured.id) = ('jorf', request.input_revision)
+                    AND captured.external_id = desired.key AND captured.version = @CaptureVersion
+                LEFT JOIN LATERAL (
+                    SELECT CASE WHEN attempt.payload_redacted_at IS NULL THEN attempt.id END AS attempt_id
+                    FROM knowledge.document_analysis_binding AS binding
+                    JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+                    WHERE (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
+                          (request.kind, request.request_key, request.input_revision, request.documentary_generation)
+                      AND binding.withdrawn_at IS NULL AND attempt.status = 'response_received'
+                      AND request.outcome = @Ready
+                    ORDER BY binding.bound_at DESC LIMIT 1
+                ) AS response ON captured.id IS NOT NULL
+                CROSS JOIN LATERAL (SELECT CASE WHEN captured.id IS NULL THEN false ELSE
+                    knowledge.document_analysis_withdrawn('jorf', NULL, captured.external_id,
+                        @DocumentVersion, captured.sha256, NULL,
+                        ARRAY(SELECT jsonb_array_elements_text(captured.analysis_input -> 'Aliases'))) END AS withdrawn) AS eligibility
+            ), summary AS (
+                SELECT CASE
+                    WHEN EXISTS (SELECT FROM status WHERE CASE WHEN failed THEN attempt_id IS NULL AND NOT withdrawn ELSE false END)
+                        THEN 'analysis-failed'
+                    WHEN EXISTS (SELECT FROM status WHERE attempt_id IS NULL AND NOT withdrawn) THEN 'analysis-pending'
+                    END AS outcome
+            )
+            """;
+
+    private static async Task<Dictionary<string, ArticleStatus>> ReadArticleStatusAsync(NpgsqlConnection connection,
+        string[] keys, CancellationToken token) =>
+        (await connection.QueryAsync<ArticleStatus>(new CommandDefinition($"""
+            WITH requested AS (SELECT @keys::text[] AS keys), {ArticleStatusSql}
+            SELECT status.key, status.withdrawn, summary.outcome,
+                captured.analysis_input::text AS "Payload", attempt.response_json AS "Response"
+            FROM status CROSS JOIN summary
+            LEFT JOIN ingestion.document AS captured ON summary.outcome IS NULL
+                AND status.attempt_id IS NOT NULL AND captured.id = status.document_id
+            LEFT JOIN knowledge.document_analysis_attempt AS attempt ON summary.outcome IS NULL
+                AND attempt.id = status.attempt_id
+            """, new { keys, CaptureVersion, DocumentVersion, Ready }, cancellationToken: token)))
+            .ToDictionary(item => item.Key, StringComparer.Ordinal);
+
+    private static IReadOnlyList<JorfFact> ReadMeasureFacts(JorfMeasureArticle snapshotArticle, ArticleStatus analysis)
+    {
+        var article = analysis.Payload is { } payload ? JsonSerializer.Deserialize<JorfMeasureArticle>(payload) : null;
+        if (article?.Segments is null || (article.TextId, article.ArticleId, article.Path, article.Title, article.Kind) !=
+            (snapshotArticle.TextId, snapshotArticle.ArticleId, snapshotArticle.Path, snapshotArticle.Title, snapshotArticle.Kind))
+            throw new InvalidDataException("Article de l’archive d’analyse JORF incohérent.");
+        var text = analysis.Response is { } json ? DocumentResponsesRun.ReadCompletedText(json) : null;
+        return JorfConnector.ReadMeasureResponse(article, text ?? throw new InvalidDataException("Réponse JORF incomplète."));
+    }
+
     private async Task StageAsync(string selector, string filename, JorfSnapshot archive,
         CollectionLease? lease, CancellationToken token)
     {
         using var buffer = new MemoryStream();
         await using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
-            await JsonSerializer.SerializeAsync(gzip, archive, cancellationToken: token);
+            await JsonSerializer.SerializeAsync(gzip, archive with
+            {
+                MeasureArticles = archive.MeasureArticles!.Select(article => article with { Segments = [] }).ToArray()
+            }, cancellationToken: token);
         var document = archive.Document;
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
@@ -137,9 +220,20 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             Version = $"rules:{ExtractionVersion}:{archive.Stock?.Selector ?? "daily"}"
         }, transaction, cancellationToken: token));
         var dates = archive.Acts.ToDictionary(act => act.JorfText, act => act.PublishedAt, StringComparer.Ordinal);
-        var articles = archive.MeasureArticles!.Select(article =>
+        var articles = archive.MeasureArticles!;
+        var keys = articles.Select(article => InputKey(archive, article)).ToArray();
+        var sha = await connection.QuerySingleAsync<string>(new CommandDefinition("""
+            INSERT INTO ingestion.jorf_analysis_archive AS old (selector, filename, sha256, snapshot, article_keys)
+            VALUES (@selector, @filename, @Sha256, @snapshot, @keys)
+            ON CONFLICT (selector, filename) DO UPDATE SET sha256 = old.sha256 RETURNING sha256
+            """, new { selector, filename, document.Sha256, snapshot = buffer.ToArray(), keys }, transaction, cancellationToken: token));
+        if (sha != document.Sha256)
+            throw new InvalidDataException("L’archive JORF a changé pendant sa préparation.");
+        var collectedAt = DateTimeOffset.Parse(document.CollectedAt, System.Globalization.CultureInfo.InvariantCulture);
+        var archiveVersion = $"rules:{ExtractionVersion}:{archive.Stock?.Selector ?? "daily"}";
+        foreach (var group in articles.Chunk(ArticleBatchSize))
         {
-            var payload = JsonSerializer.Serialize(new
+            var payloads = group.Select(article => JsonSerializer.Serialize(new
             {
                 article.TextId,
                 article.ArticleId,
@@ -150,59 +244,43 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
                 archive.EditionOrder,
                 PublishedOn = dates[article.TextId],
                 ArchiveSha256 = document.Sha256,
-                ArchiveVersion = $"rules:{ExtractionVersion}:{archive.Stock?.Selector ?? "daily"}",
+                ArchiveVersion = archiveVersion,
                 Aliases = aliases.Concat([article.TextId, article.ArticleId]).Distinct().ToArray()
-            });
-            return new
+            })).ToArray();
+            await connection.ExecuteAsync(new CommandDefinition("""
+                WITH captured AS (
+                    INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license,
+                        collected_at, sha256, analysis_input)
+                    SELECT 'jorf', item.key, @CaptureVersion, @Producer, item.title, item.url, @License,
+                        @collectedAt, encode(item.hash, 'hex'), item.payload::jsonb
+                    FROM unnest(@keys, @titles, @urls, @payloads, @hashes::bytea[])
+                        AS item(key, title, url, payload, hash)
+                    ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET collected_at = ingestion.document.collected_at
+                    RETURNING id, external_id, sha256
+                )
+                INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, documentary_input, priority)
+                SELECT 'jorf', external_id, id, decode(sha256, 'hex'), @priority FROM captured
+                ON CONFLICT (kind, request_key) DO NOTHING
+                """, new
             {
-                Key = InputKey(archive, article),
-                article.Title,
-                Url = $"https://www.legifrance.gouv.fr/jorf/article_jo/{article.ArticleId}",
-                Payload = payload,
-                Hash = SHA256.HashData(Encoding.UTF8.GetBytes(payload))
-            };
-        }).ToArray();
-        var sha = await connection.QuerySingleAsync<string>(new CommandDefinition("""
-            INSERT INTO ingestion.jorf_analysis_archive AS old (selector, filename, sha256, snapshot)
-            VALUES (@selector, @filename, @Sha256, @snapshot)
-            ON CONFLICT (selector, filename) DO UPDATE SET sha256 = old.sha256 RETURNING sha256
-            """, new { selector, filename, document.Sha256, snapshot = buffer.ToArray() }, transaction, cancellationToken: token));
-        if (sha != document.Sha256)
-            throw new InvalidDataException("L’archive JORF a changé pendant sa préparation.");
-        await connection.ExecuteAsync(new CommandDefinition("""
-            WITH captured AS (
-                INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license,
-                    collected_at, sha256, analysis_input)
-                SELECT 'jorf', item.key, @CaptureVersion, @Producer, item.title, item.url, @License,
-                    @collectedAt, encode(item.hash, 'hex'), item.payload::jsonb
-                FROM unnest(@keys, @titles, @urls, @payloads, @hashes::bytea[])
-                    AS item(key, title, url, payload, hash)
-                ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET collected_at = ingestion.document.collected_at
-                RETURNING id, external_id, sha256
-            )
-            INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, documentary_input, priority)
-            SELECT 'jorf', external_id, id, decode(sha256, 'hex'), @priority FROM captured
-            ON CONFLICT (kind, request_key) DO NOTHING;
-
+                CaptureVersion,
+                document.Producer,
+                document.License,
+                collectedAt,
+                priority = archive.Stock is null ? 10 : 0,
+                keys = group.Select(article => InputKey(archive, article)).ToArray(),
+                titles = group.Select(article => article.Title).ToArray(),
+                urls = group.Select(article => $"https://www.legifrance.gouv.fr/jorf/article_jo/{article.ArticleId}").ToArray(),
+                payloads,
+                hashes = payloads.Select(payload => SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToArray()
+            }, transaction, cancellationToken: token));
+        }
+        if (archive.Stock is null)
+            await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.collection_jorf_daily_issue (archive, edition_order, outcome)
-            SELECT @filename, @EditionOrder, 'announced' WHERE @daily
+            VALUES (@filename, @EditionOrder, 'announced')
             ON CONFLICT (archive) DO NOTHING
-            """, new
-        {
-            CaptureVersion,
-            document.Producer,
-            document.License,
-            filename,
-            archive.EditionOrder,
-            daily = archive.Stock is null,
-            collectedAt = DateTimeOffset.Parse(document.CollectedAt, System.Globalization.CultureInfo.InvariantCulture),
-            priority = archive.Stock is null ? 10 : 0,
-            keys = articles.Select(item => item.Key).ToArray(),
-            titles = articles.Select(item => item.Title).ToArray(),
-            urls = articles.Select(item => item.Url).ToArray(),
-            payloads = articles.Select(item => item.Payload).ToArray(),
-            hashes = articles.Select(item => item.Hash).ToArray()
-        }, transaction, cancellationToken: token));
+            """, new { filename, archive.EditionOrder }, transaction, cancellationToken: token));
         if (lease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
         await transaction.CommitAsync(token);
@@ -226,9 +304,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             return new EnrichmentResult("superseded");
         var article = JsonSerializer.Deserialize<JorfMeasureArticle>(captured.Payload)
             ?? throw new InvalidDataException("Article JORF à analyser manquant.");
-        var request = responses.PrepareDocument(JorfConnector.MeasureInstructions, JorfConnector.BuildMeasureInput(article),
-            "jorf_decisions", Schema, "Direction de l’information légale et administrative (DILA)",
-            "Licence ouverte Etalab 2.0");
+        var request = PrepareRequest(article);
         const string contract = "jorf-measure-v1";
         var input = new DocumentAnalysisInput(request?.ComputeSha256() ?? captured.Sha256, MobilityResponsesClient.Model,
             contract, "2", "1", null, default, captured.Url, captured.Sha256, DocumentVersion,
@@ -254,9 +330,18 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             }, token);
     }
 
+    internal OpenAiRequest? PrepareRequest(JorfMeasureArticle article) => Prepare(article, null) ?? Prepare(article, CompactJson);
+
+    private OpenAiRequest? Prepare(JorfMeasureArticle article, JsonSerializerOptions? options) =>
+        responses.PrepareDocument(JorfConnector.MeasureInstructions, JorfConnector.BuildMeasureInput(article, options),
+            "jorf_decisions", Schema, "Direction de l’information légale et administrative (DILA)",
+            "Licence ouverte Etalab 2.0", options);
+
     private static string InputKey(JorfSnapshot archive, JorfMeasureArticle article) =>
         $"{article.ArticleId}:{archive.Document.Sha256}";
 
     private sealed record Captured(string Url, string Sha256, string Payload, byte[] Fingerprint, Array Aliases);
-    private sealed record Completed(string Key, string? Response, bool Withdrawn, bool Failed);
+    private sealed record Staged(string Sha256, string? Outcome);
+    private sealed record StagedArchive(byte[] Snapshot, Array? ArticleKeys);
+    private sealed record ArticleStatus(string Key, bool Withdrawn, string? Outcome, string? Payload, string? Response);
 }

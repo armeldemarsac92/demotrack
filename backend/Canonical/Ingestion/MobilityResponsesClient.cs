@@ -28,7 +28,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
             $"Droits de reproduction réservés et strictement limités ({EthicsConnector.TermsUrl}).");
 
     public OpenAiRequest? PrepareDocument(string instructions, string input, string schemaName, object schema,
-        string source, string reproduction)
+        string source, string reproduction, JsonSerializerOptions? options = null)
     {
         var json = JsonSerializer.Serialize(new
         {
@@ -53,7 +53,7 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
                     schema
                 }
             }
-        });
+        }, options);
         var bytes = Encoding.UTF8.GetByteCount(json);
         if (bytes > MaxRequestBytes)
             return null;

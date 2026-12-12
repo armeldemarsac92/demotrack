@@ -28,7 +28,7 @@ internal sealed partial class JorfConnector
         AllowDuplicateProperties = false
     };
 
-    internal static string BuildMeasureInput(JorfMeasureArticle article) => JsonSerializer.Serialize(new[]
+    internal static string BuildMeasureInput(JorfMeasureArticle article, JsonSerializerOptions? options = null) => JsonSerializer.Serialize(new[]
     {
         new
         {
@@ -37,7 +37,7 @@ internal sealed partial class JorfConnector
             segments = article.Segments.Select((text, index) => (Text: text, Number: index + 1))
                 .ToDictionary(segment => segment.Number, segment => segment.Text)
         }
-    });
+    }, options);
 
     internal static IReadOnlyList<JorfFact> ReadMeasureResponse(JorfMeasureArticle article, string completedOutputText)
     {

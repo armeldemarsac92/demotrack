@@ -543,7 +543,19 @@ Sur une base isolée, un stock de référence conserve sa preuve pendant l’att
 
 Un appel réel dans le budget commun a ensuite traité un article du stock pour un maintien en détachement. PostgreSQL conserve la réponse. La décision projetée reprend l’identifiant historique et la date d’effet du 1ᵉʳ septembre 2025. Le rejeu retourne la même édition. L’unique appel coûte 0,002920 USD. [Arrêté de maintien](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000052143740)
 
-Le parcours 27 s’active en qualification avec `Canonical__JorfResponses__Enabled=true`. L’interprétation 26 reste utilisée par défaut. Le rejeu du stock complet et le retrait du parseur historique restent nécessaires pour établir la simplification du parcours entier.
+Le parcours 27 s’active en qualification avec `Canonical__JorfResponses__Enabled=true`. L’analyse et la projection du stock complet, suivies du retrait du parseur historique, permettront de mesurer la simplification du parcours entier.
+
+#### Préparation et reprise du stock de novembre
+
+Le stock officiel du 8 novembre a mis en file 170 745 articles candidats aux deux types de mesures. La vérification locale a encodé toutes les requêtes avec zéro soumission OpenAI. Le collecteur conserve les segments dans les captures documentaires et la liste des articles dans l’archive en attente. PostgreSQL vérifie l’état des demandes avant la lecture de l’archive. Deux reprises du stock ont rendu le résultat `analysis-pending` en 1,03 et 1,10 seconde, avec zéro téléchargement. L’assemblage final lit les réponses par groupes et vérifie leur liaison aux captures.
+
+Le collecteur abandonne le plafond calculé sur la taille estimée des objets de l’archive. Le rejeu PostgreSQL a conservé les 17 décisions ajoutées, la prise d’effet des huit retraits et la réutilisation des réponses.
+
+#### Nominations et fins de fonctions institutionnelles
+
+Le rejeu a comparé le lecteur 26 et Sol en raisonnement élevé sur les mêmes articles XML de trois arrêtés de référence et sur une édition indépendante. OpenAI retrouve les 31 décisions historiques, leurs dates d’effet et les passages qui donnent les 31 identifiants historiques. L’édition indépendante apporte une nomination d’un service pénitentiaire, explicite après l’introduction « Par arrêté », absente de la sortie du parseur. La reconduction et les articles de publication restent hors du résultat. [Nominations de novembre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052987678) · [Nominations d’octobre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052372956) · [Dates communes et exception](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000048991170) · [Édition indépendante](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000055233787)
+
+Les trois appels coûtent 0,039092 USD dans le budget commun. Cet essai qualifie l’extraction des décisions et leur ancrage sur ces articles. La qualification des émetteurs de cabinet et des rapprochements associés reste à faire.
 
 ## Lot 6 — Traitement différé par Batch
 
