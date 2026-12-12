@@ -314,7 +314,9 @@ internal sealed partial class CanonicalImports(
     {
         var catalogue = await jorfCatalogue.ReadAsync(token);
         var edition = catalogue.StockEdition;
+        var responsesEnabled = jorfMeasures.Enabled;
         JorfStock? acceptedStock;
+        bool stagedStock;
         var listed = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         await using (var connection = await dataSource.OpenConnectionAsync(token))
         await using (var transaction = await connection.BeginTransactionAsync(token))
@@ -330,6 +332,9 @@ internal sealed partial class CanonicalImports(
                 ORDER BY batch.edition_order DESC, batch.revision DESC
                 LIMIT 1
                 """, new { source = JorfConnector.Source }, transaction, cancellationToken: token));
+            stagedStock = responsesEnabled && await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (SELECT FROM ingestion.jorf_analysis_archive WHERE (selector, filename) = ('stock', @Filename))
+                """, new { edition.Filename }, transaction, cancellationToken: token));
 
             foreach (var archive in catalogue.DailyArchives)
             {
@@ -364,9 +369,8 @@ internal sealed partial class CanonicalImports(
         if (matchingStock is { Withdrawn: true })
             return new SnapshotResult(null, matchingStock.Revision, "invalid-edition", 0);
 
-        var stockExtraction = jorfMeasures.Enabled ? JorfArchiveMeasures.ExtractionVersion : JorfConnector.MinimumStockExtractionVersion;
-        var dailyExtraction = jorfMeasures.Enabled ? JorfArchiveMeasures.ExtractionVersion : JorfConnector.ExtractionVersion;
-        var result = matchingStock?.MappingRevision >= stockExtraction
+        var dailyExtraction = responsesEnabled ? JorfArchiveMeasures.ExtractionVersion : JorfConnector.ExtractionVersion;
+        var result = !stagedStock && matchingStock is { MappingRevision: >= JorfConnector.MinimumStockExtractionVersion }
             ? new SnapshotResult(matchingStock.Id, matchingStock.Revision, "unchanged", 0)
             : await ImportJorfAsync("stock", token, lease, edition);
 
@@ -409,7 +413,8 @@ internal sealed partial class CanonicalImports(
             result = new SnapshotResult(lastDaily.Id, lastDaily.Revision, result.Outcome, result.Observations);
 
         var acceptedOrders = accepted.Select(daily => daily.EditionOrder).ToHashSet();
-        var settledOrders = accepted.Where(daily => daily.Withdrawn || daily.MappingRevision >= dailyExtraction)
+        var settledOrders = accepted.Where(daily => daily.Withdrawn ||
+                (daily.MappingRevision >= JorfConnector.ExtractionVersion && (!responsesEnabled || !staged.Contains(daily.Archive))))
             .Select(daily => daily.EditionOrder).ToHashSet();
         var unavailableReplay = accepted.Any(daily => daily.EditionOrder > stockOrder && !settledOrders.Contains(daily.EditionOrder) &&
             !listed.ContainsKey(daily.Archive) && !staged.Contains(daily.Archive) &&

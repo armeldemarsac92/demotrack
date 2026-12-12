@@ -551,6 +551,12 @@ Le stock officiel du 8 novembre a mis en file 170 745 articles candidats aux d
 
 Le collecteur abandonne le plafond calculé sur la taille estimée des objets de l’archive. Le rejeu PostgreSQL a conservé les 17 décisions ajoutées, la prise d’effet des huit retraits et la réutilisation des réponses.
 
+#### Activation sur une collecte existante
+
+Quand l’édition de stock annoncée correspond au stock complet déjà admis, la collecte automatique le reprend comme base, ainsi que les éditions quotidiennes déjà réglées. Une interprétation explicitement mise en file reste éligible à la reprise. La collecte d’un nouveau stock et les retraits fournisseur suivent le contrôle normal de remplacement.
+
+Le rejeu par `import jorf auto` a conservé le stock et une édition quotidienne de version 26, avec leurs identifiants de preuve. Il a admis la première édition analysée et ses 17 décisions, puis l’édition suivante en réutilisant trois réponses documentaires et en appliquant huit retraits. Cette seconde édition a consommé zéro nouvel appel. Le même essai a repris une réinterprétation du stock explicitement mise en file.
+
 #### Nominations et fins de fonctions institutionnelles
 
 Le rejeu a comparé le lecteur 26 et Sol en raisonnement élevé sur les mêmes articles XML de trois arrêtés de référence et sur une édition indépendante. OpenAI retrouve les 31 décisions historiques, leurs dates d’effet et les passages qui donnent les 31 identifiants historiques. L’édition indépendante apporte une nomination d’un service pénitentiaire, explicite après l’introduction « Par arrêté », absente de la sortie du parseur. La reconduction et les articles de publication restent hors du résultat. [Nominations de novembre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052987678) · [Nominations d’octobre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052372956) · [Dates communes et exception](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000048991170) · [Édition indépendante](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000055233787)
