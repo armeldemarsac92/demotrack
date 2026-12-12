@@ -10,38 +10,22 @@ internal static class CanonicalGraphTraversal
     private const int NextPathPageSize = 128;
 
     public sealed record Limits(int Depth, int Nodes, int Edges);
-    public sealed record Result<TEdge>(IReadOnlyList<CanonicalGraphNode> Nodes,
-        IReadOnlyList<TEdge> Edges, bool Found, bool Truncated);
+    public sealed record Result(IReadOnlyList<CanonicalGraphNode> Nodes,
+        IReadOnlyList<CanonicalGraphSummary> Edges, bool Found, bool Truncated);
     public sealed record CommonResult(IReadOnlyList<CommonNeighbor> Items, bool Truncated);
     public sealed record CommonNeighbor(CanonicalGraphNode Node,
-        IReadOnlyList<CanonicalGraphEdge> LeftEdges, IReadOnlyList<CanonicalGraphEdge> RightEdges);
+        IReadOnlyList<CanonicalGraphSummary> LeftEdges, IReadOnlyList<CanonicalGraphSummary> RightEdges);
 
     private sealed record Visit(CanonicalGraphNode Node, int Depth, CanonicalGraphLink? Via);
     private sealed record Selection(IReadOnlyList<CanonicalGraphNode> Nodes,
         IReadOnlyList<CanonicalGraphLink> Links, bool Found, bool Truncated);
 
-    public static async Task<Result<CanonicalGraphSummary>> ReadSummariesAsync(CanonicalGraphSession session,
+    public static async Task<Result> ReadSummariesAsync(CanonicalGraphSession session,
         CanonicalGraphNode root, Guid? target, CanonicalGraphFilter filter, Limits limits, CancellationToken token)
     {
         var selection = await TraverseAsync(session, root, target, filter, limits, token);
         return new(selection.Nodes, selection.Links.Select(link => link.ToSummary()).ToArray(),
             selection.Found, selection.Truncated);
-    }
-
-    public static async Task<Result<CanonicalGraphEdge>> ReadEdgesAsync(CanonicalGraphSession session,
-        CanonicalGraphNode root, Guid? target, CanonicalGraphFilter filter, Limits limits, CancellationToken token)
-    {
-        var selection = await TraverseAsync(session, root, target, filter, limits, token);
-        var edges = (await session.ReadTraversalEdgesAsync(selection.Links, filter, token)).ToDictionary(edge => edge.EdgeId);
-        var nodes = new Dictionary<Guid, CanonicalGraphNode> { [root.Id] = root };
-        foreach (var link in selection.Links)
-        {
-            var neighbor = Other(edges[link.EdgeId], link.RootId);
-            nodes.TryAdd(neighbor.Id, neighbor);
-        }
-
-        return new(selection.Nodes.Select(node => nodes[node.Id]).ToArray(),
-            selection.Links.Select(link => edges[link.EdgeId]).ToArray(), selection.Found, selection.Truncated);
     }
 
     public static async Task<CommonResult> ReadCommonAsync(CanonicalGraphSession session, CanonicalGraphNode left,
@@ -72,24 +56,12 @@ internal static class CanonicalGraphTraversal
         var truncated = leftEdges.Count > leftSize || rightEdges.Count > rightSize;
         var rightByNeighbor = rightEdges.Take(rightSize).ToLookup(edge => edge.Neighbor.Id);
         var matches = leftEdges.Take(leftSize).GroupBy(edge => edge.Neighbor.Id)
-            .Where(group => group.Key != left.Id && group.Key != right.Id && rightByNeighbor.Contains(group.Key))
-            .ToArray();
-        if (matches.Length == 0)
-            return new([], truncated);
+            .Where(group => group.Key != left.Id && group.Key != right.Id && rightByNeighbor.Contains(group.Key));
 
-        var leftIds = matches.SelectMany(group => group).Select(edge => edge.EdgeId);
-        var rightIds = matches.SelectMany(group => rightByNeighbor[group.Key]).Select(edge => edge.EdgeId);
-        var leftDetails = (await session.ReadSelectedEdgesAsync(left, filter,
-            (sameRoot ? leftIds.Union(rightIds) : leftIds).ToArray(), token)).ToDictionary(edge => edge.EdgeId);
-        var rightDetails = sameRoot ? leftDetails : (await session.ReadSelectedEdgesAsync(right, filter,
-            rightIds.ToArray(), token)).ToDictionary(edge => edge.EdgeId);
-
-        var items = matches.Select(group =>
-        {
-            var leftMatches = group.Select(edge => leftDetails[edge.EdgeId]).ToArray();
-            var rightMatches = rightByNeighbor[group.Key].Select(edge => rightDetails[edge.EdgeId]).ToArray();
-            return new CommonNeighbor(Other(leftMatches[0], left.Id), leftMatches, rightMatches);
-        }).ToArray();
+        var items = matches.Select(group => new CommonNeighbor(
+            group.First().Neighbor,
+            group.Select(edge => edge.ToSummary()).ToArray(),
+            rightByNeighbor[group.Key].Select(edge => edge.ToSummary()).ToArray())).ToArray();
         return new(items, truncated);
     }
 
@@ -185,6 +157,4 @@ internal static class CanonicalGraphTraversal
         links.Reverse();
         return new(nodes, links, Found: true, Truncated: false);
     }
-
-    private static CanonicalGraphNode Other(CanonicalGraphEdge edge, Guid id) => edge.From.Id == id ? edge.To : edge.From;
 }
