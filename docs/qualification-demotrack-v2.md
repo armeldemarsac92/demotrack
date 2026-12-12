@@ -158,6 +158,17 @@ Les six réponses HTTP sont conservées. Cinq ont donné des lots structurés. P
 
 Les sept appels de calibration ont coûté 0,0074061 USD. Le journal totalise 69 appels et 0,0749952 USD réglés pour la journée, avec zéro réservation. Le rejeu sans clé de 2024-258 sous les deux consignes a conservé les deux tentatives et leurs lots, au même coût. Les comparaisons et les deux périmètres validés sont conservés dans `hatvp-role-evidence-calibration.tar.gz`.
 
+Un nouvel essai réutilise les six demandes archivées avec les mêmes extraits autorisés, les mêmes options du référentiel, le même schéma et Luna au même effort. La consigne raccourcie passe de 6 145 à 3 699 octets. La comparaison des propositions a été effectuée à l’aveugle avant de relier chaque résultat à sa consigne.
+
+| Mesure sur les six avis | Consigne 7 | Consigne raccourcie |
+|---|---:|---:|
+| Épisodes retrouvés sur 25 | 25 | 25 |
+| Épisodes exacts avec preuve suffisante | 16 | 19 |
+| Types qui répètent la modalité du projet | 4 | 0 |
+| Coût de la série | 0,0062131 USD | 0,0062342 USD |
+
+La consigne raccourcie décrit le rôle des projets là où la consigne 7 reprenait la modalité. Elle perd un rattachement de cabinet sur 2024-164 et laisse des erreurs de citation et de succession de fonctions. Les six réponses ont été conservées avec 25 positions restreintes et zéro événement de projection. Le journal du 12 décembre 2026 a zéro réservation restante. La variante expérimentale reste à mesurer sur des avis indépendants. Les consignes, le score à l’aveugle et les relevés sont conservés dans `hatvp-compact-role-evidence-calibration.tar.gz`.
+
 ### Cohorte réservée à la comparaison
 
 Un tirage déterministe par année et catégorie réserve 40 groupes de titulaires parmi 60 groupes locaux identifiés et garde 20 groupes en réserve. Les quatre vagues de développement et les dossiers de calibration sont exclus. Les identifiants, les numéros et les empreintes des candidats ont été comparés aux 45 rattachements déjà archivés dans le journal de qualification. Les empreintes de titre ont aussi été croisées avec les noms des lots archivés. Aucun chevauchement n’a été relevé dans ces contrôles. Les groupes non résolus et les quasi-doublons douteux sont exclus du tirage.
@@ -168,7 +179,15 @@ Ces relevés portent sur les textes intégraux locaux. La cohorte représente le
 
 La revue des plages transmissibles a retenu 116 fragments strictement professionnels. Elle a contrôlé les octets transmis contre les PDF approuvés et l’usage de `store: false`. Les six propositions du lecteur 41 sont toutes étayées par les extraits retenus. Les quarante réponses à la consigne 7 sont complètes et ont fourni 150 positions. PostgreSQL conserve 92 exercices terminés, quinze exercices en cours à la date de l’avis et 43 projets. Parmi les 175 repères de citation proposés pour ces positions, 169 se résolvent dans leur fragment et 145 positions ont au moins un repère résolu. Les 40 lots ont une visibilité restreinte et zéro événement de projection. [Mentions légales HATVP](https://www.hatvp.fr/mentions-legales/)
 
-La revue retrouve 148 à 149 des 149 à 150 épisodes attendus, contre six pour le lecteur 41. Le gain de rappel par épisode est de 95,30 à 95,33 points sur cette cohorte, avec un intervalle par rééchantillonnage des avis d’environ 90 à 99 points à 95 %. Ce calcul compte les épisodes identifiables. L’activité exercée puis suspendue de 2025-193 manque et une fonction de 2023-65 a été dédoublée. Certains rattachements restent incomplets, deux projets de conseil ont reçu un type qui implique une activité de formation, et cinq positions sont dépourvues de repère résolu. Même si tous les autres attributs étaient exacts, ces cinq positions suffiraient à écarter l’admission en bloc au seuil de 98 %. Le taux d’exactitude de l’ensemble des attributs reste à mesurer.
+La revue retrouve 148 à 149 des 149 à 150 épisodes attendus, contre six pour le lecteur 41. Le gain de rappel par épisode est de 95,30 à 95,33 points sur cette cohorte, avec un intervalle par rééchantillonnage des avis d’environ 90 à 99 points à 95 %. Ce calcul compte les épisodes identifiables. L’activité exercée puis suspendue de 2025-193 manque et une fonction de 2023-65 a été dédoublée.
+
+La revue par proposition compare le titulaire, le rôle, l’organisme, la modalité, la période, le type et les preuves citées sur les extraits autorisés. Après harmonisation des rattachements lors de la revue indépendante, elle compte **47 propositions correctes sur 150**, 99 incorrectes et quatre incertaines. Sans le critère de suffisance des citations, 70 propositions appariées satisfont les autres critères. Les erreurs se cumulent sur certaines lignes. Le rattachement présente 32 erreurs, la période quatre et le type 40. Dans 37 des 43 projets, le type répète la modalité envisagée alors que la pièce indique le rôle. La personne liée concorde avec le titulaire annoté pour les 150 propositions. Aucun projet annoté n’est donné comme exercé.
+
+Sur les 175 plages de citation proposées, 169 correspondent à des octets transmis. La lecture des plages établit l’ensemble des attributs sur 101 propositions, laisse une incertitude sur une et relève une preuve insuffisante sur 48. Les dates, les portefeuilles et les renvois à un intitulé peuvent manquer dans une citation pourtant bien localisée.
+
+Les 47 propositions correctes couvrent 31,33 à 31,54 % des 149 à 150 épisodes attendus. Le lecteur 41 apporte au plus six épisodes sur les mêmes pièces. En lui attribuant les six comme exacts, le gain de rappel strict est d’au moins 27,33 points. Le rééchantillonnage apparié de 10 000 tirages d’avis place l’intervalle à 95 % autour de 19 à 36 points dans ce scénario. La précision des propositions demeure sous le seuil d’admission de 98 %. La revue porte sur la qualification hors publication. Les scores par proposition et les dénominateurs sont conservés dans `hatvp-heldout-p7-strict-qualification.tar.gz`.
+
+Les vingt PDF de la réserve concordent avec les empreintes du tirage. Huit ont déjà un rattachement d’analyse dans PostgreSQL, par identifiant de catalogue ou empreinte de document. Les douze autres passent ce contrôle d’antériorité. La validation indépendante de la nouvelle consigne demande aussi de vérifier les titulaires, les éditions et les droits des pièces.
 
 Le parcours complet prend 13,223 s en médiane et 17,746 s au p95 par rang. Les 40 appels coûtent 0,0438543 USD. Le journal parisien de la journée totalise 109 tentatives et 0,1188495 USD réglés, avec zéro réservation restante. La file confirme la capture des 40 réponses. Les relevés de cette campagne sont conservés dans `hatvp-heldout-p7-qualification.tar.gz`.
 
