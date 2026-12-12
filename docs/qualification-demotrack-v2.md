@@ -521,6 +521,22 @@ Sur les mêmes 118 paragraphes de l’annexe climat, une consigne de copie exact
 
 Les deux appels ont coûté 0,126716 USD. Les réponses et les coûts sont enregistrés dans PostgreSQL. L’expérience établit que la copie depuis un intertitre résout la graphie, mais l’affiliation et son ancre restent incorrectes dans d’autres cas. Le catalogue conserve ses 28 fonctions et leurs preuves. Aucune des deux variantes n’est intégrée. Le relevé des résultats est dans `senate-source-spelling-trials.tar.gz`.
 
+### Journal officiel — Délégations de signature et maintien en détachement
+
+Le lecteur de référence est celui de `a3f6a8a`. Le rejeu soumet les mêmes segments XML à `ReadArticle` et à Responses avec `gpt-6.2-sol` en raisonnement élevé. Les onze articles de référence proviennent du stock DILA du 8 novembre. Quatre articles de l’édition du 8 décembre servent d’essai indépendant. [Stock officiel](https://echanges.dila.gouv.fr/OPENDATA/JORF/Freemium_jorf_global_20261108-140000.tar.gz) · [Édition quotidienne](https://echanges.dila.gouv.fr/OPENDATA/JORF/JORF_20261208-002515.tar.gz)
+
+| Articles comparés | Bénéficiaires attendus | Parseur | OpenAI avec la consigne révisée |
+|---|---:|---:|---:|
+| Deux articles du ministère de la Justice | 51 | 16 | 51 |
+| Délégations individuelles et maintien en détachement, avec cinq articles d’attributions générales | 4 | 3 | 4 |
+| Deux articles nominatifs de l’édition du 8 décembre, avec une abrogation et un article de publication | 17 | 0 | 17 |
+
+Au premier essai, OpenAI retrouve les 51 bénéficiaires du ministère de la Justice. Sur le premier article, il laisse vide le localisateur de la clause commune. La consigne révisée lui demande d’indiquer le segment qui désigne la personne et la plage qui confère le pouvoir. Le rejeu retrouve les 19 identifiants historiques avec leurs passages, la date d’effet du maintien au 1ᵉʳ septembre 2025 et les deux alinéas d’une délégation jusqu’alors muette. Il relève aussi une extension de pouvoir pronominale pour une bénéficiaire déjà comptée. Les articles d’attributions, d’abrogation et de publication ne donnent aucun bénéficiaire supplémentaire. [Liste du ministère de la Justice](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050055609) · [Délégation à deux alinéas](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000050479240) · [Maintien en détachement](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000052143740) · [Édition du 8 décembre](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000055201788)
+
+La consigne révisée coûte 0,067160 USD sur quatre appels. Les essais terminés coûtent ensemble 0,122882 USD. Une tentative sans réponse exploitable conserve 0,135130 USD de réservation et n’a pas été relancée. Le relevé agrégé et les empreintes des entrées sont dans `jorf-responses-qualification.tsv`.
+
+Le résultat est meilleur sur ces actes. La simplification se mesure sur le chemin utilisé par les collectes de stock et les éditions quotidiennes, après retrait de la lecture sémantique remplacée. L’essai utilise le client Responses et le budget commun. Le JORF utilise encore le parseur dans les imports. Le raccordement au chemin partagé doit reprendre les corrections et les retraits d’articles, ainsi que l’identité des mesures déjà publiées.
+
 ## Lot 6 — Traitement différé par Batch
 
 Le lot fictif reprend la requête Sol déjà passée en direct sur les cinq affiliations inventées. Il ajoute une variante fictive à sortie volontairement limitée à 128 jetons pour vérifier la reprise. La confirmation distante rattache le lot à une tentative et à sa réservation dans le budget commun. Un nouveau processus reprend le suivi à partir de cette confirmation.
