@@ -170,15 +170,49 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
                 SELECT DISTINCT possible.observation_id FROM possible_employments AS possible
                 JOIN eligible_workers AS worker USING (person_id)
             ))
-        ), identity_seeds AS (
-            SELECT person_id AS id FROM candidates
-            UNION
-            SELECT employer_id FROM candidates WHERE siren IS NULL
-        ), people AS MATERIALIZED (
+        ), employer_seeds AS MATERIALIZED (
+            SELECT DISTINCT employer_id AS id FROM candidates WHERE siren IS NULL
+        ), parliamentarians AS MATERIALIZED (
             SELECT seed.id AS source_id, visible.entity_id AS id, visible.display_name AS name,
                    canonical.normalized_name, original.normalized_name AS source_name,
                    canonical.observation_id AS identity_observation_id
-            FROM identity_seeds AS seed
+            FROM employer_seeds AS seed
+            CROSS JOIN LATERAL read_model.resolve_graph_node(seed.id) AS visible
+            JOIN read_model.projected_identity AS canonical ON canonical.entity_id = visible.entity_id
+            JOIN read_model.projected_identity AS original ON original.entity_id = seed.id
+            WHERE visible.kind = 'person' AND read_model.search_identity_is_current(seed.id)
+              AND read_model.search_identity_is_current(visible.entity_id)
+              AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = canonical.observation_id)
+              AND (seed.id = visible.entity_id OR EXISTS (SELECT FROM ingestion.public_observation WHERE id = original.observation_id))
+        ), resolved_candidates AS MATERIALIZED (
+            SELECT candidate.*, employer.entity_id AS group_id,
+                   employer.display_name AS employer_name, employer.kind AS employer_kind,
+                   (strpos(employer.normalized_name, @term) > 0 OR strpos(candidate.employer_source_name, @term) > 0
+                       OR candidate.siren = @siren::text) AS employer_matches
+            FROM candidates AS candidate
+            LEFT JOIN parliamentarians AS parliamentarian
+                ON parliamentarian.source_id = candidate.employer_id AND candidate.siren IS NULL
+            JOIN read_model.projected_identity AS employer
+                ON employer.entity_id = CASE WHEN candidate.siren IS NULL THEN parliamentarian.id ELSE candidate.employer_id END
+            WHERE (@after::uuid IS NULL OR employer.entity_id > @after)
+              AND (@employerId::uuid IS NULL OR employer.entity_id = @employerId)
+        ), shared_candidates AS MATERIALIZED (
+            SELECT candidate.* FROM resolved_candidates AS candidate
+            JOIN (
+                -- Resolving source identities can only decrease the number of distinct workers.
+                SELECT group_id FROM resolved_candidates GROUP BY group_id
+                HAVING count(DISTINCT person_id) >= 2
+            ) AS shared USING (group_id)
+        ), worker_seeds AS MATERIALIZED (
+            SELECT DISTINCT person_id AS id FROM shared_candidates AS candidate
+            WHERE NOT EXISTS (SELECT FROM employer_seeds AS seed WHERE seed.id = candidate.person_id)
+        ), workers AS MATERIALIZED (
+            SELECT * FROM parliamentarians
+            UNION ALL
+            SELECT seed.id AS source_id, visible.entity_id AS id, visible.display_name AS name,
+                   canonical.normalized_name, original.normalized_name AS source_name,
+                   canonical.observation_id AS identity_observation_id
+            FROM worker_seeds AS seed
             CROSS JOIN LATERAL read_model.resolve_graph_node(seed.id) AS visible
             JOIN read_model.projected_identity AS canonical ON canonical.entity_id = visible.entity_id
             JOIN read_model.projected_identity AS original ON original.entity_id = seed.id
@@ -187,20 +221,12 @@ internal sealed class CanonicalSharedEmployers(NpgsqlDataSource dataSource)
               AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = canonical.observation_id)
               AND (seed.id = visible.entity_id OR EXISTS (SELECT FROM ingestion.public_observation WHERE id = original.observation_id))
         ), employments AS MATERIALIZED (
-            SELECT candidate.*, worker.id AS worker_id, worker.name AS worker_name, employer.entity_id AS group_id,
-                   employer.display_name AS employer_name, employer.kind AS employer_kind,
+            SELECT candidate.*, worker.id AS worker_id, worker.name AS worker_name,
                    worker.identity_observation_id AS worker_identity_observation_id,
-                   (strpos(worker.normalized_name, @term) > 0 OR strpos(worker.source_name, @term) > 0) AS worker_matches,
-                   (strpos(employer.normalized_name, @term) > 0 OR strpos(candidate.employer_source_name, @term) > 0
-                       OR candidate.siren = @siren::text) AS employer_matches
-            FROM candidates AS candidate
-            JOIN people AS worker ON worker.source_id = candidate.person_id
-            LEFT JOIN people AS parliamentarian ON parliamentarian.source_id = candidate.employer_id AND candidate.siren IS NULL
-            JOIN read_model.projected_identity AS employer
-                ON employer.entity_id = CASE WHEN candidate.siren IS NULL THEN parliamentarian.id ELSE candidate.employer_id END
-            WHERE (@after::uuid IS NULL OR employer.entity_id > @after)
-              AND (@employerId::uuid IS NULL OR employer.entity_id = @employerId)
-              AND employer.entity_id <> worker.id
+                   (strpos(worker.normalized_name, @term) > 0 OR strpos(worker.source_name, @term) > 0) AS worker_matches
+            FROM shared_candidates AS candidate
+            JOIN workers AS worker ON worker.source_id = candidate.person_id
+            WHERE candidate.group_id <> worker.id
         ), possible AS MATERIALIZED (
             SELECT group_id FROM employments GROUP BY group_id
             HAVING count(DISTINCT worker_id) >= 2 AND bool_or(worker_matches OR employer_matches)
