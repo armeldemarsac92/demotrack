@@ -89,6 +89,7 @@ internal sealed partial class JorfConnector
                 throw new InvalidDataException("La réponse d’extraction JORF contient une mesure ou un renvoi de preuve invalide.");
             }
 
+            var effectiveDate = MeasureEffectiveDate(row.EffectiveAt);
             if (row.Conditional)
             {
                 continue;
@@ -109,7 +110,7 @@ internal sealed partial class JorfConnector
             if (position < 0)
                 throw new InvalidDataException("Le segment de preuve JORF ne désigne pas le bénéficiaire renvoyé.");
             var fact = CreateFact(article.ArticleId, article.Path, index, row.Kind, name, MeasureExcerpt(excerpt),
-                row.EffectiveAt?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), contextLocator,
+                effectiveDate, contextLocator,
                 hasContext ? string.Join('\n', scope.Select(MeasureExcerpt)) : null);
             if (article.CabinetSignature is { } signature)
                 fact = WithCabinetIssuer(fact, signature);
@@ -148,17 +149,30 @@ internal sealed partial class JorfConnector
     private static string MeasurePersonKey(string name) =>
         MeasureExcerpt(name).Normalize().Replace('’', '\'').ToUpperInvariant();
 
+    private static string? MeasureEffectiveDate(string? value)
+    {
+        if (value is null)
+            return null;
+
+        var dateText = MeasureExcerpt(value);
+        if (DateOnly.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var isoDate))
+            return IsoDate(isoDate);
+
+        return ParseFrenchDate(dateText.ToLowerInvariant()) is { } frenchDate ? IsoDate(frenchDate)
+            : throw new InvalidDataException("La réponse JORF contient une date d’effet illisible.");
+    }
+
     [GeneratedRegex(@"\A(?:M\.|Mmes?\.?|Mlle\.?|Monsieur|Madame|Mademoiselle)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InstitutionalSalutation();
 
     private sealed record MeasureOutput(MeasureRow?[]? Facts);
 
-    private sealed record MeasureRow(string Article, string Kind, string Name, DateOnly? EffectiveAt,
+    private sealed record MeasureRow(string Article, string Kind, string Name, string? EffectiveAt,
         int Segment, int? ScopeSegment, bool Conditional, int? ScopeEndSegment);
 
     private sealed record InstitutionalOutput(InstitutionalRow?[]? Facts);
 
-    private sealed record InstitutionalRow(string Article, string Kind, string Name, string Role, DateOnly? EffectiveAt,
+    private sealed record InstitutionalRow(string Article, string Kind, string Name, string Role, string? EffectiveAt,
         int Segment, int? ScopeSegment, int? ScopeEndSegment);
 
     private sealed record MeasureEvidence(JorfFact Fact, int Segment, int ScopeStart, int ScopeEnd, string PersonKey,

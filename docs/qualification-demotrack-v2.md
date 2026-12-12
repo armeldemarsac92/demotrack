@@ -571,6 +571,12 @@ Le rejeu local sur les 170 745 articles préparés du stock du 8 novembre trou
 
 Un refus d’accès simulé libère la réservation et conserve l’article en file. Le stock admis reste visible pendant l’attente. Au rejeu après rétablissement de l’accès, le worker reprend la demande et l’édition peut être projetée.
 
+#### Comparaison des maintiens en détachement du stock
+
+La file documentaire traite les 165 articles préparés avec Sol en raisonnement élevé. Les 164 appels coûtent 0,529052 USD dans le budget commun. Un article réutilise une réponse. Le décodeur rejetait 25 réponses qui rendaient la date sous la forme « 1er juin 2025 ». Il accepte désormais ce format du JORF et le convertit au même format canonique que les dates ISO. La migration 345 reprend les réponses déjà conservées. Sur une copie PostgreSQL, 24 demandes deviennent exploitables et aucun nouvel appel n’est effectué.
+
+Sur 164 réponses exploitables, 118 décisions restent identiques. OpenAI ajoute une date d’effet à 31 décisions sans changer leurs autres champs. Sur trois décisions, le nom restitué diffère et la date est reprise du segment précédent. Le passage qui porte le maintien et l’identifiant de preuve restent identiques. Les 19 maintiens supplémentaires correspondent à des bénéficiaires ou des périodes distincts explicitement indiqués dans les articles. Un article reste rejeté, car le nom proposé ne figure pas dans le segment indiqué. Le parseur historique reste actif pour ce périmètre. [Exemple de périodes distinctes](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000036667943) · [Exemple de date reprise au segment précédent](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000023941540) · [Article restant](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000054269137)
+
 ## Lot 6 — Traitement différé par Batch
 
 Le lot fictif reprend la requête Sol déjà passée en direct sur les cinq affiliations inventées. Il ajoute une variante fictive à sortie volontairement limitée à 128 jetons pour vérifier la reprise. La confirmation distante rattache le lot à une tentative et à sa réservation dans le budget commun. Un nouveau processus reprend le suivi à partir de cette confirmation.

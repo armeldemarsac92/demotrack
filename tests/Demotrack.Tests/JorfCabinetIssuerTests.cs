@@ -50,13 +50,14 @@ public sealed class JorfCabinetIssuerTests
                 {"article":"{{ArticleId}}","kind":"nomination","name":"Camille ROBIN","role":"conseillère",
                  "effective_at":"2025-01-08","segment":3,"scope_segment":1,"scope_end_segment":null},
                 {"article":"{{ArticleId}}","kind":"nomination","name":"Mme Camille ROBIN","role":"conseillère",
-                 "effective_at":"2025-01-08","segment":2,"scope_segment":1,"scope_end_segment":null}
+                 "effective_at":"8 janvier 2025","segment":2,"scope_segment":1,"scope_end_segment":null}
             ]}
             """));
 
         Assert.Equal(before.Id, after.Id);
         Assert.Equal(before.Locator, after.Locator);
         Assert.Equal(before.PersonName, after.PersonName);
+        Assert.Equal("2025-01-08", after.EffectiveAt);
         Assert.Equal(issuer, after.CabinetIssuer);
     }
 
