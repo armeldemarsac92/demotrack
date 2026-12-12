@@ -501,7 +501,15 @@ Les deux témoins confirment la reprise des fonctions déjà lues sur les extrai
 
 Responses interprète la date de l’audition et la portée de l’intitulé. Le C# rattache le résultat aux paragraphes autorisés et vérifie que les libellés cités s’y trouvent. Le retrait de la seconde interprétation enlève 20 lignes C# nettes du parcours. Les 83 tests ciblés passent.
 
-Le rejeu en base isolée de la réponse déjà réglée pour le rapport r24-895 publie sept fonctions. La reconstruction produit sept arêtes. Un retrait du sommaire ou de l’annexe masque les sept, et le retrait d’une fonction masque son arête seule. Les trois retraits purgent la charge d’analyse correspondante et laissent le coût de l’appel initial dans le journal. Ce rejeu réutilise la réponse enregistrée et n’effectue aucun appel OpenAI.
+Le rejeu en base isolée de la réponse déjà réglée pour le rapport r24-895 publie sept fonctions. La reconstruction produit sept arêtes. Un retrait du sommaire ou de l’annexe masque les sept, et le retrait d’une fonction masque son arête seule. Les trois retraits purgent la charge d’analyse correspondante et laissent le coût de l’appel initial dans le journal. Ce rejeu réutilise la réponse enregistrée sans appel OpenAI.
+
+### Comparaison sur le texte des listes publiées
+
+Le même contrat Sol a été rejoué sur les 15 paragraphes transmis de l’annexe nucléaire et les 118 de l’annexe climat. Sur la première, Sol retrouve les 23 fonctions déjà publiées. Sur la seconde, il propose 52 fonctions dont 24 concordances strictes avec les 28 fonctions historiques. Les quatre écarts portent sur une date d’audition explicitement donnée au §93 et sur la graphie d’un organisme dans trois fonctions aux §§116–118. Trois des nouvelles fonctions ont été vérifiées sur pièce aux §§4, 57 et 112, avec leur organisme et leur date.
+
+Sol corrige la graphie de l’organisme dans les trois propositions alors que le §115 porte encore la graphie historique. Le rattachement exige un libellé présent dans le paragraphe cité et l’ensemble de la réponse reste enregistré hors projection. Les 51 fonctions des deux annexes conservent leurs preuves et leurs arêtes. Le gain de couverture sur le climat justifie de corriger la transcription des libellés, puis de vérifier la réduction du code actif lors du remplacement du lecteur.
+
+Les deux réponses terminées coûtent 0,081452 USD. La lecture étendue du rapport r24-895 atteint le délai HTTP de 75 s et reste en résultat inconnu sans identifiant distant. Sa réservation de 0,129245 USD reste dans le budget commun. Le relevé agrégé est dans `senate-source-mapping-qualification.tar.gz`. [Annexe climat](https://www.senat.fr/rap/r24-046/r24-04622.html#toc655) · [Conditions de reproduction](https://www.senat.fr/mentions-legales.html)
 
 ## Lot 7 — Lectures du graphe
 
