@@ -189,6 +189,8 @@ Les 47 propositions correctes couvrent 31,33 à 31,54 % des 149 à 150 épisodes
 
 Les vingt PDF de la réserve concordent avec les empreintes du tirage. Huit ont déjà un rattachement d’analyse dans PostgreSQL, par identifiant de catalogue ou empreinte de document. Les douze autres passent ce contrôle d’antériorité. La validation indépendante de la nouvelle consigne demande aussi de vérifier les titulaires, les éditions et les droits des pièces.
 
+Le tirage complémentaire retient 60 numéros parmi 598 avis du catalogue local absents du premier échantillon et de l’historique des tentatives par numéro. Il est stratifié par année et catégorie. La collecte a obtenu 57 PDF officiels. Les empreintes et titulaires comparables au corpus antérieur laissent 48 candidats à relire, cinq titres de titulaire à vérifier, trois dossiers déjà représentés et un doublon dans le tirage. Les 57 PDF sont conservés localement pour la revue documentaire. Le manifeste, les empreintes et les états de collecte sont conservés dans `hatvp-compact-independent-intake.tar.gz`.
+
 Le parcours complet prend 13,223 s en médiane et 17,746 s au p95 par rang. Les 40 appels coûtent 0,0438543 USD. Le journal parisien de la journée totalise 109 tentatives et 0,1188495 USD réglés, avec zéro réservation restante. La file confirme la capture des 40 réponses. Les relevés de cette campagne sont conservés dans `hatvp-heldout-p7-qualification.tar.gz`.
 
 ### Série difficile
