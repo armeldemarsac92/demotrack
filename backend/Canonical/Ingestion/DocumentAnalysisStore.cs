@@ -20,8 +20,9 @@ internal enum DocumentAnalysisStartKind
 }
 
 internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, string ContractVersion, string PromptVersion,
-    string SchemaVersion, long CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
-    string DocumentVersion, bool MaySubmit = true, IReadOnlyList<string>? RecoveryReuseKeys = null)
+    string SchemaVersion, long? CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
+    string DocumentVersion, bool MaySubmit = true, IReadOnlyList<string>? RecoveryReuseKeys = null,
+    long? InputDocumentId = null, string[]? DocumentAliases = null, byte[]? DocumentaryInput = null)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
 }
@@ -38,11 +39,70 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 {
     public const string BudgetDeferredOutcome = OpenAiBudget.DeferredOutcome;
 
+    public async Task<string> QueueSenateDocumentAsync(ObservationDocument document, string[] aliases,
+        byte[] fingerprint, CollectionLease? collectionLease, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        const string kind = SenatHearingObservations.Source;
+        await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.source (key) VALUES (@kind) ON CONFLICT DO NOTHING;
+            SELECT revision FROM ingestion.source WHERE key = @kind FOR NO KEY UPDATE;
+            """, new { kind }, transaction, cancellationToken: token));
+        var withdrawn = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT knowledge.document_analysis_withdrawn(@kind, NULL, @ExternalId, @Version, @Sha256, NULL, @aliases)
+            """, new { kind, document.ExternalId, document.Version, document.Sha256, aliases }, transaction,
+            cancellationToken: token));
+        if (withdrawn)
+            return "withdrawn";
+
+        var count = await connection.ExecuteAsync(new CommandDefinition("""
+            WITH captured AS (
+                INSERT INTO ingestion.document AS document (source, external_id, version, producer, title, url,
+                    license, collected_at, sha256)
+                VALUES (@kind, @ExternalId, 'analysis-input:' || @Version, @Producer, @Title, @Url, @License, @CollectedAt, @Sha256)
+                ON CONFLICT (source, external_id, version, sha256) DO UPDATE
+                SET collected_at = GREATEST(document.collected_at, EXCLUDED.collected_at)
+                RETURNING id
+            )
+            INSERT INTO knowledge.enrichment_request AS request (kind, request_key, input_revision, documentary_input, priority)
+            SELECT @kind, @ExternalId, id, @fingerprint, 0 FROM captured
+            ON CONFLICT (kind, request_key) DO UPDATE
+            SET input_revision = EXCLUDED.input_revision, documentary_input = EXCLUDED.documentary_input,
+                documentary_generation = request.documentary_generation + CASE
+                    WHEN (request.input_revision, request.documentary_input) IS DISTINCT FROM
+                         (EXCLUDED.input_revision, EXCLUDED.documentary_input) THEN 1 ELSE 0 END,
+                next_attempt_at = statement_timestamp(),
+                outcome = NULL, attempts = 0, analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
+            WHERE ((request.input_revision, request.documentary_input) IS DISTINCT FROM
+                    (EXCLUDED.input_revision, EXCLUDED.documentary_input)
+                    OR (request.outcome IN ('openai-access-rejected', 'openai-recovery-input-changed') AND request.lease_token IS NULL))
+              AND EXISTS (SELECT FROM ingestion.document AS previous
+                          WHERE (previous.source, previous.id) = (request.kind, request.input_revision)
+                            AND previous.collected_at <= @CollectedAt)
+            """, new
+        {
+            kind, document.ExternalId, document.Version, document.Producer, document.Title, document.Url,
+            document.License, document.CollectedAt, document.Sha256, fingerprint
+        }, transaction, cancellationToken: token));
+        if (collectionLease is not null)
+            await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, token);
+        await transaction.CommitAsync(token);
+        return count == 0 ? "unchanged" : "analysis-queued";
+    }
+
     public async Task<DocumentAnalysisStart> BeginAsync(EnrichmentClaim claim, DocumentAnalysisInput input,
         Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<OpenAiRequest?>> prepareRequest,
         CancellationToken token)
     {
-        if (claim.Kind != HatvpMobilityOpinionObservations.Source ||
+        var supported = claim.Kind switch
+        {
+            HatvpMobilityOpinionObservations.Source => input.CatalogueObservationId.HasValue && input.InputDocumentId is null,
+            SenatHearingObservations.Source => input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
+                && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 },
+            _ => false
+        };
+        if (!supported ||
             string.IsNullOrEmpty(input.DocumentSha256) || string.IsNullOrEmpty(input.DocumentVersion))
             throw new ArgumentException("La soumission documentaire ne correspond pas au contrat de stockage.", nameof(input));
 
@@ -54,13 +114,13 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         var binding = new
         {
             claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration,
-            input.CatalogueObservationId, input.DocumentSha256, input.DocumentVersion
+            input.CatalogueObservationId, input.DocumentSha256, input.DocumentVersion, input.InputDocumentId, input.DocumentAliases
         };
 
         // Respect the same source -> request lock order as SnapshotStore.
         await ExecuteAsync("""
             SELECT revision FROM ingestion.source WHERE key IN (@Catalogue, @Kind) ORDER BY key FOR SHARE
-            """, new { Catalogue = EthicsConnector.Source, claim.Kind });
+            """, new { Catalogue = input.CatalogueObservationId.HasValue ? EthicsConnector.Source : claim.Kind, claim.Kind });
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
@@ -69,35 +129,45 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         Guid? recoveryAttempt = claim.ResumeResponse && Guid.TryParse(claim.Continuation, out var attemptIdToResume)
             ? attemptIdToResume : null;
         var eligibility = await connection.QuerySingleAsync<AnalysisEligibility>(new CommandDefinition("""
-            SELECT EXISTS (
+            SELECT CASE WHEN @CatalogueObservationId IS NOT NULL THEN EXISTS (
                 SELECT FROM read_model.prevention_proof AS proof
                 JOIN ingestion.ethics_opinion_observation AS opinion ON opinion.observation_id = proof.id
                 WHERE proof.id = @CatalogueObservationId AND proof.external_id = @RequestKey
                   AND opinion.reference_url = @ReferenceUrl AND opinion.opinion_on = @OpinionOn::date
-            ) AS "CatalogueCurrent", knowledge.hatvp_analysis_withdrawn(
-                @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256, @recoveryAttempt) AS "Withdrawn"
+            ) ELSE EXISTS (
+                SELECT FROM knowledge.enrichment_request AS request
+                JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
+                WHERE (request.kind, request.request_key, request.input_revision, request.documentary_input) =
+                      (@Kind, @RequestKey, @InputDocumentId, @DocumentaryInput)
+                  AND (captured.external_id, captured.url, captured.sha256, captured.version) =
+                      (@RequestKey, @ReferenceUrl, @DocumentSha256, 'analysis-input:' || @DocumentVersion)
+            ) END AS "InputCurrent", knowledge.document_analysis_withdrawn(
+                @Kind, @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256,
+                @recoveryAttempt, @DocumentAliases) AS "Withdrawn"
             """, new
         {
-            claim.RequestKey, input.CatalogueObservationId, input.ReferenceUrl, input.DocumentVersion, input.DocumentSha256, recoveryAttempt,
+            claim.Kind, claim.RequestKey, input.CatalogueObservationId, input.ReferenceUrl, input.DocumentVersion,
+            input.DocumentSha256, input.InputDocumentId, input.DocumentAliases, input.DocumentaryInput, recoveryAttempt,
             OpinionOn = FormattableString.Invariant($"{input.OpinionOn:yyyy-MM-dd}")
         }, transaction, cancellationToken: token));
         if (eligibility.Withdrawn)
             return new(DocumentAnalysisStartKind.Withdrawn);
-        if (!eligibility.CatalogueCurrent)
+        if (!eligibility.InputCurrent)
             return new(DocumentAnalysisStartKind.Superseded);
 
         Task BindAsync(Guid attemptId) => ExecuteAsync("""
             WITH binding AS (
                 INSERT INTO knowledge.document_analysis_binding (attempt_id, catalogue_observation_id, kind, request_key,
-                    input_revision, documentary_generation, document_sha256, document_version)
+                    input_revision, documentary_generation, document_sha256, document_version, input_document_id, document_aliases)
                 VALUES (@attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
-                    @DocumentSha256, @DocumentVersion)
+                    @DocumentSha256, @DocumentVersion, @InputDocumentId, @DocumentAliases)
                 ON CONFLICT DO NOTHING
             )
             UPDATE knowledge.enrichment_request SET continuation = @attemptId::text
             WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
             """, new { attemptId, claim.LeaseToken, binding.CatalogueObservationId, binding.Kind, binding.RequestKey,
-                binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion });
+                binding.InputRevision, binding.DocumentaryGeneration, binding.DocumentSha256, binding.DocumentVersion,
+                binding.InputDocumentId, binding.DocumentAliases });
 
         string[] reuseKeys = claim.ResumeResponse && input.RecoveryReuseKeys is { } historical
             ? [input.ReuseKey, ..historical] : [input.ReuseKey];
@@ -106,8 +176,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             SELECT attempt.id, attempt.request_json AS "RequestJson", attempt.response_json AS "ResponseJson",
                    CASE WHEN attempt.status = 'permanent_failure' THEN attempt.validation_outcome END AS "FailureOutcome",
                    attempt.status, attempt.contract_version AS "ContractVersion",
-                   knowledge.hatvp_analysis_withdrawn(@CatalogueObservationId, @RequestKey, @DocumentVersion,
-                       @DocumentSha256, attempt.id) AS "Withdrawn",
+                   knowledge.document_analysis_withdrawn(@Kind, @CatalogueObservationId, @RequestKey, @DocumentVersion,
+                       @DocumentSha256, attempt.id, @DocumentAliases) AS "Withdrawn",
                    EXISTS (
                        SELECT FROM knowledge.enrichment_request AS origin
                        WHERE (origin.kind, origin.request_key, origin.lease_token) =
@@ -124,9 +194,10 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                       SELECT FROM knowledge.document_analysis_binding AS binding
                       WHERE binding.attempt_id = attempt.id AND binding.withdrawn_at IS NULL
                         AND (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation,
-                             binding.catalogue_observation_id, binding.document_sha256, binding.document_version) =
-                            (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
-                             @CatalogueObservationId, @DocumentSha256, @DocumentVersion)
+                             binding.document_sha256, binding.document_version) =
+                            (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @DocumentSha256, @DocumentVersion)
+                        AND binding.catalogue_observation_id IS NOT DISTINCT FROM @CatalogueObservationId
+                        AND binding.input_document_id IS NOT DISTINCT FROM @InputDocumentId
                   )
               ))
             LIMIT 1
@@ -135,7 +206,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         {
             reuseKeys, expectedRequestSha256, claim.ResumeResponse, recoveryAttempt,
             binding.Kind, binding.RequestKey, binding.InputRevision, binding.DocumentaryGeneration,
-            binding.CatalogueObservationId, binding.DocumentSha256, binding.DocumentVersion
+            binding.CatalogueObservationId, binding.DocumentSha256, binding.DocumentVersion, binding.InputDocumentId,
+            binding.DocumentAliases
         }, transaction, cancellationToken: token));
 
         // A stored response or active submission is independent of the live provider request.
@@ -203,17 +275,19 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         var bindingActive = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
             SELECT EXISTS (
                 SELECT FROM knowledge.document_analysis_binding
-                WHERE (attempt_id, catalogue_observation_id, kind, request_key, input_revision,
+                WHERE (attempt_id, kind, request_key, input_revision,
                        documentary_generation, document_sha256, document_version) =
-                      (@attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision,
+                      (@attemptId, @Kind, @RequestKey, @InputRevision,
                        @DocumentaryGeneration, @DocumentSha256, @DocumentVersion)
+                  AND catalogue_observation_id IS NOT DISTINCT FROM @CatalogueObservationId
+                  AND input_document_id IS NOT DISTINCT FROM @InputDocumentId
                   AND withdrawn_at IS NULL
                 FOR SHARE
             )
             """, new
         {
             attemptId, input.CatalogueObservationId, claim.Kind, claim.RequestKey, claim.InputRevision,
-            claim.DocumentaryGeneration, input.DocumentSha256, input.DocumentVersion
+            claim.DocumentaryGeneration, input.DocumentSha256, input.DocumentVersion, input.InputDocumentId
         }, transaction, cancellationToken: token));
         await OpenAiBudget.RecordResponseAsync(connection, transaction, attemptId, responseJson, remoteId, usageJson, costUsd, token);
         await transaction.CommitAsync(token);
@@ -249,7 +323,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition(sql, parameters, cancellationToken: token));
     }
 
-    private sealed record AnalysisEligibility(bool CatalogueCurrent, bool Withdrawn);
+    private sealed record AnalysisEligibility(bool InputCurrent, bool Withdrawn);
 
     private sealed record SelectedAttempt(Guid Id, string? RequestJson, string? ResponseJson, string? FailureOutcome,
         string Status, string ContractVersion, bool Withdrawn, bool OriginLeaseCurrent);

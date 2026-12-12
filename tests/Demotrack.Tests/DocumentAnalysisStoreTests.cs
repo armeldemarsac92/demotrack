@@ -306,7 +306,7 @@ public sealed class DocumentAnalysisStoreTests
         });
         var run = PilotRun(dataSource, store, transport, claim.RequestKey, bytes, apiKey: "test-only");
 
-        var result = await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token);
+        var result = await run.ObserveAsync(opinion, claim, input.CatalogueObservationId!.Value, token);
         Assert.Equal(new EnrichmentResult("withdrawn"), result);
         Assert.True(await queue.FinishAsync(claim, result.Outcome, token));
         Assert.True(await connection.QuerySingleAsync<bool>("""
@@ -332,7 +332,7 @@ public sealed class DocumentAnalysisStoreTests
             "official_record", input.OpinionOn, [url]), documentKey + ":subject", "Camille", "Exemple");
         var legacy = await new SnapshotStore(dataSource).AcceptEvidenceAsync(
             new ObservationSnapshot(Kind, legacySource, [legacyPerson], 1, 0, new Dictionary<string, int>(),
-                PublicationScope: claim.RequestKey), claim, input.CatalogueObservationId, input.OpinionOn, token);
+                PublicationScope: claim.RequestKey), claim, input.CatalogueObservationId!.Value, input.OpinionOn, token);
         Assert.Equal("accepted", legacy.Outcome);
 
         const string proposalText = """
@@ -360,7 +360,7 @@ public sealed class DocumentAnalysisStoreTests
             return completed;
         });
         var run = PilotRun(dataSource, store, transport, claim.RequestKey, bytes, apiKey: "test-only");
-        Assert.Equal("superseded", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal("superseded", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId!.Value, token)).Outcome);
         var attemptId = await connection.QuerySingleAsync<Guid>("""
             UPDATE knowledge.document_analysis_attempt
             SET validation_outcome = 'model_error', validated_at = TIMESTAMPTZ '2026-03-06 00:00:00+00'
@@ -384,7 +384,7 @@ public sealed class DocumentAnalysisStoreTests
         using var offline = new ResponsesTransport(bytes, () => throw new InvalidOperationException("Appel OpenAI inattendu."));
         run = PilotRun(dataSource, store, offline, fresh.Claim.RequestKey, bytes, apiKey: "test-only");
         Assert.Equal("input-too-large",
-            (await run.ObserveAsync(freshOpinion, fresh.Claim, fresh.Input.CatalogueObservationId, token)).Outcome);
+            (await run.ObserveAsync(freshOpinion, fresh.Claim, fresh.Input.CatalogueObservationId!.Value, token)).Outcome);
 
         var replay = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, Kind, token)) with
             { Execution = EnrichmentExecution.Worker };
@@ -392,9 +392,9 @@ public sealed class DocumentAnalysisStoreTests
         Assert.Equal(attemptId.ToString(), replay.Continuation);
         run = PilotRun(dataSource, store, offline, claim.RequestKey, bytes, apiKey: null);
         Assert.Equal(MobilityReadingPilotRun.CapturedOutcome,
-            (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId, token)).Outcome);
+            (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId!.Value, token)).Outcome);
         Assert.Equal(MobilityReadingPilotRun.CapturedOutcome,
-            (await run.ObserveAsync(opinion, replay with { ResumeResponse = false }, input.CatalogueObservationId, token)).Outcome);
+            (await run.ObserveAsync(opinion, replay with { ResumeResponse = false }, input.CatalogueObservationId!.Value, token)).Outcome);
         var batchId = await connection.QuerySingleAsync<Guid>("""
             SELECT proposal_batch_id FROM knowledge.document_analysis_binding
             WHERE attempt_id = @attemptId AND catalogue_observation_id = @CatalogueObservationId
@@ -446,7 +446,7 @@ public sealed class DocumentAnalysisStoreTests
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             SELECT @Kind, 'observation', external_id FROM ingestion.observation WHERE batch_id = @batchId AND kind = 'position'
             """, new { Kind, batchId });
-        Assert.Equal("withdrawn", (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal("withdrawn", (await run.ObserveAsync(opinion, replay, input.CatalogueObservationId!.Value, token)).Outcome);
         Assert.Equal(DocumentAnalysisStartKind.Reuse, (await StartAsync(store, independent, input, token)).Kind);
         Assert.True(await connection.QuerySingleAsync<bool>("""
             SELECT binding.withdrawn_at IS NOT NULL AND attempt.response_json = @completed
@@ -472,7 +472,7 @@ public sealed class DocumentAnalysisStoreTests
             WHERE kind = @Kind AND request_key = @RequestKey
             """, claim);
         var regenerated = independent with { DocumentaryGeneration = independent.DocumentaryGeneration + 1 };
-        Assert.Equal("withdrawn", (await run.ObserveAsync(opinion, regenerated, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal("withdrawn", (await run.ObserveAsync(opinion, regenerated, input.CatalogueObservationId!.Value, token)).Outcome);
         Assert.True(await queue.FinishAsync(regenerated, "withdrawn", token));
 
         // The second alias withdrawal must see the first one commit before deciding whether to redact the attempt.
@@ -542,7 +542,7 @@ public sealed class DocumentAnalysisStoreTests
         });
         using var transport = new ResponsesTransport(bytes, () => Task.FromResult(response));
         var run = PilotRun(dataSource, store, transport, claim.RequestKey, bytes, "test-only", publicLength: page.Length);
-        Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId!.Value, token)).Outcome);
         var batch = await connection.QuerySingleAsync<Guid>("""
             SELECT binding.admitted_batch_id FROM knowledge.document_analysis_binding AS binding
             JOIN ingestion.batch AS batch ON batch.id = binding.admitted_batch_id
@@ -561,14 +561,14 @@ public sealed class DocumentAnalysisStoreTests
         using var noProvider = new ResponsesTransport(bytes,
             () => throw new InvalidOperationException("Appel OpenAI inattendu pendant le rejeu."));
         run = PilotRun(dataSource, store, noProvider, claim.RequestKey, bytes, null, publicLength: page.Length);
-        Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId!.Value, token)).Outcome);
         Assert.Equal(1, await connection.QuerySingleAsync<int>(
             "SELECT count(*) FROM events.event_journal WHERE import_id = @batch", new { batch }));
 
         var missing = HatvpMobilityOpinionObservations.BuildSnapshot(opinion,
             new(Fingerprint(url + ":unavailable"), DateTimeOffset.UtcNow));
         Assert.Equal("accepted", (await new SnapshotStore(dataSource).AcceptEvidenceAsync(missing,
-            claim, input.CatalogueObservationId, input.OpinionOn, token)).Outcome);
+            claim, input.CatalogueObservationId!.Value, input.OpinionOn, token)).Outcome);
         Assert.Equal(0, await connection.QuerySingleAsync<int>(
             "SELECT count(*) FROM ingestion.public_observation WHERE batch_id = @batch", new { batch }));
         await connection.ExecuteAsync("""
@@ -576,13 +576,13 @@ public sealed class DocumentAnalysisStoreTests
             WHERE kind = @Kind AND request_key = @RequestKey
             """, claim);
         claim = claim with { InputRevision = claim.InputRevision + 1 };
-        Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId!.Value, token)).Outcome);
         var returnedBatch = await connection.QuerySingleAsync<Guid>("""
             SELECT admitted_batch_id FROM knowledge.document_analysis_binding
             WHERE request_key = @RequestKey AND admitted_batch_id IS NOT NULL
             """, claim);
         Assert.NotEqual(batch, returnedBatch);
-        Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token)).Outcome);
+        Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId!.Value, token)).Outcome);
         Assert.Equal(1, await connection.QuerySingleAsync<int>(
             "SELECT count(*) FROM events.event_journal WHERE import_id = @returnedBatch", new { returnedBatch }));
         await connection.ExecuteAsync("""
@@ -604,9 +604,9 @@ public sealed class DocumentAnalysisStoreTests
         var (opinion, bytes) = PilotDocument(claim, input, readable: false);
         using var transport = new ResponsesTransport(bytes, () => throw new InvalidOperationException("Appel OpenAI inattendu."));
         var run = PilotRun(dataSource, store, transport, claim.RequestKey, bytes, apiKey: null, transferAuthorization: null);
-        Assert.Equal(new EnrichmentResult("unreadable"), await run.ObserveAsync(opinion, claim, input.CatalogueObservationId, token));
+        Assert.Equal(new EnrichmentResult("unreadable"), await run.ObserveAsync(opinion, claim, input.CatalogueObservationId!.Value, token));
         Assert.Equal(new EnrichmentResult(MobilityReadingPilotRun.RecoveryInputChanged),
-            await run.ObserveAsync(opinion, claim with { ResumeResponse = true }, input.CatalogueObservationId, token));
+            await run.ObserveAsync(opinion, claim with { ResumeResponse = true }, input.CatalogueObservationId!.Value, token));
     }
 
     private static (EthicsOpinionObservation, byte[]) PilotDocument(EnrichmentClaim claim, DocumentAnalysisInput input,
@@ -643,8 +643,9 @@ public sealed class DocumentAnalysisStoreTests
             ["OPENAI_API_KEY"] = apiKey
         }).Build();
         var pilot = new MobilityReadingPilot(configuration, dataSource);
+        var responses = new MobilityResponsesClient(transport, pilot, TimeProvider.System);
         return new MobilityReadingPilotRun(pilot, new HatvpMobilityOpinionConnector(transport, TimeProvider.System),
-            new MobilityResponsesClient(transport, pilot, TimeProvider.System), store, new SnapshotStore(dataSource));
+            responses, new DocumentResponsesRun(responses, store), new SnapshotStore(dataSource));
     }
 
     private static async Task VerifyHistoricalAdmissionAsync(NpgsqlDataSource dataSource, NpgsqlConnection connection,
@@ -660,7 +661,7 @@ public sealed class DocumentAnalysisStoreTests
             input.OpinionOn, [input.ReferenceUrl]), documentKey + ":subject", "Camille", "Exemple");
         var edition = new ObservationSnapshot(Kind, document, [person], 1, 0, new Dictionary<string, int>(),
             PublicationScope: claim.RequestKey);
-        var stored = await snapshots.AcceptEvidenceAsync(edition, claim, input.CatalogueObservationId, input.OpinionOn, token);
+        var stored = await snapshots.AcceptEvidenceAsync(edition, claim, input.CatalogueObservationId!.Value, input.OpinionOn, token);
         Assert.Equal("accepted", stored.Outcome);
 
         await connection.ExecuteAsync("""

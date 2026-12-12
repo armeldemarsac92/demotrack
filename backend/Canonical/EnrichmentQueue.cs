@@ -36,10 +36,11 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         SELECT attempt.id, attempt.status, attempt.validation_outcome
         FROM knowledge.document_analysis_binding AS binding
         JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
-        JOIN read_model.prevention_proof AS proof ON proof.id = binding.catalogue_observation_id
-        WHERE @Mobility AND (request.continuation IS NOT NULL OR request.lease_token IS NOT NULL)
+        WHERE @DocumentAnalysis AND (request.continuation IS NOT NULL OR request.lease_token IS NOT NULL)
           AND (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
               (request.kind, request.request_key, request.input_revision, request.documentary_generation)
+          AND (binding.input_document_id = request.input_revision OR EXISTS (
+              SELECT FROM read_model.prevention_proof AS proof WHERE proof.id = binding.catalogue_observation_id))
           AND binding.withdrawn_at IS NULL AND attempt.payload_redacted_at IS NULL
           AND CASE WHEN request.continuation IS NOT NULL THEN attempt.id::text = request.continuation
                    ELSE (attempt.origin_kind, attempt.origin_request_key, attempt.origin_lease_token) =
@@ -63,8 +64,9 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var mobility = kind == HatvpMobilityOpinionObservations.Source;
+        var documentAnalysis = mobility || kind == SenatHearingObservations.Source;
         var conceptDecision = kind == ConceptDecisionStore.Kind;
-        var openAi = mobility || conceptDecision;
+        var openAi = documentAnalysis || conceptDecision;
         var correlatedAnalysis = conceptDecision ? CorrelatedConceptDecision : CorrelatedAnalysis;
         var documentaryPriority = mobility
             ? "evidence_priority AS MATERIALIZED (SELECT * FROM knowledge.mobility_opinion_documentary_priorities()), "
@@ -143,7 +145,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             FROM claimed WHERE lease_token IS NOT NULL
             """, new
         {
-            Kind = kind, Provider = provider, Mobility = mobility, OpenAi = openAi, UseCollectionCooldown = UsesCollectionCooldown(provider),
+            Kind = kind, Provider = provider, DocumentAnalysis = documentAnalysis, OpenAi = openAi,
+            UseCollectionCooldown = UsesCollectionCooldown(provider),
             OpenAiBudget.DailyLimitUsd, AnalysisUnknown,
             LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts
         },
@@ -162,7 +165,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         string? continuation = null)
     {
         var retrySeconds = retryable ? Math.Min(900, 60 * (1 << (claim.Attempts - 1))) : 0;
-        var mobility = claim.Kind == HatvpMobilityOpinionObservations.Source;
+        var documentAnalysis = claim.Kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source;
         var conceptDecision = claim.Kind == ConceptDecisionStore.Kind;
         var correlatedAnalysis = conceptDecision ? CorrelatedConceptDecision : CorrelatedAnalysis;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -232,7 +235,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             {
                 claim.Kind, claim.RequestKey, claim.InputRevision, claim.LeaseToken, claim.DocumentaryGeneration, claim.ResumeResponse,
                 claim.Provider, MaxAttempts, UseCollectionCooldown = UsesCollectionCooldown(claim.Provider),
-                Mobility = mobility, OpenAi = mobility || conceptDecision,
+                DocumentAnalysis = documentAnalysis, OpenAi = documentAnalysis || conceptDecision,
                 AwaitAnalysis = outcome is AnalysisUnknown or "openai-in-progress",
                 Outcome = outcome, AnalysisUnknown, NextAttemptAt = nextAttemptAt?.ToUniversalTime(), Retryable = retryable,
                 RetrySeconds = retrySeconds, ProviderRetrySeconds = providerRetryAfter?.TotalSeconds,

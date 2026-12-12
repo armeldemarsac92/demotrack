@@ -24,6 +24,17 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
 
     public async Task<ObservationSnapshot> ReadAsync(string selector, CancellationToken token)
     {
+        using var timeout = ReadTimeout(token);
+        using var client = clients.CreateClient(Source);
+        using var appendix = await ReadSelectedAppendixAsync(client, selector, timeout.Token);
+        var snapshot = ReadAppendix(appendix, timeout.Token);
+        return snapshot is { Received: > 0 } ? snapshot
+            : throw new InvalidDataException("Aucune affiliation nominative n’est lisible dans cette annexe du Sénat.");
+    }
+
+    private async Task<VerifiedAppendix> ReadSelectedAppendixAsync(HttpClient client, string selector,
+        CancellationToken token)
+    {
         var path = AppendixPath().Match(selector);
         if (!path.Success)
             throw new ArgumentException("Indiquez le chemin de la page HTML numérotée d’une annexe du Sénat.", nameof(selector));
@@ -31,10 +42,8 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         var report = path.Groups["report"].Value;
         var appendixUrl = new Uri(Origin, selector);
         var reportUrl = new Uri(Origin, $"/rap/{report}/{report}.html");
-        using var timeout = ReadTimeout(token);
-        using var client = clients.CreateClient(Source);
-        var coverBytes = await DownloadAsync(client, reportUrl, timeout.Token);
-        using var cover = await ParseAsync(coverBytes, timeout.Token);
+        var coverBytes = await DownloadAsync(client, reportUrl, token);
+        using var cover = await ParseAsync(coverBytes, token);
         var edition = ReadEdition(cover, reportUrl, path);
 
         var links = cover.QuerySelectorAll(".page-content section.section li > a[href]")
@@ -45,40 +54,61 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             throw new InvalidDataException("Le sommaire du Sénat ne désigne pas cette page comme annexe d’auditions unique.");
         }
 
-        var snapshot = await ReadAppendixAsync(client, reportUrl, linked, Text(link), edition, path, timeout.Token);
-        return snapshot is { Received: > 0 } ? snapshot
-            : throw new InvalidDataException("Aucune affiliation nominative n’est lisible dans cette annexe du Sénat.");
+        return await ReadVerifiedAppendixAsync(client, reportUrl, linked, Text(link), edition, path, token);
     }
 
     private async Task<ObservationSnapshot?> ReadAppendixAsync(HttpClient client, Uri reportUrl, Uri linked,
         string title, SenateReportEdition edition, Match path, CancellationToken token,
         string? archiveSession = null)
     {
+        using var appendix = await ReadVerifiedAppendixAsync(client, reportUrl, linked, title, edition, path, token,
+            archiveSession);
+        return ReadAppendix(appendix, token);
+    }
+
+    private async Task<VerifiedAppendix> ReadVerifiedAppendixAsync(HttpClient client, Uri reportUrl, Uri linked,
+        string title, SenateReportEdition edition, Match path, CancellationToken token, string? archiveSession = null)
+    {
         var appendixUrl = new Uri(linked.GetLeftPart(UriPartial.Path));
         var appendixBytes = await DownloadAsync(client, appendixUrl, token);
-        using var appendix = await ParseAsync(appendixBytes, token);
-        var appendixEdition = ReadEdition(appendix, reportUrl, path, archiveSession);
-        if ((appendixEdition.Title, appendixEdition.Date) != (edition.Title, edition.Date))
-            throw new InvalidDataException("Le titre ou la date de l’annexe diffère du sommaire du Sénat.");
-
-        var anchor = linked.Fragment[1..];
-        var heading = appendix.GetElementById(anchor)?.Closest("h2");
-        if (heading?.ParentElement is not { LocalName: "section" } section || !section.ClassList.Contains("section") ||
-            !AppendixHeading().IsMatch(Text(heading)) || Text(heading) != title)
+        var appendix = await ParseAsync(appendixBytes, token);
+        try
         {
-            throw new InvalidDataException("Le titre d’annexe ne correspond pas au renvoi du sommaire du Sénat.");
-        }
+            var appendixEdition = ReadEdition(appendix, reportUrl, path, archiveSession);
+            if ((appendixEdition.Title, appendixEdition.Date) != (edition.Title, edition.Date))
+                throw new InvalidDataException("Le titre ou la date de l’annexe diffère du sommaire du Sénat.");
 
-        var datedWitnesses = DatedWitnessesHeading(title);
+            var heading = appendix.GetElementById(linked.Fragment[1..])?.Closest("h2");
+            if (heading?.ParentElement is not { LocalName: "section" } section || !section.ClassList.Contains("section") ||
+                !AppendixHeading().IsMatch(Text(heading)) || Text(heading) != title)
+            {
+                throw new InvalidDataException("Le titre d’annexe ne correspond pas au renvoi du sommaire du Sénat.");
+            }
+
+            var scope = $"{path.Groups["report"].Value}:hearings";
+            var document = SenateDocument(scope, (edition.Title, edition.Date), $"{edition.Title} — {title}", appendixUrl,
+                appendixBytes, AppendixMappingVersion);
+            return new VerifiedAppendix(appendix, heading, document, reportUrl, linked, edition.Date);
+        }
+        catch
+        {
+            appendix.Dispose();
+            throw;
+        }
+    }
+
+    private static ObservationSnapshot? ReadAppendix(VerifiedAppendix appendix, CancellationToken token)
+    {
+        var heading = appendix.Heading;
+        var datedWitnesses = DatedWitnessesHeading(Text(heading));
         var affiliations = datedWitnesses
-            ? ReadDatedWitnesses(heading, edition.Date, token)
-            : ReadAffiliations(heading, edition.Date, token);
+            ? ReadDatedWitnesses(heading, appendix.DepositedOn, token)
+            : ReadAffiliations(heading, appendix.DepositedOn, token);
         if (affiliations.Count == 0 && (datedWitnesses || !ExplicitlyEmptyAppendix(heading)))
             return null;
 
-        var scope = $"{path.Groups["report"].Value}:hearings";
-        var document = SenateDocument(scope, (edition.Title, edition.Date), $"{edition.Title} — {title}", appendixUrl, appendixBytes, AppendixMappingVersion);
-        return BuildSnapshot(scope, document, reportUrl, linked, affiliations, edition.Date);
+        return BuildSnapshot(appendix.Document.ExternalId, appendix.Document, appendix.Cover, appendix.Anchor, affiliations,
+            appendix.DepositedOn);
     }
 
     private ObservationDocument SenateDocument(string scope, (string Title, DateOnly Date) edition,
@@ -165,16 +195,9 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         string? organization = null;
         DateOnly? hearingOn = null;
         var paragraph = 0;
-        for (var block = heading.NextElementSibling; block is not null; block = block.NextElementSibling)
+        foreach (var (block, text) in HearingSectionBlocks(heading, token))
         {
-            token.ThrowIfCancellationRequested();
-            if (block.LocalName is "nav" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6")
-                break;
-
-            var text = Text(block);
-            if (ContributionLabel().IsMatch(text))
-                break;
-            if (block.LocalName != "p" || block.QuerySelector("a[href], br") is not null)
+            if (!IsPlainHearingParagraph(block))
             {
                 organization = null;
                 hearingOn = null;
@@ -253,6 +276,26 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
 
         return result;
     }
+
+    private static IEnumerable<(IElement Block, string Text)> HearingSectionBlocks(IElement heading,
+        CancellationToken token)
+    {
+        for (var block = heading.NextElementSibling; block is not null; block = block.NextElementSibling)
+        {
+            token.ThrowIfCancellationRequested();
+            if (block.LocalName is "nav" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6")
+                yield break;
+
+            var text = Text(block);
+            if (ContributionLabel().IsMatch(text))
+                yield break;
+
+            yield return (block, text);
+        }
+    }
+
+    private static bool IsPlainHearingParagraph(IElement block) =>
+        block.LocalName == "p" && block.QuerySelector("a[href], br") is null;
 
     private static DateOnly? ParseHearingDate(string text, DateOnly depositedOn)
     {
@@ -363,6 +406,8 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
                     $"{anchor.AbsoluteUri} / dépôt du {date} / paragraphe {affiliation.Paragraph}";
             if (affiliation.HearingOn is { } hearingOn)
                 locator += $" / audition du {hearingOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
+            if (affiliation.HearingDateParagraph is { } dateParagraph)
+                locator += FormattableString.Invariant($" / date au paragraphe {dateParagraph}");
             var evidence = new ObservationEvidence(positionKey, locator,
                 "official_record", depositedOn ?? affiliation.HearingOn, [], SourceRecordId: scope,
                 WithdrawalKeys: withdrawals, Document: document);
@@ -460,6 +505,12 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
 
     private sealed record SenateReportEdition(string Title, DateOnly Date, string Session);
 
+    private sealed record VerifiedAppendix(IDocument Html, IElement Heading, ObservationDocument Document,
+        Uri Cover, Uri Anchor, DateOnly DepositedOn) : IDisposable
+    {
+        public void Dispose() => Html.Dispose();
+    }
+
     private sealed record Affiliation(string Organization, string Name, string Role, int Paragraph, DateOnly? HearingOn,
-        Uri? HearingReference = null, (int Page, int Line)? PdfLocation = null);
+        Uri? HearingReference = null, (int Page, int Line)? PdfLocation = null, int? HearingDateParagraph = null);
 }

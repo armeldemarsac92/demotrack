@@ -425,32 +425,8 @@ internal static partial class MobilityDocumentReading
     {
         try
         {
-            using var response = JsonDocument.Parse(responseJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
-            var root = response.RootElement;
-            if (!HasValue(root, "status", "completed") ||
-                !root.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array)
-                return null;
-
-            JsonElement text = default;
-            foreach (var item in output.EnumerateArray())
-            {
-                if (!HasValue(item, "type", "message"))
-                    continue;
-                if (!HasValue(item, "role", "assistant") || !HasValue(item, "status", "completed") ||
-                    !item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
-                    return null;
-
-                foreach (var part in content.EnumerateArray())
-                {
-                    if (text.ValueKind != JsonValueKind.Undefined || !HasValue(part, "type", "output_text") ||
-                        !part.TryGetProperty("text", out text) || text.ValueKind != JsonValueKind.String)
-                        return null;
-                }
-            }
-
-            var reading = text.ValueKind == JsonValueKind.String
-                ? JsonSerializer.Deserialize<ReadingEnvelope>(text.GetString()!, ArchivedResponseWire)
-                : null;
+            var text = DocumentResponsesRun.ReadCompletedText(responseJson);
+            var reading = text is not null ? JsonSerializer.Deserialize<ReadingEnvelope>(text, ArchivedResponseWire) : null;
             return reading is not null &&
                 reading.Observations.All(item => item is not null && item.Citations.All(citation => citation is not null))
                 ? reading : null;
@@ -460,10 +436,6 @@ internal static partial class MobilityDocumentReading
             return null;
         }
     }
-
-    private static bool HasValue(JsonElement element, string property, string expected) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) &&
-        value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
 
     private sealed record InvalidReadingLineCitation : ReadingCitation;
 

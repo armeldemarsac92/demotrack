@@ -21,13 +21,20 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
     private const decimal CacheWritePrice = 2.50m;
     private const decimal OutputPrice = 10m;
 
-    public OpenAiRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types)
+    public OpenAiRequest? Prepare(string input, IReadOnlyList<PositionTypeOption> types) =>
+        PrepareDocument(MobilityDocumentReading.Instructions, MobilityDocumentReading.BuildProviderInput(input, types),
+            "mobility_observations", MobilityDocumentReading.BuildSchema(types),
+            "Haute Autorité pour la transparence de la vie publique",
+            $"Droits de reproduction réservés et strictement limités ({EthicsConnector.TermsUrl}).");
+
+    public OpenAiRequest? PrepareDocument(string instructions, string input, string schemaName, object schema,
+        string source, string reproduction)
     {
         var json = JsonSerializer.Serialize(new
         {
             model = Model,
-            instructions = MobilityDocumentReading.Instructions,
-            input = MobilityDocumentReading.BuildProviderInput(input, types),
+            instructions,
+            input,
             store = false,
             background = false,
             max_output_tokens = MaxOutputTokens,
@@ -35,19 +42,15 @@ internal sealed class MobilityResponsesClient(IHttpClientFactory clients, Mobili
             service_tier = "default",
             truncation = "disabled",
             prompt_cache_options = new { mode = "explicit" },
-            metadata = new
-            {
-                source = "Haute Autorité pour la transparence de la vie publique",
-                reproduction = $"Droits de reproduction réservés et strictement limités ({EthicsConnector.TermsUrl})."
-            },
+            metadata = new { source, reproduction },
             text = new
             {
                 format = new
                 {
                     type = "json_schema",
-                    name = "mobility_observations",
+                    name = schemaName,
                     strict = true,
-                    schema = MobilityDocumentReading.BuildSchema(types)
+                    schema
                 }
             }
         });

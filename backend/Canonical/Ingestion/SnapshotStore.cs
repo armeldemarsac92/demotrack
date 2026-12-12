@@ -250,8 +250,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (collectionLease is not null && collectionLease.Source != snapshot.Source)
             throw new ArgumentException("La source du bail diffère de celle de l’observation.", nameof(collectionLease));
 
-        var executionOrigin = ExecutionOrigin(claim?.Execution, scheduled: collectionLease is not null,
-            operatorSelected: senateHearing is { Mode: "manual" });
+        var executionOrigin = senateHearing is { Mode: "manual" } ? "manual_import"
+            : ExecutionOrigin(claim?.Execution, scheduled: collectionLease is not null, operatorSelected: false);
         var scope = snapshot.PublicationScope ?? "";
         var stagesProposal = analysis is { Publishes: false };
         var publishesAnalysis = analysis is { Publishes: true };
@@ -452,6 +452,19 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (analysis is { Publishes: true } &&
             await analysis.CheckPublicationAsync(connection, transaction, revision, cancellationToken) is { } publication)
             return publication;
+
+        if (snapshot.Source == SenatHearingObservations.Source && analysis is null &&
+            await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.source_scope AS current
+                    JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                        = (current.source, current.scope, current.revision)
+                    JOIN knowledge.document_analysis_binding AS binding ON binding.admitted_batch_id = batch.id
+                        AND (binding.kind, binding.request_key) = (current.source, current.scope)
+                    WHERE (current.source, current.scope) = (@Source, @scope)
+                )
+                """, new { snapshot.Source, scope }, transaction, cancellationToken: cancellationToken)))
+            return new SnapshotResult(null, revision, "preserved-current-edition", 0);
 
         // A PDF fallback can read only part of the roster, so absence alone cannot remove a public affiliation.
         if (senateHearing is not null && document.Version.StartsWith(SenatHearingObservations.PdfVersionPrefix, StringComparison.Ordinal))

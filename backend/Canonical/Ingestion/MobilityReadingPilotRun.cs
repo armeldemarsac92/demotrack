@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +6,7 @@ using Demotrack.Ingestion;
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpMobilityOpinionConnector connector,
-    MobilityResponsesClient responses, DocumentAnalysisStore analyses, SnapshotStore snapshots)
+    MobilityResponsesClient responses, DocumentResponsesRun reading, SnapshotStore snapshots)
 {
     public const string RecoveryInputChanged = "openai-recovery-input-changed";
     public const string CapturedOutcome = "openai-captured";
@@ -38,112 +37,10 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
             opinion.ReferenceUrl, document.Sha256, documentVersion,
             MaySubmit: !string.IsNullOrWhiteSpace(pilot.ApiKey),
             RecoveryReuseKeys: claim.ResumeResponse ? HistoricalReuseKeys(authorization, document) : null);
-        var start = await analyses.BeginAsync(claim, analysisInput, async (connection, transaction, cancellationToken) =>
-            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken)), token);
-
-        switch (start.Kind)
-        {
-            case DocumentAnalysisStartKind.BudgetDeferred:
-                return new EnrichmentResult(DocumentAnalysisStore.BudgetDeferredOutcome, AlreadySettled: true);
-            case DocumentAnalysisStartKind.InProgress:
-                return new EnrichmentResult("openai-in-progress", TimeSpan.FromMinutes(2));
-            case DocumentAnalysisStartKind.Unknown:
-                return new EnrichmentResult("openai-outcome-unknown", Continuation: start.Attempt?.Id.ToString());
-            case DocumentAnalysisStartKind.TooExpensive:
-                return new EnrichmentResult("openai-too-expensive");
-            case DocumentAnalysisStartKind.InputTooLarge:
-                return new EnrichmentResult("input-too-large");
-            case DocumentAnalysisStartKind.NoProviderAccess:
-                return new EnrichmentResult("openai-access-pending", TimeSpan.FromHours(1));
-            case DocumentAnalysisStartKind.Withdrawn:
-                return new EnrichmentResult("withdrawn");
-            case DocumentAnalysisStartKind.RecoveryInputChanged:
-                return new EnrichmentResult(RecoveryInputChanged);
-            case DocumentAnalysisStartKind.Superseded:
-                return new EnrichmentResult("superseded", claim.ResumeResponse ? null : TimeSpan.FromMinutes(1));
-        }
-
-        var attempt = start.Attempt ?? throw new InvalidOperationException("Tentative OpenAI absente.");
-        if (start.Kind == DocumentAnalysisStartKind.Submit)
-            return await SubmitAsync(attempt, claim, analysisInput, document, approval, token);
-
-        return attempt.ResponseJson is { } responseJson
-            ? await StoreObservationsAsync(attempt, claim, analysisInput, document, approval, responseJson, token)
-            : new EnrichmentResult(attempt.FailureOutcome ?? "openai-permanent-failure");
-    }
-
-    private async Task<EnrichmentResult> SubmitAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,
-        DocumentAnalysisInput input, MobilityDocumentReadingDocument document, MobilityTransferApproval approval, CancellationToken token)
-    {
-        MobilityResponsesReply reply;
-        try
-        {
-            reply = await responses.CreateAsync(attempt.Id, attempt.RequestJson, token);
-        }
-        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.NameResolutionError)
-        {
-            using var dnsTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await analyses.RecordFailureAsync(attempt.Id, "openai-dns-error", retryable: true, dnsTimeout.Token);
-            return new EnrichmentResult("openai-dns-error", Retryable: true);
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
-        {
-            using var unknownTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await analyses.MarkUnknownAsync(attempt.Id, unknownTimeout.Token);
-            token.ThrowIfCancellationRequested();
-            return new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString());
-        }
-
-        using var persistTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var persistToken = persistTimeout.Token;
-        if (reply.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.PaymentRequired)
-        {
-            const string outcome = "openai-access-rejected";
-            await analyses.RecordFailureAsync(attempt.Id, outcome, retryable: true, persistToken);
-            return new EnrichmentResult(outcome);
-        }
-        if (reply.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadRequest or
-            HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
-        {
-            var throttled = reply.StatusCode == HttpStatusCode.TooManyRequests;
-            var outcome = throttled ? "openai-rate-limited" : "openai-request-refused";
-            await analyses.RecordFailureAsync(attempt.Id, outcome, throttled, persistToken);
-            var delay = reply.RetryAfter.GetValueOrDefault() + TimeSpan.FromSeconds(Random.Shared.Next(1, 6));
-            return new EnrichmentResult(outcome, throttled ? delay : null, Retryable: throttled);
-        }
-        if (reply.StatusCode != HttpStatusCode.OK)
-        {
-            await analyses.MarkUnknownAsync(attempt.Id, persistToken);
-            return new EnrichmentResult("openai-outcome-unknown", Continuation: attempt.Id.ToString());
-        }
-
-        // Inspect only the accounting metadata before storing the complete response.
-        string? remoteId = null;
-        string? usageJson = null;
-        decimal? cost = null;
-        try
-        {
-            using var envelope = JsonDocument.Parse(reply.Json);
-            var root = envelope.RootElement;
-            if (root.ValueKind == JsonValueKind.Object)
-            {
-                if (root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
-                    remoteId = id.GetString();
-                if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
-                {
-                    usageJson = usage.GetRawText();
-                    cost = responses.Cost(usage);
-                }
-            }
-        }
-        catch (JsonException)
-        {
-            // A malformed envelope retains its raw body and full reservation.
-        }
-        var bindingActive = await analyses.RecordResponseAsync(attempt.Id, claim, input, reply.Json, remoteId, usageJson,
-            cost, persistToken);
-        return bindingActive ? await StoreObservationsAsync(attempt, claim, input, document, approval, reply.Json, token)
-            : new EnrichmentResult("withdrawn");
+        return await reading.ReadAsync(claim, analysisInput, async (connection, transaction, cancellationToken) =>
+            responses.Prepare(input, await PositionTypeCatalog.ReadAsync(connection, transaction, cancellationToken)),
+            (attempt, responseJson, cancellationToken) =>
+                StoreObservationsAsync(attempt, claim, analysisInput, document, approval, responseJson, cancellationToken), token);
     }
 
     private async Task<EnrichmentResult> StoreObservationsAsync(DocumentAnalysisAttempt attempt, EnrichmentClaim claim,

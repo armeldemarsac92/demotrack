@@ -20,6 +20,7 @@ internal sealed partial class CanonicalImports(
     JorfObservations jorf, JorfCatalogueReader jorfCatalogue, TimeProvider clock, NpgsqlDataSource dataSource,
     CanonicalHatvpParliamentIdentity hatvpParliament, IdentityProjection projection, CanonicalHatvpMunicipalRegistry municipalRegistry,
     CanonicalRneObservations rne, AssembleeHearingConnector hearings, SenatHearingObservations senateHearings,
+    SenateHearingAnalysisEnrichment senateAnalysis,
     FranceInvestStudiesConnector franceInvest, GroupeSosNewsConnector groupeSos, ILogger<CanonicalImports> logger)
 {
     private const int DefaultHatvpProofCount = 24;
@@ -87,6 +88,8 @@ internal sealed partial class CanonicalImports(
                 if (SenatHearingObservations.ParseArchiveSelector(selector) is { } window)
                     return await ImportSenateHearingCatalogueAsync(
                         await senateHearings.ReadArchivedReportsAsync(window.From, window.Through, token), token, lease);
+                if (await senateAnalysis.QueueAsync(selector, lease, token) is { } queued)
+                    return queued;
                 return await store.AcceptSenateHearingAsync(await senateHearings.ReadAsync(selector, token),
                     selector, fromCatalogue: false, token, lease);
             case FranceInvestStudiesConnector.Source:

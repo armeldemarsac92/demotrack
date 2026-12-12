@@ -72,11 +72,19 @@ internal sealed partial class SnapshotStore
     public Task<SnapshotResult> AcceptAnalysisPublicationAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token)
     {
-        if (snapshot.Source != HatvpMobilityOpinionObservations.Source || snapshot.Source != claim.Kind ||
-            snapshot.PublicationScope != claim.RequestKey || snapshot.Document.ExternalId != $"{claim.Kind}:{claim.RequestKey}" ||
+        var sourceMatches = claim.Kind switch
+        {
+            HatvpMobilityOpinionObservations.Source => input.CatalogueObservationId.HasValue &&
+                snapshot.Document.ExternalId == $"{claim.Kind}:{claim.RequestKey}",
+            SenatHearingObservations.Source => input.InputDocumentId == claim.InputRevision &&
+                snapshot.Document.ExternalId == claim.RequestKey && input.DocumentAliases is { } aliases &&
+                snapshot.DocumentWithdrawalAliases is { } expected && aliases.SequenceEqual(expected),
+            _ => false
+        };
+        if (!sourceMatches || snapshot.Source != claim.Kind || snapshot.PublicationScope != claim.RequestKey ||
             snapshot.Document.Url != input.ReferenceUrl || snapshot.Document.Sha256 != input.DocumentSha256 ||
             snapshot.Document.Version != input.DocumentVersion)
-            throw new ArgumentException("Le lot publié doit correspondre à la réponse et au document HATVP.", nameof(snapshot));
+            throw new ArgumentException("Le lot publié doit correspondre à la réponse et au document.", nameof(snapshot));
 
         if (!snapshot.Observations.Any(observation => observation is PositionObservation))
             return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
@@ -88,7 +96,9 @@ internal sealed partial class SnapshotStore
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes) =>
         AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token, claim,
-            supportingEvidence: new EvidenceCatalogueReference(input.CatalogueObservationId, claim.RequestKey, input.OpinionOn),
+            supportingEvidence: input.CatalogueObservationId is { } catalogueObservationId
+                ? new EvidenceCatalogueReference(catalogueObservationId, claim.RequestKey, input.OpinionOn) : null,
+            senateHearing: input.InputDocumentId.HasValue ? new("manual", new Uri(input.ReferenceUrl).AbsolutePath) : null,
             analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes));
 
     private sealed record EvidenceCatalogueReference(long ObservationId, string RequestKey, DateOnly OpinionOn);
@@ -114,9 +124,11 @@ internal sealed partial class SnapshotStore
         public bool Publishes { get; } = publishes;
 
         private const string AdmissionKey = """
-            (binding.catalogue_observation_id, binding.kind, binding.request_key, binding.documentary_generation,
+            (binding.kind, binding.request_key, binding.documentary_generation,
              binding.document_sha256, binding.document_version) =
-            (@CatalogueObservationId, @Kind, @RequestKey, @DocumentaryGeneration, @DocumentSha256, @DocumentVersion)
+            (@Kind, @RequestKey, @DocumentaryGeneration, @DocumentSha256, @DocumentVersion)
+            AND binding.catalogue_observation_id IS NOT DISTINCT FROM @CatalogueObservationId
+            AND binding.input_document_id IS NOT DISTINCT FROM @InputDocumentId
             """;
         private const string BindingKey = AdmissionKey + " AND binding.attempt_id = @attemptId AND binding.input_revision = @InputRevision";
 
@@ -124,6 +136,7 @@ internal sealed partial class SnapshotStore
         {
             attemptId, claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration,
             input.CatalogueObservationId, input.ReferenceUrl, input.DocumentSha256, input.DocumentVersion,
+            input.InputDocumentId, input.DocumentAliases,
             responseJson, batchId, Publishes
         };
 
@@ -138,8 +151,9 @@ internal sealed partial class SnapshotStore
                 ORDER BY binding.input_revision
                 FOR NO KEY UPDATE OF binding
             )
-            SELECT (locked.withdrawn_at IS NOT NULL OR knowledge.hatvp_analysis_withdrawn(
-                @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256, @attemptId)) AS "Withdrawn",
+            SELECT (locked.withdrawn_at IS NOT NULL OR knowledge.document_analysis_withdrawn(
+                @Kind, @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256,
+                @attemptId, @DocumentAliases)) AS "Withdrawn",
                 EXISTS (
                     SELECT FROM knowledge.document_analysis_attempt
                     WHERE id = @attemptId AND status = 'response_received' AND response_json = @responseJson
@@ -172,7 +186,8 @@ internal sealed partial class SnapshotStore
                     JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
                         = (current.source, current.scope, current.revision)
                     JOIN ingestion.document AS document ON document.id = batch.document_id
-                    WHERE (current.source, current.scope, document.url) = (@Kind, @RequestKey, @ReferenceUrl)
+                    WHERE (current.source, current.scope) = (@Kind, @RequestKey)
+                      AND (@InputDocumentId IS NOT NULL OR document.url = @ReferenceUrl)
                 )
                 SELECT current_batch.id AS "BatchId", current_batch.revision AS "Revision",
                     EXISTS (
@@ -186,7 +201,8 @@ internal sealed partial class SnapshotStore
                         SELECT FROM ingestion.position_observation AS position
                         JOIN LATERAL ingestion.public_observation_by_id(position.observation_id) AS proof ON true
                         WHERE position.batch_id = current_batch.id
-                          AND (current_batch.sha256 = @DocumentSha256 OR starts_with(current_batch.version, 'rules:'))
+                          AND (current_batch.sha256 = @DocumentSha256 OR starts_with(current_batch.version, 'rules:')
+                               OR @InputDocumentId IS NOT NULL)
                     ) AS "PreservesPublicEvidence",
                     EXISTS (
                         SELECT FROM knowledge.document_analysis_binding AS binding
@@ -236,7 +252,7 @@ internal sealed partial class SnapshotStore
                   AND binding.input_revision = coalesce((SELECT input_revision FROM previous_admission), @InputRevision)
                 """, Parameters(batchId), transaction, cancellationToken: token));
             if (linked != 1)
-                throw new InvalidOperationException("Le rattachement de la publication HATVP a changé.");
+                throw new InvalidOperationException("Le rattachement de la publication a changé.");
         }
     }
 }

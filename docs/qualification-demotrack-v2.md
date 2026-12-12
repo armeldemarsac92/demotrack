@@ -470,7 +470,17 @@ Les six paragraphes transmis sont les trois lignes de date et les trois lignes d
 
 En qualification, le mapping d’affiliations et l’admission PostgreSQL existants produisent 17 observations dont sept fonctions. La projection normale donne un reçu et sept arêtes visibles. Les dates d’audition sont présentes et les dates d’emploi restent inconnues. Deux transactions d’essai retirent séparément le sommaire puis l’annexe. Chaque retrait masque les sept positions et leurs arêtes. Les trois positions HATVP indépendantes restent visibles. Le relevé agrégé est archivé dans `senate-hearings-documented-responses.tar.gz`.
 
-Responses et Decisions partagent désormais la création de tentative, la réservation, le contrôle du bail et le report persistant dans PostgreSQL. Les 45 tests ciblés passent, dont les cas de budget et de reprise PostgreSQL. Cette simplification retire neuf lignes C# nettes. La lecture automatique du Sénat utilise encore son lecteur local. Pour démontrer le gain de maintenance d’une bascule, il reste à relier la file à une édition du Sénat et à qualifier le remplacement de ses deux lecteurs HTML sur les annexes déjà lues.
+Responses et Decisions partagent désormais la création de tentative, la réservation, le contrôle du bail et le report persistant dans PostgreSQL. Les 45 tests ciblés passent, dont les cas de budget et de reprise PostgreSQL. Cette simplification retire neuf lignes C# nettes. La tranche suivante réutilise cette file pour une édition explicitement autorisée du Sénat.
+
+### Lecture différable et projection d’une annexe autorisée
+
+L’import `senat-hearings /rap/rapport/page.html` met en file une annexe approuvée par son sélecteur, son SHA-256 et ses paragraphes. La configuration `Canonical:SenateReading:Authorizations` porte ces éléments et la référence de transfert. La migration 338 rattache la tentative au document d’entrée PostgreSQL et aux URL du sommaire et de l’annexe. Les demandes HATVP conservent leurs références d’avis. L’import enregistre le document d’entrée sans créer de lot public. Le worker et `enrich senat-hearings` utilisent la même file, la réservation partagée et l’admission transactionnelle.
+
+Sur l’annexe r24-895, un budget entièrement réservé a reporté la demande à échéance future, sans tentative ni bail restant. Après libération, la même demande a obtenu une réponse réelle pour 0,009462 USD et conservé le lot déjà publié en qualification. Dans une base fraîche, le rejeu de cette réponse sans clé a produit les sept fonctions et leurs sept arêtes, avec un reçu et une origine manuelle. Une autorisation absente interrompt la reprise. La remise en file de la même autorisation réutilise la même tentative, le même lot et la même génération.
+
+Le retrait du sommaire ou de l’annexe masque les sept arêtes et purge les requête et réponse liées. Le retrait d’une fonction masque sa seule arête et purge également la charge de l’analyse. Les coûts et reçus subsistent. Les 127 tests ciblés passent, dont les tests HATVP, Decisions et Sénat. Les résultats administratifs du rejeu sont archivés dans `senate-durable-338-qualification.tar.gz`.
+
+Cette tranche s’applique aux sélecteurs explicitement approuvés. Le catalogue automatique utilise encore ses lecteurs HTML historiques. La bascule du catalogue et la suppression du code remplacé demandent une comparaison sur les annexes déjà lues.
 
 ## Lot 7 — Lectures du graphe
 
