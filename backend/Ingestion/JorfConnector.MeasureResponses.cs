@@ -21,6 +21,12 @@ internal sealed partial class JorfConnector
         {"type": "object", "properties": {"facts": {"type": "array", "items": {"type": "object", "properties": {"article": {"type": "string"}, "kind": {"type": "string", "enum": ["delegation_signature", "maintien_detachement"]}, "name": {"type": "string"}, "effective_at": {"type": ["string", "null"]}, "segment": {"type": "integer"}, "scope_segment": {"type": ["integer", "null"]}, "conditional": {"type": "boolean"}, "scope_end_segment": {"type": ["integer", "null"]}}, "required": ["article", "kind", "name", "effective_at", "segment", "scope_segment", "conditional", "scope_end_segment"], "additionalProperties": false}}}, "required": ["facts"], "additionalProperties": false}
         """;
 
+    internal const string SignatureDelegationInstructions = MeasureInstructions + "\n" + """
+        Relève les délégations qui donnent à une personne le pouvoir de signer. Une délégation de gestion, d'attribution ou de délivrance sans pouvoir de signature explicite n'est pas une délégation de signature. Pour un renvoi, cite aussi le passage de l'article qui établit le pouvoir de signer. Une modification de nom seule ne prononce pas une délégation de signature.
+
+        Une délégation nominative aux fins des permanences assurées par son bénéficiaire est prononcée. Marque conditional uniquement pour une délégation de suppléance déclenchée par l'absence, l'empêchement ou une autre condition suspensive explicite.
+        """;
+
     internal const string ContinuedSecondmentInstructions = MeasureInstructions + """
         Recense chaque maintien en détachement explicitement prononcé. Si l'article prévoit plusieurs maintiens successifs pour la même personne, donne une ligne pour chaque décision, même lorsque l'administration reste la même. Une clause de maintien unique peut couvrir plusieurs fonctions successives. Dans ce cas, donne une seule ligne et indique le début du maintien. Ignore les clauses qui prononcent un nouveau détachement ou une réintégration.
 

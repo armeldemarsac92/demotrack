@@ -543,7 +543,7 @@ Sur une base isolée, un stock de référence conserve sa preuve pendant l’att
 
 Un appel réel dans le budget commun a ensuite traité un article du stock pour un maintien en détachement. PostgreSQL conserve la réponse. La décision projetée reprend l’identifiant historique et la date d’effet du 1ᵉʳ septembre 2025. Le rejeu retourne la même édition. L’unique appel coûte 0,002920 USD. [Arrêté de maintien](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000052143740)
 
-Le parcours 27 a été qualifié avec `Canonical__JorfResponses__Enabled=true`. Ce réglage élargit maintenant la lecture OpenAI aux délégations de signature et aux nominations institutionnelles avec l’interprétation 30. Le retrait des parseurs correspondants reste à qualifier.
+Le parcours 27 a été qualifié avec `Canonical__JorfResponses__Enabled=true`. Depuis l’interprétation 31, la collecte analyse par défaut les délégations de signature et les maintiens en détachement. Ce réglage ajoute les nominations et fins de fonctions institutionnelles avec l’interprétation 32.
 
 #### Préparation et reprise du stock de novembre
 
@@ -594,6 +594,10 @@ La revue des écarts confirme 145 délégations supplémentaires, trois erreurs 
 Les essais appariés comparent six articles difficiles, dont celui des permanences et celui de la gestion des titres. Terra en raisonnement élevé retrouve les 16 identifiants historiques avec la consigne d’origine pour 0,027538 USD. Il rend encore les trois délégations de gestion. Sol avec la consigne précisée retrouve aussi les 16 identifiants, écarte ces trois lignes et laisse un renvoi à vérifier. Les six réponses coûtent 0,060778 USD. [GPT‑6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
 
 Le rejeu de la consigne précisée sur les 133 articles donne 503 décisions. Les 319 identifiants historiques et leurs dates déjà établies concordent. Sur ces décisions, 318 restent identiques et une gagne une date d’effet. Les 184 ajouts ont été rapprochés des articles publiés. Parmi eux, 146 concordent avec les résultats revus du premier essai, dont le renvoi de l’article 2 à la délégation explicite de l’article 1. Les 38 autres proviennent d’un article nominatif dont la première requête était restée en résultat inconnu. Le rejeu complet coûte 0,719724 USD, en comptant les six réponses réutilisées. [Délégation initiale](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000002414442) · [Renvoi](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000001630678) · [Liste des 38 bénéficiaires](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000036970375)
+
+Le parcours par défaut utilise cette consigne et le parseur C# des délégations est supprimé. Les 133 requêtes préparées par le worker ont la même empreinte que les requêtes qualifiées. Le rejeu des réponses PostgreSQL maintient les 319 preuves visibles pendant l’attente, puis publie les 184 ajouts. Un retrait appliqué avec l’identifiant historique reste effectif après réimport du stock. Le rejeu de qualification consomme zéro appel externe.
+
+Le parcours quotidien reprend une archive en attente préparée en version 27 et réutilise ses quatre réponses en version 30. L’édition suivante retire huit décisions avant la fin de ses analyses. Le rejeu de l’ancienne édition laisse ces retraits effectifs. Un stock complet déjà admis en version 30 conserve le périmètre institutionnel dans son successeur en version 32 si les soumissions institutionnelles sont désactivées.
 
 ## Lot 6 — Traitement différé par Batch
 

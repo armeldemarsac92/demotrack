@@ -24,7 +24,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
 
     private bool ExtendedAnalysisEnabled => configuration.GetValue<bool>("Canonical:JorfResponses:Enabled");
     internal int ExtractionVersion => ExtendedAnalysisEnabled
-        ? JorfConnector.AnalysisExtractionVersion : JorfConnector.SecondmentAnalysisExtractionVersion;
+        ? JorfConnector.AnalysisExtractionVersion : JorfConnector.SignatureAnalysisExtractionVersion;
     public string Kind => JorfConnector.Source;
 
     public async Task<SnapshotResult> ImportAsync(string selector, JorfStockEdition? edition, CollectionLease? lease,
@@ -143,7 +143,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
                    (NOT @stock AND batch.publication_mode = 'incremental' AND document.external_id = @filename))
             ORDER BY batch.revision DESC LIMIT 1
             """, new { filename, stock }, cancellationToken: token));
-        return version > JorfConnector.ExtractionVersion && version != JorfConnector.SecondmentAnalysisExtractionVersion;
+        return version is 28 or 30 or >= JorfConnector.AnalysisExtractionVersion;
     }
 
     private static Task<Staged?> ReadStagedAsync(NpgsqlConnection connection, string selector, string filename,
@@ -331,14 +331,17 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             return new EnrichmentResult("superseded");
         var article = JsonSerializer.Deserialize<JorfMeasureArticle>(captured.Payload)
             ?? throw new InvalidDataException("Article JORF à analyser manquant.");
-        var secondment = article.Kind == JorfConnector.ContinuedSecondment;
-        var literalSecondment = secondment && captured.ExtractionVersion >= JorfConnector.SecondmentAnalysisExtractionVersion;
-        var request = PrepareRequest(article, literalSecondment);
         var institutional = article.Kind == JorfConnector.InstitutionalMeasureKind;
+        var literalSecondment = article.Kind == JorfConnector.ContinuedSecondment
+            && captured.ExtractionVersion >= JorfConnector.SecondmentAnalysisExtractionVersion;
+        var clarifiedSignature = article.Kind == JorfConnector.SignatureDelegation
+            && captured.ExtractionVersion >= JorfConnector.SignatureAnalysisExtractionVersion;
+        var request = PrepareRequest(article, literalSecondment, clarifiedSignature);
+        var promptVersion = institutional ? "1" : literalSecondment ? "5" : clarifiedSignature ? "3" : "2";
         var input = new DocumentAnalysisInput(request?.ComputeSha256() ?? captured.Sha256, MobilityResponsesClient.Model,
-            institutional ? "jorf-institutional-v1" : "jorf-measure-v1", institutional ? "1" : literalSecondment ? "5" : "2", "1",
+            institutional ? "jorf-institutional-v1" : "jorf-measure-v1", promptVersion, "1",
             null, default, captured.Url, captured.Sha256, DocumentVersion,
-            MaySubmit: (secondment || ExtendedAnalysisEnabled) && (access.Region is "Europe" or "Global")
+            MaySubmit: (!institutional || ExtendedAnalysisEnabled) && (access.Region is "Europe" or "Global")
                 && access.ProjectId?.StartsWith("proj_", StringComparison.Ordinal) == true
                 && !string.IsNullOrEmpty(access.ApiKey),
             InputDocumentId: claim.InputRevision, DocumentAliases: captured.Aliases.Cast<string>().ToArray(),
@@ -361,15 +364,15 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             }, token);
     }
 
-    internal OpenAiRequest? PrepareRequest(JorfMeasureArticle article, bool literalSecondment = false) =>
-        (literalSecondment ? null : Prepare(article, false, null)) ?? Prepare(article, literalSecondment, CompactJson);
-
-    private OpenAiRequest? Prepare(JorfMeasureArticle article, bool literalSecondment, JsonSerializerOptions? options)
+    internal OpenAiRequest? PrepareRequest(JorfMeasureArticle article, bool literalSecondment = false, bool clarifiedSignature = false)
     {
         var institutional = article.Kind == JorfConnector.InstitutionalMeasureKind;
         var instructions = institutional ? JorfConnector.InstitutionalInstructions :
-            literalSecondment ? JorfConnector.ContinuedSecondmentInstructions : JorfConnector.MeasureInstructions;
-        return responses.PrepareDocument(instructions,
+            literalSecondment ? JorfConnector.ContinuedSecondmentInstructions :
+            clarifiedSignature ? JorfConnector.SignatureDelegationInstructions : JorfConnector.MeasureInstructions;
+        return (literalSecondment ? null : Prepare(null)) ?? Prepare(CompactJson);
+
+        OpenAiRequest? Prepare(JsonSerializerOptions? options) => responses.PrepareDocument(instructions,
             JorfConnector.BuildMeasureInput(article, options), institutional ? "jorf_institutional" : "jorf_decisions",
             institutional ? InstitutionalSchema : MeasureSchema, "Direction de l’information légale et administrative (DILA)",
             "Licence ouverte Etalab 2.0", options);

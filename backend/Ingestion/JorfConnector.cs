@@ -41,7 +41,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
     internal const int ExtractionVersion = 26;
     internal const int SecondmentAnalysisExtractionVersion = 29;
-    internal const int AnalysisExtractionVersion = 30;
+    internal const int SignatureAnalysisExtractionVersion = 31;
+    internal const int AnalysisExtractionVersion = 32;
     internal const string InstitutionalMeasureKind = "institutional";
     // Version 26 only changes the daily archive reader.
     internal const int MinimumStockExtractionVersion = 25;
@@ -429,7 +430,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
         return new ParsedArchive(acts, textCount, articleCount, replacedArticles, replacedTexts?.Values.ToArray(),
             removedNominalObjects?.ToArray(), measureArticles,
-            captureMeasureArticles ? AnalysisExtractionVersion : SecondmentAnalysisExtractionVersion);
+            captureMeasureArticles ? AnalysisExtractionVersion : SignatureAnalysisExtractionVersion);
     }
 
     private static string FormatArticleId(long id) => FormattableString.Invariant($"JORFARTI{id:D12}");
@@ -545,7 +546,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         if (nominalNature && (governmentAct is null || signedAt is not null))
         {
             var excerpts = ArticleLines(content);
-            if (additionalMeasure is not null && (captureMeasureArticles || additionalMeasure == ContinuedSecondment))
+            if (additionalMeasure is not null)
             {
                 measureArticle = new JorfMeasureArticle(textId, id, path, title!, additionalMeasure, excerpts);
             }
@@ -572,7 +573,6 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                     GovernmentAct.Composition => ReadGovernmentFacts(id, path, excerpts),
                     GovernmentAct.PrimeMinisterAppointment => ReadPrimeMinisterAppointment(id, path, excerpts),
                     _ when measureArticle is not null => null,
-                    _ when additionalMeasure == SignatureDelegation => ReadSignatureDelegationFacts(id, path, excerpts),
                     _ => ReadInstitutionalFacts(id, path, excerpts)
                 };
             }

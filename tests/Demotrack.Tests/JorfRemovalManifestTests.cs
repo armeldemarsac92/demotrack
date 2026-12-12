@@ -124,24 +124,23 @@ public sealed class JorfRemovalManifestTests
         var defaultScope = await Read();
         var captured = await Read(captureMeasureArticles: true);
 
-        Assert.Equal(JorfConnector.SecondmentAnalysisExtractionVersion, defaultScope.AnalysisVersion);
-        var defaultMeasure = Assert.Single(defaultScope.MeasureArticles!);
-        Assert.Equal((secondmentTextId, secondmentArticleId, prefix + secondmentArticlePath, secondmentTitle, "maintien_detachement"),
-            (defaultMeasure.TextId, defaultMeasure.ArticleId, defaultMeasure.Path, defaultMeasure.Title, defaultMeasure.Kind));
-        Assert.Equal([secondment], defaultMeasure.Segments);
+        Assert.Equal(JorfConnector.SignatureAnalysisExtractionVersion, defaultScope.AnalysisVersion);
+        var measures = Assert.IsAssignableFrom<IReadOnlyList<JorfMeasureArticle>>(defaultScope.MeasureArticles);
+        Assert.Equal(2, measures.Count);
+        var delegation = Assert.Single(measures, article => article.Kind == JorfConnector.SignatureDelegation);
+        Assert.Equal((TextId, ArticleId, prefix + articlePath, title),
+            (delegation.TextId, delegation.ArticleId, delegation.Path, delegation.Title));
+        Assert.Equal([individual, alternate], delegation.Segments);
+        var continuation = Assert.Single(measures, article => article.Kind == JorfConnector.ContinuedSecondment);
+        Assert.Equal((secondmentTextId, secondmentArticleId, prefix + secondmentArticlePath, secondmentTitle),
+            (continuation.TextId, continuation.ArticleId, continuation.Path, continuation.Title));
+        Assert.Equal([secondment], continuation.Segments);
         Assert.Equal(2, defaultScope.Acts.Count);
-        Assert.Empty(Assert.Single(defaultScope.Acts, act => act.JorfText == secondmentTextId).Facts);
-        Assert.Equal(individual, Assert.Single(Assert.Single(defaultScope.Acts, act => act.JorfText == TextId).Facts).Excerpt);
+        Assert.All(defaultScope.Acts, act => Assert.Empty(act.Facts));
 
         Assert.Equal(JorfConnector.AnalysisExtractionVersion, captured.AnalysisVersion);
-        Assert.Equal(2, captured.MeasureArticles!.Count);
-        var measure = Assert.Single(captured.MeasureArticles!, article => article.Kind == "delegation_signature");
-        Assert.Equal((TextId, ArticleId, prefix + articlePath, title, "delegation_signature"),
-            (measure.TextId, measure.ArticleId, measure.Path, measure.Title, measure.Kind));
-        Assert.Equal([individual, alternate], measure.Segments);
-        Assert.Equal(secondmentArticleId, Assert.Single(captured.MeasureArticles!, article => article.Kind == "maintien_detachement").ArticleId);
-        Assert.Equal(2, captured.Acts.Count);
-        Assert.Empty(Assert.Single(captured.Acts, act => act.JorfText == TextId).Facts);
+        Assert.Equal(measures.Select(article => (article.ArticleId, article.Kind)),
+            captured.MeasureArticles!.Select(article => (article.ArticleId, article.Kind)));
         Assert.Equal(defaultScope.ReplacedArticles, captured.ReplacedArticles);
 
         Task<JorfSnapshot> Read(bool captureMeasureArticles = false) => stock

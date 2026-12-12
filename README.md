@@ -15,7 +15,7 @@ Le site est accessible sur [localhost:3000](http://localhost:3000), l’API sur 
 
 Le worker vérifie les sources programmées et publie les éditions validées via PostgreSQL et RabbitMQ. La page Sources et méthode distingue les dernières éditions acceptées de celles que les visiteurs peuvent consulter. `DEMOTRACK_CANONICAL_COLLECTION=false` désactive les collectes programmées. `DEMOTRACK_CANONICAL_ENRICHMENT=false` désactive les vérifications automatiques complémentaires.
 
-Le worker analyse les maintiens en détachement du JORF dans la file documentaire. Configurez `OPENAI_API_KEY`, `Canonical__MobilityReadingPilot__ProjectId` et `Canonical__MobilityReadingPilot__Region` avec la région du projet (`Europe` ou `Global`). Les analyses sans accès à OpenAI ou reportées par le budget commun de 10 USD par jour restent en file. Pour les imports JORF manuels sous Compose, utilisez `docker compose exec worker dotnet Demotrack.dll import jorf auto`.
+Le worker analyse les délégations de signature et les maintiens en détachement du JORF dans la file documentaire. Configurez `OPENAI_API_KEY`, `Canonical__MobilityReadingPilot__ProjectId` et `Canonical__MobilityReadingPilot__Region` avec la région du projet (`Europe` ou `Global`). Les analyses sans accès à OpenAI ou reportées par le budget commun de 10 USD par jour restent en file. Pour les imports JORF manuels sous Compose, utilisez `docker compose exec worker dotnet Demotrack.dll import jorf auto`.
 
 ## Collectes manuelles
 
