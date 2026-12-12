@@ -44,6 +44,9 @@ internal sealed partial class JorfConnector
         {"type":"object","properties":{"facts":{"type":"array","items":{"type":"object","properties":{"article":{"type":"string"},"kind":{"type":"string","enum":["nomination","fin_fonctions"]},"name":{"type":"string"},"role":{"type":"string"},"effective_at":{"type":["string","null"]},"segment":{"type":"integer"},"scope_segment":{"type":["integer","null"]},"scope_end_segment":{"type":["integer","null"]}},"required":["article","kind","name","role","effective_at","segment","scope_segment","scope_end_segment"],"additionalProperties":false}}},"required":["facts"],"additionalProperties":false}
         """ + "\n";
 
+    internal const string InstitutionalDecisionInstructions = InstitutionalInstructions +
+        "\nLa radiation d'un corps ou la sortie d'un grade ne constitue pas en elle-même une fin de fonctions. Relève une fin de fonctions si l'article met explicitement fin à l'exercice d'une fonction identifiable.\n";
+
     private static readonly JsonSerializerOptions MeasureWire = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,

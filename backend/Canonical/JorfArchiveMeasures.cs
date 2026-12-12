@@ -22,9 +22,6 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
     private static readonly JsonElement InstitutionalSchema = JsonSerializer.Deserialize<JsonElement>(JorfConnector.InstitutionalSchema);
     private static readonly JsonSerializerOptions CompactJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    private bool ExtendedAnalysisEnabled => configuration.GetValue<bool>("Canonical:JorfResponses:Enabled");
-    internal int ExtractionVersion => ExtendedAnalysisEnabled
-        ? JorfConnector.AnalysisExtractionVersion : JorfConnector.SignatureAnalysisExtractionVersion;
     public string Kind => JorfConnector.Source;
 
     public async Task<SnapshotResult> ImportAsync(string selector, JorfStockEdition? edition, CollectionLease? lease,
@@ -42,10 +39,9 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         Array? stagedKeys = null;
         if (staged is null)
         {
-            var extended = ExtendedAnalysisEnabled || await WasExtendedAsync(connection, filename, edition is not null, token);
             archive = selector == "stock"
-                ? await jorf.ReadFullStockAsync(token, edition, extended)
-                : await jorf.ReadAsync(selector, token, extended, edition);
+                ? await jorf.ReadFullStockAsync(token, edition)
+                : await jorf.ReadAsync(selector, token, edition);
             if (archive.MeasureArticles is { Count: > 0 })
             {
                 if (archive.RemovedNominalObjects is { Count: > 0 })
@@ -129,21 +125,6 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
                 DELETE FROM ingestion.jorf_analysis_archive WHERE (selector, filename, sha256) = (@selector, @filename, @Sha256)
                 """, new { selector, filename, archive.Document.Sha256 }, cancellationToken: token));
         return result;
-    }
-
-    private static async Task<bool> WasExtendedAsync(NpgsqlConnection connection, string filename, bool stock, CancellationToken token)
-    {
-        // A narrower reading must not replace an admitted extended interpretation.
-        var version = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition("""
-            SELECT substring(document.version FROM '^rules:([0-9]{1,9}):')::integer
-            FROM ingestion.batch AS batch
-            JOIN ingestion.document AS document ON document.id = batch.document_id
-            WHERE batch.source = 'jorf' AND batch.publication_scope = ''
-              AND ((@stock AND batch.publication_mode = 'snapshot') OR
-                   (NOT @stock AND batch.publication_mode = 'incremental' AND document.external_id = @filename))
-            ORDER BY batch.revision DESC LIMIT 1
-            """, new { filename, stock }, cancellationToken: token));
-        return version is 28 or 30 or >= JorfConnector.AnalysisExtractionVersion;
     }
 
     private static Task<Staged?> ReadStagedAsync(NpgsqlConnection connection, string selector, string filename,
@@ -338,14 +319,16 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             && captured.ExtractionVersion >= JorfConnector.SecondmentAnalysisExtractionVersion;
         var clarifiedSignature = article.Kind == JorfConnector.SignatureDelegation
             && captured.ExtractionVersion >= JorfConnector.SignatureAnalysisExtractionVersion;
-        var request = PrepareRequest(article, literalSecondment, clarifiedSignature);
+        var explicitEndOfOffice = institutional && captured.ExtractionVersion >= JorfConnector.AnalysisExtractionVersion;
+        var request = PrepareRequest(article, literalSecondment, clarifiedSignature, explicitEndOfOffice);
         var batchProjectId = captured.Stock && clarifiedSignature && configuration.GetValue<bool>("Canonical:JorfResponses:BatchStock")
             ? access.ProjectId : null;
-        var promptVersion = institutional ? "1" : literalSecondment ? "5" : clarifiedSignature ? "3" : "2";
+        var promptVersion = institutional ? explicitEndOfOffice ? "2" : "1" :
+            literalSecondment ? "5" : clarifiedSignature ? "3" : "2";
         var input = new DocumentAnalysisInput(request?.ComputeSha256() ?? captured.Sha256, MobilityResponsesClient.Model,
             institutional ? "jorf-institutional-v1" : "jorf-measure-v1", promptVersion, "1",
             null, default, captured.Url, captured.Sha256, DocumentVersion,
-            MaySubmit: (!institutional || ExtendedAnalysisEnabled) && (access.Region is "Europe" or "Global")
+            MaySubmit: (access.Region is "Europe" or "Global")
                 && access.ProjectId?.StartsWith("proj_", StringComparison.Ordinal) == true
                 && !string.IsNullOrEmpty(access.ApiKey),
             InputDocumentId: claim.InputRevision, DocumentAliases: captured.Aliases.Cast<string>().ToArray(),
@@ -369,10 +352,12 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             }, token);
     }
 
-    internal OpenAiRequest? PrepareRequest(JorfMeasureArticle article, bool literalSecondment = false, bool clarifiedSignature = false)
+    internal OpenAiRequest? PrepareRequest(JorfMeasureArticle article, bool literalSecondment = false, bool clarifiedSignature = false,
+        bool explicitEndOfOffice = false)
     {
         var institutional = article.Kind == JorfConnector.InstitutionalMeasureKind;
-        var instructions = institutional ? JorfConnector.InstitutionalInstructions :
+        var instructions = institutional ? explicitEndOfOffice
+            ? JorfConnector.InstitutionalDecisionInstructions : JorfConnector.InstitutionalInstructions :
             literalSecondment ? JorfConnector.ContinuedSecondmentInstructions :
             clarifiedSignature ? JorfConnector.SignatureDelegationInstructions : JorfConnector.MeasureInstructions;
         return (literalSecondment ? null : Prepare(null)) ?? Prepare(CompactJson);

@@ -93,6 +93,11 @@ public sealed class JorfRemovalManifestTests
         const string secondment = "Mme Camille EXEMPLE est maintenue en position de détachement.";
         const string secondmentTextId = "JORFTEXT000000000004";
         const string secondmentArticleId = "JORFARTI000000000005";
+        const string nominationTitle = "Arrêté portant nomination dans les services déconcentrés";
+        const string nomination = "Mme Léa ROBIN est nommée directrice des services déconcentrés.";
+        const string nominationTextId = "JORFTEXT000000000006";
+        const string nominationArticleId = "JORFARTI000000000007";
+        const string mismatchedArticleId = "JORFARTI000000000008";
         var prefix = stock ? "jorf/global/" : Edition + "/jorf/global/";
         var structurePath = $"texte/struct/JORF/TEXT/{TextId}.xml";
         var versionPath = $"texte/version/JORF/TEXT/{TextId}.xml";
@@ -101,6 +106,10 @@ public sealed class JorfRemovalManifestTests
         var secondmentStructurePath = $"texte/struct/JORF/TEXT/{secondmentTextId}.xml";
         var secondmentVersionPath = $"texte/version/JORF/TEXT/{secondmentTextId}.xml";
         var secondmentArticlePath = $"article/JORF/ARTI/{secondmentArticleId}.xml";
+        var nominationStructurePath = $"texte/struct/JORF/TEXT/{nominationTextId}.xml";
+        var nominationVersionPath = $"texte/version/JORF/TEXT/{nominationTextId}.xml";
+        var nominationArticlePath = $"article/JORF/ARTI/{nominationArticleId}.xml";
+        var mismatchedArticlePath = $"article/JORF/ARTI/{mismatchedArticleId}.xml";
         var archive = Gzip(Tar(
             Xml(structurePath, $"""
                 <TEXTELR>{Meta(TextId, structurePath, $"<META_SPEC>{Chronicle(TextId)}</META_SPEC>")}<STRUCT>
@@ -117,16 +126,27 @@ public sealed class JorfRemovalManifestTests
                 """),
             Xml(secondmentVersionPath, Version(secondmentTextId, secondmentVersionPath, secondmentTitle)),
             Xml(secondmentArticlePath, Article(secondmentTextId, secondmentArticleId, secondmentArticlePath, secondmentTitle,
-                $"<p>{secondment}</p>"))));
+                $"<p>{secondment}</p>")),
+            Xml(nominationStructurePath, $"""
+                <TEXTELR>{Meta(nominationTextId, nominationStructurePath, $"<META_SPEC>{Chronicle(nominationTextId)}</META_SPEC>")}
+                  <STRUCT><LIEN_ART id="{nominationArticleId}"/><LIEN_ART id="{mismatchedArticleId}"/></STRUCT>
+                </TEXTELR>
+                """),
+            Xml(nominationVersionPath, Version(nominationTextId, nominationVersionPath, nominationTitle)),
+            Xml(nominationArticlePath, Article(nominationTextId, nominationArticleId, nominationArticlePath, nominationTitle,
+                $"<p>{nomination}</p>")),
+            Xml(mismatchedArticlePath, Article(nominationTextId, mismatchedArticleId, mismatchedArticlePath,
+                "Arrêté portant nomination dans les services centraux", $"<p>{nomination}</p>"))));
 
         var connector = new JorfConnector(new ArchiveClientFactory(archive), TimeProvider.System);
         var edition = new JorfStockEdition($"Freemium_jorf_global_{Edition}.tar.gz", new DateTime(2026, 12, 10));
-        var defaultScope = await Read();
-        var captured = await Read(captureMeasureArticles: true);
+        var captured = await (stock
+            ? connector.ReadFullStockAsync(CancellationToken.None, edition)
+            : connector.ReadAsync($"JORF_{Edition}.tar.gz", CancellationToken.None));
 
-        Assert.Equal(JorfConnector.SignatureAnalysisExtractionVersion, defaultScope.AnalysisVersion);
-        var measures = Assert.IsAssignableFrom<IReadOnlyList<JorfMeasureArticle>>(defaultScope.MeasureArticles);
-        Assert.Equal(2, measures.Count);
+        Assert.Equal(JorfConnector.AnalysisExtractionVersion, captured.AnalysisVersion);
+        var measures = Assert.IsAssignableFrom<IReadOnlyList<JorfMeasureArticle>>(captured.MeasureArticles);
+        Assert.Equal(4, measures.Count);
         var delegation = Assert.Single(measures, article => article.Kind == JorfConnector.SignatureDelegation);
         Assert.Equal((TextId, ArticleId, prefix + articlePath, title),
             (delegation.TextId, delegation.ArticleId, delegation.Path, delegation.Title));
@@ -135,17 +155,15 @@ public sealed class JorfRemovalManifestTests
         Assert.Equal((secondmentTextId, secondmentArticleId, prefix + secondmentArticlePath, secondmentTitle),
             (continuation.TextId, continuation.ArticleId, continuation.Path, continuation.Title));
         Assert.Equal([secondment], continuation.Segments);
-        Assert.Equal(2, defaultScope.Acts.Count);
-        Assert.All(defaultScope.Acts, act => Assert.Empty(act.Facts));
-
-        Assert.Equal(JorfConnector.AnalysisExtractionVersion, captured.AnalysisVersion);
-        Assert.Equal(measures.Select(article => (article.ArticleId, article.Kind)),
-            captured.MeasureArticles!.Select(article => (article.ArticleId, article.Kind)));
-        Assert.Equal(defaultScope.ReplacedArticles, captured.ReplacedArticles);
-
-        Task<JorfSnapshot> Read(bool captureMeasureArticles = false) => stock
-            ? connector.ReadFullStockAsync(CancellationToken.None, edition, captureMeasureArticles)
-            : connector.ReadAsync($"JORF_{Edition}.tar.gz", CancellationToken.None, captureMeasureArticles);
+        var institutional = Assert.Single(measures, article => article.ArticleId == nominationArticleId);
+        Assert.Equal((nominationTextId, nominationArticleId, prefix + nominationArticlePath, nominationTitle),
+            (institutional.TextId, institutional.ArticleId, institutional.Path, institutional.Title));
+        Assert.Equal([nomination], institutional.Segments);
+        var articleWithDifferentTitle = Assert.Single(measures, article => article.ArticleId == mismatchedArticleId);
+        Assert.Equal((JorfConnector.InstitutionalMeasureKind, nominationTitle),
+            (articleWithDifferentTitle.Kind, articleWithDifferentTitle.Title));
+        Assert.Equal(3, captured.Acts.Count);
+        Assert.All(captured.Acts, act => Assert.Empty(act.Facts));
 
         (string, byte[]) Xml(string path, string xml) => (prefix + path, Encoding.UTF8.GetBytes(xml));
         static string Chronicle(string textId) => $"""

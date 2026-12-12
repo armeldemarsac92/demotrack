@@ -15,12 +15,11 @@ internal sealed partial class JorfConnector
     private const int MaxStockEntries = 15_000_000;
 
     internal Task<JorfSnapshot> ReadFullStockAsync(
-        CancellationToken cancellationToken, JorfStockEdition? edition = null, bool captureMeasureArticles = false) =>
-        ReadLatestStockAsync((1990, null), cancellationToken, edition, captureMeasureArticles);
+        CancellationToken cancellationToken, JorfStockEdition? edition = null) =>
+        ReadLatestStockAsync((1990, null), cancellationToken, edition);
 
     private async Task<JorfSnapshot> ReadLatestStockAsync(
-        (int FirstYear, int? LastYear)? years, CancellationToken cancellationToken, JorfStockEdition? edition = null,
-        bool captureMeasureArticles = false)
+        (int FirstYear, int? LastYear)? years, CancellationToken cancellationToken, JorfStockEdition? edition = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(20));
@@ -47,7 +46,7 @@ internal sealed partial class JorfConnector
         using var gzip = new GZipStream(archive, CompressionMode.Decompress, leaveOpen: true);
         using var tar = new StockReadStream(gzip, MaxStockTarBytes, timeout.Token);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
-        var parsed = await ParseAsync(tar, "jorf/global/", window, stock: true, timeout.Token, captureMeasureArticles);
+        var parsed = await ParseAsync(tar, "jorf/global/", window, stock: true, timeout.Token);
         // The tar reader stops at its end marker. Drain gzip and hash the full HTTP body.
         await tar.CopyToAsync(Stream.Null, timeout.Token);
         await archive.CopyToAsync(Stream.Null, timeout.Token);

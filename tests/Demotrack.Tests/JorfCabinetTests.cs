@@ -6,14 +6,21 @@ namespace Demotrack.Tests;
 public sealed class JorfCabinetTests
 {
     [Fact]
-    public void ReadsThePublishedAppointmentToTheCitizenshipCabinet()
+    public void DecodesThePublishedAppointmentToTheCitizenshipCabinet()
     {
         const string articleId = "JORFARTI000046114043";
         const string path = "jorf/global/" + articleId + ".xml";
         const string excerpt = "M. Bertrand BEY est nommé directeur adjoint du cabinet au cabinet de la secrétaire d'État auprès du ministre de l'intérieur et des outre-mer, chargée de la citoyenneté, à compter du 16 août 2022.";
 
-        var fact = Assert.Single(JorfConnector.ReadInstitutionalFacts(articleId, path, [excerpt]));
+        var article = new JorfMeasureArticle("JORFTEXT000000000001", articleId, path,
+            "Arrêté portant nomination au cabinet de la secrétaire d’État chargée de la citoyenneté",
+            JorfConnector.InstitutionalMeasureKind, [excerpt]);
+        var fact = Assert.Single(JorfConnector.ReadMeasureResponse(article, $$"""
+            {"facts":[{"article":"{{articleId}}","kind":"nomination","name":"Bertrand BEY","role":"directeur adjoint du cabinet",
+              "effective_at":"2022-08-16","segment":1,"scope_segment":null,"scope_end_segment":null}]}
+            """));
 
+        Assert.Equal("jorf:fact:42a5958fdb4226ef22b2b06609da99526a9fe8e83b128c0f7a5f181643106b88", fact.Id);
         Assert.Equal("nomination", fact.Kind);
         Assert.Equal("Bertrand BEY", fact.PersonName);
         Assert.Equal("2022-08-16", fact.EffectiveAt);
@@ -25,17 +32,25 @@ public sealed class JorfCabinetTests
     [Theory]
     [InlineData("du secrétaire d'Etat, porte-parole du Gouvernement")]
     [InlineData("de la secrétaire d’État auprès du ministre de l'intérieur")]
-    public void ReadsCollectiveAppointmentsWithTheirCabinetAndEffectiveDate(string cabinet)
+    public void DecodesCollectiveAppointmentsWithTheirCabinetAndEffectiveDate(string cabinet)
     {
         const string articleId = "JORFARTI000000000001";
         const string member = "Mme Camille ROBIN, conseillère en charge de la communication.";
         var heading = $"Sont nommés au cabinet {cabinet}, à compter du 8 novembre 2021 :";
 
-        var fact = Assert.Single(JorfConnector.ReadInstitutionalFacts(articleId, articleId + ".xml", [heading, member]));
+        var article = new JorfMeasureArticle("JORFTEXT000000000001", articleId, articleId + ".xml",
+            $"Arrêté portant nomination au cabinet {cabinet}", JorfConnector.InstitutionalMeasureKind, [heading, member]);
+        var fact = Assert.Single(JorfConnector.ReadMeasureResponse(article, $$"""
+            {"facts":[{"article":"{{articleId}}","kind":"nomination","name":"Camille ROBIN","role":"conseillère",
+              "effective_at":"8 novembre 2021","segment":2,"scope_segment":1,"scope_end_segment":null}]}
+            """));
 
+        Assert.Equal(articleId, fact.ArticleId);
         Assert.Equal("Camille ROBIN", fact.PersonName);
         Assert.Equal("2021-11-08", fact.EffectiveAt);
         Assert.Equal(member, fact.Excerpt);
         Assert.Equal(heading, fact.ContextExcerpt);
+        Assert.EndsWith($", segment 1 ({articleId})", fact.ContextLocator);
+        Assert.EndsWith($", segment 2 ({articleId})", fact.Locator);
     }
 }

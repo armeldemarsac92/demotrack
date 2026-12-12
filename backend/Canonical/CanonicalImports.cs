@@ -366,7 +366,7 @@ internal sealed partial class CanonicalImports(
         if (matchingStock is { Withdrawn: true })
             return new SnapshotResult(null, matchingStock.Revision, "invalid-edition", 0);
 
-        var dailyExtraction = jorfMeasures.ExtractionVersion;
+        const int dailyExtraction = JorfConnector.AnalysisExtractionVersion;
         var result = !stagedStock && matchingStock is { MappingRevision: >= JorfConnector.MinimumStockExtractionVersion }
             ? new SnapshotResult(matchingStock.Id, matchingStock.Revision, "unchanged", 0)
             : await ImportJorfAsync("stock", token, lease, edition);

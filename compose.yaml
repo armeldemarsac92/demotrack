@@ -60,7 +60,6 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       Canonical__MobilityReadingPilot__ProjectId: ${Canonical__MobilityReadingPilot__ProjectId:-}
       Canonical__MobilityReadingPilot__Region: ${Canonical__MobilityReadingPilot__Region:-}
-      Canonical__JorfResponses__Enabled: ${Canonical__JorfResponses__Enabled:-false}
       Canonical__JorfResponses__BatchStock: ${Canonical__JorfResponses__BatchStock:-false}
       RabbitMq__Host: rabbitmq
       RabbitMq__Username: demotrack
