@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, BookOpen, Building2, Database, FileText, GitFork, UsersRound } from "lucide-react";
+import { Suspense } from "react";
 import { Indicators, latestPublication } from "@/components/coverage";
 import { Empty, EntityRows } from "@/components/directory";
 import { SearchForm } from "@/components/search-form";
@@ -21,12 +22,11 @@ function HeroDiagram() {
 }
 
 export default async function HomePage() {
-  const [statistics, freshness, directory] = await Promise.allSettled([
-    readCanonicalStatistics(),
+  const statistics = readCanonicalStatistics().catch(() => null);
+  const [freshness, directory] = await Promise.allSettled([
     readCanonicalPublicationStatus(),
     readCanonicalDirectory("organization", "roots", undefined, 4),
   ]);
-  const statisticsData = statistics.status === "fulfilled" ? statistics.value : null;
   const publicationData = freshness.status === "fulfilled" ? freshness.value : null;
   const administrations = directory.status === "fulfilled" ? directory.value?.items : null;
   const lastPublishedAt = publicationData && latestPublication(publicationData.items);
@@ -57,7 +57,9 @@ export default async function HomePage() {
                   : publicationData.items.some((item) => item.hasPublication) ? "Données publiées" : "Aucune publication enregistrée"}
             </div>
           </div>
-          {statisticsData ? <Indicators statistics={statisticsData} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
+          <Suspense fallback={<p className="empty" role="status">Chargement des chiffres de couverture…</p>}>
+            <CoverageIndicators statistics={statistics} />
+          </Suspense>
         </section>
         <section className="home-section" aria-labelledby="administrations">
           <div className="section-lead">
@@ -79,4 +81,9 @@ export default async function HomePage() {
       </div>
     </>
   );
+}
+
+async function CoverageIndicators({ statistics }: { statistics: ReturnType<typeof readCanonicalStatistics> }) {
+  const data = await statistics;
+  return data ? <Indicators statistics={data} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>;
 }
