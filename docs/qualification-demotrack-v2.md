@@ -521,6 +521,19 @@ Sur les mêmes 118 paragraphes de l’annexe climat, une consigne de copie exact
 
 Les deux appels ont coûté 0,126716 USD. Les réponses et les coûts sont enregistrés dans PostgreSQL. L’expérience établit que la copie depuis un intertitre résout la graphie, mais l’affiliation et son ancre restent incorrectes dans d’autres cas. Le catalogue conserve ses 28 fonctions et leurs preuves. Aucune des deux variantes n’est intégrée. Le relevé des résultats est dans `senate-source-spelling-trials.tar.gz`.
 
+### Comparaison Sol et Terra sur l’annexe climat
+
+Les deux appels reprennent les mêmes 118 paragraphes autorisés et utilisent le raisonnement élevé avec `store: false`. La consigne demande un organisme nommé explicitement et réserve la copie intégrale à un paragraphe qui ne contient que son nom. Les réponses et leurs coûts sont journalisés dans PostgreSQL sous le budget commun. Le rejeu relit les paragraphes dans l’archive officielle, résout les noms désignés par leur paragraphe et utilise le mapping canonique des fonctions.
+
+| Modèle | Identifiants historiques et paragraphes repris | Fonctions supplémentaires rattachées à la source | Coût |
+|---|---:|---:|---:|
+| `gpt-6.2-sol` | 28 sur 28 | 24 | 0,059212 USD |
+| `gpt-6.1-terra` | 28 sur 28 | 23 | 0,024914 USD |
+
+Terra et Sol produisent 51 fonctions avec des identifiants, dates d’audition et repères identiques. Les deux conservent les libellés historiques des §§116–118 et le rattachement historique du §46. Ils reprennent aussi la date d’audition du 30 mai donnée au §93 pour la fonction du §96, jusque-là sans date, et laissent les dates d’emploi vides. Sol ajoute au §67 une fonction dont le cabinet est explicitement nommé. Le §66 annonce une table ronde. Les deux lectures s’abstiennent sur les fonctions des §§68–70, dont l’organisme n’est pas écrit dans ces paragraphes. [Annexe de la commission d’enquête sur les entreprises et le climat](https://www.senat.fr/rap/r24-046/r24-04622.html#toc655)
+
+Le mapping produit les mêmes clés de retrait pour le sommaire et l’annexe. Ces deux réponses d’essai n’ont pas été admises dans le catalogue. Le rejeu de leur admission et de leurs retraits, puis la mesure de la réduction du code avec les annexes éligibles, restent à faire avant la bascule du lecteur HTML.
+
 ### Journal officiel — Délégations de signature et maintien en détachement
 
 Le lecteur de référence est celui de `a3f6a8a`. Le rejeu soumet les mêmes segments XML à `ReadArticle` et à Responses avec `gpt-6.2-sol` en raisonnement élevé. Les onze articles de référence proviennent du stock DILA du 8 novembre. Quatre articles de l’édition du 8 décembre servent d’essai indépendant. [Stock officiel](https://echanges.dila.gouv.fr/OPENDATA/JORF/Freemium_jorf_global_20261108-140000.tar.gz) · [Édition quotidienne](https://echanges.dila.gouv.fr/OPENDATA/JORF/JORF_20261208-002515.tar.gz)
