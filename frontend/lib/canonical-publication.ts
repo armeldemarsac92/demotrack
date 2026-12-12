@@ -42,7 +42,7 @@ type PublicationStatus = {
 };
 
 export function readCanonicalStatistics() {
-  return getApi<Statistics>("/api/canonical/statistics");
+  return getApi<Statistics>("/api/canonical/statistics", 17_000);
 }
 
 export function readCanonicalPublicationStatus() {

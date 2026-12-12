@@ -930,6 +930,16 @@ Sur la copie intégrale, l’ancienne requête de l’annuaire examinait 7 911
 
 La comparaison SQL sur cette copie retrouve les mêmes lignes, dans le même ordre, avant et après le curseur. Le retrait d’un rattachement fait apparaître l’ancien enfant au premier niveau, le retrait de la preuve d’une organisation masque cette organisation, et le retrait de l’édition donne une liste vide. Les deux requêtes produisent le même résultat dans les trois cas. Les retraits de qualification ont été annulés dans la transaction.
 
+### Chiffres de couverture
+
+Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
+
+La comparaison retrouve exactement les mêmes 204 404 observations publiques sur les deux lectures de preuve, par différence dans les deux sens. La sélection des alias retrouve les mêmes 779 identités à compter une seule fois. Avec les trois éditions de publication gouvernementale alignées dans une transaction annulée, les 19 preuves de nomination concordent avant et après le changement de plan. Le retrait d’une affectation DILA en masque deux. Un article retiré par le fournisseur JORF et une observation d’une année de stock retirée disparaissent chacun avec les deux versions de la vue.
+
+L’API de prévisualisation renvoie 63 960 organisations, 85 281 personnes, 154 717 fonctions et 7 907 liens hiérarchiques. La première lecture des chiffres renvoie HTTP 200 en 9,40 s, puis la réponse Redis en 5 ms. Pour `/api/canonical/quality`, les lectures correspondantes prennent 8,34 s et 2 ms. Le cache ASP.NET Core associe les réponses au snapshot PostgreSQL courant. Les mesures HTTP portent sur des appels isolés. Le rejeu SQL avec un retrait fournisseur JORF prend 10,86 s et masque une personne. La commande SQL dispose de 15 s et le chargement de ces chiffres de 17 s, pendant que l’accueil affiche les accès aux données.
+
+Chrome affiche les cinq indicateurs sur l’accueil local. Après un changement de snapshot témoin sans modification des données, l’API recalcule les mêmes chiffres en 8,78 s et la requête suivante reçoit la réponse Redis en 3 ms.
+
 ### Biographies du ministère de la Transition écologique
 
 L’essai rejoue le connecteur sur les octets HTML des sept notices de l’index officiel. Les sept empreintes diffèrent de celles des éditions stockées dans la copie intégrale. Le corpus comprend 66 éléments professionnels. Deux éléments ont été écartés avant l’appel, dont un qui contient aussi des mandats parlementaires à qualifier. Les 64 autres éléments ont été transmis avec leur numéro, l’URL source et la date éditoriale. Les mentions légales autorisent la transmission de ces contenus sous licence ouverte Etalab 2.0, sous réserve des droits de tiers. [Index des notices](https://www.ecologie.gouv.fr/ministres) · [Mentions légales](https://www.ecologie.gouv.fr/mentions-legales)

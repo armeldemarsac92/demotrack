@@ -25,9 +25,11 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
     public static void MapRoutes(WebApplication app)
     {
         var routes = app.MapGroup("/api/canonical");
-        routes.MapGet("/statistics", (CanonicalPublicationReads reads, CancellationToken token) => reads.ReadStatisticsAsync(token));
+        routes.MapGet("/statistics", (CanonicalPublicationReads reads, CancellationToken token) => reads.ReadStatisticsAsync(token))
+            .CacheOutput(CanonicalOutputCache.Policy);
         routes.MapGet("/publication-status", (CanonicalPublicationReads reads, CancellationToken token) => reads.ReadStatusAsync(token));
-        routes.MapGet("/quality", (CanonicalPublicationReads reads, CancellationToken token) => reads.ReadQualityAsync(token));
+        routes.MapGet("/quality", (CanonicalPublicationReads reads, CancellationToken token) => reads.ReadQualityAsync(token))
+            .CacheOutput(CanonicalOutputCache.Policy);
     }
 
     private async Task<PublicationStatus> ReadStatusAsync(CancellationToken token)
@@ -60,7 +62,7 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off",
             transaction: transaction, cancellationToken: token));
         var result = await connection.QuerySingleAsync<Statistics>(new CommandDefinition(StatisticsSql, new { PublicSources }, transaction,
-            commandTimeout: 10, cancellationToken: token));
+            commandTimeout: 15, cancellationToken: token));
         await transaction.CommitAsync(token);
         return result;
     }
@@ -85,19 +87,45 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
             SELECT published.source, published.revision
             FROM knowledge.scope_projection AS published
             JOIN ingestion.source_scope AS active USING (source, scope, revision)
+        ), active_positions AS MATERIALIZED (
+            SELECT position.observation_id, position.source, position.person_id, position.organization_id,
+                   position.employer_person_id, position.employer_position_observation_id
+            FROM read_model.projected_position AS position
+            JOIN active_editions AS active ON (active.source, active.revision) = (position.source, position.revision)
+        ), identity_candidates AS MATERIALIZED (
+            SELECT entity_id, kind, source, revision, observation_id, document_id, source_record_id,
+                   identity_state, needs_public_observation
+            FROM read_model.identity_document_candidate
+        ), proof_ids AS (
+            SELECT observation_id AS id FROM identity_candidates WHERE needs_public_observation
+            UNION
+            SELECT observation_id FROM active_positions
+            UNION
+            SELECT observation_id FROM read_model.projected_position
+            WHERE source = 'hatvp' AND organization_id IS NOT NULL
+            UNION
+            SELECT employer_position_observation_id FROM active_positions
+            WHERE employer_position_observation_id IS NOT NULL
+            UNION
+            SELECT observation_id FROM read_model.projected_relationship
+        ), public_proofs AS MATERIALIZED (
+            SELECT id FROM ingestion.public_observation
+            WHERE id = ANY(ARRAY(SELECT id FROM proof_ids ORDER BY id))
         ), collaborations AS MATERIALIZED (
             SELECT person_id, document_id, observation_id FROM ingestion.public_parliamentary_collaboration
         ), declaring_positions AS MATERIALIZED (
             SELECT DISTINCT role.organization_id, role.document_id, role.source_record_id
             FROM read_model.projected_position AS role
-            JOIN ingestion.public_observation AS evidence ON evidence.id = role.observation_id
+            JOIN public_proofs AS evidence ON evidence.id = role.observation_id
             WHERE role.source = 'hatvp' AND role.organization_id IS NOT NULL
         ), legal_units AS MATERIALIZED (
             SELECT entity_id, observation_id FROM read_model.legal_unit
         ), public_entities AS MATERIALIZED (
             SELECT entry.entity_id, entry.kind, entry.source, entry.revision
-            FROM read_model.identity_document_proof AS entry
-            WHERE CASE
+            FROM identity_candidates AS entry
+            LEFT JOIN public_proofs AS proof ON proof.id = entry.observation_id AND entry.needs_public_observation
+            WHERE (NOT entry.needs_public_observation OR proof.id IS NOT NULL)
+              AND CASE
                 WHEN entry.source = 'hatvp' AND entry.kind = 'organization' THEN
                     (entry.entity_id, entry.document_id, entry.source_record_id) IN (
                         SELECT organization_id, document_id, source_record_id FROM declaring_positions
@@ -112,17 +140,16 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
             END
         ), public_positions AS MATERIALIZED (
             SELECT position.observation_id, detail.temporal_conflict
-            FROM read_model.projected_position AS position
-            JOIN active_editions AS active ON (active.source, active.revision) = (position.source, position.revision)
+            FROM active_positions AS position
             JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
-            JOIN ingestion.public_observation AS proof ON proof.id = position.observation_id
+            JOIN public_proofs AS proof ON proof.id = position.observation_id
             JOIN public_entities AS person ON person.entity_id = position.person_id
             LEFT JOIN public_entities AS organization ON organization.entity_id = position.organization_id
             LEFT JOIN public_entities AS employer ON employer.entity_id = position.employer_person_id
             WHERE (position.organization_id IS NULL OR organization.entity_id IS NOT NULL)
               AND (position.employer_person_id IS NULL OR employer.entity_id IS NOT NULL)
               AND (position.employer_position_observation_id IS NULL OR EXISTS (
-                  SELECT FROM ingestion.public_observation AS mandate WHERE mandate.id = position.employer_position_observation_id
+                  SELECT FROM public_proofs AS mandate WHERE mandate.id = position.employer_position_observation_id
               ))
               AND (detail.position_kind <> 'parliamentary_collaboration' OR position.source <> 'assemblee' OR EXISTS (
                   SELECT FROM collaborations AS role WHERE role.observation_id = position.observation_id
@@ -134,13 +161,18 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
             WHERE edition.source IS NOT NULL OR (visible.source = 'jorf' AND EXISTS (
                 SELECT FROM knowledge.source_projection WHERE source = 'jorf'
             ))
+        ), alias_pairs AS MATERIALIZED (
+            SELECT DISTINCT link.canonical_id, link.alias_id
+            FROM knowledge.identity_publication_link AS link
+            JOIN visible_entities AS person ON person.entity_id = link.alias_id AND person.kind = 'person'
+            JOIN public_entities AS anchor ON anchor.entity_id = link.canonical_id
         ), collapsed_people AS (
-            SELECT person.entity_id
-            FROM read_model.identity_link AS alias
-            JOIN visible_entities AS person ON person.entity_id = alias.alias_id AND person.kind = 'person'
-            LEFT JOIN public_entities AS anchor ON anchor.entity_id = alias.canonical_id
-            GROUP BY person.entity_id
-            HAVING count(DISTINCT alias.canonical_id) = 1 AND bool_or(anchor.entity_id IS NOT NULL)
+            SELECT pair.alias_id AS entity_id
+            FROM alias_pairs AS pair
+            WHERE read_model.identity_link_allows_publication(pair.canonical_id, pair.alias_id)
+              AND EXISTS (
+                  SELECT FROM read_model.visible_identity_links_for_pair(pair.canonical_id, pair.alias_id)
+              )
         ), published_sources AS (
             SELECT source FROM knowledge.source_projection WHERE source = ANY (@PublicSources)
             UNION
@@ -155,7 +187,7 @@ internal sealed class CanonicalPublicationReads(NpgsqlDataSource dataSource)
                (SELECT count(*) FROM read_model.projected_relationship AS edge
                 JOIN active_editions AS active ON (active.source, active.revision) = (edge.source, edge.revision)
                 JOIN ingestion.relationship_observation AS detail ON detail.observation_id = edge.observation_id
-                JOIN ingestion.public_observation AS proof ON proof.id = edge.observation_id
+                JOIN public_proofs AS proof ON proof.id = edge.observation_id
                 JOIN public_entities AS origin ON origin.entity_id = edge.subject_id
                 JOIN public_entities AS destination ON destination.entity_id = edge.object_id
                 WHERE detail.relationship_type IN ('PART_OF', 'DIRECTORY_GROUPING')) AS HierarchyLinks,
