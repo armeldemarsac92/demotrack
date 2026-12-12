@@ -634,7 +634,7 @@ Le rejeu PostgreSQL part d’une déclaration HATVP reconstituée, de deux avis 
 
 La collecte transmet à la confirmation les références d’avis déjà vérifiées et utilise la lecture complète de l’historique pour tous les mandats. La capture BODACC partage la vérification d’identité des documents avec le Sénat et le JORF. Ce changement retire 42 lignes C# nettes. Les 157 tests ciblés passent. Le rejeu des deux avis retrouve les mêmes extraits et les preuves structurées stockées à l’identique, avec les mêmes effets pour le report, la reprise et les retraits.
 
-## Lot 6 — Traitement différé par Batch
+## Lot 6 — Traitement différé par Batch et regroupement Decisions
 
 Le lot fictif reprend la requête Sol déjà passée en direct sur les cinq affiliations inventées. Il ajoute une variante fictive à sortie volontairement limitée à 128 jetons pour vérifier la reprise. La confirmation distante rattache le lot à une tentative et à sa réservation dans le budget commun. Un nouveau processus reprend le suivi à partir de cette confirmation.
 
@@ -654,6 +654,18 @@ Le worker peut utiliser Batch pour le stock de délégations de signature. Postg
 Le rejeu PostgreSQL du worker avec les six réponses réelles simule la perte des accusés de réception du téléversement et de la création du lot. Les deux reprises retrouvent les mêmes ressources. Un résultat temporairement indisponible est relu. Le résultat partiel conserve les lignes terminées et seule la ligne explicitement expirée repart en file. Le résultat d’un article retiré est comptabilisé et expurgé. Le stock est ensuite projeté par son parcours habituel et les fichiers du lot sont supprimés.
 
 Le pilote suivant traite deux autres articles DILA avec le worker et le projet de qualification. Un garde-fou du pilote interrompt le premier passage avant tout appel distant. Le client Batch téléverse une fois le manifeste vérifié, puis le worker redémarré retrouve ce fichier, crée le lot, lit les réponses et règle les deux tentatives. Chaque article fournit une délégation et atteint l’état `analysis-ready`. Le lot coûte 0,002570 USD sur 0,11118375 USD réservés dans le journal commun. La création, le traitement et la suppression prennent 27 min 8 s. Les fichiers d’entrée et de sortie répondent HTTP 404 après suppression. Les deux décisions restent en qualification avant publication.
+
+### Questions Decisions avec un contexte commun
+
+Luna compare trois fonctions anonymes à la même description de directeur de cabinet. Les trois appels unitaires consomment 1 028 jetons facturés pour 0,0001028 USD. La requête groupée réutilise la description de référence, consomme 1 001 jetons et coûte 0,0001001 USD. PostgreSQL conserve les quatre réponses et règle les usages dans le budget commun. [Regroupement Decisions](https://developers.openai.com/api/docs/guides/decisions#ask-multiple-questions)
+
+| Annotation du cas | Probabilité unitaire | Probabilité groupée |
+|---|---:|---:|
+| Même fonction et mêmes responsabilités | 0,34 | 0,92 |
+| Fonction adjointe avec responsabilités différentes | 0,00 | 0,04 |
+| Intitulé seul, responsabilité indéterminée | 0,00 | 0,05 |
+
+Un refus simulé sur la troisième réponse laisse les deux autres résultats exploitables dans le rejeu de qualification. Le gain de coût est de 2,6 % dans cet essai. Le service utilise les jugements unitaires, qui disposent déjà de leur reprise persistante. L’essai groupé reste consultatif et ne change aucun rapprochement.
 
 ## Lot 7 — Lectures du graphe
 
