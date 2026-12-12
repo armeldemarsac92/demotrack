@@ -897,3 +897,13 @@ Le scénario émet dix formes de requêtes répétées. Avec Redis, 5 817 rép
 Avec Redis et le même scénario, les paliers de 10 et 100 utilisateurs servent respectivement 119 et 1 174 réponses, toutes en HTTP 200. Aux deux paliers, la preuve a été relue depuis Redis sur la seconde instance puis a répondu 404 sur les deux instances après retrait. Le palier à 10 ne fournit que 11 à 13 mesures par route. À 100, le p95 atteint 186 ms pour l’expansion et 1 574 ms pour la recherche multicritère.
 
 La lecture distingue les valeurs de pagination. Elle passe directement par PostgreSQL quand la requête porte un en-tête d’autorisation ou contient un paramètre répété. Après arrêt de Redis, la première lecture retrouve la même preuve dans PostgreSQL et répond HTTP 200 en 275 ms.
+
+### Sélection des candidats selon le mode de recherche
+
+Sur la page institutionnelle du scénario de charge, PostgreSQL vérifie 28 candidats pour obtenir 21 carrières, dont une pour détecter la page suivante. La sélection prend environ 365 ms à froid. Les trois requêtes d’hydratation des 40 positions demandent environ 43 ms, planification comprise. Les positions retournées sur cette page n’appellent pas la requête `FactKeys`.
+
+La migration 349 choisit une requête de candidats selon le mode et la présence d’un nom. Les vérifications de preuve restent communes. Sur la copie intégrale, deux sessions fraîches avec le chemin précédent mesurent 364 et 366 ms. Deux autres sessions avec la migration mesurent 276 et 279 ms. Les 21 identifiants de carrière et leurs identifiants de position concordent. [Migration 349](../backend/Canonical/Migrations/349_select_career_candidates_by_search_mode.sql)
+
+Les 14 cas comparés produisent exactement les mêmes lignes sur chacune des deux copies. Ils couvrent les six modes, une recherche nominative, les filtres de dates, de source, de fonction et de preuve, la pagination et les cinq parcours de cabinet de la deuxième copie. Dans un essai PostgreSQL annulé ensuite, le retrait d’une observation écarte la même preuve du résultat des deux versions.
+
+Au palier comparable de 500 utilisateurs avec Redis, les 5 865 requêtes répondent HTTP 200. Le p95 de la recherche multicritère passe de 1 845 à 1 759 ms et dépasse encore la cible de 500 ms. Le p95 de la recherche cabinet-vers-lobbying passe de 2 817 à 3 372 ms sur ce palier. En appel SQL isolé, les cinq parcours gardent la même empreinte et les durées à froid se recouvrent, de 2,75 à 2,86 s avant la migration et de 2,79 à 2,86 s après. Le rejeu des écritures pendant la charge conserve la preuve témoin et rend la preuve retirée inaccessible sur les deux instances API.
