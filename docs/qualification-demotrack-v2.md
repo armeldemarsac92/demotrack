@@ -442,6 +442,20 @@ Le rejeu par le service C# retire la confirmation initiale, traite les retraits 
 
 Après application de la migration par la CLI, les reconstructions RNE et Île-de-France se terminent avec le code de sortie 0. Le relevé PostgreSQL montre les deux sessions actives et l’attente sur le verrou d’identité. Les empreintes restent identiques pour les 191 décisions confirmées, les 191 preuves d’affiliation publiques, les 182 faits datés, les 11 retraits et l’index régional. Les deux jeux d’éditions conservent leurs reçus. Ces contrôles utilisent une copie isolée sans appel OpenAI. Les relevés et scripts sont conservés dans `regional-mandate-cutover-qualification.tar.gz`.
 
+## Lot 5 — Auditions du Sénat
+
+Le lecteur courant a été rejoué sur les sommaires et annexes HTML officiels, avec les mêmes octets à chaque lecture. Le sommaire doit désigner l’annexe de la même édition. Le lecteur extrait ensuite les mentions de fonction et leur repère dans l’annexe.
+
+| Annexe officielle | Fonctions lues | Dont auditions datées |
+|---|---:|---:|
+| [Secteur nucléaire](https://www.senat.fr/rap/l26-223/l26-2237.html#toc53) | 23 | 23 |
+| [Entreprises et climat](https://www.senat.fr/rap/r24-046/r24-04622.html#toc655) | 28 | 27 |
+| [Accès aux services publics](https://www.senat.fr/rap/r24-895/r24-89523.html) | 0 | 0 |
+
+La troisième annexe a été rejetée après la vérification de l’édition. Son titre déclenche le lecteur des intertitres « date - organisme ». Dans cette édition, la date figure sur une ligne à part et certaines lignes regroupent plusieurs personnes avec leurs rôles. La passe de contrôle avec l’autre branche HTML existante obtient aussi zéro fonction. Les paragraphes 29, 31 et 43 attestent au moins sept affiliations datées sur les groupes des 6 mai, 13 mai et 24 juin 2025. Le paragraphe 29 cite aussi une personne dont le rôle reste inconnu. La date situe l’audition et les dates d’emploi restent inconnues.
+
+Ce témoin fixe un manque réel du lecteur à comparer. Les deux autres annexes servent de témoins déjà lus. Pour la bascule, vérifier les mentions exactes gagnées et perdues, les liens DILA et les retraits associés à l’annexe et à son sommaire. L’archive locale `senate-hearings-reader-baseline.tar.gz` contient les six pièces, leurs empreintes et les repères vérifiés. La mesure porte sur le lecteur actuel. [Conditions de reproduction du Sénat](https://www.senat.fr/mentions-legales.html)
+
 ## Lot 7 — Lectures du graphe
 
 L’explorateur demande les voisins en mode résumé. Les parcours en largeur sélectionnent les arêtes publiques par groupes de huit nœuds, dans l’ordre du parcours et dans la limite du budget restant. Le format historique charge les preuves des seules arêtes renvoyées. Le mode résumé conserve les libellés, les périodes et le signalement des dates contradictoires.
