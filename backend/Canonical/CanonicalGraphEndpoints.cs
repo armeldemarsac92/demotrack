@@ -39,7 +39,7 @@ internal static class CanonicalGraphEndpoints
                 return Page(summaries.Take(size).ToArray(), summaries.Count > size ? summaries[size - 1].EdgeId : null);
             }
 
-            var links = await session.ReadLinksAsync([new(root.Id, root.Kind)], filter, after ?? 0, size + 1, [], deadline);
+            var links = await session.ReadLinksAsync([root], filter, after ?? 0, size + 1, [], deadline);
             var edgeIds = links.Take(size).Select(link => link.EdgeId).ToArray();
             var edges = await session.ReadSelectedEdgesAsync(root, filter, edgeIds, deadline);
             return Page(edges, links.Count > size ? edgeIds[^1] : null);
@@ -70,11 +70,9 @@ internal static class CanonicalGraphEndpoints
                 return Results.NotFound();
 
             if (view == "summary")
-                return Expansion(await CanonicalGraphTraversal.ReadAsync(session, root, null, filter, limits,
-                    session.ReadTraversalSummariesAsync, deadline));
+                return Expansion(await CanonicalGraphTraversal.ReadSummariesAsync(session, root, null, filter, limits, deadline));
 
-            return Expansion(await CanonicalGraphTraversal.ReadAsync(session, root, null, filter, limits,
-                (links, readDeadline) => session.ReadTraversalEdgesAsync(links, filter, readDeadline), deadline));
+            return Expansion(await CanonicalGraphTraversal.ReadEdgesAsync(session, root, null, filter, limits, deadline));
 
             IResult Expansion<TEdge>(CanonicalGraphTraversal.Result<TEdge> result) =>
                 Results.Ok(new { requestedId = id, root, result.Nodes, result.Edges, result.Truncated });
@@ -100,11 +98,9 @@ internal static class CanonicalGraphEndpoints
                 return Results.NotFound();
 
             if (view == "summary")
-                return Path(await CanonicalGraphTraversal.ReadAsync(session, from, to.Id, filter, limits,
-                    session.ReadTraversalSummariesAsync, deadline));
+                return Path(await CanonicalGraphTraversal.ReadSummariesAsync(session, from, to.Id, filter, limits, deadline));
 
-            return Path(await CanonicalGraphTraversal.ReadAsync(session, from, to.Id, filter, limits,
-                (links, readDeadline) => session.ReadTraversalEdgesAsync(links, filter, readDeadline), deadline));
+            return Path(await CanonicalGraphTraversal.ReadEdgesAsync(session, from, to.Id, filter, limits, deadline));
 
             IResult Path<TEdge>(CanonicalGraphTraversal.Result<TEdge> result) =>
                 Results.Ok(new { fromId, toId, from, to, result.Found, result.Nodes, result.Edges, result.Truncated });

@@ -11,22 +11,20 @@ internal sealed record CanonicalGraphNode(Guid Id, string Kind, string Name);
 internal sealed record CanonicalGraphFilter(
     string Direction, string? RelationshipType, string? NeighborKind, DateOnly? From, DateOnly? To);
 
-internal sealed record CanonicalGraphReadNode(Guid Id, string Kind);
-
 internal sealed record CanonicalGraphLink(
-    Guid RootId, long EdgeId, Guid FromId, Guid ToId, string FromKind, string ToKind,
-    string RelationshipType, string SummarySource);
-
-internal interface ICanonicalGraphEdge
+    Guid RootId, long EdgeId, Guid FromId, Guid ToId, string FromKind, string FromName, string ToKind, string ToName,
+    string RelationshipType, string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
+    string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict)
 {
-    long EdgeId { get; }
-    CanonicalGraphNode From { get; }
-    CanonicalGraphNode To { get; }
+    public CanonicalGraphNode Neighbor => FromId == RootId ? new(ToId, ToKind, ToName) : new(FromId, FromKind, FromName);
+
+    public CanonicalGraphSummary ToSummary() =>
+        new(EdgeId, new(FromId, FromKind, FromName), new(ToId, ToKind, ToName), RelationshipType,
+            new(Title, ObservedOn, EffectiveFrom, EffectiveTo, EffectiveFromPrecision, EffectiveToPrecision, TemporalConflict));
 }
 
 internal sealed record CanonicalGraphSummary(
-    long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphDates Summary)
-    : ICanonicalGraphEdge;
+    long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphDates Summary);
 
 internal sealed record CanonicalGraphDates(
     string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
@@ -36,7 +34,7 @@ internal sealed record CanonicalGraphEdge(
     long EdgeId, CanonicalGraphNode From, CanonicalGraphNode To, string RelationshipType, CanonicalGraphProof Proof,
     IReadOnlyList<CanonicalGraphCorroboration> CorroboratingProofs,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    CanonicalBodaccReads.NoticeProof[]? CorporateMandateNotices) : ICanonicalGraphEdge;
+    CanonicalBodaccReads.NoticeProof[]? CorporateMandateNotices);
 
 internal sealed record CanonicalGraphCorroboration(long EdgeId, CanonicalGraphProof Proof);
 
@@ -79,7 +77,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             cancellationToken: token))).AsList();
 
     public async Task<IReadOnlyList<CanonicalGraphLink>> ReadLinksAsync(
-        CanonicalGraphReadNode[] roots, CanonicalGraphFilter filter, long after, int limit, long[] excludeEdgeIds,
+        CanonicalGraphNode[] roots, CanonicalGraphFilter filter, long after, int limit, long[] excludeEdgeIds,
         CancellationToken token)
     {
         if (roots.Length == 0)
@@ -90,6 +88,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         {
             RootIds = roots.Select(root => root.Id).ToArray(),
             RootKinds = roots.Select(root => root.Kind).ToArray(),
+            RootNames = roots.Select(root => root.Name).ToArray(),
             after,
             limit,
             filter.RelationshipType,
@@ -143,26 +142,6 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         var rows = (await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(sql, parameters, transaction,
             commandTimeout: 2, cancellationToken: token))).AsList();
         return await HydrateEdgesAsync(rows, token);
-    }
-
-    public async Task<IReadOnlyList<CanonicalGraphSummary>> ReadTraversalSummariesAsync(
-        IReadOnlyList<CanonicalGraphLink> links, CancellationToken token)
-    {
-        if (links.Count == 0)
-            return [];
-
-        // The traversal verified these edges and their canonical endpoints in this snapshot.
-        var sources = links.Select(link => link.SummarySource).ToArray();
-        var sql = TraversalSummaryQuery(sources.Distinct().Order(StringComparer.Ordinal));
-        var rows = await connection.QueryAsync<GraphEdgeRow>(new CommandDefinition(sql, new
-        {
-            EdgeIds = links.Select(link => link.EdgeId).ToArray(),
-            FromIds = links.Select(link => link.FromId).ToArray(),
-            ToIds = links.Select(link => link.ToId).ToArray(),
-            Types = links.Select(link => link.RelationshipType).ToArray(),
-            sources,
-        }, transaction, commandTimeout: 2, cancellationToken: token));
-        return rows.Select(ToSummary).ToArray();
     }
 
     private async Task<IReadOnlyList<CanonicalGraphEdge>> HydrateEdgesAsync(
@@ -298,15 +277,15 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         """;
 
     private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, string edgeSource, bool includeDetails,
-        bool ordinary = false, bool supportingOrganization = false, string summarySource = "graph_edge") => $$"""
+        bool ordinary = false, bool supportingOrganization = false) => $$"""
         SELECT matched.*
         FROM {{(supportingOrganization ? "supporting_organization_positions" : "members")}}
         CROSS JOIN LATERAL (
-            SELECT {{(includeDetails ? "edge.*," : "edge.edge_id,")}} origin.id AS canonical_from,
+            SELECT {{(includeDetails ? "edge.*" : "edge.edge_id, " + SummaryFields)}}, origin.id AS canonical_from,
                    {{(outgoing ? "neighbor.entity_id" : "@id")}} AS canonical_to,
                    neighbor.kind AS neighbor_kind,
                    kind.value AS published_type,
-                   {{(includeDetails ? "neighbor.display_name AS neighbor_name," : $"'{summarySource}' AS summary_source,")}}
+                   neighbor.display_name AS neighbor_name,
                    {{(outgoing ? "true" : "false")}} AS outgoing
             FROM {{edgeSource}} AS edge
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(coalesce(
@@ -496,16 +475,18 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         var selection = NeighborSelection(incidentEdges)
             .Replace("@id", "root.id", StringComparison.Ordinal)
             .Replace("@RootKind", "root.kind", StringComparison.Ordinal);
+        var columns = EdgeColumns
+            .Replace("@RootKind", "root.kind", StringComparison.Ordinal)
+            .Replace("@RootName", "root.name", StringComparison.Ordinal);
         return $$"""
-            SELECT root.id AS RootId, page.edge_id AS EdgeId, page.canonical_from AS FromId, page.canonical_to AS ToId,
-                   CASE WHEN page.outgoing THEN root.kind ELSE page.neighbor_kind END AS FromKind,
-                   CASE WHEN page.outgoing THEN page.neighbor_kind ELSE root.kind END AS ToKind,
-                   page.published_type AS RelationshipType, page.summary_source AS SummarySource
-            FROM unnest(@RootIds::uuid[], @RootKinds::text[]) WITH ORDINALITY AS root(id, kind, ordinal)
+            SELECT root.id AS RootId, {{columns}}, {{DisplayColumns("page")}}
+            FROM unnest(@RootIds::uuid[], @RootKinds::text[], @RootNames::text[]) WITH ORDINALITY AS root(id, kind, name, ordinal)
             CROSS JOIN LATERAL (
                 {{selection}}
                 SELECT * FROM page
             ) AS page
+            LEFT JOIN ingestion.position_observation AS detail ON page.fact_kind = 'position'
+                AND detail.observation_id = page.observation_id
             ORDER BY root.ordinal, page.edge_id
             """;
     }
@@ -544,10 +525,10 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             read_model.declared_graph_edges_at(
                 CASE WHEN @RelationshipType::text IS NULL OR @RelationshipType = 'DECLARED_EMPLOYED_BY'
                      THEN members.entity_id END, {(outgoing ? "true" : "false")}, @after)
-            """, includeDetails, summarySource: "declared_employment") + "\nUNION ALL\n" +
+            """, includeDetails) + "\nUNION ALL\n" +
         IncidentEdges(localEnd, otherEnd, outgoing,
             DerivedEdgesAt("organization_legal_graph_edges_at", "'REGISTERED_UNDER', 'DECLARES_LOBBYING_CLIENT'", outgoing),
-            includeDetails, summarySource: "organization_legal") + "\nUNION ALL\n" +
+            includeDetails) + "\nUNION ALL\n" +
         IncidentEdges(localEnd, otherEnd, outgoing, DerivedEdgesAt("corporate_mandate_graph_edges_at", "'MANAGES'", outgoing),
             includeDetails);
 
@@ -585,55 +566,6 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         edge.fact_kind, edge.observation_id, edge.title, edge.observed_on,
         edge.effective_from, edge.effective_to, edge.effective_from_precision, edge.effective_to_precision
         """;
-
-    // Corporate mandate links use the same summary as the stored position and a different endpoint.
-    // OFFSET 0 keeps each metadata lookup bound to its selected edge before joining the other views.
-    private static string TraversalSummaryQuery(IEnumerable<string> sources) => $$"""
-        WITH selected AS MATERIALIZED (
-            SELECT *
-            FROM unnest(@EdgeIds::bigint[], @FromIds::uuid[], @ToIds::uuid[], @Types::text[], @Sources::text[])
-                AS selected(edge_id, from_id, to_id, relationship_type, summary_source)
-        ), endpoints AS (
-            SELECT from_id AS id FROM selected
-            UNION
-            SELECT to_id FROM selected
-        ), labels AS MATERIALIZED (
-            SELECT endpoint.id, visible.kind, visible.display_name
-            FROM endpoints AS endpoint
-            CROSS JOIN LATERAL (
-                SELECT identity.kind, identity.display_name FROM read_model.identity
-                WHERE identity.entity_id = endpoint.id LIMIT 1
-            ) AS visible
-        )
-        SELECT selected.edge_id AS EdgeId, selected.from_id AS FromId, selected.to_id AS ToId,
-               origin.kind AS FromKind, origin.display_name AS FromName, destination.kind AS ToKind,
-               destination.display_name AS ToName, selected.relationship_type AS RelationshipType,
-               {{DisplayColumns("summary")}}
-        FROM selected
-        JOIN labels AS origin ON origin.id = selected.from_id
-        JOIN labels AS destination ON destination.id = selected.to_id
-        CROSS JOIN LATERAL (
-            {{string.Join("\nUNION ALL\n", sources.Select(StoredSummaryLookup))}}
-            OFFSET 0
-        ) AS summary
-        LEFT JOIN ingestion.position_observation AS detail ON summary.fact_kind = 'position'
-            AND detail.observation_id = summary.observation_id
-        """;
-
-    private static string StoredSummaryLookup(string source)
-    {
-        var view = source switch
-        {
-            "graph_edge" => "read_model.graph_edge",
-            "declared_employment" => "read_model.declared_employment_graph_edge",
-            "organization_legal" => "read_model.organization_legal_graph_edge",
-            _ => throw new InvalidOperationException("Unknown graph summary source."),
-        };
-        return $$"""
-            SELECT {{SummaryFields}} FROM {{view}} AS edge
-            WHERE selected.summary_source = '{{source}}' AND edge.edge_id = selected.edge_id
-            """;
-    }
 
     private sealed class GraphEdgeRow
     {

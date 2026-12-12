@@ -582,3 +582,25 @@ Sur la requête préparée à chaud, l’exécution passe de 434 à 416 ms. Sur 
 À 100 utilisateurs, les deux passages servent toutes les requêtes. À 500, le taux de refus passe de 56,15 % à 53,12 %. Le CPU atteint au moins 97 % d’activité sur 59 échantillons sur 68 dans chacun des deux passages à 500. Aucun fichier temporaire, interblocage ou code 503 n’a été relevé. Le palier à 500 reste au-dessus de l’objectif de refus.
 
 Le passage à 100 utilisateurs avec ingestion et projection sert 1 142 requêtes, dont 119 recherches d’employeurs communs avec un p95 de 1 114 ms. Le lot témoin reçoit son reçu de projection en 3,02 s. Sa preuve est lisible en HTTP 200 puis renvoie 404 après le retrait, alors que le détail de la preuve régionale indépendante concorde. Sur la copie intégrale, les empreintes des 182 faits datés et des 11 retraits d’origine concordent avant et après. L’essai couvre une publication et un retrait pendant les lectures. La qualification simultanée de la préparation des candidats et de l’enrichissement, ainsi que les paliers combinés à 10 et 500 avec le nombre de mesures requis, reste ouverte. Les comparaisons et les traces sont conservées dans `shared-employer-plan-reuse-qualification.tar.gz`.
+
+### Résumé des arêtes à partir de la sélection du parcours
+
+La sélection conserve les libellés résolus et les champs datés des arêtes retenues. PostgreSQL formate les dates après le filtrage, la déduplication et la limite par nœud. Le parcours C# assemble le résumé à partir de ces résultats. Cette reprise élimine la seconde lecture des vues de publication et retire 69 lignes C# nettes. Les parcours détaillés appellent la lecture de preuves existante.
+
+Vingt réponses HTTP comparées sur dix parcours ont la même empreinte et la même taille. Les témoins comprennent la recherche de chemin, les filtres de dates, un budget de nœuds épuisé, un chemin absent, l’expansion régionale, l’immatriculation, le mandat BODACC et l’emploi déclaré. Sur ce dernier, la seconde lecture prend 111 ms contre 336 ms. Le parcours de lobbying du témoin à fort degré dépassait deux fois le délai. Il le dépasse encore au premier appel et renvoie six arêtes au second en 1 786 ms.
+
+Les treize contrôles du rejeu HTTP et PostgreSQL passent. Le chemin régional de deux sauts est trouvé avec un budget de 29 arêtes et signalé comme tronqué avec 28. Le retrait de la corroboration conserve le résumé principal et retire la preuve secondaire. Le retrait de la preuve principale masque l’arête du résumé, du voisinage détaillé et de la route de preuve. Les empreintes des faits datés et des retraits concordent après retour arrière.
+
+| API seule, paliers de 60 s | Avant | Après |
+|---|---:|---:|
+| p95 de l’expansion à 100 utilisateurs | 432 ms | 164 ms |
+| p95 de l’expansion à 100 utilisateurs après 10 s | 187 ms | 145 ms |
+| p95 du chemin borné à 100 utilisateurs | 133 ms | 373 ms |
+| p95 du chemin borné à 100 utilisateurs après 10 s | 102 ms | 82 ms |
+| p95 de l’expansion à 500 utilisateurs | 589 ms | 456 ms |
+| p95 de l’expansion à 500 utilisateurs après 10 s | 444 ms | 393 ms |
+| p95 du chemin borné à 500 utilisateurs | 424 ms | 355 ms |
+| Réponses HTTP 200 à 500 utilisateurs | 2 694 | 2 777 |
+| Refus HTTP 429 à 500 utilisateurs | 3 044 | 2 963 |
+
+À 100 utilisateurs, aucune requête n’échoue sur les deux passages. Chaque variante fournit 101 expansions après échauffement. À 500, le CPU est occupé à au moins 97 % sur 58 relevés dans les deux passages. Le p95 de l’expansion reste au-dessus de 300 ms et 51,62 % des requêtes sont refusées. Les 182 faits datés et les 11 retraits d’origine retrouvent leurs empreintes au terme de la qualification. Les mesures et contrôles sont conservés dans `graph-frontier-summary-qualification.tar.gz`.
