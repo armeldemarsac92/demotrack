@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Demotrack.Canonical;
 using Xunit;
 
@@ -60,6 +61,92 @@ public sealed class SenatHearingObservationsTests
         Assert.Throws<InvalidDataException>(() => SenatHearingObservations.BuildAnalysisSnapshot(source,
             [reading with { Role = " " }]));
     }
+
+    [Fact]
+    public void UndatedResponseKeepsTheProofAndIdentitiesOfTheDatedAffiliation()
+    {
+        var source = AnalysisSource();
+        var undated = AnalysisResponse(null, [null, 3, 2], includeUnaffiliatedWitness: true);
+        var dated = AnalysisResponse("2026-02-17", [1, 3, 2]);
+
+        var snapshot = Assert.IsType<ObservationSnapshot>(ReadAnalysisResponse(source, undated));
+        var legacy = Assert.IsType<ObservationSnapshot>(ReadAnalysisResponse(source, dated, "1"));
+        Assert.Null(ReadAnalysisResponse(source, undated, "1"));
+        Assert.Null(ReadAnalysisResponse(source, AnalysisResponse(null, [null, 3])));
+
+        Assert.Equal(legacy.Observations.Select(item => item.Evidence.ExternalId),
+            snapshot.Observations.Select(item => item.Evidence.ExternalId));
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+        Assert.Equal(AffiliationIdentityRole.Mention, position.AffiliationIdentityRole);
+        Assert.Equal("Agence des conventions", position.AffiliationOrganizationLabel);
+        Assert.Equal("cheffe du bureau des conventions", position.Title);
+        Assert.Equal(source.DepositedOn, position.Evidence.ObservedOn);
+        Assert.Null(position.AffiliationHearingOn);
+        Assert.Null(position.EffectiveFrom);
+        Assert.Null(position.EffectiveTo);
+        Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 3 / organisme au paragraphe 2",
+            position.Evidence.Locator);
+    }
+
+    [Fact]
+    public void UndatedResponseAcceptsTheInlineOrganizationWithoutAThirdAnchor()
+    {
+        var source = AnalysisSource();
+        var response = AnalysisResponse(null, [null, 3], "Agence des conventions");
+
+        var snapshot = Assert.IsType<ObservationSnapshot>(ReadAnalysisResponse(source, response));
+
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+        Assert.Equal("Agence des conventions", position.AffiliationOrganizationLabel);
+        Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 3", position.Evidence.Locator);
+    }
+
+    [Theory]
+    [InlineData("2026-03-05", null, 3, 2, null)]
+    [InlineData(null, 1, 3, 2, null)]
+    [InlineData(null, null, null, 2, null)]
+    [InlineData(null, null, 3, null, "Agence des conventions")]
+    [InlineData(null, null, 3, 4, "Agence des conventions")]
+    [InlineData(null, null, 3, 3, null)]
+    [InlineData(null, null, 3, 2, "Agence fictive")]
+    public void UndatedResponseRequiresPairedDateFieldsAndLiteralProof(string? hearingOn, int? dateParagraph,
+        int? roleParagraph, int? organizationParagraph, string? organization)
+    {
+        var response = AnalysisResponse(hearingOn, [dateParagraph, roleParagraph, organizationParagraph], organization);
+
+        Assert.Null(ReadAnalysisResponse(AnalysisSource(), response));
+    }
+
+    private static SenateHearingAnalysisDocument AnalysisSource() => new(
+        new ObservationDocument("l25-520:hearings", "responses:2", "Sénat", "Rapport de qualification", AppendixUrl,
+            "Conditions de reproduction du Sénat", TimeProvider.System.GetUtcNow(), null, new string('a', 64)),
+        new Uri(CoverUrl), new Uri(AppendixUrl + "#toc11"), new DateOnly(2026, 3, 5),
+        [new(1, "Séance du mardi 17 février 2026"), new(2, "Agence des conventions"),
+         new(3, "Mme Sarah D’ARCI, cheffe du bureau des conventions (Agence des conventions).")]);
+
+    private static string AnalysisResponse(string? hearingOn, int?[] paragraphs, string? organization = null,
+        bool includeUnaffiliatedWitness = false)
+    {
+        var affiliation = new { person = "Sarah D’ARCI", organization, role = "cheffe du bureau des conventions", hearing_on = hearingOn, paragraphs };
+        var reading = JsonSerializer.Serialize(new
+        {
+            affiliations = includeUnaffiliatedWitness
+                ? new[] { affiliation, affiliation with { organization = null, paragraphs = [null, 3] } }
+                : new[] { affiliation }
+        });
+        return JsonSerializer.Serialize(new
+        {
+            status = "completed",
+            output = new[]
+            {
+                new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text = reading } } }
+            }
+        });
+    }
+
+    private static ObservationSnapshot? ReadAnalysisResponse(SenateHearingAnalysisDocument source, string response,
+        string schemaVersion = "2") => SenateHearingAnalysisEnrichment.ReadResponseSnapshot(source, response,
+            SenateHearingAnalysisEnrichment.VerbatimOrganizationContract, schemaVersion);
 
     [Fact]
     public async Task MapsTheDateAndExactWitnessFromTheAnnexNamedInTheOfficialContents()

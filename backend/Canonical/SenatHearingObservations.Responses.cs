@@ -7,8 +7,8 @@ internal sealed record SenateHearingAnalysisDocument(ObservationDocument Documen
 
 internal sealed record SenateHearingAnalysisSelection(string Sha256, IReadOnlySet<int> Paragraphs);
 
-internal sealed record SenateHearingReading(string Person, string? Organization, string Role, DateOnly HearingOn,
-    int DateParagraph, int RoleParagraph, int? OrganizationParagraph = null);
+internal sealed record SenateHearingReading(string Person, string? Organization, string Role, DateOnly? HearingOn,
+    int? DateParagraph, int RoleParagraph, int? OrganizationParagraph = null);
 
 internal sealed partial class SenatHearingObservations
 {
@@ -52,17 +52,19 @@ internal sealed partial class SenatHearingObservations
     }
 
     internal static ObservationSnapshot BuildAnalysisSnapshot(SenateHearingAnalysisDocument source,
-        IReadOnlyList<SenateHearingReading> readings)
+        IReadOnlyList<SenateHearingReading> readings, bool allowUndated = false)
     {
         var authorizedParagraphs = source.Paragraphs.ToDictionary(paragraph => paragraph.Number, paragraph => Normalize(paragraph.Text));
         var affiliations = new List<Affiliation>(readings.Count);
         foreach (var reading in readings)
         {
-            if (!authorizedParagraphs.ContainsKey(reading.DateParagraph) ||
+            if (reading.HearingOn.HasValue != reading.DateParagraph.HasValue ||
+                reading.HearingOn == default(DateOnly) ||
+                (!allowUndated && reading.HearingOn is null) ||
+                (reading.DateParagraph is { } dateParagraph &&
+                    (!authorizedParagraphs.ContainsKey(dateParagraph) || dateParagraph >= reading.RoleParagraph)) ||
                 !authorizedParagraphs.TryGetValue(reading.RoleParagraph, out var evidence) ||
                 !authorizedParagraphs.TryGetValue(reading.OrganizationParagraph ?? reading.RoleParagraph, out var organization) ||
-                reading.HearingOn == default ||
-                reading.DateParagraph >= reading.RoleParagraph ||
                 (reading.OrganizationParagraph is { } organizationParagraph &&
                     (organizationParagraph < reading.DateParagraph || organizationParagraph > reading.RoleParagraph)) ||
                 string.IsNullOrWhiteSpace(reading.Person) || string.IsNullOrWhiteSpace(reading.Role) ||

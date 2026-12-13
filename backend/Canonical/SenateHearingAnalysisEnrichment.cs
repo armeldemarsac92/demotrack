@@ -13,6 +13,7 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
     private const string Contract = "senate-hearing-affiliations-v1";
     private const string ContextContract = "senate-hearing-affiliations-v2";
     internal const string VerbatimOrganizationContract = "senate-hearing-affiliations-v3";
+    private const string UndatedPromptVersion = "3";
     private const string Prompt = """
         Extrais les affiliations professionnelles attestées par les auditions ou tables rondes du Sénat.
         Transcris le titulaire sans civilité, l’organisme et l’intitulé de fonction exacts en français. Garde les guillemets,
@@ -44,6 +45,13 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
         Relis le paragraphe de fonction avant de répondre. Le nom de la personne et la fonction doivent chacun être un passage continu de ce paragraphe. Copie les accents et les mots tels qu’ils figurent dans la source, y compris les parenthèses et les sigles.
         Quand la source donne plusieurs qualités à la suite pour une même personne et un même organisme, conserve leur libellé complet dans une seule fonction. Sépare les fonctions si le texte les attribue explicitement à des organismes distincts.
         """;
+    private const string UndatedPrompt = """
+
+        Donne une date et son repère uniquement si la source date explicitement cette audition ou table ronde.
+        Sinon, donne hearing_on: null et mets null en première position dans paragraphs. Garde le repère du
+        paragraphe de fonction en deuxième position et, si nécessaire, celui de l’organisme en troisième position.
+        N’utilise ni la date de dépôt du rapport, ni une date d’emploi, ni la date d’une autre audition.
+        """;
     private const string SchemaText = """
         {"type":"object","properties":{"affiliations":{"type":"array","items":{"type":"object",
           "properties":{"person":{"type":"string"},"organization":{"type":"string"},"role":{"type":"string"},
@@ -54,6 +62,9 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
     private static readonly JsonElement Schema = JsonSerializer.Deserialize<JsonElement>(SchemaText);
     private static readonly JsonElement VerbatimSchema = JsonSerializer.Deserialize<JsonElement>(SchemaText.Replace(
         "\"organization\":{\"type\":\"string\"}", "\"organization\":{\"type\":[\"string\",\"null\"]}", StringComparison.Ordinal));
+    private static readonly JsonElement UndatedSchema = JsonSerializer.Deserialize<JsonElement>(VerbatimSchema.GetRawText()
+        .Replace("\"hearing_on\":{\"type\":\"string\"}", "\"hearing_on\":{\"type\":[\"string\",\"null\"]}", StringComparison.Ordinal)
+        .Replace("\"items\":{\"type\":\"integer\"}", "\"items\":{\"type\":[\"integer\",\"null\"]}", StringComparison.Ordinal));
 
     public string Kind => SenatHearingObservations.Source;
 
@@ -103,7 +114,8 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
         var source = prepared.Source;
         var document = source.Document;
         var input = new DocumentAnalysisInput(Convert.ToHexStringLower(prepared.Fingerprint), prepared.Model,
-            prepared.Contract, prepared.PromptVersion, "1", null, source.DepositedOn, document.Url, document.Sha256, document.Version,
+            prepared.Contract, prepared.PromptVersion, prepared.PromptVersion == UndatedPromptVersion ? "2" : "1",
+            null, source.DepositedOn, document.Url, document.Sha256, document.Version,
             MaySubmit: !string.IsNullOrWhiteSpace(project.ApiKey), InputDocumentId: claim.InputRevision,
             DocumentAliases: prepared.Aliases, DocumentaryInput: prepared.Fingerprint);
         return await reading.ReadAsync(claim, input, (_, _, _) => Task.FromResult<OpenAiRequest?>(prepared.Request),
@@ -138,10 +150,13 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
             ContextContract => Prompt + OrganizationContextPrompt,
             _ => Prompt
         };
-        if (approval.PromptVersion == "2")
+        if (approval.PromptVersion is "2" or UndatedPromptVersion)
             prompt += LiteralRolePrompt;
-        var request = responses.PrepareDocument(prompt, sourceText, "hearing_affiliations",
-            contract == VerbatimOrganizationContract ? VerbatimSchema : Schema, document.Producer, document.License,
+        if (approval.PromptVersion == UndatedPromptVersion)
+            prompt += UndatedPrompt;
+        var schema = approval.PromptVersion == UndatedPromptVersion ? UndatedSchema
+            : contract == VerbatimOrganizationContract ? VerbatimSchema : Schema;
+        var request = responses.PrepareDocument(prompt, sourceText, "hearing_affiliations", schema, document.Producer, document.License,
             model: approval.Model);
         if (request is null)
             return (null, "input-too-large");
@@ -159,27 +174,39 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
         DocumentAnalysisInput input, DocumentAnalysisAttempt attempt, string response, SenateAnalysisCapture? capture,
         CancellationToken token)
     {
-        ObservationSnapshot? snapshot;
+        var snapshot = ReadResponseSnapshot(source, response, input.ContractVersion, input.SchemaVersion);
+        if (snapshot is null)
+            return new EnrichmentResult("openai-captured");
+
+        var result = await snapshots.AcceptAnalysisPublicationAsync(snapshot, claim, input, attempt.Id, response, token, capture);
+        return new EnrichmentResult(result.Outcome is "accepted" or "unchanged" ? "documented" : result.Outcome);
+    }
+
+    internal static ObservationSnapshot? ReadResponseSnapshot(SenateHearingAnalysisDocument source, string response,
+        string contractVersion, string schemaVersion)
+    {
+        var allowUndated = contractVersion == VerbatimOrganizationContract && schemaVersion == "2";
         try
         {
             var text = DocumentResponsesRun.ReadCompletedText(response);
             var rows = text is not null ? JsonSerializer.Deserialize<Reading>(text)?.Affiliations : null;
             if (rows is not { Length: > 0 } || rows.Any(row => row is not
                 { Person.Length: > 0, Role.Length: > 0, Paragraphs.Length: 2 or 3 } ||
-                (row.Organization is null ? input.ContractVersion != VerbatimOrganizationContract : row.Organization.Length == 0)) ||
-                (input.ContractVersion == Contract && rows.Any(row => row.Paragraphs.Length != 2)))
-                return new EnrichmentResult("openai-captured");
-            snapshot = SenatHearingObservations.BuildAnalysisSnapshot(source, rows.Select(row => new SenateHearingReading(
-                row.Person, row.Organization, row.Role, row.HearingOn, row.Paragraphs[0], row.Paragraphs[1],
-                row.Paragraphs.Length == 3 ? row.Paragraphs[2] : null)).ToArray());
+                row.Paragraphs[1] is null ||
+                (row.Paragraphs.Length == 3 && (contractVersion == Contract || row.Paragraphs[2] is null)) ||
+                (row.Organization is null ? contractVersion != VerbatimOrganizationContract : row.Organization.Length == 0)))
+                return null;
+            // A witness can have a role without a stated organization. Only described affiliations reach the graph.
+            var affiliations = rows.Where(row => !(allowUndated && row is { Organization: null, Paragraphs.Length: 2 }))
+                .Select(row => new SenateHearingReading(row.Person, row.Organization, row.Role, row.HearingOn,
+                    row.Paragraphs[0], row.Paragraphs[1]!.Value, row.Paragraphs.Length == 3 ? row.Paragraphs[2] : null))
+                .ToArray();
+            return affiliations.Length == 0 ? null : SenatHearingObservations.BuildAnalysisSnapshot(source, affiliations, allowUndated);
         }
         catch (Exception error) when (error is JsonException or InvalidDataException)
         {
-            return new EnrichmentResult("openai-captured");
+            return null;
         }
-
-        var result = await snapshots.AcceptAnalysisPublicationAsync(snapshot, claim, input, attempt.Id, response, token, capture);
-        return new EnrichmentResult(result.Outcome is "accepted" or "unchanged" ? "documented" : result.Outcome);
     }
 
     private Approval? FindApproval(Func<IConfigurationSection, bool> matches)
@@ -198,7 +225,8 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
         var contract = entry.GetValue<bool>("VerbatimOrganization") ? VerbatimOrganizationContract
             : entry.GetValue<bool>("OrganizationContext") ? ContextContract : Contract;
         var promptVersion = entry["PromptVersion"] ?? "1";
-        if (promptVersion is not ("1" or "2") || promptVersion == "2" && contract != VerbatimOrganizationContract)
+        if (promptVersion is not ("1" or "2" or UndatedPromptVersion) ||
+            (promptVersion != "1" && contract != VerbatimOrganizationContract))
             return null;
 
         return new Approval(selector, hash.ToLowerInvariant(), entry["TransferAuthorization"]!, paragraphs.ToHashSet(), contract,
@@ -217,5 +245,6 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
     private sealed record Reading([property: JsonPropertyName("affiliations")] Affiliation[] Affiliations);
     private sealed record Affiliation([property: JsonPropertyName("person")] string Person,
         [property: JsonPropertyName("organization"), JsonRequired] string? Organization, [property: JsonPropertyName("role")] string Role,
-        [property: JsonPropertyName("hearing_on")] DateOnly HearingOn, [property: JsonPropertyName("paragraphs")] int[] Paragraphs);
+        [property: JsonPropertyName("hearing_on"), JsonRequired] DateOnly? HearingOn,
+        [property: JsonPropertyName("paragraphs")] int?[] Paragraphs);
 }
