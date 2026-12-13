@@ -14,6 +14,7 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
     private const string ContextContract = "senate-hearing-affiliations-v2";
     internal const string VerbatimOrganizationContract = "senate-hearing-affiliations-v3";
     private const string UndatedPromptVersion = "3";
+    private const string HearingOrganizationPromptVersion = "4";
     private const string Prompt = """
         Extrais les affiliations professionnelles attestées par les auditions ou tables rondes du Sénat.
         Transcris le titulaire sans civilité, l’organisme et l’intitulé de fonction exacts en français. Garde les guillemets,
@@ -51,6 +52,16 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
         Sinon, donne hearing_on: null et mets null en première position dans paragraphs. Garde le repère du
         paragraphe de fonction en deuxième position et, si nécessaire, celui de l’organisme en troisième position.
         N’utilise ni la date de dépôt du rapport, ni une date d’emploi, ni la date d’une autre audition.
+        """;
+    private const string HearingOrganizationPrompt = """
+
+        Dans une liste classée par organisme, l’intertitre du groupe indique le rattachement dans l’audition.
+        Conserve cet organisme pour la fonction présentée sous cet intertitre. Un bureau, un département ou une unité
+        dans l’intitulé précise la fonction. Un sigle entre parenthèses peut préciser le service dirigé. Ces précisions
+        restent dans l’intitulé et ne remplacent pas le rattachement indiqué par la liste. Une rubrique générique ou
+        l’intitulé d’une table ronde ne désigne pas un organisme. Si la source attribue une seconde responsabilité à
+        la même personne dans un autre organisme nommé, cite cette seconde fonction et son organisme séparément.
+        Les fonctions mentionnées uniquement pour un mandat passé ne décrivent pas la qualité à l’audition.
         """;
     private const string SchemaText = """
         {"type":"object","properties":{"affiliations":{"type":"array","items":{"type":"object",
@@ -112,7 +123,7 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
         var source = prepared.Source;
         var document = source.Document;
         var input = new DocumentAnalysisInput(Convert.ToHexStringLower(prepared.Fingerprint), prepared.Model,
-            prepared.Contract, prepared.PromptVersion, prepared.PromptVersion == UndatedPromptVersion ? "2" : "1",
+            prepared.Contract, prepared.PromptVersion, prepared.SchemaVersion,
             null, source.DepositedOn, document.Url, document.Sha256, document.Version,
             MaySubmit: !string.IsNullOrWhiteSpace(project.ApiKey), InputDocumentId: claim.InputRevision,
             DocumentAliases: prepared.Aliases, DocumentaryInput: prepared.Fingerprint);
@@ -148,11 +159,14 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
             ContextContract => Prompt + OrganizationContextPrompt,
             _ => Prompt
         };
-        if (approval.PromptVersion is "2" or UndatedPromptVersion)
+        var allowUndated = approval.PromptVersion is UndatedPromptVersion or HearingOrganizationPromptVersion;
+        if (approval.PromptVersion != "1")
             prompt += LiteralRolePrompt;
-        if (approval.PromptVersion == UndatedPromptVersion)
+        if (allowUndated)
             prompt += UndatedPrompt;
-        var schema = approval.PromptVersion == UndatedPromptVersion ? UndatedSchema
+        if (approval.PromptVersion == HearingOrganizationPromptVersion)
+            prompt += HearingOrganizationPrompt;
+        var schema = allowUndated ? UndatedSchema
             : contract == VerbatimOrganizationContract ? VerbatimSchema : Schema;
         var request = responses.PrepareDocument(prompt, sourceText, "hearing_affiliations", schema, document.Producer, document.License,
             model: approval.Model);
@@ -165,7 +179,7 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
             project.ProjectId, project.Region, Request = request.ComputeSha256()
         })));
         return (new Prepared(source, request, [document.Url, source.Cover.AbsoluteUri], fingerprint, contract,
-            approval.Model, approval.PromptVersion), "analysis-queued");
+            approval.Model, approval.PromptVersion, allowUndated ? "2" : "1"), "analysis-queued");
     }
 
     private async Task<EnrichmentResult> PublishAsync(SenateHearingAnalysisDocument source, EnrichmentClaim claim,
@@ -223,7 +237,7 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
         var contract = entry.GetValue<bool>("VerbatimOrganization") ? VerbatimOrganizationContract
             : entry.GetValue<bool>("OrganizationContext") ? ContextContract : Contract;
         var promptVersion = entry["PromptVersion"] ?? "1";
-        if (promptVersion is not ("1" or "2" or UndatedPromptVersion) ||
+        if (promptVersion is not ("1" or "2" or UndatedPromptVersion or HearingOrganizationPromptVersion) ||
             (promptVersion != "1" && contract != VerbatimOrganizationContract))
             return null;
 
@@ -239,7 +253,7 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
     private sealed record Approval(string Selector, string Sha256, string Reference, IReadOnlySet<int> Paragraphs,
         string Contract, string Model, string PromptVersion);
     private sealed record Prepared(SenateHearingAnalysisDocument Source, OpenAiRequest Request, string[] Aliases, byte[] Fingerprint,
-        string Contract, string Model, string PromptVersion);
+        string Contract, string Model, string PromptVersion, string SchemaVersion);
     private sealed record Reading([property: JsonPropertyName("affiliations")] Affiliation[] Affiliations);
     private sealed record Affiliation([property: JsonPropertyName("person")] string Person,
         [property: JsonPropertyName("organization"), JsonRequired] string? Organization, [property: JsonPropertyName("role")] string Role,

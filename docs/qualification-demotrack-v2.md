@@ -585,11 +585,30 @@ Les réponses Terra ont été conservées avec leur requête, puis rejouées à 
 
 La revue sur la pièce qui a suivi le rejeu a retiré sept nouvelles arêtes. Au paragraphe 8 de r24-042, deux personnes sont mentionnées au titre du Collectif Eau 88 et aussi pour leurs responsabilités chez Vosges Nature Environnement. La réponse les rattache toutes deux à ce dernier organisme pour des intitulés qui réunissent les deux affiliations. Au paragraphe 52 de r25-120, la réponse rattache le mandat de sénateur à la commission avec la fonction de président. Quatre autres arêtes du rapport r24-042 reprennent une date dont le chiffre contredit le jour de semaine publié au paragraphe 29. Les sept preuves retirées renvoient HTTP 404. Les 234 autres arêtes ont été relues via l’API publique. Les dix annexes ajoutent 99 fonctions et complètent 18 dates d’audition sur des fonctions historiques. Le corpus de prévisualisation totalise 388 fonctions sénatoriales. [Annexe sur les eaux minérales](https://www.senat.fr/rap/r24-042/r24-04215.html#toc224)
 
-Le rejeu du lecteur historique sur l’annexe Egalim produit 34 clés, dont deux de plus que l’édition de référence de la prévisualisation. L’essai a comparé les deux ensembles séparément. La réponse proposée retrouve les 32 clés publiées et 33 des 34 clés du lecteur relancé. L’admission sur le corpus complet conserve les 32 preuves réellement publiées. Pour le rapport r24-153, Terra rattache trois personnes à leur bureau ou département alors que les preuves historiques nomment leur direction. Pour r24-374, un rattachement indique la DRIEETS là où la preuve publiée indique la préfecture. Ces deux éditions restent sur leur lecture historique en attendant la qualification de ces rattachements.
+Le rejeu du lecteur historique sur l’annexe Egalim produit 34 clés, dont deux de plus que l’édition de référence de la prévisualisation. L’essai a comparé les deux ensembles séparément. La réponse proposée retrouve les 32 clés publiées et 33 des 34 clés du lecteur relancé. L’admission sur le corpus complet conserve les 32 preuves réellement publiées. Pour le rapport r24-153, Terra rattache trois personnes à leur bureau ou département alors que les preuves historiques nomment leur direction. Pour r24-374, un rattachement indique la DRIEETS là où la preuve publiée indique la préfecture. À cette étape, les deux éditions ont conservé leur lecture historique.
 
 Après la bascule de r25-120, le fichier de 124 lignes consacré à l’interprétation du format « Liste des personnes auditionnées » a été supprimé. La collecte manuelle et le catalogue utilisent le même parcours Responses pour ce format. Les repères des paragraphes sont conservés. Une correction qui attend une autorisation laisse le dernier lot admis en place. La collecte planifiée réessaie les entrées en attente. Sur la révision 21, la recollecte sans autorisation active conserve les 44 fonctions restantes après le retrait individuel. Sur la copie, la recollecte après retrait du sommaire renvoie `withdrawn`. Les règles partagées des PDF et des comptes rendus subsistent.
 
 Les douze appels ont réglé 0,178973 USD sur le budget partagé. Le total de la journée comptable de Paris atteint 3,060191 USD, avec zéro réservation restante sur le plafond de 10 USD.
+
+### Qualification des derniers formats HTML du Sénat
+
+Sur les deux annexes différées, les essais Sol et Terra remplacent parfois l’organisme indiqué par le Sénat par un service cité dans l’intitulé. La consigne `PromptVersion=4` garde l’organisme indiqué par la liste, avec le bureau ou le sigle du service dans l’intitulé lorsqu’il précise la fonction. Elle sépare deux responsabilités attribuées à des organismes distincts et écarte les fonctions mentionnées uniquement pour un mandat passé. Les trois consignes précédentes restent rejouables. Les quatre réponses Terra utilisent le même schéma que la consigne 3 et laissent les dates d’audition non renseignées par la source à null. [Annexe sur les fraudes aux finances publiques](https://www.senat.fr/rap/r24-153/r24-1535.html#toc17) · [Annexe sur les aides de l’État aux entreprises](https://www.senat.fr/rap/r24-374/r24-3749.html#toc188)
+
+| Annexe | Fonctions de référence conservées | Fonctions visibles après bascule |
+| --- | ---: | ---: |
+| r24-153 | 5 | 7 |
+| r24-374 | 15 | 24 |
+| l26-156-35-2, aménagement du territoire | 5 | 6 |
+| l26-156-332, travail et emploi | 22 | 28 |
+
+Sur r24-374, la revue sur pièce a retiré avant projection une nouvelle fonction qui réunissait la qualité de professeur et celle de membre du comité d’évaluation sous un seul organisme. Les 18 autres ajouts ont été rapprochés des passages officiels. Les deux annexes budgétaires étaient absentes de la prévisualisation. Leur référence a été reconstituée à partir des HTML officiels collectés le 13 décembre et de l’édition du référentiel DILA du 7 décembre, puis projetée avec le lecteur précédent avant de rejouer les réponses. [Annexe Aménagement](https://www.senat.fr/rap/l26-156-35-2/l26-156-35-219.html#toc149) · [Annexe Travail](https://www.senat.fr/rap/l26-156-332/l26-156-33216.html#toc184) · [Archive DILA](https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_20261207.zip)
+
+Les quatre rapprochements de l’ANCT, la DGEFP, France Travail et France compétences gardent leurs identités, leurs deux clés d’observation et leurs localisateurs. La preuve du Sénat peut ajouter le repère du paragraphe de l’organisme. Dans la copie, le retrait du sommaire de l’aménagement masque le rapprochement ANCT et laisse les trois autres preuves intactes. Les retraits indépendants d’une fonction, de l’annexe et du sommaire ont aussi été vérifiés sur les deux annexes différées, y compris après reconstruction.
+
+L’API publique restitue les 65 preuves des quatre annexes après la bascule. Les 16 périmètres d’audition visibles de la prévisualisation sont désormais issus de Responses et totalisent 433 fonctions. Les 17 rapprochements officiels de l’Assemblée, leurs preuves, ses 1 481 fonctions et ses cinq retraits conservent leurs empreintes.
+
+Les six appels supplémentaires règlent 0,097419 USD. Le budget partagé de la journée comptable de Paris totalise 3,157610 USD, avec zéro réservation restante sur le plafond de 10 USD.
 
 ### Assemblée nationale — Repères des annexes d’audition
 
