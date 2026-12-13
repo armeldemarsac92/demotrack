@@ -372,6 +372,14 @@ Les requêtes et les plans sont conservés dans `nominal-sample-plans.tar.gz`. L
 
 Sur une copie issue du même corpus, la CLI du binaire `215d624` a appliqué les migrations et retrouvé les 813 lots et 1 887 836 observations. `retry-outbox` a remis en file JORF 10. PostgreSQL a enregistré le reçu `canonical_identity` de génération 1 le 11 décembre 2026 à 16 h 30 min 47 s, heure de Paris, soit 123,335 s après la publication RabbitMQ. Les 40 413 décisions de la révision 10 sont visibles. Les quinze rapprochements de carrière restent confirmés avec les mêmes paires d’observations. L’API a renvoyé la preuve d’un article. Les retraits d’un article et d’une observation ont masqué les deux décisions ciblées en conservant les observations. La troisième décision de contrôle est restée visible. Le broker et le worker partagent une boucle locale isolée avec la collecte et l’enrichissement externe désactivés.
 
+### Reprise du stock JORF dans le corpus de prévisualisation
+
+Le corpus de prévisualisation avait encore l’événement JORF 10 accepté et publié, sans reçu de projection. Le binaire Release de `f421813` a rejoué l’événement `e1dee387-fb46-8cb3-a58e-f3bb5287e530` sur une copie intégrale, par `retry-outbox`, RabbitMQ et le worker. Le reçu `canonical_identity` de génération 1 rend visibles 40 413 décisions de la révision 10 avec identifiant d’article et localisateur. Le nombre de tentatives d’analyse reste à 104.
+
+Les 85 rapprochements nominatifs ont gardé leurs identités, leurs observations d’appui et leurs repères JORF. Un rapprochement nominatif supplémentaire et 22 preuves de décision gouvernementale deviennent visibles. Les quinze rapprochements de carrière restent confirmés pour les mêmes paires d’identités et retrouvent une preuve publique. Le changement de révision réassocie les observations JORF aux mêmes clés, articles, localisateurs et empreintes. Trois preuves d’audition reprennent le localisateur déjà complété dans les révisions parlementaires plus récentes. Les 447 preuves d’identité de l’Assemblée et les 203 preuves du registre des rapprochements d’affiliation gardent leurs empreintes. Le retrait de l’article `JORFARTI000046049967` sur la copie masque un rapprochement de carrière et conserve à l’identique les quatorze autres.
+
+La prévisualisation a rejoué le même événement. Le reçu de génération 1 a été observé 77,3 s après le réarmement. Les 40 413 décisions sont visibles et aucun événement d’observation n’est en attente, en échec ou publié sans reçu. L’API publique restitue les quinze liens et leurs 136 pièces. La fiche de Célia Agostini et l’annuaire répondent en HTTP 200.
+
 ### Réexamens nominatifs historiques
 
 La migration 278 a reproduit la file des 7 457 identités. Au premier arrêt de qualification, 384 réexamens étaient terminés, aucun en échec et 7 073 immédiatement éligibles sans tentative. Le débit mesuré aux réglages d’origine était de 29 à 30 identités par minute tant que les files nominale et de citations d’avis avançaient ensemble.
@@ -851,6 +859,12 @@ Les six articles indépendants couvrent les trois types d’actes, les nominatio
 La consigne de l’interprétation 33 exige une fin explicite de la fonction. Sur ces six articles, elle restitue les dix décisions historiques à l’identique et écarte la radiation. Les réponses coûtent 0,021862 USD. Sur PostgreSQL, le rejeu compare les empreintes exactes des requêtes, maintient les dix preuves visibles pendant l’attente et retrouve les mêmes décisions, dates, références et preuves d’émetteur après projection. Le retrait d’une nomination de cabinet reste effectif après réimport et les neuf autres preuves restent visibles.
 
 Le titre du texte publié détermine le périmètre de l’article après la jointure DILA. La collecte couvre aussi les articles dont le titre est absent, abrégé ou différent. L’attribution d’une preuve d’émetteur suit les règles d’ancrage précédentes. Le parseur institutionnel est retiré. Sur le stock complet, l’interprétation 33 conserve les mêmes 238 601 articles candidats et les mêmes 315 décisions directes avec leurs preuves. Les 274 nominations gouvernementales et les 41 nominations des douze arrêtés de composition du cabinet du Premier ministre suivent leurs lecteurs dédiés.
+
+#### Corpus pour les arrêtés de composition du cabinet du Premier ministre
+
+Le stock DILA du 8 novembre a fourni 29 articles et clauses issus des douze arrêtés pris en charge par le lecteur dédié. Le rejeu hors réseau de l’interprétation 33 conserve les 41 identifiants historiques, leurs dates, leurs passages et leurs preuves d’émetteur. Le décodage institutionnel existant restitue les mêmes 41 preuves à partir de lignes structurées de référence ancrées dans les articles.
+
+La revue des passages distingue 129 nominations explicites, dont 88 supplémentaires, et quatre fins de fonctions. Douze clauses de publication restent sans décision. La comparaison fixe les octets transmis avant les appels et garde à part les dates manquantes, l’intérim qui cite la titulaire d’un poste, et le bénéficiaire que le texte désigne par une initiale. Ces cas seront évalués séparément lors de l’admission.
 
 #### Inventaire du parseur historique sur le stock
 
