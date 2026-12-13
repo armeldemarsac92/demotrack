@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -251,9 +252,40 @@ internal sealed partial class SnapshotStore
             (SenatHearingObservations.Source, SenateHearingAnalysisEnrichment.VerbatimOrganizationContract) or
             (AssembleeHearingConnector.Source, AssembleeHearingAnalysisEnrichment.Contract);
 
+    private static (string ExternalId, string Key)[] AssemblyCorrectionAliases(ObservationSnapshot snapshot) =>
+        snapshot.Source == AssembleeHearingConnector.Source
+            ? snapshot.Observations.OfType<PositionObservation>()
+                .SelectMany(position => (position.Evidence.WithdrawalKeys ?? [])
+                    .Where(alias => alias is { Scope: "observation", CarryForward: true })
+                    .Select(alias => (position.Evidence.ExternalId, alias.Key))).ToArray()
+            : [];
+
     private static Task PreserveHearingIdentityLocatorsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationSnapshot snapshot, Guid batchId, CancellationToken token) =>
-        connection.ExecuteAsync(new CommandDefinition("""
+        ObservationSnapshot snapshot, Guid batchId, CancellationToken token)
+    {
+        var correctionKeys = AssemblyCorrectionAliases(snapshot).Select(correction => correction.ExternalId).ToArray();
+        return connection.ExecuteAsync(new CommandDefinition("""
+            WITH reassigned AS MATERIALIZED (
+                SELECT split_part(split_part(former.locator, ' / organisme ', 1), ' / note ', 1) AS locator,
+                    former_role.person_key, former_role.organization_key,
+                    corrected_role.person_key AS corrected_person, corrected_role.organization_key AS corrected_organization
+                FROM ingestion.source_scope AS current
+                JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                    = (current.source, current.scope, current.revision)
+                JOIN ingestion.observation AS former ON former.batch_id = batch.id
+                    AND former.external_id = ANY (@correctionKeys)
+                JOIN ingestion.position_observation AS former_role ON former_role.observation_id = former.id
+                JOIN ingestion.observation AS corrected
+                  ON (corrected.batch_id, corrected.external_id) = (@batchId, former.external_id)
+                JOIN ingestion.position_observation AS corrected_role ON corrected_role.observation_id = corrected.id
+                WHERE (current.source, current.scope) = (@Source, @PublicationScope)
+            ), incoming_positions AS MATERIALIZED (
+                SELECT role.person_key, role.organization_key,
+                    split_part(split_part(proof.locator, ' / organisme ', 1), ' / note ', 1) AS locator
+                FROM ingestion.position_observation AS role
+                JOIN ingestion.observation AS proof ON proof.id = role.observation_id
+                WHERE role.batch_id = @batchId AND cardinality(@correctionKeys::text[]) > 0
+            )
             UPDATE ingestion.observation AS next SET locator = proof.locator
             FROM ingestion.source_scope AS current
             JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
@@ -264,8 +296,24 @@ internal sealed partial class SnapshotStore
             WHERE (current.source, current.scope) = (@Source, @PublicationScope) AND document.sha256 = @Sha256
               AND next.batch_id = @batchId AND next.kind IN ('person', 'organization')
               AND (next.kind, next.external_id) = (proof.kind, proof.external_id) AND next.locator <> proof.locator
-            """, new { snapshot.Source, snapshot.PublicationScope, snapshot.Document.Sha256, batchId },
+              AND NOT EXISTS (
+                  SELECT FROM reassigned
+                  WHERE reassigned.locator = split_part(split_part(proof.locator, ' / organisme ', 1), ' / note ', 1)
+                    AND CASE proof.kind WHEN 'person' THEN
+                        reassigned.person_key = proof.external_id AND reassigned.corrected_person <> proof.external_id
+                    ELSE
+                        reassigned.organization_key = proof.external_id AND reassigned.corrected_organization <> proof.external_id
+                    END
+                    AND NOT EXISTS (
+                        SELECT FROM incoming_positions AS retained
+                        WHERE retained.locator = reassigned.locator
+                          AND (CASE proof.kind WHEN 'person' THEN retained.person_key ELSE retained.organization_key END)
+                              = proof.external_id
+                    )
+              )
+            """, new { snapshot.Source, snapshot.PublicationScope, snapshot.Document.Sha256, batchId, correctionKeys },
             transaction, cancellationToken: token));
+    }
 
     private sealed record EvidenceCatalogueReference(long ObservationId, string RequestKey, DateOnly OpinionOn);
 
@@ -421,22 +469,60 @@ internal sealed partial class SnapshotStore
         public async Task<SnapshotResult?> CheckPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
             ObservationSnapshot snapshot, long sourceRevision, CancellationToken token)
         {
-            // A hearing cutover needs the same public observations on the same document. Position locators
-            // may add passages. Person and organization locators are copied from that edition on acceptance.
+            // A hearing cutover preserves public proofs from the same document. A reviewed correction
+            // keeps the position key and can replace the identities used only by that position.
             var proposed = IsHearingCutover(snapshot, input)
                 ? snapshot.Observations.Select(observation => observation.Evidence).ToArray() : null;
+            var assembly = proposed is not null && snapshot.Source == AssembleeHearingConnector.Source;
+            var corrections = assembly ? AssemblyCorrectionAliases(snapshot) : [];
+            if (corrections.Length > 0)
+                await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
+                    cancellationToken: token));
             var parameters = new DynamicParameters(Parameters());
             parameters.Add("proofKeys", proposed?.Select(proof => proof.ExternalId).ToArray());
             parameters.Add("proofLocators", proposed?.Select(proof => proof.Locator).ToArray());
+            parameters.Add("assembly", assembly);
+            parameters.Add("correctedPositions", corrections.Select(correction => correction.ExternalId).ToArray());
+            parameters.Add("correctedAliases", corrections.Select(correction => correction.Key).ToArray());
             var current = await connection.QuerySingleAsync<CurrentAnalysisPublication>(new CommandDefinition($"""
                 WITH current_batch AS (
-                    SELECT batch.id, batch.revision, document.sha256, document.version
+                    SELECT batch.id, batch.revision, document.sha256, document.version, projected_batch.id AS projected_id
                     FROM ingestion.source_scope AS current
                     JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
                         = (current.source, current.scope, current.revision)
                     JOIN ingestion.document AS document ON document.id = batch.document_id
+                    LEFT JOIN knowledge.scope_projection AS projection
+                      ON (projection.source, projection.scope) = (current.source, current.scope) AND @assembly
+                    LEFT JOIN ingestion.batch AS projected_batch
+                      ON (projected_batch.source, projected_batch.publication_scope, projected_batch.revision)
+                         = (projection.source, projection.scope, projection.revision)
                     WHERE (current.source, current.scope) = (@Kind, @RequestKey)
                       AND (@InputDocumentId IS NOT NULL OR document.url = @ReferenceUrl)
+                ), incoming_lineage AS (
+                    SELECT * FROM unnest(@correctedPositions::text[], @correctedAliases::text[]) AS correction(key, alias)
+                ), current_lineage AS MATERIALIZED (
+                    SELECT previous.external_id AS key, alias.external_id AS alias
+                    FROM current_batch
+                    JOIN ingestion.observation AS previous ON previous.batch_id = current_batch.id AND previous.kind = 'position'
+                    JOIN ingestion.observation_withdrawal_key AS alias ON alias.observation_id = previous.id
+                    WHERE @assembly AND alias.scope = 'observation' AND alias.carry_forward
+                ), corrected AS MATERIALIZED (
+                    SELECT previous.id, EXISTS (
+                        SELECT FROM ingestion.observation AS supporting
+                        JOIN knowledge.identity_candidate AS link
+                          ON (link.claim_observation_id = supporting.id OR link.decision_observation_id = supporting.id)
+                        WHERE link.state = 'confirmed'
+                          AND supporting.external_id = previous.external_id
+                          AND supporting.batch_id IN (current_batch.id, current_batch.projected_id)
+                    ) AS qualified
+                    FROM current_batch
+                    JOIN ingestion.observation AS previous ON previous.batch_id = current_batch.id
+                    JOIN incoming_lineage AS incoming ON incoming.key = previous.external_id
+                    WHERE current_batch.sha256 = @DocumentSha256
+                      AND previous.kind = 'position'
+                      AND NOT EXISTS (
+                          SELECT FROM current_lineage AS existing WHERE (existing.key, existing.alias) = (incoming.key, incoming.alias)
+                      )
                 )
                 SELECT current_batch.id AS "BatchId", current_batch.revision AS "Revision",
                     EXISTS (
@@ -455,12 +541,33 @@ internal sealed partial class SnapshotStore
                                (@proofKeys::text[] IS NOT NULL AND previous.kind IN ('person', 'organization')))
                           AND (current_batch.sha256 = @DocumentSha256 OR starts_with(current_batch.version, 'rules:')
                                OR @InputDocumentId IS NOT NULL)
-                          AND (@proofKeys::text[] IS NULL OR current_batch.sha256 <> @DocumentSha256 OR NOT EXISTS (
-                              SELECT FROM unnest(@proofKeys::text[], @proofLocators::text[]) AS proposed(key, locator)
-                              WHERE proposed.key = proof.external_id
-                                AND (proof.kind <> 'position' OR proposed.locator = proof.locator
-                                     OR starts_with(proposed.locator, proof.locator || ' / '))
-                          ))
+                          AND (
+                              EXISTS (SELECT FROM corrected WHERE corrected.id = previous.id AND corrected.qualified)
+                              OR (
+                                  (@proofKeys::text[] IS NULL OR current_batch.sha256 <> @DocumentSha256 OR NOT EXISTS (
+                                      SELECT FROM unnest(@proofKeys::text[], @proofLocators::text[]) AS proposed(key, locator)
+                                      WHERE proposed.key = proof.external_id
+                                        AND (proof.kind <> 'position' OR proposed.locator = proof.locator
+                                             OR starts_with(proposed.locator, proof.locator || ' / '))
+                                  )) AND NOT (
+                                      proof.kind IN ('person', 'organization') AND cardinality(@correctedPositions::text[]) > 0
+                                      AND EXISTS (
+                                          SELECT FROM ingestion.position_observation AS role
+                                          JOIN LATERAL ingestion.public_observation_by_id(role.observation_id) AS role_proof ON true
+                                          LEFT JOIN corrected ON corrected.id = role_proof.id
+                                          WHERE role.batch_id = current_batch.id
+                                            AND CASE proof.kind WHEN 'person' THEN role.person_key
+                                                ELSE role.organization_key END = proof.external_id
+                                          HAVING count(*) > 0 AND bool_and(corrected.id IS NOT NULL AND NOT corrected.qualified)
+                                      )
+                                  )
+                              )
+                          )
+                    ) OR EXISTS (
+                        SELECT FROM current_lineage AS previous
+                        WHERE previous.alias = ANY (@proofKeys::text[]) OR NOT EXISTS (
+                            SELECT FROM incoming_lineage AS incoming WHERE (incoming.key, incoming.alias) = (previous.key, previous.alias)
+                        )
                     ) AS "PreservesPublicEvidence",
                     EXISTS (
                         SELECT FROM knowledge.document_analysis_binding AS binding

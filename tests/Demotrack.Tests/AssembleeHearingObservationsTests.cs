@@ -44,6 +44,80 @@ public sealed class AssembleeHearingObservationsTests
         Assert.Equal(after.Document.PublishedOn, Assert.Single(after.Observations.OfType<PositionObservation>()).SourcePublishedOn);
     }
 
+    [Theory]
+    [InlineData("paragraphe")]
+    [InlineData("liste")]
+    public void ReviewedCorrectionPreservesOnlyTheSelectedPositionKey(string block)
+    {
+        var fixture = Report();
+        var locator = $"{fixture.Report.Key}#auditions / annexe 1 / {block} 4";
+        var previous = fixture.Affiliations[0] with { Locator = locator };
+        var sibling = previous with { Role = "membre du conseil" };
+        var corrected = previous with
+        {
+            Organization = "Agence fictive",
+            Role = "directeur des affaires publiques",
+            Locator = $"{locator} / organisme au paragraphe 3 / note début"
+        };
+        var result = fixture with { Affiliations = [corrected, sibling] };
+        var previousKey = PositionKey(fixture, previous);
+        var correctedKey = PositionKey(fixture, corrected);
+        var keys = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(
+            AssembleeHearingObservations.MatchCorrections(result, [new(previousKey, correctedKey, locator)]));
+
+        var snapshot = AssembleeHearingObservations.BuildSnapshot(result, "analysis", keys);
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>(), row => row.Evidence.ExternalId == previousKey);
+        Assert.Equal(corrected.Role, position.Title);
+        Assert.Equal(corrected.Organization, position.AffiliationOrganizationLabel);
+        Assert.Equal(corrected.Locator, position.Evidence.Locator);
+        Assert.Contains(new ObservationWithdrawalKey("observation", correctedKey, CarryForward: true), position.Evidence.WithdrawalKeys!);
+        Assert.Contains(snapshot.Observations.OfType<PositionObservation>(), row => row.Evidence.ExternalId == PositionKey(fixture, sibling));
+        Assert.All(snapshot.Observations.Where(row => row != position), row =>
+            Assert.DoesNotContain(row.Evidence.WithdrawalKeys!, key => key.Scope == "observation"));
+    }
+
+    [Fact]
+    public void CorrectionRequiresTheSamePersonAndAnUnambiguousPrimaryLine()
+    {
+        var fixture = Report();
+        var locator = $"{fixture.Report.Key}#auditions / annexe 1 / paragraphe 4";
+        var previous = fixture.Affiliations[0] with { Locator = locator };
+        var corrected = previous with { Role = "directeur des affaires publiques" };
+        var correction = new AssembleeHearingCorrection(PositionKey(fixture, previous), PositionKey(fixture, corrected), locator);
+        var result = fixture with { Affiliations = [corrected] };
+
+        Assert.Null(AssembleeHearingObservations.MatchCorrections(result, [correction with { Locator = locator + "0" }]));
+        Assert.Null(AssembleeHearingObservations.MatchCorrections(result,
+            [correction with { PreviousKey = PositionKey(fixture, previous with { RawName = "Lise Bazin" }) }]));
+        Assert.Null(AssembleeHearingObservations.MatchCorrections(result with { Affiliations = [previous, corrected] }, [correction]));
+        Assert.Null(AssembleeHearingObservations.MatchCorrections(result with
+        {
+            Affiliations = [corrected, corrected with { Locator = locator + "0" }]
+        }, [correction]));
+    }
+
+    [Fact]
+    public void CorrectionsCannotShareAKey()
+    {
+        var fixture = Report();
+        var locator = $"{fixture.Report.Key}#auditions / annexe 1 / paragraphe 4";
+        var previous = fixture.Affiliations[0];
+        var corrected = previous with { Role = "directeur des affaires publiques", Locator = locator };
+        var sibling = corrected with { Role = "membre du conseil" };
+        var correction = new AssembleeHearingCorrection(PositionKey(fixture, previous), PositionKey(fixture, corrected), locator);
+        var result = fixture with { Affiliations = [corrected, sibling] };
+
+        Assert.Null(AssembleeHearingObservations.MatchCorrections(result, [correction, correction with { CorrectedKey = PositionKey(fixture, sibling) }]));
+        Assert.Null(AssembleeHearingObservations.MatchCorrections(result, [correction, correction with
+        {
+            PreviousKey = PositionKey(fixture, previous with { Role = "administrateur" })
+        }]));
+    }
+
+    private static string PositionKey(AssembleeHearingReportRead fixture, AssembleeHearingAffiliation affiliation) =>
+        Assert.Single(AssembleeHearingObservations.BuildSnapshot(fixture with { Affiliations = [affiliation] })
+            .Observations.OfType<PositionObservation>()).Evidence.ExternalId;
+
     private static AssembleeHearingReportRead Report()
     {
         const string key = "AVISANR5L17B0101-tI";

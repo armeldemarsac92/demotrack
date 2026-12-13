@@ -116,13 +116,14 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             return Pending(claim);
 
         var document = prepared.Document;
-        var input = new DocumentAnalysisInput(Convert.ToHexStringLower(prepared.Fingerprint), Model, Contract,
+        var input = new DocumentAnalysisInput(prepared.ReuseKey, Model, Contract,
             approval.PromptVersion, approval.IncludesNotes ? "2" : "1",
             null, captured.Report.DepositDate, document.Url, document.Sha256, document.Version,
             MaySubmit: !string.IsNullOrWhiteSpace(destination.Key), InputDocumentId: claim.InputRevision,
             DocumentAliases: [document.Url], DocumentaryInput: prepared.Fingerprint);
         return await reading.ReadAsync(claim, input, (_, _, _) => Task.FromResult<OpenAiRequest?>(prepared.Request),
-            (attempt, response, cancellationToken) => PublishAsync(captured, claim, input, attempt.Id, response, cancellationToken),
+            (attempt, response, cancellationToken) => PublishAsync(captured, claim, input, attempt.Id, response,
+                approval.Corrections, cancellationToken),
             token, destination, () => destination == responses.CaptureDestination() && IsAuthorized(captured, input));
     }
 
@@ -221,9 +222,12 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         };
         if (approval.IncludesLists)
             edition = new { Request = edition, Locators = captured.Paragraphs.Select(paragraph => paragraph.Locator) };
-        var fingerprint = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(edition));
+        var analysisFingerprint = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(edition));
+        var fingerprint = approval.Corrections is { } corrections
+            ? SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { Request = edition, Corrections = corrections }))
+            : analysisFingerprint;
         return new Prepared(document with { Version = $"{Contract}:{Convert.ToHexStringLower(fingerprint)}" },
-            request, fingerprint);
+            request, fingerprint, Convert.ToHexStringLower(analysisFingerprint));
     }
 
     private bool IsAuthorized(AssembleeHearingAnalysisInput captured, DocumentAnalysisInput input)
@@ -235,7 +239,8 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
     }
 
     private async Task<EnrichmentResult> PublishAsync(AssembleeHearingAnalysisInput captured, EnrichmentClaim claim,
-        DocumentAnalysisInput input, Guid attemptId, string response, CancellationToken token)
+        DocumentAnalysisInput input, Guid attemptId, string response, AssembleeHearingCorrection[]? corrections,
+        CancellationToken token)
     {
         if (!IsAuthorized(captured, input))
             return Pending(claim);
@@ -286,9 +291,63 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             affiliations.Add(new AssembleeHearingAffiliation(row.Organization, row.Person, row.Role, locator, proof.Text, from, to));
         }
 
-        var snapshot = AssembleeHearingObservations.BuildSnapshot(new(captured.Report, captured.Document, affiliations), input.DocumentVersion);
+        var result = new AssembleeHearingReportRead(captured.Report, captured.Document, affiliations);
+        IReadOnlyDictionary<string, string>? previousPositionKeys = null;
+        if (corrections is not null)
+        {
+            previousPositionKeys = AssembleeHearingObservations.MatchCorrections(result, corrections);
+            if (previousPositionKeys is null ||
+                !await MatchesCorrectionHistoryAsync(captured.Report.Key, captured.Document.Sha256, corrections, token))
+                return new EnrichmentResult("openai-captured");
+        }
+
+        var snapshot = AssembleeHearingObservations.BuildSnapshot(result, input.DocumentVersion, previousPositionKeys);
         var published = await snapshots.AcceptAnalysisPublicationAsync(snapshot, claim, input, attemptId, response, token);
         return new EnrichmentResult(published.Outcome is "accepted" or "unchanged" ? "documented" : published.Outcome);
+    }
+
+    private async Task<bool> MatchesCorrectionHistoryAsync(string report, string sha256,
+        AssembleeHearingCorrection[] corrections, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        // A withdrawn observation still establishes which key identified the original line.
+        // Snapshot acceptance applies the same withdrawal checks to the new observation and its alias.
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            WITH report_batches AS MATERIALIZED (
+                SELECT batch.id, document.sha256
+                FROM ingestion.document AS document
+                JOIN ingestion.batch AS batch ON (batch.source, batch.document_id) = (document.source, document.id)
+                WHERE (document.source, document.external_id, batch.publication_scope) = (@Source, @Report, @Report)
+            )
+            SELECT NOT EXISTS (
+                SELECT FROM unnest(@PreviousKeys, @CorrectedKeys, @Locators) AS correction(previous_key, corrected_key, locator)
+                WHERE NOT EXISTS (
+                    SELECT FROM report_batches AS batch
+                    JOIN ingestion.observation AS observed ON (observed.batch_id, observed.external_id) = (batch.id, correction.previous_key)
+                    JOIN ingestion.position_observation AS position ON position.observation_id = observed.id
+                    WHERE batch.sha256 = @Sha256 AND observed.source_record_id = @Report AND observed.visibility = 'public'
+                      AND split_part(split_part(observed.locator, ' / organisme ', 1), ' / note ', 1) = correction.locator
+                ) OR EXISTS (
+                    SELECT FROM report_batches AS batch
+                    JOIN ingestion.observation AS observed ON observed.batch_id = batch.id
+                    LEFT JOIN ingestion.observation_withdrawal_key AS alias ON alias.observation_id = observed.id
+                        AND alias.scope = 'observation' AND alias.carry_forward
+                    WHERE observed.source_record_id = @Report AND observed.kind = 'position'
+                      AND (observed.external_id = correction.corrected_key
+                           OR (observed.external_id = correction.previous_key AND alias.external_id <> correction.corrected_key)
+                           OR (observed.external_id <> correction.previous_key
+                               AND alias.external_id IN (correction.previous_key, correction.corrected_key)))
+                )
+            )
+            """, new
+        {
+            Source = Kind,
+            Report = report,
+            Sha256 = sha256,
+            PreviousKeys = corrections.Select(correction => correction.PreviousKey).ToArray(),
+            CorrectedKeys = corrections.Select(correction => correction.CorrectedKey).ToArray(),
+            Locators = corrections.Select(correction => correction.Locator).ToArray()
+        }, cancellationToken: token));
     }
 
     private static AssembleeHearingNote? FindNote(AssembleeHearingNote[]? notes, string citation)
@@ -321,8 +380,9 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             return null;
 
         var fields = entry.GetChildren().ToDictionary(field => field.Key, StringComparer.OrdinalIgnoreCase);
+        var corrections = fields.TryGetValue("Corrections", out var configuredCorrections) ? ReadCorrections(configuredCorrections) : null;
         if (!fields.TryGetValue("Sections", out var configuredSections))
-            return ReadSelection(entry) is { } single ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, [single]) : null;
+            return ReadSelection(entry) is { } single ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, [single], corrections) : null;
 
         if (configuredSections.Value is not null || fields.ContainsKey("Anchor") || fields.ContainsKey("Paragraphs") ||
             fields.ContainsKey("Lists") || fields.ContainsKey("Notes"))
@@ -333,8 +393,16 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             if (ReadSelection(section) is not { } selection || !sections.TryAdd(selection.Anchor, selection))
                 return null;
 
-        return sections.Count > 0 ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, sections.Values.ToArray()) : null;
+        return sections.Count > 0 ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, sections.Values.ToArray(), corrections) : null;
     }
+
+    private static AssembleeHearingCorrection[] ReadCorrections(IConfigurationSection setting) => setting.Value is not null ? [] :
+        setting.GetChildren()
+            .Select(correction => new AssembleeHearingCorrection(correction["PreviousKey"] ?? "", correction["CorrectedKey"] ?? "",
+                correction["Locator"] ?? ""))
+            .OrderBy(correction => correction.PreviousKey, StringComparer.Ordinal)
+            .ThenBy(correction => correction.CorrectedKey, StringComparer.Ordinal)
+            .ThenBy(correction => correction.Locator, StringComparer.Ordinal).ToArray();
 
     private static AssembleeHearingSelection? ReadSelection(IConfigurationSection section)
     {
@@ -372,12 +440,13 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         return JsonSerializer.SerializeToElement(schema);
     }
 
-    private sealed record Approval(string Sha256, string Reference, string PromptVersion, AssembleeHearingSelection[] Sections)
+    private sealed record Approval(string Sha256, string Reference, string PromptVersion, AssembleeHearingSelection[] Sections,
+        AssembleeHearingCorrection[]? Corrections)
     {
         public bool IncludesLists => Sections.Any(section => section.Lists is { Count: > 0 });
         public bool IncludesNotes => Sections.Any(section => section.Notes is { Count: > 0 });
     }
-    private sealed record Prepared(ObservationDocument Document, OpenAiRequest Request, byte[] Fingerprint);
+    private sealed record Prepared(ObservationDocument Document, OpenAiRequest Request, byte[] Fingerprint, string ReuseKey);
     private sealed record ReadingParagraph([property: JsonPropertyName("paragraph")] int Number,
         [property: JsonPropertyName("text")] string Text,
         [property: JsonPropertyName("section"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Section,

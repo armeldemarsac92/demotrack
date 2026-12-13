@@ -10,7 +10,8 @@ internal static class AssembleeHearingObservations
     private const string MappingVersion = "rules:7";
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
-    public static ObservationSnapshot BuildSnapshot(AssembleeHearingReportRead result, string? analysisContract = null)
+    public static ObservationSnapshot BuildSnapshot(AssembleeHearingReportRead result, string? analysisContract = null,
+        IReadOnlyDictionary<string, string>? previousPositionKeys = null)
     {
         var (report, source, affiliations) = result;
         var document = ReadDocument(report, source, analysisContract);
@@ -26,7 +27,7 @@ internal static class AssembleeHearingObservations
             var normalizedRole = ObservationNames.Normalize(affiliation.Role);
             var organizationKey = $"{report.Key}:organization:{organizationHash}";
             var personKey = $"{report.Key}:person:{organizationHash}:{nameHash}";
-            var positionKey = $"{report.Key}:affiliation:{organizationHash}:{nameHash}:{Hash(normalizedRole)}";
+            var positionKey = PositionKey(report.Key, organizationHash, nameHash, normalizedRole);
             if (!positions.Add(positionKey))
                 continue;
 
@@ -45,7 +46,14 @@ internal static class AssembleeHearingObservations
                     organizationKey, affiliation.Organization, "documented_organization", "unknown", null, [], []));
             }
 
-            observations.Add(new PositionObservation(evidence, personKey, organizationKey, affiliation.Role,
+            var positionEvidence = previousPositionKeys?.TryGetValue(positionKey, out var previousKey) == true
+                ? evidence with
+                {
+                    ExternalId = previousKey,
+                    WithdrawalKeys = [.. evidence.WithdrawalKeys!, new("observation", positionKey, CarryForward: true)]
+                }
+                : evidence;
+            observations.Add(new PositionObservation(positionEvidence, personKey, organizationKey, affiliation.Role,
                 ProfessionalAffiliation.PositionKind(normalizedRole), "unknown", affiliation.EffectiveFrom, affiliation.EffectiveTo,
                 EffectiveFromPrecision: affiliation.EffectiveFrom is not null ? "day" : null,
                 EffectiveToPrecision: affiliation.EffectiveTo is not null ? "day" : null, SourcePublishedOn: publishedOn,
@@ -57,6 +65,50 @@ internal static class AssembleeHearingObservations
             NoMinimumCoverage, PublicationScope: report.Key,
             DocumentWithdrawalAliases: analysisContract is not null ? [document.Url] : null);
     }
+
+    internal static IReadOnlyDictionary<string, string>? MatchCorrections(AssembleeHearingReportRead result,
+        AssembleeHearingCorrection[] corrections)
+    {
+        if (corrections.Length == 0)
+            return null;
+
+        var proposed = result.Affiliations.ToLookup(affiliation => PositionKey(result.Report.Key,
+            Hash(ObservationNames.Normalize(affiliation.Organization)), Hash(ObservationNames.Normalize(affiliation.RawName)),
+            ObservationNames.Normalize(affiliation.Role)), StringComparer.Ordinal);
+        var authorizedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var matches = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var correction in corrections)
+        {
+            var previousName = ReadNameHash(result.Report.Key, correction.PreviousKey);
+            var correctedName = ReadNameHash(result.Report.Key, correction.CorrectedKey);
+            if (previousName is null || previousName != correctedName ||
+                !authorizedKeys.Add(correction.PreviousKey) || !authorizedKeys.Add(correction.CorrectedKey) ||
+                proposed.Contains(correction.PreviousKey) ||
+                proposed[correction.CorrectedKey].Take(2).ToArray() is not [var corrected] ||
+                PrimaryLocator(corrected.Locator) != correction.Locator)
+                return null;
+
+            matches.Add(correction.CorrectedKey, correction.PreviousKey);
+        }
+        return matches;
+    }
+
+    private static string? ReadNameHash(string reportKey, string key)
+    {
+        var prefix = $"{reportKey}:affiliation:";
+        if (!key.StartsWith(prefix, StringComparison.Ordinal))
+            return null;
+
+        var hashes = key[prefix.Length..].Split(':');
+        return hashes is [_, var name, _] && hashes.All(hash => hash.Length == 64 && hash.All(char.IsAsciiHexDigitLower))
+            ? name : null;
+    }
+
+    private static string PrimaryLocator(string locator) =>
+        locator.Split([" / organisme ", " / note "], 2, StringSplitOptions.None)[0];
+
+    private static string PositionKey(string reportKey, string organizationHash, string nameHash, string normalizedRole) =>
+        $"{reportKey}:affiliation:{organizationHash}:{nameHash}:{Hash(normalizedRole)}";
 
     internal static ObservationDocument ReadDocument(AssembleeHearingReport report, SourceDocument source,
         string? analysisContract)
@@ -72,3 +124,5 @@ internal static class AssembleeHearingObservations
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 }
+
+internal sealed record AssembleeHearingCorrection(string PreviousKey, string CorrectedKey, string Locator);
