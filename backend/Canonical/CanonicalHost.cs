@@ -1,0 +1,109 @@
+using Dapper;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal static class CanonicalHost
+{
+    public static async Task<int> RunAsync(string[] args)
+    {
+        if (args is ["worker"])
+            return await CanonicalWorker.RunAsync();
+
+        var runApi = args is [] or ["api"];
+        if (!runApi && (args is not (["migrate"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
+            || args.Any(string.IsNullOrWhiteSpace)))
+        {
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|rebuild <source>|withdraw <source> <document|observation>]");
+            return 2;
+        }
+
+        var builder = WebApplication.CreateBuilder();
+        Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
+        if (runApi)
+        {
+            builder.Services.AddApiServices();
+            builder.Services.AddSingleton<CanonicalReads>();
+        }
+
+        await using var app = builder.Build();
+        var token = app.Lifetime.ApplicationStopping;
+        await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
+        if (!runApi)
+            return await RunCommandAsync(args, app.Services.GetRequiredService<NpgsqlDataSource>(), token);
+
+        app.UseExceptionHandler();
+        app.UseRateLimiter();
+        app.MapOpenApi();
+        app.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));
+        app.MapGet("/health", async (NpgsqlDataSource dataSource, CancellationToken token) =>
+        {
+            try
+            {
+                await using var connection = await dataSource.OpenConnectionAsync(token);
+                await connection.ExecuteScalarAsync<int>(new CommandDefinition("SELECT 1", commandTimeout: 2, cancellationToken: token));
+                return Results.Ok(new { status = "ready" });
+            }
+            catch (NpgsqlException) when (!token.IsCancellationRequested)
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+        if (app.Configuration.GetValue("Canonical:PublishReads", true))
+            CanonicalReads.MapCanonicalReads(app);
+        await app.RunAsync();
+        return 0;
+    }
+
+    private static async Task<int> RunCommandAsync(string[] args, NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        if (args is ["rebuild", var source])
+            return await new IdentityProjection(dataSource).RebuildAsync(source, token) ? 0 : 1;
+
+        if (args is ["withdraw", var withdrawalSource, var scope])
+        {
+            var key = await Console.In.ReadLineAsync(token);
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                Console.Error.WriteLine("Fournir la clé de la source sur l’entrée standard.");
+                return 2;
+            }
+
+            await new SnapshotStore(dataSource).WithdrawAsync(withdrawalSource, scope, key, token);
+        }
+
+        return 0;
+    }
+
+    internal static void Configure(IHostApplicationBuilder builder, string service, int maxPoolSize, bool prepareReads = false)
+    {
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(ConnectionString(builder.Configuration, maxPoolSize, prepareReads)));
+        builder.Services.AddSingleton<PostgreSqlMigrator>();
+        Telemetry.Configure(builder, service);
+    }
+
+    private static string ConnectionString(IConfiguration configuration, int maxPoolSize, bool prepareReads)
+    {
+        var connectionString = configuration.GetConnectionString("Demotrack");
+        var settings = connectionString is not null ? new NpgsqlConnectionStringBuilder(connectionString) : new NpgsqlConnectionStringBuilder
+        {
+            Host = configuration["Postgres:Host"] ?? "localhost",
+            Port = configuration.GetValue("Postgres:Port", 5432),
+            Database = configuration["Postgres:Database"] ?? "demotrack",
+            Username = configuration["Postgres:Username"] ?? "demotrack",
+            Password = configuration["Postgres:Password"]
+                ?? throw new InvalidOperationException("Configurer Postgres__Password ou ConnectionStrings__Demotrack.")
+        };
+        if (!settings.ShouldSerialize("Maximum Pool Size"))
+            settings.MaxPoolSize = configuration.GetValue("Postgres:MaxPoolSize", maxPoolSize);
+        if (prepareReads && !settings.ShouldSerialize("Max Auto Prepare"))
+        {
+            settings.MaxAutoPrepare = 32;
+            if (!settings.ShouldSerialize("Auto Prepare Min Usages"))
+                settings.AutoPrepareMinUsages = 2;
+        }
+        return settings.ConnectionString;
+    }
+}

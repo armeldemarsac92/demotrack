@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical.Messaging;
@@ -112,6 +113,38 @@ internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
             WHERE event_id = @EventId AND status = 'pending' AND lease_token = @LeaseToken
                 AND available_at > statement_timestamp()
             """, new { claim.EventId, claim.LeaseToken }, cancellationToken: cancellationToken));
+    }
+
+    public async Task RecordProjectionFailureAsync(ObservationBatchAccepted message, long generation,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var parameters = new
+        {
+            message.EventId,
+            message.ImportId,
+            message.Source,
+            message.Revision,
+            message.ContractVersion,
+            ObservationBatchAccepted.EventType,
+            Generation = generation,
+            IdentityProjection.ConsumerName
+        };
+        await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE events.outbox AS outbox
+            SET status = 'published', published_at = coalesce(outbox.published_at, statement_timestamp()),
+                lease_token = NULL, failed_at = NULL, last_failure = NULL,
+                projection_failed_at = statement_timestamp()
+            FROM events.event_journal AS journal
+            WHERE outbox.event_id = @EventId AND journal.event_id = outbox.event_id
+                AND (journal.import_id, journal.source, journal.revision, journal.contract_version, journal.event_type) =
+                    (@ImportId, @Source, @Revision, @ContractVersion, @EventType)
+                AND outbox.projection_generation = @Generation AND outbox.projection_failed_at IS NULL
+                AND NOT EXISTS (
+                    SELECT FROM events.consumer_receipts AS receipt
+                    WHERE receipt.consumer_name = @ConsumerName AND receipt.event_id = outbox.event_id
+                )
+            """, parameters, cancellationToken: cancellationToken));
     }
 }
 

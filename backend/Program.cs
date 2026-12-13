@@ -1,32 +1,18 @@
-using System.Threading.RateLimiting;
 using Demotrack;
 using Demotrack.Canonical;
 using Demotrack.Events;
 using Demotrack.Graph;
 using Demotrack.Ingestion;
 using Demotrack.Workers;
-using MassTransit.Logging;
 using Neo4j.Driver;
-using Npgsql;
-using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
-var builder = WebApplication.CreateBuilder();
-if (args is ["canonical", "migrate"])
-{
-    var postgres = builder.Configuration.GetConnectionString("Demotrack")
-        ?? throw new InvalidOperationException("Configurer ConnectionStrings__Demotrack.");
-    await using var dataSource = NpgsqlDataSource.Create(postgres);
-    await new PostgreSqlMigrator(dataSource).ApplyAsync(CancellationToken.None);
-    return 0;
-}
+if (args is ["canonical", .. var canonicalArgs])
+    return await CanonicalHost.RunAsync(canonicalArgs);
 
-var consoleTelemetry = builder.Configuration.GetValue<bool>("Telemetry:Console");
-var otlpTelemetry = !string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
-builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
-builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.None);
+var builder = WebApplication.CreateBuilder();
+Telemetry.Configure(builder, "demotrack");
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(_ =>
 {
@@ -111,36 +97,7 @@ foreach (var source in new[]
     if (source is HatvpParliamentReferences.ClientName or GraphStore.HatvpBodaccSource or EcologieBiographyConnector.Source or EntrepriseConnector.Source)
         sourceClient.RemoveAllLoggers();
 }
-builder.Services.AddOpenApi();
-builder.Services.AddProblemDetails();
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
-        RateLimitPartition.GetConcurrencyLimiter(
-            "public-api", _ => new ConcurrencyLimiterOptions { PermitLimit = 16, QueueLimit = 4 }));
-});
-builder.Services.AddOpenTelemetry().ConfigureResource(resource => resource.AddService("demotrack"))
-    .WithTracing(tracing =>
-    {
-        tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation()
-            .AddSource(Telemetry.Name, DiagnosticHeaders.DefaultListenerName)
-            .AddProcessor(new HttpUrlRedaction());
-        if (consoleTelemetry) tracing.AddConsoleExporter();
-        if (otlpTelemetry) tracing.AddOtlpExporter();
-    })
-    .WithMetrics(metrics =>
-    {
-        metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddMeter(Telemetry.Name);
-        if (consoleTelemetry) metrics.AddConsoleExporter();
-        if (otlpTelemetry) metrics.AddOtlpExporter();
-    });
-builder.Logging.AddOpenTelemetry(options =>
-{
-    options.IncludeScopes = true;
-    if (consoleTelemetry) options.AddConsoleExporter();
-    if (otlpTelemetry) options.AddOtlpExporter();
-});
+builder.Services.AddApiServices();
 
 await using var app = builder.Build();
 
