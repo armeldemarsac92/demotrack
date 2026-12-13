@@ -17,14 +17,13 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
 {
     internal const string Source = "bodacc";
     internal const string CatalogueUrl = "https://www.bodacc.fr/explore/dataset/annonces-commerciales/";
-    internal static string[] EligibilityTitles => HatvpBodaccTitles.Eligible;
     public string Kind => Source;
 
     // The overlap is guaranteed even when the HATVP dates only specify a month or year.
     internal const string EligibleMandates = """
         SELECT mandate.position_key AS PositionKey, mandate.position_observation_id AS PositionObservationId,
                mandate.batch_id, mandate.request_hash, person.given_name AS GivenName, person.family_name AS FamilyName,
-               organization.display_name AS OrganizationName, role.title AS Title,
+               organization.display_name AS OrganizationName, title_alias.canonical_title AS Title,
                bounds.from_day AS FromDay, bounds.through_day AS ThroughDay,
                to_char(role.effective_from, CASE role.effective_from_precision
                    WHEN 'year' THEN 'YYYY' WHEN 'month' THEN 'YYYY-MM' ELSE 'YYYY-MM-DD' END) AS DeclaredStart,
@@ -32,6 +31,7 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
                    WHEN 'year' THEN 'YYYY' WHEN 'month' THEN 'YYYY-MM' ELSE 'YYYY-MM-DD' END) AS DeclaredEnd
         FROM ingestion.current_hatvp_bodacc_position AS mandate
         JOIN ingestion.position_observation AS role ON role.observation_id = mandate.position_observation_id
+        JOIN ingestion.bodacc_mandate_title_alias AS title_alias ON title_alias.normalized_title = lower(btrim(role.title))
         JOIN ingestion.person_observation AS person ON person.observation_id = mandate.person_observation_id
         JOIN ingestion.organization_observation AS organization ON organization.observation_id = mandate.organization_observation_id
         JOIN ingestion.declaration_observation AS filing ON filing.observation_id = mandate.declaration_observation_id
@@ -53,10 +53,24 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
                 THEN least(role.effective_to, declared.filed_day::date)
             END AS through_day
         ) AS bounds
-        WHERE lower(btrim(role.title)) = ANY (@titles)
-          AND role.effective_from_precision IS NOT NULL AND role.effective_to_precision IS NOT NULL
+        WHERE role.effective_from_precision IS NOT NULL AND role.effective_to_precision IS NOT NULL
           AND btrim(person.given_name) <> '' AND btrim(person.family_name) <> '' AND btrim(organization.display_name) <> ''
           AND bounds.from_day > DATE '0001-01-01' AND bounds.from_day < bounds.through_day AND bounds.through_day <= @today
+        """;
+
+    private const string EligibleClaim = $"""
+        SELECT eligible.PositionObservationId, eligible.GivenName, eligible.FamilyName, eligible.OrganizationName,
+               eligible.Title, eligible.FromDay, eligible.ThroughDay, eligible.DeclaredStart, eligible.DeclaredEnd
+        FROM ingestion.source AS active
+        JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
+            (active.key, '', active.revision)
+        JOIN ingestion.observation AS observed ON (observed.batch_id, observed.external_id) = (batch.id, @RequestKey)
+        CROSS JOIN LATERAL (
+            SELECT * FROM ({EligibleMandates}) AS candidate
+            WHERE (candidate.PositionObservationId, candidate.batch_id) = (observed.id, observed.batch_id)
+            OFFSET 0
+        ) AS eligible
+        WHERE active.key = 'hatvp';
         """;
 
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
@@ -69,10 +83,7 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
         await using (var connection = await dataSource.OpenConnectionAsync(token))
         {
             using var state = await connection.QueryMultipleAsync(new CommandDefinition($"""
-                SELECT PositionObservationId, GivenName, FamilyName, OrganizationName, Title, FromDay, ThroughDay,
-                       DeclaredStart, DeclaredEnd
-                FROM ({EligibleMandates}) AS eligible
-                WHERE eligible.PositionKey = @RequestKey;
+                {EligibleClaim}
                 SELECT document.external_id AS "Id", document.published_on AS "PublishedOn"
                 FROM ingestion.source_scope AS scope
                 JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
@@ -81,7 +92,7 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
                 JOIN ingestion.document AS document ON document.id = notice.document_id
                 WHERE scope.source = 'bodacc' AND scope.scope = @RequestKey AND document.published_on IS NOT NULL;
                 SELECT knowledge.document_analysis_withdrawn('bodacc', NULL, @RequestKey, NULL, NULL, NULL, NULL)
-                """, new { claim.RequestKey, titles = EligibilityTitles, today },
+                """, new { claim.RequestKey, today },
                 commandTimeout: 2, cancellationToken: token));
             mandate = await state.ReadSingleOrDefaultAsync<MandateRow>();
             prior = (await state.ReadAsync<NoticeEdition>()).ToArray();
@@ -105,7 +116,7 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
             }
 
             var input = await BiographyBodaccEvidence.CollectMandateAsync(client, clock, mandate.GivenName, mandate.FamilyName,
-                mandate.OrganizationName, HatvpBodaccTitles.Normalize(mandate.Title), mandate.FromDay, mandate.ThroughDay,
+                mandate.OrganizationName, mandate.Title, mandate.FromDay, mandate.ThroughDay,
                 mandate.DeclaredStart, mandate.DeclaredEnd, token);
             if (input is null || input.Excerpts is { Count: < 2 })
                 return claim.ResumeResponse ? RecoveryInputChanged() : await PublishAsync(default, token);

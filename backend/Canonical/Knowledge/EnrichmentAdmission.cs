@@ -39,7 +39,9 @@ internal static class EnrichmentAdmission
                     LIMIT 1
                 ) AS eligible
                 WHERE role.batch_id = @ImportId AND role.position_kind = 'management'
-                  AND lower(btrim(role.title)) = ANY(@titles) AND NOT EXISTS (
+                  -- Limit the batch scan to matching roles before checking their projected identities.
+                  AND lower(btrim(role.title)) = ANY (ARRAY(SELECT normalized_title FROM ingestion.bodacc_mandate_title_alias))
+                  AND NOT EXISTS (
                     SELECT FROM ingestion.source_scope AS scope
                     JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
                         = (scope.source, scope.scope, scope.revision)
@@ -77,7 +79,7 @@ internal static class EnrichmentAdmission
             {
                 message.ImportId, message.Revision, previousRevision,
                 AdmissionEventId = rebuild ? (Guid?)null : message.EventId,
-                titles = CanonicalBodaccMandates.EligibilityTitles, today = DateOnly.FromDateTime(DateTime.UtcNow)
+                today = DateOnly.FromDateTime(DateTime.UtcNow)
             },
             transaction, cancellationToken: token));
     }
