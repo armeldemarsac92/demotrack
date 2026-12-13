@@ -21,7 +21,6 @@ internal sealed class BercyBiographyAnalysisEnrichment(BercyBiographyConnector c
     private static readonly TimeZoneInfo Paris = TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris");
 
     public string Kind => Source;
-    internal bool HasAuthorizations => configuration.GetSection(Approvals).GetChildren().Any();
 
     public async Task<SnapshotResult> QueueAsync(CollectionLease? lease, CancellationToken token)
     {

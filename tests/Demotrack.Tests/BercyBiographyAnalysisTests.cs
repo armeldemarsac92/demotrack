@@ -40,12 +40,7 @@ public sealed class BercyBiographyAnalysisTests
             await new PostgreSqlMigrator(dataSource).ApplyAsync(default);
             await using var database = await dataSource.OpenConnectionAsync();
             var http = new Fixture();
-            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Canonical:MobilityReadingPilot:Region"] = "Global",
-                ["Canonical:MobilityReadingPilot:ProjectId"] = "proj_bercy_fixture",
-                ["OPENAI_API_KEY"] = "fixture"
-            }).Build();
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
             var services = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(configuration).AddSingleton(dataSource);
             CanonicalApi.RegisterServices(services, configuration);
             services.AddSingleton<IHttpClientFactory>(http);
@@ -55,15 +50,37 @@ public sealed class BercyBiographyAnalysisTests
             var enrichment = app.GetRequiredService<CanonicalEnrichment>();
             var bercy = Assert.Single(app.GetServices<IEnrichmentProvider>(), candidate => candidate.Kind == Source);
 
-            var original = await imports.ImportAsync(Source, "", default);
+            var connector = app.GetRequiredService<BercyBiographyConnector>();
+            var (items, received) = await connector.CaptureAsync(default);
+            var existing = items[0];
+            var collectedAt = new DateTimeOffset(2025, 1, 4, 8, 0, 0, TimeSpan.Zero);
+            var profile = BercyBiographyConnectorTests.HistoricalAppointment(existing, collectedAt,
+                "atelier-des-etudes", "Atelier des Études");
+            var snapshot = CanonicalBiographyObservations.Build(Source, new BiographyCollection([profile], received),
+                collectedAt, BercyBiographyConnector.Producer, "Communiqués", BercyBiographyConnector.Index.AbsoluteUri, "", default);
+            var appointment = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+            Assert.Equal(new DateOnly(2025, 1, 2), appointment.Evidence.ObservedOn);
+            Assert.Equal(new DateOnly(2025, 1, 3), appointment.EffectiveFrom);
+            Assert.Equal(collectedAt, appointment.Evidence.Document!.CollectedAt);
+            var original = await app.GetRequiredService<SnapshotStore>().AcceptAsync(snapshot, default);
             Assert.Equal("accepted", original.Outcome);
             await ProjectAsync(original.BatchId!.Value, original.Revision);
             var prior = Assert.Single(await ProofsAsync());
+            Assert.Equal(new Proof("biographies:position:bercy-nomination-1:nomination", "directrice générale",
+                "RSS, item 1, content:encoded, Paragraphe de nomination du communiqué", "2025-01-03", existing.Sha256), prior);
 
-            var connector = app.GetRequiredService<BercyBiographyConnector>();
-            var (items, _) = await connector.CaptureAsync(default);
-            Approve(items[0]);
+            var pending = await imports.ImportAsync(Source, "", default);
+            Assert.Equal("transfer-pending", pending.Outcome);
+            Assert.Null(pending.BatchId);
+            Assert.Equal(prior, Assert.Single(await ProofsAsync()));
+
+            configuration["Canonical:MobilityReadingPilot:Region"] = "Global";
+            configuration["Canonical:MobilityReadingPilot:ProjectId"] = "proj_bercy_fixture";
+            configuration["OPENAI_API_KEY"] = "fixture";
+            Approve(existing);
             Assert.Equal("transfer-pending", (await imports.ImportAsync(Source, "", default)).Outcome);
+            Assert.Equal(prior, Assert.Single(await ProofsAsync()));
+            Assert.Null(await RunAsync());
             Assert.Equal(0, http.Calls);
 
             foreach (var publication in items.Skip(1))

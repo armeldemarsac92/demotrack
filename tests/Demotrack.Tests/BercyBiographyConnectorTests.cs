@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Xml.Linq;
 using Dapper;
@@ -16,7 +17,7 @@ public sealed class BercyBiographyConnectorTests
     private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
 
     [Fact]
-    public async Task CapturesOfficialNoticeOutsideTheLegacyHeadingWithOriginalParagraphNumbers()
+    public async Task CapturesVisibleTextWithOriginalParagraphNumbers()
     {
         var notice = Notice(1, "Archives", """
             <p><strong>Le ministère annonce la composition du conseil.</strong></p>
@@ -45,66 +46,21 @@ public sealed class BercyBiographyConnectorTests
             new BercyBiographyConnector.Paragraph(3, "Alice Martin rejoint le conseil d'orientation le 1er mars."),
             new BercyBiographyConnector.Paragraph(4, "Conseil scientifique\nRenouvellement\nEntrée en fonction\nCalendrier")
         ], publication.Paragraphs);
-        await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadAsync(CancellationToken.None));
     }
 
     [Fact]
-    public async Task ReadsDocumentedEmployersAndUsesTheSameKeyForAnAttestedAbbreviation()
+    public async Task ExcludesNoticesWithoutAnOfficialPublicationIdAndPermalink()
     {
-        var connector = Connector(
-            Notice(1, "Atelier des Études", Appointment("Atelier des Études")),
-            Notice(2, "AE", Appointment("Atelier des études (AE)")),
-            Notice(3, "Ministère des Territoires", Appointment("Ministère des Territoires")));
+        var unofficialId = Notice(1, "Archives", Appointment("Archives"));
+        unofficialId.Element("guid")!.Value = "https://example.com/?p=1";
+        var unofficialPermalink = Notice(2, "Archives", Appointment("Archives"));
+        unofficialPermalink.Element("link")!.Value = "https://presse.economie.gouv.fr.example.com/annonce-2/";
+        var official = Notice(3, "Archives", Appointment("Archives"));
 
-        var collection = await connector.ReadAsync(CancellationToken.None);
-        Assert.Equal(3, collection.Profiles.Count);
-        var positions = collection.Profiles.Select(profile => Assert.Single(profile.Positions)).ToArray();
-        Assert.All(positions, position =>
-        {
-            Assert.Equal("nomination", position.Id);
-            Assert.Equal("2025-01-03", position.StartsAt);
-        });
-        Assert.Equal("Atelier des Études", positions[0].OrganizationName);
-        Assert.Equal("Atelier des études", positions[1].OrganizationName);
-        Assert.Equal(positions[0].OrganizationId, positions[1].OrganizationId);
-        Assert.Equal("unknown", positions[0].Sector);
-        Assert.Equal("public", positions[2].Sector);
-    }
+        var (publications, received) = await Connector(unofficialId, unofficialPermalink, official).CaptureAsync(default);
 
-    [Theory]
-    [InlineData("AT", "<p>Alice Martin est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025.</p>")]
-    [InlineData("Paris", "<p>Alice Martin est nommée directrice générale de Atelier de la Transition (Paris) à compter du 3 janvier 2025.</p>")]
-    [InlineData("Atelier de la Transition", "<p hidden>Alice Martin est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025.</p>")]
-    [InlineData("Atelier de la Transition", "<p style='margin: 0cm 0cm 8pt'>Alice Martin est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025.</p>")]
-    [InlineData("Atelier de la Transition", "<p><u>Alice Martin</u> est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025.<br><a href='/contact/'>Contact</a></p>")]
-    [InlineData("Atelier de la Transition", "<p>Alice Martin est nommée directrice générale de Atelier de la Transition.</p>")]
-    [InlineData("Direction des estuaires et Institut des marais", "<p>Alice Martin est nommée directrice générale de Direction des estuaires et Institut des marais à compter du 3 janvier 2025.</p>")]
-    [InlineData("ressources humaines", "<p>Alice Martin est nommée directrice générale de ressources humaines à compter du 3 janvier 2025.</p>")]
-    [InlineData("Atelier de la Transition", "<p>Alice Martin est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025. Alice Martin est nommée directrice générale de Atelier des Territoires à compter du 3 janvier 2025.</p>")]
-    public async Task OmitsNoticesWithoutVisibleAndConsistentDatedEmployerEvidence(string heading, string editorial)
-    {
-        var connector = Connector(Notice(1, heading, editorial));
-
-        await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadAsync(CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task OmitsANoticeWithConflictingAppointmentClausesForTheSameRole()
-    {
-        var connector = Connector(Notice(1, "Atelier de la Transition",
-            Appointment("Atelier de la Transition") + Appointment("Atelier des Territoires")));
-
-        await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadAsync(CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task AcceptsAShortLabelSpelledOutAsAnAdministrativeBodyInTheNotice()
-    {
-        var connector = Connector(Notice(1, "Archives", Appointment("Archives") +
-            "<p>Le 1<sup>er</sup> mars, elle a rejoint la direction générale des Archives (DGA).</p>"));
-
-        var collection = await connector.ReadAsync(CancellationToken.None);
-        Assert.Equal("direction générale des Archives", Assert.Single(Assert.Single(collection.Profiles).Positions).OrganizationName);
+        Assert.Equal(3, received);
+        Assert.Equal("3", Assert.Single(publications).ExternalId);
     }
 
     [PostgreSqlFact]
@@ -129,7 +85,7 @@ public sealed class BercyBiographyConnectorTests
             var snapshots = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
             var source = BercyBiographyConnector.Source;
-            var collectedAt = DateTimeOffset.UtcNow;
+            var collectedAt = new DateTimeOffset(2025, 1, 4, 8, 0, 0, TimeSpan.Zero);
             ObservationSnapshot Snapshot(BiographyCollection collection)
             {
                 collectedAt = collectedAt.AddSeconds(1);
@@ -150,20 +106,30 @@ public sealed class BercyBiographyConnectorTests
             Task<IEnumerable<string>> PublicEmployers() => connection.QueryAsync<string>(
                 "SELECT display_name FROM read_model.identity WHERE source = @source AND kind = 'organization'", new { source });
 
-            var original = Snapshot(await Connector(Notice(1, "Atelier des Études", Appointment("Atelier des Études"))).ReadAsync(token));
+            const string former = "Atelier des Études";
+            var (originalPublications, originalReceived) = await Connector(Notice(1, former, Appointment(former))).CaptureAsync(token);
+            var originalPublication = Assert.Single(originalPublications);
+            var originalProfile = HistoricalAppointment(originalPublication, collectedAt, "atelier-des-etudes", former);
+            var original = Snapshot(new BiographyCollection([originalProfile], originalReceived));
             await AcceptAndProject(original);
             var formerKey = Assert.Single(original.Observations.OfType<OrganizationObservation>()).SourceEntityId;
-            var corrected = await Connector(Notice(1, "Atelier du Littoral", Appointment("Atelier du Littoral"))).ReadAsync(token);
+            const string employer = "Atelier du Littoral";
+            var (updatedPublications, updatedReceived) = await Connector(Notice(1, employer, Appointment(employer))).CaptureAsync(token);
+            var updatedPublication = Assert.Single(updatedPublications);
+            Assert.Equal(originalPublication.ExternalId, updatedPublication.ExternalId);
+            Assert.Equal(originalPublication.Url, updatedPublication.Url);
+            Assert.NotEqual(originalPublication.Sha256, updatedPublication.Sha256);
+            var profile = HistoricalAppointment(updatedPublication, collectedAt, "atelier-du-littoral", employer);
+            var corrected = new BiographyCollection([profile], updatedReceived);
             await AcceptAndProject(Snapshot(corrected));
             Assert.Single(await PublicPositions());
-            Assert.Equal("Atelier du Littoral", Assert.Single(await PublicEmployers()));
+            Assert.Equal(employer, Assert.Single(await PublicEmployers()));
 
             await connection.ExecuteAsync("INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@source, 'observation', @formerKey)",
                 new { source, formerKey });
             Assert.Empty(await PublicPositions());
             Assert.Empty(await PublicEmployers());
 
-            var profile = Assert.Single(corrected.Profiles);
             var appointment = Assert.Single(profile.Positions);
             const string secondTitle = "Direction des études";
             const string thirdTitle = "Conseil scientifique";
@@ -171,7 +137,7 @@ public sealed class BercyBiographyConnectorTests
             var third = appointment with { Id = "conseil", Title = thirdTitle, OrganizationId = "observatoire", OrganizationName = "Observatoire" };
             await AcceptAndProject(Snapshot(corrected with { Profiles = [profile with { Positions = [appointment, second, third] }] }));
             Assert.Equal([thirdTitle, secondTitle], await PublicPositions());
-            Assert.Contains("Atelier du Littoral", await PublicEmployers());
+            Assert.Contains(employer, await PublicEmployers());
         }
         finally
         {
@@ -185,7 +151,20 @@ public sealed class BercyBiographyConnectorTests
         var rss = new XElement("rss", new XElement("channel",
             new XElement(atom + "link", new XAttribute("rel", "self"),
                 new XAttribute("href", BercyBiographyConnector.Index.AbsoluteUri)), notices));
-        return new BercyBiographyConnector(new Feed(rss.ToString()), TimeProvider.System);
+        return new BercyBiographyConnector(new Feed(rss.ToString()));
+    }
+
+    internal static BiographyProfile HistoricalAppointment(BercyBiographyConnector.Publication publication,
+        DateTimeOffset collectedAt, string employerId, string employer)
+    {
+        var id = $"bercy-nomination-{publication.ExternalId}";
+        var document = new SourceDocument($"{BercyBiographyConnector.Source}:{id}:{publication.Sha256}",
+            BercyBiographyConnector.Producer, "Communiqués de nomination", publication.ExternalId,
+            publication.Url, publication.Title, collectedAt.ToString("O"),
+            publication.PublishedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), publication.ExternalId, "", publication.Sha256);
+        var position = new BiographyPosition("nomination", employerId, employer, "Organisme", "directrice générale", "unknown",
+            "2025-01-03", null, "Paragraphe de nomination du communiqué") { Kind = "management" };
+        return new BiographyProfile(id, "Alice", "Martin", document, null, [position]);
     }
 
     private static XElement Notice(int id, string employer, string editorial)

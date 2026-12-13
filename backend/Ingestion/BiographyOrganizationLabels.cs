@@ -10,21 +10,6 @@ internal static partial class BiographyOrganizationLabels
     private const string PlaceName = PlaceWord + @"(?:(?:[‐‑-](?:(?:de|du|des|la|le|les)[‐‑-])?| | (?:de |du |des |de la |d['’]))" + PlaceWord + @")*";
     private static readonly char[] LabelSeparators = [' ', ',', '\'', '’', '-', '‐', '‑', '&'];
 
-    internal static (string Name, string? Abbreviation)? ReadAppointmentLabel(string value)
-    {
-        if (value.Length is < 2 or > 180 || AmbiguousOrganizationLabel().IsMatch(value))
-            return null;
-
-        var label = AppointmentLabel().Match(value);
-        if (!label.Success)
-            return null;
-
-        var name = label.Groups["name"].Value;
-        var abbreviation = label.Groups["abbreviation"];
-        return !abbreviation.Success || HasMatchingInitials(name, abbreviation.Value)
-            ? (name, abbreviation.Success ? abbreviation.Value : null) : null;
-    }
-
     // A geographic complement may qualify the employer. Return only the explicit name and acronym as evidence.
     internal static (string Name, string Acronym)? ReadExplicitAcronym(string observedLabel)
     {
@@ -48,10 +33,6 @@ internal static partial class BiographyOrganizationLabels
             .Select(word => word.Normalize(NormalizationForm.FormD)[0]));
         return string.Equals(abbreviation, initials, StringComparison.OrdinalIgnoreCase);
     }
-
-    [GeneratedRegex(@"\A(?<name>" + LabelWord + @"(?:(?:['‐‑-]|, | & | )" + LabelWord + @")*)(?: \((?<abbreviation>\p{L}{2,12})\))?\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex AppointmentLabel();
 
     [GeneratedRegex(@"\A(?<name>" + LabelWord + @"(?:(?:['’‐‑-]|, | & | )" + LabelWord + @")*) \((?<acronym>[A-Z][A-Z0-9]{1,11})\)" +
         @"(?: (?:de |du |des |d['’])" + PlaceName + @")?\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]

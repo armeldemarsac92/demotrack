@@ -7,20 +7,6 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class BercyBiographyObservations(BercyBiographyConnector connector, TimeProvider clock) : ISourceConnector
-{
-    public string SourceKey => BercyBiographyConnector.Source;
-
-    public async Task<ObservationSnapshot> ReadAsync(CancellationToken token)
-    {
-        var collectedAt = clock.GetUtcNow();
-        var collection = await connector.ReadAsync(token);
-        return CanonicalBiographyObservations.Build(SourceKey, collection, collectedAt, BercyBiographyConnector.Producer,
-            "Collection des communiqués vérifiables dans le flux RSS de nominations", BercyBiographyConnector.Index.AbsoluteUri,
-            license: "", token);
-    }
-}
-
 internal static class CanonicalBiographyObservations
 {
     public static bool IsSource(string source) =>
