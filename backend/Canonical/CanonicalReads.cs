@@ -1,0 +1,208 @@
+using System.Globalization;
+using System.Text;
+using Dapper;
+using Microsoft.AspNetCore.WebUtilities;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
+{
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private const int MaxEncodedKeyLength = 2048;
+
+    public static void MapCanonicalReads(WebApplication app)
+    {
+        var routes = app.MapGroup("/api/canonical");
+        routes.MapGet("/entities/{id:guid}", async (Guid id, CanonicalReads reads, CancellationToken token) =>
+        {
+            var entity = await reads.EntityAsync(id, token);
+            return entity is null ? Results.NotFound() : Results.Ok(entity);
+        });
+
+        routes.MapGet("/entities/{id:guid}/positions", async (Guid id, long? after, int? limit, CanonicalReads reads,
+            CancellationToken token) =>
+        {
+            if (after is < 0 || limit is < 1 or > 100)
+                return Results.BadRequest();
+
+            var size = limit ?? 25;
+            var rows = await reads.PositionsAsync(id, after ?? 0, size + 1, token);
+            return Results.Ok(new { items = rows.Take(size), next = rows.Count > size ? rows[size - 1].EvidenceId : (long?)null });
+        });
+
+        routes.MapGet("/sources/{id}", async (string id, CanonicalReads reads, HttpContext context, CancellationToken token) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var reference = ParseReference(id);
+            if (reference is null)
+                return Results.NotFound();
+
+            var evidence = await reads.EvidenceAsync(reference, token);
+            return evidence is null ? Results.NotFound() : Results.Ok(new
+            {
+                id,
+                evidence.Title,
+                evidence.Producer,
+                dataset = reference.Source,
+                evidence.ExternalId,
+                reference.ObservationKey,
+                evidence.Url,
+                evidence.Version,
+                evidence.License,
+                evidence.CollectedAt,
+                evidence.PublishedAt,
+                evidence.UpdatedAt,
+                evidence.ObservedAt,
+                evidence.Locator,
+                evidence.References,
+                nature = evidence.AssertionKind switch
+                {
+                    "official_record" => "administrative",
+                    "official_decision" => "official-act",
+                    "declaration" => "declaration",
+                    _ => "observation"
+                }
+            });
+        });
+    }
+
+    private static bool IsSourceKey(string source) =>
+        source.Length is >= 1 and <= 64 && source.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
+
+    private static PositionReference? ParseReference(string id)
+    {
+        if (id.Length > 2200 || id.Split(':') is not ["pg1", "position", var source, var version, var key]
+            || !IsSourceKey(source)
+            || !long.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out var revision) || revision <= 0 || version[0] == '0'
+            || key.Length is < 1 or > MaxEncodedKeyLength || key.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-')))
+            return null;
+
+        try
+        {
+            var bytes = WebEncoders.Base64UrlDecode(key);
+            if (WebEncoders.Base64UrlEncode(bytes) != key)
+                return null;
+
+            var observationKey = StrictUtf8.GetString(bytes);
+            return observationKey.Contains('\0') ? null : new PositionReference(source, revision, observationKey);
+        }
+        catch (Exception error) when (error is FormatException or DecoderFallbackException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleOrDefaultAsync<EntityDetail>(new CommandDefinition("""
+            SELECT identity.entity_id AS Id, identity.kind, identity.display_name AS Name, identity.source,
+                   identity.source_entity_id AS SourceId, identity.revision, evidence.assertion_kind AS AssertionKind,
+                   evidence.external_id AS ObservationKey, evidence.source_record_id AS SourceRecordId,
+                   evidence.locator, evidence.observed_on::text AS ObservedOn,
+                   document.producer, document.title AS Document, document.url AS DocumentUrl,
+                   document.external_id AS DocumentKey, document.version AS DocumentVersion,
+                   document.sha256 AS DocumentSha256, document.license, evidence.document_references AS OtherReferences,
+                   evidence.kind AS EvidenceKind, 'source_identity' AS IdentityState
+            FROM read_model.identity AS identity
+            JOIN knowledge.source_projection AS current ON (current.source, current.revision) = (identity.source, identity.revision)
+            JOIN ingestion.public_observation AS evidence ON evidence.id = identity.observation_id
+            JOIN ingestion.document AS document ON (document.source, document.id) = (identity.source, identity.document_id)
+            WHERE identity.entity_id = @id
+            """, new { id }, commandTimeout: 2, cancellationToken: token));
+    }
+
+    // Bind both participants before checking visibility. An observation id alone lets the
+    // planner evaluate identity restrictions across the whole corpus.
+    private const string VisiblePosition = """
+        FROM candidate
+        CROSS JOIN LATERAL (
+            SELECT * FROM read_model.position
+            WHERE (observation_id, person_id, organization_id) =
+                (candidate.id, candidate.person_id, candidate.organization_id)
+            LIMIT 1
+        ) AS position
+        JOIN knowledge.source_projection AS current ON (current.source, current.revision) = (position.source, position.revision)
+        JOIN ingestion.public_observation AS evidence ON evidence.id = position.observation_id
+        JOIN ingestion.document AS document ON (document.source, document.id) = (position.source, position.document_id)
+        JOIN read_model.projected_identity AS person ON (person.entity_id, person.source, person.revision) =
+            (position.person_id, position.source, position.revision)
+        JOIN read_model.projected_identity AS organization ON (organization.entity_id, organization.source, organization.revision) =
+            (position.organization_id, position.source, position.revision)
+        """;
+
+    private async Task<List<PositionDetail>> PositionsAsync(Guid id, long after, int limit, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return (await connection.QueryAsync<PositionDetail>(new CommandDefinition("""
+            WITH candidate AS MATERIALIZED (
+                SELECT observation_id AS id, person_id, organization_id
+                FROM read_model.projected_position
+                WHERE (person_id = @id OR organization_id = @id) AND observation_id > @after
+            )
+            SELECT position.observation_id AS EvidenceId, position.person_id AS PersonId,
+                   position.organization_id AS OrganizationId, position.title, position.position_kind AS PositionKind,
+                   position.temporal_status AS TemporalStatus, position.observed_on::text AS ObservedOn,
+                   position.effective_from::text AS EffectiveFrom, position.effective_to::text AS EffectiveTo,
+                   position.source, position.revision, position.assertion_kind AS AssertionKind,
+                   position.external_id AS ObservationKey, position.locator,
+                   document.producer, document.title AS Document, document.url AS DocumentUrl,
+                   document.external_id AS DocumentKey, document.version AS DocumentVersion,
+                   document.sha256 AS DocumentSha256, document.license, position.document_references AS OtherReferences,
+                   person.display_name AS PersonName, organization.display_name AS OrganizationName
+            """ + "\n" + VisiblePosition + "\n" + """
+            ORDER BY position.observation_id LIMIT @limit
+            """, new { id, after, limit }, commandTimeout: 2, cancellationToken: token))).AsList();
+    }
+
+    private async Task<DocumentaryEvidence?> EvidenceAsync(PositionReference reference, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleOrDefaultAsync<DocumentaryEvidence>(new CommandDefinition("""
+            WITH candidate AS MATERIALIZED (
+                SELECT observation.id, stored.person_id, stored.organization_id
+                FROM ingestion.batch AS batch
+                JOIN ingestion.observation AS observation ON (observation.batch_id, observation.external_id) = (batch.id, @ObservationKey)
+                JOIN read_model.projected_position AS stored ON (stored.observation_id, stored.source, stored.revision) =
+                    (observation.id, batch.source, batch.revision)
+                WHERE (batch.source, batch.revision) = (@Source, @Revision)
+            )
+            SELECT document.title, document.producer, document.external_id AS ExternalId,
+                   document.url, document.version, document.license, document.collected_at AS CollectedAt,
+                   document.published_on::text AS PublishedAt, document.provider_updated_at AS UpdatedAt,
+                   evidence.observed_on::text AS ObservedAt, evidence.locator,
+                   evidence.document_references AS References, evidence.assertion_kind AS AssertionKind
+            """ + "\n" + VisiblePosition, reference, commandTimeout: 2, cancellationToken: token));
+    }
+
+    private sealed record PositionReference(string Source, long Revision, string ObservationKey);
+
+    private sealed record EntityDetail(Guid Id, string Kind, string Name, string Source, string SourceId, long Revision,
+        string AssertionKind, string ObservationKey, string SourceRecordId, string Locator, string? ObservedOn,
+        string Producer, string Document, string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256,
+        string License, Array OtherReferences, string EvidenceKind, string IdentityState);
+
+    private sealed record PositionDetail(long EvidenceId, Guid PersonId, Guid OrganizationId, string Title,
+        string PositionKind, string TemporalStatus, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
+        string Source, long Revision, string AssertionKind, string ObservationKey, string Locator, string Producer, string Document,
+        string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,
+        Array OtherReferences, string PersonName, string OrganizationName)
+    {
+        public string? SourceReference
+        {
+            get
+            {
+                if (!IsSourceKey(Source) || Encoding.UTF8.GetByteCount(ObservationKey) > MaxEncodedKeyLength * 3 / 4)
+                    return null;
+
+                var key = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(ObservationKey));
+                return FormattableString.Invariant($"pg1:position:{Source}:{Revision}:{key}");
+            }
+        }
+    }
+
+    private sealed record DocumentaryEvidence(string Title, string Producer, string ExternalId, string Url, string Version,
+        string License, DateTime CollectedAt, string? PublishedAt, DateTime? UpdatedAt, string? ObservedAt, string Locator,
+        Array References, string AssertionKind);
+}

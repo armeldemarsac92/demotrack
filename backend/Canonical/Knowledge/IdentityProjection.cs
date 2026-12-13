@@ -69,6 +69,32 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         activity?.SetTag("demotrack.projection.applied", apply);
     }
 
+    public async Task<bool> RebuildAsync(string source, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        // Read the published revision after acquiring the same lock as delivery and withdrawal.
+        // An accepted edition can still be waiting for its first delivery.
+        await connection.ExecuteAsync(new CommandDefinition(
+            "SELECT revision FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE",
+            new { source }, transaction, cancellationToken: token));
+        var current = await connection.QuerySingleOrDefaultAsync<PublishedEdition>(new CommandDefinition("""
+            SELECT batch.id AS "ImportId", batch.source AS "Source", batch.revision AS "Revision"
+            FROM knowledge.source_projection AS current
+            JOIN ingestion.batch AS batch USING (source, revision)
+            WHERE current.source = @source
+            """, new { source }, transaction, cancellationToken: token));
+        if (current is null)
+            return false;
+
+        await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + PublishSnapshot, current,
+            transaction, cancellationToken: token));
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
+    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision);
+
     private const string WriteKnowledge = """
         WITH identity_keys AS (
             SELECT kind, source_entity_id,
