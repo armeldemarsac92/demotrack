@@ -1,11 +1,19 @@
+using Dapper;
 using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Xunit;
 
 namespace Demotrack.Tests;
 
 public sealed class AssembleeHearingObservationsTests
 {
+    private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -192,6 +200,164 @@ public sealed class AssembleeHearingObservationsTests
             AssembleeHearingObservations.MatchCorrections(result, [correction]));
         Assert.False(AssembleeHearingObservations.MatchRetirements(result, [split], corrections));
         Assert.False(AssembleeHearingObservations.MatchRetirements(result, [split, split with { PreviousKey = anotherPreviousKey }], null));
+    }
+
+    [PostgreSqlFact]
+    public async Task ReviewedSplitResolvesOnePersonUntilTheParentIsWithdrawn()
+    {
+        var fixture = Report();
+        var previous = Assert.Single(fixture.Affiliations);
+        var first = previous with { Role = "juriste" };
+        var second = previous with { Role = "membre du conseil", Organization = "Agence fictive", Locator = previous.Locator + " / note 1" };
+        var extraRole = first with { Role = "membre du comité" };
+        var otherPrevious = previous with { Organization = second.Organization };
+        var otherFirst = first with { Role = "secrétaire" };
+        var otherSecond = second with { Role = "trésorier" };
+        var otherExtraRole = first with { Role = "membre du collège" };
+        var unreviewed = first with { Organization = "Bureau fictif" };
+        var successors = new[] { first, second, extraRole }.Select(role => PositionKey(fixture, role)).ToArray();
+        AssembleeHearingRetirement[] splits =
+        [
+            new(PositionKey(fixture, previous), previous.Locator, successors),
+            new(PositionKey(fixture, otherPrevious), otherPrevious.Locator,
+                new[] { otherFirst, otherSecond, otherExtraRole }.Select(role => PositionKey(fixture, role)).ToArray())
+        ];
+        var parentKeys = splits.Select(split => split.PreviousKey).ToArray();
+        var revised = AssembleeHearingObservations.BuildSnapshot(fixture with
+        {
+            Document = fixture.Document with { CollectedAt = "2024-11-02T10:01:00Z" },
+            Affiliations = [otherFirst, first, otherSecond, second, otherExtraRole, extraRole, unreviewed]
+        }, "reviewed-split-test", retirements: splits);
+
+        var token = CancellationToken.None;
+        SqlMapper.AddTypeHandler(new PostgreSqlDateHandler());
+        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
+        {
+            Database = "demotrack_assembly_split_" + Guid.NewGuid().ToString("N"),
+            Pooling = false
+        };
+        await using var admin = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(settings.ConnectionString)
+            { Database = "postgres" }.ConnectionString);
+        await admin.OpenAsync(token);
+        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+            await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            var snapshots = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var maintenance = new CanonicalMaintenance(dataSource, projection, NullLogger<CanonicalMaintenance>.Instance);
+            var source = revised.Source;
+
+            async Task<Guid> PublishAsync(ObservationSnapshot snapshot)
+            {
+                var accepted = await snapshots.AcceptAsync(snapshot, token);
+                Assert.Equal("accepted", accepted.Outcome);
+                var batch = accepted.BatchId!.Value;
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, source, accepted.Revision), token);
+                return batch;
+            }
+
+            var batch = await PublishAsync(AssembleeHearingObservations.BuildSnapshot(fixture with { Affiliations = [previous, otherPrevious] }));
+            // These are the archived markers written by reviewed split admission.
+            foreach (var split in splits)
+            {
+                var retired = $"assembly-hearing-retirement:{revised.Document.Sha256}:{split.PreviousKey}";
+                await connection.ExecuteAsync("""
+                    INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id, carry_forward)
+                    SELECT parent.id, 'observation', marker, false
+                    FROM ingestion.observation AS parent CROSS JOIN unnest(@markers) AS marker
+                    WHERE (parent.batch_id, parent.external_id) = (@batch, @PreviousKey);
+                    INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@source, 'observation', @retired);
+                    """, new
+                    {
+                        batch, split.PreviousKey, source, retired,
+                        markers = split.Successors!.Select(key => $"assembly-hearing-split:{revised.Document.Sha256}:{key}")
+                            .Append(retired).ToArray()
+                    });
+            }
+            await PublishAsync(revised);
+
+            var positions = (await connection.QueryAsync<(string Key, Guid Person, Guid Organization)>(
+                "SELECT external_id, person_id, organization_id FROM read_model.position WHERE source = @source", new { source }))
+                .ToDictionary(position => position.Key);
+            Assert.Equal(7, positions.Count);
+            Assert.Equal(positions[successors[0]].Person, positions[successors[2]].Person);
+            Assert.NotEqual(positions[successors[0]].Organization, positions[successors[1]].Organization);
+            var firstPerson = positions[successors[0]].Person;
+            var secondPerson = positions[successors[1]].Person;
+            Assert.NotEqual(firstPerson, secondPerson);
+            // Both reviewed groups name the same people and prefer opposite anchors.
+            var anchor = new[] { firstPerson, secondPerson }.Min();
+            var alias = anchor == firstPerson ? secondPerson : firstPerson;
+            var unrelated = positions[PositionKey(fixture, unreviewed)].Person;
+
+            Task<Guid> AnchorAsync(Guid person, NpgsqlTransaction? transaction = null) => connection.QuerySingleAsync<Guid>(
+                "SELECT read_model.identity_anchor(@person)", new { person }, transaction);
+            const string proofCount = "SELECT count(*) FROM read_model.reviewed_assembly_hearing_identity_proof";
+            Assert.Equal(1, await connection.ExecuteScalarAsync<long>(proofCount));
+            Assert.Equal(anchor, await AnchorAsync(alias));
+            Assert.Equal(unrelated, await AnchorAsync(unrelated));
+            Assert.True(await maintenance.RebuildAsync(source, token));
+            Assert.Equal(anchor, await AnchorAsync(alias));
+
+            await using (var transaction = await connection.BeginTransactionAsync(token))
+            {
+                await connection.ExecuteAsync("""
+                    INSERT INTO knowledge.identity_publication_link (alias_id, canonical_id, method)
+                    VALUES (@anchor, @unrelated, 'official_position_affiliation')
+                    """, new { anchor, unrelated }, transaction);
+                Assert.Equal(0, await connection.ExecuteScalarAsync<long>(proofCount, transaction: transaction));
+                Assert.Equal(1, await connection.ExecuteScalarAsync<long>(
+                    "SELECT count(*) FROM read_model.reviewed_assembly_hearing_decision_proof", transaction: transaction));
+                await AssemblyHearingIdentityProjection.RefreshAsync(connection, transaction, source, fixture.Report.Key, token);
+                Assert.Equal(0, await connection.ExecuteScalarAsync<long>("""
+                    SELECT count(*) FROM knowledge.identity_candidate
+                    WHERE method = 'reviewed_assembly_hearing_split' AND state = 'confirmed'
+                    """, transaction: transaction));
+                await transaction.RollbackAsync(token);
+            }
+
+            var roleKey = await connection.QuerySingleAsync<string>("""
+                SELECT observed.external_id FROM read_model.reviewed_assembly_hearing_identity_proof AS proof
+                JOIN ingestion.observation AS observed ON observed.id = CASE WHEN proof.canonical_id = @firstPerson
+                    THEN proof.canonical_observation_id ELSE proof.alias_observation_id END
+                """, new { firstPerson });
+            await maintenance.WithdrawAsync(source, "observation", roleKey, token);
+            Assert.Equal(1, await connection.ExecuteScalarAsync<long>(proofCount));
+            Assert.Equal(anchor, await AnchorAsync(alias));
+
+            // Make the withdrawal visible before the maintenance path reevaluates decisions.
+            await using (var transaction = await connection.BeginTransactionAsync(token))
+            {
+                await connection.ExecuteAsync("""
+                    INSERT INTO ingestion.withdrawal (source, scope, external_id)
+                    SELECT @source, 'observation', parent_key FROM unnest(@parentKeys) AS parent_key
+                    """, new { source, parentKeys }, transaction);
+                Assert.Equal(alias, await AnchorAsync(alias, transaction));
+                await transaction.RollbackAsync(token);
+            }
+            foreach (var parentKey in parentKeys)
+                await maintenance.WithdrawAsync(source, "observation", parentKey, token);
+            Assert.Equal(0, await connection.ExecuteScalarAsync<long>(proofCount));
+            Assert.Equal(alias, await AnchorAsync(alias));
+            Assert.Equal(PositionKey(fixture, unreviewed), await connection.QuerySingleAsync<string>(
+                "SELECT external_id FROM read_model.position WHERE source = @source", new { source }));
+        }
+        finally
+        {
+            await admin.ExecuteAsync($"DROP DATABASE {settings.Database} WITH (FORCE)");
+        }
+    }
+
+    private sealed class PostgreSqlFactAttribute : FactAttribute
+    {
+        public PostgreSqlFactAttribute()
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DatabaseVariable)))
+                Skip = $"{DatabaseVariable} absent.";
+        }
     }
 
     private static string PositionKey(AssembleeHearingReportRead fixture, AssembleeHearingAffiliation affiliation) =>

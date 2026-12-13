@@ -148,6 +148,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     current.Revision, nominalAffected || parliamentarySubjects.Length != 0 || governmentAffected, token, rebuild);
             }
             await OfficialPositionAffiliationRule.RefreshPublicationAsync(connection, transaction, message, scope, token);
+            await AssemblyHearingIdentityProjection.RefreshAsync(connection, transaction, message.Source, scope, token);
             if (message.Source is DilaConnector.Source or LobbyingConnector.Source or EntrepriseConnector.Source
                 or HatvpConnector.Source or CanonicalBodaccMandates.Source)
             {

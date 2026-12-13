@@ -826,6 +826,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                 await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
                     [source], upstreamIdentityChanged, cancellationToken);
             await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
+            await AssemblyHearingIdentityProjection.RefreshAsync(connection, transaction, source, null, cancellationToken);
             var opinionScopes = await NamedDocumentCitationRule.RefreshWithdrawalAsync(
                 connection, transaction, source, scope, key, cancellationToken);
             await DatedPositionFacts.RefreshWithdrawalAsync(connection, transaction, source, scope, key, cancellationToken);
