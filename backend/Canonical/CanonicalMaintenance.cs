@@ -1055,11 +1055,16 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         )
         INSERT INTO ingestion.withdrawal_group (source, group_key, retained_keys)
         SELECT @source, target.group_key, ARRAY(
-            SELECT sibling.external_id
+            SELECT DISTINCT coalesce(exclusion.member_key, sibling.external_id)
             FROM ingestion.public_observation AS sibling
             JOIN ingestion.observation_exclusion_group AS exclusion ON exclusion.observation_id = sibling.id
             JOIN knowledge.position AS published ON published.observation_id = sibling.id
-            WHERE sibling.batch_id = target.batch_id AND exclusion.group_key = target.group_key
+            WHERE exclusion.group_key = target.group_key AND sibling.batch_id = coalesce((
+                -- A historical HATVP key may identify a mandate in the previous edition.
+                SELECT current.id FROM knowledge.source_projection AS projection
+                JOIN ingestion.batch AS current ON (current.source, current.revision) = (projection.source, projection.revision)
+                WHERE @source = 'hatvp' AND projection.source = @source
+            ), target.batch_id)
         )
         FROM target
         ON CONFLICT (source, group_key) DO UPDATE

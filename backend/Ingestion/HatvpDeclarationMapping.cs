@@ -4,11 +4,16 @@ using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
 
+internal sealed record HatvpDeclarationRoleReading(
+    string Title, string? Organization, HatvpDate? StartsAt = null, HatvpDate? EndsAt = null,
+    bool? DeclaredRetained = null, IReadOnlyList<string>? References = null);
+
 internal sealed record DeclaredPosition(
     string Id, string Kind, string Title, string? OrganizationId, string? OrganizationName, string? Sector,
-    string? StartDate, string? StartPrecision, string? EndDate, string? EndPrecision, bool DateConflict, string Locator,
-    string? LegacyId, string? PreviousId, string? MandateGroupId, bool? DeclaredRetained,
-    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null, string? MunicipalRoleLocator = null);
+    HatvpDate? StartsAt, HatvpDate? EndsAt, bool DateConflict, string Locator,
+    IReadOnlyList<string> WithdrawalAliases, string? MandateGroupId, bool? DeclaredRetained,
+    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null, string? MunicipalRoleLocator = null,
+    string? MandateGroupMember = null, IReadOnlyList<string>? References = null);
 
 internal sealed record MappedDeclaration(
     string Id, string PersonId, string ExternalId, string Version, string Name, string GivenName, string FamilyName,
@@ -19,7 +24,8 @@ internal static partial class HatvpDeclarationMapping
 {
     private const int LabelLimit = 180;
 
-    internal static MappedDeclaration Map(HatvpDeclaration declaration)
+    internal static MappedDeclaration Map(HatvpDeclaration declaration,
+        IReadOnlyDictionary<string, IReadOnlyList<HatvpDeclarationRoleReading>>? readings = null)
     {
         var uuid = Guid.Parse(declaration.Uuid.Value).ToString("D");
         var version = declaration.Version.Value;
@@ -43,7 +49,7 @@ internal static partial class HatvpDeclarationMapping
                 municipalRoleLocator: municipalityCode is null ? null : declaration.PublicTitle?.Locator));
         }
 
-        foreach (var activity in declaration.Activities)
+        var activities = declaration.Activities.Select(activity =>
         {
             // The retained-activity checkbox applies to parliamentary DIA filings.
             bool? declaredRetained = (declaration.Type.Value, activity.Retained?.Value) switch
@@ -52,37 +58,29 @@ internal static partial class HatvpDeclarationMapping
                 ("DIA", "false") => false,
                 _ => null
             };
-            if (activity.Kind == "elected_mandate")
-            {
-                var mandate = ProfessionalLabel(activity.Title, limit: int.MaxValue);
-                if (mandate is not null && !EmptyMandateLabel().IsMatch(mandate))
-                {
-                    var position = Position(declarationKey, activity.Kind, mandate, null, null, activity.StartsAt,
-                        activity.EndsAt, activity.Locator, declaredRetained: declaredRetained);
-                    positions.Add(position with
-                    {
-                        Title = MandateTitle(mandate),
-                        MandateGroupId = $"hatvp:mandate:{Key(uuid, version)}"
-                    });
-                }
+            var original = MapActivity(declarationKey, activity, declaredRetained,
+                activity.Kind == "elected_mandate" ? $"hatvp:mandate:{Key(uuid, version)}" : null);
+            return (Activity: activity, Original: original, DeclaredRetained: declaredRetained);
+        }).ToArray();
+        var sharedOriginalIds = readings is not null && activities.Any(item => readings.ContainsKey(item.Activity.Locator))
+            ? activities.Select(item => item.Original?.Id).OfType<string>().GroupBy(id => id, StringComparer.Ordinal)
+                .Where(group => group.Skip(1).Any()).Select(group => group.Key).ToHashSet(StringComparer.Ordinal)
+            : [];
 
-                continue;
+        foreach (var (activity, original, declaredRetained) in activities)
+        {
+            if (readings?.TryGetValue(activity.Locator, out var approved) == true)
+            {
+                var roles = approved.GroupBy(reading => (reading.Title, reading.Organization,
+                    Start: reading.StartsAt?.Value, End: reading.EndsAt?.Value)).Select(MergeRoleEvidence).ToArray();
+                positions.AddRange(roles.Select(reading => ApprovedPosition(declarationKey, activity, original,
+                        reading, roles.Length == 1, declaredRetained, original is not null && sharedOriginalIds.Contains(original.Id)))
+                    .OrderBy(position => position.Id, StringComparer.Ordinal));
             }
-
-            var organization = ProfessionalLabel(activity.Organization);
-            if (organization is null)
+            else if (original is not null)
             {
-                continue;
+                positions.Add(original);
             }
-
-            var title = ProfessionalLabel(activity.Title) ?? activity.Kind switch
-            {
-                "consulting" => "Activité de conseil déclarée",
-                "management" => "Fonction dirigeante déclarée",
-                _ => "Activité professionnelle déclarée"
-            };
-            positions.Add(Position(declarationKey, activity.Kind, title, organization, null, activity.StartsAt,
-                activity.EndsAt, activity.Locator, declaredRetained: declaredRetained));
         }
 
         return new MappedDeclaration($"hatvp:declaration:{declarationKey}", $"hatvp:person:{declarationKey}", uuid, version,
@@ -90,6 +88,71 @@ internal static partial class HatvpDeclarationMapping
             Key(declaration.GivenName.Value, declaration.FamilyName.Value), declaration.FiledAt?.Value,
             declaration.Locator, publicTitle, publicTitle is null ? null : titleField?.Locator,
             positions.DistinctBy(position => position.Id).ToArray());
+    }
+
+    private static DeclaredPosition? MapActivity(string declarationKey, HatvpActivity activity, bool? declaredRetained,
+        string? mandateGroupId)
+    {
+        if (mandateGroupId is not null)
+        {
+            var mandate = ProfessionalLabel(activity.Title, limit: int.MaxValue);
+            return mandate is null || EmptyMandateLabel().IsMatch(mandate) ? null
+                : Position(declarationKey, activity.Kind, mandate, null, null, activity.StartsAt,
+                    activity.EndsAt, activity.Locator, declaredRetained: declaredRetained) with
+                {
+                    Title = MandateTitle(mandate),
+                    MandateGroupId = mandateGroupId
+                };
+        }
+
+        var organization = ProfessionalLabel(activity.Organization);
+        if (organization is null)
+            return null;
+
+        var title = ProfessionalLabel(activity.Title) ?? activity.Kind switch
+        {
+            "consulting" => "Activité de conseil déclarée",
+            "management" => "Fonction dirigeante déclarée",
+            _ => "Activité professionnelle déclarée"
+        };
+        return Position(declarationKey, activity.Kind, title, organization, null, activity.StartsAt,
+            activity.EndsAt, activity.Locator, declaredRetained: declaredRetained);
+    }
+
+    private static HatvpDeclarationRoleReading MergeRoleEvidence(IEnumerable<HatvpDeclarationRoleReading> readings)
+    {
+        // A role can have several citations or raw spellings of the same typed date.
+        var role = readings.MinBy(reading => JsonSerializer.Serialize(reading with { References = null }),
+            StringComparer.Ordinal)!;
+        return role with
+        {
+            References = readings.SelectMany(reading => reading.References ?? []).Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal).ToArray()
+        };
+    }
+
+    private static DeclaredPosition ApprovedPosition(string declarationKey, HatvpActivity activity, DeclaredPosition? original,
+        HatvpDeclarationRoleReading reading, bool single, bool? declaredRetained, bool sharedOriginalId)
+    {
+        // The XML row's dates and checkbox describe the row as a whole.
+        var position = Position(declarationKey, activity.Kind, reading.Title, reading.Organization, null,
+            reading.StartsAt ?? (single ? activity.StartsAt : null), reading.EndsAt ?? (single ? activity.EndsAt : null),
+            activity.Locator, declaredRetained: reading.DeclaredRetained ?? (single ? declaredRetained : null));
+        var sameRole = !sharedOriginalId && original is not null && position.Title == original.Title &&
+            position.OrganizationId == original.OrganizationId &&
+            position.StartsAt?.Value == original.StartsAt?.Value && position.EndsAt?.Value == original.EndsAt?.Value;
+        var rowIdentity = original is null ? activity.Locator
+            : sharedOriginalId ? Key(original.Id, activity.Locator) : original.Id;
+
+        return position with
+        {
+            // A new reading may describe the same role as a separate structured row. Keep their withdrawals independent.
+            Id = sameRole ? original!.Id : $"hatvp:position:{Key(position.Id, rowIdentity)}",
+            WithdrawalAliases = original is null ? [] : [original.Id, ..original.WithdrawalAliases],
+            MandateGroupId = original?.MandateGroupId,
+            MandateGroupMember = original?.MandateGroupId is null || sameRole ? null : original.Id,
+            References = reading.References
+        };
     }
 
     private static HatvpField? MandateMunicipalityCode(HatvpDeclaration declaration) =>
@@ -129,8 +192,9 @@ internal static partial class HatvpDeclarationMapping
             : null;
         var dateConflict = start?.Earliest > end?.Latest;
         return new DeclaredPosition(id, kind, title, organizationKey is null ? null : $"hatvp:org:{organizationKey}",
-            organization, sector, start?.Value, start?.Precision, end?.Value, end?.Precision, dateConflict, locator,
-            legacyId, previousId, null, declaredRetained, municipalityCode?.Value, municipalityCode?.Locator, municipalRoleLocator);
+            organization, sector, start, end, dateConflict, locator,
+            new[] { legacyId, previousId }.OfType<string>().Distinct(StringComparer.Ordinal).ToArray(),
+            null, declaredRetained, municipalityCode?.Value, municipalityCode?.Locator, municipalRoleLocator);
     }
 
     private static string PositionId(string declarationKey, string kind, string title, string? organizationKey,

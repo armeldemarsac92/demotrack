@@ -8,37 +8,70 @@ namespace Demotrack.Canonical;
 
 internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConnector
 {
-    private const string MappingVersion = "4";
+    private const string StructuredMappingVersion = "4";
+    private const string ApprovedMappingVersion = "5";
 
     public string SourceKey => HatvpConnector.Source;
 
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
         var snapshot = await connector.ReadAsync(cancellationToken);
+        return BuildSnapshot(snapshot, cancellationToken);
+    }
+
+    internal static ObservationSnapshot BuildSnapshot(HatvpSnapshot snapshot, CancellationToken token,
+        IReadOnlyDictionary<string, IReadOnlyList<HatvpDeclarationRoleReading>>? readings = null,
+        string? readingFingerprint = null, string? approvedExportSha256 = null)
+    {
         using var activity = Telemetry.Activities.StartActivity("canonical.normalize");
         if (snapshot.Rejected > snapshot.Received / 20)
         {
             throw new InvalidDataException("L’export HATVP contient trop de déclarations d’intérêts invalides.");
         }
 
-        var observations = new List<Observation>(snapshot.Declarations.Count * 2);
-        foreach (var declaration in snapshot.Declarations)
+        var document = snapshot.Document;
+        var hasApprovedRoleReadings = readings is { Count: > 0 };
+        if (hasApprovedRoleReadings)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            AppendDeclaration(declaration, observations);
+            if (readingFingerprint is not { Length: 64 } || !readingFingerprint.All(char.IsAsciiHexDigitLower))
+                throw new ArgumentException("L’empreinte des lectures HATVP doit être un SHA-256 en hexadécimal minuscule.",
+                    nameof(readingFingerprint));
+            ArgumentException.ThrowIfNullOrWhiteSpace(approvedExportSha256);
+            if (!string.Equals(approvedExportSha256, document.Sha256, StringComparison.Ordinal))
+                throw new ArgumentException("Les lectures HATVP doivent porter sur cet export exact.", nameof(approvedExportSha256));
+
+            readings = new Dictionary<string, IReadOnlyList<HatvpDeclarationRoleReading>>(readings!, StringComparer.Ordinal);
         }
 
-        var document = snapshot.Document;
-        return new ObservationSnapshot(SourceKey,
-            new ObservationDocument(document.ExternalId, $"{document.Filename}:v{MappingVersion}", document.Producer, document.Title,
+        var observations = new List<Observation>(snapshot.Declarations.Count * 2);
+        var activityLocators = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var declaration in snapshot.Declarations)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var source in declaration.Activities)
+            {
+                if (!activityLocators.Add(source.Locator))
+                    throw new ArgumentException("Un localisateur d’activité HATVP est présent plusieurs fois.", nameof(snapshot));
+            }
+            AppendDeclaration(declaration, observations, readings);
+        }
+
+        if (hasApprovedRoleReadings && !readings!.Keys.All(activityLocators.Contains))
+            throw new ArgumentException("Les lectures HATVP doivent viser des activités présentes dans l’export.", nameof(readings));
+
+        var version = hasApprovedRoleReadings ? $"{document.Filename}:v{ApprovedMappingVersion}:{readingFingerprint}"
+            : $"{document.Filename}:v{StructuredMappingVersion}";
+        return new ObservationSnapshot(HatvpConnector.Source,
+            new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
                 document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
                 PublishedOn: null, document.Sha256, snapshot.ExportLastModified?.ToUniversalTime()),
             observations, snapshot.Received, snapshot.Rejected, new Dictionary<string, int> { ["declaration"] = 1_000 });
     }
 
-    private static void AppendDeclaration(HatvpDeclaration declaration, List<Observation> observations)
+    private static void AppendDeclaration(HatvpDeclaration declaration, List<Observation> observations,
+        IReadOnlyDictionary<string, IReadOnlyList<HatvpDeclarationRoleReading>>? readings)
     {
-        var mapped = HatvpDeclarationMapping.Map(declaration);
+        var mapped = HatvpDeclarationMapping.Map(declaration, readings);
         var tupleKey = new ObservationWithdrawalKey("document", $"hatvp:parliament-tuple:{mapped.ExternalId}:{mapped.Version}");
         ObservationWithdrawalKey[] declarationKeys =
         [
@@ -47,9 +80,10 @@ internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConne
             tupleKey with { CarryForward = true }
         ];
         ObservationWithdrawalKey[] roleKeys = [new("observation", mapped.PersonId), new("document", mapped.ExternalId), tupleKey];
-        ObservationEvidence Evidence(string id, string locator, ObservationWithdrawalKey[] keys, string? group = null) =>
-            new(id, locator, "declaration", ObservedOn: null, [], SourceRecordId: mapped.Id, WithdrawalKeys: keys,
-                WithdrawalGroup: group);
+        ObservationEvidence Evidence(string id, string locator, ObservationWithdrawalKey[] keys,
+            string? group = null, string? groupMember = null, IReadOnlyList<string>? references = null) =>
+            new(id, locator, "declaration", ObservedOn: null, references ?? [], SourceRecordId: mapped.Id, WithdrawalKeys: keys,
+                WithdrawalGroup: group, WithdrawalGroupMember: groupMember);
 
         observations.Add(new PersonObservation(Evidence(mapped.PersonId, $"{mapped.Locator}/general/declarant", declarationKeys),
             mapped.PersonId, mapped.GivenName, mapped.FamilyName));
@@ -78,21 +112,16 @@ internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConne
                 holding.ValuationEuro));
         }
 
-        var activities = declaration.Activities.ToDictionary(item => item.Locator, StringComparer.Ordinal);
         var organizations = new HashSet<string>(StringComparer.Ordinal);
         foreach (var position in mapped.Positions)
         {
-            var source = activities.GetValueOrDefault(position.Locator);
-            var (start, end) = position.Kind == "public_mandate"
-                ? (declaration.MandateStart, declaration.MandateEnd)
-                : (source?.StartsAt, source?.EndsAt);
-            var keys = roleKeys.Concat(new[] { position.LegacyId, position.PreviousId }
-                .OfType<string>().Distinct(StringComparer.Ordinal).Select(id => new ObservationWithdrawalKey("observation", id)))
-                .ToArray();
+            var (start, end) = (position.StartsAt, position.EndsAt);
+            ObservationWithdrawalKey[] keys = [..roleKeys,
+                ..position.WithdrawalAliases.Select(id => new ObservationWithdrawalKey("observation", id))];
             observations.Add(new PositionObservation(Evidence(position.Id, position.MunicipalRoleLocator ?? position.Locator,
-                    keys, position.MandateGroupId),
+                    keys, position.MandateGroupId, position.MandateGroupMember, position.References),
                 mapped.PersonId, position.OrganizationId, position.Title, position.Kind, "unknown",
-                LowerDate(start), LowerDate(end), position.StartPrecision, position.EndPrecision,
+                LowerDate(start), LowerDate(end), start?.Precision, end?.Precision,
                 ParsedDateText(start), ParsedDateText(end), position.DateConflict, position.DeclaredRetained,
                 MunicipalityCode: position.MunicipalityCode, MunicipalityCodeLocator: position.MunicipalityCodeLocator));
 
