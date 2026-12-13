@@ -584,6 +584,7 @@ public sealed class AssembleeHearingConnectorTests
     [InlineData("Personnes entendues")]
     [InlineData("Personnes auditionnées par les rapporteurs spéciaux")]
     [InlineData("Annexe : liste des personnes auditionnées par le rapporteur pour avis")]
+    [InlineData("Annexe : Liste des personnes auditionnées ou rencontrées par le rapporteur pour avis")]
     [InlineData("Annexe n° 2<br>Liste des personnes auditionnées<br>par la rapporteure pour avis")]
     [InlineData("Liste des personnes entendues")]
     public async Task CaptureIncludesOnlyApprovedEntriesFromAnAnchoredHearingList(string heading)
@@ -658,6 +659,66 @@ public sealed class AssembleeHearingConnectorTests
 
         Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
             "hearing", new HashSet<int> { 1 }, CancellationToken.None)).Paragraphs);
+    }
+
+    [Theory]
+    [InlineData("", "Contribution écrite reçues :")]
+    [InlineData("", "Liste des contribution écrite")]
+    [InlineData("<p>(par ordre chronologique)</p><p><strong>Auditions</strong></p>", "Contributions<br>écrites")]
+    public async Task CaptureUsesTheMixedTitleAnchorAndStopsBeforeWrittenContributions(string prelude, string boundary)
+    {
+        var (connector, report, sha256) = HearingTransferFixture($"""
+            <p class="assnatAN1PARTIE"><a id="number">Annexe n° 1</a><br>
+            <a id="hearing">Liste des personnes entendues et des contributions écrites reçues</a></p>
+            {prelude}
+            <p>M. Paul Martin, chef de la mission</p>
+            <p>{boundary}</p>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            """);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            "hearing", new HashSet<int> { 1 }, CancellationToken.None);
+        Assert.Equal(new AssembleeHearingParagraph(1, $"{report.Key}#hearing / annexe 1 / paragraphe 1",
+            "M. Paul Martin, chef de la mission"), Assert.Single(captured.Paragraphs));
+
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            "hearing", new HashSet<int> { 1, 2 }, CancellationToken.None)).Paragraphs);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            "number", new HashSet<int> { 1 }, CancellationToken.None)).Paragraphs);
+    }
+
+    [Fact]
+    public async Task MixedTitleWithWrittenOnlySubtitleDoesNotOpenCapture()
+    {
+        var (connector, report, sha256) = HearingTransferFixture("""
+            <p class="assnatAN1PARTIE" id="hearing">Liste des auditions et contributions écrites<br>Contributions écrites</p>
+            <p>M. Paul Martin, chef de la mission</p>
+            <p>Contributions écrites reçues</p>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            """);
+
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            "hearing", new HashSet<int> { 1 }, CancellationToken.None)).Paragraphs);
+    }
+
+    [Theory]
+    [InlineData("Liste des auditions et contributions écrites", "<p>Contributions écrites</p>")]
+    [InlineData("Liste des personnes auditionnées ou rencontrées par le rapporteur pour avis", "")]
+    public async Task ExtendedTitlesKeepOrdinalsOfPreviouslyRecognizedTransferAnnexes(string heading, string boundary)
+    {
+        var (connector, report, sha256) = HearingTransferFixture($"""
+            <p class="assnatAN1PARTIE" id="new">{heading}</p>
+            <p>M. Paul Martin, chef de la mission</p>
+            {boundary}
+            <p class="assnatAN1PARTIE" id="existing">Personnes entendues</p>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            """);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("new", new HashSet<int> { 1 }), new("existing", new HashSet<int> { 1 })], CancellationToken.None);
+        Assert.Equal(
+            [$"{report.Key}#new / annexe 2 / paragraphe 1", $"{report.Key}#existing / annexe 1 / paragraphe 1"],
+            captured.Paragraphs.Select(paragraph => paragraph.Locator));
     }
 
     [Theory]
