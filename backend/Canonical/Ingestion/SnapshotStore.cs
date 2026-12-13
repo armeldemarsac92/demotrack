@@ -825,6 +825,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             .Where(observation => snapshot.Source != SenatConnector.Source || observation.Evidence.IsPublic)
             .GroupBy(ObservationStaging.Kind)
             .ToDictionary(group => group.Key, group => group.Count());
+        if (snapshot.Source == SenatConnector.Source)
+            incoming["position"] = snapshot.Observations.OfType<PositionObservation>()
+                .Count(position => position.Evidence.IsPublic && position.PositionKind == "parliamentary_mandate");
+
         var assembly = snapshot.Source == AssembleeConnector.Source;
         if (assembly)
         {

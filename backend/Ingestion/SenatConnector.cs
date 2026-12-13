@@ -20,7 +20,7 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
 
-    public async Task<SenatSnapshot> ReadAsync(CancellationToken cancellationToken)
+    public async Task<SenatSnapshot> ReadAsync(CancellationToken cancellationToken, bool includeProfessions = false)
     {
         var (payload, document) = await DownloadAsync(ExportUrl, "Sénateurs, mandats et commissions", SenatorsFile,
             cancellationToken);
@@ -44,8 +44,11 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
             {
                 case "sen":
                     var actorId = ActorId(row, "senmat");
+                    const string professionField = "sendespro";
+                    var profession = includeProfessions ? row.Value(professionField) : null;
                     actors.Add(actorId, new SenatActor(actorId, row.Required("senprenomuse"), row.Required("sennomuse"),
-                        row.Locator(SenatorsFile, actorId)));
+                        row.Locator(SenatorsFile, actorId), profession,
+                        profession is null ? null : row.Locator(SenatorsFile, $"{actorId}:{professionField}")));
                     break;
                 case "elusen":
                     received++;
@@ -469,7 +472,8 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
 internal sealed record SenatSnapshot(SourceDocument Document, IReadOnlyList<SenatActor> Actors,
     IReadOnlyList<SenatBody> Bodies, IReadOnlyList<SenatMandate> Mandates, IReadOnlyList<SenatMandate> RejectedTerms,
     int Received, int Excluded, int Rejected);
-internal sealed record SenatActor(string ExternalId, string GivenName, string FamilyName, string Locator);
+internal sealed record SenatActor(string ExternalId, string GivenName, string FamilyName, string Locator,
+    string? DeclaredProfession, string? ProfessionLocator);
 internal sealed record SenatBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record SenatMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
     DateOnly? StartsAt, DateOnly? EndsAt, DateOnly? ElectedAt, string Status, string Locator);

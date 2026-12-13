@@ -9,7 +9,7 @@ internal sealed class SenatObservations(SenatConnector connector) : ISourceConne
 
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
-        var snapshot = await connector.ReadAsync(cancellationToken);
+        var snapshot = await connector.ReadAsync(cancellationToken, includeProfessions: true);
         using var activity = Telemetry.Activities.StartActivity("canonical.normalize");
         var document = snapshot.Document;
         var updated = DateTimeOffset.Parse(document.PublishedAt!, CultureInfo.InvariantCulture);
@@ -22,6 +22,14 @@ internal sealed class SenatObservations(SenatConnector connector) : ISourceConne
         {
             var id = $"senat:person:{actor.ExternalId}";
             observations.Add(new PersonObservation(Evidence(id, actor.Locator), id, actor.GivenName, actor.FamilyName));
+
+            if (actor.DeclaredProfession is { } profession && actor.ProfessionLocator is { } locator)
+            {
+                var evidence = new ObservationEvidence($"{id}:profession", locator, "declaration", edition, [],
+                    SourceRecordId: actor.ExternalId);
+                observations.Add(new PositionObservation(evidence, id, OrganizationKey: null, profession,
+                    "declared_profession", "unknown"));
+            }
         }
 
         foreach (var body in snapshot.Bodies)
@@ -44,7 +52,7 @@ internal sealed class SenatObservations(SenatConnector connector) : ISourceConne
             AddPosition(term, rejected: true);
 
         return new ObservationSnapshot(SourceKey,
-            new ObservationDocument(document.ExternalId, $"{document.Filename}:mandates-v2", document.Producer, document.Title,
+            new ObservationDocument(document.ExternalId, $"{document.Filename}:mandates-v3", document.Producer, document.Title,
                 document.Url, document.License, collected, edition, document.Sha256, updated),
             observations, snapshot.Received, snapshot.Rejected,
             new Dictionary<string, int> { ["position"] = 1_000 });
