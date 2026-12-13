@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -5,7 +8,9 @@ using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using MassTransit;
 using MassTransit.Testing;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
@@ -117,6 +122,55 @@ public sealed class SnapshotStoreTests
                 """, new { message.EventId, IdentityProjection.ConsumerName }));
             Assert.Null(await db.QuerySingleAsync<long?>(
                 "SELECT applied_projection_generation FROM events.consumer_receipts WHERE event_id = @EventId", new { late.EventId }));
+        });
+
+    [PostgreSqlFact]
+    public Task WithdrawnPositionLosesItsProofEvenAfterRebuildingThePublishedEdition() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var token = CancellationToken.None;
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var first = await store.AcceptAsync(Edition(1, 'a'), token);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(first.BatchId!.Value, "directory", 1), token, 0);
+            var person = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE kind = 'person'");
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Logging.SetMinimumLevel(LogLevel.Error);
+            builder.Services.AddSingleton(dataSource);
+            builder.Services.AddSingleton<CanonicalReads>();
+            await using var app = builder.Build();
+            CanonicalReads.MapCanonicalReads(app);
+            app.Urls.Add("http://127.0.0.1:0");
+            await app.StartAsync(token);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var profileUrl = $"/api/canonical/entities/{person}";
+            var profile = await http.GetFromJsonAsync<JsonElement>(profileUrl);
+            Assert.Equal("Camille Exemple", profile.GetProperty("name").GetString());
+            var functions = await http.GetFromJsonAsync<JsonElement>($"{profileUrl}/positions");
+            var position = Assert.Single(functions.GetProperty("items").EnumerateArray());
+            Assert.Equal("Direction", position.GetProperty("title").GetString());
+            var proofUrl = $"/api/canonical/sources/{position.GetProperty("sourceReference").GetString()}";
+            using var proof = await http.GetAsync(proofUrl);
+            Assert.True(proof.Headers.CacheControl?.NoStore);
+            var document = await proof.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("edition-1", document.GetProperty("version").GetString());
+            Assert.Equal("page 1", document.GetProperty("locator").GetString());
+
+            await store.AcceptAsync(Edition(2, 'b'), token);
+            await store.WithdrawAsync("directory", "observation", "role", token);
+            using var withdrawn = await http.GetAsync(proofUrl);
+            Assert.Equal(HttpStatusCode.NotFound, withdrawn.StatusCode);
+
+            await db.ExecuteAsync("DELETE FROM read_model.projected_identity");
+            Assert.True(await projection.RebuildAsync("directory", token));
+            var restored = await http.GetFromJsonAsync<JsonElement>(profileUrl);
+            Assert.Equal(1, restored.GetProperty("revision").GetInt64());
+            var remaining = await http.GetFromJsonAsync<JsonElement>($"{profileUrl}/positions");
+            Assert.Empty(remaining.GetProperty("items").EnumerateArray());
+            using var rebuilt = await http.GetAsync(proofUrl);
+            Assert.Equal(HttpStatusCode.NotFound, rebuilt.StatusCode);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
         });
 
     private static async Task WithDatabase(Func<NpgsqlDataSource, NpgsqlConnection, Task> test)

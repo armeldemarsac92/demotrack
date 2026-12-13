@@ -19,10 +19,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         CommandDefinition Command(string sql, object parameters) =>
             new(sql, parameters, transaction, cancellationToken: cancellationToken);
 
-        await connection.ExecuteAsync(Command(
-            "INSERT INTO ingestion.source (key) VALUES (@Source) ON CONFLICT DO NOTHING", new { snapshot.Source }));
-        var revision = await connection.QuerySingleAsync<long>(Command(
-            "SELECT revision FROM ingestion.source WHERE key = @Source FOR NO KEY UPDATE", new { snapshot.Source }));
+        var revision = await LockSourceAsync(connection, transaction, snapshot.Source, cancellationToken);
 
         var document = snapshot.Document;
         Task<bool> DocumentWithdrawnAsync() => connection.QuerySingleAsync<bool>(Command("""
@@ -124,6 +121,30 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         await transaction.CommitAsync(cancellationToken);
         return new SnapshotResult(batchId, nextRevision, "accepted", count);
     }
+
+    public async Task WithdrawAsync(string source, string scope, string key, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (scope is not ("document" or "observation"))
+            throw new ArgumentOutOfRangeException(nameof(scope));
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        await LockSourceAsync(connection, transaction, source, token);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.withdrawal (source, scope, external_id)
+            VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING
+            """, new { source, scope, key }, transaction, cancellationToken: token));
+        await transaction.CommitAsync(token);
+    }
+
+    private static Task<long> LockSourceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string source, CancellationToken token) =>
+        connection.QuerySingleAsync<long>(new CommandDefinition("""
+            INSERT INTO ingestion.source (key) VALUES (@source) ON CONFLICT DO NOTHING;
+            SELECT revision FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE
+            """, new { source }, transaction, cancellationToken: token));
 
     private static void ValidateEdition(ObservationSnapshot snapshot, IReadOnlyList<PreviousCoverage> previous,
         IReadOnlyDictionary<string, int> counts)
