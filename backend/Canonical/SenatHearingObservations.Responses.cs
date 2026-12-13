@@ -12,6 +12,9 @@ internal sealed record SenateHearingReading(string Person, string? Organization,
 
 internal sealed partial class SenatHearingObservations
 {
+    private static bool IsDatedWitnessLayout(string title) =>
+        title.Equals("liste des personnes auditionnées", StringComparison.OrdinalIgnoreCase);
+
     internal async Task<SenateHearingAnalysisDocument?> ReadForAnalysisAsync(string selector, string approvedSha256,
         IReadOnlySet<int> paragraphs, CancellationToken token, string? archiveSession = null)
     {
@@ -32,12 +35,12 @@ internal sealed partial class SenatHearingObservations
             return null;
 
         var excerpts = new List<SenateHearingAnalysisParagraph>();
-        var datedWitnesses = DatedWitnessesHeading(Text(appendix.Heading));
+        var datedLayout = IsDatedWitnessLayout(Text(appendix.Heading));
         var number = 0;
         // Match the source locators: the dated layout counts every paragraph, the other counts plain paragraphs.
         foreach (var (block, _) in HearingSectionBlocks(appendix.Heading, token))
         {
-            if (datedWitnesses ? block.LocalName != "p" : !IsPlainHearingParagraph(block))
+            if (datedLayout ? block.LocalName != "p" : !IsPlainHearingParagraph(block))
                 continue;
 
             number++;

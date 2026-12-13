@@ -68,35 +68,33 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
 
     public string Kind => SenatHearingObservations.Source;
 
-    internal SenateHearingAnalysisSelection? FindCatalogueSelection(string selector) =>
-        FindApproval(entry => entry["Selector"] == selector) is { Contract: VerbatimOrganizationContract } approval
+    internal SenateHearingAnalysisSelection? FindManualSelection(string selector) => FindSelection(selector, fromCatalogue: false);
+
+    internal SenateHearingAnalysisSelection? FindCatalogueSelection(string selector) => FindSelection(selector, fromCatalogue: true);
+
+    private SenateHearingAnalysisSelection? FindSelection(string selector, bool fromCatalogue) =>
+        FindApproval(entry => entry["Selector"] == selector) is { } approval &&
+            (!fromCatalogue || approval.Contract == VerbatimOrganizationContract)
             ? new SenateHearingAnalysisSelection(approval.Sha256, approval.Paragraphs) : null;
 
-    public async Task<SnapshotResult?> QueueAsync(string selector, CollectionLease? collectionLease, CancellationToken token)
-    {
-        if (FindApproval(entry => entry["Selector"] == selector) is not { } approval)
-            return null;
-        var (prepared, outcome) = await PrepareAsync(approval, null, token);
-        if (prepared is not null)
-            outcome = await analyses.QueueDocumentAsync(Kind, prepared.Source.Document, prepared.Aliases, prepared.Fingerprint,
-                collectionLease, token, prepared.Contract == VerbatimOrganizationContract
-                    ? new SenateAnalysisCapture("manual", selector, null, CaptureOrigin(collectionLease)) : null);
-        return new SnapshotResult(null, 0, outcome, 0);
-    }
-
-    internal async Task<SnapshotResult> QueueCatalogueAsync(SenateHearingAnalysisDocument source, SenateHearingReport report,
+    internal async Task<SnapshotResult> QueueAsync(SenateHearingAnalysisDocument source, SenateHearingReport? report,
         CollectionLease? collectionLease, CancellationToken token)
     {
         var approval = FindApproval(entry => entry["Selector"] == source.Anchor.AbsolutePath);
-        if (approval is not { Contract: VerbatimOrganizationContract } || source.Document.Sha256 != approval.Sha256 ||
+        if (approval is null || (report is not null && approval.Contract != VerbatimOrganizationContract) ||
+            source.Document.Sha256 != approval.Sha256 ||
             !approval.Paragraphs.SetEquals(source.Paragraphs.Select(paragraph => paragraph.Number)))
             return new SnapshotResult(null, 0, "transfer-pending", 0);
 
         var (prepared, outcome) = Prepare(approval, source);
         if (prepared is not null)
+        {
+            var capture = prepared.Contract == VerbatimOrganizationContract
+                ? new SenateAnalysisCapture(report is null ? "manual" : "catalogue", report?.Url.AbsoluteUri ?? approval.Selector,
+                    report?.ArchivedDeposit?.Session, CaptureOrigin(collectionLease)) : null;
             outcome = await analyses.QueueDocumentAsync(Kind, prepared.Source.Document, prepared.Aliases, prepared.Fingerprint,
-                collectionLease, token, new SenateAnalysisCapture("catalogue", report.Url.AbsoluteUri,
-                    report.ArchivedDeposit?.Session, CaptureOrigin(collectionLease)));
+                collectionLease, token, capture);
+        }
         return new SnapshotResult(null, 0, outcome, 0);
     }
 

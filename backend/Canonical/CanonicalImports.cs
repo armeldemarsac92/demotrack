@@ -96,10 +96,10 @@ internal sealed partial class CanonicalImports(
                 if (SenatHearingObservations.ParseArchiveSelector(selector) is { } window)
                     return await ImportSenateHearingCatalogueAsync(
                         await senateHearings.ReadArchivedReportsAsync(window.From, window.Through, token), token, lease);
-                if (await senateAnalysis.QueueAsync(selector, lease, token) is { } queued)
-                    return queued;
-                return await store.AcceptSenateHearingAsync(await senateHearings.ReadAsync(selector, token),
-                    selector, fromCatalogue: false, token, lease);
+                var manual = await senateHearings.ReadManualReportAsync(selector, senateAnalysis.FindManualSelection(selector), token);
+                return manual.Snapshot is { } senateSnapshot
+                    ? await store.AcceptSenateHearingAsync(senateSnapshot, selector, fromCatalogue: false, token, lease)
+                    : await ImportSenateHearingAnalysisAsync(manual, null, token, lease);
             case FranceInvestStudiesConnector.Source:
                 return await ImportFranceInvestStudiesAsync(selector, token, lease);
             case GroupeSosNewsConnector.Source:
@@ -264,9 +264,7 @@ internal sealed partial class CanonicalImports(
 
             if (edition.AnalysisRequested)
             {
-                var outcome = edition.AnalysisInput is { } input
-                    ? (await senateAnalysis.QueueCatalogueAsync(input, report, lease, token)).Outcome
-                    : "transfer-pending";
+                var outcome = (await ImportSenateHearingAnalysisAsync(edition, report, token, lease)).Outcome;
                 logger.LogInformation("Analyse des auditions du rapport du Sénat {Report} découvert par catalogue. {Outcome}.",
                     report.Url.AbsolutePath, outcome);
                 if (outcome is "analysis-queued" or "unchanged")
@@ -304,6 +302,19 @@ internal sealed partial class CanonicalImports(
         if (failed)
             return summary with { Outcome = "partial" };
         return accepted ? summary with { Outcome = "accepted" } : summary;
+    }
+
+    private async Task<SnapshotResult> ImportSenateHearingAnalysisAsync(SenateHearingEdition edition, SenateHearingReport? report,
+        CancellationToken token, CollectionLease? lease)
+    {
+        if (edition.AnalysisInput is { } input)
+            return await senateAnalysis.QueueAsync(input, report, lease, token);
+
+        if (edition.DatedWitnessDocument is { } dated &&
+            await store.ReadSenateAnalysisEditionAsync(dated.Document, dated.Cover, token) is { } current)
+            return current;
+
+        return new SnapshotResult(null, 0, "transfer-pending", 0);
     }
 
     private static bool TryAmendmentYear(string source, string selector, out int year) =>

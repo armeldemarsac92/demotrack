@@ -68,6 +68,50 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             report.Key, null, report.HtmlUrl.AbsoluteUri, token);
     }
 
+    internal async Task<SnapshotResult?> ReadSenateAnalysisEditionAsync(ObservationDocument document, Uri cover,
+        CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition("""
+            SELECT admitted.id AS "BatchId", COALESCE(admitted.revision, source.revision) AS "Revision",
+                CASE WHEN status.withdrawn THEN 'withdrawn' ELSE 'unchanged' END AS "Outcome", 0 AS "Observations"
+            FROM ingestion.source AS source
+            LEFT JOIN LATERAL (
+                SELECT batch.id, batch.revision, document.version
+                FROM ingestion.source_scope AS current
+                JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                    = (current.source, current.scope, current.revision)
+                JOIN ingestion.document AS document ON document.id = batch.document_id
+                WHERE (current.source, current.scope, document.sha256) = (@Source, @ExternalId, @Sha256)
+                  AND EXISTS (
+                      SELECT FROM knowledge.document_analysis_binding AS binding
+                      WHERE binding.admitted_batch_id = batch.id
+                        AND (binding.kind, binding.request_key) = (current.source, current.scope)
+                        AND binding.document_aliases @> @aliases
+                  )
+            ) AS admitted ON true
+            CROSS JOIN LATERAL (
+                SELECT EXISTS (
+                    SELECT FROM ingestion.withdrawal AS withdrawal
+                    WHERE withdrawal.source = @Source AND (
+                        (withdrawal.scope = 'document' AND knowledge.senate_analysis_withdrawal_matches(
+                            @ExternalId, COALESCE(admitted.version, @Version), @Sha256, @aliases,
+                            withdrawal.scope, withdrawal.external_id))
+                        OR (withdrawal.scope = 'observation' AND withdrawal.external_id = @ExternalId)
+                    )
+                ) AS withdrawn
+            ) AS status
+            WHERE source.key = @Source AND (status.withdrawn OR admitted.id IS NOT NULL)
+            """, new
+        {
+            Source = SenatHearingObservations.Source,
+            document.ExternalId,
+            document.Sha256,
+            document.Version,
+            aliases = new[] { document.Url, cover.AbsoluteUri }
+        }, cancellationToken: token));
+    }
+
     private static Task<SnapshotResult?> ReadHearingAnalysisEditionAsync(NpgsqlConnection connection,
         NpgsqlTransaction? transaction, string source, string scope, string? sha256, string? url, CancellationToken token) =>
         connection.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition("""

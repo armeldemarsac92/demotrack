@@ -562,7 +562,34 @@ Les deux premières requêtes diffèrent uniquement par le modèle. Sol a modifi
 
 La copie intégrale et la prévisualisation ont rejoué le reçu `713a8b8e-c920-4a65-b593-22ce6783dedf` avec la requête d’origine à l’octet près. La révision 16 conserve les 53 clés, extrémités, dates et repères historiques et ajoute 29 fonctions. Les 82 preuves répondent par l’API publique. Sur la copie, les retraits séparés d’une fonction, de l’annexe et du sommaire n’affectent que les preuves visées. La reconstruction conserve les retraits et ne réexécute pas la lecture. Les 17 rapprochements de l’Assemblée et leurs preuves, ses 1 481 fonctions et ses cinq retraits conservent leurs empreintes. La prévisualisation compte 289 fonctions sénatoriales réparties dans 14 périmètres. Les deux annexes basculées en fournissent 134.
 
-La recherche nominative des auditions lit les preuves projetées lorsqu’une analyse a déjà été admise pour le rapport. Le retrait d’une autre fonction d’un même rapport laisse les preuves publiques restantes utilisables pour la recherche. Le retrait de l’organisme associé ou du document rend la mention indisponible. Une recherche reprise contrôle ses résultats projetés avant de conclure. Les douze autres périmètres et les comptes rendus du Sénat utilisent toujours leur lecteur historique.
+La recherche nominative des auditions lit les preuves projetées lorsqu’une analyse a déjà été admise pour le rapport. Le retrait d’une autre fonction d’un même rapport laisse les preuves publiques restantes utilisables pour la recherche. Le retrait de l’organisme associé ou du document rend la mention indisponible. Une recherche reprise contrôle ses résultats projetés avant de conclure.
+
+### Qualification de douze autres annexes du Sénat
+
+Les douze annexes officielles retrouvent l’empreinte de leur édition active en prévisualisation. La collecte vérifie les sommaires et les renvois vers les annexes. Sept listes ne donnent pas de date d’audition. La consigne `PromptVersion=3` du contrat `VerbatimOrganization` associe dans ce cas une date nulle à un premier repère nul. Le dépôt demeure la date d’observation. Une personne citée avec une fonction et sans organisme reste dans la réponse conservée, mais ne produit aucune affiliation. Les consignes 1 et 2 gardent leur schéma, leur corps de requête et leur reprise.
+
+| Annexe | Fonctions historiques | Fonctions après qualification | Dates d’audition complétées sur une fonction historique |
+| --- | ---: | ---: | ---: |
+| l26-223, secteur nucléaire | 23 | 23 | 0 |
+| l24-401, adaptation au droit de l’Union européenne | 16 | 41 | 9 |
+| r24-042, contrôle des eaux minérales | 21 | 33 | 5 |
+| r24-156, suivi des lois Egalim | 32 | 47 | 4 |
+| r25-120, construction publique | 13 | 44 | 0 |
+| a26-139, financement de la sécurité sociale | 4 | 4 | 0 |
+| l26-156-32, administration générale et territoriale de l’État | 9 | 12 | 0 |
+| l26-203, quotient familial | 5 | 7 | 0 |
+| l26-206, espèces et moyens de paiement | 4 | 8 | 0 |
+| r24-154, aide humanitaire | 8 | 15 | 0 |
+
+Les réponses Terra ont été conservées avec leur requête, puis rejouées à l’octet près sur une copie intégrale et en prévisualisation. Les dates chiffrées ont été rapprochées des intertitres officiels avant le rejeu. La comparaison conserve les 135 clés, extrémités, dates renseignées et localisateurs historiques. Les essais séparés de retrait d’une fonction, de l’annexe et du sommaire masquent les preuves concernées. Après reconstruction, les retraits subsistent et les charges associées sont purgées. Les 17 rapprochements officiels de l’Assemblée, leurs preuves et leurs cinq retraits conservent leurs empreintes. [Annexe de la construction publique](https://www.senat.fr/rap/r25-120/r25-12020.html#toc216) · [Annexe Egalim](https://www.senat.fr/rap/r24-156/r24-15612.html#toc103)
+
+La revue sur la pièce qui a suivi le rejeu a retiré sept nouvelles arêtes. Au paragraphe 8 de r24-042, deux personnes sont mentionnées au titre du Collectif Eau 88 et aussi pour leurs responsabilités chez Vosges Nature Environnement. La réponse les rattache toutes deux à ce dernier organisme pour des intitulés qui réunissent les deux affiliations. Au paragraphe 52 de r25-120, la réponse rattache le mandat de sénateur à la commission avec la fonction de président. Quatre autres arêtes du rapport r24-042 reprennent une date dont le chiffre contredit le jour de semaine publié au paragraphe 29. Les sept preuves retirées renvoient HTTP 404. Les 234 autres arêtes ont été relues via l’API publique. Les dix annexes ajoutent 99 fonctions et complètent 18 dates d’audition sur des fonctions historiques. Le corpus de prévisualisation totalise 388 fonctions sénatoriales. [Annexe sur les eaux minérales](https://www.senat.fr/rap/r24-042/r24-04215.html#toc224)
+
+Le rejeu du lecteur historique sur l’annexe Egalim produit 34 clés, dont deux de plus que l’édition de référence de la prévisualisation. L’essai a comparé les deux ensembles séparément. La réponse proposée retrouve les 32 clés publiées et 33 des 34 clés du lecteur relancé. L’admission sur le corpus complet conserve les 32 preuves réellement publiées. Pour le rapport r24-153, Terra rattache trois personnes à leur bureau ou département alors que les preuves historiques nomment leur direction. Pour r24-374, un rattachement indique la DRIEETS là où la preuve publiée indique la préfecture. Ces deux éditions restent sur leur lecture historique en attendant la qualification de ces rattachements.
+
+Après la bascule de r25-120, le fichier de 124 lignes consacré à l’interprétation du format « Liste des personnes auditionnées » a été supprimé. La collecte manuelle et le catalogue utilisent le même parcours Responses pour ce format. Les repères des paragraphes sont conservés. Une correction qui attend une autorisation laisse le dernier lot admis en place. La collecte planifiée réessaie les entrées en attente. Sur la révision 21, la recollecte sans autorisation active conserve les 44 fonctions restantes après le retrait individuel. Sur la copie, la recollecte après retrait du sommaire renvoie `withdrawn`. Les règles partagées des PDF et des comptes rendus subsistent.
+
+Les douze appels ont réglé 0,178973 USD sur le budget partagé. Le total de la journée comptable de Paris atteint 3,060191 USD, avec zéro réservation restante sur le plafond de 10 USD.
 
 ### Assemblée nationale — Repères des annexes d’audition
 

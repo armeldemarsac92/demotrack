@@ -175,7 +175,8 @@ internal sealed class CanonicalCollectionWorker(
 
                 var retryable = (lease.Source, result.Outcome) switch
                 {
-                    (SenatHearingObservations.Source or FranceInvestStudiesConnector.Source or GroupeSosNewsConnector.Source, "partial") => true,
+                    (SenatHearingObservations.Source, "partial" or "transfer-pending") => true,
+                    (FranceInvestStudiesConnector.Source or GroupeSosNewsConnector.Source, "partial") => true,
                     (AssembleeHearingConnector.Source, "partial" or "invalid-edition" or "input-too-large") =>
                         CanonicalImports.ParseHearingPublicationWindow(selector).HasValue,
                     _ => false

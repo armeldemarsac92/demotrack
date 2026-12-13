@@ -15,6 +15,7 @@ public sealed class SenatHearingObservationsTests
     private const string NoticePath = "/notice-rapport/2025/l25-520-notice.html";
     private const string NoticeUrl = "https://www.senat.fr" + NoticePath;
     private const string Heading = "LISTE DES PERSONNES ENTENDUES";
+    private const string DatedHeading = "LISTE DES PERSONNES AUDITIONNÉES";
     private const string Standalone = """
         <p><strong>Agence des conventions (ADC)</strong></p>
         <p>-&nbsp;Mme&nbsp;Sarah D’ARCI, cheffe du bureau des conventions&nbsp;;</p>
@@ -117,6 +118,9 @@ public sealed class SenatHearingObservationsTests
         Assert.Null(ReadAnalysisResponse(AnalysisSource(), response));
     }
 
+    private static async Task<ObservationSnapshot> ReadManualSnapshotAsync(SenatHearingObservations source) =>
+        Assert.IsType<ObservationSnapshot>((await source.ReadManualReportAsync(Selector, null, CancellationToken.None)).Snapshot);
+
     private static SenateHearingAnalysisDocument AnalysisSource() => new(
         new ObservationDocument("l25-520:hearings", "responses:2", "Sénat", "Rapport de qualification", AppendixUrl,
             "Conditions de reproduction du Sénat", TimeProvider.System.GetUtcNow(), null, new string('a', 64)),
@@ -153,7 +157,7 @@ public sealed class SenatHearingObservationsTests
     {
         var source = new SenatHearingObservations(new Pages(Heading, Standalone), TimeProvider.System);
 
-        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var snapshot = await ReadManualSnapshotAsync(source);
 
         var person = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
         var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
@@ -199,7 +203,7 @@ public sealed class SenatHearingObservationsTests
             """;
         var source = new SenatHearingObservations(new Pages(heading, body), TimeProvider.System);
 
-        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var snapshot = await ReadManualSnapshotAsync(source);
 
         Assert.Equal(3, snapshot.Received);
         Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
@@ -233,7 +237,7 @@ public sealed class SenatHearingObservationsTests
             """;
         var source = new SenatHearingObservations(new Pages(Heading, body), TimeProvider.System);
 
-        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var snapshot = await ReadManualSnapshotAsync(source);
 
         Assert.Equal("Agence des conventions", Assert.Single(snapshot.Observations.OfType<OrganizationObservation>()).DisplayName);
         Assert.Equal(["Paul LENOIR", "Anne MARTIN"],
@@ -260,7 +264,7 @@ public sealed class SenatHearingObservationsTests
             """;
         var source = new SenatHearingObservations(new Pages(Heading, body), TimeProvider.System);
 
-        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var snapshot = await ReadManualSnapshotAsync(source);
 
         Assert.Equal("Agence des conventions", Assert.Single(snapshot.Observations.OfType<OrganizationObservation>()).DisplayName);
         Assert.Equal(["Paul LENOIR", "Hugo MAILLET"],
@@ -282,7 +286,7 @@ public sealed class SenatHearingObservationsTests
             """;
         var source = new SenatHearingObservations(new Pages(Heading, body), TimeProvider.System);
 
-        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var snapshot = await ReadManualSnapshotAsync(source);
 
         Assert.Equal("Marc DUPONT", Assert.Single(snapshot.Observations.OfType<PersonObservation>()).FamilyName);
         Assert.Equal(new DateOnly(2026, 2, 17), Assert.Single(snapshot.Observations.OfType<PositionObservation>()).AffiliationHearingOn);
@@ -299,8 +303,8 @@ public sealed class SenatHearingObservationsTests
             "<p><u>5 mars 2026</u></p>" + witness + "<p><u>17 février 2026</u></p>" + witness), TimeProvider.System);
         var undated = new SenatHearingObservations(new Pages(Heading, witness), TimeProvider.System);
 
-        var position = Assert.Single((await source.ReadAsync(Selector, CancellationToken.None)).Observations.OfType<PositionObservation>());
-        var original = Assert.Single((await undated.ReadAsync(Selector, CancellationToken.None)).Observations.OfType<PositionObservation>());
+        var position = Assert.Single((await ReadManualSnapshotAsync(source)).Observations.OfType<PositionObservation>());
+        var original = Assert.Single((await ReadManualSnapshotAsync(undated)).Observations.OfType<PositionObservation>());
 
         Assert.Equal(original.Evidence.ExternalId, position.Evidence.ExternalId);
         Assert.Equal(new DateOnly(2026, 3, 5), position.AffiliationHearingOn);
@@ -328,8 +332,8 @@ public sealed class SenatHearingObservationsTests
         var corrected = new SenatHearingObservations(new Pages(Heading,
             firstBlock.Replace("Mardi 17", "Mercredi 18", StringComparison.Ordinal)), TimeProvider.System);
 
-        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
-        var correctedSnapshot = await corrected.ReadAsync(Selector, CancellationToken.None);
+        var snapshot = await ReadManualSnapshotAsync(source);
+        var correctedSnapshot = await ReadManualSnapshotAsync(corrected);
 
         var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
         Assert.Equal([new DateOnly(2026, 2, 17), new DateOnly(2026, 3, 5)],
@@ -357,7 +361,7 @@ public sealed class SenatHearingObservationsTests
             <p><em>- Fédération des conventions : </em><strong>M. Max MARTIN</strong>, directeur des affaires réglementaires.</p>
             """), TimeProvider.System);
 
-        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var snapshot = await ReadManualSnapshotAsync(source);
 
         var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
         Assert.Equal(new DateOnly(2026, 2, 17), positions[0].AffiliationHearingOn);
@@ -373,7 +377,7 @@ public sealed class SenatHearingObservationsTests
     {
         var source = new SenatHearingObservations(new Pages(Heading, Standalone, link, appendixDate), TimeProvider.System);
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadAsync(Selector, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadManualReportAsync(Selector, null, CancellationToken.None));
     }
 
     [Theory]
@@ -395,7 +399,7 @@ public sealed class SenatHearingObservationsTests
         var report = Assert.Single(catalogue.Reports);
         Assert.Empty(catalogue.InvalidRows);
         var snapshot = Assert.IsType<ObservationSnapshot>((await source.ReadCatalogueReportAsync(report, CancellationToken.None)).Snapshot);
-        var selected = await source.ReadAsync(Selector, CancellationToken.None);
+        var selected = await ReadManualSnapshotAsync(source);
 
         Assert.Equal(selected.PublicationScope, snapshot.PublicationScope);
         Assert.Equal(selected.DocumentWithdrawalAliases, snapshot.DocumentWithdrawalAliases);
@@ -410,7 +414,7 @@ public sealed class SenatHearingObservationsTests
         var link = $"""<li><a href="l25-5207.html#toc11">{Heading}</a></li>""";
         var source = new SenatHearingObservations(new Pages(Heading, Standalone,
             coverContents: $"""<div id="toc"><ul>{link}{link}</ul></div>"""), TimeProvider.System);
-        var snapshot = await source.ReadAsync(Selector, CancellationToken.None);
+        var snapshot = await ReadManualSnapshotAsync(source);
         var selection = new SenateHearingAnalysisSelection(snapshot.Document.Sha256, new HashSet<int> { 2 });
         var report = new SenateHearingReport(new Uri(NoticeUrl), ("2025-2026", new DateOnly(2026, 3, 5)));
 
@@ -431,7 +435,8 @@ public sealed class SenatHearingObservationsTests
     [InlineData("CONCLUSION", Standalone, true)]
     [InlineData(Heading, "<p>Néant.</p>", true)]
     [InlineData(Heading, "<p>Contributions sans affiliations nominatives</p>", false)]
-    [InlineData("LISTE DES PERSONNES AUDITIONNÉES", Standalone, false)]
+    [InlineData(DatedHeading, "<p>Néant.</p>", false)]
+    [InlineData(DatedHeading, "<p> </p>", false)]
     public async Task DistinguishesACompleteEmptyCorrectionFromAnUnreadableAnnex(string heading, string body, bool verified)
     {
         var source = new SenatHearingObservations(new Pages(heading, body), TimeProvider.System);
@@ -446,57 +451,65 @@ public sealed class SenatHearingObservationsTests
         }
         else
             Assert.Null(edition.Snapshot);
+        Assert.False(edition.AnalysisRequested);
     }
 
     [Fact]
-    public async Task MapsOnlyExplicitDatedOrganizationBlocksInTheListOfPeopleHeard()
+    public async Task TheDatedLayoutRequiresApprovalAndKeepsItsParagraphAndProofLocators()
     {
-        const string heading = "LISTE DES PERSONNES AUDITIONNÉES";
         const string body = """
-            <p><strong><u>AUDITION RAPPORTEURS</u></strong></p>
-            <p><strong>MARDI 17 FÉVRIER 2026 - AGENCE DES CONVENTIONS (ADC)</strong></p>
-            <p><strong><em>- M. Paul</em> <em>LENOIR</em>,</strong><em>président&nbsp;;</em></p>
-            <p><strong><em>- Mme Anne MARTIN</em></strong><em>,</em>
-            <em><strong> </strong>chargée des affaires</em>&nbsp;<em>publiques.</em></p>
-            <p><strong><em>- Mme Marie MAILLET</em></strong><em>, directrice de l’hôpital public.</em></p>
-            <p><strong><em>- M. Jules PERRIN</em></strong><em>, directeur.</em></p>
-            <p><strong>MERCREDI 18 FÉVRIER 2026 - FÉDÉRATION ALPHA ET ASSOCIATION BÊTA</strong></p>
-            <p><strong><em>- M. Marc DUPONT</em></strong><em>, président.</em></p>
-            <p><strong>MERCREDI 18 FÉVRIER 2026 - FÉDÉRATION DES CONVENTIONS</strong></p>
-            <p><strong><u>SOUS-DIRECTION DES FINANCES</u></strong></p>
-            <p><strong><em>- Mme Alice ROBERT</em></strong><em>, présidente.</em></p>
-            <p><strong>MERCREDI 18 FÉVRIER 2026 - M. JEAN DUPONT</strong></p>
-            <p><strong><em>- M. Jean DUPONT</em></strong><em>, président.</em></p>
-            <p><strong>MERCREDI 18 FÉVRIER 2026 - GROUPE DE TRAVAIL</strong></p>
-            <p><strong><em>- M. René DUPONT</em></strong><em>, président.</em></p>
-            <p><strong>MARDI 10 MARS 2026 - FÉDÉRATION DES CONVENTIONS</strong></p>
-            <p><strong><em>- Mme Claire ROLAND</em></strong><em>, présidente.</em></p>
-            <p>Paragraphe<br>intermédiaire</p>
-            <p><strong>MERCREDI 18 FÉVRIER 2026 - FÉDÉRATION DES CONVENTIONS</strong></p>
-            <p><strong><em>- Mme Sara LEGRAND,</em></strong><em>secrétaire générale.</em></p>
-            <p><strong><em>- M. Luc DUPONT,</em></strong><em>, directeur.</em></p>
-            <p><strong><em>- Mme Laura GIRARD</em></strong><em>, présidente.</em></p>
+            <p><a href="#toc11">Audition</a><br>des rapporteurs</p>
+            <div>Un intertitre</div>
+            <p><strong>Mardi 17 février 2026 - Agence des conventions</strong></p>
+            <p><strong><em>- Mme Sarah D’ARCI</em></strong><em>, cheffe du bureau des conventions.</em></p>
+            <p><strong>Fédération des conventions</strong></p>
+            <p>- M. Max MARTIN, directeur général.</p>
             <p><strong>CONTRIBUTION ÉCRITE :</strong></p>
-            <p><strong>MERCREDI 18 FÉVRIER 2026 - FÉDÉRATION DES CONVENTIONS</strong></p>
-            <p><strong><em>- Mme Cécile MOREL</em></strong><em>, présidente.</em></p>
+            <p>Texte de la contribution écrite.</p>
             """;
-        var source = new SenatHearingObservations(new Pages(heading, body), TimeProvider.System);
+        var source = new SenatHearingObservations(new Pages(DatedHeading, body), TimeProvider.System);
+        var report = new SenateHearingReport(new Uri(CoverUrl));
+        var token = CancellationToken.None;
 
-        var edition = await source.ReadCatalogueReportAsync(new SenateHearingReport(new Uri(CoverUrl)), CancellationToken.None);
+        var pending = await source.ReadCatalogueReportAsync(report, token);
+        var manualPending = await source.ReadManualReportAsync(Selector, null, token);
+        Assert.All(new[] { pending, manualPending }, edition =>
+        {
+            Assert.True(edition.AnalysisRequested);
+            Assert.Null(edition.Snapshot);
+            Assert.Null(edition.AnalysisInput);
+        });
+        var document = Assert.IsType<ObservationDocument>(pending.DatedWitnessDocument?.Document);
+        var selection = new SenateHearingAnalysisSelection(document.Sha256, new HashSet<int> { 2, 3 });
+        var changed = new SenatHearingObservations(new Pages(DatedHeading,
+            body.Replace("directeur général", "directeur adjoint", StringComparison.Ordinal)), TimeProvider.System);
+        var correction = await changed.ReadManualReportAsync(Selector, selection, token);
+        Assert.True(correction.AnalysisRequested);
+        Assert.Null(correction.AnalysisInput);
+        Assert.Null(correction.Snapshot);
+        Assert.NotEqual(document.Sha256, correction.DatedWitnessDocument?.Document.Sha256);
 
-        var snapshot = Assert.IsType<ObservationSnapshot>(edition.Snapshot);
-        Assert.Equal(3, snapshot.Received);
-        Assert.Equal(["Paul LENOIR", "Anne MARTIN", "Sara LEGRAND"],
-            snapshot.Observations.OfType<PersonObservation>().Select(person => person.FamilyName));
-        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
-        Assert.Equal(["président", "chargée des affaires publiques", "secrétaire générale"],
-            positions.Select(position => position.Title));
-        Assert.Equal(["AGENCE DES CONVENTIONS (ADC)", "AGENCE DES CONVENTIONS (ADC)", "FÉDÉRATION DES CONVENTIONS"],
-            positions.Select(position => position.AffiliationOrganizationLabel));
-        Assert.Equal([new DateOnly(2026, 2, 17), new DateOnly(2026, 2, 17), new DateOnly(2026, 2, 18)],
-            positions.Select(position => position.AffiliationHearingOn));
-        Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 20 / audition du 2026-02-18",
-            positions[2].Evidence.Locator);
+        var approved = await source.ReadCatalogueReportAsync(report, token, _ => selection);
+        Assert.Null(approved.Snapshot);
+        var input = Assert.IsType<SenateHearingAnalysisDocument>(approved.AnalysisInput);
+        Assert.Equal([2, 3], input.Paragraphs.Select(paragraph => paragraph.Number));
+        Assert.StartsWith("Mardi 17 février 2026", input.Paragraphs[0].Text);
+        Assert.Contains("Sarah D’ARCI", input.Paragraphs[1].Text);
+        var manualApproved = await source.ReadManualReportAsync(Selector, selection, token);
+        Assert.Null(manualApproved.Snapshot);
+        Assert.Equal(input.Paragraphs.ToArray(), manualApproved.AnalysisInput?.Paragraphs.ToArray());
+        var replay = await source.ReadForAnalysisAsync(Selector, selection.Sha256, selection.Paragraphs, token);
+        Assert.Equal(input.Paragraphs.ToArray(), replay?.Paragraphs.ToArray());
+        Assert.Null(await source.ReadForAnalysisAsync(Selector, selection.Sha256, new HashSet<int> { 6 }, token));
+
+        var response = AnalysisResponse("2026-02-17", [2, 3, 2], "Agence des conventions");
+        var snapshot = Assert.IsType<ObservationSnapshot>(ReadAnalysisResponse(input, response, "1"));
+        var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+        Assert.Equal("l25-520:hearings", snapshot.PublicationScope);
+        Assert.Equal([AppendixUrl, CoverUrl], Assert.IsType<string[]>(snapshot.DocumentWithdrawalAliases));
+        Assert.Equal(new DateOnly(2026, 2, 17), position.AffiliationHearingOn);
+        Assert.Equal($"{AppendixUrl}#toc11 / dépôt du 2026-03-05 / paragraphe 3 / audition du 2026-02-17 / date au paragraphe 2 / organisme au paragraphe 2",
+            position.Evidence.Locator);
     }
 
     [Theory]
