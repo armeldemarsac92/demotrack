@@ -14,13 +14,12 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
+using static Demotrack.Tests.PostgreSqlTest;
 
 namespace Demotrack.Tests;
 
 public sealed class SnapshotStoreTests
 {
-    private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
-
     [PostgreSqlFact]
     public Task EditionAndEventCommitOnceAndRollBackTogetherIfTheOutboxRejectsTheNextEdition() =>
         WithDatabase(async (dataSource, db) =>
@@ -173,30 +172,6 @@ public sealed class SnapshotStoreTests
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
         });
 
-    private static async Task WithDatabase(Func<NpgsqlDataSource, NpgsqlConnection, Task> test)
-    {
-        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
-        {
-            Database = "postgres",
-            Pooling = false
-        };
-        await using var admin = new NpgsqlConnection(settings.ConnectionString);
-        await admin.OpenAsync();
-        settings.Database = $"demotrack_qualification_test_{Guid.NewGuid():N}";
-        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
-        try
-        {
-            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
-            await new PostgreSqlMigrator(dataSource).ApplyAsync(CancellationToken.None);
-            await using var db = await dataSource.OpenConnectionAsync();
-            await test(dataSource, db);
-        }
-        finally
-        {
-            await admin.ExecuteAsync($"DROP DATABASE {settings.Database}");
-        }
-    }
-
     private static ObservationSnapshot Edition(int day, char digest)
     {
         var date = new DateOnly(2026, 1, day);
@@ -209,14 +184,5 @@ public sealed class SnapshotStoreTests
                 new OrganizationObservation(Evidence("office"), "o", "Service", "administrative_service", "public", null, [], []),
                 new PositionObservation(Evidence("role"), "p", "o", "Direction", "administrative_assignment", "observed_current")
             ], 1, 0, new Dictionary<string, int> { ["position"] = 1 });
-    }
-
-    private sealed class PostgreSqlFactAttribute : FactAttribute
-    {
-        public PostgreSqlFactAttribute()
-        {
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DatabaseVariable)))
-                Skip = $"Configurer {DatabaseVariable} pour les essais PostgreSQL.";
-        }
     }
 }
