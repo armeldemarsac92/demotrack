@@ -24,7 +24,7 @@ internal sealed record DocumentAnalysisInput(string ReuseKey, string Model, stri
     string SchemaVersion, long? CatalogueObservationId, DateOnly OpinionOn, string ReferenceUrl, string DocumentSha256,
     string DocumentVersion, bool MaySubmit = true, IReadOnlyList<string>? RecoveryReuseKeys = null,
     long? InputDocumentId = null, string[]? DocumentAliases = null, byte[]? DocumentaryInput = null,
-    string? BatchProjectId = null, long? ExpectedSourceRevision = null)
+    string? BatchProjectId = null, long? ExpectedSourceRevision = null, string? SourceEditionSha256 = null)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisInput)} {{ Model = {Model}, ContractVersion = {ContractVersion} }}";
 }
@@ -48,7 +48,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     internal static bool IsDocumentAnalysis(string kind) =>
         kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source or JorfConnector.Source
             or CanonicalBodaccMandates.Source or EcologieBiographyConnector.Source or AssembleeHearingConnector.Source
-            or BercyBiographyConnector.Source;
+            or BercyBiographyConnector.Source or HatvpConnector.Source;
 
     public async Task<long> CaptureBodaccInputAsync(string requestKey, long positionObservationId, string sha256,
         string version, DateTimeOffset collectedAt, CancellationToken token)
@@ -152,7 +152,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                     (EXCLUDED.input_revision, EXCLUDED.documentary_input)
                     OR (request.lease_token IS NULL AND (request.outcome IN ('openai-access-rejected', 'openai-recovery-input-changed')
                         OR (@kind = 'ecologie-biographies' AND request.outcome IN ('transfer-pending', 'ecologie-capture-changed'))
-                        OR (@kind = 'bercy-biographies' AND request.outcome IN ('transfer-pending', 'bercy-capture-changed')))))
+                        OR (@kind = 'bercy-biographies' AND request.outcome IN ('transfer-pending', 'bercy-capture-changed'))
+                        OR (@kind = 'hatvp' AND request.outcome IN ('transfer-pending', 'hatvp-capture-changed', 'superseded')))))
               AND EXISTS (SELECT FROM ingestion.document AS previous
                           WHERE (previous.source, previous.id) = (request.kind, request.input_revision)
                             AND previous.collected_at <= @CollectedAt)
@@ -232,6 +233,11 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 }
                 && input.ExpectedSourceRevision.HasValue
                 && input.DocumentVersion == BercyBiographyReading.Contract && input.ContractVersion == BercyBiographyReading.Contract,
+            HatvpConnector.Source => claim.RequestKey == HatvpDeclarationAnalysis.RequestKey
+                && input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
+                && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 }
+                && input.ExpectedSourceRevision.HasValue && input.SourceEditionSha256 is { Length: 64 }
+                && input.DocumentVersion == HatvpDeclarationAnalysis.Contract && input.ContractVersion == HatvpDeclarationAnalysis.Contract,
             CanonicalBodaccMandates.Source =>
                 input.CatalogueObservationId is null && input.InputDocumentId is not null && input.DocumentAliases is { Length: > 0 },
             _ => false
@@ -303,7 +309,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                   AND (@ExpectedSourceRevision::bigint IS NULL OR (captured.analysis_input IS NOT NULL AND EXISTS (
                       SELECT FROM ingestion.source WHERE key = @Kind AND revision = @ExpectedSourceRevision
                   )))
-                  AND (@Kind <> 'bercy-biographies' OR captured.analysis_input -> 'Aliases' = to_jsonb(@DocumentAliases::text[]))
+                  AND (@Kind NOT IN ('bercy-biographies', 'hatvp') OR captured.analysis_input -> 'Aliases' = to_jsonb(@DocumentAliases::text[]))
+                  AND (@SourceEditionSha256::text IS NULL OR captured.analysis_input ->> 'ExportSha256' = @SourceEditionSha256)
             ) END AS "InputCurrent", knowledge.document_analysis_withdrawn(
                 @Kind, @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256,
                 @recoveryAttempt, @DocumentAliases) AS "Withdrawn"
@@ -311,7 +318,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         {
             claim.Kind, claim.RequestKey, input.CatalogueObservationId, input.ReferenceUrl, input.DocumentVersion,
             input.DocumentSha256, input.InputDocumentId, input.DocumentAliases, input.DocumentaryInput,
-            input.ExpectedSourceRevision, recoveryAttempt,
+            input.ExpectedSourceRevision, input.SourceEditionSha256, recoveryAttempt,
             OpinionOn = FormattableString.Invariant($"{input.OpinionOn:yyyy-MM-dd}")
         }, transaction, cancellationToken: token));
         if (eligibility.Withdrawn)
@@ -458,9 +465,17 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                         (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @LeaseToken)
                   AND request.lease_expires_at > statement_timestamp() AND request.documentary_input = @DocumentaryInput
                   AND binding.attempt_id = @attemptId AND binding.withdrawn_at IS NULL
+                  AND (@SourceEditionSha256::text IS NULL OR EXISTS (
+                      SELECT FROM ingestion.source AS source
+                      JOIN ingestion.document AS captured ON captured.source = source.key AND captured.id = request.input_revision
+                      WHERE source.key = request.kind AND source.revision = @ExpectedSourceRevision
+                        AND captured.analysis_input ->> 'ExportSha256' = @SourceEditionSha256
+                        AND NOT knowledge.document_analysis_withdrawn(binding.kind, NULL, binding.request_key,
+                            binding.document_version, binding.document_sha256, binding.attempt_id, binding.document_aliases)
+                  ))
             )
             """, new { attemptId, claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration,
-                claim.LeaseToken, input.DocumentaryInput }, cancellationToken: token));
+                claim.LeaseToken, input.DocumentaryInput, input.SourceEditionSha256, input.ExpectedSourceRevision }, cancellationToken: token));
     }
 
     public async Task<bool> RecordResponseAsync(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,

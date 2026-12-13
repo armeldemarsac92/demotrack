@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 using Xunit;
 
@@ -97,6 +98,22 @@ public sealed class HatvpDeclarationRoleReadingTests
         Assert.Equal(Payload(Unchanged(baseline)), Payload(Unchanged(approved)));
         Assert.Equal("declarations.xml:v4", HatvpObservations.BuildSnapshot(export, CancellationToken.None,
             readingFingerprint: Fingerprint).Document.Version);
+    }
+
+    [Fact]
+    public void EmptyProviderReadingRequiresExplicitRowAuthorization()
+    {
+        const string response = """
+            {"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[
+                {"type":"output_text","text":"{\"rows\":[{\"token\":\"r1\",\"roles\":[]}]}"}
+            ]}]}
+            """;
+        var row = new HatvpDeclarationReading.Row("r1", "professional", new HatvpField("Juriste", DateEvidence),
+            null, Target);
+
+        Assert.Throws<InvalidDataException>(() => HatvpDeclarationReading.Read(response, [row]));
+        var readings = HatvpDeclarationReading.Read(response, [row with { AllowEmpty = true }]);
+        Assert.Empty(readings[Target]);
     }
 
     [Fact]

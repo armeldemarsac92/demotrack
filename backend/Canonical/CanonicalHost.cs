@@ -65,9 +65,9 @@ internal static class CanonicalHost
 
         foreach (var snapshot in CanonicalSnapshotSources.All)
         {
-            if (snapshot.OwnHttpClient)
+            if (snapshot.OwnHttpClient && snapshot.Key != HatvpConnector.Source)
                 RegisterProviderClient(services, snapshot.Key, scheduled);
-            if (snapshot.Connector is { } connector)
+            if (snapshot.Connector is { } connector && snapshot.Key != HatvpConnector.Source)
                 services.AddSingleton(connector);
             services.AddSingleton(typeof(ISourceConnector), snapshot.Observations);
         }
@@ -97,6 +97,7 @@ internal static class CanonicalHost
         RegisterProviderClient(services, EntrepriseConnector.Source);
         RegisterProviderClient(services, CanonicalBodaccMandates.Source);
         services.AddTransient<CollectionRateLimitHandler>();
+        RegisterProviderClient(services, HatvpConnector.Source, scheduled: true);
         RegisterProviderClient(services, HatvpMobilityOpinionObservations.Source, scheduled: true);
         RegisterProviderClient(services, AssembleeHearingConnector.Source, scheduled: true);
         RegisterProviderClient(services, SenatHearingObservations.Source, scheduled: true);
@@ -104,6 +105,8 @@ internal static class CanonicalHost
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton<EntrepriseConnector>();
         services.AddSingleton<CanonicalLegalUnits>();
+        services.AddSingleton<HatvpConnector>();
+        services.AddSingleton<HatvpDeclarationAnalysis>();
         services.AddSingleton<HatvpMobilityOpinionConnector>();
         services.AddSingleton<MobilityReadingPilot>();
         services.AddSingleton<MobilityReadingPilotRun>();
@@ -135,6 +138,7 @@ internal static class CanonicalHost
         services.AddSingleton<EnrichmentQueue>();
         services.AddSingleton<IEnrichmentProvider, LegalUnitEnrichment>();
         services.AddSingleton<IEnrichmentProvider, CanonicalBodaccMandates>();
+        services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<HatvpDeclarationAnalysis>());
         services.AddSingleton<IEnrichmentProvider, HatvpMobilityOpinionEnrichment>();
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<ConceptDecisionEnrichment>());
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<JorfArchiveMeasures>());

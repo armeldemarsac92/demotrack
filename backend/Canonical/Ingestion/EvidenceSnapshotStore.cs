@@ -104,6 +104,20 @@ internal sealed partial class SnapshotStore
             assemblyRetirements, duplicateAssemblyPositionKeys);
     }
 
+    internal Task<SnapshotResult> AcceptHatvpDeclarationAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
+        DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token)
+    {
+        if (snapshot.Source != HatvpConnector.Source || snapshot.Source != claim.Kind || snapshot.PublicationScope is not null ||
+            claim.RequestKey != HatvpDeclarationAnalysis.RequestKey || input.InputDocumentId != claim.InputRevision ||
+            input.CatalogueObservationId is not null || input.ExpectedSourceRevision is null ||
+            input.DocumentVersion != HatvpDeclarationAnalysis.Contract || input.ContractVersion != HatvpDeclarationAnalysis.Contract ||
+            snapshot.Document.Url != input.ReferenceUrl || snapshot.Document.Sha256 != input.SourceEditionSha256 ||
+            snapshot.Document.Version != HatvpObservations.ApprovedDocumentVersionPrefix + input.ReuseKey)
+            throw new ArgumentException("L’export de déclarations HATVP doit correspondre à la réponse enregistrée.", nameof(snapshot));
+
+        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true);
+    }
+
     internal Task<SnapshotResult> AcceptEcologieWithdrawalAsync(ObservationDocument document, int received, string[] gone,
         CollectionLease? lease, CancellationToken token)
     {
@@ -526,7 +540,7 @@ internal sealed partial class SnapshotStore
         {
             attemptId, claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration,
             input.CatalogueObservationId, input.ReferenceUrl, input.DocumentSha256, input.DocumentVersion,
-            input.InputDocumentId, input.DocumentAliases,
+            input.InputDocumentId, input.DocumentAliases, input.SourceEditionSha256, input.ReuseKey,
             responseJson, batchId, Publishes
         };
 
@@ -550,6 +564,12 @@ internal sealed partial class SnapshotStore
                     SELECT FROM knowledge.document_analysis_attempt
                     WHERE id = @attemptId AND status = 'response_received' AND response_json = @responseJson
                       AND payload_redacted_at IS NULL
+                      AND (@SourceEditionSha256::text IS NULL OR (reuse_key = @ReuseKey AND EXISTS (
+                          SELECT FROM ingestion.document AS captured
+                          WHERE (captured.id, captured.source, captured.sha256) = (@InputDocumentId, @Kind, @DocumentSha256)
+                            AND captured.analysis_input ->> 'ExportSha256' = @SourceEditionSha256
+                            AND captured.analysis_input -> 'Aliases' = to_jsonb(@DocumentAliases::text[])
+                      )))
                 ) AS "ResponseCurrent",
                 locked.batch_id AS "BoundBatchId", bound.revision AS "BoundRevision",
                 reusable.id AS "ReusableBatchId", reusable.revision AS "ReusableRevision"
@@ -642,6 +662,40 @@ internal sealed partial class SnapshotStore
         public async Task<SnapshotResult?> CheckPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
             ObservationSnapshot snapshot, long sourceRevision, CancellationToken token)
         {
+            if (snapshot.Source == HatvpConnector.Source)
+            {
+                var previous = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+                    SELECT batch.id
+                    FROM ingestion.batch AS batch
+                    JOIN ingestion.document AS edition ON edition.id = batch.document_id
+                    WHERE (batch.source, batch.revision, edition.sha256) = (@Source, @sourceRevision, @Sha256)
+                      AND starts_with(edition.version, @prefix) AND edition.version <> @Version
+                      AND NOT EXISTS (
+                          SELECT FROM knowledge.document_analysis_binding AS prior
+                          JOIN ingestion.document AS former ON former.id = prior.input_document_id
+                          JOIN ingestion.document AS incoming ON incoming.id = @inputId
+                          WHERE prior.admitted_batch_id = batch.id AND prior.kind = batch.source
+                            AND former.analysis_input ->> 'ExportSha256' = edition.sha256
+                            AND (incoming.analysis_input -> 'Locators') @> (former.analysis_input -> 'Locators')
+                            AND jsonb_typeof(former.analysis_input -> 'Rows') = 'array'
+                            AND jsonb_typeof(incoming.analysis_input -> 'Rows') = 'array'
+                            AND NOT EXISTS (
+                                SELECT FROM jsonb_path_query(former.analysis_input, '$.Rows[*]') AS previous(row)
+                                WHERE previous.row ->> 'IncludeOrganization' = 'true'
+                                  AND NOT EXISTS (
+                                      SELECT FROM jsonb_path_query(incoming.analysis_input, '$.Rows[*]') AS approved(row)
+                                      WHERE approved.row ->> 'Locator' = previous.row ->> 'Locator'
+                                        AND approved.row ->> 'IncludeOrganization' = 'true'
+                                  )
+                            )
+                      )
+                    """, new { snapshot.Source, sourceRevision, snapshot.Document.Sha256, snapshot.Document.Version,
+                        prefix = HatvpObservations.ApprovedDocumentVersionPrefix, inputId = input.InputDocumentId },
+                    transaction, cancellationToken: token));
+                return previous is { } previousBatchId
+                    ? new SnapshotResult(previousBatchId, sourceRevision, "preserved-current-edition", 0) : null;
+            }
+
             // A hearing cutover preserves public proofs. A review can replace identities used only by revised positions.
             var proposed = IsHearingCutover(snapshot, input)
                 ? snapshot.Observations.Select(observation => observation.Evidence).ToArray() : null;

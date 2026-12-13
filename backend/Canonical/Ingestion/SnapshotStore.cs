@@ -393,6 +393,25 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (analysis?.ExpectedSourceRevision is { } expectedRevision && revision != expectedRevision)
             return new SnapshotResult(null, revision, "superseded", 0);
 
+        if (snapshot.Source == HatvpConnector.Source && analysis is null)
+        {
+            if (snapshot.Document.Version.StartsWith(HatvpObservations.ApprovedDocumentVersionPrefix, StringComparison.Ordinal))
+                throw new ArgumentException("Cette édition HATVP doit être admise avec sa réponse enregistrée.", nameof(snapshot));
+
+            var outcome = await connection.QuerySingleAsync<string?>(new CommandDefinition("""
+                SELECT CASE WHEN source.last_biography_capture_at > @collectedAt THEN 'superseded'
+                    WHEN starts_with(document.version, @prefix) THEN 'preserved-current-edition' END
+                FROM ingestion.source AS source
+                LEFT JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (source.key, source.revision)
+                LEFT JOIN ingestion.document AS document ON document.id = batch.document_id
+                WHERE source.key = @Source
+                """, new { snapshot.Source, collectedAt = snapshot.Document.CollectedAt.ToUniversalTime(),
+                    prefix = HatvpObservations.ApprovedDocumentVersionPrefix },
+                transaction, cancellationToken: cancellationToken));
+            if (outcome is not null)
+                return new SnapshotResult(null, revision, outcome, 0);
+        }
+
         if (ecologieWithdrawals is not null)
         {
             if (await BiographyAnalysisCollections.RecordCaptureAsync(connection, transaction,

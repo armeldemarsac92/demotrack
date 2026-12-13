@@ -15,7 +15,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     {
         [SenateAffiliationEnrichment.Source] = SenatConnector.Source,
         [AssembleeAffiliationEnrichment.Source] = AssembleeConnector.Source,
-        [GroupeSosNewsConnector.Source] = GroupeSosNewsConnector.Source
+        [GroupeSosNewsConnector.Source] = GroupeSosNewsConnector.Source,
+        [HatvpDeclarationAnalysis.Source] = HatvpConnector.Source
     };
 
     public static string ProviderFor(string kind) => CollectionCooldownRoutes.GetValueOrDefault(kind, kind);

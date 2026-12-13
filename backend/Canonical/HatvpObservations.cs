@@ -9,7 +9,7 @@ namespace Demotrack.Canonical;
 internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConnector
 {
     private const string StructuredMappingVersion = "4";
-    private const string ApprovedMappingVersion = "5";
+    internal const string ApprovedDocumentVersionPrefix = "declarations.xml:v5:";
 
     public string SourceKey => HatvpConnector.Source;
 
@@ -59,7 +59,7 @@ internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConne
         if (hasApprovedRoleReadings && !readings!.Keys.All(activityLocators.Contains))
             throw new ArgumentException("Les lectures HATVP doivent viser des activités présentes dans l’export.", nameof(readings));
 
-        var version = hasApprovedRoleReadings ? $"{document.Filename}:v{ApprovedMappingVersion}:{readingFingerprint}"
+        var version = hasApprovedRoleReadings ? ApprovedDocumentVersionPrefix + readingFingerprint
             : $"{document.Filename}:v{StructuredMappingVersion}";
         return new ObservationSnapshot(HatvpConnector.Source,
             new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,

@@ -21,14 +21,14 @@ internal static class CanonicalCommands
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
             or ["identity", "revoke" or "restore"]
             or ["queue-concept-decision"]
-            or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source or HatvpMobilityOpinionObservations.Source
+            or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source or HatvpConnector.Source or HatvpMobilityOpinionObservations.Source
                 or EmployerAffiliationConnector.Source or SenatHearingObservations.Source or SenateAffiliationEnrichment.Source
                 or AssembleeHearingConnector.Source or AssembleeAffiliationEnrichment.Source or GroupeSosNewsConnector.Source
                 or EcologieBiographyConnector.Source or BercyBiographyConnector.Source
                 or ConceptDecisionStore.Kind]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import jorf-attributions [stock]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation|senat-hearings|senate-affiliation-search|assemblee-hearings|assemblee-affiliation-search|groupe-sos-news|ecologie-biographies|bercy-biographies|concept-decisions>|queue-concept-decision|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import jorf-attributions [stock]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp|hatvp-mobility-opinions|employer-affiliation|senat-hearings|senate-affiliation-search|assemblee-hearings|assemblee-affiliation-search|groupe-sos-news|ecologie-biographies|bercy-biographies|concept-decisions>|queue-concept-decision|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return false;
         }
 

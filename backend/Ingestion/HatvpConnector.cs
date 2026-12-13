@@ -524,39 +524,36 @@ internal sealed partial class HatvpConnector(IHttpClientFactory clients, TimePro
         }
     }
 
-    private static HatvpDate? ParseDate(HatvpField? field)
+    private static HatvpDate? ParseDate(HatvpField? field) => field is null ? null : ParseDate(field.Value, iso: false);
+
+    internal static HatvpDate ParseDate(string value, bool iso)
     {
-        if (field is null)
-        {
-            return null;
-        }
-
         var culture = CultureInfo.InvariantCulture;
-        if (DateTime.TryParseExact(field.Value, "dd/MM/yyyy HH:mm:ss", culture, DateTimeStyles.None, out var time))
+        if (!iso && DateTime.TryParseExact(value, "dd/MM/yyyy HH:mm:ss", culture, DateTimeStyles.None, out var time))
         {
-            return new HatvpDate(field.Value, time.ToString("yyyy-MM-dd'T'HH:mm:ss", culture), "second", time, time);
+            return new HatvpDate(value, time.ToString("yyyy-MM-dd'T'HH:mm:ss", culture), "second", time, time);
         }
 
-        if (DateOnly.TryParseExact(field.Value, "dd/MM/yyyy", culture, DateTimeStyles.None, out var day))
+        if (DateOnly.TryParseExact(value, iso ? "yyyy-MM-dd" : "dd/MM/yyyy", culture, DateTimeStyles.None, out var day))
         {
-            return new HatvpDate(field.Value, day.ToString("yyyy-MM-dd", culture), "day",
+            return new HatvpDate(value, day.ToString("yyyy-MM-dd", culture), "day",
                 day.ToDateTime(TimeOnly.MinValue), day.ToDateTime(TimeOnly.MaxValue));
         }
 
-        if (DateTime.TryParseExact(field.Value, "MM/yyyy", culture, DateTimeStyles.None, out var month))
+        if (DateTime.TryParseExact(value, iso ? "yyyy-MM" : "MM/yyyy", culture, DateTimeStyles.None, out var month))
         {
             var lastDay = new DateOnly(month.Year, month.Month, DateTime.DaysInMonth(month.Year, month.Month));
-            return new HatvpDate(field.Value, month.ToString("yyyy-MM", culture), "month",
+            return new HatvpDate(value, month.ToString("yyyy-MM", culture), "month",
                 month, lastDay.ToDateTime(TimeOnly.MaxValue));
         }
 
-        if (DateTime.TryParseExact(field.Value, "yyyy", culture, DateTimeStyles.None, out var year))
+        if (DateTime.TryParseExact(value, "yyyy", culture, DateTimeStyles.None, out var year))
         {
-            return new HatvpDate(field.Value, year.ToString("yyyy", culture), "year", year,
+            return new HatvpDate(value, year.ToString("yyyy", culture), "year", year,
                 new DateOnly(year.Year, 12, 31).ToDateTime(TimeOnly.MaxValue));
         }
 
-        return new HatvpDate(field.Value, null, null, null, null);
+        return new HatvpDate(value, null, null, null, null);
     }
 
     // XmlReader has no cancellation token for asynchronous reads. Supply it at the
