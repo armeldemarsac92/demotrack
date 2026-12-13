@@ -1134,6 +1134,12 @@ Sur la copie intégrale, l’ancienne requête de l’annuaire examinait 7 911
 
 La comparaison SQL sur cette copie retrouve les mêmes lignes, dans le même ordre, avant et après le curseur. Le retrait d’un rattachement fait apparaître l’ancien enfant au premier niveau, le retrait de la preuve d’une organisation masque cette organisation, et le retrait de l’édition donne une liste vide. Les deux requêtes produisent le même résultat dans les trois cas. Les retraits de qualification ont été annulés dans la transaction.
 
+La migration 366 indexe les preuves publiques d’organisation et de rattachement par lot. Sur une copie isolée du corpus intégral, PostgreSQL utilise cet index de 600 Kio pour la sélection des 15 817 preuves DILA. La médiane de sept lectures SQL passe de 273 à 181 ms. Pour sept requêtes HTTP servies directement depuis PostgreSQL, elle passe de 236 à 145 ms. Les résultats des deux pages du premier niveau, de la liste complète et de l’annuaire des personnes concordent. Les 17 rapprochements qualifiés de l’Assemblée conservent leurs deux preuves.
+
+Sur la copie, le retrait d’un rattachement par la commande habituelle ajoute une entrée au premier niveau à la lecture HTTP suivante. Les deux témoins SQL avec le rattachement ou le document retiré concordent avec la version de référence. La construction de l’index s’exécute dans la transaction du migrateur et bloque les écritures sur la table pendant sa durée. Les chiffres ci-dessus portent sur des lectures isolées. [Migration 366](../backend/Canonical/Migrations/366_index_public_directory_proofs.sql)
+
+La migration est appliquée sur la base de prévisualisation. La première lecture de l’annuaire renvoie les cinq entrées en 156 ms et la suivante est servie par Redis en 1,4 ms. L’annuaire et une fiche de personne issue des auditions répondent en HTTP 200.
+
 ### Chronologie et preuves BODACC sur la copie restaurée
 
 Un premier palier de 60 s à dix utilisateurs sur le corpus complet restauré sert 74 réponses HTTP 200 et 19 réponses HTTP 500. Les neuf demandes de chronologie et les dix recherches de transition privée vers publique dépassent leur délai. Le scénario contient une transition positive et le worker est arrêté pendant ce palier.
@@ -1295,6 +1301,8 @@ La comparaison sur les 1 557 personnes qui constituent une extrémité projet�
 Sur la copie intégrale, le retrait réel de l’observation qui corrobore un mandat régional retire cette preuve de la réponse servie jusque-là depuis Redis et détache l’alias du voisinage. La preuve principale, la preuve témoin indépendante et les deux preuves de chacun des cinq rapprochements Assemblée–DILA concordent après le retrait.
 
 Un nouvel essai du parcours de lecture sur la copie intégrale compare des lots de 8, 16, 32 et 64 nœuds à développer. Les sept résultats de comparaison restituent les mêmes identifiants ordonnés et les mêmes troncatures. À la limite de 256 nœuds et de 1 000 arêtes, chaque essai du conseil régional d’Île-de-France retrouve 237 nœuds et 294 arêtes. Les temps médians de trois passages par taille passent de 3,414 s avec 8 nœuds à 2,563 s avec 64. Les grandes tailles ralentissent également la petite expansion d’une personne. Le délai public de deux secondes reste dépassé et la taille des lots demeure de huit.
+
+Le profil des 30 lectures de second niveau compte 1,15 s dans la résolution des membres. Les 182 arêtes incidentes encore examinées sont des corroborations de mandats dont l’arête principale a déjà été lue. Un filtre SQL exploratoire écarte les racines qui ne peuvent ajouter d’arête et conserve les huit dossiers témoins qui en ajoutent. La résolution et la lecture du premier niveau, suivies de ce filtre, prennent de 1,754 à 1,940 s sur trois sessions PostgreSQL. L’intégration demande encore un contrôle des retraits réels et une mesure HTTP avec les mêmes limites. Le délai public reste de deux secondes.
 
 ### Chiffres de couverture
 
