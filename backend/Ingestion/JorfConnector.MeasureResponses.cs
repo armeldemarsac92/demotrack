@@ -115,7 +115,7 @@ internal sealed partial class JorfConnector
                 throw new InvalidDataException("La réponse d’extraction JORF contient une mesure ou un renvoi de preuve invalide.");
             }
 
-            var effectiveDate = MeasureEffectiveDate(row.EffectiveAt);
+            var effectiveDate = MeasureEffectiveDate(row.EffectiveAt, institutional);
             if (row.Conditional)
             {
                 continue;
@@ -177,17 +177,23 @@ internal sealed partial class JorfConnector
     private static string MeasurePersonKey(string name) =>
         MeasureExcerpt(name.Replace("\u200B", "", StringComparison.Ordinal)).Normalize().Replace('’', '\'').ToUpperInvariant();
 
-    private static string? MeasureEffectiveDate(string? value)
+    private static string? MeasureEffectiveDate(string? value, bool institutional)
     {
         if (value is null)
             return null;
 
-        var dateText = MeasureExcerpt(value);
+        var dateText = MeasureExcerpt(value).ToLowerInvariant();
         if (DateOnly.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var isoDate))
             return IsoDate(isoDate);
 
-        return ParseFrenchDate(dateText.ToLowerInvariant()) is { } frenchDate ? IsoDate(frenchDate)
-            : throw new InvalidDataException("La réponse JORF contient une date d’effet illisible.");
+        if (ParseFrenchDate(dateText) is { } frenchDate)
+            return IsoDate(frenchDate);
+
+        // A leap year lets the parser recognize every valid day and month. The proof keeps the partial date.
+        if (institutional && ParseFrenchDate(dateText + " 2000") is not null)
+            return null;
+
+        throw new InvalidDataException("La réponse JORF contient une date d’effet illisible.");
     }
 
     [GeneratedRegex(@"\A(?:M\.|Mmes?\.?|Mlle\.?|Monsieur|Madame|Mademoiselle)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

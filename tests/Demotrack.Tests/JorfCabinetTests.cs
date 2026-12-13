@@ -57,6 +57,30 @@ public sealed class JorfCabinetTests
         Assert.Equal(heading, fact.ContextExcerpt);
     }
 
+    [Fact]
+    public void KeepsAppointmentsWhenOneDateHasNoYear()
+    {
+        const string articleId = "JORFARTI000000000001";
+        const string partial = "Conseiller technique : M. Camille MARTIN, à compter du 1er octobre.";
+        const string complete = "Conseillère presse : Mme Dominique THOMAS, à compter du 2 octobre 2024.";
+        var article = new JorfMeasureArticle("JORFTEXT000000000001", articleId, articleId + ".xml",
+            "Arrêté du 1er octobre 2024 relatif à la composition du cabinet du Premier ministre",
+            JorfConnector.PrimeMinisterCabinetMeasureKind, [partial, complete]);
+
+        var facts = JorfConnector.ReadMeasureResponse(article, $$"""
+            {"facts":[{"article":"{{articleId}}","kind":"nomination","name":"Camille MARTIN","role":"Conseiller technique",
+              "effective_at":"1er octobre","segment":1,"scope_segment":null,"scope_end_segment":null},
+             {"article":"{{articleId}}","kind":"nomination","name":"Dominique THOMAS","role":"Conseillère presse",
+              "effective_at":"2 octobre 2024","segment":2,"scope_segment":null,"scope_end_segment":null}]}
+            """);
+
+        Assert.Collection(facts, first =>
+        {
+            Assert.Null(first.EffectiveAt);
+            Assert.Equal(partial, first.Excerpt);
+        }, second => Assert.Equal("2024-10-02", second.EffectiveAt));
+    }
+
     [Theory]
     [InlineData("du secrétaire d'Etat, porte-parole du Gouvernement")]
     [InlineData("de la secrétaire d’État auprès du ministre de l'intérieur")]
