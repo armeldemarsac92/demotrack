@@ -997,6 +997,8 @@ Sur la base de qualification, la recherche existante par référence d’acte et
 
 Le lecteur natif du stock peut capturer cette preuve sur demande. Il conserve l’article, le titre des fonctions, le groupe de signature et les visas directs, avec leurs localisateurs et leurs dates. Les entrées répétées, les métadonnées contradictoires et les fonctions tronquées sont écartées. Les 143 tests JORF passent. Le rejeu des 137 requêtes gouvernementales retrouve les mêmes corps et les mêmes clés historiques. La capture tourne hors réseau et l’admission du rapprochement demeure ouverte.
 
+Le rejeu du stock complet dure 162 s et extrait quatre décrets d’attributions. La recherche locale retrouve deux décisions candidates et une seule paire concordante. Les trois autres décrets citent des actes d’attribution et laissent les nominations sans rapprochement. Le lecteur prépare aussi 411 527 articles d’analyse au format de la version 35. La copie de qualification est alignée sur la révision JORF 17 et les mêmes 549 témoins de rapprochement et de preuve.
+
 ### BODACC — Lecture des mentions d’administration
 
 Sept fragments d’avis concernant des personnes morales couvrent trois paires de mentions concordantes et un départ. Le lecteur actuel vérifie les sept fragments quand il reçoit le titulaire et la fonction. Sol en raisonnement élevé extrait les sept faits, avec les citations littérales et les dates de publication. Il distingue le départ des mentions en cours, retrouve les deux dates de modification et relève onze intitulés dans les sept faits. La réponse ne fournit aucune date d’effet dépourvue d’indication dans le document.
