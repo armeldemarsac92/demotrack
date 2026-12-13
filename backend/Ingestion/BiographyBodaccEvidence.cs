@@ -110,7 +110,7 @@ internal static partial class BiographyBodaccEvidence
             return default;
 
         var observation = clock.GetUtcNow();
-        BiographyOrganizationAttestation? resolved;
+        BodaccMandateAssessment resolved;
         try
         {
             resolved = VerifyMandate(mandate, first, second, firstRole, secondRole, observation.ToString("O"));
@@ -119,10 +119,10 @@ internal static partial class BiographyBodaccEvidence
         {
             throw new BodaccHistoryIncompleteException();
         }
-        if (resolved is null || !await BodaccNotices.NoCorrectionAsync(client, [first.Id, second.Id],
+        if (resolved.Attestation is null || !await BodaccNotices.NoCorrectionAsync(client, [first.Id, second.Id],
             first.Reference.PublishedAt, DateOnly.FromDateTime(observation.UtcDateTime), token, reportCorrection: reportCorrection))
             return default;
-        return new BodaccMandateAssessment(resolved, ExplicitDeparture: false);
+        return resolved;
     }
 
     private static bool ConsistentRepeatedMandates(IEnumerable<(BodaccCompany Company, MandateMention Role)> candidates,
@@ -206,33 +206,33 @@ internal static partial class BiographyBodaccEvidence
         CultureInfo.GetCultureInfo("fr-FR").CompareInfo.Compare(left.Trim(), right.Trim(),
             CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) == 0;
 
-    private static BiographyOrganizationAttestation? VerifyMandate(MandateClaim mandate, BodaccMandateNotice first,
+    private static BodaccMandateAssessment VerifyMandate(MandateClaim mandate, BodaccMandateNotice first,
         BodaccMandateNotice second, MandateMention firstRole, MandateMention secondRole, string observedAt)
     {
         var (_, company, primary) = first;
         var (supporting, other, reference) = second;
         if (firstRole.Start is { } firstStart && secondRole.Start is { } secondStart && firstStart != secondStart ||
             firstRole.Modification > secondRole.Modification)
-            return null;
+            return default;
 
         var start = firstRole.Start ?? secondRole.Start;
         if (start > primary.PublishedAt || firstRole.Modification < start || secondRole.Modification < start ||
             string.IsNullOrWhiteSpace(company.LegalForm) || string.IsNullOrWhiteSpace(other.LegalForm))
-            return null;
+            return default;
 
         if (!mandate.NamesCompany(company) && !mandate.NamesCompany(other))
-            return null;
+            return default;
 
         var renamed = company.Name != other.Name;
         var transformed = !SameDesignation(company.LegalForm, other.LegalForm);
         var modification = (renamed || transformed) && supporting.Family == "modification"
             ? BodaccNotices.ReadEmbedded<BodaccModification>(supporting.Modifications) : null;
         if (renamed && modification?.Changes("la dénomination") != true)
-            return null;
+            return default;
 
         if (transformed && (modification?.TransformsTo(other.LegalForm) != true ||
             modification.EffectiveAt <= primary.PublishedAt || modification.EffectiveAt > reference.PublishedAt))
-            return null;
+            return default;
 
         if (renamed || transformed)
             reference = reference with
@@ -247,12 +247,32 @@ internal static partial class BiographyBodaccEvidence
             previousLegalForm: transformed ? company.LegalForm : null,
             noticeEffectiveAt: transformed ? modification?.EffectiveAt : null);
 
-        return new BiographyOrganizationAttestation(primary.Siren,
+        var attestation = new BiographyOrganizationAttestation(primary.Siren,
         [
             Evidence(primary, observedAt, "official-act", firstFacts),
             Evidence(reference, observedAt, "administrative", facts)
         ]);
+        (string First, string Second)? legacyNoticeDigests = !renamed && !transformed
+            ? (LegacyNoticeSha256(primary, company, firstRole.Anchor), LegacyNoticeSha256(reference, other, secondRole.Anchor))
+            : null;
+        return new BodaccMandateAssessment(attestation, ExplicitDeparture: false, legacyNoticeDigests);
     }
+
+    // Reproduce the historical simple notice digest from the validated literal without re-reading the old excerpt format.
+    private static string LegacyNoticeSha256(BodaccReference reference, BodaccCompany company, string anchor) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            id = reference.Id,
+            publishedAt = IsoDate(reference.PublishedAt),
+            verifiedFacts = new
+            {
+                name = reference.Name,
+                siren = reference.Siren,
+                personType = LegalPerson,
+                legalForm = company.LegalForm,
+                role = anchor
+            }
+        })));
 
     private static object CanonicalMandateFacts(BodaccReference reference, BodaccCompany company, MandateClaim mandate,
         MandateMention role, string? previousName = null, string? previousLegalForm = null, DateOnly? noticeEffectiveAt = null) =>
@@ -305,7 +325,7 @@ internal static partial class BiographyBodaccEvidence
                 return null;
             }
 
-            mention = new MandateMention(holder, fact.StartDate, fact.ModificationDate);
+            mention = new MandateMention(holder, fact.StartDate, fact.ModificationDate, fact.Anchor);
         }
         return mention;
     }
@@ -401,7 +421,7 @@ internal static partial class BiographyBodaccEvidence
              form.StartsWith("Société anonyme à ", StringComparison.OrdinalIgnoreCase));
     }
 
-    private sealed record MandateMention(string Holder, DateOnly? Start, DateOnly? Modification);
+    private sealed record MandateMention(string Holder, DateOnly? Start, DateOnly? Modification, string Anchor);
 
     private static string PublicNoticeUrl(string id) =>
         $"https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:{id}";
@@ -447,4 +467,5 @@ internal sealed record BodaccMandateNotice(BodaccNotice Notice, BodaccCompany Co
     public string Id => Reference.Id;
 }
 
-internal readonly record struct BodaccMandateAssessment(BiographyOrganizationAttestation? Attestation, bool ExplicitDeparture);
+internal readonly record struct BodaccMandateAssessment(BiographyOrganizationAttestation? Attestation, bool ExplicitDeparture,
+    (string First, string Second)? LegacyNoticeDigests = null);

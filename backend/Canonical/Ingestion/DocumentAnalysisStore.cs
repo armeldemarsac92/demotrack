@@ -282,9 +282,19 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 WHERE (captured.source, captured.id, captured.external_id, captured.url, captured.sha256, captured.version) =
                       (@Kind, @InputDocumentId, @RequestKey, @ReferenceUrl, @DocumentSha256, 'analysis-input:' || @DocumentVersion)
                   AND CASE WHEN @Kind = 'bodacc' THEN EXISTS (
-                      SELECT FROM ingestion.current_hatvp_bodacc_position AS position
-                      WHERE position.position_key = @RequestKey
-                        AND captured.analysis_input->>'PositionObservationId' = position.position_observation_id::text
+                      SELECT FROM ingestion.observation AS observed
+                      CROSS JOIN LATERAL (
+                          SELECT position.position_key
+                          FROM ingestion.current_hatvp_bodacc_position AS position
+                          WHERE (position.position_observation_id, position.batch_id) = (observed.id, observed.batch_id)
+                          OFFSET 0
+                      ) AS current_position
+                      WHERE observed.id = CASE
+                          WHEN pg_input_is_valid(captured.analysis_input->>'PositionObservationId', 'bigint')
+                          THEN (captured.analysis_input->>'PositionObservationId')::bigint
+                      END
+                        AND current_position.position_key = @RequestKey
+                        AND captured.analysis_input->>'PositionObservationId' = observed.id::text
                   ) ELSE EXISTS (
                       SELECT FROM knowledge.enrichment_request AS request
                       WHERE (request.kind, request.request_key, request.input_revision, request.documentary_input) =

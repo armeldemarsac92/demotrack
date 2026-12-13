@@ -719,9 +719,17 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 return await CommitResultAsync(new SnapshotResult(current.BatchId, current.Revision, "unchanged", 0),
                     recordOrigin: await HasUnchangedSupportAsync(current.BatchId));
             }
-            if (snapshot.Source == CanonicalBodaccMandates.Source && previous.FirstOrDefault() is { } former &&
-                former.Sha256 == document.Sha256)
-                return await CommitResultAsync(new SnapshotResult(former.BatchId, former.Revision, "unchanged", 0));
+            if (bodacc is not null && previous.FirstOrDefault() is { } former)
+            {
+                var unchanged = new SnapshotResult(former.BatchId, former.Revision, "unchanged", 0);
+                if (former.Sha256 == document.Sha256)
+                    return await CommitResultAsync(unchanged);
+
+                // The response confirms the existing proofs. Their original publication and digests stay intact.
+                if (publishesAnalysis && await BodaccMandateStaging.MatchesPublicLegacyMandateAsync(connection, transaction,
+                        former.BatchId, scope, bodacc, cancellationToken))
+                    return await CommitResultAsync(unchanged, recordOrigin: false);
+            }
             if (capturedCatalogue)
             {
                 var previousCatalogue = previous.FirstOrDefault();

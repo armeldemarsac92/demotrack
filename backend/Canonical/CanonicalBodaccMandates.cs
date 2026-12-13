@@ -9,7 +9,8 @@ using Npgsql;
 namespace Demotrack.Canonical;
 
 internal sealed record BodaccMandateCollection(string Outcome, long? PositionObservationId, DateTimeOffset CollectedAt,
-    BiographyOrganizationAttestation? Attestation, bool ExplicitDeparture = false);
+    BiographyOrganizationAttestation? Attestation, bool ExplicitDeparture = false,
+    (string First, string Second)? LegacyNoticeDigests = null);
 
 internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttpClientFactory clients, TimeProvider clock,
     MobilityReadingPilot project, MobilityResponsesClient responses, DocumentResponsesRun reading,
@@ -208,9 +209,10 @@ internal sealed class CanonicalBodaccMandates(NpgsqlDataSource dataSource, IHttp
         async Task<EnrichmentResult> PublishAsync(BodaccMandateAssessment assessment,
             CancellationToken cancellationToken, BodaccAnalysisAdmission? analysis = null)
         {
-            var (attestation, departure) = assessment;
+            var (attestation, departure, legacyNoticeDigests) = assessment;
             var outcome = attestation is null ? "no-result" : "confirmed";
-            var result = new BodaccMandateCollection(outcome, mandate.PositionObservationId, collectedAt, attestation, departure);
+            var result = new BodaccMandateCollection(outcome, mandate.PositionObservationId, collectedAt, attestation, departure,
+                legacyNoticeDigests);
             var stored = await snapshots.AcceptBodaccMandateAsync(claim, result, cancellationToken, analysis);
             return stored.Outcome switch
             {

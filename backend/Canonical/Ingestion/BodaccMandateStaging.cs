@@ -22,6 +22,51 @@ internal static class BodaccMandateStaging
         )
         """, new { positionObservationId }, transaction, cancellationToken: token));
 
+    public static Task<bool> MatchesPublicLegacyMandateAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid batchId, string positionKey, BodaccMandateCollection result, CancellationToken token)
+    {
+        if (result is not { Outcome: "confirmed", ExplicitDeparture: false, PositionObservationId: { } positionObservationId,
+                Attestation: { } attestation, LegacyNoticeDigests: { } digests } || !EntrepriseConnector.IsSiren(attestation.Siren) ||
+            attestation.Sources is not [var first, var second] || first.Document.ExternalId == second.Document.ExternalId ||
+            first.VerifiedFactsJson is null || second.VerifiedFactsJson is null ||
+            !DateOnly.TryParseExact(first.Document.PublishedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var firstPublishedOn) ||
+            !DateOnly.TryParseExact(second.Document.PublishedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var secondPublishedOn) || firstPublishedOn == secondPublishedOn)
+            return Task.FromResult(false);
+
+        // The public projection binds the accepted batch to the current HATVP request hash and filters withdrawn proofs.
+        return connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM read_model.bodacc_mandate AS mandate
+                WHERE (mandate.batch_id, mandate.position_key, mandate.position_observation_id, mandate.siren)
+                    = (@batchId, @positionKey, @positionObservationId, @Siren)
+                  AND 2 = (
+                    SELECT count(*)
+                    FROM ingestion.bodacc_mandate_notice AS proof
+                    JOIN ingestion.document AS notice ON notice.id = proof.document_id
+                    JOIN unnest(@ids::text[], @dates::date[], @sha256::text[], @locators::text[], @natures::text[],
+                                @documentUrls::text[], @recordUrls::text[])
+                        AS incoming(id, published_on, sha256, locator, nature, document_url, record_url)
+                      ON (notice.external_id, notice.published_on, notice.sha256, proof.locator, proof.nature, notice.url, proof.record_url)
+                       = (incoming.id, incoming.published_on, incoming.sha256, incoming.locator, incoming.nature,
+                          incoming.document_url, incoming.record_url)
+                    WHERE proof.batch_id = mandate.batch_id AND proof.verified_facts IS NULL
+                  )
+            )
+            """, new
+        {
+            batchId, positionKey, positionObservationId, attestation.Siren,
+            ids = new[] { first.Document.ExternalId, second.Document.ExternalId },
+            dates = new[] { firstPublishedOn, secondPublishedOn },
+            sha256 = new[] { digests.First, digests.Second },
+            locators = new[] { first.Locator, second.Locator },
+            natures = new[] { first.Nature, second.Nature },
+            documentUrls = new[] { first.Document.Url, second.Document.Url },
+            recordUrls = new[] { first.RecordUrl, second.RecordUrl }
+        }, transaction, cancellationToken: token));
+    }
+
     public static Task<bool> HasWithdrawnNoticeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         BiographyOrganizationAttestation attestation, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
         SELECT EXISTS (

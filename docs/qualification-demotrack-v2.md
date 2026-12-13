@@ -975,6 +975,10 @@ La migration 371 déplace les douze intitulés de référence du dictionnaire C#
 
 La recherche par clé du worker atteint son délai SQL de deux secondes avec le plan initial qui parcourt le lot de déclarations. Le parcours retrouve désormais d’abord l’observation par sa clé dans le lot HATVP actif, puis vérifie son éligibilité et ses preuves. Le témoin se lit en 3,5 ms côté PostgreSQL. La requête d’admission du lot intégral prend 313 ms avant et 333 ms après la migration sur ce relevé.
 
+Les deux mandats corroborés de SEDIBEX préparent les mêmes trois passages professionnels DILA. Les vérifications de rectificatifs retrouvent les deux avis historiques de 2014. Les deux requêtes natives concordent à l’octet près et un seul appel Sol coûte 0,021754 USD. Le rejeu confirme les deux mandats et retrouve les mêmes SIREN, avis, dates et localisateurs. Les deux empreintes historiques se recalculent à partir des citations littérales renvoyées. Une confirmation qui reproduit ces empreintes conserve la publication d’origine. Le contrôle de position avant réservation retrouve d’abord l’observation par son identifiant numérique. La lecture isolée passe d’une expiration à 4,8 ms sur le témoin.
+
+Sur la copie intégrale, les deux baux se règlent en réutilisant une seule réponse et les quatre preuves gardent leurs identifiants et leurs empreintes. Le retrait par le chemin applicatif d’un avis commun masque les deux rapprochements et expurge la réponse liée. Le même rejeu en prévisualisation termine les deux contrôles. Les deux réponses HTTP publiques sont identiques octet pour octet et le frontend affiche le mandat avec ses avis. [Licence de l’API BODACC](https://www.data.gouv.fr/dataservices/api-bulletin-officiel-des-annonces-civiles-et-commerciales-bodacc)
+
 ## Lot 5 — Communiqués de nomination de Bercy
 
 Le 13 décembre 2026, le flux RSS officiel renvoie 116 entrées. Dix-sept portent les deux catégories retenues par le collecteur. Le rejeu du lecteur C# restitue les trois nominations de l’édition 2. Les trois dates d’effet, localisateurs et empreintes des items concordent avec leurs preuves publiques PostgreSQL. [Flux de Bercy](https://presse.economie.gouv.fr/search/nomination/feed/rss2/)
@@ -1034,6 +1038,10 @@ Sur une copie de 6,5 Gio de la base complète, le worker rejoue les dix-sept ré
 Le lecteur C# de nominations et son branchement de collecte directe sont supprimés. Le même import après suppression garde la révision 4 et les huit preuves publiques, avec zéro envoi. Sur l’API de la copie, Redis sert une nouvelle lecture du voisinage du directeur général du Trésor. Un retrait distinct par la CLI rend aussitôt la nomination et sa preuve indisponibles, pendant la durée de vie normale de cette entrée de cache. Les 48 tests ciblés réussissent sur PostgreSQL 18.
 
 Sur la base de prévisualisation, le rejeu des 17 réponses archivées publie la révision 3 avec neuf nominations publiques, dont les trois nominations historiques avec leurs preuves à l’identique. Deux nominations dont la date d’effet est inconnue restent en accès restreint. Le transport local fournit une réponse archivée lorsque la requête préparée concorde octet pour octet avec le corps enregistré. La projection émet son reçu. La fiche de Bertrand Dumont répond en HTTP 200 et la preuve de sa nomination est servie par Redis à la deuxième lecture.
+
+### Publications d’employeurs
+
+L’article Groupe SOS sur OpenClassrooms et l’attribution de la page 8 du rapport France Invest de septembre 2025 fournissent deux témoins de carrière avec rapprochements et retraits déjà qualifiés. Les mentions des éditeurs réservent la reproduction de ces publications. Le dossier de qualification ne contient pas d’autorisation de transfert pour ces deux pièces. Les lecteurs actuels restent actifs sur ces périmètres. [Témoins de carrière](refonte-postgresql.md) · [Mentions du Groupe SOS](https://www.groupe-sos.org/mentions-legales/) · [Mentions de France Invest](https://www.franceinvest.eu/mentions-legales/)
 
 ## Lot 6 — Traitement différé par Batch et regroupement Decisions
 
