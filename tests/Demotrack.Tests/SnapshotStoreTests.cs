@@ -1,7 +1,12 @@
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
+using MassTransit;
+using MassTransit.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
 
@@ -12,23 +17,10 @@ public sealed class SnapshotStoreTests
     private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
 
     [PostgreSqlFact]
-    public async Task EditionAndEventCommitOnceAndRollBackTogetherIfTheOutboxRejectsTheNextEdition()
-    {
-        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
+    public Task EditionAndEventCommitOnceAndRollBackTogetherIfTheOutboxRejectsTheNextEdition() =>
+        WithDatabase(async (dataSource, db) =>
         {
-            Database = "postgres",
-            Pooling = false
-        };
-        await using var admin = new NpgsqlConnection(settings.ConnectionString);
-        await admin.OpenAsync();
-        settings.Database = $"demotrack_qualification_test_{Guid.NewGuid():N}";
-        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
-        try
-        {
-            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
             var token = CancellationToken.None;
-            await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
-            await using var db = await dataSource.OpenConnectionAsync(token);
             var store = new SnapshotStore(dataSource);
             var first = Edition(1, 'a');
             var accepted = await store.AcceptAsync(first, token);
@@ -72,6 +64,78 @@ public sealed class SnapshotStoreTests
                 FROM events.event_journal JOIN events.outbox USING (event_id)
                 WHERE status = 'pending' AND event_type = 'observation_batch_accepted'
                 """));
+        });
+
+    [PostgreSqlFact]
+    public Task DeliveryCommitsOneProjectionWithItsReceiptAndIgnoresSupersededEditions() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var token = CancellationToken.None;
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var outbox = new PostgreSqlOutbox(dataSource);
+            var previous = await store.AcceptAsync(Edition(1, 'a'), token);
+            var late = ObservationBatchAccepted.Create(previous.BatchId!.Value, "directory", 1);
+            Assert.Equal(late.EventId, (await outbox.ClaimAsync(token))!.EventId);
+            var current = await store.AcceptAsync(Edition(2, 'b'), token);
+            var message = ObservationBatchAccepted.Create(current.BatchId!.Value, "directory", 2);
+
+            await db.ExecuteAsync("ALTER TABLE events.consumer_receipts ADD CONSTRAINT refuse_receipt CHECK (false)");
+            var failure = await Assert.ThrowsAsync<PostgresException>(() => projection.ProjectAsync(message, token, 0));
+            Assert.Equal("refuse_receipt", failure.ConstraintName);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.source_projection"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
+            await db.ExecuteAsync("ALTER TABLE events.consumer_receipts DROP CONSTRAINT refuse_receipt");
+
+            await using var services = new ServiceCollection()
+                .AddSingleton(projection)
+                .AddMassTransitTestHarness(bus => bus.AddConsumer<ObservationBatchConsumer>())
+                .BuildServiceProvider();
+            var harness = services.GetTestHarness();
+            await harness.Start();
+            var consumer = harness.GetConsumerHarness<ObservationBatchConsumer>();
+            using var relay = new ObservationOutboxRelay(outbox, harness.Bus, NullLogger<ObservationOutboxRelay>.Instance);
+            await relay.StartAsync(token);
+            Assert.True(await consumer.Consumed.Any<ObservationBatchAccepted>(x => x.Context.Message == message));
+            await relay.StopAsync(token);
+
+            // Same journal event, separate transport envelope so both consumptions are observable.
+            await harness.Bus.Publish(message, context => context.Headers.Set(ObservationBatchAccepted.GenerationHeader, 1L));
+            Assert.True(await consumer.Consumed.Any<ObservationBatchAccepted>(x =>
+                x.Context.Message == message && x.Context.Headers.Get<long>(ObservationBatchAccepted.GenerationHeader) == 1));
+            await harness.Bus.Publish(late);
+            Assert.True(await consumer.Consumed.Any<ObservationBatchAccepted>(x => x.Context.Message == late));
+            Assert.Equal(2, await db.QuerySingleAsync<long>("SELECT revision FROM read_model.position"));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.position"));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
+            Assert.Equal(0, await db.QuerySingleAsync<long>("""
+                SELECT r.applied_projection_generation FROM events.consumer_receipts r
+                JOIN events.outbox o USING (event_id)
+                JOIN read_model.projected_position p ON p.xmin = r.xmin
+                WHERE r.event_id = @EventId AND r.consumer_name = @ConsumerName AND o.status = 'published'
+                """, new { message.EventId, IdentityProjection.ConsumerName }));
+            Assert.Null(await db.QuerySingleAsync<long?>(
+                "SELECT applied_projection_generation FROM events.consumer_receipts WHERE event_id = @EventId", new { late.EventId }));
+        });
+
+    private static async Task WithDatabase(Func<NpgsqlDataSource, NpgsqlConnection, Task> test)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
+        {
+            Database = "postgres",
+            Pooling = false
+        };
+        await using var admin = new NpgsqlConnection(settings.ConnectionString);
+        await admin.OpenAsync();
+        settings.Database = $"demotrack_qualification_test_{Guid.NewGuid():N}";
+        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+            await new PostgreSqlMigrator(dataSource).ApplyAsync(CancellationToken.None);
+            await using var db = await dataSource.OpenConnectionAsync();
+            await test(dataSource, db);
         }
         finally
         {

@@ -6,6 +6,7 @@ public sealed record ObservationBatchAccepted(Guid EventId, Guid ImportId, strin
 {
     public const int CurrentVersion = 1;
     internal const string EventType = "observation_batch_accepted";
+    internal const string GenerationHeader = "Demotrack-Projection-Generation";
 
     public static ObservationBatchAccepted Create(Guid importId, string source, long revision)
     {
