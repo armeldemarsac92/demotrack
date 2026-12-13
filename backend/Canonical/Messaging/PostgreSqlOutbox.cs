@@ -3,8 +3,11 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Messaging;
 
-internal static class PostgreSqlOutbox
+internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
 {
+    private const int LeaseSeconds = 30;
+    private const int MaxAttempts = 8;
+
     public static async Task RecordAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationBatchAccepted message, CancellationToken cancellationToken)
     {
@@ -42,4 +45,75 @@ internal static class PostgreSqlOutbox
             throw new InvalidOperationException($"Event {message.EventId} already exists with different data.");
         }
     }
+
+    public async Task<OutboxClaim?> ClaimAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<OutboxClaim>(new CommandDefinition("""
+            WITH candidate AS (
+                SELECT event_id FROM events.outbox
+                WHERE status = 'pending' AND available_at <= statement_timestamp()
+                ORDER BY available_at, event_id
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+            ), claimed AS (
+                UPDATE events.outbox AS pending
+                SET status = CASE WHEN attempts >= @MaxAttempts THEN 'failed' ELSE 'pending' END,
+                    failed_at = CASE WHEN attempts >= @MaxAttempts THEN statement_timestamp() END,
+                    last_failure = CASE WHEN attempts >= @MaxAttempts THEN 'lease_expired' ELSE last_failure END,
+                    lease_token = CASE WHEN attempts < @MaxAttempts THEN @LeaseToken END,
+                    available_at = statement_timestamp() + @LeaseSeconds * interval '1 second',
+                    attempts = LEAST(attempts + 1, @MaxAttempts)
+                FROM candidate
+                WHERE pending.event_id = candidate.event_id
+                RETURNING pending.event_id, pending.lease_token, pending.attempts, pending.projection_generation
+            )
+            SELECT journal.event_id AS "EventId", journal.import_id AS "ImportId", journal.source AS "Source",
+                journal.revision AS "Revision", journal.contract_version AS "ContractVersion",
+                journal.event_type AS "EventType", claimed.lease_token AS "LeaseToken", claimed.attempts AS "Attempts",
+                claimed.projection_generation AS "ProjectionGeneration"
+            FROM claimed
+            JOIN events.event_journal AS journal USING (event_id)
+            """, new { MaxAttempts, LeaseSeconds, LeaseToken = Guid.NewGuid() }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<string?> SettleAsync(OutboxClaim claim, string? failure, bool retryable, CancellationToken cancellationToken)
+    {
+        var status = failure is null ? "published" : "failed";
+        var retrySeconds = 0;
+        if (failure is not null && retryable && claim.Attempts < MaxAttempts)
+        {
+            status = "pending";
+            retrySeconds = Math.Min(240, 5 * (1 << (claim.Attempts - 1)));
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var updated = await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE events.outbox
+            SET status = @Status,
+                available_at = statement_timestamp() + @RetrySeconds * interval '1 second',
+                lease_token = NULL,
+                published_at = CASE WHEN @Status = 'published' THEN statement_timestamp() END,
+                failed_at = CASE WHEN @Status = 'failed' THEN statement_timestamp() END,
+                last_failure = @Failure
+            WHERE event_id = @EventId AND status = 'pending' AND lease_token = @LeaseToken
+                AND available_at > statement_timestamp()
+            """, new { Status = status, RetrySeconds = retrySeconds, Failure = failure, claim.EventId, claim.LeaseToken },
+            cancellationToken: cancellationToken));
+        return updated == 1 ? status : null;
+    }
+
+    public async Task ReleaseAsync(OutboxClaim claim, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE events.outbox
+            SET available_at = statement_timestamp(), lease_token = NULL, attempts = attempts - 1
+            WHERE event_id = @EventId AND status = 'pending' AND lease_token = @LeaseToken
+                AND available_at > statement_timestamp()
+            """, new { claim.EventId, claim.LeaseToken }, cancellationToken: cancellationToken));
+    }
 }
+
+internal sealed record OutboxClaim(Guid EventId, Guid ImportId, string Source, long Revision,
+    int ContractVersion, string EventType, Guid? LeaseToken, int Attempts, long ProjectionGeneration);
