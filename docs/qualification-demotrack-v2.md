@@ -1551,7 +1551,28 @@ Le binaire Release de `94ec754` utilise une copie intégrale restaurée et analy
 
 L’import DILA admet 38 021 observations à partir de 28 885 entrées et reçoit son reçu en 78,653 s. L’enrichissement d’entreprise aboutit avec la réponse HTTP archivée pendant une préparation de candidats nominatifs. Le worker démarre 153 résolutions nominatives pendant les lectures. Le quotidien JORF laisse 41 analyses en file. Le journal conserve ses 149 tentatives OpenAI et aucun lot distant n’est créé.
 
-La nouvelle arête répond 200, puis 200 depuis Redis et 404 après le retrait par la CLI, pendant les lectures. La preuve indépendante reste identique. Le palier se termine avec zéro publication en attente, en échec ou sans reçu. Une requête de préparation des candidats est interrompue au signal d’arrêt du worker, après le relevé de fin. Les huit p95 respectent leurs objectifs. Les mesures atteignent 205 Mio de RSS pour l’API et 236 Mio pour le worker. Le CPU moyen du poste atteint 13,7 %, le pic d’attente d’E/S 10 %. PostgreSQL ajoute 8,4 Mio temporaires sans interblocage ni attente de verrou dans les échantillons. Ce palier couvre une édition DILA, un quotidien JORF, un enrichissement archivé et le traitement de la file nominale existante. La cadence quotidienne et les paliers combinés à 100 et 500 utilisateurs sur ce corpus restent à qualifier.
+La nouvelle arête répond 200, puis 200 depuis Redis et 404 après le retrait par la CLI, pendant les lectures. La preuve indépendante reste identique. Le palier se termine avec zéro publication en attente, en échec ou sans reçu. Une requête de préparation des candidats est interrompue au signal d’arrêt du worker, après le relevé de fin. Les huit p95 respectent leurs objectifs. Les mesures atteignent 205 Mio de RSS pour l’API et 236 Mio pour le worker. Le CPU moyen du poste atteint 13,7 %, le pic d’attente d’E/S 10 %. PostgreSQL ajoute 8,4 Mio temporaires sans interblocage ni attente de verrou dans les échantillons. Ce palier couvre une édition DILA, un quotidien JORF, un enrichissement archivé et le traitement de la file nominale existante. La cadence quotidienne reste à qualifier.
+
+#### Palier à 100 utilisateurs sur la révision JORF 12
+
+La restauration remet le même corpus de référence en place avant de relancer le binaire `94ec754`. Le palier API seule de 120 s sert 2 393 réponses HTTP 200, dont 2 353 depuis Redis. Le palier combiné de 180 s sert 3 582 réponses HTTP 200 à 19,90 requêtes par seconde, dont 3 326 depuis Redis. Les huit objectifs de p95 sont respectés dans les deux configurations. La comparaison exclut les dix premières secondes pour chaque route.
+
+| Lecture | API seule p50 / p95 / p99, en ms | Charge combinée p50 / p95 / p99, en ms | Mesures combinées |
+| --- | ---: | ---: | ---: |
+| Fiche personne | 2 / 2 / 16 | 2 / 14 / 19 | 340 |
+| Fiche organisation | 2 / 2 / 13 | 2 / 13 / 18 | 341 |
+| Recherche textuelle | 2 / 2 / 21 | 2 / 21 / 27 | 339 |
+| Chronologie professionnelle | 2 / 3 / 54 | 2 / 52 / 69 | 338 |
+| Relations directes | 2 / 2 / 30 | 2 / 32 / 63 | 340 |
+| Expansion bornée | 2 / 3 / 69 | 2 / 68 / 111 | 339 |
+| Recherche multicritère | 2 / 2 / 153 | 2 / 170 / 289 | 340 |
+| Recherche de chemin | 2 / 2 / 37 | 2 / 32 / 46 | 339 |
+| Employeurs communs | 2 / 2 / 505 | 2 / 500 / 693 | 340 |
+| Transition privée vers publique | 2 / 14 / 332 | 2 / 276 / 352 | 337 |
+
+Le lot DILA reçoit son reçu en 76,303 s. La preuve de la nouvelle arête répond 200 puis 200 depuis Redis. Elle répond 404 après retrait, pendant le palier. La preuve témoin garde son contenu. L’enrichissement d’entreprise utilise la réponse archivée et 41 analyses du quotidien JORF restent en file. Le journal reste à 149 tentatives OpenAI et la file de publication rejoint son état initial. Les traces recensent la préparation des candidats dans le worker. La seule annulation SQL enregistrée intervient au signal d’arrêt après le relevé de fin.
+
+L’API atteint 205 Mio de RSS et le worker 203 Mio. Le CPU moyen du poste atteint 16,7 % et le pic d’attente d’E/S 2 %. PostgreSQL ajoute 8,4 Mio temporaires sans interblocage. Les 217 à 225 mesures par route en API seule et les 337 à 341 en charge combinée dépassent le minimum prévu.
 
 ### Chiffres de couverture
 
