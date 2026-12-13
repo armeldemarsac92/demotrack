@@ -16,7 +16,8 @@ internal sealed record JorfSnapshot(
     DateTimeOffset? ProviderUpdatedAt = null, IReadOnlyList<JorfTextScope>? ReplacedTexts = null,
     IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects = null,
     IReadOnlyList<JorfMeasureArticle>? MeasureArticles = null, int? AnalysisVersion = null,
-    Guid? StockArticleBaseId = null);
+    Guid? StockArticleBaseId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JorfAttributionProof[]? AttributionProofs = null);
 
 internal sealed record JorfMeasureArticle(
     string TextId, string ArticleId, string Path, string Title, string Kind, string[] Segments,
@@ -125,7 +126,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         return new JorfSnapshot(document, parsed.Acts, parsed.Texts, parsed.Articles, stock, archiveKey,
             editionOrder, parsed.ReplacedArticles, ReplacedTexts: parsed.ReplacedTexts,
             RemovedNominalObjects: parsed.RemovedNominalObjects, MeasureArticles: parsed.MeasureArticles,
-            AnalysisVersion: AnalysisExtractionVersion);
+            AnalysisVersion: AnalysisExtractionVersion, AttributionProofs: parsed.AttributionProofs);
     }
 
     internal static bool IsArchiveSelector(string selector) => selector == "stock" ||
@@ -203,7 +204,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     }
 
     private static async Task<ParsedArchive> ParseAsync(
-        Stream tar, string prefix, PublicationWindow window, bool stock, CancellationToken cancellationToken)
+        Stream tar, string prefix, PublicationWindow window, bool stock, CancellationToken cancellationToken,
+        bool captureAttributionProofs = false)
     {
         using var reader = new TarReader(tar, leaveOpen: true);
         var settings = new XmlReaderSettings
@@ -216,6 +218,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         var structures = new Dictionary<long, TextStructure>();
         var versions = new Dictionary<string, TextVersion>(StringComparer.Ordinal);
         var statements = new Dictionary<long, ArticleStatements>();
+        var attributions = captureAttributionProofs ? new AttributionArchive() : null;
         var replacedTexts = stock ? null : new Dictionary<string, JorfTextScope>(StringComparer.Ordinal);
         var removalManifestPath = stock ? null : prefix[..^GlobalPath.Length] + RemovalManifestName;
         HashSet<JorfRemovedNominalObject>? removedNominalObjects = null;
@@ -281,6 +284,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             if (isArticle && xml.Name == "ARTICLE" && ArticleId().IsMatch(id))
             {
                 articleCount++;
+                attributions?.ObserveEntry(id, AttributionEntry.Article);
                 var article = ReadArticle(xml, id, path, window, retainEmpty: !stock);
                 if (article is not null)
                 {
@@ -288,11 +292,14 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                     {
                         throw new InvalidDataException("L’archive JORF contient des extraits d’article en double.");
                     }
+
+                    attributions?.AddArticle(xml, article);
                 }
             }
             else if (isStructure && xml.Name == "TEXTELR" && TextId().IsMatch(id))
             {
                 textCount++;
+                attributions?.ObserveEntry(id, AttributionEntry.Structure);
                 if (stock && !MayContainRelevantStructure(xml, common, window))
                 {
                     continue;
@@ -309,10 +316,14 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                 {
                     throw new InvalidDataException("L’archive JORF contient des structures de texte en double.");
                 }
+
+                if (attributions is not null && complete && Field(common, "NATURE") == "DECRET")
+                    attributions.AddStructure(id, path, xml, window);
             }
             else if (isVersion && xml.Name == "TEXTE_VERSION" && TextId().IsMatch(id))
             {
                 textCount++;
+                attributions?.ObserveEntry(id, AttributionEntry.Version);
                 var meta = xml.Element("META")?.Element("META_SPEC");
                 var chronicle = meta?.Element("META_TEXTE_CHRONICLE");
                 if (Field(chronicle, "CID") != id || ParsePublication(Field(chronicle, "DATE_PUBLI"), window) is not { } publication)
@@ -325,7 +336,11 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                     throw new InvalidDataException("L’archive JORF contient des versions d’acte en double.");
                 }
 
-                var version = ReadVersion(xml, common, meta?.Element("META_TEXTE_VERSION"), chronicle, path, id,
+                var details = meta?.Element("META_TEXTE_VERSION");
+                if (attributions is not null && Field(common, "NATURE") == "DECRET")
+                    attributions.AddVersion(xml, details, path, id, publication);
+
+                var version = ReadVersion(xml, common, details, chronicle, path, id,
                     publication, retainNonNominal: !stock);
                 if (version is not null)
                 {
@@ -421,7 +436,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         }
 
         return new ParsedArchive(acts, textCount, articleCount, replacedArticles, replacedTexts?.Values.ToArray(),
-            removedNominalObjects?.ToArray(), measureArticles);
+            removedNominalObjects?.ToArray(), measureArticles, attributions?.ReadProofs(cancellationToken));
     }
 
     private static string FormatArticleId(long id) => FormattableString.Invariant($"JORFARTI{id:D12}");
@@ -648,7 +663,8 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     private sealed record ParsedArchive(IReadOnlyList<JorfAct> Acts, int Texts, int Articles,
         IReadOnlyList<JorfArticleScope>? ReplacedArticles, IReadOnlyList<JorfTextScope>? ReplacedTexts,
-        IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects, IReadOnlyList<JorfMeasureArticle> MeasureArticles);
+        IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects, IReadOnlyList<JorfMeasureArticle> MeasureArticles,
+        JorfAttributionProof[]? AttributionProofs);
 
     private readonly record struct PublicationWindow(DateOnly Start, DateOnly End, bool AllowUndatedStructure)
     {

@@ -1,6 +1,8 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
 using Demotrack.Canonical;
 using Demotrack.Ingestion;
 using Xunit;
@@ -24,6 +26,107 @@ public sealed class JorfRemovalManifestTests
               <BLOC_TEXTUEL><CONTENU><p>Disposition générale.</p></CONTENU></BLOC_TEXTUEL>
             </ARTICLE>
             """;
+
+    [Fact]
+    public async Task StockCapturesTheExactCompoundAuthorityWithoutAddingAnAnalysisArticle()
+    {
+        const string text = "JORFTEXT000049246220";
+        const string article = "JORFARTI000049246226";
+        const string role = "secrétaire d'État auprès du ministre de l'intérieur et des outre-mer et du ministre " +
+            "de la transition écologique et de la cohésion des territoires, chargée de la ville, et auprès du ministre " +
+            "de l'intérieur et des outre-mer, chargée de la citoyenneté";
+
+        var archive = AttributionEntries("Attributions").Concat(AttributionEntries("SingleOffice")).ToArray();
+        var captured = await ReadAttributionStock(archive);
+        var proof = Assert.Single(captured.AttributionProofs!);
+        Assert.Equal((text, article, "Sabrina Agresti-Roubache", role),
+            (proof.TextId, proof.ArticleId, proof.PersonName, proof.AuthorityRole));
+        Assert.Equal(new DateOnly(2024, 3, 6), proof.SignedAt);
+        Assert.Equal(new DateOnly(2024, 3, 8), proof.PublishedAt);
+        Assert.Equal($"I. - Mme Sabrina AGRESTI-ROUBACHE, {role}, traite par délégation du ministre de l'intérieur " +
+            "et des outre-mer, les questions relatives à la citoyenneté.", proof.ArticleExcerpt);
+        Assert.Equal($"jorf/global/article/JORF/ARTI/00/00/49/24/62/{article}.xml :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment 1 ({article})",
+            proof.ArticleLocator);
+        Assert.Equal($"La {role},\nSabrina Agresti-Roubache", proof.SignatureExcerpt);
+        Assert.EndsWith($"/TEXTE_VERSION/SIGNATAIRES/CONTENU/div[6] ({text})", proof.SignatureLocator);
+        Assert.EndsWith($"/TEXTELR/STRUCT/LIEN_ART[1] ({text})", proof.StructureLocator);
+        Assert.Equal(5, proof.SourceCitations.Length);
+        var nomination = Assert.Single(proof.SourceCitations, citation => citation.TextId == "JORFTEXT000049111524");
+        Assert.Equal(new DateOnly(2024, 2, 8), nomination.SignedAt);
+        Assert.EndsWith($"/META/META_SPEC/META_TEXTE_VERSION/LIENS/LIEN[5] ({text})", nomination.Locator);
+        Assert.Empty(captured.Acts);
+        Assert.Empty(captured.MeasureArticles!);
+        Assert.Equal(35, captured.AnalysisVersion);
+
+        var roundTrip = JsonSerializer.Deserialize<JorfSnapshot>(JsonSerializer.Serialize(captured));
+        Assert.Equal(proof.SourceCitations, Assert.Single(roundTrip!.AttributionProofs!).SourceCitations);
+        var legacy = await ReadAttributionStock(archive, captureAttributionProofs: false);
+        Assert.Null(legacy.AttributionProofs);
+        Assert.DoesNotContain("AttributionProofs", JsonSerializer.Serialize(legacy));
+    }
+
+    [Theory]
+    [InlineData("version", "typelien=\"CITATION\"", "typelien=\"MODIFICATION\"")]
+    [InlineData("version", "sens=\"source\"", "sens=\"cible\"")]
+    [InlineData("version", "<p>Sabrina Agresti-Roubache</p>", "<p>Sabrina Agresti-Roubache</p><p>Jeanne Durand</p>")]
+    [InlineData("article", "Mme Sabrina AGRESTI-ROUBACHE,", "Mme Jeanne DURAND,")]
+    [InlineData("article", "traite par délégation", "et Mme Jeanne DURAND traitent par délégation")]
+    [InlineData("article", "traite par délégation", "et Jeanne DURAND traitent par délégation")]
+    [InlineData("article", "chargée de la citoyenneté, traite", "chargée de la santé, traite")]
+    [InlineData("article", "date_signature=\"2024-03-06\"", "date_signature=\"2024-03-05\"")]
+    [InlineData("structure", "JORFARTI000049246226", "JORFARTI000049246230")]
+    [InlineData("article", "</CONTENU>\n</BLOC_TEXTUEL>", "</CONTENU><CONTENU><p>Autre disposition.</p></CONTENU></BLOC_TEXTUEL>")]
+    [InlineData("article", "id_txt=\"LEGITEXT000049247852\"", "id_txt=\"JORFTEXT000049247852\"")]
+    [InlineData("article", "<TYPE>AUTONOME</TYPE>", "<TYPE>Section</TYPE>")]
+    [InlineData("article", "<NATURE>Article</NATURE>", "<NATURE>Section</NATURE>")]
+    [InlineData("version", "<NATURE>DECRET</NATURE>", "<NATURE>DECRET</NATURE><NATURE>LOI</NATURE>")]
+    [InlineData("structure", "<NATURE>DECRET</NATURE>", "<NATURE>DECRET</NATURE><NATURE>LOI</NATURE>")]
+    [InlineData("article", "II. - Par délégation", "II. - MME Jeanne DURAND agit par délégation")]
+    [InlineData("article", "<VERSION etat=\"\">", "<VERSION etat=\"ABROGE\">")]
+    [InlineData("article", "etat=\"\" fin=", "etat=\"ABROGE\" fin=")]
+    [InlineData("structure", "etat=\"\" fin=\"2999-01-01\" id=\"JORFARTI000049246226\"",
+        "etat=\"ABROGE\" fin=\"2999-01-01\" id=\"JORFARTI000049246226\"")]
+    [InlineData("version", "</META_TEXTE_VERSION>",
+        "</META_TEXTE_VERSION><META_TEXTE_VERSION><TITREFULL>Décret rectificatif</TITREFULL></META_TEXTE_VERSION>")]
+    public async Task StockAbstainsWhenThePublisherEvidenceDoesNotEstablishTheSameCompoundAuthority(
+        string part, string original, string replacement)
+    {
+        Assert.Empty((await ReadAttributionStock(AttributionEntries("Attributions", part, original, replacement)))
+            .AttributionProofs!);
+    }
+
+    [Theory]
+    [InlineData("", ", et auprès du ministre de l'intérieur et des outre-mer")]
+    [InlineData(", chargée de la ville", ", et auprès du")]
+    [InlineData(", chargée de la ville", ", et auprès du ministre de l'intérieur et des outre-mer, chargée de la")]
+    [InlineData(", chargée de la ville", ", et auprès du ministre de l'intérieur et des outre-mer, chargée de la citoyenneté et de la")]
+    public async Task StockRequiresEachPartOfTheAuthorityToAssignACompleteOffice(
+        string firstResponsibility, string secondOffice)
+    {
+        var archive = AttributionEntries("Attributions").Select(entry => (entry.Item1,
+            Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(entry.Item2)
+                .Replace(", chargée de la ville", firstResponsibility, StringComparison.Ordinal)
+                .Replace(", et auprès du ministre de l'intérieur et des outre-mer, chargée de la citoyenneté",
+                    secondOffice, StringComparison.Ordinal)))).ToArray();
+
+        Assert.Empty((await ReadAttributionStock(archive)).AttributionProofs!);
+    }
+
+    [Theory]
+    [InlineData("version", " relatif aux attributions ", " rectificatif relatif aux attributions ", false)]
+    [InlineData("version", " relatif aux attributions ", " rectificatif relatif aux attributions ", true)]
+    [InlineData("article", "nature=\"DECRET\"", "nature=\"LOI\"", false)]
+    [InlineData("structure", "<DATE_PUBLI>2024-03-08</DATE_PUBLI>", "<DATE_PUBLI>2026-12-01</DATE_PUBLI>", true)]
+    public async Task StockAbstainsForRepeatedWitnessEntriesEvenWhenOnlyOneQualifies(
+        string part, string original, string replacement, bool duplicateFirst)
+    {
+        var index = part switch { "article" => 0, "structure" => 1, _ => 2 };
+        var originalEntries = AttributionEntries("Attributions");
+        var duplicate = AttributionEntries("Attributions", part, original, replacement)[index];
+        var archive = duplicateFirst ? originalEntries.Prepend(duplicate) : originalEntries.Append(duplicate);
+
+        Assert.Empty((await ReadAttributionStock(archive.ToArray())).AttributionProofs!);
+    }
 
     [Theory]
     [InlineData("stock:articles:")]
@@ -372,6 +475,32 @@ public sealed class JorfRemovalManifestTests
     private static Task<JorfSnapshot> ReadArchive(byte[] archive) =>
         new JorfConnector(new ArchiveClientFactory(archive), TimeProvider.System)
             .ReadAsync($"JORF_{Edition}.tar.gz", CancellationToken.None);
+
+    private static Task<JorfSnapshot> ReadAttributionStock((string, byte[])[] entries, bool captureAttributionProofs = true)
+    {
+        var edition = new JorfStockEdition("Freemium_jorf_global_20261108-140000.tar.gz", new DateTime(2026, 11, 8));
+        var connector = new JorfConnector(new ArchiveClientFactory(Gzip(Tar(entries))), TimeProvider.System);
+        return connector.ReadFullStockAsync(CancellationToken.None, edition, captureAttributionProofs);
+    }
+
+    private static (string, byte[])[] AttributionEntries(
+        string fixture, string? changedPart = null, string? original = null, string? replacement = null)
+    {
+        return new[] { "article", "structure", "version" }.Select(part =>
+        {
+            using var stream = typeof(JorfRemovalManifestTests).Assembly
+                .GetManifestResourceStream($"Demotrack.Tests.Fixtures.JorfAttributions.{fixture}.{part}.xml")!;
+            using var reader = new StreamReader(stream);
+            var xml = reader.ReadToEnd();
+            var path = XElement.Parse(xml).Element("META")!.Element("META_COMMUN")!.Element("URL")!.Value;
+            if (part == changedPart)
+            {
+                Assert.Contains(original!, xml);
+                xml = xml.Replace(original!, replacement, StringComparison.Ordinal);
+            }
+            return ("jorf/global/" + path, Encoding.UTF8.GetBytes(xml));
+        }).ToArray();
+    }
 
     private static byte[] Tar(params (string Path, byte[] Bytes)[] entries)
     {
