@@ -1060,13 +1060,36 @@ Après la fin des écritures de restauration, l’API Release `3b5f90f` a été 
 
 Le pic de CPU utilisateur et système atteint 23 % sur le poste, l’attente d’E/S 2 % et le pic mémoire du service API environ 131 Mio. PostgreSQL compte au plus trois sessions API et relève 223 710 blocs lus, aucun octet temporaire supplémentaire et zéro interblocage. Les 813 événements et les compteurs d’attente restent stables. Aucun appel OpenAI n’est enregistré.
 
+#### Palier combiné prolongé à 10 utilisateurs
+
+Le même binaire Release et la même copie analysée servent 2 261 réponses HTTP 200 en 19 minutes, dont 1 276 depuis Redis. L’API a été redémarrée et Redis vidé avant le palier. Le débit mesuré est de 1,98 requête par seconde, avec 121 réponses la première minute et zéro refus, erreur ou expiration. Les 173 requêtes de la fenêtre allant du démarrage jusqu’au retrait de l’arête réussissent également. Les huit cibles de p95 sont respectées sur le palier.
+
+| Lecture | Mesures après 10 s | p50 / p95 / p99 en ms |
+|---|---:|---:|
+| Fiche personne | 224 | 2 / 15 / 18 |
+| Fiche organisation | 223 | 2 / 15 / 21,1 |
+| Recherche textuelle | 226 | 2 / 24,8 / 31 |
+| Chronologie | 223 | 2 / 74,7 / 107,5 |
+| Relations directes | 226 | 2 / 39 / 68,5 |
+| Expansion | 224 | 2 / 89,9 / 158,9 |
+| Multicritère | 224 | 3 / 233 / 294,6 |
+| Chemin borné | 223 | 2 / 44,9 / 157,9 |
+| Employeurs communs | 224 | 3 / 516,8 / 601,3 |
+| Transition privée vers publique | 225 | 2 / 329,8 / 440,7 |
+
+Les connecteurs DILA, JORF et Annuaire des entreprises lisent les archives enregistrées. Les imports et l’enrichissement utilisent les commandes habituelles. RabbitMQ et le worker publient le lot DILA de 38 021 observations, à partir de 28 885 entrées et 1 964 rejets. Le reçu arrive 73,713 s après l’admission. L’enrichissement de l’unité légale aboutit et les 41 analyses JORF restent en file. Aucun appel OpenAI n’est enregistré. Les cinq rapprochements Assemblée–DILA de l’annexe 16 conservent leurs identités et leurs deux clés de preuve. La nouvelle arête répond 200, puis 200 depuis Redis et 404 après retrait, pendant le palier. La preuve témoin reste identique.
+
+Le pic de CPU utilisateur et système atteint 29 % sur le poste, l’attente d’E/S 1 % et le pic mémoire du service API environ 132 Mio. Le RSS du worker relevé après la publication atteint environ 171 Mio. PostgreSQL compte au plus trois sessions API, trois sessions worker, une attente de verrou et une attente d’E/S. Il relève 1 111 867 blocs lus, 8,4 Mio temporaires supplémentaires et zéro interblocage. La file de publication ne conserve aucun nouvel événement en attente de reçu à la fin de l’essai.
+
+Après le palier, l’expansion du nœud à fort degré répond séparément en 718 ms avec la borne de 30 nœuds et renvoie le même résultat de 30 nœuds et 29 arêtes avec troncature. Aux limites maximales, la lecture renvoie 503 en 2,018 s.
+
 #### Chargement et retrait d’une preuve d’arête
 
 Le scénario séparé à 20 utilisateurs sert 279 réponses HTTP 200, dont 276 depuis Redis. Après les dix premières secondes, les 233 mesures donnent 2 ms au p50, 2 ms au p95 et 510,4 ms au p99. La réponse de la preuve mesure 1 080 octets pour chaque lecture.
 
 Sur un voisin de l’institution à fort degré, la preuve et sa fiche source répondent 200. La deuxième lecture de la preuve provient de Redis. Le retrait de l’observation des conseillers régionaux fait disparaître l’arête du voisinage et renvoie 404 sur les deux routes de preuve dès la lecture suivante. La preuve témoin indépendante garde exactement son contenu et les cinq rapprochements Assemblée–DILA conservent leurs preuves.
 
-Le palier combiné prolongé à 10 utilisateurs reste à terminer. Les paliers combinés qualifient les collectes rejouées et le retrait, et la mesure au débit quotidien de production reste ouverte.
+Les paliers combinés qualifient les collectes rejouées et le retrait. La mesure au débit quotidien de production reste ouverte.
 
 ### Chiffres de couverture
 
