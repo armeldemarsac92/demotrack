@@ -1001,9 +1001,11 @@ Le rejeu du stock complet dure 162 s et extrait quatre décrets d’attributions
 
 #### Admission du décret d’attributions et retrait
 
-Sur la copie intégrale, le lot `jorf-attributions` accepte les quatre décrets du stock avec l’empreinte de l’archive DILA. Le reçu de projection `c5f4c26d-bcac-8ce3-8fd4-82b60e0fb864` rapproche uniquement les deux fiches de Sabrina Agresti-Roubache. L’API et le graphe renvoient le même identifiant et la réponse expose les deux nominations et le décret qui les relie. La lecture répétée est servie par Redis. Les 41 588 décisions JORF, les 549 témoins, les 44 lignes gouvernementales de rapprochement et les huit réponses historiques de l’API gardent leurs preuves et leurs empreintes. L’import ne fait aucun appel OpenAI.
+Sur la copie intégrale, le lot `jorf-attributions` accepte les quatre décrets du stock avec l’empreinte de l’archive DILA. Le reçu `c5f4c26d-bcac-8ce3-8fd4-82b60e0fb864` confirme la projection, qui rapproche uniquement les deux fiches de Sabrina Agresti-Roubache. L’API et le graphe renvoient le même identifiant et la réponse expose les deux nominations et le décret qui les relie. La lecture répétée est servie par Redis. Les 41 588 décisions JORF, les 549 témoins, les 44 lignes gouvernementales de rapprochement et les huit réponses historiques de l’API gardent leurs preuves et leurs empreintes. L’import ne fait aucun appel OpenAI.
 
 Sur la copie intégrale, le retrait du document `JORFARTI000049246226` sépare les deux fiches dans l’API et le graphe. Les deux décisions restent publiques avec leurs citations. La reconstruction garde le retrait et la décision antérieure reste traçable avec ses preuves. Le test PostgreSQL vérifie aussi l’abstention face à un rôle concurrent dans un autre article du même acte, ainsi que l’attente de projection d’une réinterprétation d’article ou d’un nouveau stock complet.
+
+La prévisualisation a reçu la projection `fe2b574f-ce0e-8acd-86c8-9ced877e0422`. Les deux adresses de fiche affichent l’identité corroborée, les preuves des nominations et le lien vers l’article d’attributions. Leurs pages de décisions montrent les deux fonctions. PostgreSQL conserve les 41 588 décisions JORF, les 549 témoins et les 44 lignes de preuve gouvernementales. Les huit réponses historiques de l’API concordent avec celles relevées avant l’import. L’annuaire affiche cinq organisations de premier niveau et la deuxième lecture de la réponse API provient de Redis.
 
 ### BODACC — Lecture des mentions d’administration
 
