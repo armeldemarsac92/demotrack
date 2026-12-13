@@ -1546,20 +1546,22 @@ Sur les trois paliers complets, les huit p95 restent sous leurs objectifs et cha
 
 #### Palier combiné à 10 utilisateurs sur la révision JORF 12
 
-Le binaire Release de `94ec754` utilise une copie intégrale restaurée et analysée, avec ses propres PostgreSQL, Redis et RabbitMQ. La minute de comparaison API seule sert 120 réponses HTTP 200, dont 109 depuis Redis. Le palier combiné de 19 minutes sert 2 256 réponses HTTP 200, dont 988 depuis Redis, à 1,98 requête par seconde. Les latences côté client excluent les dix premières secondes.
+Le binaire Release de `94ec754` utilise une copie intégrale restaurée et analysée, avec ses propres PostgreSQL, Redis et RabbitMQ. La minute exploratoire en API seule sert 120 réponses HTTP 200, dont 109 depuis Redis. La comparaison en API seule de 19 minutes sert 2 271 réponses HTTP 200, dont 1 913 depuis Redis, à 1,99 requête par seconde. Le palier combiné de même durée sert 2 256 réponses HTTP 200, dont 988 depuis Redis, à 1,98 requête par seconde. Les latences côté client excluent les dix premières secondes. Chaque route fournit de 223 à 227 mesures en API seule.
 
-| Lecture | Mesures | p50 / p95 / p99 en ms |
-| --- | ---: | ---: |
-| Fiche personne | 224 | 5 / 17 / 22 |
-| Fiche organisation | 223 | 5 / 17 / 25 |
-| Recherche textuelle | 225 | 17 / 28 / 35 |
-| Chronologie professionnelle | 223 | 46 / 78 / 135 |
-| Relations directes | 224 | 14 / 39 / 72 |
-| Expansion bornée | 223 | 62 / 100 / 180 |
-| Recherche multicritère | 223 | 129 / 218 / 269 |
-| Recherche de chemin | 223 | 30 / 50 / 125 |
-| Employeurs communs | 224 | 297 / 598 / 794 |
-| Transition privée vers publique | 225 | 128 / 349 / 436 |
+| Lecture | API seule p50 / p95 / p99, en ms | Charge combinée p50 / p95 / p99, en ms | Mesures combinées |
+| --- | ---: | ---: | ---: |
+| Fiche personne | 2 / 17 / 19 | 5 / 17 / 22 | 224 |
+| Fiche organisation | 2 / 15 / 25 | 5 / 17 / 25 | 223 |
+| Recherche textuelle | 2 / 23 / 47 | 17 / 28 / 35 | 225 |
+| Chronologie professionnelle | 2 / 56 / 71 | 46 / 78 / 135 | 223 |
+| Relations directes | 2 / 33 / 65 | 14 / 39 / 72 | 224 |
+| Expansion bornée | 2 / 90 / 188 | 62 / 100 / 180 | 223 |
+| Recherche multicritère | 2 / 190 / 310 | 129 / 218 / 269 | 223 |
+| Recherche de chemin | 2 / 39 / 106 | 30 / 50 / 125 | 223 |
+| Employeurs communs | 2 / 459 / 581 | 297 / 598 / 794 | 224 |
+| Transition privée vers publique | 2 / 358 / 502 | 128 / 349 / 436 | 225 |
+
+En API seule, les huit p95 respectent leurs objectifs. Le journal de cette instance ne relève aucune expiration SQL ni tentative d’analyse supplémentaire. L’API atteint 189 Mio de RSS. La capture JORF et les tests de prévisualisation ont aussi sollicité le poste pendant ce palier en utilisant des fichiers ou des bases distinctes. Le CPU moyen de l’hôte atteint 12,3 % et le pic d’attente d’E/S 15 %.
 
 L’import DILA admet 38 021 observations à partir de 28 885 entrées et reçoit son reçu en 78,653 s. L’enrichissement d’entreprise aboutit avec la réponse HTTP archivée pendant une préparation de candidats nominatifs. Le worker démarre 153 résolutions nominatives pendant les lectures. Le quotidien JORF laisse 41 analyses en file. Le journal conserve ses 149 tentatives OpenAI et aucun lot distant n’est créé.
 
