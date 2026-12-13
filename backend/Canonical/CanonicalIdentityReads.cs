@@ -198,16 +198,20 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                 'version', document.version, 'sha256', document.sha256, 'collectedAt', document.collected_at,
                 'documentUrl', document.url,
                 'contextLocator', CASE WHEN entry.kind = 'appointment_issuer' THEN issuer.cabinet_issuer->>'signatureLocator'
-                    ELSE decision.context_locator END,
+                    ELSE coalesce(holder.signature_locator, decision.context_locator) END,
                 'url', CASE
                     WHEN entry.kind = 'appointment_issuer'
                         THEN 'https://www.legifrance.gouv.fr/jorf/id/' || decision.text_id
+                    WHEN holder.observation_id IS NOT NULL
+                        THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || holder.article_id
                     WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
                         THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
                     WHEN link.method IN ('lobbying_documented_management', 'lobbying_documented_cabinet')
                          AND document.source = 'lobbying'
                         THEN 'https://www.hatvp.fr/fiche-organisation/?organisation=' || substr(link.reference_id, 7)
-                    ELSE document.url END) ORDER BY entry.ordinal)::text AS proofs_json
+                    ELSE document.url END) || CASE WHEN link.method = 'official_holder_attestation'
+                    THEN jsonb_build_object('excerpt', coalesce(holder.article_excerpt, decision.excerpt))
+                    ELSE '{}'::jsonb END ORDER BY entry.ordinal)::text AS proofs_json
             FROM (
                 SELECT entry.ordinal, entry.kind, entry.observation_id
                 FROM documentary_observations AS entry
@@ -244,14 +248,13 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
             JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
             LEFT JOIN ingestion.nominal_decision_observation AS decision ON decision.observation_id = observation.id
+            LEFT JOIN ingestion.official_holder_attestation AS holder
+                ON entry.kind = 'official_holder_attestation' AND holder.observation_id = observation.id
             LEFT JOIN read_model.cabinet_appointment_issuer AS issuer
                 ON entry.kind = 'appointment_issuer' AND issuer.observation_id = observation.id
             WHERE entry.kind <> 'appointment_issuer' OR issuer.observation_id IS NOT NULL
         ) AS pieces
-        WHERE link.method IN ('government_appointment', 'senate_biography_mandates',
-                'lobbying_documented_management', 'documented_parliamentary_career', 'lobbying_documented_cabinet',
-                'official_position_affiliation', 'named_document_citation')
-            OR (link.method = 'nominal_document' AND link.reference_id IS NULL)
+        WHERE pieces.proofs_json IS NOT NULL
         """;
 
     private async Task<List<DecisionRow>> DecisionsAsync(Guid id, long after, int limit, CancellationToken cancellationToken)

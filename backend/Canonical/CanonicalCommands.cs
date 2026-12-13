@@ -15,7 +15,7 @@ internal static class CanonicalCommands
             or ["import", JorfConnector.Source or DecpConnector.Source or EntrepriseConnector.Source or InpiConnector.Source
                 or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource or CanonicalHatvpParliamentIdentity.Source
                 or AssembleeHearingConnector.Source or SenatHearingObservations.Source or FranceInvestStudiesConnector.Source
-                or GroupeSosNewsConnector.Source, _]
+                or GroupeSosNewsConnector.Source or JorfAttributionObservations.Source, _]
             or ["import", CadaConnector.Source, _, _]
             or ["rebuild", _]
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
@@ -28,7 +28,7 @@ internal static class CanonicalCommands
                 or ConceptDecisionStore.Kind]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation|senat-hearings|senate-affiliation-search|assemblee-hearings|assemblee-affiliation-search|groupe-sos-news|ecologie-biographies|bercy-biographies|concept-decisions>|queue-concept-decision|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import jorf-attributions [stock]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp-mobility-opinions|employer-affiliation|senat-hearings|senate-affiliation-search|assemblee-hearings|assemblee-affiliation-search|groupe-sos-news|ecologie-biographies|bercy-biographies|concept-decisions>|queue-concept-decision|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return false;
         }
 
@@ -56,6 +56,13 @@ internal static class CanonicalCommands
             (args.Length != 3 || !CanonicalImports.IsSupported(args[1], args[2])))
         {
             Console.Error.WriteLine("Fournir auto ou une fenêtre de publication inclusive de 31 jours maximum au format YYYY-MM-DD..YYYY-MM-DD.");
+            return false;
+        }
+
+        if (args is ["import", JorfAttributionObservations.Source, var selector] &&
+            !CanonicalImports.IsSupported(JorfAttributionObservations.Source, selector))
+        {
+            Console.Error.WriteLine("Fournir stock pour la collecte complète des attestations d’attributions du JORF.");
             return false;
         }
 
@@ -165,7 +172,7 @@ internal static class CanonicalCommands
                 return 1;
             }
             catch (Exception error) when ((source is AssembleeHearingConnector.Source or SenatHearingObservations.Source
-                or FranceInvestStudiesConnector.Source or GroupeSosNewsConnector.Source)
+                or FranceInvestStudiesConnector.Source or GroupeSosNewsConnector.Source or JorfAttributionObservations.Source)
                 && !token.IsCancellationRequested
                 && error is InvalidDataException or HttpRequestException or OperationCanceledException
                     or IOException)
@@ -179,7 +186,7 @@ internal static class CanonicalCommands
                 result.Outcome is "partial" or "invalid-edition")
                 return 1;
             if (source is AssembleeHearingConnector.Source or SenatHearingObservations.Source or FranceInvestStudiesConnector.Source
-                or GroupeSosNewsConnector.Source
+                or GroupeSosNewsConnector.Source or JorfAttributionObservations.Source
                 && result.Outcome is "partial" or "invalid-edition")
                 return 1;
             return source == EntrepriseConnector.Source && result.Revision == 0 &&

@@ -58,11 +58,36 @@ public sealed class JorfRemovalManifestTests
         Assert.Empty(captured.MeasureArticles!);
         Assert.Equal(35, captured.AnalysisVersion);
 
+        var snapshot = JorfAttributionObservations.BuildSnapshot(captured);
+        Assert.Equal("jorf-attributions", snapshot.Source);
+        Assert.Equal(captured.EditionOrder, snapshot.EditionOrder);
+        Assert.Equal(captured.Document.Sha256, snapshot.Document.Sha256);
+        Assert.Equal(1, snapshot.Received);
+        var attestation = Assert.IsType<OfficialHolderAttestationObservation>(Assert.Single(snapshot.Observations));
+        Assert.Equal((text, article, role), (attestation.TextId, attestation.ArticleId, attestation.AuthorityRole));
+        Assert.Equal(proof.PublishedAt, attestation.Evidence.ObservedOn);
+        Assert.Equal(proof.ArticleLocator, attestation.Evidence.Locator);
+        Assert.Contains($"https://www.legifrance.gouv.fr/jorf/article_jo/{article}", attestation.Evidence.References);
+        Assert.Equal([new ObservationWithdrawalKey("document", text), new("document", article)],
+            attestation.Evidence.WithdrawalKeys!);
+        Assert.Equal(proof.SourceCitations, attestation.Citations);
+
         var roundTrip = JsonSerializer.Deserialize<JorfSnapshot>(JsonSerializer.Serialize(captured));
         Assert.Equal(proof.SourceCitations, Assert.Single(roundTrip!.AttributionProofs!).SourceCitations);
         var legacy = await ReadAttributionStock(archive, captureAttributionProofs: false);
         Assert.Null(legacy.AttributionProofs);
         Assert.DoesNotContain("AttributionProofs", JsonSerializer.Serialize(legacy));
+        Assert.Throws<InvalidDataException>(() => JorfAttributionObservations.BuildSnapshot(legacy));
+    }
+
+    [Fact]
+    public async Task CompleteStockWithNoCompoundAuthorityCanPublishAnEmptySnapshot()
+    {
+        var captured = await ReadAttributionStock(AttributionEntries("SingleOffice"));
+        var snapshot = JorfAttributionObservations.BuildSnapshot(captured);
+        Assert.Empty(snapshot.Observations);
+        Assert.Equal(0, snapshot.Received);
+        Assert.Empty(snapshot.MinimumCoverage);
     }
 
     [Theory]
@@ -478,7 +503,7 @@ public sealed class JorfRemovalManifestTests
 
     private static Task<JorfSnapshot> ReadAttributionStock((string, byte[])[] entries, bool captureAttributionProofs = true)
     {
-        var edition = new JorfStockEdition("Freemium_jorf_global_20261108-140000.tar.gz", new DateTime(2026, 11, 8));
+        var edition = new JorfStockEdition("Freemium_jorf_global_20261108-140000.tar.gz", new DateTime(2026, 11, 8, 14, 0, 0));
         var connector = new JorfConnector(new ArchiveClientFactory(Gzip(Tar(entries))), TimeProvider.System);
         return connector.ReadFullStockAsync(CancellationToken.None, edition, captureAttributionProofs);
     }

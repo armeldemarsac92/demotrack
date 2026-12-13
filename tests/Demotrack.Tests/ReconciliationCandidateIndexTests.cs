@@ -15,6 +15,229 @@ public sealed class ReconciliationCandidateIndexTests
     private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
 
     [PostgreSqlFact]
+    public async Task LesAttributionsOfficiellesRapprochentDeuxNominationsJusquAuRetraitDuDernierTemoin()
+    {
+        const string text = "JORFTEXT000000000001";
+        const string article = "JORFARTI000000000001";
+        const string firstWitnessArticle = "JORFARTI000000000002";
+        const string secondWitnessArticle = "JORFARTI000000000003";
+        const string grade = "secrétaire d'État";
+        const string firstOffice = "auprès du ministre de l'intérieur, chargée de la ville";
+        const string secondOffice = "auprès du ministre de l'intérieur, chargée de la citoyenneté";
+        const string authority = $"{grade} {firstOffice}, et {secondOffice}";
+        var publicationDate = new DateOnly(2024, 2, 9);
+        var witnessDate = new DateOnly(2024, 3, 8);
+        var token = CancellationToken.None;
+        SqlMapper.AddTypeHandler(new PostgreSqlDateHandler());
+        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
+        {
+            Database = "demotrack_holder_test_" + Guid.NewGuid().ToString("N"),
+            Pooling = false
+        };
+        await using var admin = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(settings.ConnectionString)
+            { Database = "postgres" }.ConnectionString);
+        await admin.OpenAsync(token);
+        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+            await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var maintenance = new CanonicalMaintenance(dataSource, projection, NullLogger<CanonicalMaintenance>.Instance);
+            var firstWitness = Witness("JORFTEXT000000000002", firstWitnessArticle);
+            var secondWitness = Witness("JORFTEXT000000000003", secondWitnessArticle);
+            var wrongSignatureDate = Witness("JORFTEXT000000000004", "JORFARTI000000000004") with
+            {
+                SourceCitations = [new(text, publicationDate.AddDays(-2), "citation")]
+            };
+
+            await PublishAsync(WitnessEdition(new DateOnly(2026, 12, 2), 'a', firstWitness, wrongSignatureDate));
+            var appointments = Stock(new DateOnly(2026, 12, 2), 'a') with
+            {
+                Version = "rules:35:stock:1990-2026"
+            };
+            var baseline = await PublishAsync(new ObservationSnapshot("jorf", appointments,
+                [.. Nomination("ville", $"{grade} {firstOffice}"), .. Nomination("citoyennete", $"{grade} {secondOffice}"),
+                 .. Nomination("concurrente", $"{grade} {secondOffice}", "JORFARTI000000000005")],
+                3, 0, new Dictionary<string, int>(), new DateOnly(1990, 1, 1),
+                appointments.PublishedOn, appointments.PublishedOn!.Value.ToDateTime(TimeOnly.MinValue)));
+            Assert.Equal(0, await VisibleLinksAsync());
+
+            await maintenance.WithdrawAsync("jorf", "observation", "concurrente", token);
+            var canonical = await connection.QuerySingleAsync<Guid>("""
+                SELECT canonical_id FROM read_model.identity_link WHERE method = 'official_holder_attestation'
+                """);
+            Assert.Equal(new[] { "citoyennete", "ville" }, await connection.QueryAsync<string>("""
+                SELECT decision.external_id
+                FROM read_model.identity_decision_ids_from(@canonical, 0) AS linked(id)
+                JOIN read_model.nominal_decision AS decision ON decision.observation_id = linked.id
+                ORDER BY decision.external_id
+                """, new { canonical }));
+            Assert.Equal(new[] { "appointment", "appointment", "official_holder_attestation" },
+                await DocumentaryKindsAsync());
+            Assert.Equal(new[] { "nominal_decision", "nominal_decision", "official_holder_attestation", "person", "person" },
+                await connection.QueryAsync<string>("""
+                    SELECT observation.kind FROM knowledge.identity_first_confirmation AS first
+                    JOIN knowledge.identity_first_confirmation_observations AS evidence USING (transition_id)
+                    JOIN ingestion.observation AS observation ON observation.id = evidence.observation_id
+                    WHERE first.method = 'official_holder_attestation' ORDER BY observation.kind
+                    """));
+            await using (var transaction = await connection.BeginTransactionAsync(token))
+            {
+                // A stale projected anchor without its older proof cannot veto the attestation.
+                Assert.Equal(1, await connection.ExecuteAsync("""
+                    INSERT INTO knowledge.identity_publication_link (alias_id, canonical_id, method)
+                    SELECT @canonical, id, 'nominal_document'
+                    FROM knowledge.identity WHERE (source, source_entity_id) = ('jorf', 'concurrente')
+                    """, new { canonical }, transaction));
+                Assert.Equal(1, await VisibleLinksAsync(transaction));
+
+                await connection.ExecuteAsync("""
+                    INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES ('jorf', 'observation', 'person-ville')
+                    """, transaction: transaction);
+                Assert.Equal(0, await VisibleLinksAsync(transaction));
+                Assert.Equal(1, await connection.QuerySingleAsync<int>("""
+                    SELECT count(*) FROM read_model.nominal_decision WHERE external_id = 'citoyennete'
+                    """, transaction: transaction));
+                await transaction.RollbackAsync(token);
+            }
+
+            var selection = SnapshotStore.JorfStockSelectionHash([article]);
+            var patch = new ObservationSnapshot("jorf", appointments with
+                { Version = $"rules:36:stock:1990-2026:articles:{baseline.BatchId:D}:{selection}" },
+                [.. Nomination("ville", $"{grade} {firstOffice}"), .. Nomination("citoyennete", $"{grade} {secondOffice}")],
+                2, 0, new Dictionary<string, int>(), EditionOrder: appointments.PublishedOn!.Value.ToDateTime(TimeOnly.MinValue),
+                ReplacedArticles: [new(text, article, publicationDate)], JorfStockArticleBaseId: baseline.BatchId);
+            var reinterpretation = await store.AcceptAsync(patch, token);
+            Assert.Equal("accepted", reinterpretation.Outcome);
+            Assert.Equal(0, await VisibleLinksAsync());
+            await RecheckAsync();
+            Assert.Equal(new[] { "confirmed" }, await TransitionStatesAsync());
+            await ProjectAsync("jorf", reinterpretation);
+            Assert.Equal(1, await VisibleLinksAsync());
+
+            var nextEdition = WitnessEdition(new DateOnly(2026, 12, 3), 'b', secondWitness, firstWitness);
+            var accepted = await store.AcceptAsync(nextEdition, token);
+            Assert.Equal("accepted", accepted.Outcome);
+            Assert.Equal(0, await VisibleLinksAsync());
+            var beforePublication = (await TransitionStatesAsync()).ToArray();
+            await RecheckAsync();
+            Assert.Equal(beforePublication, await TransitionStatesAsync());
+            await ProjectAsync(nextEdition.Source, accepted);
+            Assert.Equal(1, await VisibleLinksAsync());
+            Assert.Equal(2, (await DocumentaryKindsAsync()).Count(kind => kind == "official_holder_attestation"));
+            Assert.Equal(3, await connection.QuerySingleAsync<int>("""
+                SELECT count(*) FROM knowledge.identity_resolution_transition
+                WHERE method = 'official_holder_attestation' AND current_state = 'confirmed'
+                """));
+
+            // The matching witness edition is already public when the complete stock is accepted.
+            var replacementDate = new DateOnly(2026, 12, 3);
+            var nextStock = new ObservationSnapshot("jorf", Stock(replacementDate, 'b') with
+                { Version = "rules:37:stock:1990-2026" },
+                [.. Nomination("ville", $"{grade} {firstOffice}"), .. Nomination("citoyennete", $"{grade} {secondOffice}")],
+                2, 0, new Dictionary<string, int>(), new DateOnly(1990, 1, 1), replacementDate,
+                replacementDate.ToDateTime(TimeOnly.MinValue));
+            var pendingStock = await store.AcceptAsync(nextStock, token);
+            Assert.Equal("accepted", pendingStock.Outcome);
+            Assert.Equal(0, await VisibleLinksAsync());
+            Assert.Empty(await DocumentaryKindsAsync());
+            var beforeStockProjection = (await TransitionStatesAsync()).ToArray();
+            await RecheckAsync();
+            Assert.Equal(beforeStockProjection, await TransitionStatesAsync());
+            await ProjectAsync("jorf", pendingStock);
+            Assert.Equal(1, await VisibleLinksAsync());
+
+            await maintenance.WithdrawAsync("jorf", "document", firstWitnessArticle, token);
+            Assert.Equal(1, await VisibleLinksAsync());
+            Assert.Single(await DocumentaryKindsAsync(), kind => kind == "official_holder_attestation");
+
+            // Visibility reacts to an accepted withdrawal even if the resolver has not yet run.
+            await connection.ExecuteAsync("""
+                INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES ('jorf', 'document', @secondWitnessArticle)
+                """, new { secondWitnessArticle });
+            Assert.Equal(0, await VisibleLinksAsync());
+            Assert.Empty(await DocumentaryKindsAsync());
+            Assert.Empty(await connection.QueryAsync<long>(
+                "SELECT * FROM read_model.identity_decision_ids_from(@canonical, 0)", new { canonical }));
+            Assert.Equal(2, await connection.QuerySingleAsync<int>("SELECT count(*) FROM read_model.nominal_decision"));
+            await maintenance.RecheckIdentityProofsAsync(token);
+            Assert.Equal(0, await connection.QuerySingleAsync<int>("""
+                SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'official_holder_attestation' AND state = 'confirmed'
+                """));
+            Assert.Equal(7, await connection.QuerySingleAsync<int>("SELECT count(*) FROM knowledge.official_holder_decision_evidence"));
+
+            Task<int> VisibleLinksAsync(NpgsqlTransaction? transaction = null) => connection.QuerySingleAsync<int>("""
+                SELECT count(*) FROM read_model.identity_link WHERE method = 'official_holder_attestation'
+                """, transaction: transaction);
+            Task<IEnumerable<string>> DocumentaryKindsAsync() => connection.QueryAsync<string>("""
+                SELECT kind FROM read_model.identity_link_documentary_observation
+                WHERE (canonical_id, method) = (@canonical, 'official_holder_attestation') ORDER BY ordinal
+                """, new { canonical });
+            Task<IEnumerable<string>> TransitionStatesAsync() => connection.QueryAsync<string>("""
+                SELECT current_state FROM knowledge.identity_resolution_transition
+                WHERE method = 'official_holder_attestation' ORDER BY id
+                """);
+            async Task RecheckAsync()
+            {
+                await using var transaction = await connection.BeginTransactionAsync(token);
+                await OfficialHolderIdentityProjection.RefreshAsync(connection, transaction, source: null, token);
+                await transaction.CommitAsync(token);
+            }
+            async Task<SnapshotResult> PublishAsync(ObservationSnapshot snapshot)
+            {
+                var accepted = await store.AcceptAsync(snapshot, token);
+                Assert.Equal("accepted", accepted.Outcome);
+                await ProjectAsync(snapshot.Source, accepted);
+                return accepted;
+            }
+            Task ProjectAsync(string source, SnapshotResult accepted) =>
+                projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), token);
+
+            Observation[] Nomination(string key, string role, string appointmentArticle = article)
+            {
+                var evidence = new ObservationEvidence(key, "article", "official_decision", publicationDate, []);
+                return [
+                    new PersonObservation(evidence with { ExternalId = "person-" + key }, key, "Camille", "Durand"),
+                    new NominalDecisionObservation(evidence, key, "nomination", text, appointmentArticle,
+                        "Décret relatif à la composition du Gouvernement", "Mme Camille DURAND", publicationDate,
+                        publicationDate.AddDays(-1), null, ExtractedRoleTitle: role)
+                ];
+            }
+
+            JorfAttributionProof Witness(string witnessText, string witnessArticle) =>
+                new(witnessText, witnessArticle, witnessDate.AddDays(-2), witnessDate, "Camille Durand", authority,
+                    $"Mme Camille DURAND, {authority}, exerce ses attributions.", "article",
+                    $"La {authority},\nCamille Durand", "signature", "structure",
+                    [new(text, publicationDate.AddDays(-1), "citation")]);
+
+            ObservationSnapshot WitnessEdition(DateOnly date, char digest, params JorfAttributionProof[] witnesses)
+            {
+                var document = Stock(date, digest);
+                return JorfAttributionObservations.BuildSnapshot(new JorfSnapshot(
+                    new SourceDocument("edition", document.Producer, "JORF", document.ExternalId, document.Url,
+                        document.Title, "2026-12-03T22:00:00Z", date.ToString("yyyy-MM-dd"),
+                        document.ExternalId, document.License, document.Sha256),
+                    [], 1, 1, new JorfStockWindow($"stock:1990-{date.Year}", new DateOnly(1990, 1, 1), date),
+                    document.ExternalId, date.ToDateTime(TimeOnly.MinValue), null, AttributionProofs: witnesses));
+            }
+
+            static ObservationDocument Stock(DateOnly date, char digest)
+            {
+                var file = FormattableString.Invariant($"Freemium_jorf_global_{date:yyyyMMdd}-000000.tar.gz");
+                return new ObservationDocument(file, $"rules:1:stock:1990-{date.Year}", "DILA", "Stock JORF",
+                    JorfConnector.ExportBaseUrl + file, "Licence ouverte", DateTimeOffset.UtcNow, date, new string(digest, 64));
+            }
+        }
+        finally
+        {
+            await admin.ExecuteAsync($"DROP DATABASE {settings.Database} WITH (FORCE)");
+        }
+    }
+
+    [PostgreSqlFact]
     public async Task LaReinterpretationDesArticlesDuStockPreserveLesPreuvesVoisinesEtCedeAuQuotidien()
     {
         var token = CancellationToken.None;

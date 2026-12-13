@@ -19,6 +19,7 @@ type DocumentaryProof = {
   url: string;
   documentUrl: string;
   contextLocator: string | null;
+  excerpt?: string | null;
 };
 
 type IdentityLink = {
@@ -57,6 +58,7 @@ const labels = {
   documented_parliamentary_career: "Voir les pièces du parcours après l’Assemblée",
   lobbying_documented_cabinet: "Voir les preuves du parcours après le cabinet",
   official_position_affiliation: "Voir les deux preuves officielles de la fonction",
+  official_holder_attestation: "Voir les nominations et le décret d’attributions",
 };
 
 const proofLabels = {
@@ -67,6 +69,7 @@ const proofLabels = {
   former_office: ["Fonction antérieure documentée par la HATVP", "administrative"],
   appointment: ["Acte de nomination au Journal officiel", "official-act"],
   appointment_issuer: ["Autorité et signature de l’acte", "official-act"],
+  official_holder_attestation: ["Décret d’attributions au Journal officiel", "official-act"],
   declaration: ["Identité dans la déclaration HATVP", "declaration"],
   declared_mandate: ["Début du mandat déclaré à la HATVP", "declaration"],
   senate_member: ["Fiche parlementaire de référence", "parliamentary-record"],
@@ -130,13 +133,14 @@ function identityEvidence(
 
 function identitySources(link: IdentityLink): Evidence[] {
   const { hatvpProof, method } = link;
-  if ((method === "nominal_document" && link.evidenceBasis === "independent_appointment") ||
+  if (link.documentaryProofs || (method === "nominal_document" && link.evidenceBasis === "independent_appointment") ||
       method === "named_document_citation" ||
       method === "government_appointment" || method === "senate_biography_mandates" ||
       method === "lobbying_documented_management" || method === "documented_parliamentary_career" ||
-      method === "lobbying_documented_cabinet" || method === "official_position_affiliation") {
+      method === "lobbying_documented_cabinet" || method === "official_position_affiliation" ||
+      method === "official_holder_attestation") {
     return (link.documentaryProofs ?? []).map((proof) => {
-      const [title, nature] = proofLabels[proof.kind];
+      const [title, nature] = proofLabels[proof.kind] ?? [proof.document, "official-act"];
       return {
         id: String(proof.observationId),
         title,
@@ -149,6 +153,7 @@ function identitySources(link: IdentityLink): Evidence[] {
         collectedAt: proof.collectedAt,
         locator: proof.locator,
         locators: proof.contextLocator ? [proof.locator, proof.contextLocator] : undefined,
+        excerpt: proof.excerpt ?? undefined,
         url: proof.documentUrl,
         recordUrl: proof.url,
       };

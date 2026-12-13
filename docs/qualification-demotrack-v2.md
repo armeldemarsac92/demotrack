@@ -995,9 +995,15 @@ Les XML du stock officiel confirment la chaîne de preuve. Le visa structuré ci
 
 Sur la base de qualification, la recherche existante par référence d’acte et titulaire retrouve les deux décisions et leurs deux observations de personne distinctes. Les observations sont publiques et leurs identifiants concordent avec les sujets des nominations. Le résultat sert au test du raccordement documentaire.
 
-Le lecteur natif du stock peut capturer cette preuve sur demande. Il conserve l’article, le titre des fonctions, le groupe de signature et les visas directs, avec leurs localisateurs et leurs dates. Les entrées répétées, les métadonnées contradictoires et les fonctions tronquées sont écartées. Les 143 tests JORF passent. Le rejeu des 137 requêtes gouvernementales retrouve les mêmes corps et les mêmes clés historiques. La capture tourne hors réseau et l’admission du rapprochement demeure ouverte.
+Le lecteur natif du stock peut capturer cette preuve sur demande. Il conserve l’article, le titre des fonctions, le groupe de signature et les visas directs, avec leurs localisateurs et leurs dates. Les entrées répétées, les métadonnées contradictoires et les fonctions tronquées sont écartées. Les 143 tests JORF passent. Le rejeu des 137 requêtes gouvernementales retrouve les mêmes corps et les mêmes clés historiques. La capture tourne hors réseau.
 
 Le rejeu du stock complet dure 162 s et extrait quatre décrets d’attributions. La recherche locale retrouve deux décisions candidates et une seule paire concordante. Les trois autres décrets citent des actes d’attribution et laissent les nominations sans rapprochement. Le lecteur prépare aussi 411 527 articles d’analyse au format de la version 35. La copie de qualification est alignée sur la révision JORF 17 et les mêmes 549 témoins de rapprochement et de preuve.
+
+#### Admission du décret d’attributions et retrait
+
+Sur la copie intégrale, le lot `jorf-attributions` accepte les quatre décrets du stock avec l’empreinte de l’archive DILA. Le reçu de projection `c5f4c26d-bcac-8ce3-8fd4-82b60e0fb864` rapproche uniquement les deux fiches de Sabrina Agresti-Roubache. L’API et le graphe renvoient le même identifiant et la réponse expose les deux nominations et le décret qui les relie. La lecture répétée est servie par Redis. Les 41 588 décisions JORF, les 549 témoins, les 44 lignes gouvernementales de rapprochement et les huit réponses historiques de l’API gardent leurs preuves et leurs empreintes. L’import ne fait aucun appel OpenAI.
+
+Sur la copie intégrale, le retrait du document `JORFARTI000049246226` sépare les deux fiches dans l’API et le graphe. Les deux décisions restent publiques avec leurs citations. La reconstruction garde le retrait et la décision antérieure reste traçable avec ses preuves. Le test PostgreSQL vérifie aussi l’abstention face à un rôle concurrent dans un autre article du même acte, ainsi que l’attente de projection d’une réinterprétation d’article ou d’un nouveau stock complet.
 
 ### BODACC — Lecture des mentions d’administration
 

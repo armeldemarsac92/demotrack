@@ -76,6 +76,10 @@ internal sealed record NominalDecisionObservation(
     string? ContextLocator = null, string? ContextExcerpt = null, bool GovernmentActSilent = false,
     IReadOnlyList<string>? GovernmentActArticleIds = null, JorfCabinetIssuer? CabinetIssuer = null,
     string? ExtractedRoleTitle = null) : Observation(Evidence);
+internal sealed record OfficialHolderAttestationObservation(
+    ObservationEvidence Evidence, string TextId, string ArticleId, string PersonName, string AuthorityRole,
+    DateOnly SignedOn, string ArticleExcerpt, string SignatureExcerpt, string SignatureLocator, string StructureLocator,
+    IReadOnlyList<JorfAttributionSourceCitation> Citations) : Observation(Evidence);
 internal sealed record LobbyingExerciseObservation(
     ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, DateOnly StartsOn, DateOnly EndsOn,
     DateTime? PublishedAt, string? PublicationValue, string? ExpenseBandEuro) : Observation(Evidence);

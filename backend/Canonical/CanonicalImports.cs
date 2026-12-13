@@ -24,6 +24,7 @@ internal sealed partial class CanonicalImports(
     SenateHearingAnalysisEnrichment senateAnalysis, EcologieBiographyAnalysisEnrichment ecologieAnalysis,
     BercyBiographyAnalysisEnrichment bercyAnalysis,
     FranceInvestStudiesConnector franceInvest, GroupeSosNewsConnector groupeSos, JorfArchiveMeasures jorfMeasures,
+    JorfConnector jorf,
     ILogger<CanonicalImports> logger)
 {
     private const int DefaultHatvpProofCount = 24;
@@ -41,6 +42,7 @@ internal sealed partial class CanonicalImports(
             (selector.Length == 7 && DateOnly.TryParseExact(selector + "-01", "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _)),
         JorfConnector.Source => selector is "" or "auto" || JorfConnector.IsArchiveSelector(selector),
+        JorfAttributionObservations.Source => selector is "" or "stock",
         AssembleeHearingConnector.Source => selector == "auto" || ParseHearingSelector(selector).HasValue
             || ParseHearingPublicationWindow(selector).HasValue,
         SenatHearingObservations.Source => selector == "auto" || SenatHearingObservations.IsSupportedSelector(selector) ||
@@ -106,6 +108,8 @@ internal sealed partial class CanonicalImports(
                 return selector == "auto"
                     ? await CatchUpJorfAsync(token, lease)
                     : await ImportJorfAsync(selector == "" ? "stock" : selector, token, lease);
+            case JorfAttributionObservations.Source:
+                return await JorfAttributionObservations.CollectAsync(jorf, store, token, lease);
             case CanonicalHatvpParliamentIdentity.Source:
                 var limit = selector == "" ? DefaultHatvpProofCount : int.Parse(selector, CultureInfo.InvariantCulture);
                 await projection.PublishHatvpParliamentChecksAsync(lease, token);

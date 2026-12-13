@@ -19,7 +19,7 @@ internal static class ObservationStaging
             subject_key text, object_key text, temporal_status text, effective_from date, effective_to date,
             text_id text, article_id text, excerpt text, published_on date, signed_on date,
             context_locator text, context_excerpt text, government_act_silent boolean, government_act_article_ids text[], cabinet_issuer jsonb,
-            extracted_role_title text,
+            extracted_role_title text, structure_locator text, holder_citations jsonb,
             withdrawal_scopes text[], withdrawal_ids text[], carry_withdrawals boolean[], withdrawal_group text,
             withdrawal_group_member text,
             effective_from_precision text, effective_to_precision text, effective_from_raw text, effective_to_raw text,
@@ -205,6 +205,13 @@ internal static class ObservationStaging
         FROM observation_stage AS stage
         WHERE NOT stage.suppressed AND stage.kind = 'declaration';
 
+        INSERT INTO ingestion.official_holder_attestation (
+            observation_id, batch_id, text_id, article_id, normalized_name, authority_role, signed_on,
+            article_excerpt, signature_excerpt, signature_locator, structure_locator, citations)
+        SELECT observation_id, @id, text_id, article_id, normalized_label, first_label, signed_on, excerpt,
+               context_excerpt, context_locator, structure_locator, holder_citations
+        FROM observation_stage WHERE NOT suppressed AND kind = 'official_holder_attestation';
+
         INSERT INTO ingestion.interest_observation (
             observation_id, batch_id, person_key, declaration_observation_id, interest_kind, issuer_name,
             capital_percentage, share_count, valuation_euro)
@@ -281,6 +288,7 @@ internal static class ObservationStaging
         PositionObservation => "position",
         RelationshipObservation => "relationship",
         NominalDecisionObservation => "nominal_decision",
+        OfficialHolderAttestationObservation => "official_holder_attestation",
         DeclarationObservation => "declaration",
         InterestObservation => "interest",
         LobbyingExerciseObservation => "lobbying_exercise",
@@ -307,7 +315,7 @@ internal static class ObservationStaging
                 former_names, identifiers, invalid_siret, acronym, usage_name, subject_key, object_key, temporal_status,
                 effective_from, effective_to, text_id, article_id, excerpt, published_on, signed_on,
                 context_locator, context_excerpt, government_act_silent, government_act_article_ids, cabinet_issuer,
-                extracted_role_title,
+                extracted_role_title, structure_locator, holder_citations,
                 withdrawal_scopes, withdrawal_ids, carry_withdrawals, withdrawal_group, withdrawal_group_member,
                 effective_from_precision, effective_to_precision, effective_from_raw, effective_to_raw,
                 temporal_conflict, declared_retained, source_published_on, provider_id, provider_version, filed_value, filed_precision,
@@ -357,13 +365,14 @@ internal static class ObservationStaging
             await WriteDateAsync(attributes.EffectiveFrom);
             await WriteDateAsync(attributes.EffectiveTo);
             var decision = observation as NominalDecisionObservation;
-            await WriteTextAsync(decision?.TextId);
-            await WriteTextAsync(decision?.ArticleId);
-            await WriteTextAsync(decision?.Excerpt ?? recusal?.Excerpt);
+            var attestation = observation as OfficialHolderAttestationObservation;
+            await WriteTextAsync(decision?.TextId ?? attestation?.TextId);
+            await WriteTextAsync(decision?.ArticleId ?? attestation?.ArticleId);
+            await WriteTextAsync(decision?.Excerpt ?? attestation?.ArticleExcerpt ?? recusal?.Excerpt);
             await WriteDateAsync(decision?.PublishedOn);
-            await WriteDateAsync(decision?.SignedOn ?? recusal?.SignedOn);
-            await WriteTextAsync(decision?.ContextLocator);
-            await WriteTextAsync(decision?.ContextExcerpt);
+            await WriteDateAsync(decision?.SignedOn ?? attestation?.SignedOn ?? recusal?.SignedOn);
+            await WriteTextAsync(decision?.ContextLocator ?? attestation?.SignatureLocator);
+            await WriteTextAsync(decision?.ContextExcerpt ?? attestation?.SignatureExcerpt);
             await WriteBooleanAsync(decision?.GovernmentActSilent);
             var governmentActArticleIds = decision?.GovernmentActArticleIds;
             if (decision is not null && governmentActArticleIds is { Count: > 0 } &&
@@ -379,6 +388,12 @@ internal static class ObservationStaging
             else
                 await import.WriteNullAsync(cancellationToken);
             await WriteTextAsync(decision?.ExtractedRoleTitle?.Replace("\0", "\\u0000", StringComparison.Ordinal));
+            await WriteTextAsync(attestation?.StructureLocator);
+            if (attestation is not null)
+                await import.WriteAsync(JsonSerializer.Serialize(attestation.Citations, JsonSerializerOptions.Web),
+                    NpgsqlDbType.Jsonb, cancellationToken);
+            else
+                await import.WriteNullAsync(cancellationToken);
             var withdrawalKeys = evidence.WithdrawalKeys?.GroupBy(key => (key.Scope, key.Key))
                 .Select(group => group.MaxBy(key => key.CarryForward)!).ToArray();
             await WriteListAsync(withdrawalKeys?.Select(key => key.Scope).ToArray());
@@ -496,6 +511,8 @@ internal static class ObservationStaging
                 SubjectKey: relationship.SubjectKey, ObjectKey: relationship.ObjectKey),
             NominalDecisionObservation decision => new Attributes(FirstLabel: decision.Title, BusinessKind: decision.DecisionKind,
                 SubjectKey: decision.PersonKey, EffectiveFrom: decision.EffectiveOn),
+            OfficialHolderAttestationObservation attestation => new Attributes(FirstLabel: attestation.AuthorityRole,
+                NormalizedLabel: ObservationNames.Normalize(attestation.PersonName)),
             DeclarationObservation declaration => new Attributes(BusinessKind: declaration.DeclarationKind,
                 SubjectKey: declaration.PersonKey),
             InterestObservation interest => new Attributes(FirstLabel: interest.IssuerName, BusinessKind: interest.InterestKind,

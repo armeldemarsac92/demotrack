@@ -61,6 +61,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction, [],
                 upstreamChanged: true, token);
         }
+        await OfficialHolderIdentityProjection.RefreshAsync(connection, transaction, source: null, token);
         await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token);
         await DatedPositionFacts.RefreshPendingAsync(connection, transaction, token);
         if (pending)
@@ -825,6 +826,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             if (source != CanonicalHatvpParliamentIdentity.Source)
                 await LobbyingDocumentaryIdentityProjection.RefreshSourceChangesAsync(connection, transaction,
                     [source], upstreamIdentityChanged, cancellationToken);
+            await OfficialHolderIdentityProjection.RefreshAsync(connection, transaction, source, cancellationToken);
             await OfficialPositionAffiliationRule.RefreshWithdrawalsAsync(connection, transaction, source, scope, key, cancellationToken);
             await AssemblyHearingIdentityProjection.RefreshAsync(connection, transaction, source, null, cancellationToken);
             var opinionScopes = await NamedDocumentCitationRule.RefreshWithdrawalAsync(

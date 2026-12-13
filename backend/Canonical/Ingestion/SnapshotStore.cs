@@ -345,6 +345,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var publishesAnalysis = analysis is { Publishes: true };
         var documentaryReview = DocumentaryReviewStaging.IsSource(snapshot.Source);
         var rne = snapshot.Source == InpiConnector.Source;
+        var jorfAttributions = snapshot.Source == JorfAttributionObservations.Source;
         if (documentaryReview && (scope.Length == 0 || snapshot.Observations.Any(observation =>
             observation.Evidence.IsPublic || observation is not DocumentaryReviewObservation)))
             throw new InvalidDataException("Le lot documentaire doit être restreint et rattaché à un périmètre de source.");
@@ -370,7 +371,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 """, new { batchId, hearing.Mode, hearing.Selector, snapshot.Document.CollectedAt })
             : Task.CompletedTask;
 
-        var supportingSource = supportingEvidence is not null ? EthicsConnector.Source
+        // The base stock and its withdrawals must stay fixed through attribution acceptance.
+        if (jorfAttributions)
+            await ExecuteAsync("INSERT INTO ingestion.source (key) VALUES ('jorf') ON CONFLICT DO NOTHING");
+        var supportingSource = jorfAttributions ? JorfConnector.Source
+            : supportingEvidence is not null ? EthicsConnector.Source
             : snapshot.Source == SenatAgasConnector.Source ? SenatConnector.Source : null;
         if (supportingSource is not null)
             await ExecuteAsync("SELECT revision FROM ingestion.source WHERE key = @supportingSource FOR SHARE",
@@ -550,6 +555,16 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         if (!rne && await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
+
+        if (jorfAttributions)
+        {
+            var stockStatus = await connection.QuerySingleAsync<string>(new CommandDefinition("""
+                SELECT ingestion.jorf_holder_stock_status(@EditionOrder, @ExternalId, @Url, @Version, @Sha256)
+                """, new { snapshot.EditionOrder, document.ExternalId, document.Url, document.Version, document.Sha256 },
+                transaction, cancellationToken: cancellationToken));
+            if (stockStatus != "current")
+                return new SnapshotResult(null, revision, stockStatus, 0);
+        }
 
         if (stockArticles && await ValidateJorfStockArticleBatchAsync(snapshot, connection, transaction,
                 cancellationToken) is { } stockResult)
@@ -961,6 +976,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 WHERE NOT suppressed AND ingestion.jorf_stock_observation_is_withdrawn(@Version, @Sha256, observed_on)
                 """, new { snapshot.Document.Version, snapshot.Document.Sha256 }, transaction, cancellationToken: token));
         }
+        if (snapshot.Source == JorfAttributionObservations.Source)
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE observation_stage SET suppressed = true
+                WHERE NOT suppressed AND ingestion.jorf_holder_attestation_is_withdrawn(
+                    text_id, article_id, @EditionOrder, @Version, @Sha256, observed_on)
+                """, new { snapshot.EditionOrder, snapshot.Document.Version, snapshot.Document.Sha256 },
+                transaction, cancellationToken: token));
+        }
         var classifiedPositions = observations.OfType<PositionObservation>()
             .Where(position => position.PositionTypeLabel is not null).ToArray();
         if (classifiedPositions.Length > 0)
@@ -1367,7 +1391,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 throw new InvalidDataException("La photographie est antérieure à la dernière version validée.");
             }
 
-            var jorfStock = snapshot.Source == JorfConnector.Source;
+            var jorfStock = snapshot.Source is JorfConnector.Source or JorfAttributionObservations.Source;
             if (jorfStock && snapshot.EditionOrder < current.EditionOrder)
                 throw new InvalidDataException("Le stock JORF est antérieur à la dernière version validée.");
 
