@@ -333,6 +333,63 @@ public sealed class AssembleeHearingConnectorTests
     }
 
     [Fact]
+    public async Task CaptureAttachesOnlyApprovedFootnotesAndPreservesTheParagraphCoordinates()
+    {
+        var (connector, report, sha256) = ReportWithHearingNotes("""
+            <div id="note-a"><p class="assnatFootnoteText">(<a href="#ref-a">[1]</a>)&nbsp;À compter du 1<span>er</span> novembre 2026</p></div>
+            <div id="note-b"><p class="assnatFootnoteText">(<a href="#ref-b">[2]</a>)&nbsp;Jusqu’au 30 octobre 2026</p></div>
+            <div id="note-c"><p>Note non autorisée</p></div>
+            """);
+        var numbers = new HashSet<int> { 1, 2, 3 };
+        var baseline = await connector.ReadForAnalysisAsync(report, sha256, "hearing", numbers, CancellationToken.None);
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("hearing", numbers, Notes: new HashSet<string> { "note-b", "note-a" })], CancellationToken.None);
+
+        Assert.Equal(JsonSerializer.Serialize(baseline.Paragraphs),
+            JsonSerializer.Serialize(captured.Paragraphs.Select(paragraph => paragraph with { Notes = null })));
+        Assert.Collection(captured.Paragraphs,
+            paragraph => Assert.Null(paragraph.Notes),
+            paragraph => Assert.Equal(new AssembleeHearingNote("note-a", "À compter du 1er novembre 2026", "[1]"), Assert.Single(paragraph.Notes!)),
+            paragraph => Assert.Equal(new AssembleeHearingNote("note-b", "Jusqu’au 30 octobre 2026", "[2]"), Assert.Single(paragraph.Notes!)));
+    }
+
+    [Theory]
+    [InlineData("note-a", "")]
+    [InlineData("note-a", "<div id='note-a'><p class='assnatFootnoteText'>(<a href='#ref-a'>[1]</a>)&nbsp;</p></div>")]
+    [InlineData("note-a", "<div id='note-a'>Note</div><a name='note-a'>Autre cible</a>")]
+    [InlineData("note-a", "<div id='note-a'><p class='assnatFootnoteText'>(<a href='#ref-a'>[1]</a>) Texte autorisé</p><p>Autre paragraphe</p></div>")]
+    [InlineData("note-a", "<div id='note-a'><p class='assnatFootnoteText'>(<a href='#ref-b'>[1]</a>) Retour vers un autre paragraphe</p></div>")]
+    [InlineData("note-a", "<div id='note-a'><p class='assnatFootnoteText'>(<a href='#ref-a'>[1]</a>) Retour ambigu</p></div><a name='ref-a'></a>")]
+    [InlineData("note-b", "<div id='note-b'><p class='assnatFootnoteText'>(<a href='#ref-b'>[2]</a>) Note du paragraphe non approuvé</p></div>")]
+    [InlineData("note-d", "<div id='note-d'><p class='assnatFootnoteText'>(<a href='#ref-d'>[4]</a>) Note de l’autre annexe</p></div>")]
+    public async Task CaptureRejectsIncompleteFootnoteAuthorizations(string note, string targets)
+    {
+        var (connector, report, sha256) = ReportWithHearingNotes(targets);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("hearing", new HashSet<int> { 2 }, Notes: new HashSet<string> { note }),
+                new("commission", new HashSet<int> { 1 })], CancellationToken.None);
+
+        Assert.Empty(captured.Paragraphs);
+    }
+
+    private static (AssembleeHearingConnector Connector, AssembleeHearingReport Report, string Sha256) ReportWithHearingNotes(
+        string targets)
+    {
+        var raw = Encoding.UTF8.GetBytes(ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">LISTE DES PERSONNES AUDITIONNÉES PAR LA RAPPORTEURE SPÉCIALE</a></p>
+            <p><strong>Agence fictive</strong></p>
+            <p>– M. Paul Martin, chef de la mission (<a id="ref-a"></a><a href="#note-a">[1]</a>) <a href="#note-c">[3]</a></p>
+            <p>– Mme Sarah Laurent, directrice juridique (<a id="ref-b"></a><a href="#note-b">[2]</a>)</p>
+            <p class="assnatAN1PARTIE"><a id="commission">LISTE DES PERSONNES AUDITIONNÉES</a></p>
+            <p>M. Louis Brun, directeur <a id="ref-d" href="#note-d">[4]</a></p>
+            """).Replace("</body>", $"{targets}</body>", StringComparison.Ordinal));
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
+        var report = new AssembleeHearingReport("AVISANR5L17B0101", "Rapport fictif", new DateOnly(2024, 10, 16), null);
+        return (connector, report, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(raw)));
+    }
+
+    [Fact]
     public async Task CaptureUsesDocumentOrderAndPreservesLocalCoordinatesAcrossApprovedAnnexes()
     {
         var (connector, report, sha256) = MultiAnnexReport();

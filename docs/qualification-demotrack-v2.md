@@ -580,6 +580,22 @@ Le parcours standard de capture, d’admission et de projection a rejoué la ré
 
 La même réponse a ensuite été admise sur la base de prévisualisation par le worker standard. Le rejeu de l’édition réutilise le lot admis. La fiche de la personne citée au paragraphe 41 affiche son rattachement à Klépierre et la route de preuve retrouve le paragraphe 40 qui nomme l’organisme. La seconde lecture HTTP sert la preuve depuis Redis. Les deux rejeux utilisent le reçu archivé et n’engagent aucun nouvel appel OpenAI.
 
+Les quatre éditions qui portaient les neuf rapprochements confirmés ont servi de contrôle de continuité. La comparaison couvre aussi le rapport n° 629, déjà qualifié sur une copie intégrale. Les anciennes réponses de l’annexe 16 et du rapport n° 629 ont été rejouées après comparaison des passages, des consignes, du modèle et du schéma. Les écarts de sérialisation des passages et de formulation de la notice de réutilisation n’altèrent ni les extraits ni leur provenance.
+
+| Édition admise en prévisualisation | Fonctions historiques | Fonctions après admission | Rapprochements préexistants conservés |
+|---|---:|---:|---:|
+| Rapport n° 3291, tome III, annexe 16 | 20 | 28 | 5 |
+| Rapport n° 629 | 20 | 23 | 0 |
+| Rapport n° 3559 | 12 | 15 | 2 |
+| Rapport n° 3291, tome III, annexe 3 | 17 | 42 | 1 |
+| Rapport n° 3291, tome III, annexe 40 | 11 | 38 | 1 |
+
+L’annexe 3 a mis en évidence une erreur de rattachement à la DGAL au paragraphe 13. Le service nommé dans la fonction relève du secrétariat général selon l’organigramme officiel. Avec `PromptVersion=2`, Terra cite le SAFSL et transcrit le libellé complet au paragraphe 4 en une seule fonction, conformément à l’arrêté de nomination. Les approbations historiques conservent leur consigne et leurs clés de réutilisation. [Organigramme du secrétariat général](https://agriculture.gouv.fr/telecharger/142919) · [Arrêté de nomination](https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000053650113)
+
+L’autorisation `Notes` couvre les notes explicitement liées aux paragraphes autorisés. Le connecteur exige une cible isolée et un lien de retour vers le paragraphe d’origine. Le modèle cite la note, et le lecteur prend la borne du texte de celle-ci. Pour l’annexe 40, les dates du 1er novembre et du 30 octobre 2026 sont enregistrées au jour près avec les repères des notes 12 et 13. Elles documentent une succession. [Annexe 40 officielle](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3291-tIII-a40.html)
+
+Le rejeu sur des copies intégrales a vérifié la projection des 66 ajouts, la conservation des 80 fonctions historiques et de leurs preuves, puis les retraits individuels et d’URL. Les cinq éditions préservent les neuf rapprochements déjà qualifiés et le graphe en expose deux de plus. Le retrait maintient les preuves masquées après rejeu et efface les contenus d’analyse concernés. Les nouveaux appels de comparaison et de reprise ont coûté 0,095668 USD. Le journal de Paris affiche 0,672404 USD réglés pour la journée, avec zéro réservation restante.
+
 ### Journal officiel — Délégations de signature et maintien en détachement
 
 Le lecteur de référence est celui de `a3f6a8a`. Le rejeu soumet les mêmes segments XML à `ReadArticle` et à Responses avec `gpt-6.2-sol` en raisonnement élevé. Les onze articles de référence proviennent du stock DILA du 8 novembre. Quatre articles de l’édition du 8 décembre servent d’essai indépendant. [Stock officiel](https://echanges.dila.gouv.fr/OPENDATA/JORF/Freemium_jorf_global_20261108-140000.tar.gz) · [Édition quotidienne](https://echanges.dila.gouv.fr/OPENDATA/JORF/JORF_20261208-002515.tar.gz)

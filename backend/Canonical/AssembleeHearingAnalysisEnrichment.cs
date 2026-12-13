@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using Dapper;
 using Npgsql;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
@@ -31,6 +33,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
           "required":["affiliations"],"additionalProperties":false}
         """;
     private static readonly JsonElement Schema = JsonSerializer.Deserialize<JsonElement>(SchemaText);
+    private static readonly JsonElement SchemaWithDateNote = WithDateNote();
     private IConfigurationSection Authorizations => configuration.GetSection("Canonical:AssemblyReading:Authorizations");
 
     public string Kind => AssembleeHearingConnector.Source;
@@ -86,8 +89,11 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             )
             """, new
         {
-            key = report.Key, kind = Kind, authorized = Entries(report.Key).Length != 0,
-            fullName = ObservationNames.Normalize($"{lead.GivenName} {lead.FamilyName}"), after = lead.AfterOn
+            key = report.Key,
+            kind = Kind,
+            authorized = Entries(report.Key).Length != 0,
+            fullName = ObservationNames.Normalize($"{lead.GivenName} {lead.FamilyName}"),
+            after = lead.AfterOn
         }, cancellationToken: token));
     }
 
@@ -110,7 +116,8 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             return Pending(claim);
 
         var document = prepared.Document;
-        var input = new DocumentAnalysisInput(Convert.ToHexStringLower(prepared.Fingerprint), Model, Contract, "1", "1",
+        var input = new DocumentAnalysisInput(Convert.ToHexStringLower(prepared.Fingerprint), Model, Contract,
+            approval.PromptVersion, approval.IncludesNotes ? "2" : "1",
             null, captured.Report.DepositDate, document.Url, document.Sha256, document.Version,
             MaySubmit: !string.IsNullOrWhiteSpace(destination.Key), InputDocumentId: claim.InputRevision,
             DocumentAliases: [document.Url], DocumentaryInput: prepared.Fingerprint);
@@ -133,6 +140,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
 
         if (approval.Sections is [var single] && !approval.IncludesLists)
             return single.Paragraphs.SetEquals(paragraphs.Select(paragraph => paragraph.Number)) &&
+                MatchesNotes(paragraphs, single.Notes) &&
                 paragraphs.All(paragraph => paragraph is { SectionAnchor: null, NumberInSection: null, IsList: false } &&
                     paragraph.Locator.StartsWith($"{captured.Report.Key}#{single.Anchor} / annexe ", StringComparison.Ordinal));
 
@@ -143,9 +151,16 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             return section.Paragraphs.SetEquals(group.Where(paragraph => !paragraph.IsList)
                     .Select(paragraph => paragraph.NumberInSection ?? 0)) &&
                 (section.Lists?.SetEquals(lists) ?? !lists.Any()) &&
+                MatchesNotes(group, section.Notes) &&
                 group.All(paragraph => paragraph.Locator.StartsWith(
                     $"{captured.Report.Key}#{section.Anchor} / annexe ", StringComparison.Ordinal));
         });
+    }
+
+    private static bool MatchesNotes(IEnumerable<AssembleeHearingParagraph> paragraphs, IReadOnlySet<string>? approved)
+    {
+        var notes = paragraphs.SelectMany(paragraph => paragraph.Notes ?? []).Select(note => note.Anchor);
+        return approved?.SetEquals(notes) ?? !notes.Any();
     }
 
     private Prepared? Prepare(AssembleeHearingAnalysisInput captured, Approval approval, ResponsesDestination destination)
@@ -155,13 +170,16 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         var input = JsonSerializer.Serialize(new
         {
             paragraphs = captured.Paragraphs.Select(paragraph => new ReadingParagraph(paragraph.Number, paragraph.Text,
-                paragraph.SectionAnchor, paragraph.IsList ? "list_heading" : null))
+                paragraph.SectionAnchor, paragraph.IsList ? "list_heading" : null,
+                paragraph.Notes?.Select(note => new ReadingNote(note.Anchor, note.Text)).ToArray()))
         });
         var instructions = single ? Instructions : Instructions
             .Replace("cette annexe d’auditions", "ces annexes d’auditions", StringComparison.Ordinal)
             .Replace("N’utilise que l’annexe fournie.",
                 "Les champs section identifient les annexes. Une fonction et son organisme doivent être prouvés dans la même section.",
                 StringComparison.Ordinal);
+        if (approval.PromptVersion == "2")
+            instructions += "\n\nSi la fonction indique une affectation en disant « au », « à la », « chez » ou « auprès de » suivi d’un organisme ou service nommé, cite ce libellé dans organization et le paragraphe de la personne dans organization_paragraph, même pour un sigle. Un intertitre de délégation ne remplace jamais cette affectation explicite. Une population suivie ou un domaine thématique ne constitue pas un organisme. Donne une seule affiliation quand un intitulé et une précision hiérarchique en apposition décrivent le même poste ; transcris alors l’intitulé contigu complet.";
         var attribution = "Conditions de réutilisation : https://www.assemblee-nationale.fr/dyn/info-site";
         if (approval.IncludesLists)
         {
@@ -169,7 +187,10 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             attribution = FormattableString.Invariant(
                 $"Licence ouverte (https://data.assemblee-nationale.fr/licence-ouverte-open-licence) ; source {document.Url} ; publication {document.PublishedOn:yyyy-MM-dd}.");
         }
-        var request = responses.PrepareDocument(instructions, input, "assembly_hearing_affiliations", Schema, document.Producer,
+        if (approval.IncludesNotes)
+            instructions += "\n\nSi une note liée au paragraphe situe explicitement le début ou la fin de cette fonction, transcris son identifiant dans date_note. Renseigne null lorsque cette fonction n’a pas de note qui en précise les dates.";
+        var schema = approval.IncludesNotes ? SchemaWithDateNote : Schema;
+        var request = responses.PrepareDocument(instructions, input, "assembly_hearing_affiliations", schema, document.Producer,
             attribution, model: Model, destination: destination);
         if (request is null)
             return null;
@@ -177,9 +198,18 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         object anchor = single ? approval.Sections[0].Anchor : approval.Sections.Select(section => section.Anchor).ToArray();
         object edition = new
         {
-            Contract, document.ExternalId, document.Url, document.Sha256, document.Title, document.PublishedOn,
-            captured.Report.DepositDate, approval.Reference, Anchor = anchor,
-            destination.Project, destination.Region, Request = request.ComputeSha256()
+            Contract,
+            document.ExternalId,
+            document.Url,
+            document.Sha256,
+            document.Title,
+            document.PublishedOn,
+            captured.Report.DepositDate,
+            approval.Reference,
+            Anchor = anchor,
+            destination.Project,
+            destination.Region,
+            Request = request.ComputeSha256()
         };
         if (approval.IncludesLists)
             edition = new { Request = edition, Locators = captured.Paragraphs.Select(paragraph => paragraph.Locator) };
@@ -235,12 +265,39 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
                 locator = organization.IsList
                     ? FormattableString.Invariant($"{locator} / organisme dans la liste {organization.NumberInSection}")
                     : FormattableString.Invariant($"{locator} / organisme au paragraphe {organization.NumberInSection ?? row.OrganizationParagraph}");
-            affiliations.Add(new AssembleeHearingAffiliation(row.Organization, row.Person, row.Role, locator, proof.Text));
+            DateOnly? from = null;
+            DateOnly? to = null;
+            if (row.DateNote is { } citation)
+            {
+                if (FindNote(proof.Notes, citation) is not { } note)
+                    return new EnrichmentResult("openai-captured");
+                from = ReadNoteDate(note.Text, "À compter du ");
+                to = ReadNoteDate(note.Text, "Jusqu'au ");
+                locator += $" / note {note.Anchor}";
+            }
+            affiliations.Add(new AssembleeHearingAffiliation(row.Organization, row.Person, row.Role, locator, proof.Text, from, to));
         }
 
         var snapshot = AssembleeHearingObservations.BuildSnapshot(new(captured.Report, captured.Document, affiliations), input.DocumentVersion);
         var published = await snapshots.AcceptAnalysisPublicationAsync(snapshot, claim, input, attemptId, response, token);
         return new EnrichmentResult(published.Outcome is "accepted" or "unchanged" ? "documented" : published.Outcome);
+    }
+
+    private static AssembleeHearingNote? FindNote(AssembleeHearingNote[]? notes, string citation)
+    {
+        if (notes?.FirstOrDefault(note => note.Anchor == citation) is { } anchored)
+            return anchored;
+
+        return notes?.Where(note => note.Marker == citation).Take(2).ToArray() is [var marked] ? marked : null;
+    }
+
+    private static DateOnly? ReadNoteDate(string text, string prefix)
+    {
+        var normalized = text.Replace('’', '\'');
+        return normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+            DateOnly.TryParseExact(normalized[prefix.Length..].TrimEnd('.', ' ').Replace("1er ", "1 ", StringComparison.Ordinal),
+                ["d MMMM yyyy", "dd MMMM yyyy"], CultureInfo.GetCultureInfo("fr-FR"), DateTimeStyles.None, out var date)
+            ? date : null;
     }
 
     private IConfigurationSection[] Entries(string key) =>
@@ -251,13 +308,16 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         if (entries is not [var entry] || entry["ApprovedSha256"] is not { Length: 64 } hash || !hash.All(Uri.IsHexDigit) ||
             entry["TransferAuthorization"] is not { } reference || string.IsNullOrWhiteSpace(reference))
             return null;
+        var promptVersion = entry["PromptVersion"] ?? "1";
+        if (promptVersion is not ("1" or "2"))
+            return null;
 
         var fields = entry.GetChildren().ToDictionary(field => field.Key, StringComparer.OrdinalIgnoreCase);
         if (!fields.TryGetValue("Sections", out var configuredSections))
-            return ReadSelection(entry) is { } single ? new Approval(hash.ToLowerInvariant(), reference, [single]) : null;
+            return ReadSelection(entry) is { } single ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, [single]) : null;
 
         if (configuredSections.Value is not null || fields.ContainsKey("Anchor") || fields.ContainsKey("Paragraphs") ||
-            fields.ContainsKey("Lists"))
+            fields.ContainsKey("Lists") || fields.ContainsKey("Notes"))
             return null;
 
         var sections = new SortedDictionary<string, AssembleeHearingSelection>(StringComparer.Ordinal);
@@ -265,7 +325,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             if (ReadSelection(section) is not { } selection || !sections.TryAdd(selection.Anchor, selection))
                 return null;
 
-        return sections.Count > 0 ? new Approval(hash.ToLowerInvariant(), reference, sections.Values.ToArray()) : null;
+        return sections.Count > 0 ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, sections.Values.ToArray()) : null;
     }
 
     private static AssembleeHearingSelection? ReadSelection(IConfigurationSection section)
@@ -273,8 +333,11 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         var anchor = section["Anchor"];
         var paragraphs = ReadNumbers(section.GetSection("Paragraphs"));
         var lists = ReadNumbers(section.GetSection("Lists"));
-        return !string.IsNullOrWhiteSpace(anchor) && paragraphs is { Count: > 0 } && lists is not null
-            ? new(anchor, paragraphs, lists.Count > 0 ? lists : null) : null;
+        var setting = section.GetSection("Notes");
+        var notes = setting.GetChildren().Select(note => note.Value ?? "").ToHashSet(StringComparer.Ordinal);
+        return !string.IsNullOrWhiteSpace(anchor) && paragraphs is { Count: > 0 } && lists is not null &&
+            setting.Value is null && !notes.Any(string.IsNullOrWhiteSpace)
+            ? new(anchor, paragraphs, lists.Count > 0 ? lists : null, notes.Count > 0 ? notes : null) : null;
     }
 
     private static HashSet<int>? ReadNumbers(IConfigurationSection setting)
@@ -292,17 +355,30 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         return numbers;
     }
 
-    private sealed record Approval(string Sha256, string Reference, AssembleeHearingSelection[] Sections)
+    private static JsonElement WithDateNote()
+    {
+        var schema = JsonNode.Parse(SchemaText)!;
+        var item = schema["properties"]!["affiliations"]!["items"]!;
+        item["properties"]!["date_note"] = new JsonObject { ["type"] = new JsonArray("string", "null") };
+        item["required"]!.AsArray().Add("date_note");
+        return JsonSerializer.SerializeToElement(schema);
+    }
+
+    private sealed record Approval(string Sha256, string Reference, string PromptVersion, AssembleeHearingSelection[] Sections)
     {
         public bool IncludesLists => Sections.Any(section => section.Lists is { Count: > 0 });
+        public bool IncludesNotes => Sections.Any(section => section.Notes is { Count: > 0 });
     }
     private sealed record Prepared(ObservationDocument Document, OpenAiRequest Request, byte[] Fingerprint);
     private sealed record ReadingParagraph([property: JsonPropertyName("paragraph")] int Number,
         [property: JsonPropertyName("text")] string Text,
         [property: JsonPropertyName("section"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Section,
-        [property: JsonPropertyName("kind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind);
+        [property: JsonPropertyName("kind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind,
+        [property: JsonPropertyName("notes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReadingNote[]? Notes);
+    private sealed record ReadingNote([property: JsonPropertyName("anchor")] string Anchor, [property: JsonPropertyName("text")] string Text);
     private sealed record Reading([property: JsonPropertyName("affiliations")] Affiliation[] Affiliations);
     private sealed record Affiliation([property: JsonPropertyName("person")] string Person,
         [property: JsonPropertyName("role")] string Role, [property: JsonPropertyName("organization")] string Organization,
-        [property: JsonPropertyName("paragraph")] int Paragraph, [property: JsonPropertyName("organization_paragraph")] int OrganizationParagraph);
+        [property: JsonPropertyName("paragraph")] int Paragraph, [property: JsonPropertyName("organization_paragraph")] int OrganizationParagraph,
+        [property: JsonPropertyName("date_note")] string? DateNote);
 }

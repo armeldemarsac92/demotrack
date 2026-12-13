@@ -46,7 +46,9 @@ internal static class AssembleeHearingObservations
             }
 
             observations.Add(new PositionObservation(evidence, personKey, organizationKey, affiliation.Role,
-                ProfessionalAffiliation.PositionKind(normalizedRole), "unknown", SourcePublishedOn: publishedOn,
+                ProfessionalAffiliation.PositionKind(normalizedRole), "unknown", affiliation.EffectiveFrom, affiliation.EffectiveTo,
+                EffectiveFromPrecision: affiliation.EffectiveFrom is not null ? "day" : null,
+                EffectiveToPrecision: affiliation.EffectiveTo is not null ? "day" : null, SourcePublishedOn: publishedOn,
                 AffiliationIdentityRole: AffiliationIdentityRole.Mention,
                 AffiliationOrganizationLabel: affiliation.Organization));
         }

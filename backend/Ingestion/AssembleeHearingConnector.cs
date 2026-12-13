@@ -162,7 +162,12 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
 
             var includesLists = sections.Any(section => section.Lists is { Count: > 0 });
             var includeSectionCoordinates = approved.Count > 1 || includesLists;
-            if (!HaveUniqueAnchors(html, approved, timeout.Token))
+            var anchorIds = new HashSet<string>(approved.Keys, StringComparer.Ordinal);
+            foreach (var section in sections)
+                if (section.Notes is { } notes && notes.Any(note => string.IsNullOrWhiteSpace(note) || !anchorIds.Add(note)))
+                    return new(report, source, []);
+
+            if (ResolveUniqueAnchors(html, anchorIds, includeBacklinks: anchorIds.Count > approved.Count, timeout.Token) is not { } anchors)
                 return new(report, source, []);
 
             var capturedSections = new HashSet<string>(StringComparer.Ordinal);
@@ -179,6 +184,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 var listOrdinal = 0;
                 var captured = 0;
                 var required = selection.Paragraphs.Count + (selection.Lists?.Count ?? 0);
+                var capturedNotes = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var (element, text, paragraphLocator) in ReadHearingBlocks(appendix, timeout.Token, forTransfer: true))
                 {
                     int ordinal;
@@ -200,14 +206,19 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                         locator = paragraphLocator;
                     }
 
+                    AssembleeHearingNote[]? notes = null;
+                    if (paragraphLocator is not null && selection.Notes is { Count: > 0 } approvedNotes &&
+                        !TryReadApprovedNotes(element, approvedNotes, anchors, capturedNotes, timeout.Token, out notes))
+                        return new(report, source, []);
+
                     var number = includesLists ? paragraphs.Count + 1 : offset + ordinal;
                     paragraphs.Add(new(number, locator, text, includeSectionCoordinates ? anchor : null,
-                        includeSectionCoordinates ? ordinal : null, IsList: paragraphLocator is null));
+                        includeSectionCoordinates ? ordinal : null, IsList: paragraphLocator is null, Notes: notes));
                     if (++captured == required)
                         break;
                 }
 
-                if (captured != required)
+                if (captured != required || capturedNotes.Count != (selection.Notes?.Count ?? 0))
                     return new(report, source, []);
                 offset += paragraphOrdinal;
             }
@@ -216,21 +227,63 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         }
     }
 
-    private static bool HaveUniqueAnchors(IDocument html, IReadOnlyDictionary<string, AssembleeHearingSelection> approved,
-        CancellationToken token)
+    private static Dictionary<string, IElement?>? ResolveUniqueAnchors(IDocument html, IReadOnlySet<string> approved,
+        bool includeBacklinks, CancellationToken token)
     {
-        var found = new HashSet<string>(StringComparer.Ordinal);
+        var found = new Dictionary<string, IElement?>(StringComparer.Ordinal);
         foreach (var element in html.QuerySelectorAll("[id], a[name]"))
         {
             token.ThrowIfCancellationRequested();
             var id = element.GetAttribute("id");
             var name = element.LocalName == "a" ? element.GetAttribute("name") : null;
-            if ((id is not null && approved.ContainsKey(id) && !found.Add(id)) ||
-                (name is not null && name != id && approved.ContainsKey(name) && !found.Add(name)))
-                return false;
+            if (id is not null && (includeBacklinks || approved.Contains(id)) && !found.TryAdd(id, element))
+                found[id] = null;
+            if (name is not null && name != id && (includeBacklinks || approved.Contains(name)) && !found.TryAdd(name, element))
+                found[name] = null;
         }
 
-        return found.Count == approved.Count;
+        return approved.All(anchor => found.TryGetValue(anchor, out var element) && element is not null) ? found : null;
+    }
+
+    private static bool TryReadApprovedNotes(IElement paragraph, IReadOnlySet<string> approved,
+        IReadOnlyDictionary<string, IElement?> anchors, HashSet<string> captured,
+        CancellationToken token, out AssembleeHearingNote[]? notes)
+    {
+        notes = null;
+        var references = paragraph.QuerySelectorAll("a[href^='#']")
+            .Select(link => (Anchor: link.GetAttribute("href")![1..], Link: link))
+            .Where(item => approved.Contains(item.Anchor)).DistinctBy(item => item.Anchor, StringComparer.Ordinal);
+        var attached = new List<AssembleeHearingNote>();
+        foreach (var (reference, link) in references)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!captured.Add(reference) || !anchors.TryGetValue(reference, out var target) || target?.Id != reference ||
+                ReadNoteText(target, paragraph, anchors) is not { } text)
+                return false;
+
+            var marker = Text(link);
+            attached.Add(new AssembleeHearingNote(reference, text, marker.Length > 0 ? marker : null));
+        }
+
+        if (attached.Count > 0)
+            notes = attached.ToArray();
+        return true;
+    }
+
+    private static string? ReadNoteText(IElement target, IElement paragraph, IReadOnlyDictionary<string, IElement?> anchors)
+    {
+        if (target is not { LocalName: "div", ChildElementCount: 1, FirstElementChild: { LocalName: "p" } note } ||
+            !note.ClassList.Contains("assnatFootnoteText") ||
+            target.ChildNodes.Any(node => node is IText && !string.IsNullOrWhiteSpace(node.TextContent)) ||
+            note.QuerySelectorAll("*").Any(element =>
+                element.LocalName is not ("a" or "span" or "b" or "strong" or "i" or "em" or "sup" or "sub" or "u")) ||
+            note.QuerySelectorAll("a[href]") is not [var link] || link.GetAttribute("href") is not { Length: > 1 } href ||
+            href[0] != '#' || !anchors.TryGetValue(href[1..], out var backlink) || backlink is null ||
+            !paragraph.Contains(backlink))
+            return null;
+
+        var text = NoteMarker().Replace(Text(note), "");
+        return text.Length == 0 ? null : text;
     }
 
     private async Task<(IDocument Html, SourceDocument Source)> ReadEditionAsync(AssembleeHearingReport report,
@@ -660,6 +713,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     private static string NormalizeText(string value) =>
         Whitespace().Replace(value, " ").Trim().Normalize(NormalizationForm.FormC);
 
+    [GeneratedRegex(@"\A\(\[\d+\]\)\s*", RegexOptions.CultureInvariant)]
+    private static partial Regex NoteMarker();
+
     [GeneratedRegex(@"\A(?<kind>AVIS|RAPP|RINF)ANR5L17B(?<number>[0-9]{4,6})(?:-(?<division>[a-zA-Z0-9]{1,16})){0,3}\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex ReportKey();
@@ -770,16 +826,21 @@ internal sealed record AssembleeHearingCatalogueRead(IReadOnlyList<AssembleeHear
 internal sealed record AssembleeHearingReportRead(AssembleeHearingReport Report, SourceDocument Document,
     IReadOnlyList<AssembleeHearingAffiliation> Affiliations);
 
-internal sealed record AssembleeHearingAffiliation(string Organization, string RawName, string Role, string Locator, string Excerpt);
+internal sealed record AssembleeHearingAffiliation(string Organization, string RawName, string Role, string Locator, string Excerpt,
+    DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null);
 
 
 internal sealed record AssembleeHearingAnalysisInput(AssembleeHearingReport Report, SourceDocument Document,
     AssembleeHearingParagraph[] Paragraphs);
 
 internal sealed record AssembleeHearingSelection(string Anchor, IReadOnlySet<int> Paragraphs,
-    IReadOnlySet<int>? Lists = null);
+    IReadOnlySet<int>? Lists = null, IReadOnlySet<string>? Notes = null);
 
 internal sealed record AssembleeHearingParagraph(int Number, string Locator, string Text,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SectionAnchor = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NumberInSection = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsList = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsList = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AssembleeHearingNote[]? Notes = null);
+
+internal sealed record AssembleeHearingNote(string Anchor, string Text,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Marker = null);
