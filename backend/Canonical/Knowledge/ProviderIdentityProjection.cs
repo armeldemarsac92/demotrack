@@ -39,6 +39,11 @@ internal static class ProviderIdentityProjection
         var chamberScoped = chamberSources.Length > 0;
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
             cancellationToken: token));
+        if (rebuild && await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT FROM knowledge.hatvp_parliament_recheck)
+            """, transaction: transaction, cancellationToken: token)))
+            return [];
+
         var scopeQuery = publishChecks ? ReadPendingChecks : key is not null ? ReadWithdrawalScope : null;
         ProofScope? proofScope = null;
         if (scopeQuery is not null)
@@ -125,7 +130,8 @@ internal static class ProviderIdentityProjection
 
     private const string ReadPendingChecks = """
         WITH pending AS (
-            DELETE FROM knowledge.hatvp_parliament_recheck RETURNING reference_id, collection_origin
+            DELETE FROM knowledge.hatvp_parliament_recheck WHERE NOT @rebuild
+            RETURNING reference_id, collection_origin
         ), expired AS MATERIALIZED (
             SELECT proof.reference_id FROM knowledge.hatvp_parliament_active_decision_evidence AS proof
             JOIN ingestion.hatvp_parliament_reference AS reference ON reference.id = proof.reference_id

@@ -19,6 +19,7 @@ internal static class CanonicalCommands
             or ["import", CadaConnector.Source, _, _]
             or ["rebuild", _]
             or ["collection-status"] or ["quality"] or ["retry-outbox", _]
+            or ["retry-registry-followup", "directory" or "careers"]
             or ["identity", "revoke" or "restore"]
             or ["queue-concept-decision"]
             or ["enrich", EntrepriseConnector.Source or CanonicalBodaccMandates.Source or HatvpConnector.Source or HatvpMobilityOpinionObservations.Source
@@ -28,7 +29,7 @@ internal static class CanonicalCommands
                 or ConceptDecisionStore.Kind]
             or ["withdraw", _, "document" or "observation"]))
         {
-            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import jorf-attributions [stock]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp|hatvp-mobility-opinions|employer-affiliation|senat-hearings|senate-affiliation-search|assemblee-hearings|assemblee-affiliation-search|groupe-sos-news|ecologie-biographies|bercy-biographies|concept-decisions>|queue-concept-decision|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
+            Console.Error.WriteLine("Usage : Demotrack [api|worker|migrate|collection-status|quality|retry-outbox <event-id>|retry-registry-followup <directory|careers>|import <source> [archive JORF|période DECP|SIREN|année des amendements|nombre de preuves HATVP]|import jorf-attributions [stock]|import assemblee-hearings <auto|publication:YYYY-MM-DD..YYYY-MM-DD|YYYY-MM-DD[/clé du rapport]>|import senat-hearings <auto|YYYY-MM-DD..YYYY-MM-DD|/rap/rapport/page.html>|import <france-invest-studies|groupe-sos-news> <auto|YYYY-MM-DD..YYYY-MM-DD>|import cada <manifeste> <pièce>|enrich <bodacc|entreprises|hatvp|hatvp-mobility-opinions|employer-affiliation|senat-hearings|senate-affiliation-search|assemblee-hearings|assemblee-affiliation-search|groupe-sos-news|ecologie-biographies|bercy-biographies|concept-decisions>|queue-concept-decision|rebuild <source>|withdraw <source> <scope>|identity revoke|identity restore].");
             return false;
         }
 
@@ -128,6 +129,18 @@ internal static class CanonicalCommands
             }
 
             logger.LogInformation("Événement {EventId} remis en attente de publication.", retryEventId);
+            return 0;
+        }
+
+        if (args is ["retry-registry-followup", var followupKind])
+        {
+            if (!await services.GetRequiredService<CanonicalMaintenance>().RetryRegistryFollowupAsync(followupKind, token))
+            {
+                Console.Error.WriteLine("Aucun suivi en échec pour la révision active du registre.");
+                return 1;
+            }
+
+            logger.LogInformation("Suivi du registre {Kind} remis en attente.", followupKind);
             return 0;
         }
 

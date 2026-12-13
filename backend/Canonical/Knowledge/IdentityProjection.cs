@@ -35,7 +35,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             var government = await GovernmentIdentityProjection.RecheckParliamentarySubjectsAsync(
                 connection, transaction, subjects, token);
             await LobbyingDocumentaryIdentityProjection.RefreshParliamentaryProofChangesAsync(connection, transaction,
-                government.RequiresDependentRecheck, parliamentaryChange: true, token);
+                government.RequiresDependentRecheck, parliamentaryChange: true, token, rebuild);
         }
         await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token);
         await DatedPositionFacts.RefreshPendingAsync(connection, transaction, token);
@@ -76,6 +76,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         {
             throw new InvalidOperationException("Aucun lot accepté ne correspond à l’événement du journal.");
         }
+        if (rebuild && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT FROM knowledge.batch_publication WHERE batch_id = @ImportId)
+            """, parameters, transaction, cancellationToken: token)))
+            return;
 
         var scope = batch.Scope;
         var publication = scope.Length == 0 ? "source" : "scope";
@@ -169,20 +173,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     },
                     transaction, cancellationToken: token));
             }
-            var fullRegistry = message.Source == LobbyingConnector.Source && scope.Length == 0;
-            var repairsDirectory = rebuild && fullRegistry && await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-                "SELECT EXISTS (SELECT FROM knowledge.registry_followup WHERE kind = 'directory')",
-                transaction: transaction, cancellationToken: token));
-            // The online registry path commits its follow-up requests with its receipt.
-            if (repairsDirectory || (!current.Received && (rebuild || !fullRegistry)))
-                await EnrichmentAdmission.QueueAsync(connection, transaction, message, current.Revision, projectedBatchIds, rebuild, token);
-            if (repairsDirectory)
-                await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.registry_followup WHERE kind = 'directory'",
-                    transaction: transaction, cancellationToken: token));
-            await connection.ExecuteAsync(new CommandDefinition("""
-                INSERT INTO knowledge.batch_publication (batch_id) VALUES (@ImportId)
-                ON CONFLICT (batch_id) DO NOTHING
-                """, parameters, transaction, cancellationToken: token));
+            if (!rebuild)
+            {
+                // The online registry path commits its follow-up requests with its receipt.
+                if (message.Source != LobbyingConnector.Source || scope.Length != 0)
+                    await EnrichmentAdmission.QueueAsync(connection, transaction, message, current.Revision, projectedBatchIds, token);
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    INSERT INTO knowledge.batch_publication (batch_id) VALUES (@ImportId)
+                    ON CONFLICT (batch_id) DO NOTHING
+                    """, parameters, transaction, cancellationToken: token));
+            }
             await NamedDocumentCitationRule.RefreshPublicationAsync(connection, transaction, message.Source, scope, rebuild, token);
             await CabinetPositionCorroboration.RefreshSourceAsync(connection, transaction, message.Source, scope, token);
             if (rebuild)
@@ -292,7 +292,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 nominalStarted = true;
             }
             await NominalDecisionProjection.ApplyBatchAsync(connection, transaction, batch.ImportId,
-                message.Source, batch.Revision, batch.Mode, batch.BaselineId, batch.BaselineRevision, token);
+                message.Source, batch.Revision, batch.Mode, batch.BaselineId, batch.BaselineRevision,
+                rebuild ? message.Revision : null, token);
         }
         return batches.Select(batch => batch.ImportId).ToArray();
     }
@@ -333,6 +334,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     SELECT FROM ingestion.batch AS newer
                     WHERE newer.source = batch.source AND newer.publication_scope = ''
                       AND newer.publication_mode = 'snapshot' AND newer.revision > baseline.revision
+                      AND (NOT @rebuild OR newer.revision <= @Revision)
                 ))
             OR (batch.publication_mode = 'incremental'
                 AND (@rebuild OR baseline.revision > @Current OR batch.revision > @Current))

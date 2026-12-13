@@ -1148,6 +1148,16 @@ Un refus simulé sur la troisième réponse laisse les deux autres résultats ex
 
 Le voisinage, l’expansion, le chemin et les voisins communs renvoient les arêtes en résumé. Les parcours en largeur sélectionnent les arêtes publiques par groupes de huit nœuds, dans l’ordre du parcours et dans la limite du budget restant. Chaque résumé conserve les libellés, les périodes et le signalement des dates contradictoires.
 
+### Reconstruction hors réseau et admissions du worker
+
+Sur l’ancien chemin, reconstruire une première édition DILA encore en attente publie le lot et crée une demande de consultation du registre sans événement d’admission. Le nouveau chemin reconstruit les lots déjà publiés. Le premier message du worker publie une nouvelle édition et inscrit ses demandes avec son identifiant d’événement. Les demandes antérieures et leurs baux sont conservés.
+
+Les tests JORF vérifient un correctif d’article déjà projeté alors qu’un quotidien ou un nouveau stock a été accepté. La reconstruction garde le correctif jusqu’à la publication du remplacement. Les vérifications de visibilité continuent d’appliquer les retraits explicites. La migration 380 borne la recherche des mises à jour quotidiennes à la révision reconstruite. [Migration 380](../backend/Canonical/Migrations/380_bound_jorf_rebuild_to_published_revision.sql)
+
+Sur la copie intégrale, les reconstructions du registre et des preuves parlementaires HATVP conservent les empreintes des demandes, des tentatives et des reçus. Le réexamen parlementaire en attente conserve son origine. Les 549 éléments témoins de rapprochement, les 44 preuves gouvernementales, les 41 588 décisions JORF et les retraits comparés concordent. Les 16 tests ciblés passent.
+
+Un second rejeu conserve les suivis du registre mis en échec pour l’essai, leur contexte documentaire et les décisions de rapprochement. `retry-registry-followup` réarme chaque suivi pour le même événement. Un second réarmement est refusé tant que le suivi est déjà en attente. L’admission des demandes reste une opération du worker.
+
 La route de preuve retrouve une arête par son identifiant ou dans le voisinage d’une racine indiquée. Elle vérifie la publication de l’arête, de ses extrémités et de ses preuves dans le même snapshot PostgreSQL. La première preuve figure sur chaque page. Les corroborations et avis BODACC supplémentaires sont limités en SQL et utilisent des curseurs ordonnés par identifiant de preuve ou de document. L’explorateur ouvre les sources de la relation choisie. Une relation retirée ramène vers la page filtrée et ferme le détail.
 
 Sur l’archive locale, les routes HTTP ont retrouvé les deux preuves de la relation RNE et Île-de-France. Le retrait annulé de l’appui a laissé la preuve principale visible. Le retrait de la preuve principale a masqué l’arête. La route BODACC a retrouvé une corroboration et deux avis sur trois pages à un élément. Les empreintes de l’archive concordent après les essais.

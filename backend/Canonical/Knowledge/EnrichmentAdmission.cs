@@ -8,7 +8,7 @@ namespace Demotrack.Canonical.Knowledge;
 internal static class EnrichmentAdmission
 {
     public static async Task QueueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationBatchAccepted message, long previousRevision, Guid[] projectedBatchIds, bool rebuild, CancellationToken token)
+        ObservationBatchAccepted message, long previousRevision, Guid[] projectedBatchIds, CancellationToken token)
     {
         if (message.Source == JorfConnector.Source)
         {
@@ -56,6 +56,14 @@ internal static class EnrichmentAdmission
         if (candidates is null)
             return;
 
+        var parameters = new
+        {
+            message.ImportId,
+            message.Revision,
+            previousRevision,
+            AdmissionEventId = message.EventId,
+            today = DateOnly.FromDateTime(DateTime.UtcNow)
+        };
         await connection.ExecuteAsync(new CommandDefinition($"""
             INSERT INTO knowledge.enrichment_request AS existing (kind, request_key, input_revision, priority, admission_event_id)
             SELECT candidate.*, @AdmissionEventId FROM ({candidates}) AS candidate(kind, request_key, input_revision, priority)
@@ -75,13 +83,7 @@ internal static class EnrichmentAdmission
                 FROM (SELECT COALESCE(({CanRestart}), false) AS restart) AS admission
             )
             WHERE EXCLUDED.priority > existing.priority OR ({CanRestart})
-            """, new
-            {
-                message.ImportId, message.Revision, previousRevision,
-                AdmissionEventId = rebuild ? (Guid?)null : message.EventId,
-                today = DateOnly.FromDateTime(DateTime.UtcNow)
-            },
-            transaction, cancellationToken: token));
+            """, parameters, transaction, cancellationToken: token));
     }
 
     private const string CanRestart = """

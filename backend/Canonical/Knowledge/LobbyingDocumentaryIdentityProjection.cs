@@ -37,14 +37,6 @@ internal static class LobbyingDocumentaryIdentityProjection
             return;
         }
 
-        if (rebuild && message.Source == LobbyingConnector.Source && scope.Length == 0)
-            await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock + """
-
-                UPDATE knowledge.registry_followup SET event_id = @EventId, other_inputs_changed = true,
-                    attempts = 0, next_attempt_at = statement_timestamp(), failed_at = NULL
-                WHERE kind = 'careers' AND (event_id <> @EventId OR failed_at IS NOT NULL);
-                """, new { message.EventId }, transaction, cancellationToken: token));
-
         if (upstreamChanged || (scope.Length == 0 && await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
                 "SELECT knowledge.lobbying_career_uses_source(@Source)", new { message.Source }, transaction, cancellationToken: token))) ||
             ((scope.Length == 0 || previousRevision != 0) &&
@@ -89,7 +81,7 @@ internal static class LobbyingDocumentaryIdentityProjection
             new { sources }, transaction, cancellationToken: token));
 
     public static async Task RefreshParliamentaryProofChangesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        bool governmentDependency, bool parliamentaryChange, CancellationToken token)
+        bool governmentDependency, bool parliamentaryChange, CancellationToken token, bool rebuild = false)
     {
         // A government dossier can change the appointment anchor. A parliamentary edge is also
         // evidence for exclusion reachability when a manual identity exclusion is active.
@@ -97,7 +89,7 @@ internal static class LobbyingDocumentaryIdentityProjection
             await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
                 "SELECT EXISTS (SELECT FROM knowledge.identity_exclusion WHERE restored_at IS NULL)",
                 transaction: transaction, cancellationToken: token)))
-            await RefreshAsync(connection, transaction, token, rebuild: false, publication: null,
+            await RefreshAsync(connection, transaction, token, rebuild, publication: null,
                 governmentRefresh: governmentDependency);
     }
 
@@ -162,7 +154,8 @@ internal static class LobbyingDocumentaryIdentityProjection
         }
         if (await PublicationPendingAsync(connection, transaction, token))
         {
-            await DeferRefreshAsync(connection, transaction, repairGraph, deferred.CurrentEventId, !runDeferred, token);
+            if (!rebuild)
+                await DeferRefreshAsync(connection, transaction, repairGraph, deferred.CurrentEventId, !runDeferred, token);
             return;
         }
 
@@ -189,48 +182,40 @@ internal static class LobbyingDocumentaryIdentityProjection
             deferred.ContextEventIds
         };
         await transaction.SaveAsync(StagedCareerSavepoint, token);
-        if (deferred.Pending)
+        if (deferred.Pending && !rebuild)
             // Inside the transaction the resolver can use affiliations while their public reads stay gated.
             await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.registry_followup WHERE kind = 'careers'",
                 transaction: transaction, cancellationToken: token));
         using (var stage = Telemetry.Activities.StartActivity("canonical.resolve.documentary_candidates"))
         {
-            var counts = await connection.QuerySingleAsync<StagedProofCounts>(new CommandDefinition(
-                StageProofs, parameters, transaction, cancellationToken: token));
             stage?.SetTag("demotrack.resolution.method", Method);
-            stage?.SetTag("demotrack.resolution.staged_candidates", counts.StagedCandidates);
-            stage?.SetTag("demotrack.resolution.missing_candidate_legal_proofs", counts.MissingCandidateLegalProofs);
-            stage?.SetTag("demotrack.resolution.missing_attested_legal_proofs", counts.MissingAttestedLegalProofs);
-            stage?.SetTag("demotrack.resolution.employer_leads", counts.EmployerLeads);
-            stage?.SetTag("demotrack.resolution.company_requests_scoped", counts.CompanyRequestsScoped);
+            if (rebuild)
+                await connection.ExecuteAsync(new CommandDefinition(StageCandidates + FinishLocalStaging,
+                    parameters, transaction, cancellationToken: token));
+            else
+            {
+                var counts = await connection.QuerySingleAsync<StagedProofCounts>(new CommandDefinition(
+                    StageCandidates + StageRequestAdmissions, parameters, transaction, cancellationToken: token));
+                stage?.SetTag("demotrack.resolution.staged_candidates", counts.StagedCandidates);
+                stage?.SetTag("demotrack.resolution.missing_candidate_legal_proofs", counts.MissingCandidateLegalProofs);
+                stage?.SetTag("demotrack.resolution.missing_attested_legal_proofs", counts.MissingAttestedLegalProofs);
+                stage?.SetTag("demotrack.resolution.employer_leads", counts.EmployerLeads);
+                stage?.SetTag("demotrack.resolution.company_requests_scoped", counts.CompanyRequestsScoped);
+            }
         }
         // Changing the request generation clears its old attribution. Attach
         // only the admission verified against the inputs of this generation.
-        await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE knowledge.enrichment_request AS request
-            SET documentary_anchor_event_id = NULL, documentary_proof_groups = NULL,
-                documentary_context_event_ids = NULL, documentary_context_observation_ids = NULL
-            FROM stale_lobbying_request_admission AS stale
-            WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation, request.documentary_input)
-                = (stale.kind, stale.request_key, stale.input_revision, stale.documentary_generation, stale.input_hash);
-
-            UPDATE knowledge.enrichment_request AS request
-            SET admission_event_id = verified.event_id,
-                documentary_anchor_event_id = verified.anchor_event_id,
-                documentary_proof_groups = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.proof_groups END,
-                documentary_context_event_ids = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.context_event_ids END,
-                documentary_context_observation_ids = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.context_observation_ids END
-            FROM verified_lobbying_request_admission AS verified
-            WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation, request.documentary_input)
-                = (verified.kind, verified.request_key, verified.input_revision, verified.documentary_generation, verified.input_hash);
-            """, transaction: transaction, cancellationToken: token));
+        if (!rebuild)
+            await connection.ExecuteAsync(new CommandDefinition(ApplyRequestAttribution,
+                transaction: transaction, cancellationToken: token));
         var affected = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadAffected,
             parameters, transaction, cancellationToken: token))).ToArray();
         Guid[] searchApplicants = [];
         if (affected.Length > 0)
         {
-            searchApplicants = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadSearchApplicants,
-                new { affected, Method, Version }, transaction, cancellationToken: token))).ToArray();
+            if (!rebuild)
+                searchApplicants = (await connection.QueryAsync<Guid>(new CommandDefinition(ReadSearchApplicants,
+                    new { affected, Method, Version }, transaction, cancellationToken: token))).ToArray();
             await connection.ExecuteAsync(new CommandDefinition(CaptureConfirmedProofs,
                 new { affected, Method, Version }, transaction, cancellationToken: token));
             using var evaluated = await connection.QueryMultipleAsync(new CommandDefinition(ReadCandidates,
@@ -251,8 +236,9 @@ internal static class LobbyingDocumentaryIdentityProjection
                     new { changedAliases }, transaction, cancellationToken: token));
         }
 
-        await connection.ExecuteAsync(new CommandDefinition(RefreshSearchRequests,
-            new { searchApplicants, anchorEventId, deferred.ContextEventIds }, transaction, cancellationToken: token));
+        if (!rebuild)
+            await connection.ExecuteAsync(new CommandDefinition(RefreshSearchRequests,
+                new { searchApplicants, anchorEventId, deferred.ContextEventIds }, transaction, cancellationToken: token));
 
         if (repairGraph)
             await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.repair_graph_documentary_position_pairs()",
@@ -262,9 +248,10 @@ internal static class LobbyingDocumentaryIdentityProjection
         if (await PublicationPendingAsync(connection, transaction, token))
         {
             await transaction.RollbackAsync(StagedCareerSavepoint, token);
-            await DeferRefreshAsync(connection, transaction, repairGraph, deferred.CurrentEventId, !runDeferred, token);
+            if (!rebuild)
+                await DeferRefreshAsync(connection, transaction, repairGraph, deferred.CurrentEventId, !runDeferred, token);
         }
-        else if (deferred.Pending)
+        else if (deferred.Pending && !rebuild)
             await connection.ExecuteAsync(new CommandDefinition("DELETE FROM knowledge.lobbying_career_recheck",
                 transaction: transaction, cancellationToken: token));
         await transaction.ReleaseAsync(StagedCareerSavepoint, token);
@@ -455,18 +442,7 @@ internal static class LobbyingDocumentaryIdentityProjection
         );
         """;
 
-    private const string StageProofs = """
-        CREATE TEMP TABLE verified_lobbying_request_admission (
-            kind text NOT NULL, request_key text NOT NULL, input_revision bigint NOT NULL, documentary_generation bigint NOT NULL,
-            input_hash bytea NOT NULL, event_id uuid, anchor_event_id uuid, proof_groups jsonb NOT NULL,
-            context_event_ids uuid[] NOT NULL, context_observation_ids bigint[] NOT NULL
-        ) ON COMMIT DROP;
-
-        CREATE TEMP TABLE stale_lobbying_request_admission (
-            kind text NOT NULL, request_key text NOT NULL, input_revision bigint NOT NULL, documentary_generation bigint NOT NULL,
-            input_hash bytea NOT NULL
-        ) ON COMMIT DROP;
-
+    private const string StageCandidates = """
         CREATE TEMP TABLE lobbying_documentary_evidence ON COMMIT DROP AS
         SELECT proof.evidence AS proof, (proof.evidence).canonical_id, (proof.evidence).alias_id,
                (proof.evidence).canonical_observation_id, (proof.evidence).alias_observation_id,
@@ -482,6 +458,32 @@ internal static class LobbyingDocumentaryIdentityProjection
             @governmentRefresh, scope_government_requests => true, record_identity_dependencies => true) AS proof
         LEFT JOIN LATERAL ingestion.public_observation_by_id(
             knowledge.lobbying_documentary_registry_person(proof.evidence)) AS registry_person ON true;
+        """;
+
+    private const string FinishLocalStaging = """
+
+        DELETE FROM lobbying_documentary_evidence
+        WHERE planned_position_observation_id IS NOT NULL AND legal_organization_observation_id IS NULL;
+
+        -- The proof checkpoint advanced without refreshing requests. Reconcile all keys on the next online refresh.
+        UPDATE knowledge.lobbying_report_projection_state
+        SET arbitration_initialized = false, request_keys_initialized = false, scoped_applicants = NULL,
+            employer_request_sirens = NULL, government_request_keys = NULL
+        WHERE singleton;
+        """;
+
+    private const string StageRequestAdmissions = """
+
+        CREATE TEMP TABLE verified_lobbying_request_admission (
+            kind text NOT NULL, request_key text NOT NULL, input_revision bigint NOT NULL, documentary_generation bigint NOT NULL,
+            input_hash bytea NOT NULL, event_id uuid, anchor_event_id uuid, proof_groups jsonb NOT NULL,
+            context_event_ids uuid[] NOT NULL, context_observation_ids bigint[] NOT NULL
+        ) ON COMMIT DROP;
+
+        CREATE TEMP TABLE stale_lobbying_request_admission (
+            kind text NOT NULL, request_key text NOT NULL, input_revision bigint NOT NULL, documentary_generation bigint NOT NULL,
+            input_hash bytea NOT NULL
+        ) ON COMMIT DROP;
 
         WITH request_scope AS MATERIALIZED (
             SELECT scope.*, CASE WHEN scope.stage_is_current AND stage.arbitration_initialized
@@ -709,6 +711,25 @@ internal static class LobbyingDocumentaryIdentityProjection
                (SELECT count(*) FROM attested_employment_missing_legal_unit) AS MissingAttestedLegalProofs,
                (SELECT count(*) FROM employer_affiliation_to_check WHERE legal_organization_observation_id IS NOT NULL) AS EmployerLeads,
                (SELECT sirens IS NOT NULL FROM request_scope) AS CompanyRequestsScoped;
+        """;
+
+    private const string ApplyRequestAttribution = """
+        UPDATE knowledge.enrichment_request AS request
+        SET documentary_anchor_event_id = NULL, documentary_proof_groups = NULL,
+            documentary_context_event_ids = NULL, documentary_context_observation_ids = NULL
+        FROM stale_lobbying_request_admission AS stale
+        WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation, request.documentary_input)
+            = (stale.kind, stale.request_key, stale.input_revision, stale.documentary_generation, stale.input_hash);
+
+        UPDATE knowledge.enrichment_request AS request
+        SET admission_event_id = verified.event_id,
+            documentary_anchor_event_id = verified.anchor_event_id,
+            documentary_proof_groups = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.proof_groups END,
+            documentary_context_event_ids = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.context_event_ids END,
+            documentary_context_observation_ids = CASE WHEN verified.anchor_event_id IS NOT NULL THEN verified.context_observation_ids END
+        FROM verified_lobbying_request_admission AS verified
+        WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation, request.documentary_input)
+            = (verified.kind, verified.request_key, verified.input_revision, verified.documentary_generation, verified.input_hash);
         """;
 
     private const string ReadAffected = """

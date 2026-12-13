@@ -296,7 +296,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
             {
                 var message = new ObservationBatchAccepted(request.EventId, request.ImportId, request.Source,
                     request.Revision, request.ContractVersion);
-                await EnrichmentAdmission.QueueAsync(connection, transaction, message, 0, [], rebuild: false, token);
+                await EnrichmentAdmission.QueueAsync(connection, transaction, message, 0, [], token);
                 if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
                         SELECT EXISTS (SELECT FROM ingestion.source WHERE (key, revision) = (@Source, @Revision))
                         """, request, transaction, cancellationToken: token)))
@@ -665,6 +665,19 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
 
     public sealed record RegistryFollowupStatus(string Kind, long Revision, int Attempts, DateTime NextAttemptAt, DateTime? FailedAt);
 
+    public async Task<bool> RetryRegistryFollowupAsync(string kind, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE knowledge.registry_followup AS job
+            SET attempts = 0, next_attempt_at = statement_timestamp(), failed_at = NULL
+            FROM events.event_journal AS event
+            JOIN ingestion.source AS accepted ON (accepted.key, accepted.revision) = (event.source, event.revision)
+            JOIN knowledge.source_projection AS published ON (published.source, published.revision) = (event.source, event.revision)
+            WHERE job.kind = @kind AND job.event_id = event.event_id AND job.failed_at IS NOT NULL
+            """, new { kind }, cancellationToken: token)) == 1;
+    }
+
     public async Task<bool> RebuildAsync(string source, CancellationToken cancellationToken)
     {
         if (source == CanonicalHatvpParliamentIdentity.Source)
@@ -680,6 +693,7 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
                        event.contract_version AS ContractVersion
                 FROM events.event_journal AS event
                 JOIN ingestion.batch AS batch ON batch.id = event.import_id
+                JOIN knowledge.batch_publication AS published ON published.batch_id = batch.id
                 WHERE event.source = @source AND event.event_type = 'observation_batch_accepted'
                 ORDER BY batch.publication_scope, event.revision DESC
                 """, new { source }, cancellationToken: cancellationToken))).AsList();

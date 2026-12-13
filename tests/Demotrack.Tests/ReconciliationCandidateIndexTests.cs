@@ -336,6 +336,9 @@ public sealed class ReconciliationCandidateIndexTests
             Assert.Equal("accepted", daily.Outcome);
             Assert.Equal("superseded", (await store.AcceptAsync(patch, token)).Outcome);
             Assert.Equal("superseded", (await store.AcceptAsync(Patch([otherText], []), token)).Outcome);
+            Assert.True(await maintenance.RebuildAsync("jorf", token));
+            Assert.Equal(["ajoute", "ancien", "deplace", "deplace-correction", "voisin"], await ReadAppointmentsAsync());
+            Assert.Equal(["ajoute", "ancien", "deplace", "deplace-correction", "voisin"], await ReadIndexAsync());
             await ProjectAsync(daily);
             Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
             Assert.Equal(["ancien", "retire", "voisin"], await ReadIndexAsync());
@@ -354,6 +357,12 @@ public sealed class ReconciliationCandidateIndexTests
             Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
             Assert.Equal(["ancien", "retire", "voisin"], await ReadIndexAsync());
 
+            var protectedArticle = new NominalArticleScope("JORFTEXT000000000011", "JORFARTI000000000012", publishedOn);
+            var publishedPatch = await store.AcceptAsync(Patch([protectedArticle], Appointment("publie-stock", protectedArticle)), token);
+            Assert.Equal("accepted", publishedPatch.Outcome);
+            await ProjectAsync(publishedPatch);
+            Assert.Contains("publie-stock", await ReadAppointmentsAsync());
+
             var otherArticle = new NominalArticleScope("JORFTEXT000000000005", "JORFARTI000000000006", publishedOn);
             var oldBasePatch = Patch([otherArticle], Appointment("ancien-stock", otherArticle));
             var pendingPatch = await store.AcceptAsync(oldBasePatch, token);
@@ -362,8 +371,12 @@ public sealed class ReconciliationCandidateIndexTests
                 { Document = document with { Version = "rules:34:stock:1990-2026" } }, token);
             Assert.Equal("accepted", newBase.Outcome);
             Assert.Equal("superseded", (await store.AcceptAsync(oldBasePatch, token)).Outcome);
+            Assert.True(await maintenance.RebuildAsync("jorf", token));
+            Assert.Contains("publie-stock", await ReadAppointmentsAsync());
+            Assert.Contains("publie-stock", await ReadIndexAsync());
+            Assert.DoesNotContain("ancien-stock", await ReadAppointmentsAsync());
             await ProjectAsync(pendingPatch);
-            Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
+            Assert.Equal(["ancien", "publie-stock", "retire", "voisin"], await ReadAppointmentsAsync());
             await ProjectAsync(newBase);
             Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
             Assert.DoesNotContain("ancien-stock", await ReadIndexAsync());

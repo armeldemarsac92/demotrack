@@ -7,10 +7,21 @@ namespace Demotrack.Canonical.Knowledge;
 internal static class NominalDecisionProjection
 {
     public static async Task ApplyBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid importId, string source, long revision, string mode, Guid baselineId, long baselineRevision, CancellationToken token)
+        Guid importId, string source, long revision, string mode, Guid baselineId, long baselineRevision,
+        long? publishedThroughRevision, CancellationToken token)
     {
         var incremental = mode != "snapshot";
-        var parameters = new { importId, source, revision, incremental, baselineId, scope = "", previousRevision = revision };
+        var parameters = new
+        {
+            importId,
+            source,
+            revision,
+            incremental,
+            baselineId,
+            scope = "",
+            previousRevision = revision,
+            publishedThroughRevision
+        };
         if (mode == "stock_articles")
         {
             await connection.ExecuteAsync(new CommandDefinition(SelectStockArticles + ReplaceTouchedDecisions,
@@ -553,7 +564,7 @@ internal static class NominalDecisionProjection
         FROM ingestion.nominal_article_scope AS article
         JOIN ingestion.batch AS patch ON patch.id = article.batch_id
         WHERE article.batch_id = @importId AND NOT ingestion.jorf_article_has_later_daily_update(
-            article.text_id, article.article_id, patch.edition_order);
+            article.text_id, article.article_id, patch.edition_order, @publishedThroughRevision);
         """;
 
     // A provider text-version update displaces scoped interpretations of that text.
