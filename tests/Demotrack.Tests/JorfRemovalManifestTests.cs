@@ -203,7 +203,7 @@ public sealed class JorfRemovalManifestTests
             Assert.Equal(baseId, patch.JorfStockArticleBaseId);
             Assert.Equal(captured.Document.ExternalId, patch.Document.ExternalId);
             Assert.Equal(captured.Document.Sha256, patch.Document.Sha256);
-            Assert.StartsWith($"rules:34:stock:1990-2026:articles:{baseId:D}:", patch.Document.Version);
+            Assert.StartsWith($"rules:35:stock:1990-2026:articles:{baseId:D}:", patch.Document.Version);
             Assert.Equal(new NominalArticleScope(nominationTextId, nominationArticleId, new DateOnly(2026, 12, 10)),
                 Assert.Single(patch.ReplacedArticles!));
             Assert.Empty(patch.MinimumCoverage);
@@ -236,6 +236,95 @@ public sealed class JorfRemovalManifestTests
               <BLOC_TEXTUEL><CONTENU>{content}</CONTENU></BLOC_TEXTUEL>
             </ARTICLE>
             """;
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task GovernmentAnalysisKeepsOnlyProvenSilenceOfTheWholeAct(bool includeExecution, bool mentionsEffectiveDate)
+    {
+        const string executionId = "JORFARTI000000000003";
+        const string title = "Décret du 9 décembre 2026 relatif à la composition du Gouvernement";
+        const string heading = "Sont nommés membres du Gouvernement :";
+        const string nomination = "Mme Léa ROBIN, ministre de la culture.";
+        const string cessation = "Il est mis fin aux fonctions de M. Camille MOREL, ministre de la culture.";
+        const string structurePath = $"texte/struct/JORF/TEXT/{TextId}.xml";
+        const string versionPath = $"texte/version/JORF/TEXT/{TextId}.xml";
+        const string chronicle = $"""
+            <META_TEXTE_CHRONICLE><CID>{TextId}</CID><DATE_PUBLI>2026-12-10</DATE_PUBLI>
+              <DATE_TEXTE>2026-12-09</DATE_TEXTE></META_TEXTE_CHRONICLE>
+            """;
+        var execution = mentionsEffectiveDate ? "Le présent décret prend effet le 10 décembre 2026."
+            : "Le présent décret sera publié au Journal officiel de la République française.";
+        var entries = new List<(string, byte[])>
+        {
+            Xml(structurePath, $"""
+                <TEXTELR>{Meta(TextId, structurePath, chronicle)}
+                  <STRUCT><LIEN_ART id="{ArticleId}"/><LIEN_ART id="{executionId}"/></STRUCT>
+                </TEXTELR>
+                """),
+            Xml(versionPath, $"""
+                <TEXTE_VERSION>{Meta(TextId, versionPath, chronicle + $"<META_TEXTE_VERSION><TITREFULL>{title}</TITREFULL></META_TEXTE_VERSION>")}</TEXTE_VERSION>
+                """),
+            Article(ArticleId, $"<p>{heading}</p><p>{nomination}</p><p>{cessation}</p>")
+        };
+        if (includeExecution)
+            entries.Add(Article(executionId, $"<p>{execution}</p>"));
+
+        var connector = new JorfConnector(new ArchiveClientFactory(Gzip(Tar(entries.ToArray()))), TimeProvider.System);
+        var edition = new JorfStockEdition($"Freemium_jorf_global_{Edition}.tar.gz", new DateTime(2026, 12, 10));
+        var captured = await connector.ReadFullStockAsync(CancellationToken.None, edition);
+        var act = Assert.Single(captured.Acts);
+        Assert.Empty(act.Facts);
+        Assert.Equal(includeExecution ? [ArticleId, executionId] : new[] { ArticleId },
+            captured.MeasureArticles!.Select(article => article.ArticleId));
+        Assert.All(captured.MeasureArticles!, article => Assert.Equal(JorfConnector.GovernmentMeasureKind, article.Kind));
+        var appointmentArticle = captured.MeasureArticles![0];
+        Assert.Equal([heading, nomination, cessation], appointmentArticle.Segments);
+        if (includeExecution)
+            Assert.Equal([execution], captured.MeasureArticles[1].Segments);
+
+        var facts = JorfConnector.ReadMeasureResponse(appointmentArticle, $$"""
+            {"facts":[
+              {"article":"{{ArticleId}}","kind":"nomination","name":"Léa ROBIN","role":"ministre de la culture",
+               "effective_at":null,"segment":2,"scope_segment":1,"scope_end_segment":null},
+              {"article":"{{ArticleId}}","kind":"fin_fonctions","name":"Camille MOREL","role":"ministre de la culture",
+               "effective_at":null,"segment":3,"scope_segment":null,"scope_end_segment":null}]}
+            """);
+        var selected = JorfArchiveMeasures.SelectStockArticles(captured, Guid.NewGuid(), [ArticleId]);
+        var patch = JorfObservations.BuildSnapshot(selected with { Acts = [JorfArchiveMeasures.AddMeasureFacts(act, facts)] },
+            CancellationToken.None);
+        var silent = includeExecution && !mentionsEffectiveDate;
+        Assert.Collection(patch.Observations.OfType<NominalDecisionObservation>(), appointed =>
+        {
+            Assert.Equal(silent, appointed.GovernmentActSilent);
+            Assert.Equal(silent ? [ArticleId, executionId] : null, appointed.GovernmentActArticleIds);
+            Assert.Null(appointed.EffectiveOn);
+        }, terminated =>
+        {
+            Assert.False(terminated.GovernmentActSilent);
+            Assert.Null(terminated.GovernmentActArticleIds);
+            Assert.Null(terminated.EffectiveOn);
+        });
+        Assert.Equal([ArticleId], Assert.IsType<string[]>(patch.JorfStockArticlesRequiringHistoricalKeys));
+
+        static (string, byte[]) Xml(string path, string xml) => ("jorf/global/" + path, Encoding.UTF8.GetBytes(xml));
+        static string Meta(string id, string path, string spec = "") => $"""
+            <META><META_COMMUN><ID>{id}</ID><ORIGINE>JORF</ORIGINE><URL>{path}</URL><NATURE>DECRET</NATURE></META_COMMUN>
+            <META_SPEC>{spec}</META_SPEC></META>
+            """;
+        static (string, byte[]) Article(string id, string body)
+        {
+            var path = $"article/JORF/ARTI/{id}.xml";
+            return Xml(path, $"""
+                <ARTICLE>{Meta(id, path)}
+                  <CONTEXTE><TEXTE cid="{TextId}" nature="DECRET" date_publi="2026-12-10" date_signature="2026-12-09">
+                    <TITRE_TXT id_txt="{TextId}">{title}</TITRE_TXT>
+                  </TEXTE></CONTEXTE><BLOC_TEXTUEL><CONTENU>{body}</CONTENU></BLOC_TEXTUEL>
+                </ARTICLE>
+                """);
+        }
     }
 
     [Theory]

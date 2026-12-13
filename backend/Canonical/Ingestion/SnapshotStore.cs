@@ -1098,6 +1098,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var fields = document.Version.Split(':');
         var decisions = snapshot.Observations.OfType<NominalDecisionObservation>().ToArray();
         var people = snapshot.Observations.OfType<PersonObservation>().ToArray();
+        var protectedArticles = snapshot.JorfStockArticlesRequiringHistoricalKeys ?? [];
         if (snapshot.Source != JorfConnector.Source || !string.IsNullOrEmpty(snapshot.PublicationScope)
             || snapshot.JorfStockArticleBaseId is not { } baseId || baseId == Guid.Empty
             || snapshot.EditionOrder is not { Kind: DateTimeKind.Unspecified } editionOrder
@@ -1117,7 +1118,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var scopes = articles.ToHashSet();
         var personKeys = people.Select(person => person.SourceEntityId).ToHashSet(StringComparer.Ordinal);
         if (personKeys.Count != people.Length || !personKeys.SetEquals(decisions.Select(decision => decision.PersonKey))
-            || decisions.Any(decision => !scopes.Contains(new(decision.TextId, decision.ArticleId, decision.PublishedOn))))
+            || decisions.Any(decision => !scopes.Contains(new(decision.TextId, decision.ArticleId, decision.PublishedOn)))
+            || protectedArticles.Except(articles.Select(article => article.ArticleId), StringComparer.Ordinal).Any())
         {
             throw new InvalidDataException("Les observations JORF ne correspondent pas aux articles sélectionnés.");
         }
@@ -1206,8 +1208,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             return new SnapshotResult(null, 0, "withdrawn", 0);
         if (status.BatchId is { } batchId && status.Revision is { } revision)
             return new SnapshotResult(batchId, revision, "unchanged", 0);
-        if (requireHistoricalKeys && decisions.Length > 0 &&
-            !await PreservesJorfStockObservationKeysAsync(connection, transaction, baseId, decisions, people, token))
+        if (requireHistoricalKeys && (decisions.Length > 0 || protectedArticles.Length > 0) &&
+            !await PreservesJorfStockObservationKeysAsync(connection, transaction, baseId, decisions, people, protectedArticles, token))
         {
             return new SnapshotResult(null, 0, "preserved-current-edition", 0);
         }
@@ -1219,10 +1221,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
     private static Task<bool> PreservesJorfStockObservationKeysAsync(NpgsqlConnection connection,
         NpgsqlTransaction transaction, Guid baseId, NominalDecisionObservation[] decisions, PersonObservation[] people,
-        CancellationToken token)
+        string[] protectedArticles, CancellationToken token)
     {
         var peopleByKey = people.ToDictionary(person => person.SourceEntityId, person => person.Evidence, StringComparer.Ordinal);
         var subjects = decisions.Select(decision => peopleByKey[decision.PersonKey]).ToArray();
+        var articles = decisions.Select(decision => decision.ArticleId).ToArray();
+        var checkedArticles = articles.Concat(protectedArticles).Distinct(StringComparer.Ordinal).ToArray();
         // Historical proofs may already be hidden. Their keys still address any replacement of the same proof.
         return connection.QuerySingleAsync<bool>(new CommandDefinition("""
             WITH incoming AS (
@@ -1241,7 +1245,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 JOIN ingestion.person_observation AS subject ON (subject.batch_id, subject.source_entity_id)
                     = (historical.batch_id, historical.person_key)
                 JOIN ingestion.observation AS person ON person.id = subject.observation_id
-                WHERE historical.article_id IN (SELECT article_id FROM incoming)
+                WHERE historical.article_id = ANY(@checkedArticles)
                   AND NOT EXISTS (
                       SELECT FROM incoming
                       WHERE (article_id, decision_id, decision_record, person_id, person_record)
@@ -1251,7 +1255,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             );
             """, new
         {
-            baseId, articles = decisions.Select(decision => decision.ArticleId).ToArray(),
+            baseId, articles, checkedArticles,
             decisionIds = decisions.Select(decision => decision.Evidence.ExternalId).ToArray(),
             decisionRecords = decisions.Select(decision => decision.Evidence.SourceRecordId ?? decision.Evidence.ExternalId).ToArray(),
             personIds = subjects.Select(subject => subject.ExternalId).ToArray(),

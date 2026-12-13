@@ -26,12 +26,16 @@ internal static class JorfObservations
         var version = DocumentVersion(snapshot);
         var stockArticleBaseId = snapshot.StockArticleBaseId;
         var replacedArticles = snapshot.ReplacedArticles;
+        string[]? protectedStockArticles = null;
         if (stockArticleBaseId is { } baseId)
         {
             var publications = snapshot.Acts.ToDictionary(act => act.JorfText, act => ReadDate(act.PublishedAt),
                 StringComparer.Ordinal);
-            replacedArticles = snapshot.MeasureArticles!.Select(article =>
+            var measureArticles = snapshot.MeasureArticles!;
+            replacedArticles = measureArticles.Select(article =>
                 new JorfArticleScope(article.TextId, article.ArticleId, publications[article.TextId])).ToArray();
+            protectedStockArticles = measureArticles.Where(article => article.Kind == JorfConnector.GovernmentMeasureKind)
+                .Select(article => article.ArticleId).ToArray();
             var digest = SnapshotStore.JorfStockSelectionHash(replacedArticles.Select(article => article.ArticleId));
             version = $"{version}:articles:{baseId:D}:{digest}";
         }
@@ -83,7 +87,7 @@ internal static class JorfObservations
             ReplacedNominalTexts: stockArticleBaseId is null ? snapshot.ReplacedTexts?.Select(scope =>
                 new NominalTextScope(scope.TextId, scope.PublishedOn)).ToArray() : null,
             RemovedNominalObjects: stockArticleBaseId is null ? snapshot.RemovedNominalObjects : null,
-            JorfStockArticleBaseId: stockArticleBaseId);
+            JorfStockArticleBaseId: stockArticleBaseId, JorfStockArticlesRequiringHistoricalKeys: protectedStockArticles);
     }
 
     internal static string DocumentVersion(JorfSnapshot snapshot)

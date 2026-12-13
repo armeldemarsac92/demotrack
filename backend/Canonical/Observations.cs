@@ -23,7 +23,7 @@ internal sealed record ObservationSnapshot(
     IReadOnlyList<NominalTextScope>? ReplacedNominalTexts = null, string[]? DocumentWithdrawalAliases = null,
     bool TrackDocumentCorrections = false,
     IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects = null,
-    Guid? JorfStockArticleBaseId = null)
+    Guid? JorfStockArticleBaseId = null, string[]? JorfStockArticlesRequiringHistoricalKeys = null)
 {
     public const int ContractVersion = 1;
 }

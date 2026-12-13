@@ -69,6 +69,10 @@ public sealed class ReconciliationCandidateIndexTests
             var rejected = await store.AcceptAsync(renamed, token);
             Assert.Equal(("preserved-current-edition", baseBatch.Revision), (rejected.Outcome, rejected.Revision));
 
+            var emptyGovernmentResponse = Patch([selected], [], mapping: 35) with
+                { JorfStockArticlesRequiringHistoricalKeys = [selected.ArticleId] };
+            Assert.Equal("preserved-current-edition", (await store.AcceptAsync(emptyGovernmentResponse, token)).Outcome);
+
             var patch = Patch([selected, emptied, moved],
                 [.. Appointment("ancien", selected), .. Appointment("avant", selected, "registre-avant"),
                  .. Appointment("apres", selected), .. Appointment("ajoute", selected), .. Appointment("deplace", moved),

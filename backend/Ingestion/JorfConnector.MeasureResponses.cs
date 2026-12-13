@@ -50,8 +50,13 @@ internal sealed partial class JorfConnector
     internal const string PrimeMinisterCabinetInstructions = InstitutionalDecisionInstructions +
         "\nDans name, transcris uniquement le nom imprimé. La civilité, le grade, la dignité et l’appellation restent dans le passage cité. Si la source imprime une initiale avec un point, recopie cette initiale avec son point et ne complète pas le nom. Dans role, garde l’intitulé sans ajouter le rattachement institutionnel lorsqu’il figure séparément dans la phrase.\n";
 
+    internal const string GovernmentInstructions = InstitutionalDecisionInstructions +
+        "\n" + """
+        Pour les décrets relatifs au Gouvernement, relève chaque nomination et chaque fin de fonctions que le texte prononce explicitement pour le Premier ministre et les membres du Gouvernement, y compris les ministres délégués ou autres membres placés auprès d'une autorité lorsque le texte le précise. Recopie le nom officiel tel qu'il est imprimé, sans civilité, et l'intitulé exact du portefeuille ou des fonctions, avec la qualité et le rattachement indiqués par le titre, l'intertitre ou l'introduction de la liste quand ils qualifient cette entrée. Cite avec scope_segment, et scope_end_segment le cas échéant, les segments de l'article nécessaires pour établir la décision, la qualité ou le rattachement lorsque le segment nominatif ne suffit pas. Ne relève aucune personne citée seulement dans une clause de publication ou d'exécution, une référence à un acte antérieur ou au titre de fonctions exercées par un tiers. Une fin collective ne donne des lignes que si les personnes et leurs fonctions sont identifiables dans l'article. N'utilise ni la date du décret ni celle de sa signature comme date d'effet. Indique une date d'effet au format AAAA-MM-JJ seulement si elle figure en entier et s'applique explicitement à la décision. Pour les autres cas, les règles précédentes s'appliquent.
+        """ + "\n";
+
     internal static bool IsInstitutionalMeasure(string kind) =>
-        kind is InstitutionalMeasureKind or PrimeMinisterCabinetMeasureKind;
+        kind is InstitutionalMeasureKind or PrimeMinisterCabinetMeasureKind or GovernmentMeasureKind;
 
     private static readonly JsonSerializerOptions MeasureWire = new()
     {
@@ -124,10 +129,7 @@ internal sealed partial class JorfConnector
             var index = row.Segment - 1;
             var scopeStart = row.ScopeSegment.GetValueOrDefault(row.Segment) - 1;
             var scopeEnd = row.ScopeEndSegment.GetValueOrDefault(scopeStart + 1) - 1;
-            var excerpt = excerpts[index];
-            var hasContext = scopeStart != index || scopeEnd != index;
-            var contextLocator = hasContext ? ArticleLocator(article.Path, article.ArticleId, scopeStart, scopeEnd) : null;
-            var scope = hasContext ? excerpts[scopeStart..(scopeEnd + 1)] : [];
+            var excerpt = MeasureExcerpt(excerpts[index]);
             var name = row.Name.Replace("\u200B", "", StringComparison.Ordinal).Trim();
             if (institutional)
                 name = InstitutionalSalutation().Replace(name, "");
@@ -135,9 +137,28 @@ internal sealed partial class JorfConnector
             var position = MeasurePersonKey(excerpt).IndexOf(personKey, StringComparison.Ordinal);
             if (personKey.Length == 0 || position < 0)
                 throw new InvalidDataException("Le segment de preuve JORF ne désigne pas le bénéficiaire renvoyé.");
-            var fact = CreateFact(article.ArticleId, article.Path, index, row.Kind, name, MeasureExcerpt(excerpt),
+
+            // A high commissioner's appointment and adjacent delegation share the historical quote.
+            int? lastIndex = null;
+            if (article.Kind == GovernmentMeasureKind && row.Kind == "nomination" && scopeStart == 0 && index > 0
+                && index + 1 < excerpts.Length && excerpt.EndsWith('.')
+                && ReadGovernmentAct("DECRET", article.Title) == GovernmentAct.Composition
+                && ReadGovernmentCompositionProof(article.ArticleId, excerpts[scopeStart],
+                    $"{excerpt} {excerpts[index + 1]}") is { } appointment
+                && MeasurePersonKey(appointment.PersonName) == personKey)
+            {
+                excerpt = appointment.Excerpt;
+                lastIndex = index + 1;
+                scopeEnd = scopeStart;
+            }
+
+            var hasContext = scopeStart != index || scopeEnd != index;
+            var contextLocator = hasContext ? ArticleLocator(article.Path, article.ArticleId, scopeStart, scopeEnd) : null;
+            var scope = hasContext ? excerpts[scopeStart..(scopeEnd + 1)] : [];
+            var fact = CreateFact(article.ArticleId, article.Path, index, row.Kind, name, excerpt,
                 effectiveDate, contextLocator,
-                hasContext ? string.Join('\n', scope.Select(MeasureExcerpt)) : null, extractedRoleTitle: row.ExtractedRoleTitle);
+                hasContext ? string.Join('\n', scope.Select(MeasureExcerpt)) : null, extractedRoleTitle: row.ExtractedRoleTitle,
+                lastIndex: lastIndex);
             if (article.CabinetSignature is { } signature
                 && (article.Kind != PrimeMinisterCabinetMeasureKind || scopeStart >= index
                     || !HasCompetingCabinetHeading(excerpts.AsSpan(scopeStart + 1, index - scopeStart - 1))))

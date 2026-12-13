@@ -181,7 +181,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             archive = archive with
             {
                 Acts = archive.Acts.Select(act => facts.TryGetValue(act.JorfText, out var additional)
-                    ? act with { Facts = act.Facts.Concat(additional).ToArray() } : act).ToArray()
+                    ? AddMeasureFacts(act, additional) : act).ToArray()
             };
         }
 
@@ -190,6 +190,12 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             await ClearStagedAsync(connection, selector, filename, archive.Document.Sha256!, token);
         return result;
     }
+
+    internal static JorfAct AddMeasureFacts(JorfAct act, IReadOnlyList<JorfFact> additional) => act with
+    {
+        Facts = act.Facts.Concat(act.GovernmentActArticleIds is null ? additional : additional.Select(fact =>
+            fact with { GovernmentActSilent = fact is { Kind: "nomination", EffectiveAt: null } })).ToArray()
+    };
 
     internal static JorfSnapshot SelectStockArticles(JorfSnapshot archive, Guid baseId, string[] selection)
     {
@@ -410,7 +416,8 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             ?? throw new InvalidDataException("Article JORF à analyser manquant.");
         var institutional = JorfConnector.IsInstitutionalMeasure(article.Kind);
         var primeMinisterCabinet = article.Kind == JorfConnector.PrimeMinisterCabinetMeasureKind;
-        var model = primeMinisterCabinet ? MobilityResponsesClient.TerraModel : MobilityResponsesClient.Model;
+        var government = article.Kind == JorfConnector.GovernmentMeasureKind;
+        var model = primeMinisterCabinet || government ? MobilityResponsesClient.TerraModel : MobilityResponsesClient.Model;
         var literalSecondment = article.Kind == JorfConnector.ContinuedSecondment
             && captured.ExtractionVersion >= JorfConnector.SecondmentAnalysisExtractionVersion;
         var clarifiedSignature = article.Kind == JorfConnector.SignatureDelegation
@@ -420,7 +427,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         var request = PrepareRequest(article, literalSecondment, clarifiedSignature, explicitEndOfOffice);
         var batchProjectId = captured.Stock && clarifiedSignature && configuration.GetValue<bool>("Canonical:JorfResponses:BatchStock")
             ? access.ProjectId : null;
-        var promptVersion = primeMinisterCabinet ? "3" : institutional ? explicitEndOfOffice ? "2" : "1" :
+        var promptVersion = government ? "4" : primeMinisterCabinet ? "3" : institutional ? explicitEndOfOffice ? "2" : "1" :
             literalSecondment ? "5" : clarifiedSignature ? "3" : "2";
         var input = new DocumentAnalysisInput(request?.ComputeSha256() ?? captured.Sha256, model,
             institutional ? "jorf-institutional-v1" : "jorf-measure-v1", promptVersion, "1",
@@ -454,13 +461,14 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
     {
         var institutional = JorfConnector.IsInstitutionalMeasure(article.Kind);
         var primeMinisterCabinet = article.Kind == JorfConnector.PrimeMinisterCabinetMeasureKind;
-        var model = primeMinisterCabinet ? MobilityResponsesClient.TerraModel : MobilityResponsesClient.Model;
-        var instructions = primeMinisterCabinet ? JorfConnector.PrimeMinisterCabinetInstructions :
+        var government = article.Kind == JorfConnector.GovernmentMeasureKind;
+        var model = primeMinisterCabinet || government ? MobilityResponsesClient.TerraModel : MobilityResponsesClient.Model;
+        var instructions = government ? JorfConnector.GovernmentInstructions : primeMinisterCabinet ? JorfConnector.PrimeMinisterCabinetInstructions :
             institutional ? explicitEndOfOffice
             ? JorfConnector.InstitutionalDecisionInstructions : JorfConnector.InstitutionalInstructions :
             literalSecondment ? JorfConnector.ContinuedSecondmentInstructions :
             clarifiedSignature ? JorfConnector.SignatureDelegationInstructions : JorfConnector.MeasureInstructions;
-        return (literalSecondment || primeMinisterCabinet ? null : Prepare(null)) ?? Prepare(CompactJson);
+        return (literalSecondment || primeMinisterCabinet || government ? null : Prepare(null)) ?? Prepare(CompactJson);
 
         OpenAiRequest? Prepare(JsonSerializerOptions? options) => responses.PrepareDocument(instructions,
             JorfConnector.BuildMeasureInput(article, options), institutional ? "jorf_institutional" : "jorf_decisions",

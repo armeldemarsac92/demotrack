@@ -52,20 +52,18 @@ internal sealed partial class JorfConnector
                 && element.Name.LocalName is "p" or "div" or "br" or "ul" or "ol" or "li")
         && !GovernmentEffectiveDateMention().IsMatch(Whitespace().Replace(string.Join(' ', excerpts), " "));
 
-    private static List<JorfFact> ReadPrimeMinisterAppointment(string id, string path, string[] excerpts)
+    private static JorfFact? ReadPrimeMinisterAppointmentProof(string id, string clause)
     {
-        if (excerpts is not [{ Length: <= 700 } clause])
-        {
-            return [];
-        }
+        if (clause.Length > 700)
+            return null;
 
         var excerpt = Whitespace().Replace(clause, " ").Trim();
         var appointment = PrimeMinisterAppointmentClause().Match(excerpt);
         var effectiveAt = appointment.Groups["effective"].Success ? ReadEffectiveDate(excerpt) : null;
         return appointment.Success && (!appointment.Groups["effective"].Success || effectiveAt is not null)
-            ? [CreateFact(id, path, 0, "nomination", appointment.Groups["name"].Value, excerpt,
-                effectiveAt, governmentRole: appointment.Groups["role"].Value)]
-            : [];
+            ? CreateFact(id, "", 0, "nomination", appointment.Groups["name"].Value, excerpt,
+                effectiveAt, governmentRole: appointment.Groups["role"].Value)
+            : null;
     }
 
     internal static JorfFact? ReadGovernmentAppointmentProof(
@@ -77,97 +75,49 @@ internal sealed partial class JorfConnector
         return act switch
         {
             GovernmentAct.PrimeMinisterAppointment when heading is null =>
-                ReadPrimeMinisterAppointment(articleId, "", [excerpt]).SingleOrDefault(),
+                ReadPrimeMinisterAppointmentProof(articleId, excerpt),
             GovernmentAct.Composition when heading is not null =>
-                ReadGovernmentFacts(articleId, "", [heading, excerpt]).SingleOrDefault(),
+                ReadGovernmentCompositionProof(articleId, heading, excerpt),
             _ => null
         };
     }
 
-    internal static List<JorfFact> ReadGovernmentFacts(string id, string path, string[] excerpts)
+    private static JorfFact? ReadGovernmentCompositionProof(string id, string heading, string excerpt)
     {
-        var facts = new List<JorfFact>();
-        if (excerpts.Length < 2)
-        {
-            return facts;
-        }
-
-        var heading = Whitespace().Replace(excerpts[0], " ").Trim();
+        heading = Whitespace().Replace(heading, " ").Trim();
+        excerpt = Whitespace().Replace(excerpt, " ").Trim();
         var appointment = GovernmentAppointmentHeading().Match(heading);
-        if (!appointment.Success)
-        {
-            return facts;
-        }
+        if (!appointment.Success || excerpt.Length > 700)
+            return null;
 
         var delegation = appointment.Groups["delegation"].Value;
-        var includesCouncilParticipation = appointment.Groups["councilParticipation"].Success;
         var acceptedRole = delegation.Length > 0 ? GovernmentDelegatedRemit() : GovernmentMinisterialRole();
-        var headingLocator = ArticleLocator(path, id, 0);
         var headingDate = ReadEffectiveDate(heading);
         if (CabinetDateMention().IsMatch(heading) && headingDate is null)
+            return null;
+
+        var member = GovernmentAppointee().Match(excerpt);
+        if (appointment.Groups["councilParticipation"].Success && !acceptedRole.IsMatch(member.Groups["role"].Value))
+            member = GovernmentHighCommissionerAppointee().Match(excerpt);
+
+        var delegatedTo = member.Groups["delegatedTo"];
+        var role = member.Groups["role"].Value + delegatedTo.Value;
+        var femaleAppointee = excerpt.StartsWith("Mme ", StringComparison.Ordinal);
+        if (!member.Success || (!delegatedTo.Success && !acceptedRole.IsMatch(role)) ||
+            (delegatedTo.Success && femaleAppointee != (member.Groups["pronoun"].Value == "Elle")) ||
+            OtherCabinetSubject().IsMatch(role) || CompoundDecision().IsMatch(excerpt) || CabinetDateMention().IsMatch(role))
+            return null;
+
+        if (delegation.Length > 0)
         {
-            return facts;
-        }
-        for (var index = 1; index < excerpts.Length; index++)
-        {
-            var excerpt = Whitespace().Replace(excerpts[index], " ").Trim();
-            if (excerpt.Length > 700)
-            {
-                break;
-            }
-
-            var member = GovernmentAppointee().Match(excerpt);
-            var lastIndex = index;
-            if (includesCouncilParticipation && !acceptedRole.IsMatch(member.Groups["role"].Value))
-            {
-                member = GovernmentHighCommissionerAppointee().Match(excerpt);
-                if (!member.Success && excerpt.EndsWith('.') && index + 1 < excerpts.Length)
-                {
-                    var continuation = Whitespace().Replace(excerpts[index + 1], " ").Trim();
-                    var combined = $"{excerpt} {continuation}";
-                    if (combined.Length <= 700)
-                    {
-                        member = GovernmentHighCommissionerAppointee().Match(combined);
-                        if (member.Success)
-                        {
-                            excerpt = combined;
-                            lastIndex++;
-                        }
-                    }
-                }
-            }
-
-            var delegatedTo = member.Groups["delegatedTo"];
-            var role = member.Groups["role"].Value + delegatedTo.Value;
-            if (!member.Success || (!delegatedTo.Success && !acceptedRole.IsMatch(role)) ||
-                (delegatedTo.Success && excerpt.StartsWith("Mme ", StringComparison.Ordinal) !=
-                    (member.Groups["pronoun"].Value == "Elle")) || OtherCabinetSubject().IsMatch(role) ||
-                CompoundDecision().IsMatch(excerpt) || CabinetDateMention().IsMatch(role))
-            {
-                break;
-            }
-
-            if (delegation.Length > 0)
-            {
-                var minister = excerpt.StartsWith("Mme ", StringComparison.Ordinal) ? "ministre déléguée" : "ministre délégué";
-                role = $"{minister}{delegation}, {role}";
-            }
-
-            var effectiveAt = member.Groups["effective"].Success ? ReadEffectiveDate(excerpt) : headingDate;
-            if (member.Groups["effective"].Success && effectiveAt is null)
-            {
-                break;
-            }
-            facts.Add(CreateFact(id, path, index, "nomination", member.Groups["name"].Value, excerpt,
-                effectiveAt, headingLocator, heading, role, lastIndex));
-            index = lastIndex;
-            if (excerpt.EndsWith('.'))
-            {
-                break;
-            }
+            var minister = femaleAppointee ? "ministre déléguée" : "ministre délégué";
+            role = $"{minister}{delegation}, {role}";
         }
 
-        return facts;
+        var effectiveAt = member.Groups["effective"].Success ? ReadEffectiveDate(excerpt) : headingDate;
+        return member.Groups["effective"].Success && effectiveAt is null ? null :
+            CreateFact(id, "", 1, "nomination", member.Groups["name"].Value, excerpt,
+                effectiveAt, ArticleLocator("", id, 0), heading, role);
     }
 
     [GeneratedRegex(@"\ADécret du (?<date>" + CalendarDatePattern + @") relatif à la composition du Gouvernement\z",
