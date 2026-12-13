@@ -154,13 +154,14 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             if (source.Sha256 != approvedSha256 || sections.Count == 0)
                 return new(report, source, []);
 
-            var approved = new Dictionary<string, IReadOnlySet<int>>(StringComparer.Ordinal);
+            var approved = new Dictionary<string, AssembleeHearingSelection>(StringComparer.Ordinal);
             foreach (var section in sections)
                 if (string.IsNullOrWhiteSpace(section.Anchor) || section.Paragraphs.Count == 0 ||
-                    !approved.TryAdd(section.Anchor, section.Paragraphs))
+                    !approved.TryAdd(section.Anchor, section))
                     return new(report, source, []);
 
-            var multipleSections = approved.Count > 1;
+            var includesLists = sections.Any(section => section.Lists is { Count: > 0 });
+            var includeSectionCoordinates = approved.Count > 1 || includesLists;
             if (!HaveUniqueAnchors(html, approved, timeout.Token))
                 return new(report, source, []);
 
@@ -174,29 +175,48 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 if (!capturedSections.Add(anchor))
                     return new(report, source, []);
 
-                var ordinal = 0;
+                var paragraphOrdinal = 0;
+                var listOrdinal = 0;
                 var captured = 0;
-                foreach (var (_, text, locator) in ReadHearingBlocks(appendix, timeout.Token, forTransfer: true))
+                var required = selection.Paragraphs.Count + (selection.Lists?.Count ?? 0);
+                foreach (var (element, text, paragraphLocator) in ReadHearingBlocks(appendix, timeout.Token, forTransfer: true))
                 {
-                    if (locator is null || !selection.Contains(++ordinal))
-                        continue;
+                    int ordinal;
+                    string locator;
+                    if (paragraphLocator is null)
+                    {
+                        ordinal = ++listOrdinal;
+                        if (selection.Lists?.Contains(ordinal) != true)
+                            continue;
+                        if (element.LocalName != "li" || text.Length == 0)
+                            return new(report, source, []);
+                        locator = $"{appendix.Locator} / liste {ordinal}";
+                    }
+                    else
+                    {
+                        ordinal = ++paragraphOrdinal;
+                        if (!selection.Paragraphs.Contains(ordinal))
+                            continue;
+                        locator = paragraphLocator;
+                    }
 
-                    paragraphs.Add(new(offset + ordinal, locator, text, multipleSections ? anchor : null,
-                        multipleSections ? ordinal : null));
-                    if (++captured == selection.Count)
+                    var number = includesLists ? paragraphs.Count + 1 : offset + ordinal;
+                    paragraphs.Add(new(number, locator, text, includeSectionCoordinates ? anchor : null,
+                        includeSectionCoordinates ? ordinal : null, IsList: paragraphLocator is null));
+                    if (++captured == required)
                         break;
                 }
 
-                if (captured != selection.Count)
+                if (captured != required)
                     return new(report, source, []);
-                offset += ordinal;
+                offset += paragraphOrdinal;
             }
 
             return new(report, source, capturedSections.Count == approved.Count ? paragraphs.ToArray() : []);
         }
     }
 
-    private static bool HaveUniqueAnchors(IDocument html, IReadOnlyDictionary<string, IReadOnlySet<int>> approved,
+    private static bool HaveUniqueAnchors(IDocument html, IReadOnlyDictionary<string, AssembleeHearingSelection> approved,
         CancellationToken token)
     {
         var found = new HashSet<string>(StringComparer.Ordinal);
@@ -756,8 +776,10 @@ internal sealed record AssembleeHearingAffiliation(string Organization, string R
 internal sealed record AssembleeHearingAnalysisInput(AssembleeHearingReport Report, SourceDocument Document,
     AssembleeHearingParagraph[] Paragraphs);
 
-internal sealed record AssembleeHearingSelection(string Anchor, IReadOnlySet<int> Paragraphs);
+internal sealed record AssembleeHearingSelection(string Anchor, IReadOnlySet<int> Paragraphs,
+    IReadOnlySet<int>? Lists = null);
 
 internal sealed record AssembleeHearingParagraph(int Number, string Locator, string Text,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SectionAnchor = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NumberInSection = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NumberInSection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsList = false);

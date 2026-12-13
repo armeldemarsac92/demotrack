@@ -127,19 +127,22 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
     {
         var paragraphs = captured.Paragraphs;
         if (captured.Document.Sha256 != approval.Sha256 ||
-            paragraphs.Length != approval.Sections.Sum(section => section.Paragraphs.Count) ||
+            paragraphs.Length != approval.Sections.Sum(section => section.Paragraphs.Count + (section.Lists?.Count ?? 0)) ||
             paragraphs.Select(paragraph => paragraph.Number).Distinct().Count() != paragraphs.Length)
             return false;
 
-        if (approval.Sections is [var single])
+        if (approval.Sections is [var single] && !approval.IncludesLists)
             return single.Paragraphs.SetEquals(paragraphs.Select(paragraph => paragraph.Number)) &&
-                paragraphs.All(paragraph => paragraph is { SectionAnchor: null, NumberInSection: null } &&
+                paragraphs.All(paragraph => paragraph is { SectionAnchor: null, NumberInSection: null, IsList: false } &&
                     paragraph.Locator.StartsWith($"{captured.Report.Key}#{single.Anchor} / annexe ", StringComparison.Ordinal));
 
         return approval.Sections.All(section =>
         {
             var group = paragraphs.Where(paragraph => paragraph.SectionAnchor == section.Anchor).ToArray();
-            return section.Paragraphs.SetEquals(group.Select(paragraph => paragraph.NumberInSection ?? 0)) &&
+            var lists = group.Where(paragraph => paragraph.IsList).Select(paragraph => paragraph.NumberInSection ?? 0);
+            return section.Paragraphs.SetEquals(group.Where(paragraph => !paragraph.IsList)
+                    .Select(paragraph => paragraph.NumberInSection ?? 0)) &&
+                (section.Lists?.SetEquals(lists) ?? !lists.Any()) &&
                 group.All(paragraph => paragraph.Locator.StartsWith(
                     $"{captured.Report.Key}#{section.Anchor} / annexe ", StringComparison.Ordinal));
         });
@@ -151,26 +154,36 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         var single = approval.Sections.Length == 1;
         var input = JsonSerializer.Serialize(new
         {
-            paragraphs = captured.Paragraphs.Select(paragraph =>
-                new ReadingParagraph(paragraph.Number, paragraph.Text, paragraph.SectionAnchor))
+            paragraphs = captured.Paragraphs.Select(paragraph => new ReadingParagraph(paragraph.Number, paragraph.Text,
+                paragraph.SectionAnchor, paragraph.IsList ? "list_heading" : null))
         });
         var instructions = single ? Instructions : Instructions
             .Replace("cette annexe d’auditions", "ces annexes d’auditions", StringComparison.Ordinal)
             .Replace("N’utilise que l’annexe fournie.",
                 "Les champs section identifient les annexes. Une fonction et son organisme doivent être prouvés dans la même section.",
                 StringComparison.Ordinal);
+        var attribution = "Conditions de réutilisation : https://www.assemblee-nationale.fr/dyn/info-site";
+        if (approval.IncludesLists)
+        {
+            instructions += "\n\nLes blocs list_heading sont des intertitres. Cite leur numéro dans organization_paragraph lorsque le bloc nomme l’organisme de la fonction. Ne les utilise pas comme preuve d’un nom ou d’une fonction.";
+            attribution = FormattableString.Invariant(
+                $"Licence ouverte (https://data.assemblee-nationale.fr/licence-ouverte-open-licence) ; source {document.Url} ; publication {document.PublishedOn:yyyy-MM-dd}.");
+        }
         var request = responses.PrepareDocument(instructions, input, "assembly_hearing_affiliations", Schema, document.Producer,
-            "Conditions de réutilisation : https://www.assemblee-nationale.fr/dyn/info-site", model: Model, destination: destination);
+            attribution, model: Model, destination: destination);
         if (request is null)
             return null;
 
         object anchor = single ? approval.Sections[0].Anchor : approval.Sections.Select(section => section.Anchor).ToArray();
-        var fingerprint = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        object edition = new
         {
             Contract, document.ExternalId, document.Url, document.Sha256, document.Title, document.PublishedOn,
             captured.Report.DepositDate, approval.Reference, Anchor = anchor,
             destination.Project, destination.Region, Request = request.ComputeSha256()
-        }));
+        };
+        if (approval.IncludesLists)
+            edition = new { Request = edition, Locators = captured.Paragraphs.Select(paragraph => paragraph.Locator) };
+        var fingerprint = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(edition));
         return new Prepared(document with { Version = $"{Contract}:{Convert.ToHexStringLower(fingerprint)}" },
             request, fingerprint);
     }
@@ -209,6 +222,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             if (row is not { Person.Length: > 0, Role.Length: > 0, Organization.Length: > 0 } ||
                 !paragraphs.TryGetValue(row.Paragraph, out var proof) ||
                 !paragraphs.TryGetValue(row.OrganizationParagraph, out var organization) ||
+                proof.IsList ||
                 proof.SectionAnchor != organization.SectionAnchor ||
                 row.OrganizationParagraph > row.Paragraph ||
                 !proof.Text.Contains(row.Person, StringComparison.Ordinal) ||
@@ -216,9 +230,11 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
                 !organization.Text.Contains(row.Organization, StringComparison.Ordinal))
                 return new EnrichmentResult("openai-captured");
 
-            var locator = row.OrganizationParagraph == row.Paragraph ? proof.Locator
-                : FormattableString.Invariant(
-                    $"{proof.Locator} / organisme au paragraphe {organization.NumberInSection ?? row.OrganizationParagraph}");
+            var locator = proof.Locator;
+            if (row.OrganizationParagraph != row.Paragraph)
+                locator = organization.IsList
+                    ? FormattableString.Invariant($"{locator} / organisme dans la liste {organization.NumberInSection}")
+                    : FormattableString.Invariant($"{locator} / organisme au paragraphe {organization.NumberInSection ?? row.OrganizationParagraph}");
             affiliations.Add(new AssembleeHearingAffiliation(row.Organization, row.Person, row.Role, locator, proof.Text));
         }
 
@@ -240,7 +256,8 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         if (!fields.TryGetValue("Sections", out var configuredSections))
             return ReadSelection(entry) is { } single ? new Approval(hash.ToLowerInvariant(), reference, [single]) : null;
 
-        if (configuredSections.Value is not null || fields.ContainsKey("Anchor") || fields.ContainsKey("Paragraphs"))
+        if (configuredSections.Value is not null || fields.ContainsKey("Anchor") || fields.ContainsKey("Paragraphs") ||
+            fields.ContainsKey("Lists"))
             return null;
 
         var sections = new SortedDictionary<string, AssembleeHearingSelection>(StringComparer.Ordinal);
@@ -254,21 +271,36 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
     private static AssembleeHearingSelection? ReadSelection(IConfigurationSection section)
     {
         var anchor = section["Anchor"];
-        var paragraphSettings = section.GetSection("Paragraphs");
-        if (paragraphSettings.Value is not null)
-            return null;
-
-        var paragraphs = paragraphSettings.GetChildren()
-            .Select(paragraph => int.TryParse(paragraph.Value, out var number) ? number : 0).ToHashSet();
-        return !string.IsNullOrWhiteSpace(anchor) && paragraphs.Count > 0 && paragraphs.All(number => number > 0)
-            ? new(anchor, paragraphs) : null;
+        var paragraphs = ReadNumbers(section.GetSection("Paragraphs"));
+        var lists = ReadNumbers(section.GetSection("Lists"));
+        return !string.IsNullOrWhiteSpace(anchor) && paragraphs is { Count: > 0 } && lists is not null
+            ? new(anchor, paragraphs, lists.Count > 0 ? lists : null) : null;
     }
 
-    private sealed record Approval(string Sha256, string Reference, AssembleeHearingSelection[] Sections);
+    private static HashSet<int>? ReadNumbers(IConfigurationSection setting)
+    {
+        if (setting.Value is not null)
+            return null;
+
+        var numbers = new HashSet<int>();
+        foreach (var item in setting.GetChildren())
+        {
+            if (!int.TryParse(item.Value, out var number) || number < 1)
+                return null;
+            numbers.Add(number);
+        }
+        return numbers;
+    }
+
+    private sealed record Approval(string Sha256, string Reference, AssembleeHearingSelection[] Sections)
+    {
+        public bool IncludesLists => Sections.Any(section => section.Lists is { Count: > 0 });
+    }
     private sealed record Prepared(ObservationDocument Document, OpenAiRequest Request, byte[] Fingerprint);
     private sealed record ReadingParagraph([property: JsonPropertyName("paragraph")] int Number,
         [property: JsonPropertyName("text")] string Text,
-        [property: JsonPropertyName("section"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Section);
+        [property: JsonPropertyName("section"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Section,
+        [property: JsonPropertyName("kind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind);
     private sealed record Reading([property: JsonPropertyName("affiliations")] Affiliation[] Affiliations);
     private sealed record Affiliation([property: JsonPropertyName("person")] string Person,
         [property: JsonPropertyName("role")] string Role, [property: JsonPropertyName("organization")] string Organization,

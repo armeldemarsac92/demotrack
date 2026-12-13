@@ -353,6 +353,52 @@ public sealed class AssembleeHearingConnectorTests
                 $"{report.Key}#commission / annexe 3 / paragraphe 2", "M. Robin Renard, secrétaire", "commission", 2), paragraph));
     }
 
+    [Fact]
+    public async Task CaptureIncludesAnApprovedListHeadingImmediatelyBeforeItsParagraph()
+    {
+        var (connector, report, sha256) = ReportWithListHeadings();
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("commission", new HashSet<int> { 1, 3 }), new("rapporteurs", new HashSet<int> { 2 }, new HashSet<int> { 2 })],
+            CancellationToken.None);
+
+        Assert.Collection(captured.Paragraphs,
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(1,
+                $"{report.Key}#rapporteurs / annexe 1 / liste 2", "Fédération professionnelle fictive", "rapporteurs", 2,
+                IsList: true), paragraph),
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(2,
+                $"{report.Key}#rapporteurs / annexe 1 / paragraphe 2", "Mme Sarah Laurent, directrice juridique", "rapporteurs", 2), paragraph),
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(3,
+                $"{report.Key}#commission / annexe 2 / paragraphe 1", "Agence fictive", "commission", 1), paragraph),
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(4,
+                $"{report.Key}#commission / annexe 2 / paragraphe 3", "M. Robin Renard, secrétaire", "commission", 3), paragraph));
+        Assert.True(JsonSerializer.SerializeToElement(captured.Paragraphs[0]).GetProperty("IsList").GetBoolean());
+
+        var legacy = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("commission", new HashSet<int> { 1, 3 }), new("rapporteurs", new HashSet<int> { 2 }, new HashSet<int>())],
+            CancellationToken.None);
+
+        Assert.Equal([2, 3, 5], legacy.Paragraphs.Select(paragraph => paragraph.Number));
+        Assert.Equal(captured.Paragraphs.Skip(1).Select(paragraph => paragraph.Locator),
+            legacy.Paragraphs.Select(paragraph => paragraph.Locator));
+    }
+
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(2, 3)]
+    [InlineData(3, 2)]
+    public async Task CaptureRejectsTheEntireSelectionWhenAListIsComplexOrTheSelectionExceedsTheAnnex(
+        int paragraph, int list)
+    {
+        var (connector, report, sha256) = ReportWithListHeadings();
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { paragraph }, new HashSet<int> { list }), new("commission", new HashSet<int> { 1 })],
+            CancellationToken.None);
+
+        Assert.Empty(captured.Paragraphs);
+    }
+
     [Theory]
     [InlineData(1, "absent", 1, false)]
     [InlineData(1, "rapporteurs", 1, false)]
@@ -434,6 +480,27 @@ public sealed class AssembleeHearingConnectorTests
             <p>M. Louis Brun, directeur</p>
             """);
         var raw = Encoding.UTF8.GetBytes(html);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
+        var report = new AssembleeHearingReport("AVISANR5L17B0101", "Rapport fictif", new DateOnly(2024, 10, 16), null);
+        return (connector, report, Convert.ToHexStringLower(SHA256.HashData(raw)));
+    }
+
+    private static (AssembleeHearingConnector Connector, AssembleeHearingReport Report, string Sha256) ReportWithListHeadings()
+    {
+        var raw = Encoding.UTF8.GetBytes(ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="rapporteurs">PERSONNES ENTENDUES PAR LES RAPPORTEURS</a></p>
+            <ul><li>Groupe fictif Alpha</li><li>Groupe fictif Bêta</li></ul>
+            <p>M. Paul Martin, chef de la mission</p>
+            <ul><li><strong>Fédération&nbsp; professionnelle fictive</strong></li></ul>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            <ul><li><p>Contributions écrites :</p></li></ul>
+            <ul><li>Organisation extérieure</li></ul>
+            <p>M. Louis Brun, directeur</p>
+            <h2 id="commission">PERSONNES ENTENDUES PAR LA COMMISSION SPÉCIALE</h2>
+            <p>Agence fictive</p>
+            <p>Mme Marie Laurent, directrice</p>
+            <p>M. Robin Renard, secrétaire</p>
+            """));
         var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
         var report = new AssembleeHearingReport("AVISANR5L17B0101", "Rapport fictif", new DateOnly(2024, 10, 16), null);
         return (connector, report, Convert.ToHexStringLower(SHA256.HashData(raw)));
