@@ -221,6 +221,8 @@ internal sealed partial class CanonicalImports(
 
             logger.LogInformation("Rapport d’audition {Report} {Outcome}, révision {Revision}. {Count} observations.",
                 report.Key, result.Outcome, result.Revision, result.Observations);
+            if (lease is not null && result.Outcome == "preserved-current-edition")
+                result = result with { Outcome = "unchanged" };
             if (published.Count == 1 && !catalogueError)
                 return result;
 

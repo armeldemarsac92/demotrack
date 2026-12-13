@@ -1,9 +1,16 @@
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
@@ -348,6 +355,164 @@ public sealed class AssembleeHearingObservationsTests
         finally
         {
             await admin.ExecuteAsync($"DROP DATABASE {settings.Database} WITH (FORCE)");
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task ManualImportPreservesThePublishedProofAfterAnalysisCaptureAndHonorsWithdrawal()
+    {
+        const string key = "AVISANR5L17B0101";
+        const string source = AssembleeHearingConnector.Source;
+        const string selector = "2024-10-16/" + key;
+        const string html = """
+            <!DOCTYPE html><html lang="fr-FR"><head><meta charset="utf-8"></head><body>
+            <div class="assnatSection1">
+                <p>N°&nbsp;<span>101</span></p><p>ASSEMBLÉE NATIONALE</p><p>DIX-SEPTIÈME LÉGISLATURE</p>
+                <p>Enregistré à la Présidence de l’Assemblée nationale<br>le 16 octobre 2024</p><p>AVIS</p>
+            </div>
+            <div class="assnatSection2">
+                <p><a id="hearing"></a><strong>Annexe n° 2 :liste des personnes auditionnées par le rapporteur</strong></p>
+                <p class="assnatANAnnexe">&nbsp;</p>
+                <p class="assnatANTexte"><strong>Ministère fictif :</strong></p>
+                <p class="assnatANTexte">– M. Paul Martin, chef de la mission des conventions ;</p>
+            </div>
+            </body></html>
+            """;
+        var fixture = Report();
+        var report = fixture.Report with { Key = key };
+        var token = CancellationToken.None;
+        SqlMapper.AddTypeHandler(new PostgreSqlDateHandler());
+        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
+        {
+            Database = "demotrack_assembly_import_" + Guid.NewGuid().ToString("N"),
+            Pooling = false
+        };
+        await using var admin = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(settings.ConnectionString)
+            { Database = "postgres" }.ConnectionString);
+        await admin.OpenAsync(token);
+        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+            await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            using var handler = new HearingImportFixture(report, html);
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+            services.AddSingleton(dataSource);
+            services.AddSingleton<IdentityProjection>();
+            CanonicalHost.RegisterEnrichment(services);
+            CanonicalHost.RegisterImports(services);
+            services.AddSingleton<IHttpClientFactory>(handler);
+            await using var provider = services.BuildServiceProvider();
+            var imports = provider.GetRequiredService<CanonicalImports>();
+            var projection = provider.GetRequiredService<IdentityProjection>();
+            var maintenance = new CanonicalMaintenance(dataSource, projection, NullLogger<CanonicalMaintenance>.Instance);
+
+            Task<IEnumerable<(long Id, string Locator)>> PublicProofsAsync() => connection.QueryAsync<(long, string)>(
+                """
+                SELECT observed.id, observed.locator FROM ingestion.public_observation AS observed
+                JOIN ingestion.position_observation AS position ON position.observation_id = observed.id
+                JOIN ingestion.batch AS batch ON batch.id = observed.batch_id
+                WHERE batch.source = @source
+                """, new { source });
+
+            var initial = await imports.ImportAsync(source, selector, token);
+            Assert.Equal("accepted", initial.Outcome);
+            Assert.Equal(1, handler.HtmlRequests);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(initial.BatchId!.Value, source, initial.Revision), token);
+            var proof = Assert.Single(await PublicProofsAsync());
+            Assert.Equal($"{key}#hearing / annexe 1 / paragraphe 3", proof.Locator);
+
+            const string contract = AssembleeHearingAnalysisEnrichment.Contract;
+            var fingerprint = SHA256.HashData("captured assembly edition"u8);
+            var captured = AssembleeHearingObservations.ReadDocument(report, fixture.Document with
+            {
+                Url = report.HtmlUrl.AbsoluteUri,
+                Sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(html)))
+            }, $"{contract}:{Convert.ToHexStringLower(fingerprint)}");
+            var analyses = provider.GetRequiredService<DocumentAnalysisStore>();
+            Assert.Equal("analysis-queued", await analyses.QueueDocumentAsync(source, captured, [captured.Url], fingerprint,
+                null, token));
+
+            var preserved = await imports.ImportAsync(source, selector, token);
+            Assert.Equal("preserved-current-edition", preserved.Outcome);
+            Assert.Equal(initial.Revision, preserved.Revision);
+            Assert.Equal(1, handler.HtmlRequests);
+            Assert.Equal(proof, Assert.Single(await PublicProofsAsync()));
+
+            var schedule = new CollectionSchedule(source, selector, source, TimeSpan.FromDays(1));
+            var schedules = new CollectionScheduleStore(dataSource);
+            await schedules.SeedAsync([schedule], token);
+            var lease = Assert.IsType<CollectionLease>(
+                await schedules.ClaimAsync([schedule], TimeSpan.FromMinutes(1), 10, token));
+            Assert.Equal("unchanged", (await imports.ImportAsync(source, selector, token, lease)).Outcome);
+            Assert.Equal(1, handler.HtmlRequests);
+
+            await maintenance.WithdrawAsync(source, "document", captured.Url, token);
+            var withdrawn = await imports.ImportAsync(source, selector, token);
+            Assert.Equal("withdrawn", withdrawn.Outcome);
+            Assert.Equal(1, handler.HtmlRequests);
+            Assert.Empty(await PublicProofsAsync());
+        }
+        finally
+        {
+            await admin.ExecuteAsync($"DROP DATABASE {settings.Database} WITH (FORCE)");
+        }
+    }
+
+    private sealed class HearingImportFixture(AssembleeHearingReport report, string html)
+        : HttpMessageHandler, IHttpClientFactory
+    {
+        private readonly byte[] catalogue = CreateCatalogue(report);
+
+        public int HtmlRequests { get; private set; }
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpContent content;
+            if (request.RequestUri == AssembleeHearingConnector.CatalogueUrl)
+            {
+                content = new ByteArrayContent(catalogue);
+            }
+            else
+            {
+                Assert.Equal(report.HtmlUrl, request.RequestUri);
+                HtmlRequests++;
+                content = new StringContent(html, Encoding.UTF8, "text/html");
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content, RequestMessage = request });
+        }
+
+        private static byte[] CreateCatalogue(AssembleeHearingReport report)
+        {
+            using var memory = new MemoryStream();
+            using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                using var entry = zip.CreateEntry($"json/document/{report.Key}.json").Open();
+                JsonSerializer.Serialize(entry, new
+                {
+                    document = new
+                    {
+                        uid = report.Key,
+                        classification = new { type = new { code = "AVIS" } },
+                        titres = new { titrePrincipal = report.Title },
+                        cycleDeVie = new
+                        {
+                            chrono = new
+                            {
+                                dateDepot = "2024-10-16T00:00:00.000+02:00",
+                                datePublicationWeb = report.PublishedAt?.ToString("O")
+                            }
+                        }
+                    }
+                });
+            }
+            return memory.ToArray();
         }
     }
 

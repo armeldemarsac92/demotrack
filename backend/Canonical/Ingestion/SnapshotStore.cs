@@ -73,6 +73,50 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             new { source, scope }, cancellationToken: token));
     }
 
+    internal async Task<SnapshotResult?> ReadAssemblyAnalysisEditionAsync(AssembleeHearingReport report, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await ReadHearingAnalysisEditionAsync(connection, null, AssembleeHearingConnector.Source,
+            report.Key, null, report.HtmlUrl.AbsoluteUri, token);
+    }
+
+    private static Task<SnapshotResult?> ReadHearingAnalysisEditionAsync(NpgsqlConnection connection,
+        NpgsqlTransaction? transaction, string source, string scope, string? sha256, string? url, CancellationToken token) =>
+        connection.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition("""
+            SELECT NULL::uuid AS "BatchId", source.revision AS "Revision",
+                CASE WHEN @Url::text IS NOT NULL AND EXISTS (
+                    SELECT FROM ingestion.withdrawal AS withdrawn
+                    WHERE (withdrawn.source, withdrawn.scope) = (@Source, 'document')
+                      AND withdrawn.external_id IN (@Scope, @Url)
+                ) THEN 'withdrawn' ELSE 'preserved-current-edition' END AS "Outcome",
+                0 AS "Observations"
+            FROM ingestion.source AS source
+            WHERE source.key = @Source AND (EXISTS (
+                SELECT FROM ingestion.source_scope AS current
+                JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                    = (current.source, current.scope, current.revision)
+                JOIN knowledge.document_analysis_binding AS binding ON binding.admitted_batch_id = batch.id
+                    AND (binding.kind, binding.request_key) = (current.source, current.scope)
+                WHERE (current.source, current.scope) = (@Source, @Scope)
+            ) OR EXISTS (
+                SELECT FROM knowledge.enrichment_request AS request
+                JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
+                WHERE (request.kind, request.request_key) = (@Source, @Scope)
+                  AND ((@Source = @AssemblySource AND (starts_with(captured.version, 'analysis-input:' || @AssemblyContract || ':')
+                        OR captured.version = 'observed-edition:' || @AssemblyContract))
+                    OR (captured.sha256 = @Sha256 AND starts_with(captured.version, 'analysis-input:' || @VerbatimContract || ':')))
+            ))
+            """, new
+        {
+            Source = source,
+            Scope = scope,
+            Sha256 = sha256,
+            Url = url,
+            AssemblySource = AssembleeHearingConnector.Source,
+            AssemblyContract = AssembleeHearingAnalysisEnrichment.Contract,
+            VerbatimContract = SenateHearingAnalysisEnrichment.VerbatimOrganizationContract
+        }, transaction, cancellationToken: token));
+
     public Task<SnapshotResult> AcceptLegalUnitAsync(ObservationSnapshot snapshot, LegalUnitDetails details,
         CancellationToken cancellationToken, EnrichmentClaim? claim = null) =>
         AcceptAsync(snapshot, async (connection, transaction, id, previous, token) =>
@@ -476,32 +520,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             return publication;
 
         if (snapshot.Source is (SenatHearingObservations.Source or AssembleeHearingConnector.Source) && analysis is null &&
-            await connection.QuerySingleAsync<bool>(new CommandDefinition("""
-                SELECT EXISTS (
-                    SELECT FROM ingestion.source_scope AS current
-                    JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
-                        = (current.source, current.scope, current.revision)
-                    JOIN knowledge.document_analysis_binding AS binding ON binding.admitted_batch_id = batch.id
-                        AND (binding.kind, binding.request_key) = (current.source, current.scope)
-                    WHERE (current.source, current.scope) = (@Source, @scope)
-                ) OR EXISTS (
-                    SELECT FROM knowledge.enrichment_request AS request
-                    JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
-                    WHERE (request.kind, request.request_key) = (@Source, @scope)
-                      AND ((@Source = @assemblySource AND (starts_with(captured.version, 'analysis-input:' || @assemblyContract || ':')
-                            OR captured.version = 'observed-edition:' || @assemblyContract))
-                        OR (captured.sha256 = @Sha256 AND starts_with(captured.version, 'analysis-input:' || @verbatimContract || ':')))
-                )
-                """, new
-            {
-                snapshot.Source,
-                scope,
-                document.Sha256,
-                assemblySource = AssembleeHearingConnector.Source,
-                assemblyContract = AssembleeHearingAnalysisEnrichment.Contract,
-                verbatimContract = SenateHearingAnalysisEnrichment.VerbatimOrganizationContract
-            }, transaction, cancellationToken: cancellationToken)))
-            return new SnapshotResult(null, revision, "preserved-current-edition", 0);
+            await ReadHearingAnalysisEditionAsync(connection, transaction, snapshot.Source, scope, document.Sha256,
+                null, cancellationToken) is { } protectedEdition)
+            return protectedEdition;
 
         // A PDF fallback can read only part of the roster, so absence alone cannot remove a public affiliation.
         if (senateHearing is not null && document.Version.StartsWith(SenatHearingObservations.PdfVersionPrefix, StringComparison.Ordinal))

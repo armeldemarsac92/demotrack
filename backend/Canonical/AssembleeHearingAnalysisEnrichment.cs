@@ -61,7 +61,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
     {
         var entries = Entries(report.Key);
         if (entries.Length == 0)
-            return null;
+            return await snapshots.ReadAssemblyAnalysisEditionAsync(report, token);
 
         var approval = FindApproval(entries);
         var destination = responses.CaptureDestination();
