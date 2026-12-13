@@ -314,9 +314,11 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             !AssembleeHearingObservations.MatchRetirements(result, retirements, previousPositionKeys))
             return new EnrichmentResult("openai-captured");
 
-        var snapshot = AssembleeHearingObservations.BuildSnapshot(result, input.DocumentVersion, previousPositionKeys);
+        var duplicatePositionKeys = AssembleeHearingObservations.DuplicatePositionKeys(result);
+        var snapshot = AssembleeHearingObservations.BuildSnapshot(result, input.DocumentVersion, previousPositionKeys,
+            approval.Retirements);
         var published = await snapshots.AcceptAnalysisPublicationAsync(snapshot, claim, input, attemptId, response, token,
-            assemblyRetirements: approval.Retirements);
+            assemblyRetirements: approval.Retirements, duplicateAssemblyPositionKeys: duplicatePositionKeys);
         return new EnrichmentResult(published.Outcome is "accepted" or "unchanged" ? "documented" : published.Outcome);
     }
 
@@ -381,9 +383,16 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
 
     private static AssembleeHearingRetirement[] ReadRetirements(IConfigurationSection setting) => setting.Value is not null ? [] :
         setting.GetChildren()
-            .Select(retirement => new AssembleeHearingRetirement(retirement["PreviousKey"] ?? "", retirement["Locator"] ?? ""))
+            .Select(retirement => new AssembleeHearingRetirement(retirement["PreviousKey"] ?? "", retirement["Locator"] ?? "",
+                retirement.GetChildren().FirstOrDefault(field => field.Key.Equals("Successors", StringComparison.OrdinalIgnoreCase))
+                    is { } successors ? ReadSuccessors(successors) : null))
             .OrderBy(retirement => retirement.PreviousKey, StringComparer.Ordinal)
             .ThenBy(retirement => retirement.Locator, StringComparer.Ordinal).ToArray();
+
+    private static string[] ReadSuccessors(IConfigurationSection setting) => setting.Value is not null ? [] :
+        setting.GetChildren().Select((successor, index) =>
+                successor.Key == index.ToString(CultureInfo.InvariantCulture) && !successor.GetChildren().Any() ? successor.Value ?? "" : "")
+            .Order(StringComparer.Ordinal).ToArray();
 
     private static AssembleeHearingSelection? ReadSelection(IConfigurationSection section)
     {

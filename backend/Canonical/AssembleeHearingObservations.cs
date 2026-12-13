@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
@@ -11,7 +12,7 @@ internal static class AssembleeHearingObservations
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
     public static ObservationSnapshot BuildSnapshot(AssembleeHearingReportRead result, string? analysisContract = null,
-        IReadOnlyDictionary<string, string>? previousPositionKeys = null)
+        IReadOnlyDictionary<string, string>? previousPositionKeys = null, AssembleeHearingRetirement[]? retirements = null)
     {
         var (report, source, affiliations) = result;
         var document = ReadDocument(report, source, analysisContract);
@@ -20,6 +21,9 @@ internal static class AssembleeHearingObservations
         var people = new HashSet<string>(StringComparer.Ordinal);
         var organizations = new HashSet<string>(StringComparer.Ordinal);
         var positions = new HashSet<string>(StringComparer.Ordinal);
+        var splitParents = (retirements ?? []).SelectMany(retirement => (retirement.Successors ?? [])
+            .Select(successor => (successor, retirement.PreviousKey))).ToDictionary(
+                split => split.successor, split => split.PreviousKey, StringComparer.Ordinal);
         foreach (var affiliation in affiliations)
         {
             var organizationHash = Hash(ObservationNames.Normalize(affiliation.Organization));
@@ -52,7 +56,9 @@ internal static class AssembleeHearingObservations
                     ExternalId = previousKey,
                     WithdrawalKeys = [.. evidence.WithdrawalKeys!, new("observation", positionKey, CarryForward: true)]
                 }
-                : evidence;
+                : splitParents.TryGetValue(positionKey, out var splitParent)
+                    ? WithSplitParent(evidence, splitParent)
+                    : evidence;
             observations.Add(new PositionObservation(positionEvidence, personKey, organizationKey, affiliation.Role,
                 ProfessionalAffiliation.PositionKind(normalizedRole), "unknown", affiliation.EffectiveFrom, affiliation.EffectiveTo,
                 EffectiveFromPrecision: affiliation.EffectiveFrom is not null ? "day" : null,
@@ -65,6 +71,9 @@ internal static class AssembleeHearingObservations
             NoMinimumCoverage, PublicationScope: report.Key,
             DocumentWithdrawalAliases: analysisContract is not null ? [document.Url] : null);
     }
+
+    internal static ObservationEvidence WithSplitParent(ObservationEvidence evidence, string parentKey) =>
+        evidence with { WithdrawalKeys = [.. (evidence.WithdrawalKeys ?? []), new("observation", parentKey, CarryForward: false)] };
 
     internal static IReadOnlyDictionary<string, string>? MatchCorrections(AssembleeHearingReportRead result,
         AssembleeHearingCorrection[] corrections)
@@ -96,11 +105,31 @@ internal static class AssembleeHearingObservations
     {
         var proposed = ProposedPositions(result);
         var authorizedKeys = new HashSet<string>(previousPositionKeys?.Values ?? [], StringComparer.Ordinal);
-        return retirements.Length > 0 && retirements.All(retirement =>
-            ReadNameHash(result.Report.Key, retirement.PreviousKey) is not null &&
-            !string.IsNullOrWhiteSpace(retirement.Locator) && PrimaryLocator(retirement.Locator) == retirement.Locator &&
-            !proposed.Contains(retirement.PreviousKey) && authorizedKeys.Add(retirement.PreviousKey));
+        if (previousPositionKeys is not null)
+            authorizedKeys.UnionWith(previousPositionKeys.Keys);
+        foreach (var retirement in retirements)
+        {
+            var nameHash = ReadNameHash(result.Report.Key, retirement.PreviousKey);
+            if (nameHash is null || string.IsNullOrWhiteSpace(retirement.Locator) ||
+                PrimaryLocator(retirement.Locator) != retirement.Locator || proposed.Contains(retirement.PreviousKey) ||
+                !authorizedKeys.Add(retirement.PreviousKey))
+                return false;
+
+            if (retirement.Successors is not { } successors)
+                continue;
+            if (successors.Length < 2)
+                return false;
+            foreach (var successor in successors)
+                if (ReadNameHash(result.Report.Key, successor) != nameHash || !authorizedKeys.Add(successor) ||
+                    proposed[successor].Take(2).ToArray() is not [var proposedSuccessor] ||
+                    PrimaryLocator(proposedSuccessor.Locator) != retirement.Locator)
+                    return false;
+        }
+        return retirements.Length > 0;
     }
+
+    internal static IReadOnlySet<string> DuplicatePositionKeys(AssembleeHearingReportRead result) =>
+        ProposedPositions(result).Where(position => position.Count() > 1).Select(position => position.Key).ToHashSet(StringComparer.Ordinal);
 
     private static ILookup<string, AssembleeHearingAffiliation> ProposedPositions(AssembleeHearingReportRead result) =>
         result.Affiliations.ToLookup(affiliation => PositionKey(result.Report.Key,
@@ -140,4 +169,5 @@ internal static class AssembleeHearingObservations
 }
 
 internal sealed record AssembleeHearingCorrection(string PreviousKey, string CorrectedKey, string Locator);
-internal sealed record AssembleeHearingRetirement(string PreviousKey, string Locator);
+internal sealed record AssembleeHearingRetirement(string PreviousKey, string Locator,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Successors = null);

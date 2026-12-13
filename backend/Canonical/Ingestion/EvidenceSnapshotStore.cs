@@ -75,7 +75,8 @@ internal sealed partial class SnapshotStore
 
     public Task<SnapshotResult> AcceptAnalysisPublicationAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token,
-        SenateAnalysisCapture? capture = null, AssembleeHearingRetirement[]? assemblyRetirements = null)
+        SenateAnalysisCapture? capture = null, AssembleeHearingRetirement[]? assemblyRetirements = null,
+        IReadOnlySet<string>? duplicateAssemblyPositionKeys = null)
     {
         var sourceMatches = claim.Kind switch
         {
@@ -90,7 +91,8 @@ internal sealed partial class SnapshotStore
             snapshot.Document.Url != input.ReferenceUrl || snapshot.Document.Sha256 != input.DocumentSha256 ||
             snapshot.Document.Version != input.DocumentVersion ||
             (capture is not null && snapshot.Source != SenatHearingObservations.Source) ||
-            (assemblyRetirements is not null && (snapshot.Source != AssembleeHearingConnector.Source ||
+            ((assemblyRetirements is not null || duplicateAssemblyPositionKeys is not null) &&
+                (snapshot.Source != AssembleeHearingConnector.Source ||
                 input.ContractVersion != AssembleeHearingAnalysisEnrichment.Contract)))
             throw new ArgumentException("Le lot publié doit correspondre à la réponse et au document.", nameof(snapshot));
 
@@ -98,7 +100,8 @@ internal sealed partial class SnapshotStore
             !(snapshot.Observations.Count == 0 && assemblyRetirements is { Length: > 0 }))
             return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
 
-        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true, capture, assemblyRetirements);
+        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true, capture,
+            assemblyRetirements, duplicateAssemblyPositionKeys);
     }
 
     internal Task<SnapshotResult> AcceptEcologieWithdrawalAsync(ObservationDocument document, int received, string[] gone,
@@ -235,10 +238,15 @@ internal sealed partial class SnapshotStore
 
     private Task<SnapshotResult> AcceptAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes,
-        SenateAnalysisCapture? capture = null, AssembleeHearingRetirement[]? assemblyRetirements = null) =>
-        AcceptAsync(snapshot, async (connection, transaction, id, previous, cancellationToken) =>
+        SenateAnalysisCapture? capture = null, AssembleeHearingRetirement[]? assemblyRetirements = null,
+        IReadOnlySet<string>? duplicateAssemblyPositionKeys = null)
+    {
+        var binding = new AnalysisBinding(attemptId, claim, input, responseJson, publishes,
+            assemblyRetirements: assemblyRetirements, duplicateAssemblyPositionKeys: duplicateAssemblyPositionKeys);
+        return AcceptAsync(snapshot, async (connection, transaction, id, previous, cancellationToken) =>
         {
-            var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken);
+            var count = await WriteObservationsAsync(binding.WithAssemblySplitAliases(snapshot), connection, transaction, id,
+                previous, cancellationToken);
             if (IsHearingCutover(snapshot, input))
                 await PreserveHearingIdentityLocatorsAsync(connection, transaction, snapshot, id, assemblyRetirements, cancellationToken);
             if (assemblyRetirements is { Length: > 0 })
@@ -250,7 +258,8 @@ internal sealed partial class SnapshotStore
             senateHearing: capture is not null ? new(capture.Mode, capture.Selector, capture.ExecutionOrigin)
                 : snapshot.Source == SenatHearingObservations.Source && input.InputDocumentId.HasValue
                     ? new("manual", new Uri(input.ReferenceUrl).AbsolutePath) : null,
-            analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes, assemblyRetirements: assemblyRetirements));
+            analysis: binding);
+    }
 
     private static bool IsHearingCutover(ObservationSnapshot snapshot, DocumentAnalysisInput input) =>
         (snapshot.Source, input.ContractVersion) is
@@ -258,6 +267,13 @@ internal sealed partial class SnapshotStore
             (AssembleeHearingConnector.Source, AssembleeHearingAnalysisEnrichment.Contract);
 
     private static string AssemblyRetirementPrefix(string sha256) => $"assembly-hearing-retirement:{sha256}:";
+    private static string AssemblySplitPrefix(string sha256) => $"assembly-hearing-split:{sha256}:";
+
+    private sealed record AssemblySplitSuccessor(string PreviousKey, string SuccessorKey, string Locator);
+
+    private static IEnumerable<AssemblySplitSuccessor> AssemblySplitSuccessors(AssembleeHearingRetirement[] retirements) =>
+        retirements.SelectMany(retirement => (retirement.Successors ?? []).Select(successor =>
+            new AssemblySplitSuccessor(retirement.PreviousKey, successor, retirement.Locator)));
 
     private static AssembleeHearingCorrection[] AssemblyCorrections(ObservationSnapshot snapshot) =>
         snapshot.Source == AssembleeHearingConnector.Source
@@ -273,6 +289,7 @@ internal sealed partial class SnapshotStore
         CancellationToken token)
     {
         // A withdrawn observation can still establish the key and locator of the original line.
+        var splits = AssemblySplitSuccessors(retirements).ToArray();
         return connection.QuerySingleAsync<bool>(new CommandDefinition("""
             WITH report_batches AS MATERIALIZED (
                 SELECT batch.id, document.sha256
@@ -300,6 +317,26 @@ internal sealed partial class SnapshotStore
                            OR (observed.external_id <> review.previous_key
                                AND alias.external_id IN (review.previous_key, review.corrected_key)))
                 )
+            ) AND NOT EXISTS (
+                SELECT FROM unnest(@SplitParents::text[], @SplitSuccessors::text[], @SplitLocators::text[])
+                    AS split(previous_key, successor_key, locator)
+                JOIN report_batches AS batch ON batch.sha256 = @Sha256
+                JOIN ingestion.observation AS observed ON observed.batch_id = batch.id
+                WHERE observed.source_record_id = @Report AND observed.kind = 'position'
+                  AND (
+                      (observed.external_id = split.successor_key AND (
+                          split_part(split_part(observed.locator, ' / organisme ', 1), ' / note ', 1) <> split.locator
+                          OR NOT EXISTS (
+                              SELECT FROM ingestion.observation_withdrawal_key AS alias
+                              WHERE (alias.observation_id, alias.scope, alias.external_id) = (observed.id, 'observation', split.previous_key)
+                                AND NOT alias.carry_forward
+                          )
+                      )) OR EXISTS (
+                          SELECT FROM ingestion.observation_withdrawal_key AS alias
+                          WHERE (alias.observation_id, alias.scope, alias.external_id) = (observed.id, 'observation', split.successor_key)
+                            AND alias.carry_forward
+                      )
+                  )
             )
             """, new
         {
@@ -310,22 +347,53 @@ internal sealed partial class SnapshotStore
                 .Concat(retirements.Select(retirement => retirement.PreviousKey)).ToArray(),
             CorrectedKeys = corrections.Select(correction => (string?)correction.CorrectedKey)
                 .Concat(retirements.Select(_ => (string?)null)).ToArray(),
-            Locators = corrections.Select(correction => correction.Locator).Concat(retirements.Select(retirement => retirement.Locator)).ToArray()
+            Locators = corrections.Select(correction => correction.Locator).Concat(retirements.Select(retirement => retirement.Locator)).ToArray(),
+            SplitParents = splits.Select(split => split.PreviousKey).ToArray(),
+            SplitSuccessors = splits.Select(split => split.SuccessorKey).ToArray(),
+            SplitLocators = splits.Select(split => split.Locator).ToArray()
         }, transaction, cancellationToken: token));
     }
 
-    private static Task RecordAssemblyRetirementsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationSnapshot snapshot, AssembleeHearingRetirement[] retirements, CancellationToken token) =>
-        connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id, carry_forward)
-            SELECT observed.id, 'observation', @prefix || observed.external_id, false
+    private static async Task<AssemblySplitSuccessor[]> ReadAssemblySplitHistoryAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, ObservationSnapshot snapshot, CancellationToken token) =>
+        (await connection.QueryAsync<AssemblySplitSuccessor>(new CommandDefinition("""
+            SELECT DISTINCT observed.external_id AS "PreviousKey", substr(alias.external_id, length(@prefix) + 1) AS "SuccessorKey",
+                split_part(split_part(observed.locator, ' / organisme ', 1), ' / note ', 1) AS "Locator"
             FROM ingestion.document AS document
             JOIN ingestion.batch AS batch ON (batch.source, batch.document_id) = (document.source, document.id)
             JOIN ingestion.observation AS observed ON observed.batch_id = batch.id
-            JOIN unnest(@keys::text[], @locators::text[]) AS retired(key, locator) ON retired.key = observed.external_id
+            JOIN ingestion.observation_withdrawal_key AS alias ON alias.observation_id = observed.id
             WHERE (document.source, document.external_id, batch.publication_scope) = (@Source, @Report, @Report)
               AND document.sha256 = @Sha256 AND observed.source_record_id = @Report AND observed.kind = 'position'
-              AND split_part(split_part(observed.locator, ' / organisme ', 1), ' / note ', 1) = retired.locator
+              AND alias.scope = 'observation' AND NOT alias.carry_forward AND starts_with(alias.external_id, @prefix)
+            """, new
+        {
+            snapshot.Source,
+            Report = snapshot.PublicationScope,
+            snapshot.Document.Sha256,
+            prefix = AssemblySplitPrefix(snapshot.Document.Sha256)
+        }, transaction, cancellationToken: token))).ToArray();
+
+    private static Task RecordAssemblyRetirementsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationSnapshot snapshot, AssembleeHearingRetirement[] retirements, CancellationToken token)
+    {
+        var retirementPrefix = AssemblyRetirementPrefix(snapshot.Document.Sha256);
+        var splitPrefix = AssemblySplitPrefix(snapshot.Document.Sha256);
+        // The parent records the reviewed split even if a successor was already withdrawn before staging.
+        var markers = retirements.Select(retirement => (retirement.PreviousKey, retirement.Locator, Alias: retirementPrefix + retirement.PreviousKey))
+            .Concat(AssemblySplitSuccessors(retirements).Select(split => (split.PreviousKey, split.Locator, Alias: splitPrefix + split.SuccessorKey)))
+            .ToArray();
+        return connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id, carry_forward)
+            SELECT observed.id, 'observation', marker.alias, false
+            FROM ingestion.document AS document
+            JOIN ingestion.batch AS batch ON (batch.source, batch.document_id) = (document.source, document.id)
+            JOIN ingestion.observation AS observed ON observed.batch_id = batch.id
+            JOIN unnest(@markerKeys::text[], @markerLocators::text[], @markerAliases::text[]) AS marker(key, locator, alias)
+                ON marker.key = observed.external_id
+            WHERE (document.source, document.external_id, batch.publication_scope) = (@Source, @Report, @Report)
+              AND document.sha256 = @Sha256 AND observed.source_record_id = @Report AND observed.kind = 'position'
+              AND split_part(split_part(observed.locator, ' / organisme ', 1), ' / note ', 1) = marker.locator
             ON CONFLICT DO NOTHING;
 
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
@@ -336,10 +404,13 @@ internal sealed partial class SnapshotStore
             snapshot.Source,
             Report = snapshot.PublicationScope,
             snapshot.Document.Sha256,
-            prefix = AssemblyRetirementPrefix(snapshot.Document.Sha256),
+            prefix = retirementPrefix,
             keys = retirements.Select(retirement => retirement.PreviousKey).ToArray(),
-            locators = retirements.Select(retirement => retirement.Locator).ToArray()
+            markerKeys = markers.Select(marker => marker.PreviousKey).ToArray(),
+            markerLocators = markers.Select(marker => marker.Locator).ToArray(),
+            markerAliases = markers.Select(marker => marker.Alias).ToArray()
         }, transaction, cancellationToken: token));
+    }
 
     private static Task PreserveHearingIdentityLocatorsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationSnapshot snapshot, Guid batchId, AssembleeHearingRetirement[]? retirements, CancellationToken token)
@@ -416,13 +487,31 @@ internal sealed partial class SnapshotStore
 
     private sealed class AnalysisBinding(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
         string responseJson, bool publishes, BiographyCollectionAdmission? biography = null,
-        AssembleeHearingRetirement[]? assemblyRetirements = null)
+        AssembleeHearingRetirement[]? assemblyRetirements = null, IReadOnlySet<string>? duplicateAssemblyPositionKeys = null)
     {
+        private AssemblySplitSuccessor[] assemblySplitHistory = [];
+
         public bool Publishes { get; } = publishes;
         public long? ExpectedSourceRevision => input.ExpectedSourceRevision;
         public bool IsBiographyCollection => biography is not null;
         public bool AllowsPersonOnly => biography is { AllowsPersonOnly: true };
         public bool AllowsEmptyPublication => assemblyRetirements is { Length: > 0 };
+
+        public ObservationSnapshot WithAssemblySplitAliases(ObservationSnapshot snapshot)
+        {
+            if (assemblySplitHistory.Length == 0)
+                return snapshot;
+
+            var parents = assemblySplitHistory.ToDictionary(split => split.SuccessorKey, split => split.PreviousKey, StringComparer.Ordinal);
+            return snapshot with
+            {
+                Observations = snapshot.Observations.Select(observation =>
+                    observation is PositionObservation position && parents.TryGetValue(position.Evidence.ExternalId, out var parent) &&
+                    position.Evidence.WithdrawalKeys?.Contains(new ObservationWithdrawalKey("observation", parent, CarryForward: false)) != true
+                        ? position with { Evidence = AssembleeHearingObservations.WithSplitParent(position.Evidence, parent) }
+                        : observation).ToArray()
+            };
+        }
 
         private const string AdmissionKey = """
             (binding.kind, binding.request_key, binding.documentary_generation,
@@ -559,6 +648,12 @@ internal sealed partial class SnapshotStore
             var assembly = proposed is not null && snapshot.Source == AssembleeHearingConnector.Source;
             var corrections = assembly ? AssemblyCorrections(snapshot) : [];
             var retirements = assemblyRetirements ?? [];
+            if (assembly)
+                assemblySplitHistory = await ReadAssemblySplitHistoryAsync(connection, transaction, snapshot, token);
+
+            if (assemblySplitHistory.Length > 0 && !MatchesAssemblySplits(corrections, retirements))
+                return new SnapshotResult(null, sourceRevision, "openai-captured", 0);
+
             if (corrections.Length > 0 || assemblyRetirements is not null)
             {
                 if (!await MatchesAssemblyReviewHistoryAsync(connection, transaction, snapshot, corrections, retirements, token))
@@ -699,6 +794,16 @@ internal sealed partial class SnapshotStore
             if (current.ReintroducesRetiredPosition)
                 return new SnapshotResult(null, sourceRevision, "openai-captured", 0);
 
+            if (assemblySplitHistory.Length > 0)
+            {
+                var positions = snapshot.Observations.OfType<PositionObservation>()
+                    .ToLookup(position => position.Evidence.ExternalId, StringComparer.Ordinal);
+                if (assemblySplitHistory.Any(split => duplicateAssemblyPositionKeys?.Contains(split.SuccessorKey) == true ||
+                    positions[split.SuccessorKey].Take(2).ToArray() is not [var position] ||
+                    AssembleeHearingObservations.PrimaryLocator(position.Evidence.Locator) != split.Locator))
+                    return new SnapshotResult(current.BatchId, current.Revision ?? sourceRevision, "preserved-current-edition", 0);
+            }
+
             if (current is { BatchId: { } batchId, Revision: { } revision })
             {
                 if (current.Reused)
@@ -708,6 +813,33 @@ internal sealed partial class SnapshotStore
                     return new SnapshotResult(batchId, revision, "preserved-current-edition", 0);
             }
             return current.AdmissionBlocked ? new SnapshotResult(null, sourceRevision, "superseded", 0) : null;
+        }
+
+        private bool MatchesAssemblySplits(AssembleeHearingCorrection[] corrections, AssembleeHearingRetirement[] retirements)
+        {
+            var byParent = assemblySplitHistory.ToLookup(split => split.PreviousKey, StringComparer.Ordinal);
+            var bySuccessor = assemblySplitHistory.ToLookup(split => split.SuccessorKey, StringComparer.Ordinal);
+            if (corrections.Any(correction => bySuccessor.Contains(correction.PreviousKey) || bySuccessor.Contains(correction.CorrectedKey) ||
+                    byParent.Contains(correction.PreviousKey) || byParent.Contains(correction.CorrectedKey)))
+                return false;
+
+            foreach (var retirement in retirements)
+            {
+                if (bySuccessor.Contains(retirement.PreviousKey))
+                    return false;
+                if (retirement.Successors is not { } successors)
+                    continue;
+
+                var previous = byParent[retirement.PreviousKey];
+                if (byParent.Contains(retirement.PreviousKey) &&
+                    (previous.Any(split => split.Locator != retirement.Locator) ||
+                        !successors.ToHashSet(StringComparer.Ordinal).SetEquals(previous.Select(split => split.SuccessorKey))))
+                    return false;
+                if (successors.Any(successor => byParent.Contains(successor) ||
+                    bySuccessor[successor].Any(split => split.PreviousKey != retirement.PreviousKey)))
+                    return false;
+            }
+            return true;
         }
 
         public async Task LinkProposalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,

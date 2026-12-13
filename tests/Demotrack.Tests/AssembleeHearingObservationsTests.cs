@@ -6,20 +6,24 @@ namespace Demotrack.Tests;
 
 public sealed class AssembleeHearingObservationsTests
 {
-    [Fact]
-    public void MovingTheAffiliationKeepsItsWithdrawalKey()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MovingTheAffiliationKeepsItsWithdrawalKey(bool duplicateFirst)
     {
         var fixture = Report();
         var before = Assert.Single(AssembleeHearingObservations.BuildSnapshot(fixture).Observations.OfType<PositionObservation>());
         var moved = fixture.Affiliations[0] with { Locator = "Annexe 1, paragraphe 6" };
         var duplicate = moved with { Locator = "Annexe 1, paragraphe 9" };
-        var after = Assert.Single(AssembleeHearingObservations.BuildSnapshot(fixture with
+        var result = fixture with
         {
-            Affiliations = [moved, duplicate]
-        }).Observations.OfType<PositionObservation>());
+            Affiliations = duplicateFirst ? [duplicate, moved] : [moved, duplicate]
+        };
+        var after = Assert.Single(AssembleeHearingObservations.BuildSnapshot(result).Observations.OfType<PositionObservation>());
 
+        Assert.Equal(before.Evidence.ExternalId, Assert.Single(AssembleeHearingObservations.DuplicatePositionKeys(result)));
         Assert.Equal(before.Evidence.ExternalId, after.Evidence.ExternalId);
-        Assert.Equal(moved.Locator, after.Evidence.Locator);
+        Assert.Equal(result.Affiliations[0].Locator, after.Evidence.Locator);
         Assert.Equal(AffiliationIdentityRole.Mention, after.AffiliationIdentityRole);
         Assert.Equal("unknown", after.TemporalStatus);
         Assert.Null(after.EffectiveFrom);
@@ -137,6 +141,57 @@ public sealed class AssembleeHearingObservationsTests
         var mapping = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(
             AssembleeHearingObservations.MatchCorrections(result, [correction]));
         Assert.False(AssembleeHearingObservations.MatchRetirements(result, [retirement], mapping));
+    }
+
+    [Fact]
+    public void ReviewedSplitKeepsTwoNaturalKeysAndSharesOnlyTheFormerWithdrawalKey()
+    {
+        var fixture = Report();
+        var previous = fixture.Affiliations[0];
+        var first = previous with { Role = "juriste", Locator = previous.Locator + " / organisme au paragraphe 3" };
+        var second = previous with { Role = "membre du conseil", Organization = "Agence fictive" };
+        var result = fixture with { Affiliations = [first, second] };
+        var successors = new[] { PositionKey(fixture, first), PositionKey(fixture, second) };
+        var split = new AssembleeHearingRetirement(PositionKey(fixture, previous), previous.Locator, successors);
+
+        Assert.True(AssembleeHearingObservations.MatchRetirements(result, [split], null));
+        var snapshot = AssembleeHearingObservations.BuildSnapshot(result, "analysis", retirements: [split]);
+        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
+        Assert.Equal(successors, positions.Select(position => position.Evidence.ExternalId));
+        Assert.All(positions, position => Assert.Equal(
+            new ObservationWithdrawalKey("observation", split.PreviousKey, CarryForward: false),
+            Assert.Single(position.Evidence.WithdrawalKeys!, key => key.Scope == "observation")));
+        Assert.All(snapshot.Observations.Where(observation => observation is not PositionObservation), row =>
+            Assert.DoesNotContain(row.Evidence.WithdrawalKeys!, key => key.Scope == "observation"));
+    }
+
+    [Fact]
+    public void ReviewedSplitRejectsAmbiguousSuccessorsAndConflictingDecisions()
+    {
+        var fixture = Report();
+        var previous = fixture.Affiliations[0];
+        var first = previous with { Role = "juriste" };
+        var second = previous with { Role = "membre du conseil" };
+        var firstKey = PositionKey(fixture, first);
+        var secondKey = PositionKey(fixture, second);
+        var result = fixture with { Affiliations = [first, second] };
+        var split = new AssembleeHearingRetirement(PositionKey(fixture, previous), previous.Locator, [firstKey, secondKey]);
+
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result, [split with { Locator = previous.Locator + "0" }], null));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result, [split with { Successors = [firstKey, firstKey] }], null));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result, [split with { Successors = [firstKey] }], null));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(fixture with { Affiliations = [first, first, second] }, [split], null));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(fixture with { Affiliations = [first] }, [split], null));
+        var anotherPerson = second with { RawName = "Lise Bazin" };
+        Assert.False(AssembleeHearingObservations.MatchRetirements(fixture with { Affiliations = [first, anotherPerson] },
+            [split with { Successors = [firstKey, PositionKey(fixture, anotherPerson)] }], null));
+
+        var anotherPreviousKey = PositionKey(fixture, previous with { Role = "administrateur" });
+        var correction = new AssembleeHearingCorrection(anotherPreviousKey, firstKey, previous.Locator);
+        var corrections = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(
+            AssembleeHearingObservations.MatchCorrections(result, [correction]));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result, [split], corrections));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result, [split, split with { PreviousKey = anotherPreviousKey }], null));
     }
 
     private static string PositionKey(AssembleeHearingReportRead fixture, AssembleeHearingAffiliation affiliation) =>
