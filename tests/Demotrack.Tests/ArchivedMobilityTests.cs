@@ -134,7 +134,7 @@ public sealed class ArchivedMobilityTests
             var token = CancellationToken.None;
             var claim = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync(kind, token));
             var reader = new HatvpMobilityOpinionEnrichment(dataSource);
-            var archived = Assert.IsType<ArchivedMobilityAnalysis>(await reader.ReadArchivedAsync(claim, approvedSha256, token));
+            var archived = Assert.IsType<ArchivedDocumentAnalysis>(await reader.ReadArchivedAsync(claim, approvedSha256, token));
             Assert.Equal(attemptId, archived.AttemptId);
             Assert.Equal("findings", archived.Result.GetProperty("issue").GetString());
             Assert.Equal("Camille", Assert.Single(archived.Result.GetProperty("observations").EnumerateArray())

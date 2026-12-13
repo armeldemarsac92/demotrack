@@ -2,21 +2,18 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
+using static Demotrack.Canonical.Ingestion.ArchivedDocumentAnalysis;
 using Npgsql;
 
 namespace Demotrack.Canonical;
-
-internal sealed record ArchivedMobilityAnalysis(Guid AttemptId, JsonElement Input, JsonElement Result)
-{
-    public override string ToString() => nameof(ArchivedMobilityAnalysis);
-}
 
 internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource)
 {
     public const string Kind = "hatvp-mobility-opinions";
 
-    public async Task<ArchivedMobilityAnalysis?> ReadArchivedAsync(EnrichmentClaim claim, string approvedSha256,
+    public async Task<ArchivedDocumentAnalysis?> ReadArchivedAsync(EnrichmentClaim claim, string approvedSha256,
         CancellationToken token)
     {
         if (claim.Kind != Kind || !Guid.TryParse(claim.Continuation, out var attemptId))
@@ -102,79 +99,20 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         if (claim.RequestKey != $"{EthicsConnector.Source}:{archive.Number}:{hash}")
             return null;
 
-        try
-        {
-            var options = new JsonDocumentOptions { AllowDuplicateProperties = false };
-            var request = JsonElement.Parse(archive.Request, options);
-            if (!HasValue(request, "model", archive.Model) || !request.TryGetProperty("input", out var body) ||
-                ReadString(body) is not { } json)
-                return null;
-            var input = JsonElement.Parse(json, options);
-            if (!HasValue(input, "producer", archive.Producer) || !HasValue(input, "opinion_number", archive.Number) ||
-                !HasValue(input, "opinion_on", archive.Day) || !HasValue(input, "category", archive.Category) ||
-                !input.TryGetProperty("excerpts", out var excerpts) || excerpts.ValueKind != JsonValueKind.Array ||
-                excerpts.GetArrayLength() == 0 || ReadCompletedText(archive.Response) is not { } text)
-                return null;
-            var result = JsonElement.Parse(text, options);
-            return result.ValueKind == JsonValueKind.Object &&
-                result.TryGetProperty("observations", out var observations) && observations.ValueKind == JsonValueKind.Array
-                ? new(attemptId, input, result) : null;
-        }
-        catch (JsonException)
-        {
+        var analysis = Read(attemptId, archive.Model, archive.Request, archive.Response);
+        if (analysis is null)
             return null;
-        }
+        var input = analysis.Input;
+        return HasValue(input, "producer", archive.Producer) && HasValue(input, "opinion_number", archive.Number) &&
+            HasValue(input, "opinion_on", archive.Day) && HasValue(input, "category", archive.Category) &&
+            input.TryGetProperty("excerpts", out var excerpts) && excerpts.ValueKind == JsonValueKind.Array &&
+            excerpts.GetArrayLength() > 0 && analysis.Result.TryGetProperty("observations", out var observations) &&
+            observations.ValueKind == JsonValueKind.Array ? analysis : null;
     }
 
     private sealed record Archive(string Number, string Day, string Category, string Url, string Producer, string Model,
         string Request, string Response)
     {
         public override string ToString() => nameof(Archive);
-    }
-
-    internal static string? ReadCompletedText(string responseJson)
-    {
-        using var response = JsonDocument.Parse(responseJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
-        var root = response.RootElement;
-        if (!HasValue(root, "status", "completed") ||
-            !root.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array)
-            return null;
-
-        JsonElement text = default;
-        foreach (var item in output.EnumerateArray())
-        {
-            if (!HasValue(item, "type", "message"))
-                continue;
-            if (!HasValue(item, "role", "assistant") || !HasValue(item, "status", "completed") ||
-                !item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
-                return null;
-
-            foreach (var part in content.EnumerateArray())
-            {
-                if (text.ValueKind != JsonValueKind.Undefined || !HasValue(part, "type", "output_text") ||
-                    !part.TryGetProperty("text", out text) || text.ValueKind != JsonValueKind.String)
-                    return null;
-            }
-        }
-
-        return ReadString(text);
-    }
-
-    private static bool HasValue(JsonElement element, string property, string expected) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) &&
-        ReadString(value) == expected;
-
-    internal static string? ReadString(JsonElement element)
-    {
-        if (element.ValueKind != JsonValueKind.String)
-            return null;
-        try
-        {
-            return element.GetString();
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
     }
 }
