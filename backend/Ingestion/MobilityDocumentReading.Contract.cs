@@ -16,8 +16,9 @@ internal sealed record MobilityPublicPassage(int Page, int StartUtf8Offset, int 
 
 internal static partial class MobilityDocumentReading
 {
-    public const string ContractVersion = "hatvp-mobility-observations-v4-excerpt-p10-fields-sol";
-    public const string InstructionVersion = "10";
+    public const string ContractVersion = "hatvp-mobility-observations-v4-excerpt-p11-fields-sol";
+    internal const string PreviousQualifiedContract = "hatvp-mobility-observations-v4-excerpt-p10-fields-sol";
+    public const string InstructionVersion = "11";
     public const string SchemaVersion = "9";
     // Document identity persists across provider prompt and schema versions.
     public const string DocumentVersionPrefix = "responses:2:3:";
@@ -38,6 +39,8 @@ internal static partial class MobilityDocumentReading
         Dans classification, décris le métier ou le rôle, y compris pour un projet. Écarte un code qui décrit seulement le fait que l’activité est envisagée ou qui ajoute une responsabilité absente. Un membre ne préside pas l’organe. Un cabinet ministériel, un ministre et un collaborateur parlementaire sont des rôles distincts. Choisis un code compatible dans position_types ou propose un libellé générique du rôle sans nom de personne ou d’organisation.
 
         Dans coverage.pages, indique une fois chaque page lue. Utilise findings pour des extraits suffisants qui établissent des fonctions ou projets et no_findings pour des extraits lisibles entièrement examinés qui n’en établissent aucun. Utilise empty si cette conclusion reste indéterminée, unreadable si le texte est illisible, incomplete si un passage nécessaire à une fonction manque. Renseigne coverage.reason si nécessaire, sans données personnelles. Indique en uncertainty ce qui reste incertain. Seule findings comporte des observations.
+
+        Pour le nom d’un cabinet ministériel, conserve la désignation complète qui rattache le poste au cabinet. Quand l’avis nomme le ministre et donne son portefeuille dans la même désignation, recopie les deux dans le nom de l’organisation, y compris « alors ministre » ou « lorsqu’il était ministre » quand ces mots y figurent. Ne déduis aucun portefeuille absent des passages cités.
         """;
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);

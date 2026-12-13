@@ -47,7 +47,7 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
         DocumentAnalysisInput input, MobilityDocumentReadingDocument document, MobilityTransferApproval approval,
         string responseJson, CancellationToken token)
     {
-        if (attempt.ContractVersion == MobilityDocumentReading.ContractVersion &&
+        if ((attempt.ContractVersion is MobilityDocumentReading.ContractVersion or MobilityDocumentReading.PreviousQualifiedContract) &&
             MobilityDocumentReading.BuildPublication(document, responseJson, attempt.Id, attempt.RequestJson, approval) is { } publication)
         {
             var admitted = await snapshots.AcceptAnalysisPublicationAsync(publication, claim, input, attempt.Id, responseJson, token);
@@ -73,12 +73,15 @@ internal sealed class MobilityReadingPilotRun(MobilityReadingPilot pilot, HatvpM
     {
         const string historical = "hatvp-mobility-observations-v4";
         const string excerpt = historical + "-excerpt";
+        var previousQualified = ReuseKey(MobilityDocumentReading.PreviousQualifiedContract, authorization.Approval,
+            authorization.ExcerptInput, pilot.ProjectId, pilot.Region);
         if (authorization.FullDocument)
-            return [ReuseKey(historical, authorization.Approval, MobilityDocumentReading.BuildInput(document),
+            return [previousQualified, ReuseKey(historical, authorization.Approval, MobilityDocumentReading.BuildInput(document),
                 pilot.ProjectId, pilot.Region)];
 
         return
         [
+            previousQualified,
             ReuseKey(excerpt, authorization.Approval, authorization.ExcerptInput, pilot.ProjectId, pilot.Region),
             ReuseKey(excerpt + "-p7", authorization.Approval, authorization.ExcerptInput, pilot.ProjectId, pilot.Region)
         ];

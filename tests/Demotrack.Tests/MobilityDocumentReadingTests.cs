@@ -147,8 +147,8 @@ public sealed class MobilityDocumentReadingTests
         Assert.Equal([1, 2], lines.Select(line => line.GetProperty("id").GetInt32()));
         Assert.Equal(document.Pages, lines.Select(line => line.GetProperty("text").GetString()));
 
-        Assert.Equal("hatvp-mobility-observations-v4-excerpt-p10-fields-sol", MobilityDocumentReading.ContractVersion);
-        Assert.Equal("10", MobilityDocumentReading.InstructionVersion);
+        Assert.Equal("hatvp-mobility-observations-v4-excerpt-p11-fields-sol", MobilityDocumentReading.ContractVersion);
+        Assert.Equal("11", MobilityDocumentReading.InstructionVersion);
         Assert.Equal("9", MobilityDocumentReading.SchemaVersion);
         Assert.Equal("responses:2:3:", MobilityDocumentReading.DocumentVersionPrefix);
         Assert.Equal(MobilityDocumentReading.Instructions, body.RootElement.GetProperty("instructions").GetString());
@@ -236,7 +236,7 @@ public sealed class MobilityDocumentReadingTests
         var transfer = Assert.IsType<MobilityAuthorizedTransfer>(pilot.Authorize(document));
         Assert.Equal(expectedInput, transfer.ExcerptInput);
 
-        const string qualifiedContract = "hatvp-mobility-observations-v4-excerpt-p10-fields-sol";
+        const string qualifiedContract = "hatvp-mobility-observations-v4-excerpt-p11-fields-sol";
         var qualifiedIdentity = JsonSerializer.Serialize(new
         {
             contract = qualifiedContract, approval = transfer.Approval, input = expectedInput, pilot.ProjectId, pilot.Region

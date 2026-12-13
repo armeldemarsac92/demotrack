@@ -419,6 +419,7 @@ public sealed class DocumentAnalysisStoreTests
                 (position.batch_id, position.organization_key)
             WHERE position.batch_id = @batchId
             """, new { batchId, Kind, scope, claim.RequestKey, legacy.Revision, legacyBatchId = legacy.BatchId }));
+
         Assert.Equal(budget, await connection.QuerySingleAsync<decimal>(
             "SELECT reserved_usd + settled_usd FROM knowledge.document_analysis_daily_budget"));
 
@@ -583,6 +584,24 @@ public sealed class DocumentAnalysisStoreTests
             """, claim);
         Assert.NotEqual(batch, returnedBatch);
         Assert.Equal("documented", (await run.ObserveAsync(opinion, claim, input.CatalogueObservationId!.Value, token)).Outcome);
+
+        var (downloaded, _) = await new HatvpMobilityOpinionConnector(noProvider, TimeProvider.System).ReadDocumentAsync(opinion, token);
+        var pdf = Assert.IsType<MobilityDocumentReadingDocument>(downloaded);
+        var approval = new MobilityTransferApproval("test", "Camille Exemple", [new(1, 0, page.Length)]);
+        var transfer = MobilityDocumentReading.BuildInput(pdf,
+            [new(1, 0, Encoding.UTF8.GetByteCount(Assert.Single(pdf.Pages)))], approval.PublicPassages);
+        const string previousContract = "hatvp-mobility-observations-v4-excerpt-p10-fields-sol";
+        var previousReuseKey = MobilityReadingPilotRun.ReuseKey(previousContract, approval,
+            Assert.IsType<string>(transfer), "proj_test", "Global");
+        var previousAttempt = await connection.QuerySingleAsync<Guid>("""
+            UPDATE knowledge.document_analysis_attempt AS attempt
+            SET contract_version = @previousContract, prompt_version = '10', reuse_key = @previousReuseKey
+            FROM knowledge.document_analysis_binding AS binding
+            WHERE binding.attempt_id = attempt.id AND binding.admitted_batch_id = @returnedBatch
+            RETURNING attempt.id
+            """, new { returnedBatch, previousContract, previousReuseKey });
+        var recovery = claim with { ResumeResponse = true, Continuation = previousAttempt.ToString() };
+        Assert.Equal("documented", (await run.ObserveAsync(opinion, recovery, input.CatalogueObservationId!.Value, token)).Outcome);
         Assert.Equal(1, await connection.QuerySingleAsync<int>(
             "SELECT count(*) FROM events.event_journal WHERE import_id = @returnedBatch", new { returnedBatch }));
         await connection.ExecuteAsync("""
