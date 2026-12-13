@@ -546,7 +546,23 @@ Le 13 décembre 2026, le catalogue a remis en file les 118 paragraphes autorisé
 
 La prévisualisation sert l’édition 15 et les 52 preuves ont été relues par l’API publique. La fonction d’Antoine Peillon publiée au paragraphe 67 et sa source sont visibles sur sa fiche. Le Sénat totalise 260 fonctions dans 14 périmètres. Les 1 481 fonctions de l’Assemblée, leurs 17 rapprochements officiels et leurs cinq retraits ont gardé les mêmes empreintes de contrôle. Aucun appel OpenAI supplémentaire a été effectué. [Annexe de la commission d’enquête sur les entreprises et le climat](https://www.senat.fr/rap/r24-046/r24-04622.html#toc655)
 
-Treize périmètres du Sénat utilisent encore le lecteur historique, qui fournit 208 fonctions. La réponse de l’annexe nucléaire reprend 23 fonctions et relève du contrat de lecture v2. Le contrôle de publication réserve la reprise des preuves historiques au contrat v3 et a conservé l’édition de référence pendant l’essai sur la copie. Le rapport r24-895 attend une réponse complète avant publication.
+À l’issue de cette première bascule, le lecteur historique fournissait 208 fonctions dans treize périmètres. La réponse de l’annexe nucléaire reprend 23 fonctions et relève du contrat de lecture v2. Le contrôle de publication réserve la reprise des preuves historiques au contrat v3 et a conservé l’édition de référence pendant l’essai sur la copie. Le rapport r24-895 attend une réponse complète avant publication.
+
+### Bascule de l’annexe sur le commerce physique
+
+L’annexe r25-821 fournit un témoin indépendant au format « Liste des personnes entendues ». Le HTML officiel correspond à l’empreinte `475385e717160f21e79f7a93ae2aec070c6450ab120d881a7b51738e34c06fc6` de la révision 14. La sélection couvre les 53 paragraphes de cette liste et les informations professionnelles qui y figurent. Elle conserve leur texte, leur numérotation et l’attribution de la source. Les requêtes directes utilisent `store: false` et un raisonnement élevé. [Annexe officielle du Sénat](https://www.senat.fr/rap/r25-821/r25-82123.html#toc338) · [Conditions de reproduction](https://www.senat.fr/mentions-legales.html)
+
+| Lecture | Fonctions proposées | Citations littérales recevables | Clés historiques retrouvées | Coût USD |
+| --- | ---: | ---: | ---: | ---: |
+| Sol, consigne initiale | 82 | 80 | 52 sur 53 | 0,062482 |
+| Terra, consigne initiale | 85 | 85 | 52 sur 53 | 0,031419 |
+| Terra, consigne révisée | 82 | 82 | 53 sur 53 | 0,027180 |
+
+Les deux premières requêtes diffèrent uniquement par le modèle. Sol a modifié un accent et un mot d’un intitulé. Terra a scindé en deux un intitulé historique qui rassemble plusieurs qualités pour le même organisme. Les deux réponses sont restées hors publication. La consigne suivante demande de transcrire les libellés à l’identique et de conserver les qualités qui forment un seul intitulé. `Model` et `PromptVersion` sont facultatifs dans `Canonical:SenateReading:Authorizations`. Les autorisations existantes retrouvent la première consigne Sol. La lecture qualifiée utilise `VerbatimOrganization=true`, `Model=gpt-6.1-terra` et `PromptVersion=2`. Les 82 dates d’audition concordent avec les 14 intertitres datés, dont 14 dates auparavant absentes de la projection historique. Les trois appels ont coûté 0,121081 USD sur le budget partagé.
+
+La copie intégrale et la prévisualisation ont rejoué le reçu `713a8b8e-c920-4a65-b593-22ce6783dedf` avec la requête d’origine à l’octet près. La révision 16 conserve les 53 clés, extrémités, dates et repères historiques et ajoute 29 fonctions. Les 82 preuves répondent par l’API publique. Sur la copie, les retraits séparés d’une fonction, de l’annexe et du sommaire n’affectent que les preuves visées. La reconstruction conserve les retraits et ne réexécute pas la lecture. Les 17 rapprochements de l’Assemblée et leurs preuves, ses 1 481 fonctions et ses cinq retraits conservent leurs empreintes. La prévisualisation compte 289 fonctions sénatoriales réparties dans 14 périmètres. Les deux annexes basculées en fournissent 134.
+
+La recherche nominative des auditions lit les preuves projetées lorsqu’une analyse a déjà été admise pour le rapport. Le retrait d’une autre fonction d’un même rapport laisse les preuves publiques restantes utilisables pour la recherche. Le retrait de l’organisme associé ou du document rend la mention indisponible. Une recherche reprise contrôle ses résultats projetés avant de conclure. Les douze autres périmètres et les comptes rendus du Sénat utilisent toujours leur lecteur historique.
 
 ### Assemblée nationale — Repères des annexes d’audition
 

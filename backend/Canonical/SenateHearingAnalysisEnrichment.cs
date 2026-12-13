@@ -39,6 +39,11 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
 
         Si le nom complet se trouve dans un intertitre ou une ligne de délégation séparée de la même audition, cite ce paragraphe en troisième position. Utilise organization: null seulement si le paragraphe désigné contient exclusivement le nom de l'organisme et ne contient ni titulaire, ni date, ni rôle. Conserve sa graphie, même inhabituelle.
         """;
+    private const string LiteralRolePrompt = """
+
+        Relis le paragraphe de fonction avant de répondre. Le nom de la personne et la fonction doivent chacun être un passage continu de ce paragraphe. Copie les accents et les mots tels qu’ils figurent dans la source, y compris les parenthèses et les sigles.
+        Quand la source donne plusieurs qualités à la suite pour une même personne et un même organisme, conserve leur libellé complet dans une seule fonction. Sépare les fonctions si le texte les attribue explicitement à des organismes distincts.
+        """;
     private const string SchemaText = """
         {"type":"object","properties":{"affiliations":{"type":"array","items":{"type":"object",
           "properties":{"person":{"type":"string"},"organization":{"type":"string"},"role":{"type":"string"},
@@ -97,8 +102,8 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
 
         var source = prepared.Source;
         var document = source.Document;
-        var input = new DocumentAnalysisInput(Convert.ToHexStringLower(prepared.Fingerprint), MobilityResponsesClient.Model,
-            prepared.Contract, "1", "1", null, source.DepositedOn, document.Url, document.Sha256, document.Version,
+        var input = new DocumentAnalysisInput(Convert.ToHexStringLower(prepared.Fingerprint), prepared.Model,
+            prepared.Contract, prepared.PromptVersion, "1", null, source.DepositedOn, document.Url, document.Sha256, document.Version,
             MaySubmit: !string.IsNullOrWhiteSpace(project.ApiKey), InputDocumentId: claim.InputRevision,
             DocumentAliases: prepared.Aliases, DocumentaryInput: prepared.Fingerprint);
         return await reading.ReadAsync(claim, input, (_, _, _) => Task.FromResult<OpenAiRequest?>(prepared.Request),
@@ -133,8 +138,11 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
             ContextContract => Prompt + OrganizationContextPrompt,
             _ => Prompt
         };
+        if (approval.PromptVersion == "2")
+            prompt += LiteralRolePrompt;
         var request = responses.PrepareDocument(prompt, sourceText, "hearing_affiliations",
-            contract == VerbatimOrganizationContract ? VerbatimSchema : Schema, document.Producer, document.License);
+            contract == VerbatimOrganizationContract ? VerbatimSchema : Schema, document.Producer, document.License,
+            model: approval.Model);
         if (request is null)
             return (null, "input-too-large");
 
@@ -143,7 +151,8 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
             Contract = contract, document.Sha256, source.Cover, source.Anchor, approval.Reference,
             project.ProjectId, project.Region, Request = request.ComputeSha256()
         })));
-        return (new Prepared(source, request, [document.Url, source.Cover.AbsoluteUri], fingerprint, contract), "analysis-queued");
+        return (new Prepared(source, request, [document.Url, source.Cover.AbsoluteUri], fingerprint, contract,
+            approval.Model, approval.PromptVersion), "analysis-queued");
     }
 
     private async Task<EnrichmentResult> PublishAsync(SenateHearingAnalysisDocument source, EnrichmentClaim claim,
@@ -176,14 +185,24 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
     private Approval? FindApproval(Func<IConfigurationSection, bool> matches)
     {
         var entries = configuration.GetSection("Canonical:SenateReading:Authorizations").GetChildren().Where(matches).Take(2).ToArray();
-        if (entries is not [var entry] || entry["Selector"] is not { } selector || !SenatHearingObservations.IsSupportedSelector(selector) ||
+        if (entries is not [var entry])
+            return null;
+
+        var model = entry["Model"] ?? MobilityResponsesClient.Model;
+        if (model is not (MobilityResponsesClient.TerraModel or MobilityResponsesClient.Model) ||
+            entry["Selector"] is not { } selector || !SenatHearingObservations.IsSupportedSelector(selector) ||
             entry["ApprovedSha256"] is not { Length: 64 } hash || !hash.All(Uri.IsHexDigit) ||
             string.IsNullOrWhiteSpace(entry["TransferAuthorization"]) || entry.GetSection("Paragraphs").Get<int[]>() is not { Length: > 0 } paragraphs ||
             paragraphs.Any(number => number < 1))
             return null;
         var contract = entry.GetValue<bool>("VerbatimOrganization") ? VerbatimOrganizationContract
             : entry.GetValue<bool>("OrganizationContext") ? ContextContract : Contract;
-        return new Approval(selector, hash.ToLowerInvariant(), entry["TransferAuthorization"]!, paragraphs.ToHashSet(), contract);
+        var promptVersion = entry["PromptVersion"] ?? "1";
+        if (promptVersion is not ("1" or "2") || promptVersion == "2" && contract != VerbatimOrganizationContract)
+            return null;
+
+        return new Approval(selector, hash.ToLowerInvariant(), entry["TransferAuthorization"]!, paragraphs.ToHashSet(), contract,
+            model, promptVersion);
     }
 
     private static string Scope(string selector) => $"{Path.GetFileName(Path.GetDirectoryName(selector))}:hearings";
@@ -191,9 +210,10 @@ internal sealed class SenateHearingAnalysisEnrichment(SenatHearingObservations s
     private static string CaptureOrigin(CollectionLease? lease) =>
         SnapshotStore.ExecutionOrigin(null, scheduled: lease is not null, operatorSelected: false);
 
-    private sealed record Approval(string Selector, string Sha256, string Reference, IReadOnlySet<int> Paragraphs, string Contract);
+    private sealed record Approval(string Selector, string Sha256, string Reference, IReadOnlySet<int> Paragraphs,
+        string Contract, string Model, string PromptVersion);
     private sealed record Prepared(SenateHearingAnalysisDocument Source, OpenAiRequest Request, string[] Aliases, byte[] Fingerprint,
-        string Contract);
+        string Contract, string Model, string PromptVersion);
     private sealed record Reading([property: JsonPropertyName("affiliations")] Affiliation[] Affiliations);
     private sealed record Affiliation([property: JsonPropertyName("person")] string Person,
         [property: JsonPropertyName("organization"), JsonRequired] string? Organization, [property: JsonPropertyName("role")] string Role,
