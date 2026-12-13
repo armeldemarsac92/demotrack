@@ -19,6 +19,8 @@ Le worker analyse les décisions institutionnelles, les délégations de signatu
 
 `Canonical__JorfResponses__BatchStock=true` regroupe les nouvelles analyses de délégations de signature du stock JORF. Les éditions quotidiennes utilisent Responses directement. Le worker suit les lots déjà engagés avec le projet OpenAI qui les a soumis.
 
+La collecte `bercy-biographies` utilise la file documentaire lorsqu’une autorisation figure sous `Canonical:BercyReading:Authorizations`. Chaque clé est l’identifiant numérique du communiqué. Son entrée contient `ApprovedSha256`, l’empreinte de l’item RSS, et `TransferAuthorization`, la référence de l’autorisation couvrant le titre, les extraits choisis et les faits publics utilisés pour la continuité. `Passages` contient des objets avec `Paragraph`, le numéro du paragraphe d’origine, et `From` et `To`, les bornes UTF‑16 du fragment dans le texte collecté, début inclus et fin exclue. Une édition avec un communiqué admissible en attente d’autorisation laisse l’édition publiée active. Une réponse inexploitable reste dans le journal d’analyse et conserve l’édition précédente. Une nouvelle capture ou autorisation peut produire une nouvelle demande. Les réponses compatibles des autres communiqués restent réutilisables.
+
 ## Collectes manuelles
 
 ```sh

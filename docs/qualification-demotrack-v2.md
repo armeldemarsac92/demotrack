@@ -705,7 +705,17 @@ Le rejeu sur PostgreSQL 18 publie cinq nominations datées en plus des trois d�
 
 Les trois appels, conservés dans le journal d’analyse sous `caf1b1eb-f02a-4eda-9d9b-732367e186d1`, `f2a0e5e1-21db-4268-8e7c-c1bc530c75e9` et `f3d1298f-ff6f-4259-a7a9-1996108eec38`, coûtent 0,182414 USD au budget commun. Leurs réponses arrivent en 57 à 66 secondes.
 
-Le lecteur historique reste le producteur actif. Le rejeu d’admission utilise une base isolée et des résultats sélectionnés par revue documentaire. La bascule requiert encore le raccordement des captures à la file et l’admission atomique de la collection, avec les clés de retrait par publication et permalien.
+### File et admission de la collection
+
+Bercy partage avec Écologie le stockage des captures de collection, la lecture de la file et la transaction d’admission. Seules les demandes de la capture courante peuvent contribuer à la nouvelle édition. La collecte vérifie les autorisations du titre, des extraits et des faits publics transmis pour la continuité. Le retrait par URL, empreinte du permalien ou identifiant numérique suit la même publication. Une URL modifiée après un retrait avant admission ne rend pas le communiqué transférable.
+
+Sur PostgreSQL 18 isolé, le test d’intégration active la configuration Bercy et rejoue l’import standard avec des réponses simulées. La première réponse attend les autres. L’admission conserve la nomination historique et publie la nouvelle avec son ancre. Le test retire ensuite cette nomination, republie la collection avec la seule preuve restante et réutilise les réponses disponibles. Il vérifie aussi le retrait d’une notice jamais publiée avant changement de permalien. Les 43 tests ciblés passent.
+
+Le format de production a également été soumis à Sol pour les items 121683 et 127695. Le premier rend la date d’effet du 12 janvier 2024 avec les paragraphes 3, 13 et 27. Le second confirme le 4 avril 2024 et conserve la clé de la nomination, l’identité de l’organisme et le localisateur historique. Les tentatives `92b59823-e797-4944-af0e-6c6c9a7b6358` et `49dfaeea-e406-4d61-b37e-8791dbf4d9c9` coûtent ensemble 0,015518 USD sur le budget commun. [Communiqué du Trésor](https://presse.economie.gouv.fr/nomination-de-bertrand-dumont-au-poste-de-directeur-general-du-tresor/) · [Communiqué des douanes](https://presse.economie.gouv.fr/nomination-de-florian-colas-au-poste-de-directeur-general-des-douanes-et-des-droits-indirects/)
+
+Un second rejeu sur PostgreSQL 18 fait circuler ces deux réponses réelles dans la file et le lecteur de production. Les corps de requête sont identiques octet pour octet aux envois enregistrés. La première réponse attend la seconde, leur admission produit la révision 2 et la projection montre les deux nominations avec leurs preuves. Un import identique réutilise la révision 2.
+
+Le lecteur historique reste le producteur en l’absence de configuration Bercy. Le corpus entier doit être rejoué avec le contrat de production et les autorisations correspondantes avant sa bascule.
 
 ## Lot 6 — Traitement différé par Batch et regroupement Decisions
 

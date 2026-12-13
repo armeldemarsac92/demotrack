@@ -305,11 +305,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         if (ecologieWithdrawals is not null)
         {
-            if (await EcologieBiographyAnalysisEnrichment.RecordCaptureAsync(connection, transaction,
-                    snapshot.Document.CollectedAt, cancellationToken) is null)
+            if (await BiographyAnalysisCollections.RecordCaptureAsync(connection, transaction,
+                    snapshot.Source, snapshot.Document.CollectedAt, cancellationToken) is null)
                 return new SnapshotResult(null, revision, "superseded", 0);
-            await EcologieBiographyAnalysisEnrichment.InvalidateOlderRequestsAsync(connection, transaction,
-                snapshot.Document.CollectedAt, [], null, cancellationToken);
+            await BiographyAnalysisCollections.InvalidateOlderRequestsAsync(connection, transaction,
+                snapshot.Source, "ecologie-capture-changed", snapshot.Document.CollectedAt, [], null, cancellationToken);
         }
 
         Task<bool> HasUnchangedSupportAsync(Guid batchId) => checkUnchangedSupport is null ? Task.FromResult(true)
@@ -470,8 +470,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (binding is { ReusableBatchId: { } reusableBatch, ReusableRevision: { } reusableRevision })
             return await CommitResultAsync(new SnapshotResult(reusableBatch, reusableRevision, "unchanged", 0));
 
-        if (analysis is { Publishes: true } &&
-            snapshot.Source is not (CanonicalBodaccMandates.Source or EcologieBiographyConnector.Source) &&
+        if (analysis is { Publishes: true, IsBiographyCollection: false } &&
+            snapshot.Source != CanonicalBodaccMandates.Source &&
             await analysis.CheckPublicationAsync(connection, transaction, snapshot, revision, cancellationToken) is { } publication)
             return publication;
 
@@ -658,7 +658,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 if (previousCatalogue is { } catalogue)
                 {
                     if (ecologieWithdrawals is not null &&
-                        !await PreservesEcologieProofsAsync(connection, transaction, catalogue.BatchId, null,
+                        !await PreservesBiographyProofsAsync(connection, transaction, catalogue.BatchId, null,
                             ecologieWithdrawals, cancellationToken))
                         return await CommitResultAsync(new SnapshotResult(null, revision, "preserved-current-edition", 0));
 
@@ -1163,7 +1163,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var previousCounts = previous.Where(row => row.Kind is not null).ToDictionary(row => row.Kind!, row => row.Observed);
         foreach (var (kind, minimum) in snapshot.MinimumCoverage)
         {
-            if (incomingCounts.GetValueOrDefault(kind) < Math.Max(minimum, previousCounts.GetValueOrDefault(kind) * 0.8))
+            // Bercy's publication register enforces exact continuity and accounts for withdrawals.
+            var previousCount = snapshot.Source == BercyBiographyConnector.Source && kind == "person"
+                ? 0 : previousCounts.GetValueOrDefault(kind);
+            if (incomingCounts.GetValueOrDefault(kind) < Math.Max(minimum, previousCount * 0.8))
             {
                 throw new InvalidDataException($"La couverture de la photographie est anormalement réduite ({kind}).");
             }

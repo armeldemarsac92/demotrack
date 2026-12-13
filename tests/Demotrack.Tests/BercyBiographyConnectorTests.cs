@@ -129,10 +129,13 @@ public sealed class BercyBiographyConnectorTests
             var snapshots = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
             var source = BercyBiographyConnector.Source;
-            var now = DateTimeOffset.UtcNow;
-
-            ObservationSnapshot Snapshot(BiographyCollection collection) => CanonicalBiographyObservations.Build(source,
-                collection, now, BercyBiographyConnector.Producer, "Communiqués", BercyBiographyConnector.Index.AbsoluteUri, "", token);
+            var collectedAt = DateTimeOffset.UtcNow;
+            ObservationSnapshot Snapshot(BiographyCollection collection)
+            {
+                collectedAt = collectedAt.AddSeconds(1);
+                return CanonicalBiographyObservations.Build(source, collection, collectedAt, BercyBiographyConnector.Producer,
+                    "Communiqués", BercyBiographyConnector.Index.AbsoluteUri, "", token);
+            }
             async Task AcceptAndProject(ObservationSnapshot snapshot)
             {
                 var accepted = await snapshots.AcceptAsync(snapshot, token);

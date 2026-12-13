@@ -81,7 +81,8 @@ internal static class CanonicalBiographyObservations
             sourceDocument.Title, sourceDocument.Url, sourceDocument.License, collectedAt, publication, hash);
         var personKey = $"biographies:person:{profile.Id}";
         var pressRelease = source == BercyBiographyConnector.Source;
-        var identityLocator = pressRelease ? $"RSS, item {sourceDocument.ExternalId}, title" : profile.IdentityLocator;
+        var identityLocator = pressRelease && profile.IdentityLocator == "Titre de la notice"
+            ? $"RSS, item {sourceDocument.ExternalId}, title" : profile.IdentityLocator;
         string[] references = pressRelease ? [BercyBiographyConnector.Index.AbsoluteUri] : [];
         observations.Add(new PersonObservation(new ObservationEvidence(personKey, identityLocator, "official_record",
             editorialDate, references, Document: document), personKey, profile.GivenName, profile.FamilyName));
@@ -120,7 +121,7 @@ internal static class CanonicalBiographyObservations
                 {
                     Locator = definition?.OrganizationAcronymLocator is { } definitionLocator
                         ? string.Join('\n', definition.Locator.Split('\n').Append(definitionLocator).Distinct(StringComparer.Ordinal))
-                        : definition?.Locator ?? "Organisme cité dans une fonction vérifiée de la notice"
+                        : definition?.Locator ?? first.OrganizationLocator ?? "Organisme cité dans une fonction vérifiée de la notice"
                 };
                 observations.Add(new OrganizationObservation(organizationEvidence, organizationKey,
                     first.OrganizationName, "documented_organization", sector.Key, first.OrganizationType, [], [],
@@ -704,7 +705,13 @@ internal static class CanonicalBiographyObservations
         var invalid = await connection.QuerySingleAsync<BercyGuard>(new CommandDefinition(
             """
             SELECT EXISTS (
-                SELECT FROM ingestion.bercy_publication_permalink WHERE publication_key <> ALL (@publicationKeys)
+                SELECT FROM ingestion.bercy_publication_permalink AS registered
+                WHERE registered.publication_key <> ALL (@publicationKeys)
+                  AND NOT EXISTS (
+                      SELECT FROM ingestion.withdrawal AS withdrawal
+                      WHERE withdrawal.source = 'bercy-biographies' AND withdrawal.scope = 'document'
+                        AND withdrawal.external_id = 'publication:' || registered.publication_key
+                  )
             ) AS MissingPublication,
             EXISTS (
                 SELECT FROM ingestion.bercy_publication_permalink AS registered

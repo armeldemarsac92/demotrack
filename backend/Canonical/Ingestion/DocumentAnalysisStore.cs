@@ -47,7 +47,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     public const string BatchPendingOutcome = "openai-batch-pending";
     internal static bool IsDocumentAnalysis(string kind) =>
         kind is HatvpMobilityOpinionObservations.Source or SenatHearingObservations.Source or JorfConnector.Source
-            or CanonicalBodaccMandates.Source or EcologieBiographyConnector.Source or AssembleeHearingConnector.Source;
+            or CanonicalBodaccMandates.Source or EcologieBiographyConnector.Source or AssembleeHearingConnector.Source
+            or BercyBiographyConnector.Source;
 
     public async Task<long> CaptureBodaccInputAsync(string requestKey, long positionObservationId, string sha256,
         string version, DateTimeOffset collectedAt, CancellationToken token)
@@ -100,6 +101,21 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         string kind, ObservationDocument document, byte[] fingerprint, CollectionLease? collectionLease,
         CancellationToken token, string? analysisInput = null, SenateAnalysisCapture? capture = null)
     {
+        if (kind == BercyBiographyConnector.Source)
+        {
+            var withdrawn = await connection.QuerySingleAsync<bool?>(new CommandDefinition("""
+                SELECT CASE WHEN @Version = @Contract AND @ExternalId ~ '^bercy-biographies:notice:[1-9][0-9]{0,9}$'
+                    AND jsonb_typeof(@analysisInput::jsonb -> 'Aliases') = 'array'
+                THEN knowledge.document_analysis_withdrawn(@kind, NULL, @ExternalId, @Version, @Sha256, NULL,
+                    ARRAY(SELECT jsonb_array_elements_text(@analysisInput::jsonb -> 'Aliases'))) END
+                """, new { kind, document.ExternalId, document.Version, document.Sha256, analysisInput,
+                    BercyBiographyReading.Contract }, transaction, cancellationToken: token));
+            if (withdrawn is null)
+                throw new ArgumentException("La capture ne correspond pas au contrat documentaire de Bercy.", nameof(analysisInput));
+            if (withdrawn.Value)
+                return (0, "withdrawn");
+        }
+
         var queued = await connection.QuerySingleAsync<CapturedRequest>(new CommandDefinition("""
             WITH captured AS (
                 INSERT INTO ingestion.document AS document (source, external_id, version, producer, title, url,
@@ -132,7 +148,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             WHERE ((request.input_revision, request.documentary_input) IS DISTINCT FROM
                     (EXCLUDED.input_revision, EXCLUDED.documentary_input)
                     OR (request.lease_token IS NULL AND (request.outcome IN ('openai-access-rejected', 'openai-recovery-input-changed')
-                        OR (@kind = 'ecologie-biographies' AND request.outcome IN ('transfer-pending', 'ecologie-capture-changed')))))
+                        OR (@kind = 'ecologie-biographies' AND request.outcome IN ('transfer-pending', 'ecologie-capture-changed'))
+                        OR (@kind = 'bercy-biographies' AND request.outcome IN ('transfer-pending', 'bercy-capture-changed')))))
               AND EXISTS (SELECT FROM ingestion.document AS previous
                           WHERE (previous.source, previous.id) = (request.kind, request.input_revision)
                             AND previous.collected_at <= @CollectedAt)
@@ -240,6 +257,11 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
                 && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 }
                 && input.ExpectedSourceRevision.HasValue,
+            BercyBiographyConnector.Source =>
+                input.CatalogueObservationId is null && input.InputDocumentId == claim.InputRevision
+                && input.DocumentAliases is { Length: > 0 } && input.DocumentaryInput is { Length: 32 }
+                && input.ExpectedSourceRevision.HasValue
+                && input.DocumentVersion == BercyBiographyReading.Contract && input.ContractVersion == BercyBiographyReading.Contract,
             CanonicalBodaccMandates.Source =>
                 input.CatalogueObservationId is null && input.InputDocumentId is not null && input.DocumentAliases is { Length: > 0 },
             _ => false
@@ -301,6 +323,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                   AND (@ExpectedSourceRevision::bigint IS NULL OR (captured.analysis_input IS NOT NULL AND EXISTS (
                       SELECT FROM ingestion.source WHERE key = @Kind AND revision = @ExpectedSourceRevision
                   )))
+                  AND (@Kind <> 'bercy-biographies' OR captured.analysis_input -> 'Aliases' = to_jsonb(@DocumentAliases::text[]))
             ) END AS "InputCurrent", knowledge.document_analysis_withdrawn(
                 @Kind, @CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256,
                 @recoveryAttempt, @DocumentAliases) AS "Withdrawn"

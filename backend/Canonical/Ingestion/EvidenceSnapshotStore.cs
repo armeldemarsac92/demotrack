@@ -4,7 +4,7 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
-internal sealed record EcologieAnalysisMember(string RequestKey, long InputDocumentId, long Generation,
+internal sealed record BiographyAnalysisMember(string RequestKey, long InputDocumentId, long Generation,
     Guid AttemptId, string ResponseJson);
 
 internal sealed partial class SnapshotStore
@@ -109,46 +109,64 @@ internal sealed partial class SnapshotStore
             ecologieWithdrawals: gone);
     }
 
-    internal Task<SnapshotResult> AcceptEcologieAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
+    internal Task<SnapshotResult> AcceptBiographyAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, long collectionInputId,
-        IReadOnlyList<EcologieAnalysisMember> members, string[] gone, CancellationToken token)
+        IReadOnlyList<BiographyAnalysisMember> members, string[] gone, CancellationToken token)
     {
-        if (snapshot.Source != EcologieBiographyConnector.Source || snapshot.Source != claim.Kind ||
-            snapshot.PublicationScope is not null || snapshot.Document.ExternalId != EcologieBiographyAnalysisEnrichment.CollectionKey ||
-            snapshot.Document.Version != EcologieBiographyAnalysisEnrichment.CollectionVersion ||
-            snapshot.Document.Url != EcologieBiographyConnector.Index.AbsoluteUri || input.DocumentVersion != EcologieNoticeVersion ||
+        var bercy = snapshot.Source == BercyBiographyConnector.Source;
+        var matchesCollection = snapshot.Source switch
+        {
+            EcologieBiographyConnector.Source => snapshot.Document.ExternalId == EcologieBiographyAnalysisEnrichment.CollectionKey &&
+                snapshot.Document.Version == EcologieBiographyAnalysisEnrichment.CollectionVersion &&
+                snapshot.Document.Url == EcologieBiographyConnector.Index.AbsoluteUri &&
+                input.DocumentVersion == EcologieNoticeVersion && input.ContractVersion == EcologieBiographyReading.Contract,
+            BercyBiographyConnector.Source => snapshot.Document.ExternalId == BercyBiographyAnalysisEnrichment.CollectionKey &&
+                snapshot.Document.Version == BercyBiographyAnalysisEnrichment.CollectionVersion &&
+                snapshot.Document.Url == BercyBiographyConnector.Index.AbsoluteUri &&
+                input.DocumentVersion == BercyBiographyReading.Contract && input.ContractVersion == BercyBiographyReading.Contract &&
+                gone.Length == 0,
+            _ => false
+        };
+        if (!matchesCollection || snapshot.Source != claim.Kind || snapshot.PublicationScope is not null ||
             input.InputDocumentId != claim.InputRevision || input.CatalogueObservationId is not null ||
-            input.ExpectedSourceRevision is null || input.ContractVersion != EcologieBiographyReading.Contract)
-            throw new ArgumentException("La collection ne correspond pas à la capture des notices du ministère.", nameof(snapshot));
+            input.ExpectedSourceRevision is null)
+            throw new ArgumentException("La collection ne correspond pas à la capture des notices biographiques.", nameof(snapshot));
         var allowsPersonOnly = gone.Length > 0 && snapshot.Observations.Any(observation => observation is PersonObservation);
         if (!allowsPersonOnly && !snapshot.Observations.Any(observation => observation is PositionObservation))
             return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
 
         var responses = members.ToArray();
         if (responses.Select(member => member.RequestKey).Distinct(StringComparer.Ordinal).Count() != responses.Length ||
-            !responses.Contains(new EcologieAnalysisMember(claim.RequestKey, claim.InputRevision,
+            !responses.Contains(new BiographyAnalysisMember(claim.RequestKey, claim.InputRevision,
                 claim.DocumentaryGeneration, attemptId, responseJson)))
             throw new ArgumentException("Les réponses doivent correspondre à des notices distinctes, dont la notice réclamée.", nameof(members));
 
+        var capturedNoticeIds = bercy ? responses.Select(member => member.InputDocumentId).ToArray() : null;
         return AcceptAsync(snapshot, async (connection, transaction, id, previous, cancellationToken) =>
         {
             var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken);
-            if (previous.FirstOrDefault() is { } prior &&
-                !await PreservesEcologieProofsAsync(connection, transaction, prior.BatchId, id, gone, cancellationToken))
+            var prior = previous.FirstOrDefault()?.BatchId;
+            if ((prior is not null || bercy) &&
+                !await PreservesBiographyProofsAsync(connection, transaction, prior, id, gone, cancellationToken, capturedNoticeIds))
                 throw new InvalidDataException("La lecture des notices a modifié une preuve publique qualifiée.");
             return count;
         }, token, claim, analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes: true,
-            new EcologieCollectionAdmission(snapshot.Document, collectionInputId, responses, allowsPersonOnly)));
+            new BiographyCollectionAdmission(snapshot.Document, collectionInputId, responses, allowsPersonOnly)));
     }
 
     private const string EcologieNoticeVersion = "ecologie-biography-notice-v1";
 
-    private sealed record EcologieCollectionAdmission(ObservationDocument Document, long InputId, EcologieAnalysisMember[] Members,
+    private sealed record BiographyCollectionAdmission(ObservationDocument Document, long InputId, BiographyAnalysisMember[] Members,
         bool AllowsPersonOnly);
 
-    private static Task<bool> PreservesEcologieProofsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid previous, Guid? next, string[] gone, CancellationToken token) =>
+    private static Task<bool> PreservesBiographyProofsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid? previous, Guid? next, string[] gone, CancellationToken token, long[]? capturedNoticeIds = null) =>
         connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            WITH captured_notices AS MATERIALIZED (
+                SELECT source, analysis_input #>> '{Selected,Notice,Document,ExternalId}' AS external_id, url,
+                    analysis_input #>> '{Selected,Notice,Document,Sha256}' AS sha256
+                FROM ingestion.document WHERE id = ANY (@capturedNoticeIds::bigint[])
+            )
             SELECT NOT EXISTS (
                 SELECT FROM ingestion.public_observation AS proof
                 LEFT JOIN ingestion.person_observation AS former_person ON former_person.observation_id = proof.id
@@ -161,6 +179,13 @@ internal sealed partial class SnapshotStore
                       WHERE linked.observation_id = proof.id AND notice.url = ANY (@gone)
                   )
                   AND (proof.kind <> 'organization' OR read_model.biography_organization_proof(proof.id) IS NOT NULL)
+                  -- A changed Bercy RSS item authorizes a correction under the same publication ID.
+                  AND (@capturedNoticeIds::bigint[] IS NULL OR NOT EXISTS (
+                      SELECT FROM ingestion.observation_document AS linked
+                      JOIN ingestion.document AS notice ON notice.id = linked.document_id
+                      JOIN captured_notices AS captured USING (source, external_id)
+                      WHERE linked.observation_id = proof.id AND notice.sha256 <> captured.sha256
+                  ))
                   AND NOT EXISTS (
                       SELECT FROM ingestion.observation AS accepted
                       LEFT JOIN ingestion.person_observation AS person ON person.observation_id = accepted.id
@@ -176,9 +201,33 @@ internal sealed partial class SnapshotStore
                              former_role.effective_from_raw, former_role.effective_to_raw)
                         AND (org.display_name, org.sector, org.original_type, org.acronym) IS NOT DISTINCT FROM
                             (former_org.display_name, former_org.sector, former_org.original_type, former_org.acronym)
+                        AND (@capturedNoticeIds::bigint[] IS NULL OR (
+                            (org.source_entity_id, org.organization_kind) IS NOT DISTINCT FROM
+                                (former_org.source_entity_id, former_org.organization_kind)
+                            AND (role.effective_from, role.effective_from_precision, role.effective_to, role.effective_to_precision)
+                                IS NOT DISTINCT FROM (former_role.effective_from, former_role.effective_from_precision,
+                                                      former_role.effective_to, former_role.effective_to_precision)
+                            AND EXISTS (
+                                SELECT FROM ingestion.observation_document AS earlier
+                                JOIN ingestion.document AS old_notice ON old_notice.id = earlier.document_id
+                                JOIN ingestion.observation_document AS later ON later.observation_id = accepted.id
+                                JOIN ingestion.document AS new_notice ON new_notice.id = later.document_id
+                                WHERE earlier.observation_id = proof.id AND
+                                    (old_notice.source, old_notice.external_id, old_notice.url, old_notice.sha256) =
+                                    (new_notice.source, new_notice.external_id, new_notice.url, new_notice.sha256)
+                            )
+                        ))
                   )
-            )
-            """, new { previous, next, gone }, transaction, cancellationToken: token));
+            ) AND (@capturedNoticeIds::bigint[] IS NULL OR NOT EXISTS (
+                SELECT FROM ingestion.observation AS accepted
+                WHERE accepted.batch_id = @next AND NOT EXISTS (
+                    SELECT FROM ingestion.observation_document AS linked
+                    JOIN ingestion.document AS notice ON notice.id = linked.document_id
+                    JOIN captured_notices AS captured USING (source, external_id, url, sha256)
+                    WHERE linked.observation_id = accepted.id
+                )
+            ))
+            """, new { previous, next, gone, capturedNoticeIds }, transaction, cancellationToken: token));
 
     private Task<SnapshotResult> AcceptAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes,
@@ -236,11 +285,12 @@ internal sealed partial class SnapshotStore
         bool PreservesPublicEvidence, bool AdmissionBlocked);
 
     private sealed class AnalysisBinding(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
-        string responseJson, bool publishes, EcologieCollectionAdmission? ecologie = null)
+        string responseJson, bool publishes, BiographyCollectionAdmission? biography = null)
     {
         public bool Publishes { get; } = publishes;
         public long? ExpectedSourceRevision => input.ExpectedSourceRevision;
-        public bool AllowsPersonOnly => ecologie is { AllowsPersonOnly: true };
+        public bool IsBiographyCollection => biography is not null;
+        public bool AllowsPersonOnly => biography is { AllowsPersonOnly: true };
 
         private const string AdmissionKey = """
             (binding.kind, binding.request_key, binding.documentary_generation,
@@ -296,18 +346,20 @@ internal sealed partial class SnapshotStore
             ) AS reusable ON NOT @Publishes AND locked.batch_id IS NULL
             WHERE locked.input_revision = @InputRevision
             """, Parameters(), transaction, cancellationToken: token));
-            if (ecologie is not null && state is { Withdrawn: false, ResponseCurrent: true } &&
-                !await LockEcologieMembersAsync(connection, transaction, ecologie, token))
+            if (biography is not null && state is { Withdrawn: false, ResponseCurrent: true } &&
+                !await LockBiographyMembersAsync(connection, transaction, biography, token))
                 return state with { ResponseCurrent = false };
             return state;
         }
 
-        private object EcologieParameters(EcologieCollectionAdmission collection, Guid? batchId = null) => new
+        private object BiographyParameters(BiographyCollectionAdmission collection, Guid? batchId = null) => new
         {
             claim.Kind, claim.RequestKey, input.ReferenceUrl, input.DocumentSha256, input.DocumentVersion,
             input.ContractVersion, input.ExpectedSourceRevision, batchId,
+            Bercy = claim.Kind == BercyBiographyConnector.Source,
             CollectionId = collection.InputId, CollectionKey = collection.Document.ExternalId,
             CollectionVersion = collection.Document.Version, CollectionUrl = collection.Document.Url,
+            CollectionCollectedAt = collection.Document.CollectedAt.UtcDateTime,
             CollectionSha256 = collection.Document.Sha256, MemberCount = collection.Members.Length,
             MemberKeys = collection.Members.Select(member => member.RequestKey).ToArray(),
             MemberInputs = collection.Members.Select(member => member.InputDocumentId).ToArray(),
@@ -316,8 +368,8 @@ internal sealed partial class SnapshotStore
             MemberResponses = collection.Members.Select(member => member.ResponseJson).ToArray()
         };
 
-        private Task<bool> LockEcologieMembersAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-            EcologieCollectionAdmission collection, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
+        private Task<bool> LockBiographyMembersAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+            BiographyCollectionAdmission collection, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
             WITH slots AS MATERIALIZED (
                 SELECT slot.value -> 'InputId' AS input_id, slot.value ->> 'RequestKey' AS request_key
                 FROM ingestion.document AS parent
@@ -326,8 +378,10 @@ internal sealed partial class SnapshotStore
                 WHERE (parent.id, parent.source, parent.external_id, parent.version, parent.url, parent.sha256) =
                       (@CollectionId, @Kind, @CollectionKey, 'analysis-input:' || @CollectionVersion, @CollectionUrl, @CollectionSha256)
                   AND parent.analysis_input -> 'Basis' = to_jsonb(@ExpectedSourceRevision::bigint)
+                  AND (NOT @Bercy OR parent.collected_at = @CollectionCollectedAt)
             ), locked AS MATERIALIZED (
-                SELECT request.request_key
+                SELECT request.request_key, captured.url,
+                    captured.analysis_input #>> '{Selected,Notice,Document,ExternalId}' AS publication_id
                 FROM unnest(@MemberKeys::text[], @MemberInputs::bigint[], @MemberGenerations::bigint[],
                             @MemberAttempts::uuid[], @MemberResponses::text[])
                     AS member(request_key, input_id, generation, attempt_id, response_json)
@@ -346,6 +400,9 @@ internal sealed partial class SnapshotStore
                 WHERE captured.analysis_input -> 'CollectionId' = to_jsonb(@CollectionId::bigint)
                   AND captured.analysis_input #>> '{Selected,Notice,Document,Url}' = captured.url
                   AND captured.analysis_input #>> '{Selected,Notice,Document,Sha256}' ~ '^[0-9a-f]{64}$'
+                  AND (NOT @Bercy OR (binding.admitted_batch_id IS NULL
+                       AND member.request_key = @Kind || ':notice:' ||
+                           (captured.analysis_input #>> '{Selected,Notice,Document,ExternalId}')))
                   AND (member.request_key <> @RequestKey OR (captured.url, captured.sha256) = (@ReferenceUrl, @DocumentSha256))
                   AND binding.catalogue_observation_id IS NULL AND binding.withdrawn_at IS NULL
                   AND NOT knowledge.document_analysis_withdrawn(binding.kind, NULL, binding.request_key,
@@ -357,7 +414,9 @@ internal sealed partial class SnapshotStore
             )
             SELECT (SELECT count(*) FROM slots) = @MemberCount
                AND (SELECT count(DISTINCT request_key) FROM locked) = @MemberCount
-            """, EcologieParameters(collection), transaction, cancellationToken: token));
+               AND (NOT @Bercy OR (SELECT count(DISTINCT publication_id) = @MemberCount
+                                   AND count(DISTINCT url) = @MemberCount FROM locked))
+            """, BiographyParameters(collection), transaction, cancellationToken: token));
 
         public async Task<SnapshotResult?> CheckPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
             ObservationSnapshot snapshot, long sourceRevision, CancellationToken token)
@@ -437,7 +496,7 @@ internal sealed partial class SnapshotStore
         public async Task LinkPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batchId,
             CancellationToken token)
         {
-            if (ecologie is not null)
+            if (biography is not null)
             {
                 var membersLinked = await connection.ExecuteAsync(new CommandDefinition("""
                     UPDATE knowledge.document_analysis_binding AS binding
@@ -450,8 +509,8 @@ internal sealed partial class SnapshotStore
                           (member.attempt_id, @Kind, member.request_key, member.input_id,
                            member.input_id, member.generation, captured.sha256, @DocumentVersion)
                       AND binding.catalogue_observation_id IS NULL AND binding.withdrawn_at IS NULL
-                    """, EcologieParameters(ecologie, batchId), transaction, cancellationToken: token));
-                if (membersLinked != ecologie.Members.Length)
+                    """, BiographyParameters(biography, batchId), transaction, cancellationToken: token));
+                if (membersLinked != biography.Members.Length)
                     throw new InvalidDataException("Le rattachement des notices à la collection a changé.");
                 return;
             }

@@ -51,7 +51,7 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.source (key) VALUES (@Source) ON CONFLICT DO NOTHING
             """, new { Source }, transaction, cancellationToken: token));
-        var currentRevision = await RecordCaptureAsync(connection, transaction, collectedAt, token);
+        var currentRevision = await BiographyAnalysisCollections.RecordCaptureAsync(connection, transaction, Source, collectedAt, token);
         if (currentRevision is not { } revision)
             return new SnapshotResult(null, 0, "superseded", 0);
         var destination = responses.CaptureDestination();
@@ -59,18 +59,8 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
             return await FinishCaptureAsync("transfer-pending");
 
         var edition = EditionHash(selected, received, indexSha256, gone, destination);
-        var existing = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
-            SELECT batch.id
-            FROM ingestion.batch AS batch
-            JOIN ingestion.document AS published ON published.id = batch.document_id
-            JOIN ingestion.document AS captured
-              ON (captured.source, captured.external_id, captured.version, captured.sha256) =
-                 (@Source, @CollectionKey, @CollectionInputVersion, published.sha256)
-            WHERE (batch.source, batch.revision) = (@Source, @revision)
-              AND starts_with(published.version, @CollectionVersion || ':capture:')
-              AND captured.analysis_input->>'Edition' = @edition
-            """, new { Source, revision, edition, CollectionKey, CollectionInputVersion, CollectionVersion },
-            transaction, cancellationToken: token));
+        var existing = await BiographyAnalysisCollections.FindPublishedAsync(connection, transaction, Source,
+            CollectionKey, CollectionVersion, revision, edition, token);
         if (existing is { } batchId)
             return await FinishCaptureAsync("unchanged", batchId);
 
@@ -96,14 +86,7 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
             return await FinishCaptureAsync("withdrawn");
 
         var collection = CollectionDocument(collectedAt, Convert.ToHexStringLower(Hash(new { edition, revision })));
-        var collectionId = await connection.QuerySingleAsync<long>(new CommandDefinition("""
-            INSERT INTO ingestion.document AS captured
-                (source, external_id, version, producer, title, url, license, collected_at, sha256)
-            VALUES (@Source, @ExternalId, @CollectionInputVersion, @Producer, @Title, @Url, @License, @CollectedAt, @Sha256)
-            ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET sha256 = captured.sha256
-            RETURNING id
-            """, new { Source, CollectionInputVersion, collection.ExternalId, collection.Producer, collection.Title,
-                collection.Url, collection.License, collection.CollectedAt, collection.Sha256 }, transaction, cancellationToken: token));
+        var collectionId = await BiographyAnalysisCollections.StageParentAsync(connection, transaction, Source, collection, token);
 
         var members = new List<CaptureMember>(selected.Count);
         var queued = false;
@@ -121,22 +104,16 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
             queued |= staged.Outcome == "analysis-queued";
         }
 
-        await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE ingestion.document SET analysis_input = @payload::jsonb
-            WHERE id = @collectionId AND analysis_input IS NULL
-            """, new
-        {
-            collectionId,
-            payload = JsonSerializer.Serialize(new Capture(revision, edition, received, indexSha256, members.ToArray(), gone))
-        },
-            transaction, cancellationToken: token));
+        await BiographyAnalysisCollections.WriteMembersAsync(connection, transaction, collectionId,
+            JsonSerializer.Serialize(new Capture(revision, edition, received, indexSha256, members.ToArray(), gone)), token);
         return await FinishCaptureAsync(queued ? "analysis-queued" : "unchanged");
 
         async Task<SnapshotResult> FinishCaptureAsync(string outcome, Guid? batchId = null)
         {
             var keep = outcome is "analysis-queued" || outcome == "unchanged" && batchId is null
                 ? selected.Select(item => NoticeKey(item.Notice.Document.ExternalId)).ToArray() : [];
-            await InvalidateOlderRequestsAsync(connection, transaction, collectedAt, keep, batchId, token);
+            await BiographyAnalysisCollections.InvalidateOlderRequestsAsync(connection, transaction, Source,
+                "ecologie-capture-changed", collectedAt, keep, batchId, token);
             if (lease is not null)
                 await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
             await transaction.CommitAsync(token);
@@ -144,63 +121,23 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         }
     }
 
-    internal static Task<long?> RecordCaptureAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        DateTimeOffset collectedAt, CancellationToken token) =>
-        connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition("""
-            UPDATE ingestion.source SET last_biography_capture_at = @collectedAt
-            WHERE key = @Source AND (last_biography_capture_at IS NULL OR last_biography_capture_at <= @collectedAt)
-            RETURNING revision
-            """, new { Source, collectedAt }, transaction, cancellationToken: token));
-
-    // A newer capture supersedes pending requests even if it is ineligible for transfer.
-    internal static Task InvalidateOlderRequestsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        DateTimeOffset collectedAt, string[] keep, Guid? batchId, CancellationToken token) =>
-        connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE knowledge.enrichment_request AS request
-            SET documentary_generation = request.documentary_generation + 1,
-                outcome = 'ecologie-capture-changed', next_attempt_at = NULL,
-                continuation = NULL, lease_token = NULL, lease_expires_at = NULL,
-                analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
-            FROM ingestion.document AS captured
-            WHERE request.kind = @Source AND (captured.source, captured.id) = (request.kind, request.input_revision)
-              AND NOT (request.request_key = ANY (@keep))
-              AND captured.collected_at <= @collectedAt
-              AND request.outcome IS DISTINCT FROM 'documented'
-              AND request.outcome IS DISTINCT FROM 'ecologie-capture-changed'
-              AND NOT EXISTS (
-                  SELECT FROM knowledge.document_analysis_binding AS admitted
-                  WHERE admitted.admitted_batch_id = @batchId AND
-                      (admitted.kind, admitted.request_key, admitted.input_document_id, admitted.documentary_generation) =
-                      (request.kind, request.request_key, request.input_revision, request.documentary_generation)
-              )
-            """, new { Source, collectedAt, batchId, keep }, transaction, cancellationToken: token));
-
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
         var destination = responses.CaptureDestination();
         if (!destination.IsConfigured)
             return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
 
-        CapturedRow? captured;
-        CollectionRow? parent;
+        BiographyAnalysisChild? captured;
+        BiographyAnalysisParent? parent;
         NoticeCapture selected;
         NoticeCapture[] children;
         Capture collection;
+        string[] requestKeys;
+        long[] inputIds;
         PriorPosition[] prior;
         await using (var connection = await dataSource.OpenConnectionAsync(token))
         {
-            captured = await connection.QuerySingleOrDefaultAsync<CapturedRow>(new CommandDefinition("""
-                SELECT document.analysis_input::text AS Input, document.url, document.sha256,
-                       EXISTS (
-                           SELECT FROM knowledge.document_analysis_binding AS binding
-                           JOIN ingestion.batch AS admitted ON admitted.id = binding.admitted_batch_id
-                           JOIN ingestion.source AS active ON (active.key, active.revision) = (admitted.source, admitted.revision)
-                           WHERE binding.input_document_id = document.id AND binding.withdrawn_at IS NULL
-                       ) AS Published
-                FROM ingestion.document AS document
-                WHERE (document.id, document.source, document.external_id, document.version) =
-                    (@InputRevision, @Source, @RequestKey, @InputVersion)
-                """, new { claim.InputRevision, claim.RequestKey, Source, InputVersion }, cancellationToken: token));
+            captured = await BiographyAnalysisCollections.ReadChildAsync(connection, claim, InputVersion, token);
             if (captured is { Published: true, Input: not null })
                 return new EnrichmentResult("documented");
             if (captured?.Input is null)
@@ -209,11 +146,8 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
             if (!IsAuthorized(selected.Selected))
                 return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
 
-            parent = await connection.QuerySingleOrDefaultAsync<CollectionRow>(new CommandDefinition("""
-                SELECT analysis_input::text AS Input, collected_at AS CollectedAt, sha256
-                FROM ingestion.document
-                WHERE (id, source, external_id, version) = (@CollectionId, @Source, @CollectionKey, @CollectionInputVersion)
-                """, new { selected.CollectionId, Source, CollectionKey, CollectionInputVersion }, cancellationToken: token));
+            parent = await BiographyAnalysisCollections.ReadParentAsync(connection, Source, CollectionKey, CollectionInputVersion,
+                selected.CollectionId, token);
             if (parent?.Input is null)
                 return new EnrichmentResult("superseded");
             collection = ReadCapture<Capture>(parent.Input);
@@ -221,7 +155,11 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
                 captured.Sha256 != Convert.ToHexStringLower(NoticeFingerprint(selected.CollectionId, claim.RequestKey)) ||
                 parent.Sha256 != Convert.ToHexStringLower(Hash(new { edition = collection.Edition, revision = collection.Basis })))
                 return new EnrichmentResult("superseded");
-            children = await ReadCollectionMembersAsync(connection, collection, token);
+            requestKeys = collection.Members.Select(member => member.RequestKey).ToArray();
+            inputIds = collection.Members.Select(member => member.InputId).ToArray();
+            var payloads = await BiographyAnalysisCollections.ReadMembersAsync(connection, Source, InputVersion, requestKeys,
+                inputIds, token);
+            children = payloads.Select(ReadCapture<NoticeCapture>).ToArray();
             if (!IsAuthorizedCollection(selected.CollectionId, collection, children, destination))
                 return new EnrichmentResult("transfer-pending", TimeSpan.FromDays(1));
 
@@ -255,11 +193,12 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
             async (attempt, response, cancellationToken) =>
             {
                 var profiles = new List<BiographyProfile>();
-                ReadyNotice[]? ready;
+                BiographyAnalysisReady[]? ready;
                 try
                 {
                     EcologieBiographyReading.Read(response, [current]);
-                    ready = await ReadyNoticesAsync(collection, cancellationToken);
+                    ready = await BiographyAnalysisCollections.ReadyNoticesAsync(dataSource, Source, requestKeys, inputIds,
+                        cancellationToken);
                     if (ready is null)
                         return new EnrichmentResult("notice-recorded");
 
@@ -285,9 +224,9 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
                     var snapshot = CanonicalBiographyObservations.Build(Source,
                         new BiographyCollection(profiles, collection.Received, collection.IndexSha256), document.CollectedAt,
                         document.Producer, document.Title, document.Url, document.License, cancellationToken, document);
-                    var members = ready.Select(entry => new EcologieAnalysisMember(entry.RequestKey, entry.InputId,
+                    var members = ready.Select(entry => new BiographyAnalysisMember(entry.RequestKey, entry.InputId,
                         entry.Generation, entry.AttemptId, entry.Response)).ToArray();
-                    var accepted = await snapshots.AcceptEcologieAnalysisAsync(snapshot, claim,
+                    var accepted = await snapshots.AcceptBiographyAnalysisAsync(snapshot, claim,
                         input, attempt.Id, response, selected.CollectionId, members, collection.Gone ?? [], cancellationToken);
                     return new EnrichmentResult(accepted.Outcome is "accepted" or "unchanged" ? "documented" : accepted.Outcome);
                 }
@@ -297,20 +236,6 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
                 }
             }, token, destination, () => destination == responses.CaptureDestination() &&
                 IsAuthorizedCollection(selected.CollectionId, collection, children, destination));
-    }
-
-    private static async Task<NoticeCapture[]> ReadCollectionMembersAsync(NpgsqlConnection connection,
-        Capture collection, CancellationToken token)
-    {
-        var payloads = await connection.QueryAsync<string>(new CommandDefinition("""
-            SELECT child.analysis_input::text
-            FROM unnest(@keys::text[], @ids::bigint[]) AS member(request_key, input_id)
-            JOIN ingestion.document AS child ON
-              (child.source, child.external_id, child.id, child.version) = (@Source, member.request_key, member.input_id, @InputVersion)
-            WHERE child.analysis_input IS NOT NULL
-            """, new { Source, InputVersion, keys = collection.Members.Select(member => member.RequestKey).ToArray(),
-                ids = collection.Members.Select(member => member.InputId).ToArray() }, cancellationToken: token));
-        return payloads.Select(ReadCapture<NoticeCapture>).ToArray();
     }
 
     private bool IsAuthorizedCollection(long collectionId, Capture collection, IReadOnlyList<NoticeCapture> children,
@@ -329,29 +254,6 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         {
             Contract, destination.Region, ProjectId = destination.Project, selected.Authorization, Request = request.ComputeSha256()
         }));
-
-    private async Task<ReadyNotice[]?> ReadyNoticesAsync(Capture collection, CancellationToken token)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        var ready = (await connection.QueryAsync<ReadyNotice>(new CommandDefinition("""
-            SELECT request.request_key AS RequestKey, captured.id AS InputId, request.documentary_generation AS Generation,
-                   attempt.id AS AttemptId, attempt.response_json AS Response, captured.analysis_input::text AS Input,
-                   attempt.reuse_key AS ReuseKey
-            FROM unnest(@keys::text[], @ids::bigint[]) AS member(request_key, input_id)
-            JOIN knowledge.enrichment_request AS request
-              ON (request.kind, request.request_key, request.input_revision) = (@Source, member.request_key, member.input_id)
-            JOIN ingestion.document AS captured ON captured.id = request.input_revision
-            JOIN knowledge.document_analysis_binding AS binding ON
-                (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
-                (request.kind, request.request_key, request.input_revision, request.documentary_generation)
-            JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
-            WHERE captured.analysis_input IS NOT NULL AND binding.withdrawn_at IS NULL
-              AND attempt.status = 'response_received' AND attempt.payload_redacted_at IS NULL AND attempt.response_json IS NOT NULL
-            """, new { Source, keys = collection.Members.Select(member => member.RequestKey).ToArray(),
-                ids = collection.Members.Select(member => member.InputId).ToArray() }, cancellationToken: token))).ToArray();
-        return ready.Length == collection.Members.Length && ready.Select(row => row.InputId).Distinct().Count() == ready.Length
-            ? ready : null;
-    }
 
     private bool IsAuthorized(AuthorizedNotice item) => FindApproval(item.Notice) is { } approval &&
         approval.Reference == item.Authorization && approval.Items.SequenceEqual(item.Items);
@@ -456,10 +358,6 @@ internal sealed partial class EcologieBiographyAnalysisEnrichment(EcologieBiogra
         string[]? Gone = null);
     private sealed record CaptureMember(long InputId, string RequestKey);
     private sealed record NoticeCapture(long CollectionId, AuthorizedNotice Selected, string[] Aliases);
-    private sealed record CapturedRow(string? Input, string Url, string Sha256, bool Published);
-    private sealed record CollectionRow(string? Input, DateTime CollectedAt, string Sha256);
-    private sealed record ReadyNotice(string RequestKey, long InputId, long Generation, Guid AttemptId, string Response, string Input,
-        string ReuseKey);
     private sealed record PriorPosition(string Url, string Locator, string Title, string? StartsAt, string? EndsAt,
         string PositionKind, string OrganizationKey, string OrganizationName, string OrganizationType, string Sector,
         string? Acronym, string OrganizationLocator, bool Public, Array Aliases)

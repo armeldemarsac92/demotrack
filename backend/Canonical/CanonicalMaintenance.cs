@@ -729,26 +729,16 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         if (source == HatvpConnector.Source)
             await GovernmentIdentityProjection.CaptureHatvpWithdrawalAsync(connection, transaction, scope, key, cancellationToken);
 
+        string[] withdrawalKeys = source == BercyBiographyConnector.Source && scope == "document"
+            ? await BercyWithdrawalKeysAsync(connection, transaction, key, cancellationToken)
+            : [key];
         var inserted = await connection.ExecuteAsync(new CommandDefinition(
             """
-            INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING
-            """, new { source, scope, key }, transaction, cancellationToken: cancellationToken));
+            INSERT INTO ingestion.withdrawal (source, scope, external_id)
+            SELECT @source, @scope, external_id FROM unnest(@withdrawalKeys::text[]) AS withdrawn(external_id)
+            ON CONFLICT DO NOTHING
+            """, new { source, scope, withdrawalKeys }, transaction, cancellationToken: cancellationToken));
         var upstreamIdentityChanged = false;
-        if (source == BercyBiographyConnector.Source && scope == "document" &&
-            Uri.TryCreate(key, UriKind.Absolute, out var url) && url.Host == BercyBiographyConnector.Index.Host)
-        {
-            var permalink = BercyBiographyConnector.PermalinkKey(key);
-            await connection.ExecuteAsync(new CommandDefinition(
-                """
-                INSERT INTO ingestion.withdrawal (source, scope, external_id)
-                SELECT @source, 'document', 'permalink:' || @permalink
-                UNION
-                SELECT @source, 'document', 'publication:' || registered.publication_key
-                FROM ingestion.bercy_publication_permalink AS registered
-                WHERE registered.permalink_key = @permalink
-                ON CONFLICT DO NOTHING
-                """, new { source, permalink }, transaction, cancellationToken: cancellationToken));
-        }
         if (source == CanonicalBodaccMandates.Source && scope == "observation")
         {
             await connection.ExecuteAsync(new CommandDefinition("""
@@ -846,6 +836,55 @@ internal sealed class CanonicalMaintenance(NpgsqlDataSource dataSource, Identity
         }
 
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async Task<string[]> BercyWithdrawalKeysAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string key, CancellationToken token)
+    {
+        if (key.Length is >= 1 and <= 10 && key[0] != '0' && key.All(char.IsAsciiDigit))
+            return [key, "publication:" + BercyBiographyConnector.PublicationKey(key)];
+        if (key.Length == 64 && key.All(char.IsAsciiHexDigitLower))
+            return [key, "publication:" + key];
+        string permalink;
+        string[] urls;
+        if (key.StartsWith("permalink:", StringComparison.Ordinal) && key.Length == "permalink:".Length + 64 &&
+            key["permalink:".Length..].All(char.IsAsciiHexDigitLower))
+        {
+            permalink = key["permalink:".Length..];
+            urls = [];
+        }
+        else
+        {
+            if (!Uri.TryCreate(key, UriKind.Absolute, out var url) || url.Host != BercyBiographyConnector.Index.Host)
+                return [key];
+            permalink = BercyBiographyConnector.PermalinkKey(key);
+            var withoutSlash = key.TrimEnd('/');
+            urls = [withoutSlash, withoutSlash + "/"];
+        }
+        // The captured request key and URL retain the notice identity after payload redaction.
+        // Prefer the published association when that permalink is registered.
+        var publications = (await connection.QueryAsync<string>(new CommandDefinition("""
+            WITH registered AS (
+                SELECT publication_key FROM ingestion.bercy_publication_permalink WHERE permalink_key = @permalink
+            )
+            SELECT publication_key FROM registered
+            UNION
+            SELECT encode(sha256(convert_to(notice.parts[1], 'UTF8')), 'hex')
+            FROM ingestion.document AS captured
+            CROSS JOIN LATERAL regexp_match(captured.external_id, '^bercy-biographies:notice:([1-9][0-9]{0,9})$') AS notice(parts)
+            WHERE (captured.source, captured.version) = (@Source, 'analysis-input:' || @Contract)
+              AND (captured.url = ANY (@urls) OR (cardinality(@urls) = 0 AND
+                  encode(sha256(convert_to(rtrim(captured.url, '/') || '/', 'UTF8')), 'hex') = @permalink))
+              AND NOT EXISTS (SELECT FROM registered)
+            LIMIT 2
+            """, new { permalink, urls, BercyBiographyConnector.Source, BercyBiographyReading.Contract },
+            transaction, cancellationToken: token))).ToArray();
+
+        if (publications.Length > 1)
+            throw new InvalidDataException("Plusieurs communiqués de Bercy utilisent ce lien. Indiquez l’identifiant numérique du communiqué à retirer.");
+        var permalinkAlias = "permalink:" + permalink;
+        string[] keys = publications is [var publicationKey] ? [key, permalinkAlias, "publication:" + publicationKey] : [key, permalinkAlias];
+        return keys.Distinct(StringComparer.Ordinal).ToArray();
     }
 
     private static Task RefreshScopedIdentityWithdrawalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,

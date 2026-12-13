@@ -126,6 +126,7 @@ internal static class CanonicalHost
         services.AddSingleton<SenateHearingAnalysisEnrichment>();
         services.AddSingleton<EcologieBiographyConnector>();
         services.AddSingleton<EcologieBiographyAnalysisEnrichment>();
+        services.AddSingleton<BercyBiographyAnalysisEnrichment>();
         services.AddSingleton<GroupeSosNewsConnector>();
         services.AddSingleton<SnapshotStore>();
         services.AddSingleton<ParliamentaryAffiliationSearch>();
@@ -139,6 +140,7 @@ internal static class CanonicalHost
         services.AddSingleton<IEnrichmentProvider, SenateAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<SenateHearingAnalysisEnrichment>());
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<EcologieBiographyAnalysisEnrichment>());
+        services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<BercyBiographyAnalysisEnrichment>());
         services.AddSingleton<IEnrichmentProvider>(provider => provider.GetRequiredService<AssembleeHearingAnalysisEnrichment>());
         services.AddSingleton<IEnrichmentProvider, AssembleeAffiliationEnrichment>();
         services.AddSingleton<IEnrichmentProvider, GroupeSosAffiliationEnrichment>();
