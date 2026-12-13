@@ -492,6 +492,7 @@ public sealed class AssembleeHearingConnectorTests
             paragraph => Assert.Equal(new AssembleeHearingParagraph(4,
                 $"{report.Key}#commission / annexe 2 / paragraphe 3", "M. Robin Renard, secrétaire", "commission", 3), paragraph));
         Assert.True(JsonSerializer.SerializeToElement(captured.Paragraphs[0]).GetProperty("IsList").GetBoolean());
+        Assert.False(JsonSerializer.SerializeToElement(captured.Paragraphs[0]).TryGetProperty("IsListEntry", out _));
 
         var legacy = await connector.ReadForAnalysisAsync(report, sha256,
             [new("commission", new HashSet<int> { 1, 3 }), new("rapporteurs", new HashSet<int> { 2 }, new HashSet<int>())],
@@ -577,6 +578,106 @@ public sealed class AssembleeHearingConnectorTests
             [new("rapporteurs", new HashSet<int> { 1 })], CancellationToken.None)).Paragraphs);
         Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
             [new("rapporteurs", new HashSet<int> { 1, 2 })], CancellationToken.None)).Paragraphs);
+    }
+
+    [Fact]
+    public async Task CaptureNumberedAppendixKeepsParagraphAndListOrdinalsAcrossLayoutBreaks()
+    {
+        var (connector, report, sha256) = NumberedHearingAppendix("""
+            <p>Agence fictive</p>
+            <ul>
+              <li><span>Personne non approuvée</span></li>
+              <li><span>Mme Sarah Laurent, directrice juridique</span></li>
+            </ul>
+            <p class="assnatlisteavectirets"><a id="_Hlk123"></a><a id="_Hlk124">M. Paul Martin, chef de la mission</a></p>
+            <br style="clear:both; mso-column-break-before:always" />
+            <ul><li><strong>Fédération fictive</strong></li></ul>
+            <p class="assnatListParagraph"><a id="_Hlk125">M. Louis Brun, directeur</a></p>
+            """);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 1, 3 }, new HashSet<int> { 2, 3 })], CancellationToken.None);
+        var locator = $"{report.Key}#rapporteurs / annexe 1";
+        Assert.Equal(
+            [
+                new AssembleeHearingParagraph(1, $"{locator} / paragraphe 1", "Agence fictive", "rapporteurs", 1),
+                new AssembleeHearingParagraph(2, $"{locator} / liste 2", "Mme Sarah Laurent, directrice juridique",
+                    "rapporteurs", 2, IsList: true, IsListEntry: true),
+                new AssembleeHearingParagraph(3, $"{locator} / liste 3", "Fédération fictive",
+                    "rapporteurs", 3, IsList: true, IsListEntry: true),
+                new AssembleeHearingParagraph(4, $"{locator} / paragraphe 3", "M. Louis Brun, directeur", "rapporteurs", 3)
+            ],
+            captured.Paragraphs);
+        Assert.True(JsonSerializer.SerializeToElement(captured.Paragraphs[1]).GetProperty("IsListEntry").GetBoolean());
+        Assert.False(JsonSerializer.SerializeToElement(captured.Paragraphs[3]).TryGetProperty("IsListEntry", out _));
+
+        var paragraphsOnly = await connector.ReadForAnalysisAsync(report, sha256,
+            "rapporteurs", new HashSet<int> { 2, 3 }, CancellationToken.None);
+        Assert.Equal([2, 3], paragraphsOnly.Paragraphs.Select(paragraph => paragraph.Number));
+        Assert.All(paragraphsOnly.Paragraphs, paragraph => Assert.False(paragraph.IsList));
+        Assert.Equal($"{locator} / paragraphe 2", paragraphsOnly.Paragraphs[0].Locator);
+        Assert.Equal("M. Paul Martin, chef de la mission", paragraphsOnly.Paragraphs[0].Text);
+
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 1 }, new HashSet<int> { 4 })], CancellationToken.None)).Paragraphs);
+    }
+
+    [Fact]
+    public async Task CaptureContinuesThroughAnInlineWordBookmarkInAnUnnumberedAppendix()
+    {
+        var raw = Encoding.UTF8.GetBytes(ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="rapporteurs">LISTE DES PERSONNES AUDITIONNÉES</a></p>
+            <p><strong>Agence fictive</strong></p>
+            <p><a id="_Hlk124">M. Paul Martin, chef de la mission</a></p>
+            """));
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
+        var report = new AssembleeHearingReport("AVISANR5L17B0101", "Rapport fictif", new DateOnly(2024, 10, 16), null);
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(raw));
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            "rapporteurs", new HashSet<int> { 2 }, CancellationToken.None);
+        Assert.Equal("M. Paul Martin, chef de la mission", Assert.Single(captured.Paragraphs).Text);
+        Assert.Empty((await connector.ReadReportAsync(report.Key, report, CancellationToken.None)).Affiliations);
+    }
+
+    [Theory]
+    [InlineData("<ul><li>Contributions écrites :</li><li>Organisation extérieure</li></ul>")]
+    [InlineData("<ul><li><ul><li>Sous-liste extérieure</li></ul></li></ul>")]
+    [InlineData("<ul><li><div>Bloc extérieur</div></li></ul>")]
+    [InlineData("<ul><li id='_Toc126'>Rubrique suivante</li></ul>")]
+    [InlineData("<p class='assnatListParagraph'><a id='_Hlk124'>Texte</a><a id='_Toc125'>Rubrique suivante</a></p>")]
+    [InlineData("<p class='assnatListParagraph' id='_Hlk124'>Rubrique suivante</p>")]
+    [InlineData("<p class='assnatANTitre2 assnatListParagraph'><a id='_Hlk124'>Rubrique suivante</a></p>")]
+    [InlineData("<p><a id='_Hlk124'>Contributions<br>écrites</a></p>")]
+    [InlineData("<p><a id='_Hlk124'>Liste des personnes auditionnées par le<br>rapporteur spécial</a></p>")]
+    [InlineData("<p>Annexe n° 3 : Documents</p>")]
+    [InlineData("<hr>")]
+    [InlineData("<br>")]
+    public async Task CaptureNumberedAppendixStopsAtStructuralBoundaries(string boundary)
+    {
+        var (connector, report, sha256) = NumberedHearingAppendix($"""
+            <p>Agence fictive</p>
+            {boundary}
+            <p>M. Paul Martin, chef de la mission</p>
+            <ul><li>Fédération extérieure</li></ul>
+            """);
+
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            "rapporteurs", new HashSet<int> { 1, 2 }, CancellationToken.None)).Paragraphs);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 1 }, new HashSet<int> { 1 })], CancellationToken.None)).Paragraphs);
+    }
+
+    private static (AssembleeHearingConnector Connector, AssembleeHearingReport Report, string Sha256) NumberedHearingAppendix(
+        string body)
+    {
+        var raw = Encoding.UTF8.GetBytes(ReportHtml($"""
+            <p class="assnatAN1PARTIE"><a id="rapporteurs">Annexe n° 2 : Liste des personnes auditionnées</a></p>
+            {body}
+            """));
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
+        var report = new AssembleeHearingReport("AVISANR5L17B0101", "Rapport fictif", new DateOnly(2024, 10, 16), null);
+        return (connector, report, Convert.ToHexStringLower(SHA256.HashData(raw)));
     }
 
     private static (AssembleeHearingConnector Connector, AssembleeHearingReport Report, string Sha256) MultiAnnexReport(

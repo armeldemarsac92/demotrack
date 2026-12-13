@@ -170,7 +170,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         var input = JsonSerializer.Serialize(new
         {
             paragraphs = captured.Paragraphs.Select(paragraph => new ReadingParagraph(paragraph.Number, paragraph.Text,
-                paragraph.SectionAnchor, paragraph.IsList ? "list_heading" : null,
+                paragraph.SectionAnchor, paragraph.IsListEntry ? "list_entry" : paragraph.IsList ? "list_heading" : null,
                 paragraph.Notes?.Select(note => new ReadingNote(note.Anchor, note.Text)).ToArray()))
         });
         var instructions = single ? Instructions : Instructions
@@ -193,6 +193,8 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             attribution = FormattableString.Invariant(
                 $"Licence ouverte (https://data.assemblee-nationale.fr/licence-ouverte-open-licence) ; source {document.Url} ; publication {document.PublishedOn:yyyy-MM-dd}.");
         }
+        if (captured.Paragraphs.Any(paragraph => paragraph.IsListEntry))
+            instructions += "\n\nLes blocs list_entry sont des entrées de liste qui peuvent porter un nom, une fonction ou un organisme. Applique-leur les mêmes règles de preuve qu’aux paragraphes.";
         if (approval.IncludesNotes)
             instructions += "\n\nSi une note liée au paragraphe situe explicitement le début ou la fin de cette fonction, transcris son identifiant dans date_note. Renseigne null lorsque cette fonction n’a pas de note qui en précise les dates.";
         var schema = approval.IncludesNotes ? SchemaWithDateNote : Schema;
@@ -258,7 +260,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             if (row is not { Person.Length: > 0, Role.Length: > 0, Organization.Length: > 0 } ||
                 !paragraphs.TryGetValue(row.Paragraph, out var proof) ||
                 !paragraphs.TryGetValue(row.OrganizationParagraph, out var organization) ||
-                proof.IsList ||
+                proof is { IsList: true, IsListEntry: false } ||
                 proof.SectionAnchor != organization.SectionAnchor ||
                 row.OrganizationParagraph > row.Paragraph ||
                 !proof.Text.Contains(row.Person, StringComparison.Ordinal) ||

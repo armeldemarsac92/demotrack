@@ -210,7 +210,8 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
 
                     var number = includesLists ? paragraphs.Count + 1 : offset + ordinal;
                     paragraphs.Add(new(number, locator, text, includeSectionCoordinates ? anchor : null,
-                        includeSectionCoordinates ? ordinal : null, IsList: paragraphLocator is null, Notes: notes));
+                        includeSectionCoordinates ? ordinal : null, IsList: paragraphLocator is null, Notes: notes,
+                        IsListEntry: paragraphLocator is null && appendix.NumberedLayout));
                     if (++captured == required)
                         break;
                 }
@@ -596,6 +597,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     {
         var paragraphNumber = 0;
         var anchoredLayout = appendix.SymbolLayout || appendix.BudgetLayout;
+        var numberedTransfer = forTransfer && appendix.NumberedLayout;
         var standard = appendix.Locator is not null;
         var information = appendix.InformationLocator is not null;
         for (var block = appendix.Heading.NextElementSibling; block is not null; block = block.NextElementSibling)
@@ -622,19 +624,45 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 continue;
             }
 
+            if (standard && numberedTransfer && block.LocalName == "ul")
+            {
+                if (block.HasAttribute("id") || SectionStyle().IsMatch(block.ClassName ?? "") ||
+                    block.ChildElementCount == 0 ||
+                    block.ChildNodes.Any(node => node is IText && !string.IsNullOrWhiteSpace(node.TextContent)) ||
+                    block.Children.Any(item => !IsSimpleListEntry(item)))
+                    yield break;
+
+                foreach (var item in block.Children)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var label = Text(item);
+                    if (IsTransferBoundary(label))
+                        yield break;
+                    yield return (item, label, null, null);
+                }
+                continue;
+            }
+
+            if (standard && numberedTransfer && block.LocalName == "br" && !block.HasAttribute("id") &&
+                ColumnBreak().IsMatch(block.GetAttribute("style") ?? ""))
+                continue;
+
             if (block.LocalName != "p")
                 yield break;
 
             var text = Text(block);
-            if (forTransfer && IsTransferBoundary(text))
+            if (forTransfer && (IsTransferBoundary(text) ||
+                (block.QuerySelector("br") is not null && IsTransferBoundary(NormalizeText(CoverText(block))))))
                 yield break;
 
             var sectionBoundary = SectionBoundaryLabel().IsMatch(text);
-            standard = standard && !(anchoredLayout && !string.IsNullOrWhiteSpace(block.Id)) &&
-                !IsSectionHeading(block, ignoreBulletBookmarks: appendix.BudgetLayout && text.StartsWith("– ", StringComparison.Ordinal)) &&
+            standard = standard && !((anchoredLayout || forTransfer) && !string.IsNullOrWhiteSpace(block.Id)) &&
+                !IsSectionHeading(block,
+                    ignoreBulletBookmarks: appendix.BudgetLayout && text.StartsWith("– ", StringComparison.Ordinal),
+                    ignoreInlineBookmarks: forTransfer) &&
                 !(sectionBoundary && (anchoredLayout || IsBold(block)));
             information = information && !(forTransfer && block.HasAttribute("id")) &&
-                !sectionBoundary && !IsSectionHeading(block) &&
+                !sectionBoundary && !IsSectionHeading(block, ignoreInlineBookmarks: forTransfer) &&
                 block.QuerySelector("a[href], br") is null;
             if (!standard && !information)
                 yield break;
@@ -647,6 +675,12 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
 
     private static bool IsTransferBoundary(string title) => SectionBoundaryLabel().IsMatch(title) ||
         AppendixLabel().IsMatch(title) || SymbolAppendixLabel().IsMatch(title) || BudgetAppendixLabel().IsMatch(title);
+
+    private static bool IsSimpleListEntry(IElement item) =>
+        item.LocalName == "li" && !item.HasAttribute("id") && !SectionStyle().IsMatch(item.ClassName ?? "") &&
+        item.QuerySelector("[id], a[name], a[href]") is null &&
+        item.QuerySelectorAll("*").All(element =>
+            element.LocalName is ("a" or "span" or "b" or "strong" or "i" or "em" or "sup" or "sub" or "u"));
 
     private static string? ReadOrganizationLabel(IElement element, string text)
     {
@@ -672,10 +706,11 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             SymbolFont().IsMatch(marker.GetAttribute("style") ?? "") ? text[1..].TrimStart() : "";
     }
 
-    private static bool IsSectionHeading(IElement element, bool ignoreBulletBookmarks = false) =>
+    private static bool IsSectionHeading(IElement element, bool ignoreBulletBookmarks = false, bool ignoreInlineBookmarks = false) =>
         element.LocalName != "p" || SectionStyle().IsMatch(element.ClassName ?? "") ||
         element.QuerySelectorAll("a[id]:not([href]), a[name]:not([href])")
-            .Any(anchor => !ignoreBulletBookmarks || Text(anchor) is not ("" or "–"));
+            .Any(anchor => !(ignoreBulletBookmarks && Text(anchor) is ("" or "–")) &&
+                !(ignoreInlineBookmarks && anchor.Id is { } id && WordBookmark().IsMatch(id) && !anchor.HasAttribute("name")));
 
     private static bool IsBold(IElement element)
     {
@@ -790,6 +825,12 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     [GeneratedRegex(@"(?:\A|\s)assnatAN(?:[1-9]PARTIE|Titre[1-9])(?:\s|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SectionStyle();
 
+    [GeneratedRegex(@"\A_Hlk[0-9]+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex WordBookmark();
+
+    [GeneratedRegex(@"(?:\A|;)\s*mso-column-break-before\s*:\s*always\s*(?:;|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ColumnBreak();
+
     [GeneratedRegex(@"(?:\A|;)\s*font-weight\s*:\s*(?:bold|[6-9]00)\s*(?:;|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BoldStyle();
 
@@ -869,7 +910,8 @@ internal sealed record AssembleeHearingParagraph(int Number, string Locator, str
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SectionAnchor = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NumberInSection = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsList = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AssembleeHearingNote[]? Notes = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AssembleeHearingNote[]? Notes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsListEntry = false);
 
 internal sealed record AssembleeHearingNote(string Anchor, string Text,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Marker = null);
