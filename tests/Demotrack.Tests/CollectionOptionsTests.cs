@@ -60,6 +60,19 @@ public sealed class CollectionOptionsTests
     }
 
     [Fact]
+    public void HatvpDeclarationsRemainAnUnscopedDailyCollection()
+    {
+        var defaults = CanonicalCollectionOptions.Read(new ConfigurationBuilder().Build()).Schedules;
+        var schedule = Assert.Single(defaults, job => job.Source == HatvpConnector.Source);
+
+        Assert.Equal("", schedule.Selector);
+        Assert.Equal(TimeSpan.FromDays(1), schedule.Interval);
+        Assert.Equal(HatvpConnector.Source, schedule.Provider);
+        Assert.True(CanonicalImports.IsSupported(schedule.Source, schedule.Selector));
+        Assert.False(CanonicalImports.IsSupported(schedule.Source, "auto"));
+    }
+
+    [Fact]
     public void AssemblyHearingsAreScheduledByPublicationAndCanBeBackfilledManually()
     {
         var defaults = CanonicalCollectionOptions.Read(new ConfigurationBuilder().Build()).Schedules;

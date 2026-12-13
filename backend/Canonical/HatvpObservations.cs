@@ -6,18 +6,10 @@ using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
-internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConnector
+internal static class HatvpObservations
 {
     private const string StructuredMappingVersion = "4";
     internal const string ApprovedDocumentVersionPrefix = "declarations.xml:v5:";
-
-    public string SourceKey => HatvpConnector.Source;
-
-    public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
-    {
-        var snapshot = await connector.ReadAsync(cancellationToken);
-        return BuildSnapshot(snapshot, cancellationToken);
-    }
 
     internal static ObservationSnapshot BuildSnapshot(HatvpSnapshot snapshot, CancellationToken token,
         IReadOnlyDictionary<string, IReadOnlyList<HatvpDeclarationRoleReading>>? readings = null,
@@ -106,7 +98,7 @@ internal sealed class HatvpObservations(HatvpConnector connector) : ISourceConne
             var id = $"hatvp:interest:{Digest(mapped.Version, fingerprint)}:{occurrence.ToString(CultureInfo.InvariantCulture)}";
             // The filing does not identify individual holdings. Withdrawal follows the
             // disclosed issuer within the same filing even if its quantities change.
-            ObservationWithdrawalKey[] keys = [..roleKeys, new("observation", $"hatvp:interest-issuer:{issuerKey}", CarryForward: true)];
+            ObservationWithdrawalKey[] keys = [.. roleKeys, new("observation", $"hatvp:interest-issuer:{issuerKey}", CarryForward: true)];
             observations.Add(new InterestObservation(Evidence(id, holding.Locator, keys), mapped.PersonId,
                 mapped.Id, "direct_financial_participation", issuer, holding.CapitalPercentage, holding.ShareCount,
                 holding.ValuationEuro));

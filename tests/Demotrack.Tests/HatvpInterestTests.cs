@@ -76,8 +76,8 @@ public sealed class HatvpInterestTests
             <declarant><prenom>Prénom</prenom><nom>Exemple</nom></declarant></general>
             </declaration></declarations>
             """;
-        var source = new HatvpObservations(new HatvpConnector(new ExportFactory(xml), TimeProvider.System));
-        var snapshot = await source.ReadAsync(CancellationToken.None);
+        var source = new HatvpConnector(new ExportFactory(xml), TimeProvider.System);
+        var snapshot = HatvpObservations.BuildSnapshot(await source.ReadAsync(CancellationToken.None), CancellationToken.None);
         Assert.Equal("declarations.xml:v4", snapshot.Document.Version);
         return (Assert.Single(snapshot.Observations.OfType<DeclarationObservation>()),
             snapshot.Observations.OfType<InterestObservation>().ToArray());

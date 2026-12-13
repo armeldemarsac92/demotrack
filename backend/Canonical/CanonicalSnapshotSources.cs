@@ -12,7 +12,6 @@ internal static class CanonicalSnapshotSources
         Snapshot<DilaObservations, DilaConnector>(DilaConnector.Source, 24),
         Snapshot<AssembleeObservations, AssembleeConnector>(AssembleeConnector.Source, 12),
         Snapshot<SenatObservations, SenatConnector>(SenatConnector.Source, 12),
-        Snapshot<HatvpObservations, HatvpConnector>(HatvpConnector.Source, 24),
         Snapshot<LobbyingPeopleObservations, LobbyingConnector>(LobbyingConnector.Source, 24, HatvpConnector.Source),
         Snapshot<EthicsObservations, EthicsConnector>(EthicsConnector.Source, 24, HatvpConnector.Source),
         Snapshot<RecusalObservations, RecusalConnector>(RecusalConnector.Source, 24),

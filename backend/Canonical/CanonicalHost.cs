@@ -65,9 +65,9 @@ internal static class CanonicalHost
 
         foreach (var snapshot in CanonicalSnapshotSources.All)
         {
-            if (snapshot.OwnHttpClient && snapshot.Key != HatvpConnector.Source)
+            if (snapshot.OwnHttpClient)
                 RegisterProviderClient(services, snapshot.Key, scheduled);
-            if (snapshot.Connector is { } connector && snapshot.Key != HatvpConnector.Source)
+            if (snapshot.Connector is { } connector)
                 services.AddSingleton(connector);
             services.AddSingleton(typeof(ISourceConnector), snapshot.Observations);
         }

@@ -55,7 +55,7 @@ internal sealed partial class CanonicalImports(
             TryAmendmentYear(source, selector, out _),
         SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source or
         CanonicalHatvpMunicipalRegistry.Source or EcologieBiographyConnector.Source or
-        BercyBiographyConnector.Source => selector == "",
+        BercyBiographyConnector.Source or HatvpConnector.Source => selector == "",
         _ => selector == "" && CanonicalSnapshotSources.Find(source) is not null
     };
 
@@ -213,8 +213,11 @@ internal sealed partial class CanonicalImports(
                 result = await assemblyAnalysis.QueueAsync(report, lease, token);
             }
             catch (Exception error) when (error is InvalidDataException
-                or HttpRequestException { StatusCode: >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest
-                    or HttpStatusCode.NotFound or HttpStatusCode.Gone })
+                or HttpRequestException
+            {
+                StatusCode: >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest
+                    or HttpStatusCode.NotFound or HttpStatusCode.Gone
+            })
             {
                 failed = true;
                 logger.LogWarning("Rapport d’audition {Report} non importé. {Reason}", report.Key, error.Message);
