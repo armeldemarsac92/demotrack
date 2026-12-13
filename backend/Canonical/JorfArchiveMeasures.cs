@@ -314,18 +314,21 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             return new EnrichmentResult("superseded");
         var article = JsonSerializer.Deserialize<JorfMeasureArticle>(captured.Payload)
             ?? throw new InvalidDataException("Article JORF à analyser manquant.");
-        var institutional = article.Kind == JorfConnector.InstitutionalMeasureKind;
+        var institutional = JorfConnector.IsInstitutionalMeasure(article.Kind);
+        var primeMinisterCabinet = article.Kind == JorfConnector.PrimeMinisterCabinetMeasureKind;
+        var model = primeMinisterCabinet ? MobilityResponsesClient.TerraModel : MobilityResponsesClient.Model;
         var literalSecondment = article.Kind == JorfConnector.ContinuedSecondment
             && captured.ExtractionVersion >= JorfConnector.SecondmentAnalysisExtractionVersion;
         var clarifiedSignature = article.Kind == JorfConnector.SignatureDelegation
             && captured.ExtractionVersion >= JorfConnector.SignatureAnalysisExtractionVersion;
-        var explicitEndOfOffice = institutional && captured.ExtractionVersion >= JorfConnector.AnalysisExtractionVersion;
+        var explicitEndOfOffice = institutional &&
+            captured.ExtractionVersion >= JorfConnector.InstitutionalDecisionAnalysisExtractionVersion;
         var request = PrepareRequest(article, literalSecondment, clarifiedSignature, explicitEndOfOffice);
         var batchProjectId = captured.Stock && clarifiedSignature && configuration.GetValue<bool>("Canonical:JorfResponses:BatchStock")
             ? access.ProjectId : null;
-        var promptVersion = institutional ? explicitEndOfOffice ? "2" : "1" :
+        var promptVersion = primeMinisterCabinet ? "3" : institutional ? explicitEndOfOffice ? "2" : "1" :
             literalSecondment ? "5" : clarifiedSignature ? "3" : "2";
-        var input = new DocumentAnalysisInput(request?.ComputeSha256() ?? captured.Sha256, MobilityResponsesClient.Model,
+        var input = new DocumentAnalysisInput(request?.ComputeSha256() ?? captured.Sha256, model,
             institutional ? "jorf-institutional-v1" : "jorf-measure-v1", promptVersion, "1",
             null, default, captured.Url, captured.Sha256, DocumentVersion,
             MaySubmit: (access.Region is "Europe" or "Global")
@@ -355,17 +358,20 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
     internal OpenAiRequest? PrepareRequest(JorfMeasureArticle article, bool literalSecondment = false, bool clarifiedSignature = false,
         bool explicitEndOfOffice = false)
     {
-        var institutional = article.Kind == JorfConnector.InstitutionalMeasureKind;
-        var instructions = institutional ? explicitEndOfOffice
+        var institutional = JorfConnector.IsInstitutionalMeasure(article.Kind);
+        var primeMinisterCabinet = article.Kind == JorfConnector.PrimeMinisterCabinetMeasureKind;
+        var model = primeMinisterCabinet ? MobilityResponsesClient.TerraModel : MobilityResponsesClient.Model;
+        var instructions = primeMinisterCabinet ? JorfConnector.PrimeMinisterCabinetInstructions :
+            institutional ? explicitEndOfOffice
             ? JorfConnector.InstitutionalDecisionInstructions : JorfConnector.InstitutionalInstructions :
             literalSecondment ? JorfConnector.ContinuedSecondmentInstructions :
             clarifiedSignature ? JorfConnector.SignatureDelegationInstructions : JorfConnector.MeasureInstructions;
-        return (literalSecondment ? null : Prepare(null)) ?? Prepare(CompactJson);
+        return (literalSecondment || primeMinisterCabinet ? null : Prepare(null)) ?? Prepare(CompactJson);
 
         OpenAiRequest? Prepare(JsonSerializerOptions? options) => responses.PrepareDocument(instructions,
             JorfConnector.BuildMeasureInput(article, options), institutional ? "jorf_institutional" : "jorf_decisions",
             institutional ? InstitutionalSchema : MeasureSchema, "Direction de l’information légale et administrative (DILA)",
-            "Licence ouverte Etalab 2.0", options);
+            "Licence ouverte Etalab 2.0", options, model);
     }
 
     private static string InputKey(JorfSnapshot archive, JorfMeasureArticle article)

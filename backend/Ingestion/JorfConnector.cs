@@ -42,8 +42,10 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     internal const int ExtractionVersion = 26;
     internal const int SecondmentAnalysisExtractionVersion = 29;
     internal const int SignatureAnalysisExtractionVersion = 31;
-    internal const int AnalysisExtractionVersion = 33;
+    internal const int InstitutionalDecisionAnalysisExtractionVersion = 33;
+    internal const int AnalysisExtractionVersion = 34;
     internal const string InstitutionalMeasureKind = "institutional";
+    internal const string PrimeMinisterCabinetMeasureKind = "prime_minister_cabinet";
     // Version 26 only changes the daily archive reader.
     internal const int MinimumStockExtractionVersion = 25;
     private const string Dataset = "JORF – Lois et décrets";
@@ -371,18 +373,20 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                     (version.AdditionalMeasure ? article.AdditionalMeasureTitle == version.Title : article.AdditionalMeasureTitle is null))
                 {
                     var cabinetTitleMatches = article.CabinetTitle is null || SameCabinetText(article.CabinetTitle, version.Title);
-                    if (article.MeasureArticle is { Kind: InstitutionalMeasureKind } institutionalArticle)
+                    if (article.MeasureArticle is { Kind: InstitutionalMeasureKind or PrimeMinisterCabinetMeasureKind } institutionalArticle)
                     {
-                        if (!version.PrimeMinisterCabinetComposition)
+                        if (version.PrimeMinisterCabinetComposition ? cabinetTitleMatches :
+                            institutionalArticle.Kind == InstitutionalMeasureKind)
                         {
                             measureArticles.Add(institutionalArticle with
                             {
+                                Kind = version.PrimeMinisterCabinetComposition ? PrimeMinisterCabinetMeasureKind : InstitutionalMeasureKind,
                                 Title = version.Title,
                                 CabinetSignature = cabinetTitleMatches ? version.CabinetSignature : null
                             });
                             hasMeasureArticle = true;
-                            continue;
                         }
+                        continue;
                     }
                     else if (article.MeasureArticle is { } measureArticle)
                     {
@@ -390,13 +394,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                         hasMeasureArticle = true;
                     }
 
-                    var articleFacts = version.PrimeMinisterCabinetComposition ? article.PrimeMinisterCabinetFacts : article.Facts;
-                    if (articleFacts is not null && (!version.PrimeMinisterCabinetComposition || cabinetTitleMatches))
-                    {
-                        facts.AddRange(version.CabinetSignature is { } signature && cabinetTitleMatches
-                            ? articleFacts.Select(fact => WithCabinetIssuer(fact, signature))
-                            : articleFacts);
-                    }
+                    facts.AddRange(article.Facts);
                 }
             }
 
@@ -531,7 +529,6 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
         var additionalMeasure = ReadAdditionalMeasureKind(title);
         JorfMeasureArticle? measureArticle = null;
         List<JorfFact>? facts = null;
-        List<JorfFact>? primeMinisterCabinetFacts = null;
         var governmentArticleSilent = false;
         if (nominalNature && (governmentAct is null || signedAt is not null))
         {
@@ -546,14 +543,10 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
                 && signedAt is { } cabinetSignedAt
                 && IsPrimeMinisterCabinetCompositionTitle(Whitespace().Replace(title, " "), cabinetSignedAt);
             // The joined published text determines institutional scope, including for abbreviated article titles.
-            if (additionalMeasure is null && governmentAct is null && !primeMinisterCabinetComposition)
+            if (additionalMeasure is null && governmentAct is null)
             {
-                measureArticle = new JorfMeasureArticle(textId, id, path, title ?? "", InstitutionalMeasureKind, excerpts);
-            }
-
-            if (nature == "ARRETE" && (title is null || primeMinisterCabinetComposition))
-            {
-                primeMinisterCabinetFacts = ReadPrimeMinisterCabinetFacts(id, path, excerpts);
+                measureArticle = new JorfMeasureArticle(textId, id, path, title ?? "",
+                    primeMinisterCabinetComposition ? PrimeMinisterCabinetMeasureKind : InstitutionalMeasureKind, excerpts);
             }
 
             facts = governmentAct switch
@@ -564,15 +557,14 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             };
         }
 
-        return !retainEmpty && governmentAct is null && primeMinisterCabinetFacts is null &&
-            measureArticle is null
+        return !retainEmpty && governmentAct is null && measureArticle is null
             ? null
             : new ArticleStatements(textId, nature, Attribute(context, "nor"), publishedAt.Value,
                 publisherSignedAt, signedAt, facts?.DistinctBy(fact => fact.Id).ToArray() ?? [],
                 governmentAct is null ? null : title, additionalMeasure is null ? null : title, governmentArticleSilent,
-                nature == "ARRETE" && (primeMinisterCabinetFacts is not null || measureArticle?.Kind == InstitutionalMeasureKind)
+                nature == "ARRETE" && measureArticle?.Kind is InstitutionalMeasureKind or PrimeMinisterCabinetMeasureKind
                     ? ReadCabinetArticleTitle(context!, textId) : null,
-                primeMinisterCabinetFacts?.DistinctBy(fact => fact.Id).ToArray(), measureArticle);
+                measureArticle);
     }
 
     private static JorfFact CreateFact(string id, string path, int index, string kind, string name, string excerpt,
@@ -653,7 +645,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     private sealed record ArticleStatements(
         string TextId, string Nature, string? Nor, DateOnly PublishedAt, DateOnly? PublisherSignedAt, DateOnly? SignedAt,
         IReadOnlyList<JorfFact> Facts, string? GovernmentTitle, string? AdditionalMeasureTitle, bool GovernmentArticleSilent,
-        string? CabinetTitle, IReadOnlyList<JorfFact>? PrimeMinisterCabinetFacts, JorfMeasureArticle? MeasureArticle);
+        string? CabinetTitle, JorfMeasureArticle? MeasureArticle);
 
     private sealed record ParsedArchive(IReadOnlyList<JorfAct> Acts, int Texts, int Articles,
         IReadOnlyList<JorfArticleScope>? ReplacedArticles, IReadOnlyList<JorfTextScope>? ReplacedTexts,

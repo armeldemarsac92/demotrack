@@ -47,6 +47,12 @@ internal sealed partial class JorfConnector
     internal const string InstitutionalDecisionInstructions = InstitutionalInstructions +
         "\nLa radiation d'un corps ou la sortie d'un grade ne constitue pas en elle-même une fin de fonctions. Relève une fin de fonctions si l'article met explicitement fin à l'exercice d'une fonction identifiable.\n";
 
+    internal const string PrimeMinisterCabinetInstructions = InstitutionalDecisionInstructions +
+        "\nDans name, transcris uniquement le nom imprimé. La civilité, le grade, la dignité et l’appellation restent dans le passage cité. Si la source imprime une initiale avec un point, recopie cette initiale avec son point et ne complète pas le nom. Dans role, garde l’intitulé sans ajouter le rattachement institutionnel lorsqu’il figure séparément dans la phrase.\n";
+
+    internal static bool IsInstitutionalMeasure(string kind) =>
+        kind is InstitutionalMeasureKind or PrimeMinisterCabinetMeasureKind;
+
     private static readonly JsonSerializerOptions MeasureWire = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -68,7 +74,7 @@ internal sealed partial class JorfConnector
 
     internal static IReadOnlyList<JorfFact> ReadMeasureResponse(JorfMeasureArticle article, string completedOutputText)
     {
-        var institutional = article.Kind == InstitutionalMeasureKind;
+        var institutional = IsInstitutionalMeasure(article.Kind);
         var secondment = article.Kind == ContinuedSecondment;
         MeasureRow?[]? rows;
         try
@@ -132,7 +138,9 @@ internal sealed partial class JorfConnector
             var fact = CreateFact(article.ArticleId, article.Path, index, row.Kind, name, MeasureExcerpt(excerpt),
                 effectiveDate, contextLocator,
                 hasContext ? string.Join('\n', scope.Select(MeasureExcerpt)) : null);
-            if (article.CabinetSignature is { } signature)
+            if (article.CabinetSignature is { } signature
+                && (article.Kind != PrimeMinisterCabinetMeasureKind || scopeStart >= index
+                    || !HasCompetingCabinetHeading(excerpts.AsSpan(scopeStart + 1, index - scopeStart - 1))))
                 fact = WithCabinetIssuer(fact, signature);
             candidates.Add(new MeasureEvidence(fact, index, scopeStart, scopeEnd, personKey, position));
         }

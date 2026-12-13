@@ -128,6 +128,18 @@ internal sealed partial class JorfConnector
             : fact;
     }
 
+    private static bool HasCompetingCabinetHeading(ReadOnlySpan<string> segments)
+    {
+        foreach (var segment in segments)
+        {
+            var heading = MeasureExcerpt(segment);
+            if (CabinetHeading().IsMatch(heading) || CompetingCabinetPole().IsMatch(heading))
+                return true;
+        }
+
+        return false;
+    }
+
     internal static JorfCabinetSignatory? ReadCabinetSignatory(string authorityExcerpt, string signatureExcerpt)
     {
         if (authorityExcerpt.Length > 700 || signatureExcerpt.Length > 300)
@@ -194,47 +206,6 @@ internal sealed partial class JorfConnector
             && (memberDate ?? commonDate) is { } effectiveOn
             ? new JorfCabinetAppointment(nominee.Groups["name"].Value, role, authority, effectiveOn)
             : null;
-    }
-
-    private static List<JorfFact>? ReadPrimeMinisterCabinetFacts(string id, string path, string[] excerpts)
-    {
-        List<JorfFact>? facts = null;
-        (string Excerpt, string Locator)? context = null;
-        for (var index = 0; index < excerpts.Length; index++)
-        {
-            var statement = Whitespace().Replace(excerpts[index], " ").Trim();
-            if (statement.Length > 700)
-            {
-                context = null;
-                continue;
-            }
-
-            if (PrimeMinisterCabinetHeading().IsMatch(statement))
-            {
-                context = (statement, ArticleLocator(path, id, index));
-                continue;
-            }
-
-            if (context is not { } heading
-                || (PrimeMinisterCabinetPole().IsMatch(statement) && !OtherCabinetPole().IsMatch(statement)))
-            {
-                continue;
-            }
-
-            if (ReadPrimeMinisterCabinetMember(statement) is not { } member)
-            {
-                context = null;
-                continue;
-            }
-
-            if (member.EffectiveOn is { } date)
-            {
-                (facts ??= []).Add(CreateFact(id, path, index, "nomination", member.Name, statement,
-                    IsoDate(date), heading.Locator, heading.Excerpt));
-            }
-        }
-
-        return facts;
     }
 
     private static (string Name, string Role, DateOnly? EffectiveOn)? ReadPrimeMinisterCabinetMember(string statement)
@@ -416,13 +387,10 @@ internal sealed partial class JorfConnector
     [GeneratedRegex(@"\ASont nommé(?:e)?s au cabinet du (?i:" + PrimeMinisterOffice + @") *:\z", RegexOptions.CultureInvariant)]
     private static partial Regex PrimeMinisterCabinetHeading();
 
-    [GeneratedRegex(@"\A(?:Au pôle|Pôle) " + PoleWord + @"(?:,? " + PoleWord + @")* *:\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex PrimeMinisterCabinetPole();
-
-    [GeneratedRegex(@"\b(?:cabinet|ministres?|ministères?|auprès|présidences?|président(?:e)?s?|secrétariats?)\b",
+    [GeneratedRegex(@"\A(?:Au )?pôle\b[^:]*\b(?:cabinet (?:du|de la) (?!" + PrimeMinisterOffice +
+        @"\b)|présidence de la République\b|président(?:e)? de la République\b)[^:]*:\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex OtherCabinetPole();
+    private static partial Regex CompetingCabinetPole();
 
     [GeneratedRegex(@"\A(?<role>(?i:" + CabinetMemberRolePattern + @")\b[^;.:!?]*?) *: (?:(?:M\.|Mme) )?" +
         PersonNamePattern + @"(?:, à compter du (?<date>" + CalendarDatePattern + @"))? *[.;]?\z",

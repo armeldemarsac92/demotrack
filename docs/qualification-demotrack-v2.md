@@ -866,6 +866,19 @@ Le stock DILA du 8 novembre a fourni 29 articles et clauses issus des douze arr�
 
 La revue des passages distingue 129 nominations explicites, dont 88 supplémentaires, et quatre fins de fonctions. Douze clauses de publication restent sans décision. La comparaison fixe les octets transmis avant les appels et garde à part les dates manquantes, l’intérim qui cite la titulaire d’un poste, et le bénéficiaire que le texte désigne par une initiale. Ces cas seront évalués séparément lors de l’admission.
 
+Les deux modèles ont reçu les mêmes 29 entrées et le même schéma institutionnel, avec raisonnement élevé. Les 58 réponses ont été conservées dans le budget commun. Après conversion par le décodeur JORF, Terra et Sol retrouvent les 41 identifiants historiques avec leurs dates, passages, références et attestations d’émetteur. Chaque modèle produit 133 propositions. Terra retrouve 131 lignes de référence et Sol 132. Terra conserve un grade dans le nom d’un bénéficiaire. Les deux modèles omettent le point d’une initiale imprimée. Aucun ne transforme une clause de publication en décision. Les réponses et leurs empreintes sont conservées avant le rejeu de publication.
+
+| Modèle | Preuves historiques exactes | Lignes conformes après décodage | Coût des 29 appels |
+| --- | ---: | ---: | ---: |
+| Terra | 41 sur 41 | 131 sur 133 | 0,076955 USD |
+| Sol | 41 sur 41 | 132 sur 133 | 0,178534 USD |
+
+La consigne précisée conserve les initiales telles qu’imprimées et laisse le grade dans l’extrait. Sur l’article de 54 décisions, les deux modèles restituent les 54 lignes de référence. Sur les 29 articles, Terra avec cette consigne retrouve les 133 décisions et les 41 preuves historiques exactes. Ses 29 appels coûtent 0,076424 USD. L’essai Sol supplémentaire coûte 0,039112 USD. Après ces 88 appels, le journal partagé de la journée comptable totalise 3,528635 USD, avec zéro réservation restante.
+
+L’interprétation 34 transmet les articles des arrêtés de composition du cabinet du Premier ministre à Terra et supprime le parseur spécialisé, soit 26 lignes applicatives nettes. Les anciennes demandes institutionnelles conservent leurs corps de requête. Un changement de cabinet dans les passages cités empêche d’attribuer la preuve du signataire à la nomination d’un autre cabinet. Les intertitres de pôle relevant du même cabinet conservent cette preuve. Le rejeu PostgreSQL du sous-ensemble officiel retrouve les 29 requêtes fournisseur à l’octet près. Les 41 preuves restent visibles pendant l’attente et la projection publie 92 décisions supplémentaires après la dernière réponse. Le même import réutilise la version admise. Le retrait d’une observation et celui d’un article distinct laissent les autres preuves intactes. La reconstruction conserve les deux retraits sans soumission au fournisseur. Les 41 clés historiques figurent dans la révision 10 de la prévisualisation. La publication des réponses du nouveau lecteur a été qualifiée sur le sous-ensemble isolé.
+
+
+
 #### Inventaire du parseur historique sur le stock
 
 Le rejeu local sur les 170 745 articles préparés du stock du 8 novembre trouve 28 380 délégations de signature dans 23 904 articles et 153 maintiens en détachement dans 153 articles. Une date d’effet est associée à 28 délégations et 117 maintiens. Les 153 articles de maintien avec décision et 12 articles où le lecteur est muet ont été encodés pour la comparaison. Cet inventaire et son encodage ont consommé zéro appel OpenAI.
