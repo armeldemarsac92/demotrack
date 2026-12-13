@@ -186,7 +186,12 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
          ))
         """;
 
-    private static readonly string GraphPositionPublication = $$"""
+    private static readonly string SummaryDatedPositionScope = $$"""
+        CASE WHEN @RootKind = 'person' AND pair.canonical_id = @id AND pair.alias_id = members.entity_id
+             THEN true ELSE {{DatedPositionScope}} END
+        """;
+
+    private static string GraphPositionPublication(bool deferPersonMembers) => $$"""
         AND NOT EXISTS (
             SELECT FROM corroboration AS pair
             WHERE (pair.supporting_edge_id, pair.canonical_id) = (edge.edge_id, origin.id)
@@ -194,7 +199,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         AND CASE WHEN edge.fact_kind = 'position' AND EXISTS (
             SELECT FROM read_model.current_dated_official_position_fact AS pair
             WHERE (pair.supporting_observation_id, pair.supporting_edge_id) = (edge.observation_id, edge.edge_id)
-              AND {{DatedPositionScope}}
+              AND {{(deferPersonMembers ? SummaryDatedPositionScope : DatedPositionScope)}}
         ) THEN false ELSE read_model.ordinary_graph_edge_is_public(edge) END
         AND CASE WHEN edge.source = 'hatvp' AND edge.relationship_type = 'MANAGES' THEN NOT EXISTS (
             SELECT FROM read_model.corporate_mandate_graph_proof AS mandate
@@ -203,9 +208,14 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         """;
 
     private static string IncidentEdges(string localEnd, string otherEnd, bool outgoing, string edgeSource, bool includeDetails,
-        bool ordinary = false, bool supportingOrganization = false) => $$"""
+        bool ordinary = false, bool supportingOrganization = false)
+    {
+        var deferPersonMembers = !includeDetails && !supportingOrganization;
+        var memberSource = supportingOrganization ? "supporting_organization_positions"
+            : deferPersonMembers ? "projected_members AS members" : "members";
+        return $$"""
         SELECT matched.*
-        FROM {{(supportingOrganization ? "supporting_organization_positions" : "members")}}
+        FROM {{memberSource}}
         CROSS JOIN LATERAL (
             SELECT {{(includeDetails ? "edge.*" : "edge.edge_id, " + SummaryFields)}}, origin.id AS canonical_from,
                    {{(outgoing ? "neighbor.entity_id" : "@id")}} AS canonical_to,
@@ -256,13 +266,20 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
                        WHEN 'month' THEN (date_trunc('month', edge.effective_to) + interval '1 month - 1 day')::date
                        ELSE edge.effective_to
                    END, CASE WHEN edge.effective_from IS NULL THEN edge.observed_on END, 'infinity'::date) >= @FromDate::date)
-              {{(ordinary ? GraphPositionPublication :
+              {{(ordinary ? GraphPositionPublication(deferPersonMembers) :
                   "AND EXISTS (SELECT FROM ingestion.public_observation_by_id(edge.observation_id))")}}
             ORDER BY edge.edge_id LIMIT @limit
         ) AS matched
+        {{(deferPersonMembers ? """
+        -- Validate the local alias for each nonempty candidate page before combining pages.
+        WHERE CASE WHEN matched.edge_id IS NOT NULL AND @RootKind = 'person' AND members.entity_id <> @id
+                   THEN EXISTS (SELECT FROM members AS checked WHERE checked.entity_id = members.entity_id)
+                   ELSE true END
+        """ : "")}}
         """;
+    }
 
-    private static string NeighborSelection(string incidentEdges) => $$"""
+    private static string NeighborSelection(string incidentEdges, bool includeDetails) => $$"""
         WITH equivalent_organizations(entity_id) AS MATERIALIZED (
             SELECT @id::uuid WHERE @RootKind = 'organization'
             UNION ALL
@@ -273,11 +290,8 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             WHERE NOT pair.organization_position_only
               AND ((@RootKind = 'person' AND pair.canonical_id = @id)
                    OR (@RootKind = 'organization' AND pair.organization_anchor_id = @id))
-        ), members(entity_id) AS MATERIALIZED (
+        ), base_members(entity_id) AS MATERIALIZED (
             SELECT @id::uuid
-            UNION
-            SELECT member.entity_id
-            FROM read_model.public_graph_person_members(CASE WHEN @RootKind = 'person' THEN @id END) AS member(entity_id)
             UNION
             SELECT member.entity_id
             FROM read_model.lobbying_graph_legal_unit(CASE WHEN @RootKind = 'organization' THEN @id END) AS member(entity_id)
@@ -287,11 +301,26 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
             UNION
             SELECT pair.organization_alias_id FROM corroboration AS pair
             WHERE pair.organization_anchor_id = @id
-        ), supporting_organization_positions AS (
+        ), members(entity_id) AS MATERIALIZED (
+            SELECT entity_id FROM base_members
+            UNION
+            SELECT member.entity_id
+            FROM read_model.public_graph_person_members(CASE WHEN @RootKind = 'person' THEN @id END) AS member(entity_id)
+        ){{(includeDetails ? "" : """
+        , projected_members(entity_id) AS MATERIALIZED (
+            SELECT entity_id FROM base_members
+            UNION
+            SELECT projected.alias_id
+            FROM knowledge.identity_publication_link AS projected
+            JOIN knowledge.identity_publication_proof_adapter AS adapter USING (method)
+            WHERE @RootKind = 'person' AND projected.canonical_id = @id AND projected.alias_id <> @id
+        )
+        """)}}, supporting_organization_positions AS (
             SELECT DISTINCT pair.primary_edge_id
             FROM equivalent_organizations AS organization
             JOIN knowledge.dated_official_position_fact AS pair ON pair.organization_alias_id = organization.entity_id
-            WHERE pair.primary_edge_id > @after AND pair.organization_anchor_id <> organization.entity_id
+            WHERE @RootKind = 'organization'
+              AND pair.primary_edge_id > @after AND pair.organization_anchor_id <> organization.entity_id
               AND NOT EXISTS (SELECT FROM members WHERE members.entity_id = pair.organization_anchor_id)
         ), page AS MATERIALIZED (
             SELECT DISTINCT ON (edge_id) *
@@ -355,7 +384,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
         JOIN ingestion.batch AS batch ON batch.id = unit.batch_id
         """;
 
-    private static string EvidenceQuery(string incidentEdges) => NeighborSelection(incidentEdges) + "\n" + $$"""
+    private static string EvidenceQuery(string incidentEdges) => NeighborSelection(incidentEdges, includeDetails: true) + "\n" + $$"""
         SELECT {{EdgeColumns}}, proof.edge_id AS ProofEdgeId, proof.precedence AS ProofPrecedence,
                proof.observation_id AS EvidenceId, proof.fact_kind AS FactKind,
                proof.source, proof.revision, {{DisplayColumns("proof")}},
@@ -391,7 +420,7 @@ internal sealed class CanonicalGraphSession(NpgsqlConnection connection, NpgsqlT
 
     private static string FrontierQuery(string incidentEdges)
     {
-        var selection = NeighborSelection(incidentEdges)
+        var selection = NeighborSelection(incidentEdges, includeDetails: false)
             .Replace("@id", "root.id", StringComparison.Ordinal)
             .Replace("@RootKind", "root.kind", StringComparison.Ordinal);
         var columns = EdgeColumns

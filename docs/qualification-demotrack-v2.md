@@ -1304,6 +1304,16 @@ Un nouvel essai du parcours de lecture sur la copie intégrale compare des lots 
 
 Le profil des 30 lectures de second niveau compte 1,15 s dans la résolution des membres. Les 182 arêtes incidentes encore examinées sont des corroborations de mandats dont l’arête principale a déjà été lue. Un filtre SQL exploratoire écarte les racines qui ne peuvent ajouter d’arête et conserve les huit dossiers témoins qui en ajoutent. La résolution et la lecture du premier niveau, suivies de ce filtre, prennent de 1,754 à 1,940 s sur trois sessions PostgreSQL. L’intégration demande encore un contrôle des retraits réels et une mesure HTTP avec les mêmes limites. Le délai public reste de deux secondes.
 
+#### Validation des alias après la sélection des arêtes candidates
+
+La lecture des résumés sélectionne les arêtes par alias projeté, puis vérifie l’appartenance publique de chaque alias dont la sélection donne un résultat. Ce contrôle précède la déduplication et la pagination de la réponse. La lecture des pièces individuelles conserve la vérification des membres avant la sélection. Aux limites maximales de l’expansion, le parcours développe jusqu’à 64 nœuds du même niveau par requête et borne la première page à 128 liens par nœud dans ces grands lots. Il reprend la pagination si cette page est pleine.
+
+Sur la copie isolée du corpus intégral, le parcours maximal du conseil régional d’Île-de-France renvoyait HTTP 503 à deux secondes. La compilation de référence dotée d’un délai de diagnostic enregistre le parcours complet en 3,41 à 3,58 s. Avec le délai public, les trois appels après modification renvoient HTTP 200 en 1,55 à 1,70 s, avec exactement les mêmes 237 nœuds, 294 arêtes, ordre et indicateur de troncature. Le voisinage, la pagination d’une personne, les voisins communs, le filtre de dates, les deux chemins témoins et les preuves individuelles concordent. Les mesures comparent des lectures isolées sans Redis.
+
+Le retrait d’une corroboration détache l’alias concerné, conserve la preuve principale et restitue le même graphe que la référence. Dans un second dossier, le retrait de l’arête principale donne HTTP 404 sur sa preuve. L’arête d’appui redevient consultable avec sa propre preuve. Les 17 rapprochements qualifiés de l’Assemblée conservent leurs deux pièces. Les paliers combinés de charge restent à qualifier.
+
+Le premier appel maximal sur la prévisualisation a expiré après le premier redémarrage. Après actualisation des statistiques PostgreSQL des tables utilisées, l’API de prévisualisation restitue les 237 nœuds et 294 arêtes en 2,36 s côté client lors de la première lecture, puis en 12 et 2,4 ms depuis Redis. L’annuaire et la fiche du conseil régional répondent en HTTP 200.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.

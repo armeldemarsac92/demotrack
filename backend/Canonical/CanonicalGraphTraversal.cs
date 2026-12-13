@@ -6,8 +6,9 @@ internal static class CanonicalGraphTraversal
     public const int MaxNodes = 256;
     public const int MaxEdges = 1000;
     private const int FrontierBatchSize = 8;
+    private const int FullExpansionFrontierBatchSize = 64;
     private const int FirstPathPageSize = 32;
-    private const int NextPathPageSize = 128;
+    private const int NextPageSize = 128;
 
     public sealed record Limits(int Depth, int Nodes, int Edges);
     public sealed record Result(IReadOnlyList<CanonicalGraphNode> Nodes,
@@ -78,6 +79,8 @@ internal static class CanonicalGraphTraversal
         var edgeIds = new HashSet<long>();
         var queue = new Queue<Visit>();
         queue.Enqueue(first);
+        var frontierBatchSize = !target.HasValue && limits.Nodes == MaxNodes
+            ? FullExpansionFrontierBatchSize : FrontierBatchSize;
 
         while (queue.TryPeek(out var next))
         {
@@ -85,14 +88,16 @@ internal static class CanonicalGraphTraversal
             if (depth == limits.Depth)
                 return Incomplete(truncated: true);
 
-            var frontier = new List<Visit>(FrontierBatchSize);
-            while (frontier.Count < FrontierBatchSize && queue.TryPeek(out next) && next.Depth == depth)
+            var frontier = new List<Visit>(Math.Min(frontierBatchSize, queue.Count));
+            while (frontier.Count < frontierBatchSize && queue.TryPeek(out next) && next.Depth == depth)
                 frontier.Add(queue.Dequeue());
 
             // Each duplicate accepted at an earlier root in this batch has already consumed an edge slot.
             var firstPageLimit = target.HasValue ? FirstPathPageSize : limits.Nodes - nodes.Count + 1;
             var firstPageSize = !target.HasValue && limits.Nodes == MaxNodes
                 ? Remaining() : Math.Min(Remaining(), firstPageLimit);
+            if (frontier.Count > FrontierBatchSize)
+                firstPageSize = Math.Min(firstPageSize, NextPageSize);
             var neighbors = await session.ReadLinksAsync(frontier.Select(visit => visit.Node).ToArray(), filter, 0,
                 firstPageSize, edgeIds.ToArray(), token);
             var neighborsByRoot = neighbors.ToLookup(edge => edge.RootId);
@@ -128,7 +133,7 @@ internal static class CanonicalGraphTraversal
                     if (page.Count < pageSize)
                         break;
 
-                    pageSize = Math.Min(Remaining(), NextPathPageSize);
+                    pageSize = Math.Min(Remaining(), NextPageSize);
                     page = await session.ReadLinksAsync([current.Node], filter, page[^1].EdgeId, pageSize,
                         edgeIds.ToArray(), token);
                 }
