@@ -205,32 +205,39 @@ internal static class CanonicalBiographyObservations
     private static async Task<ObservationSnapshot> CarryBercyWithdrawalKeysAsync(ObservationSnapshot snapshot,
         NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
     {
-        var positions = snapshot.Observations.OfType<PositionObservation>().ToArray();
-        var personKeys = positions.Select(position => position.PersonKey).Distinct(StringComparer.Ordinal).ToArray();
+        var positions = snapshot.Observations.OfType<PositionObservation>()
+            .Where(position => position.OrganizationKey is not null).ToArray();
+        var positionKeys = positions.Select(position => position.Evidence.ExternalId).ToArray();
         var keys = (await connection.QueryAsync<PriorBercyOrganization>(new CommandDefinition(
             """
-            SELECT DISTINCT position.person_key AS PersonKey, position.organization_key AS OrganizationKey
-            FROM ingestion.position_observation AS position
-            JOIN ingestion.batch AS batch ON batch.id = position.batch_id AND batch.source = @Source
-            WHERE position.person_key = ANY (@personKeys) AND position.organization_key IS NOT NULL
-            """, new { snapshot.Source, personKeys }, transaction, cancellationToken: token)))
-            .ToLookup(key => key.PersonKey, StringComparer.Ordinal);
-        var aliasesByOrganization = positions.ToDictionary(position => position.OrganizationKey!,
-            position => keys[position.PersonKey].Where(key => key.OrganizationKey != position.OrganizationKey)
+            SELECT DISTINCT proof.external_id AS PositionKey, position.organization_key AS OrganizationKey
+            FROM ingestion.batch AS batch
+            JOIN ingestion.observation AS proof ON proof.batch_id = batch.id
+            JOIN ingestion.position_observation AS position ON position.observation_id = proof.id
+            WHERE batch.source = @Source AND proof.external_id = ANY (@positionKeys) AND position.organization_key IS NOT NULL
+            """, new { snapshot.Source, positionKeys }, transaction, cancellationToken: token)))
+            .ToLookup(key => key.PositionKey, StringComparer.Ordinal);
+        var aliasesByPosition = positions.ToDictionary(position => position.Evidence.ExternalId,
+            position => keys[position.Evidence.ExternalId].Where(key => key.OrganizationKey != position.OrganizationKey)
                 .OrderBy(key => key.OrganizationKey, StringComparer.Ordinal)
                 .Select(key => new ObservationWithdrawalKey("observation", key.OrganizationKey)).ToArray(), StringComparer.Ordinal);
+
+        // A shared organization remains visible while any of its positions still attests it.
+        // An employer withdrawal alias can suppress the organization itself only if it applies to all of those positions.
+        var aliasesByOrganization = positions.ToLookup(position => position.OrganizationKey!,
+            position => aliasesByPosition[position.Evidence.ExternalId], StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First()
+                .Where(alias => group.All(aliases => aliases.Contains(alias))).ToArray(), StringComparer.Ordinal);
         var observations = snapshot.Observations.Select(observation =>
         {
-            // Each RSS publication attests one nomination. Its older withdrawal keys still address that
-            // source fact after a correction. The employer observations keep their own labels and keys.
-            var organizationKey = observation switch
+            var aliases = observation switch
             {
-                PositionObservation position => position.OrganizationKey,
-                OrganizationObservation organization => organization.SourceEntityId,
+                PositionObservation position => aliasesByPosition.GetValueOrDefault(position.Evidence.ExternalId),
+                OrganizationObservation organization => aliasesByOrganization.GetValueOrDefault(organization.SourceEntityId),
                 _ => null
             };
-            return organizationKey is not null && aliasesByOrganization.TryGetValue(organizationKey, out var aliases)
-                ? observation with { Evidence = observation.Evidence with { WithdrawalKeys = [.. observation.Evidence.WithdrawalKeys!, .. aliases] } }
+            return aliases is { Length: > 0 }
+                ? observation with { Evidence = observation.Evidence with { WithdrawalKeys = [.. observation.Evidence.WithdrawalKeys ?? [], .. aliases] } }
                 : observation;
         }).ToArray();
         return snapshot with { Observations = observations };
@@ -604,7 +611,7 @@ internal static class CanonicalBiographyObservations
         (key.Key.StartsWith("biographies:position:", StringComparison.Ordinal) ||
          key.Key.StartsWith("biographies:org:", StringComparison.Ordinal));
 
-    private sealed record PriorBercyOrganization(string PersonKey, string OrganizationKey);
+    private sealed record PriorBercyOrganization(string PositionKey, string OrganizationKey);
 
     internal sealed record EcologieProof(string Url, string Locator, string PersonKey, string Title,
         string? StartsAt, string? EndsAt, string TermKey, string OrganizationKey, string OrganizationName, string? OrganizationType,

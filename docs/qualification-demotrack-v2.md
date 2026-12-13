@@ -691,6 +691,8 @@ Le calcul des identifiants existants à partir des libellés proposés change de
 
 Les six réponses et les entrées exactes sont conservées dans `knowledge.document_analysis_attempt`. Les appels coûtent 0,169497 USD au total, dont 0,054373 USD pour Terra et 0,115124 USD pour Sol. Chaque réservation est passée par le budget commun. Les réponses d’extraction arrivent entre 48 et 55 secondes. Les contrôles de continuité arrivent en 13 secondes environ.
 
+Le rejeu sur PostgreSQL 18 isolé importe les trois nominations issues du RSS, puis ajoute à la notice 154302 deux fonctions lues par Sol et vérifiées dans les paragraphes 13 et 14. Après acceptation du snapshot et projection, les cinq arêtes sont visibles. Les trois d’origine conservent leurs identités aux deux extrémités, leurs clés d’observation, leurs dates, leurs localisateurs et leurs empreintes de preuve. Le retrait par le permalien de la notice 154302 masque ses trois fonctions et laisse visibles les deux autres nominations. Un nouveau rejeu respecte ce retrait. Un test avec un employeur corrigé vérifie aussi que le retrait par son ancienne clé suit la nomination corrigée, tandis que les autres fonctions gardent leur visibilité, y compris chez l’employeur partagé.
+
 Sol est retenu pour la suite de la qualification de l’extraction. Le collecteur C# reste en service pendant le rejeu de la préparation automatique sur les neuf autres items et la qualification des preuves, corrections et retraits de l’édition projetée.
 
 ## Lot 6 — Traitement différé par Batch et regroupement Decisions

@@ -1,12 +1,20 @@
 using System.Net;
 using System.Xml.Linq;
+using Dapper;
+using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
+using Npgsql;
 using Xunit;
 
 namespace Demotrack.Tests;
 
 public sealed class BercyBiographyConnectorTests
 {
+    private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
+
     [Fact]
     public async Task ReadsDocumentedEmployersAndUsesTheSameKeyForAnAttestedAbbreviation()
     {
@@ -64,6 +72,75 @@ public sealed class BercyBiographyConnectorTests
         Assert.Equal("direction générale des Archives", Assert.Single(Assert.Single(collection.Profiles).Positions).OrganizationName);
     }
 
+    [PostgreSqlFact]
+    public async Task FormerEmployerWithdrawalFollowsOnlyTheCorrectedAppointment()
+    {
+        var token = CancellationToken.None;
+        SqlMapper.AddTypeHandler(new PostgreSqlDateHandler());
+        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
+        {
+            Database = "demotrack_qualification_bercy_" + Guid.NewGuid().ToString("N"),
+            Pooling = false
+        };
+        await using var admin = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(settings.ConnectionString)
+            { Database = "postgres" }.ConnectionString);
+        await admin.OpenAsync(token);
+        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+            await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            var snapshots = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var source = BercyBiographyConnector.Source;
+            var now = DateTimeOffset.UtcNow;
+
+            ObservationSnapshot Snapshot(BiographyCollection collection) => CanonicalBiographyObservations.Build(source,
+                collection, now, BercyBiographyConnector.Producer, "Communiqués", BercyBiographyConnector.Index.AbsoluteUri, "", token);
+            async Task AcceptAndProject(ObservationSnapshot snapshot)
+            {
+                var accepted = await snapshots.AcceptAsync(snapshot, token);
+                Assert.Equal("accepted", accepted.Outcome);
+                var eventId = await connection.QuerySingleAsync<Guid>(
+                    "SELECT event_id FROM events.event_journal WHERE import_id = @BatchId", new { accepted.BatchId });
+                await projection.ProjectAsync(new ObservationBatchAccepted(eventId, accepted.BatchId!.Value, source,
+                    accepted.Revision, ObservationBatchAccepted.CurrentVersion), token);
+            }
+            Task<IEnumerable<string>> PublicPositions() => connection.QueryAsync<string>(
+                "SELECT title FROM read_model.position WHERE source = @source ORDER BY title", new { source });
+            Task<IEnumerable<string>> PublicEmployers() => connection.QueryAsync<string>(
+                "SELECT display_name FROM read_model.identity WHERE source = @source AND kind = 'organization'", new { source });
+
+            var original = Snapshot(await Connector(Notice(1, "Atelier des Études", Appointment("Atelier des Études"))).ReadAsync(token));
+            await AcceptAndProject(original);
+            var formerKey = Assert.Single(original.Observations.OfType<OrganizationObservation>()).SourceEntityId;
+            var corrected = await Connector(Notice(1, "Atelier du Littoral", Appointment("Atelier du Littoral"))).ReadAsync(token);
+            await AcceptAndProject(Snapshot(corrected));
+            Assert.Single(await PublicPositions());
+            Assert.Equal("Atelier du Littoral", Assert.Single(await PublicEmployers()));
+
+            await connection.ExecuteAsync("INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@source, 'observation', @formerKey)",
+                new { source, formerKey });
+            Assert.Empty(await PublicPositions());
+            Assert.Empty(await PublicEmployers());
+
+            var profile = Assert.Single(corrected.Profiles);
+            var appointment = Assert.Single(profile.Positions);
+            const string secondTitle = "Direction des études";
+            const string thirdTitle = "Conseil scientifique";
+            var second = appointment with { Id = "direction-etudes", Title = secondTitle };
+            var third = appointment with { Id = "conseil", Title = thirdTitle, OrganizationId = "observatoire", OrganizationName = "Observatoire" };
+            await AcceptAndProject(Snapshot(corrected with { Profiles = [profile with { Positions = [appointment, second, third] }] }));
+            Assert.Equal([thirdTitle, secondTitle], await PublicPositions());
+            Assert.Contains("Atelier du Littoral", await PublicEmployers());
+        }
+        finally
+        {
+            await admin.ExecuteAsync($"DROP DATABASE {settings.Database} WITH (FORCE)");
+        }
+    }
+
     private static BercyBiographyConnector Connector(params XElement[] notices)
     {
         XNamespace atom = "http://www.w3.org/2005/Atom";
@@ -88,6 +165,15 @@ public sealed class BercyBiographyConnectorTests
 
     private static string Appointment(string employer) =>
         $"<p>Alice Martin est nommée directrice générale de {employer} à compter du 3 janvier 2025.</p>";
+
+    private sealed class PostgreSqlFactAttribute : FactAttribute
+    {
+        public PostgreSqlFactAttribute()
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DatabaseVariable)))
+                Skip = $"Définir {DatabaseVariable} vers une instance PostgreSQL de test.";
+        }
+    }
 
     private sealed class Feed(string rss) : HttpMessageHandler, IHttpClientFactory
     {
