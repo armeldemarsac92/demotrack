@@ -580,6 +580,130 @@ public sealed class AssembleeHearingConnectorTests
             [new("rapporteurs", new HashSet<int> { 1, 2 })], CancellationToken.None)).Paragraphs);
     }
 
+    [Theory]
+    [InlineData("Personnes entendues")]
+    [InlineData("Personnes auditionnées par les rapporteurs spéciaux")]
+    [InlineData("Annexe : liste des personnes auditionnées par le rapporteur pour avis")]
+    [InlineData("Annexe n° 2<br>Liste des personnes auditionnées<br>par la rapporteure pour avis")]
+    [InlineData("Liste des personnes entendues")]
+    public async Task CaptureIncludesOnlyApprovedEntriesFromAnAnchoredHearingList(string heading)
+    {
+        var (connector, report, sha256) = HearingTransferFixture($"""
+            <p class="assnatAN1PARTIE"><a href="#rapporteurs">{heading}</a></p>
+            <p class="assnatAN1PARTIE"><a id="bookmark"></a><a id="rapporteurs">{heading}</a></p>
+            <p>M. Paul Martin, chef de la mission</p>
+            <ul>
+              <li><span>Personne non approuvée</span></li>
+              <li><span>Fédération professionnelle fictive</span></li>
+            </ul>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            <p>Contributions<br>écrites</p>
+            <p>M. Louis Brun, directeur</p>
+            """);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 2 }, new HashSet<int> { 2 })], CancellationToken.None);
+        var locator = $"{report.Key}#rapporteurs / annexe 1";
+        Assert.Equal(
+            [
+                new AssembleeHearingParagraph(1, $"{locator} / liste 2", "Fédération professionnelle fictive",
+                    "rapporteurs", 2, IsList: true, IsListEntry: true),
+                new AssembleeHearingParagraph(2, $"{locator} / paragraphe 2", "Mme Sarah Laurent, directrice juridique",
+                    "rapporteurs", 2)
+            ],
+            captured.Paragraphs);
+
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            "bookmark", new HashSet<int> { 1 }, CancellationToken.None)).Paragraphs);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            "rapporteurs", new HashSet<int> { 3 }, CancellationToken.None)).Paragraphs);
+    }
+
+    [Fact]
+    public async Task NewTransferHeadingPreservesOriginalAnnexOrdinalsAndLegacyAffiliations()
+    {
+        var (connector, report, sha256) = HearingTransferFixture("""
+            <p class="assnatAN1PARTIE"><a id="nouvelle">Personnes entendues</a></p>
+            <p><strong>Agence fictive</strong></p>
+            <p>M. Paul Martin, chef de la mission</p>
+            <p class="assnatAN1PARTIE"><a id="existante">Liste des personnes auditionnées</a></p>
+            <p><strong>Fédération professionnelle fictive</strong></p>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            """);
+
+        var original = await connector.ReadForAnalysisAsync(report, sha256,
+            "existante", new HashSet<int> { 2 }, CancellationToken.None);
+        var locator = $"{report.Key}#existante / annexe 1 / paragraphe 2";
+        Assert.Equal(new AssembleeHearingParagraph(2, locator, "Mme Sarah Laurent, directrice juridique"),
+            Assert.Single(original.Paragraphs));
+
+        var combined = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("existante", new HashSet<int> { 2 }), new("nouvelle", new HashSet<int> { 2 })], CancellationToken.None);
+        Assert.Equal([$"{report.Key}#nouvelle / annexe 2 / paragraphe 2", locator],
+            combined.Paragraphs.Select(paragraph => paragraph.Locator));
+        Assert.Equal("Sarah Laurent", Assert.Single(
+            (await connector.ReadReportAsync(report.Key, report, CancellationToken.None)).Affiliations).RawName);
+    }
+
+    [Theory]
+    [InlineData("""<p id="hearing">Liste des auditions et contributions écrites reçues par le rapporteur spécial</p>""")]
+    [InlineData("""<p id="hearing">Annexe n° 1 : Liste des personnes entendues et des contributions écrites reçues</p>""")]
+    [InlineData("""<div><p id="hearing">Personnes entendues</p><p>Mme Sarah Laurent, directrice juridique</p></div>""")]
+    public async Task CaptureRequiresASeparateHearingHeadingInTheReportBody(string heading)
+    {
+        var (connector, report, sha256) = HearingTransferFixture($"""
+            {heading}
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            """);
+
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            "hearing", new HashSet<int> { 1 }, CancellationToken.None)).Paragraphs);
+    }
+
+    [Theory]
+    [InlineData("\uF0D8 Contribution écrite :")]
+    [InlineData("\uF0D8 Réponse à un questionnaire")]
+    public async Task CaptureStopsAtBulletPrefixedWrittenMaterial(string boundary)
+    {
+        var (connector, report, sha256) = HearingTransferFixture($"""
+            <p class="assnatAN2GRANDIsansnum"><a id="rapporteurs">Annexe<br>Liste des personnes entendues par le rapporteur pour avis</a></p>
+            <p>M. Paul Martin, chef de la mission</p>
+            <p>{boundary}</p>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            """);
+
+        Assert.Single((await connector.ReadForAnalysisAsync(report, sha256,
+            "rapporteurs", new HashSet<int> { 1 }, CancellationToken.None)).Paragraphs);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            "rapporteurs", new HashSet<int> { 1, 3 }, CancellationToken.None)).Paragraphs);
+    }
+
+    [Theory]
+    [InlineData("""<p style="text-align:center"><span style="font-weight:bold">DÉPLACEMENT</span></p>""")]
+    [InlineData("""<p style="text-align:center"><strong>CHAPITRE II</strong></p>""")]
+    [InlineData("""<p style="text-align:center">Chapitre I<sup>er</sup><br><strong>Accès aux soins</strong></p>""")]
+    public async Task CaptureStopsAtAnUnanchoredTravelOrChapterHeading(string boundary)
+    {
+        var (connector, report, sha256) = HearingTransferFixture($"""
+            <p class="assnatAN1PARTIE"><a id="rapporteurs">Personnes entendues</a></p>
+            <p><strong>Déplacement à Tunis (mars 2024)</strong></p>
+            <p>M. Paul Martin, chef de la mission</p>
+            <ul><li>Fédération professionnelle fictive</li></ul>
+            {boundary}
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            <ul><li>Organisation extérieure</li></ul>
+            """);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 1, 2 }, new HashSet<int> { 1 })], CancellationToken.None);
+        Assert.Equal(3, captured.Paragraphs.Length);
+        Assert.Equal("Déplacement à Tunis (mars 2024)", captured.Paragraphs[0].Text);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 2, 4 }, new HashSet<int> { 1 })], CancellationToken.None)).Paragraphs);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 2 }, new HashSet<int> { 1, 2 })], CancellationToken.None)).Paragraphs);
+    }
+
     [Fact]
     public async Task CaptureNumberedAppendixKeepsParagraphAndListOrdinalsAcrossLayoutBreaks()
     {
@@ -669,12 +793,15 @@ public sealed class AssembleeHearingConnectorTests
     }
 
     private static (AssembleeHearingConnector Connector, AssembleeHearingReport Report, string Sha256) NumberedHearingAppendix(
-        string body)
-    {
-        var raw = Encoding.UTF8.GetBytes(ReportHtml($"""
+        string body) => HearingTransferFixture($"""
             <p class="assnatAN1PARTIE"><a id="rapporteurs">Annexe n° 2 : Liste des personnes auditionnées</a></p>
             {body}
-            """));
+            """);
+
+    private static (AssembleeHearingConnector Connector, AssembleeHearingReport Report, string Sha256) HearingTransferFixture(
+        string body)
+    {
+        var raw = Encoding.UTF8.GetBytes(ReportHtml(body));
         var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
         var report = new AssembleeHearingReport("AVISANR5L17B0101", "Rapport fictif", new DateOnly(2024, 10, 16), null);
         return (connector, report, Convert.ToHexStringLower(SHA256.HashData(raw)));

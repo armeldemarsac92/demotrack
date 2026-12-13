@@ -211,7 +211,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                     var number = includesLists ? paragraphs.Count + 1 : offset + ordinal;
                     paragraphs.Add(new(number, locator, text, includeSectionCoordinates ? anchor : null,
                         includeSectionCoordinates ? ordinal : null, IsList: paragraphLocator is null, Notes: notes,
-                        IsListEntry: paragraphLocator is null && appendix.NumberedLayout));
+                        IsListEntry: paragraphLocator is null && appendix.TransferListEntries));
                     if (++captured == required)
                         break;
                 }
@@ -453,10 +453,10 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string CoverText(INode node) => node switch
+    private static string CoverText(INode node, string lineBreak = " ") => node switch
     {
-        IElement { LocalName: "br" } => " ",
-        IElement element => string.Concat(element.ChildNodes.Select(CoverText)),
+        IElement { LocalName: "br" } => lineBreak,
+        IElement element => string.Concat(element.ChildNodes.Select(child => CoverText(child, lineBreak))),
         IText text => text.TextContent,
         _ => ""
     };
@@ -539,13 +539,14 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     }
 
     private readonly record struct HearingAppendix(IElement Heading, string? Anchor, string? Locator, bool SymbolLayout,
-        bool BudgetLayout, bool NumberedLayout, string? InformationLocator);
+        bool BudgetLayout, bool NumberedLayout, bool TransferListEntries, string? InformationLocator);
 
     private static IEnumerable<HearingAppendix> ReadHearingAppendices(
         IDocument html, string reportKey, CancellationToken cancellationToken, bool forTransfer = false)
     {
         var sectionNumber = 0;
         var informationReport = reportKey.StartsWith("RINF", StringComparison.Ordinal);
+        List<(HearingAppendix Appendix, bool NewLayout)> transferAppendices = [];
         foreach (var heading in html.QuerySelectorAll("h1, h2, h3, h4, h5, h6, p"))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -560,7 +561,11 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 IsSectionHeading(heading) && BudgetAppendixLabel().IsMatch(NormalizeText(CoverText(heading))) &&
                 heading.QuerySelectorAll("a[id]").Where(anchor => !string.IsNullOrWhiteSpace(anchor.TextContent))
                     .ToArray() is [{ Id.Length: > 0 } informationHeadingAnchor] ? informationHeadingAnchor.Id : null;
-            if (!anchoredLayout && !appendix.Success && informationAnchor is null)
+            var originalLabel = anchoredLayout || appendix.Success || informationAnchor is not null;
+            var newLabel = !originalLabel && forTransfer && inBodySection &&
+                (TransferAppendixLabel().IsMatch(title) || (heading.QuerySelector("br") is not null &&
+                    TransferAppendixLabel().IsMatch(NormalizeText(CoverText(heading)))));
+            if (!originalLabel && !newLabel)
                 continue;
 
             var linkedHeading = heading.QuerySelector("a[href]") is not null;
@@ -577,7 +582,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             var anchoredBody = !string.IsNullOrWhiteSpace(anchor) && inBodySection;
             var standardLayout = (anchoredLayout ? anchoredBody : appendix.Success) && !linkedHeading &&
                 (IsSectionHeading(heading) || IsBold(heading));
-            if (!standardLayout && informationAnchor is null)
+            var newLayout = newLabel && anchoredBody && (IsSectionHeading(heading, ignoreInlineBookmarks: true) ||
+                heading.HasAttribute("id") || IsBold(heading));
+            if (!standardLayout && informationAnchor is null && !newLayout)
                 continue;
 
             if (standardLayout)
@@ -587,8 +594,22 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 ? $"{reportKey} / annexe {sectionNumber}" : $"{reportKey}#{anchor} / annexe {sectionNumber}";
             var informationLocator = informationAnchor is null || (forTransfer && standardLayout && anchor != informationAnchor)
                 ? null : $"{reportKey}#{informationAnchor} / annexe";
-            yield return new HearingAppendix(heading, standardLayout ? anchor : informationAnchor, locator,
-                symbolLayout, budgetLayout, anchoredBody && appendix.Groups["number"].Success, informationLocator);
+            var section = new HearingAppendix(heading, standardLayout || newLayout ? anchor : informationAnchor, locator,
+                symbolLayout, budgetLayout, anchoredBody && appendix.Groups["number"].Success,
+                anchoredBody && !symbolLayout && (standardLayout || newLayout), informationLocator);
+            if (forTransfer)
+                transferAppendices.Add((section, newLayout));
+            else
+                yield return section;
+        }
+
+        // Existing approvals use the original annex ordinals, even when a newly recognized heading comes first.
+        foreach (var (section, newLayout) in transferAppendices)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return newLayout
+                ? section with { Locator = $"{reportKey}#{section.Anchor} / annexe {++sectionNumber}" }
+                : section;
         }
     }
 
@@ -606,7 +627,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             if (standard && appendix.SymbolLayout && block.LocalName == "ul")
             {
                 information = false;
-                if (forTransfer && block.QuerySelectorAll("li, p").Any(item => IsTransferBoundary(Text(item))))
+                if (forTransfer && block.QuerySelectorAll("li, p").Any(item => IsTransferBoundary(item, Text(item))))
                     yield break;
 
                 var item = block.ChildElementCount == 1 ? block.FirstElementChild : null;
@@ -624,7 +645,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 continue;
             }
 
-            if (standard && numberedTransfer && block.LocalName == "ul")
+            if (standard && forTransfer && appendix.TransferListEntries && block.LocalName == "ul")
             {
                 if (block.HasAttribute("id") || SectionStyle().IsMatch(block.ClassName ?? "") ||
                     block.ChildElementCount == 0 ||
@@ -651,8 +672,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 yield break;
 
             var text = Text(block);
-            if (forTransfer && (IsTransferBoundary(text) ||
-                (block.QuerySelector("br") is not null && IsTransferBoundary(NormalizeText(CoverText(block))))))
+            if (forTransfer && IsTransferBoundary(block, text))
                 yield break;
 
             var sectionBoundary = SectionBoundaryLabel().IsMatch(text);
@@ -673,8 +693,27 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         }
     }
 
-    private static bool IsTransferBoundary(string title) => SectionBoundaryLabel().IsMatch(title) ||
-        AppendixLabel().IsMatch(title) || SymbolAppendixLabel().IsMatch(title) || BudgetAppendixLabel().IsMatch(title);
+    private static bool IsTransferBoundary(IElement element, string text)
+    {
+        if (IsTransferBoundary(text))
+            return true;
+        if (element.QuerySelector("br") is null)
+            return false;
+
+        const char lineBreak = '\u2028';
+        var lines = CoverText(element, lineBreak.ToString());
+        return IsTransferBoundary(NormalizeText(lines)) ||
+            NumberedChapterHeading().IsMatch(NormalizeText(lines.Split(lineBreak, 2)[0]));
+    }
+
+    private static bool IsTransferBoundary(string title)
+    {
+        var label = title.TrimStart(' ', '•', '▪', '-', '–', '—', '\uF0B7', '\uF0D8', SymbolBullet);
+        return SectionBoundaryLabel().IsMatch(label) || AppendixLabel().IsMatch(label) ||
+            SymbolAppendixLabel().IsMatch(label) || BudgetAppendixLabel().IsMatch(label) ||
+            TransferAppendixLabel().IsMatch(label) || WrittenHearingBoundary().IsMatch(label) ||
+            TravelHeading().IsMatch(label) || NumberedChapterHeading().IsMatch(label);
+    }
 
     private static bool IsSimpleListEntry(IElement item) =>
         item.LocalName == "li" && !item.HasAttribute("id") && !SectionStyle().IsMatch(item.ClassName ?? "") &&
@@ -821,6 +860,21 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     [GeneratedRegex(@"\A(?:annexe *[:–—-] *)?liste des (?:personnes|personnalités) (?:entendues|auditionnées) *par (?:le rapporteur spécial|la rapporteure spéciale|les rapporteur(?:e)?s spécia(?:ux|les)) *:?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BudgetAppendixLabel();
+
+    [GeneratedRegex(@"\A(?:annexe(?: (?:n[°º.]? *)?(?:[0-9]+|[IVXLCDM]+))?(?: *[:–—-] *| +))?(?:liste des )?(?:personnes|personnalités) (?:entendues|auditionnées)(?: par (?:le rapporteur(?: spécial)?|la rapporteure(?: spéciale)?|les (?:rapporteurs(?: spéciaux)?|rapporteures(?: spéciales)?)|la commission(?: spéciale)?)(?: pour avis)?)? *:?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TransferAppendixLabel();
+
+    [GeneratedRegex(@"\A(?:réponses? (?:à (?:un|des)|au|aux) questionnaires?|(?:liste des )?(?:auditions|(?:personnes|personnalités) (?:entendues|auditionnées)) et (?:des )?contributions? (?:écrites?|reçues?))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WrittenHearingBoundary();
+
+    [GeneratedRegex(@"\Adéplacements? *:?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TravelHeading();
+
+    [GeneratedRegex(@"\Achapitre (?:[0-9]+|[IVXLCDM]+)(?:er)?(?: *[:.–—-].*)?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NumberedChapterHeading();
 
     [GeneratedRegex(@"(?:\A|\s)assnatAN(?:[1-9]PARTIE|Titre[1-9])(?:\s|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SectionStyle();
