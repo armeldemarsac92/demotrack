@@ -29,6 +29,27 @@ public sealed class JorfCabinetTests
         Assert.Equal($"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment 1 ({articleId})", fact.Locator);
     }
 
+    [Fact]
+    public void DecodesANameWithAnInvisibleSpaceInTheResponse()
+    {
+        const string articleId = "JORFARTI000033553589";
+        const string heading = "Sont nommés au cabinet du Premier ministre :";
+        const string member = "Conseiller technique chargé des relations avec le Parlement : M. Nathanaël BRUSCHI ;";
+
+        var article = new JorfMeasureArticle("JORFTEXT000000000001", articleId, articleId + ".xml",
+            "Arrêté relatif à la composition du cabinet du Premier ministre",
+            JorfConnector.PrimeMinisterCabinetMeasureKind, [heading, member]);
+        var fact = Assert.Single(JorfConnector.ReadMeasureResponse(article, $$"""
+            {"facts":[{"article":"{{articleId}}","kind":"nomination","name":"Natha\u200Bnaël BRUSCHI",
+              "role":"Conseiller technique chargé des relations avec le Parlement","effective_at":null,
+              "segment":2,"scope_segment":1,"scope_end_segment":null}]}
+            """));
+
+        Assert.Equal("Nathanaël BRUSCHI", fact.PersonName);
+        Assert.Equal(member, fact.Excerpt);
+        Assert.Equal(heading, fact.ContextExcerpt);
+    }
+
     [Theory]
     [InlineData("du secrétaire d'Etat, porte-parole du Gouvernement")]
     [InlineData("de la secrétaire d’État auprès du ministre de l'intérieur")]

@@ -128,12 +128,12 @@ internal sealed partial class JorfConnector
             var hasContext = scopeStart != index || scopeEnd != index;
             var contextLocator = hasContext ? ArticleLocator(article.Path, article.ArticleId, scopeStart, scopeEnd) : null;
             var scope = hasContext ? excerpts[scopeStart..(scopeEnd + 1)] : [];
-            var name = row.Name.Trim();
+            var name = row.Name.Replace("\u200B", "", StringComparison.Ordinal).Trim();
             if (institutional)
                 name = InstitutionalSalutation().Replace(name, "");
             var personKey = MeasurePersonKey(name);
             var position = MeasurePersonKey(excerpt).IndexOf(personKey, StringComparison.Ordinal);
-            if (position < 0)
+            if (personKey.Length == 0 || position < 0)
                 throw new InvalidDataException("Le segment de preuve JORF ne désigne pas le bénéficiaire renvoyé.");
             var fact = CreateFact(article.ArticleId, article.Path, index, row.Kind, name, MeasureExcerpt(excerpt),
                 effectiveDate, contextLocator,
@@ -175,7 +175,7 @@ internal sealed partial class JorfConnector
     private static string MeasureExcerpt(string text) => Whitespace().Replace(text, " ").Trim();
 
     private static string MeasurePersonKey(string name) =>
-        MeasureExcerpt(name).Normalize().Replace('’', '\'').ToUpperInvariant();
+        MeasureExcerpt(name.Replace("\u200B", "", StringComparison.Ordinal)).Normalize().Replace('’', '\'').ToUpperInvariant();
 
     private static string? MeasureEffectiveDate(string? value)
     {
