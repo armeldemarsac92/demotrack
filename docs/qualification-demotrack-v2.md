@@ -1844,4 +1844,17 @@ La prévisualisation a reçu la projection de la révision 3 en 63,27 s, avec le
 
 ### Texte libre des déclarations HATVP
 
-L’export XML du 2 décembre 2026 contient 4 606 déclarations DI et 1 576 DIA. Son empreinte SHA-256 est `81da8a3bf57bb7ef6df3d368f9bbc124bc579e2287180d991735d1e518b96f15`. L’inventaire local relève, dans les quatre rubriques professionnelles décodées par le connecteur, 67 lignes avec un intitulé sans employeur utilisable, 93 avec un employeur utilisable et un intitulé de plus de 180 caractères, et cinq mandats dont la description dépasse cette longueur. Ces cas forment un corpus de comparaison à annoter. Les dates, les clés historiques, les références parlementaires et les retraits doivent rester rattachés au même dépôt. Aucun extrait n’a été envoyé à OpenAI. [Export et licence HATVP](https://www.hatvp.fr/open-data/)
+L’export XML du 2 décembre 2026 contient 4 606 entrées DI et 1 576 DIA. Son empreinte SHA-256 est `81da8a3bf57bb7ef6df3d368f9bbc124bc579e2287180d991735d1e518b96f15`. L’inventaire local relève, dans les quatre rubriques professionnelles décodées par le connecteur, 67 lignes avec un intitulé sans employeur utilisable, 93 avec un employeur utilisable et un intitulé de plus de 180 caractères, et cinq mandats dont la description dépasse cette longueur. Le connecteur et le mapping actuels rejouent les octets de l’export et produisent 6 180 déclarations et 69 918 observations de fonction. [Export et licence HATVP](https://www.hatvp.fr/open-data/)
+
+L’annotation indépendante précède l’appel. Dix lignes sont retenues parmi les douze annotées, avec les seuls champs professionnels nécessaires et des identifiants d’essai. L’échantillon cible les intitulés longs et les champs employeur manquants. Il comprend 13 fonctions attestées et cinq lignes à laisser vides.
+
+| Critère sur les dix lignes | Lecteur actuel | Sol |
+| --- | ---: | ---: |
+| Fonctions individuelles exactes avec leur contexte | 0 sur 13 | 13 sur 13 |
+| Lignes sans fonction correctement laissées vides | 2 sur 5 | 5 sur 5 |
+
+Le lecteur actuel produit trois fonctions dirigeantes génériques à partir de descriptions d’organismes, remplace un intitulé professionnel par une formule générique et omet deux fonctions dont l’employeur est absent. Il tronque les deux listes de mandats. Le premier mandat de l’une des listes reste lisible dans le titre tronqué. Sol restitue les 13 citations littérales, l’employeur explicite et deux dates de début présentes dans les intitulés. Il garde les affiliations et les mandats distincts d’une relation d’emploi.
+
+L’appel Responses prend 20,66 s et règle 0,018322 USD après une réservation de 0,116625 USD. Le journal commun conserve la réponse brute dans la tentative `3e590dc2-de7b-4d2b-b2a6-d8b74e0b2d64`. Le rejeu sans clé restitue les mêmes octets avec une seule tentative facturée. Le budget parisien compte 4,4490317 USD réglés à l’issue du test et zéro réservation en cours.
+
+Les six observations issues du lecteur actuel existent sur l’édition HATVP de prévisualisation et gardent leurs preuves publiques. Quatre ont une arête projetée. Ce sous-ensemble ne fonde aucun des rapprochements nominatifs, gouvernementaux, de carrière documentée ou de mandat daté contrôlés. Les sorties de Sol restent dans le journal de qualification. Une liste de mandats contient une date de début littérale en juillet 2017, alors que le champ XML porte juillet 2021 pour l’ensemble de la ligne. Le rejeu de bascule doit préserver la portée d’origine des dates et des cases de conservation, les clés historiques et les retraits avant toute publication.
