@@ -1310,9 +1310,34 @@ La lecture des résumés sélectionne les arêtes par alias projeté, puis véri
 
 Sur la copie isolée du corpus intégral, le parcours maximal du conseil régional d’Île-de-France renvoyait HTTP 503 à deux secondes. La compilation de référence dotée d’un délai de diagnostic enregistre le parcours complet en 3,41 à 3,58 s. Avec le délai public, les trois appels après modification renvoient HTTP 200 en 1,55 à 1,70 s, avec exactement les mêmes 237 nœuds, 294 arêtes, ordre et indicateur de troncature. Le voisinage, la pagination d’une personne, les voisins communs, le filtre de dates, les deux chemins témoins et les preuves individuelles concordent. Les mesures comparent des lectures isolées sans Redis.
 
-Le retrait d’une corroboration détache l’alias concerné, conserve la preuve principale et restitue le même graphe que la référence. Dans un second dossier, le retrait de l’arête principale donne HTTP 404 sur sa preuve. L’arête d’appui redevient consultable avec sa propre preuve. Les 17 rapprochements qualifiés de l’Assemblée conservent leurs deux pièces. Les paliers combinés de charge restent à qualifier.
+Le retrait d’une corroboration détache l’alias concerné, conserve la preuve principale et restitue le même graphe que la référence. Dans un second dossier, le retrait de l’arête principale donne HTTP 404 sur sa preuve. L’arête d’appui redevient consultable avec sa propre preuve. Les 17 rapprochements qualifiés de l’Assemblée conservent leurs deux pièces.
 
 Le premier appel maximal sur la prévisualisation a expiré après le premier redémarrage. Après actualisation des statistiques PostgreSQL des tables utilisées, l’API de prévisualisation restitue les 237 nœuds et 294 arêtes en 2,36 s côté client lors de la première lecture, puis en 12 et 2,4 ms depuis Redis. L’annuaire et la fiche du conseil régional répondent en HTTP 200.
+
+#### Palier combiné à 500 utilisateurs après l’allègement du graphe
+
+Le binaire Release de `bb5e9a2` utilise une nouvelle copie du corpus intégral, analysée après restauration. PostgreSQL, Redis et RabbitMQ sont isolés du réseau externe. Le poste dispose de 16 processeurs logiques. Le limiteur conserve 16 lectures actives et quatre places en file. Le scénario k6 rejoue les dix parcours, dont une transition privée vers publique attestée, avec une pause de trois à sept secondes entre consultations. [Scénario k6](qualification-lectures.k6.js)
+
+Le palier de 180 s sert **17 944 réponses HTTP 200**, dont **17 603 depuis Redis**, à 99,51 réponses par seconde. Les 60 premières secondes comptent 5 925 réponses et la période allant jusqu’au retrait en compte 5 906. Le relevé n’enregistre aucun refus ni expiration SQL. Les huit opérations assorties d’une cible de p95 la respectent pour ce scénario. Les latences du tableau sont mesurées côté client et excluent les dix premières secondes.
+
+| Lecture | Mesures | p50 / p95 / p99 en ms |
+|---|---:|---:|
+| Fiche personne | 1 700 | 1 / 2 / 16 |
+| Fiche organisation | 1 703 | 1 / 2 / 14 |
+| Recherche textuelle | 1 699 | 1 / 2 / 18 |
+| Chronologie | 1 699 | 1 / 2 / 67 |
+| Relations directes | 1 702 | 1 / 2 / 35 |
+| Expansion | 1 701 | 1 / 2 / 80 |
+| Multicritère | 1 704 | 1 / 47,5 / 233,9 |
+| Chemin borné | 1 699 | 1 / 2 / 39 |
+| Employeurs communs | 1 703 | 1 / 300,7 / 578 |
+| Transition privée vers publique | 1 702 | 1 / 128,8 / 349 |
+
+L’import DILA admet 38 021 observations à partir de 28 885 entrées et 1 964 rejets. Le worker publie l’édition et enregistre le reçu en 47,4 s après l’admission. L’enrichissement d’entreprise, rendu éligible pendant l’attente du reçu, aboutit avec la réponse archivée. Le rejeu JORF met 41 analyses en file. Aucune tentative OpenAI supplémentaire n’est enregistrée. Les 52 livraisons initiales déjà munies d’un reçu sont acquittées avant le palier. Après le palier, aucune publication ne reste en attente ou en échec. L’événement JORF sans reçu du relevé initial est toujours présent.
+
+Pendant les lectures, une nouvelle preuve DILA répond 200, puis 200 depuis Redis et 404 après retrait par la CLI. La preuve témoin reste identique. Les 17 rapprochements Assemblée–DILA gardent leurs identités, leurs deux clés et leurs fonctions attestées. Deux repères DILA passent de `/service/7027` à `/service/7028` pour le même service dans l’archive. Les deux pièces restent visibles à leurs nouveaux repères dans le graphe. Un retrait ciblé après le palier masque l’une de ces preuves précédemment servies depuis Redis. La reconstruction DILA en 35,4 s conserve ce retrait et les 16 autres rapprochements sans nouvelle tentative OpenAI.
+
+Le CPU atteint 50 % sur les échantillons du poste et l’attente d’E/S 2 %. PostgreSQL compte au plus 15 sessions, dont 10 pour l’API et quatre pour le worker, et relève environ 8,4 Mio temporaires sans interblocage. Le relevé du RSS des processus reste à refaire. Ce palier couvre une édition DILA et un enrichissement archivé. Le débit quotidien de production et le recalcul sous des écritures plus fréquentes restent à mesurer.
 
 ### Chiffres de couverture
 
