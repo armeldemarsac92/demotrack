@@ -40,21 +40,21 @@ internal static class NamedDocumentCitationRule
 
         await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock,
             transaction: transaction, cancellationToken: token));
-        var claimants = (await connection.QueryAsync<Guid>(new CommandDefinition(
-            scopes is null ? AllClaimants : ScopedClaimants,
-            new { Method, Version, Source = HatvpMobilityOpinionObservations.Source, scopes },
-            transaction, cancellationToken: token))).ToArray();
-        if (claimants.Length == 0)
+        var evaluated = (await connection.QueryAsync<Citation>(new CommandDefinition(EvaluateClaimants,
+            new { Method, Version, Source = HatvpMobilityOpinionObservations.Source, AllScopes = scopes is null, scopes = scopes ?? [] },
+            transaction, cancellationToken: token))).AsList();
+        if (evaluated.Count == 0)
             return;
 
-        var candidates = await connection.QueryAsync<EvaluatedIdentityCandidate>(new CommandDefinition("""
-            SELECT claimant_id AS ClaimantId, subject_id AS SubjectId, claim_observation_id AS ClaimObservationId,
-                   decision_observation_id AS DecisionObservationId, reference_id AS ReferenceId,
-                   NULL::bigint AS ContradictionObservationId
-            FROM knowledge.named_document_citation_candidate
-            WHERE claimant_id = ANY(@claimants)
-            """, new { claimants }, transaction, cancellationToken: token));
-        var changed = await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, claimants, candidates.AsList(), token);
+        var claimants = evaluated.Select(row => row.ClaimantId).Distinct().ToArray();
+        var candidates = new List<EvaluatedIdentityCandidate>();
+        foreach (var row in evaluated)
+        {
+            if (row.SubjectId is { } subject && row.ClaimObservationId is { } claim &&
+                row.DecisionObservationId is { } decision && row.ReferenceId is { } reference)
+                candidates.Add(new EvaluatedIdentityCandidate(row.ClaimantId, subject, claim, decision, reference));
+        }
+        var changed = await IdentityResolution.RefreshAsync(connection, transaction, Method, Version, claimants, candidates, token);
         if (visibilityChanged)
             await connection.ExecuteAsync(new CommandDefinition("""
                 SELECT knowledge.queue_dated_positions_for_people(ARRAY(
@@ -68,26 +68,29 @@ internal static class NamedDocumentCitationRule
             await OfficialPositionAffiliationRule.RefreshPendingAsync(connection, transaction, token, regionalOnly: true);
     }
 
-    private const string AllClaimants = """
-        SELECT claimant_id FROM knowledge.named_document_citation_candidate
-        UNION
-        SELECT claimant_id FROM knowledge.identity_candidate
-        WHERE (method, rule_version) = (@Method, @Version) AND state <> 'superseded'
-        """;
+    private sealed record Citation(Guid ClaimantId, Guid? SubjectId, long? ClaimObservationId, long? DecisionObservationId, string? ReferenceId);
 
-    private const string ScopedClaimants = """
-        SELECT claimant_id FROM knowledge.named_document_citation_candidate
-        WHERE canonical_scope = ANY(@scopes) OR alias_scope = ANY(@scopes)
-        UNION
-        SELECT candidate.claimant_id
-        FROM knowledge.identity_candidate AS candidate
-        JOIN ingestion.observation AS cited ON cited.id = candidate.claim_observation_id
-        JOIN ingestion.observation AS citing ON citing.id = candidate.decision_observation_id
-        WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
-          AND EXISTS (
-              SELECT FROM ingestion.batch AS batch
-              WHERE batch.source = @Source AND batch.publication_scope = ANY(@scopes)
-                AND batch.id IN (cited.batch_id, citing.batch_id)
-          )
+    private const string EvaluateClaimants = """
+        WITH evaluated AS MATERIALIZED (
+            SELECT * FROM knowledge.named_document_citation_candidate
+        ), affected AS (
+            SELECT claimant_id FROM evaluated
+            WHERE @AllScopes OR canonical_scope = ANY(@scopes) OR alias_scope = ANY(@scopes)
+            UNION
+            SELECT candidate.claimant_id FROM knowledge.identity_candidate AS candidate
+            WHERE (candidate.method, candidate.rule_version) = (@Method, @Version) AND candidate.state <> 'superseded'
+              AND (@AllScopes OR EXISTS (
+                  SELECT FROM ingestion.observation AS cited
+                  JOIN ingestion.observation AS citing ON citing.id = candidate.decision_observation_id
+                  JOIN ingestion.batch AS batch ON batch.id IN (cited.batch_id, citing.batch_id)
+                  WHERE cited.id = candidate.claim_observation_id
+                    AND batch.source = @Source AND batch.publication_scope = ANY(@scopes)
+              ))
+        )
+        -- Reevaluate all candidates for each affected claimant and retain claimants whose last proof disappeared.
+        SELECT affected.claimant_id AS ClaimantId, evaluated.subject_id AS SubjectId,
+               evaluated.claim_observation_id AS ClaimObservationId, evaluated.decision_observation_id AS DecisionObservationId,
+               evaluated.reference_id AS ReferenceId
+        FROM affected LEFT JOIN evaluated USING (claimant_id)
         """;
 }

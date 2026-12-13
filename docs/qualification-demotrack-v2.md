@@ -456,6 +456,12 @@ Le rejeu par le service C# retire la confirmation initiale, traite les retraits 
 
 Après application de la migration par la CLI, les reconstructions RNE et Île-de-France se terminent avec le code de sortie 0. Le relevé PostgreSQL montre les deux sessions actives et l’attente sur le verrou d’identité. Les empreintes restent identiques pour les 191 décisions confirmées, les 191 preuves d’affiliation publiques, les 182 faits datés, les 11 retraits et l’index régional. Les deux jeux d’éditions conservent leurs reçus. Ces contrôles utilisent une copie isolée sans appel OpenAI. Les relevés et scripts sont conservés dans `regional-mandate-cutover-qualification.tar.gz`.
 
+### Résolution des citations nominatives d’avis HATVP
+
+Le corpus de prévisualisation contient 46 sujets projetés pour les avis de mobilité et une citation nominative publiable. Dans le plan initial, PostgreSQL vérifie les 46 sujets et 803 entrées du catalogue avant de retrouver la paire. La migration 367 sélectionne d’abord la référence publiée et le sujet de même nom. Ce plan vérifie une seule entrée du catalogue et les deux sujets de la paire. Sur deux lectures réchauffées dans la même session PostgreSQL, le temps passe de 9,634 s à 455 ms. Le rafraîchissement lit la vue une seule fois et reprend tous les candidats d’un titulaire affecté, y compris ceux d’un autre périmètre.
+
+La comparaison dans les deux sens retrouve la citation de l’avis 2023-232 par l’avis 2025-A-167, avec le même ancrage et les mêmes identifiants de preuve. Les retraits du PDF puis de l’observation nominative, testés séparément sur la copie intégrale, masquent la citation avec les deux versions de la vue. Après installation de la migration, un retrait par la CLI révoque la confirmation enregistrée. Les preuves d’identité de l’Assemblée et les tentatives d’analyse gardent leurs empreintes. [Migration 367](../backend/Canonical/Migrations/367_bound_named_document_citation_proof_selection.sql)
+
 ## Lot 5 — Auditions du Sénat
 
 Le lecteur courant a été rejoué sur les sommaires et annexes HTML officiels, avec les mêmes octets à chaque lecture. Le sommaire doit désigner l’annexe de la même édition. Le lecteur extrait ensuite les mentions de fonction et leur repère dans l’annexe.
@@ -1473,6 +1479,31 @@ L’import DILA admet 38 021 observations à partir de 28 885 entrées et 1�
 Pendant les lectures, une nouvelle preuve DILA répond 200, puis 200 depuis Redis et 404 après retrait par la CLI. La preuve témoin reste identique. Les 17 rapprochements Assemblée–DILA gardent leurs identités, leurs deux clés et leurs fonctions attestées. Deux repères DILA passent de `/service/7027` à `/service/7028` pour le même service dans l’archive. Les deux pièces restent visibles à leurs nouveaux repères dans le graphe. Un retrait ciblé après le palier masque l’une de ces preuves précédemment servies depuis Redis. La reconstruction DILA en 35,4 s conserve ce retrait et les 16 autres rapprochements sans nouvelle tentative OpenAI.
 
 Le CPU atteint 50 % sur les échantillons du poste et l’attente d’E/S 2 %. PostgreSQL compte au plus 15 sessions, dont 10 pour l’API et quatre pour le worker, et relève environ 8,4 Mio temporaires sans interblocage. Le relevé du RSS des processus reste à refaire. Ce palier couvre une édition DILA et un enrichissement archivé. Le débit quotidien de production et le recalcul sous des écritures plus fréquentes restent à mesurer.
+
+#### Paliers API seule sur le corpus après reprise du JORF
+
+La compilation Release de `6fc4758` a été exécutée sur une restauration du corpus de prévisualisation, avec le JORF en révision 10, Redis isolé et les statistiques PostgreSQL actualisées. Le scénario k6 habituel a couvert les dix parcours, dont une transition privée vers publique attestée. Les lectures de contrôle des dix routes ont répondu HTTP 200 avant les paliers. La période d’échauffement exclut les dix premières secondes. [Scénario k6](qualification-lectures.k6.js)
+
+| Utilisateurs | Durée | Réponses 200 | Réponses Redis | Réponses par seconde | Mesures par parcours après échauffement |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 60 s | 120 | 110 | 2,02 | 9 à 10 |
+| 100 | 120 s | 2 389 | 2 349 | 19,91 | 216 à 224 |
+| 500 | 90 s | 8 953 | 8 923 | 99,50 | 792 à 806 |
+
+| Lecture | 100 utilisateurs p50 / p95 / p99, en ms | 500 utilisateurs p50 / p95 / p99, en ms |
+| --- | ---: | ---: |
+| Fiche personne | 2 / 2 / 5 | 1 / 2 / 9 |
+| Fiche organisation | 2 / 2 / 15 | 1 / 2 / 6 |
+| Recherche textuelle | 2 / 2 / 20 | 1 / 2 / 4 |
+| Chronologie professionnelle | 2 / 2 / 46 | 1 / 2 / 3 |
+| Relations directes | 2 / 3 / 32 | 1 / 2 / 3 |
+| Expansion bornée | 2 / 3 / 63 | 1 / 2 / 7 |
+| Recherche multicritère | 48 / 189 / 230 | 11 / 43 / 67 |
+| Recherche de chemin | 2 / 3 / 33 | 1 / 2 / 9 |
+| Employeurs communs | 2 / 2 / 314 | 1 / 2 / 3 |
+| Transition privée vers publique | 2 / 3 / 234 | 1 / 2 / 54 |
+
+À 100 et 500 utilisateurs, les huit p95 restent sous leurs seuils et chaque route dépasse 200 mesures après échauffement. L’API atteint respectivement 195 et 216 Mio de RSS échantillonné. Les échantillons PostgreSQL comptent au plus trois et cinq sessions, sans attente de verrou. PostgreSQL n’ajoute aucun octet temporaire ni interblocage pendant les trois paliers. Le CPU moyen de l’hôte atteint respectivement 6,4 % et 6,6 %. Le nombre de tentatives d’analyse reste à 104. Le palier court de dix utilisateurs sert de comparaison initiale. La collecte, l’enrichissement et la projection simultanés relèvent des essais de charge combinée.
 
 ### Chiffres de couverture
 
