@@ -1764,6 +1764,27 @@ La révision DILA 2 reçoit son reçu après 86,056 s. Le retrait lancé pendant
 
 Le CPU de l’hôte atteint 21,7 % en moyenne et l’attente d’E/S 9 % au maximum. L’API utilise au plus cinq connexions PostgreSQL et 206 Mio de RSS. Le worker atteint quatre connexions et 203 Mio. L’outbox revient à zéro publication en attente, en échec ou sans reçu. Les 41 analyses du quotidien JORF restent différées et le nombre d’appels OpenAI est stable. Une requête de préparation des candidats est annulée à l’arrêt du worker, après le relevé de fin.
 
+#### Charge combinée prolongée à 10 utilisateurs sur la révision JORF 17
+
+Le rejeu de 19 minutes sert 2 258 réponses HTTP 200, dont 939 depuis Redis, à 1,98 réponse par seconde. Chaque lecture cumule de 223 à 226 mesures après les dix premières secondes. Les huit p95 satisfont leurs seuils.
+
+| Lecture | p50 / p95 / p99, en ms |
+| --- | ---: |
+| Fiche personne | 5 / 19 / 50 |
+| Fiche organisation | 4 / 19 / 22 |
+| Recherche textuelle | 18 / 32 / 37 |
+| Chronologie professionnelle | 49 / 86 / 112 |
+| Relations directes | 14 / 41 / 73 |
+| Expansion bornée | 55 / 89 / 183 |
+| Recherche multicritère | 117 / 195 / 285 |
+| Recherche de chemin | 27 / 50 / 173 |
+| Employeurs communs | 271 / 543 / 632 |
+| Transition privée vers publique | 132 / 353 / 422 |
+
+La révision DILA 2 reçoit son reçu après 82,114 s. Une nouvelle preuve répond 200, puis 200 depuis Redis. Le retrait la rend inaccessible en 32,07 s après lancement de la commande pendant les lectures. La preuve indépendante reste identique. Les contrôles retrouvent les 54 affectations réassociées dans les preuves nominales, les 44 lignes gouvernementales et les 41 588 décisions JORF.
+
+L’API atteint 209 Mio de RSS et quatre connexions PostgreSQL. Le worker atteint 256 Mio et deux connexions. Le CPU moyen de l’hôte est de 14,1 % et le pic d’attente d’E/S de 37 %. L’outbox retrouve un état sans envoi en attente, en échec ou sans reçu. Les 41 analyses du quotidien JORF restent différées et le nombre d’appels OpenAI est stable. La trace d’annulation SQL correspond à l’arrêt du worker après le relevé de fin.
+
 #### Lecture maximale du graphe après migration 376
 
 Le profil du graphe de l’établissement `ff407e1a-3723-82d7-8037-5e8d85cfa320` localise l’essentiel du coût au dernier niveau. Les trois premières lectures SQL prennent 363 ms. La lecture suivante développe 44 nœuds, renvoie 312 arêtes candidates et prend 2,31 s. Deux essais limitant la lecture anticipée à huit et seize nœuds retrouvent exactement le même graphe, avec des durées proches de la référence. Le profil de huit nœuds de ce niveau montre notamment le coût des recherches d’emplois parlementaires déclarés et des recherches de partenaires d’exclusion dans les preuves gouvernementales.
