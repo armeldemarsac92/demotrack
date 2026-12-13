@@ -16,6 +16,39 @@ public sealed class BercyBiographyConnectorTests
     private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
 
     [Fact]
+    public async Task CapturesOfficialNoticeOutsideTheLegacyHeadingWithOriginalParagraphNumbers()
+    {
+        var notice = Notice(1, "Archives", """
+            <p><strong>Le ministère annonce la composition du conseil.</strong></p>
+            <div hidden><p>Texte masqué.</p></div>
+            <p style="margin: 0cm 0cm 8pt; text-align: left">Alice Martin rejoint le conseil d’orientation le 1<sup>er</sup> mars.</p>
+            <p><u>Conseil scientifique</u><br>Renouvellement<img src="/portrait.jpg" alt="Portrait">Entrée en fonction<a href="mailto:contact@example.com">Contact presse</a>Calendrier</p>
+            <p style="margin: auto 0">Texte de présentation exclu.</p>
+            <p>Paragraphe avec <small>un élément hors liste</small>.</p>
+            """);
+        notice.Element("title")!.Value = "Conseil d’orientation &amp; nouvelles nominations";
+        var unrelated = Notice(2, "Archives", Appointment("Archives"));
+        unrelated.Elements("category").First().Value = "Actualité";
+        var connector = Connector(notice, unrelated);
+
+        var (publications, received) = await connector.CaptureAsync(CancellationToken.None);
+
+        Assert.Equal(2, received);
+        var publication = Assert.Single(publications);
+        Assert.Equal("1", publication.ExternalId);
+        Assert.Equal("https://presse.economie.gouv.fr/annonce-1/", publication.Url);
+        Assert.Equal("Conseil d'orientation & nouvelles nominations", publication.Title);
+        Assert.Equal(new DateTimeOffset(2025, 1, 2, 9, 0, 0, TimeSpan.FromHours(1)), publication.PublishedAt);
+        Assert.Matches("^[0-9a-f]{64}$", publication.Sha256);
+        Assert.Equal([
+            new BercyBiographyConnector.Paragraph(1, "Le ministère annonce la composition du conseil."),
+            new BercyBiographyConnector.Paragraph(3, "Alice Martin rejoint le conseil d'orientation le 1er mars."),
+            new BercyBiographyConnector.Paragraph(4, "Conseil scientifique\nRenouvellement\nEntrée en fonction\nCalendrier")
+        ], publication.Paragraphs);
+        await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public async Task ReadsDocumentedEmployersAndUsesTheSameKeyForAnAttestedAbbreviation()
     {
         var connector = Connector(
@@ -42,6 +75,8 @@ public sealed class BercyBiographyConnectorTests
     [InlineData("AT", "<p>Alice Martin est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025.</p>")]
     [InlineData("Paris", "<p>Alice Martin est nommée directrice générale de Atelier de la Transition (Paris) à compter du 3 janvier 2025.</p>")]
     [InlineData("Atelier de la Transition", "<p hidden>Alice Martin est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025.</p>")]
+    [InlineData("Atelier de la Transition", "<p style='margin: 0cm 0cm 8pt'>Alice Martin est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025.</p>")]
+    [InlineData("Atelier de la Transition", "<p><u>Alice Martin</u> est nommée directrice générale de Atelier de la Transition à compter du 3 janvier 2025.<br><a href='/contact/'>Contact</a></p>")]
     [InlineData("Atelier de la Transition", "<p>Alice Martin est nommée directrice générale de Atelier de la Transition.</p>")]
     [InlineData("Direction des estuaires et Institut des marais", "<p>Alice Martin est nommée directrice générale de Direction des estuaires et Institut des marais à compter du 3 janvier 2025.</p>")]
     [InlineData("ressources humaines", "<p>Alice Martin est nommée directrice générale de ressources humaines à compter du 3 janvier 2025.</p>")]

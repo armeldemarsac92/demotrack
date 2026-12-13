@@ -23,10 +23,36 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
     private const string Office = @"(?<role>direct(?:eur|rice)(?: général(?:e)?(?: adjoint(?:e)?)?)?) (?:de l'|de la |du |des |de |d')(?<organization>.+?)";
     private const string NamePart = @"\p{Lu}[\p{L}\p{M}]*(?:[-'][\p{L}\p{M}]+)*";
 
+    internal sealed record Publication(string ExternalId, string Url, string Title, DateTimeOffset PublishedAt,
+        string Sha256, IReadOnlyList<Paragraph> Paragraphs);
+
+    internal sealed record Paragraph(int Number, string Text);
+
     public async Task<BiographyCollection> ReadAsync(CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("biography.discover");
         activity?.SetTag("source", Source);
+        var items = await ReadItemsAsync(token);
+        var now = clock.GetUtcNow();
+        var profiles = items.Select(item => ReadAppointment(item, now)).OfType<BiographyProfile>().ToArray();
+        if (profiles.Length == 0 || profiles.Select(profile => profile.Id).Distinct().Count() != profiles.Length ||
+            profiles.Select(profile => PermalinkKey(profile.Document.Url)).Distinct().Count() != profiles.Length)
+        {
+            throw new InvalidDataException("Le flux de Bercy ne contient pas de nominations distinctes pouvant être vérifiées.");
+        }
+
+        activity?.SetTag("biography.notices", profiles.Length);
+        return new BiographyCollection(profiles, items.Length);
+    }
+
+    internal async Task<(IReadOnlyList<Publication> Publications, int Received)> CaptureAsync(CancellationToken token)
+    {
+        var items = await ReadItemsAsync(token);
+        return (items.Select(item => ReadPublication(item, ReadTitle(item), legacy: false)).OfType<Publication>().ToArray(), items.Length);
+    }
+
+    private async Task<XElement[]> ReadItemsAsync(CancellationToken token)
+    {
         using var client = clients.CreateClient(Source);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -53,16 +79,7 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
             throw new InvalidDataException("Le flux de nominations de Bercy a un format inattendu.");
         }
 
-        var now = clock.GetUtcNow();
-        var profiles = items.Select(item => ReadAppointment(item, now)).OfType<BiographyProfile>().ToArray();
-        if (profiles.Length == 0 || profiles.Select(profile => profile.Id).Distinct().Count() != profiles.Length ||
-            profiles.Select(profile => PermalinkKey(profile.Document.Url)).Distinct().Count() != profiles.Length)
-        {
-            throw new InvalidDataException("Le flux de Bercy ne contient pas de nominations distinctes pouvant être vérifiées.");
-        }
-
-        activity?.SetTag("biography.notices", profiles.Length);
-        return new BiographyCollection(profiles, items.Length);
+        return items;
     }
 
     internal static string PublicationKey(string externalId) => Digest(externalId);
@@ -71,25 +88,37 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
 
     private static string Digest(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    private static BiographyProfile? ReadAppointment(XElement item, DateTimeOffset now)
+    private static string ReadTitle(XElement item) => Normalize(WebUtility.HtmlDecode((string?)item.Element("title") ?? ""));
+
+    private static Publication? ReadPublication(XElement item, string title, bool legacy)
     {
         var categories = item.Elements("category").Select(category => category.Value).ToArray();
         var guid = PostGuid().Match((string?)item.Element("guid") ?? "");
         var link = (string?)item.Element("link") ?? "";
-        var title = Normalize(WebUtility.HtmlDecode((string?)item.Element("title") ?? ""));
-        var heading = AppointmentHeading().Match(title);
         if (!categories.Contains("Nomination") || !categories.Contains("Communiqué de presse") || !guid.Success ||
-            !PostLink().IsMatch(link) || !heading.Success ||
+            !PostLink().IsMatch(link) ||
             !DateTimeOffset.TryParse((string?)item.Element("pubDate"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var publication))
         {
             return null;
         }
 
+        var content = (string?)item.Element(Content + "encoded") ?? "";
+        // The feed item digest covers its XML representation.
+        return new Publication(guid.Groups[1].Value, link, title, publication,
+            Digest(item.ToString(SaveOptions.DisableFormatting)), ReadEditorialParagraphs(content, legacy));
+    }
+
+    private static BiographyProfile? ReadAppointment(XElement item, DateTimeOffset now)
+    {
+        var title = ReadTitle(item);
+        var heading = AppointmentHeading().Match(title);
+        if (!heading.Success || ReadPublication(item, title, legacy: true) is not { } publication)
+            return null;
+
         var givenName = heading.Groups["given"].Value;
         var familyName = heading.Groups["family"].Value;
         var role = heading.Groups["role"].Value;
-        var content = (string?)item.Element(Content + "encoded") ?? "";
-        var paragraphs = ReadEditorialParagraphs(content).ToArray();
+        var paragraphs = publication.Paragraphs.Select(paragraph => paragraph.Text).ToArray();
         var clauses = paragraphs.SelectMany(paragraph => OfficialAppointment().Matches(paragraph))
             .Where(clause => clause.Success && JorfAppointmentEvidence.SameName(clause.Groups["name"].Value, $"{givenName} {familyName}") &&
                 string.Equals(clause.Groups["role"].Value, role, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -105,18 +134,18 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
 
         var dateText = clauses[0].Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal);
         if (!DateOnly.TryParseExact(dateText, "d MMMM yyyy", French, DateTimeStyles.None, out var date) ||
-            publication > now)
+            publication.PublishedAt > now)
         {
             return null;
         }
 
         var startsAt = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var externalId = guid.Groups[1].Value;
+        var externalId = publication.ExternalId;
         var id = $"bercy-nomination-{externalId}";
-        var publishedAt = publication.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var hash = Digest($"{title}\n{link}\n{publishedAt}\n{role}\n{organization}\n{startsAt}");
+        var publishedAt = publication.PublishedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var hash = Digest($"{publication.Title}\n{publication.Url}\n{publishedAt}\n{role}\n{organization}\n{startsAt}");
         var document = new SourceDocument($"{Source}:{id}:{hash}", Producer,
-            "Communiqués de nomination", externalId, link, title, now.ToString("O"), publishedAt, externalId, "", hash);
+            "Communiqués de nomination", externalId, publication.Url, publication.Title, now.ToString("O"), publishedAt, externalId, "", hash);
         var organizationId = Digest(organization.ToUpperInvariant());
         var publicEmployer = PublicOrganizationLabel().IsMatch(organization);
         var locator = organization == designation ? "Paragraphe de nomination du communiqué"
@@ -129,8 +158,7 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
         return new BiographyProfile(id, givenName, familyName, document, null, effective ? [position] : [])
         {
             PlannedPosition = effective ? null : position,
-            // The collected source is an RSS item. Its digest is for this XML representation.
-            EvidenceSha256 = Digest(item.ToString(SaveOptions.DisableFormatting))
+            EvidenceSha256 = publication.Sha256
         };
     }
 
@@ -157,7 +185,7 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
                 shortLabel, StringComparison.OrdinalIgnoreCase))?.Value.Trim();
     }
 
-    private static IEnumerable<string> ReadEditorialParagraphs(string content)
+    private static IReadOnlyList<Paragraph> ReadEditorialParagraphs(string content, bool legacy)
     {
         using var document = new HtmlParser().ParseDocument(content);
         if (document.QuerySelector("style, link[rel~=stylesheet]") is not null)
@@ -165,17 +193,34 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
             return [];
         }
 
-        // The feed publishes plain editorial paragraphs with typographic spans and emphasis.
-        // A paragraph with another kind of child is skipped as a whole to avoid joining clauses across removals.
-        return document.QuerySelectorAll("p").Where(paragraph =>
-            paragraph.Closest("[id], [class], [hidden], [aria-hidden], [inert], :not(html, body, div, p)") is null)
-            .Where(paragraph =>
-                !paragraph.QuerySelectorAll("*").Any(child => child.LocalName is not ("span" or "strong" or "em" or "b" or "i" or "sup")))
-            .Where(paragraph => !paragraph.QuerySelectorAll("*").Any(child => child.Matches("[id], [class], [hidden], [aria-hidden], [inert]")))
-            .Where(paragraph => AncestorsAndSelf(paragraph).Concat(paragraph.QuerySelectorAll("[style]"))
-                .SelectMany(element => (element.GetAttribute("style") ?? "").Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                .All(declaration => TypographicStyle().IsMatch(declaration)))
-            .Select(paragraph => Normalize(paragraph.TextContent)).ToArray();
+        var paragraphs = document.QuerySelectorAll("p");
+        var editorial = new List<Paragraph>();
+        for (var index = 0; index < paragraphs.Length; index++)
+        {
+            var paragraph = paragraphs[index];
+            if (paragraph.Closest("[id], [class], [hidden], [aria-hidden], [inert], :not(html, body, div, p)") is null
+                && paragraph.QuerySelectorAll("*").All(child =>
+                    child.LocalName is "span" or "strong" or "em" or "b" or "i" or "sup" ||
+                    !legacy && child.LocalName is "u" or "br" or "img" or "a")
+                && !paragraph.QuerySelectorAll("*").Any(child => child.Matches("[id], [class], [hidden], [aria-hidden], [inert]"))
+                && AncestorsAndSelf(paragraph).Concat(paragraph.QuerySelectorAll("[style]"))
+                    .SelectMany(element => (element.GetAttribute("style") ?? "").Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    .All(declaration => TypographicStyle().IsMatch(declaration) || !legacy && MarginShorthand().IsMatch(declaration)))
+            {
+                if (!legacy)
+                {
+                    // A marker unavailable in RSS XML keeps the plain text on either side separate.
+                    foreach (var boundary in paragraph.QuerySelectorAll("br, img, a"))
+                        boundary.Parent?.ReplaceChild(document.CreateTextNode("\0"), boundary);
+                }
+
+                var text = legacy ? Normalize(paragraph.TextContent) : string.Join('\n', paragraph.TextContent.Split('\0')
+                    .Select(Normalize).Where(segment => segment.Length != 0));
+                editorial.Add(new Paragraph(index + 1, text));
+            }
+        }
+
+        return editorial;
     }
 
     private static IEnumerable<AngleSharp.Dom.IElement> AncestorsAndSelf(AngleSharp.Dom.IElement element)
@@ -226,6 +271,10 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
         @"(?:margin|padding)(?:-(?:block-start|block-end|top|bottom|left|right))?\s*:\s*[0-9]{1,2}(?:\.[0-9]+)?(?:px|pt|cm|em|rem)?)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex TypographicStyle();
+
+    [GeneratedRegex(@"\Amargin\s*:\s*[0-9]{1,2}(?:\.[0-9]+)?(?:px|pt|cm|em|rem)?(?:\s+[0-9]{1,2}(?:\.[0-9]+)?(?:px|pt|cm|em|rem)?){1,3}\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex MarginShorthand();
 
     [GeneratedRegex(@"\s+", RegexOptions.None, 1000)]
     private static partial Regex Whitespace();
