@@ -1099,6 +1099,14 @@ La lecture en masse des preuves de relations et de décisions compte 411 884 o
 
 L’API rend les mêmes voisinages, la même pagination, les mêmes résultats de chemin et la même preuve témoin. L’expansion de 30 nœuds conserve ses 29 arêtes et sa troncature. L’expansion aux limites maximales renvoie encore 503. Le retrait réel d’un document régional dans la copie invalide la preuve mise en cache, sa fiche source et le voisinage dont la racine est portée par ce document. Les trois routes renvoient 404. La preuve témoin indépendante et les cinq rapprochements Assemblée–DILA restituent leurs preuves de référence après ce retrait.
 
+#### Résolution des alias d’une personne dans le graphe
+
+L’expansion maximale du conseil régional d’Île-de-France lit d’abord ses 294 arêtes. Les 30 requêtes suivantes reviennent vides, après avoir contrôlé les alias publics des 236 personnes. La migration 363 part des couples projetés vers la personne canonique et laisse le résolveur vérifier sa preuve publique. Lorsque des méthodes disposent d’une vue distincte pour les voisins, la requête conserve aussi leur contrôle.
+
+La comparaison sur les 1 557 personnes qui constituent une extrémité projetée retrouve exactement les 779 appartenances de référence. Elle prend 10,3 s après migration et 23,6 s sur la référence. Avec un délai de diagnostic étendu, le parcours maximal restitue les mêmes 237 nœuds et 294 arêtes, en 3,56–3,63 s après migration et 4,23–4,79 s sur la référence. Le délai public de deux secondes entraîne encore un HTTP 503 sur ce parcours. L’expansion de 30 nœuds, la pagination, les deux sens et les chemins avec ou sans résultat concordent. Les voisinages de personnes résolues par affiliation officielle et par citation nominale concordent également.
+
+Sur la copie intégrale, le retrait réel de l’observation qui corrobore un mandat régional retire cette preuve de la réponse servie jusque-là depuis Redis et détache l’alias du voisinage. La preuve principale, la preuve témoin indépendante et les deux preuves de chacun des cinq rapprochements Assemblée–DILA concordent après le retrait.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
