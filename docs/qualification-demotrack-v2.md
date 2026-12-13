@@ -358,6 +358,8 @@ Sur le corpus intégral, six paires avis HATVP–nomination portent un rejet ouv
 
 La question Decisions a porté sur « conseillère chargée des relations avec le Parlement » et « conseillère politique en charge des relations avec le Parlement », avec la mission et le périmètre génériques du cabinet ministériel. Les noms propres, les dates et les références du dossier sont restés dans PostgreSQL. Luna a donné une probabilité de 0,87 pour 0,0000347 USD. Les deux ordres et le rejeu sans clé retrouvent la même clé et la même tentative. Le résultat reste une proposition sémantique. Le registre conserve le motif de rejet et aucune arête publique n’est créée. Le journal parisien compte 3,630442 USD réglés et zéro réservation.
 
+La règle nominative distingue désormais l’écart d’intitulé après validation du cabinet signé. La migration 369 réinscrit les dossiers dont le rejet générique est encore ouvert dans la file de réexamen existante. Dans une transaction annulée sur le corpus complet, la migration a ciblé cinq dossiers et conservé les autres entrées de la file. Le réexamen a enregistré un seul motif d’ambiguïté d’intitulé et conservé les cinq rejets documentaires ainsi que l’empreinte des preuves nominatives publiques.
+
 ## Lot 3 — Préparation des candidats sur corpus complet
 
 Le journal et la trace d’origine attestent une expiration dans la résolution nominale lors du rejeu du stock JORF. Une copie isolée sur couche d’écriture en mémoire a confirmé une révision 9 publiée et la présence des lots 9 et 10. Les files de réexamen observées dans cet état étaient vides. Les 7 457 réexamens du journal historique demandent donc une reproduction spécifique.

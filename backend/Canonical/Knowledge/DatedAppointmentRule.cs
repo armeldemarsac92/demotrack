@@ -42,8 +42,9 @@ internal static partial class DatedAppointmentRule
             if (appointment.ContextExcerpt is not null || appointment.ContextLocator is not null
                 || JorfConnector.IsMixedCabinetAppointmentTitle(appointment.Title) || CabinetRequiringIssuer().IsMatch(organization))
             {
-                usesCabinetSignature = SignedCabinetAppointmentMatches(appointment, claimedRole);
-                return usesCabinetSignature ? null : AppointmentRejectionReason.UnverifiedSignedCabinetAppointment;
+                var rejection = SignedCabinetAppointmentRejectionReason(appointment, claimedRole, organization);
+                usesCabinetSignature = rejection is null;
+                return rejection;
             }
         }
 
@@ -113,13 +114,14 @@ internal static partial class DatedAppointmentRule
             : candidate.GovernmentActSilent && fact.EffectiveAt is null && signedOn == candidate.ClaimedStart;
     }
 
-    private static bool SignedCabinetAppointmentMatches(DatedAppointmentCandidate candidate, string claimedRole)
+    private static AppointmentRejectionReason? SignedCabinetAppointmentRejectionReason(
+        DatedAppointmentCandidate candidate, string claimedRole, string organization)
     {
         if (candidate.EffectiveOn != candidate.ClaimedStart || candidate.SignedOn is not { } signedOn
             || signedOn > candidate.PublishedOn || candidate.AuthorityExcerpt is not { } authority
             || candidate.SignatureExcerpt is not { } signature || !HasCabinetLocators(candidate))
         {
-            return false;
+            return AppointmentRejectionReason.UnverifiedSignedCabinetAppointment;
         }
 
         var parsed = candidate.ContextExcerpt is { } heading
@@ -132,18 +134,18 @@ internal static partial class DatedAppointmentRule
             || !JorfAppointmentEvidence.SameName(candidate.SubjectName, appointment.PersonName)
             || JorfConnector.ReadCabinetSignatory(authority, signature) is not { } signatory
             || signatory.SignedOn != signedOn
-            || !JorfConnector.SameCabinetAuthorityRole(appointment.AuthorityRole, signatory.AuthorityRole))
+            || !JorfConnector.SameCabinetAuthorityRole(appointment.AuthorityRole, signatory.AuthorityRole)
+            || !MatchesCabinetOffice(candidate.ClaimedOrganization, signatory))
         {
-            return false;
+            return AppointmentRejectionReason.UnverifiedSignedCabinetAppointment;
         }
 
-        if (!MatchesCabinetOffice(candidate.ClaimedOrganization, signatory))
-        {
-            return false;
-        }
+        return MatchesCabinetRole(claimedRole, ObservationNames.Normalize(appointment.Role), organization)
+            ? null : AppointmentRejectionReason.UnresolvedCabinetRole;
+    }
 
-        var officialRole = ObservationNames.Normalize(appointment.Role);
-        var organization = ObservationNames.Normalize(candidate.ClaimedOrganization);
+    private static bool MatchesCabinetRole(string claimedRole, string officialRole, string organization)
+    {
         var cabinetScope = " au sein du " + organization;
         var claimedTitle = claimedRole.EndsWith(cabinetScope, StringComparison.Ordinal)
             ? claimedRole[..^cabinetScope.Length] : claimedRole;

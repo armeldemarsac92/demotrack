@@ -13,7 +13,8 @@ internal enum AppointmentRejectionReason
     UnidentifiedCabinet,
     UnverifiedSignedCabinetAppointment,
     UnverifiedGovernmentAppointment,
-    UncorroboratedAppointment
+    UncorroboratedAppointment,
+    UnresolvedCabinetRole
 }
 
 internal static class NominalIdentityResolution

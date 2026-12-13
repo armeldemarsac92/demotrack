@@ -393,11 +393,19 @@ public sealed class DatedAppointmentRuleTests
             Excerpt = "M. Camille ROBIN, chef de cabinet en charge des relations institutionnelles, à compter du 8 janvier 2025."
         };
 
-        Assert.True(DatedAppointmentRule.Corroborates(nomination));
-        Assert.False(DatedAppointmentRule.Corroborates(nomination with
+        Assert.Null(DatedAppointmentRule.RejectionReason(nomination, out var usesCabinetSignature));
+        Assert.True(usesCabinetSignature);
+
+        var unresolved = nomination with
         {
             ClaimedRole = "chef de cabinet chargé des relations territoriales"
-        }));
+        };
+        Assert.Equal(AppointmentRejectionReason.UnresolvedCabinetRole,
+            DatedAppointmentRule.RejectionReason(unresolved, out usesCabinetSignature));
+        Assert.False(usesCabinetSignature);
+        Assert.Equal(AppointmentRejectionReason.UnverifiedSignedCabinetAppointment,
+            DatedAppointmentRule.RejectionReason(unresolved with { SignatureLocator = null }, out usesCabinetSignature));
+        Assert.False(usesCabinetSignature);
 
         const string organization = "cabinet du ministre délégué chargé de l’aménagement";
         var cessation = nomination with
