@@ -975,6 +975,14 @@ L’import ciblé du stock DILA retrouve à l’octet près les 298 requêtes co
 
 Dans une transaction annulée, le retrait d’une délégation par sa clé historique et le retrait d’un article de maintien masquent exactement les deux décisions visées. La nomination indépendante reste visible. L’API et le frontend affichent une délégation issue de la liste des 38 bénéficiaires et le maintien daté du 31 janvier 2026. [Délégations](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000036970375) · [Maintien en détachement](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000054269137)
 
+### Décrets de nomination et de composition du Gouvernement
+
+Le stock officiel du 8 novembre contient 274 décisions gouvernementales déjà publiées sur 48 articles appartenant à 44 décrets. Les deux revues à l’aveugle couvrent tous les articles de ces décrets, soit 137 articles et 852 segments natifs. Elles retrouvent les 274 nominations historiques et relèvent 255 nominations et 16 fins de fonctions supplémentaires. Les 48 articles sans décision sont inclus dans la comparaison.
+
+Terra en raisonnement élevé retrouve les 529 nominations et les 16 fins de fonctions par titulaire, décision, date d’effet et segment. Le décodeur institutionnel retrouve les 274 identifiants historiques avec leurs citations, localisateurs et dates. Parmi les 85 variantes d’intitulé, 84 portent sur la typographie. Dans l’autre cas, l’intitulé rattache le haut-commissaire à la même ministre que la phrase de délégation publiée. Les 137 réponses sont conservées avec leurs requêtes et leurs empreintes. Elles coûtent 0,368642 USD. Le registre parisien totalise 4,4307097 USD réglés et zéro réservation. [Décret du 3 septembre 2019](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000039025449)
+
+La prévisualisation avant bascule conserve onze preuves de rapprochement gouvernemental et vingt-deux lignes de liaison nominative. L’API restitue les huit décisions distinctes qui soutiennent ces preuves. Dans une transaction annulée, le retrait d’un article a masqué ses deux preuves et préservé les neuf autres.
+
 ### BODACC — Lecture des mentions d’administration
 
 Sept fragments d’avis concernant des personnes morales couvrent trois paires de mentions concordantes et un départ. Le lecteur actuel vérifie les sept fragments quand il reçoit le titulaire et la fonction. Sol en raisonnement élevé extrait les sept faits, avec les citations littérales et les dates de publication. Il distingue le départ des mentions en cours, retrouve les deux dates de modification et relève onze intitulés dans les sept faits. La réponse ne fournit aucune date d’effet dépourvue d’indication dans le document.
