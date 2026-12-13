@@ -1683,6 +1683,33 @@ Pendant les lectures, le lot DILA admet 38 021 observations et reçoit son re�
 
 L’API atteint 213 Mio de RSS et le worker 184 Mio en charge combinée. Le CPU moyen du poste atteint 16,8 % et le pic d’attente d’E/S 3 %. PostgreSQL ajoute 8,4 Mio temporaires sans interblocage ni attente de verrou échantillonnée.
 
+#### Rejeu avec la révision JORF 17 et la migration 375
+
+Le commit `6e1b23f` est rejoué sur une copie intégrale de la prévisualisation, avec la révision JORF 17, les 41 588 décisions publiques et la migration 375. L’instance PostgreSQL 18 et Redis sont dédiés au rejeu. Le scénario k6 garde ses dix lectures et son intervalle de 3 à 7 s. Les percentiles excluent les dix premières secondes. L’API dispose d’un pool de 32 connexions, de 16 lectures actives et de quatre places en attente.
+
+| Utilisateurs | Durée | HTTP 200 | Servies par Redis | Mesures par lecture après échauffement | Débit servi |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 60 s | 121 | 110 | 9–11 | 2,02/s |
+| 100 | 120 s | 2 385 | 2 350 | 216–224 | 19,88/s |
+| 500 | 90 s | 8 953 | 8 923 | 792–805 | 99,48/s |
+
+| Lecture | 100 utilisateurs p50 / p95 / p99, en ms | 500 utilisateurs p50 / p95 / p99, en ms |
+| --- | ---: | ---: |
+| Fiche personne | 2 / 3 / 24 | 2 / 3 / 10 |
+| Fiche organisation | 2 / 4 / 16 | 2 / 3 / 8 |
+| Recherche textuelle | 2 / 3 / 18 | 2 / 3 / 37 |
+| Chronologie professionnelle | 2 / 3 / 55 | 2 / 3 / 4 |
+| Relations directes | 2 / 3 / 31 | 2 / 3 / 9 |
+| Expansion bornée | 2 / 3 / 51 | 2 / 3 / 4 |
+| Recherche multicritère | 49 / 177 / 230 | 13 / 47 / 78 |
+| Recherche de chemin | 2 / 3 / 26 | 2 / 3 / 10 |
+| Employeurs communs | 2 / 3 / 462 | 2 / 3 / 246 |
+| Transition privée vers publique | 2 / 3 / 205 | 2 / 3 / 293 |
+
+Les paliers API seule à 100 et 500 utilisateurs respectent les huit objectifs de p95 et le minimum de 200 mesures par lecture. Les trois paliers ne déclenchent aucun appel OpenAI ni interblocage. Le CPU moyen de l’hôte est de 6,3 %, 6,0 % et 8,0 % et le pic d’attente d’E/S de 1 %, 0 % et 1 %. Le RSS maximal échantillonné de l’API atteint 156, 183 et 203 Mio. PostgreSQL compte au plus deux, trois et sept connexions API, sans attente de verrou échantillonnée.
+
+La sonde distincte de l’établissement `ff407e1a-3723-82d7-8037-5e8d85cfa320` aux limites maximales de quatre niveaux, 256 nœuds et 1 000 arêtes renvoie HTTP 503 en environ deux secondes. L’expansion bornée à 30 nœuds passe dans le scénario chronométré. Le palier de 60 s à dix utilisateurs sert de comparaison et le palier prolongé est requis pour atteindre le volume de mesures.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
