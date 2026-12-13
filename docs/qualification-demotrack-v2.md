@@ -125,3 +125,136 @@ Sur le dernier SHA de code fusionné, reprendre k6 à 10, 100 puis 500 utilisate
 Inclure employeurs communs et transitions dans les mesures et les erreurs. Ajouter clés diversifiées, forts degrés et parcours jusqu’à la preuve. Distinguer erreurs et dégradations sous HTTP 200. Comparer une et deux instances à plafond SQL total égal et contrôler l’admission HTTP globale. Relever latences par route, débit, SQL, CPU, âge des travaux et rattrapage. Créer puis révoquer une arête en charge, vérifier progression, reçus et retour des files au niveau initial.
 
 La PR 19 est uniquement documentaire. Y réunir corpus, paramètres, seuils et écarts, PR et SHA intégrés, découvertes, preuve de modularité, résultats des sept lots et bilan net des suppressions. En cas d’échec, corriger la cause séparément puis requalifier le code final. Vérifier après fusion que le code qualifié est inchangé.
+
+## 02 · Référence du 14 décembre 2026
+
+**Point de départ de la comparaison** — `8a157cde241d40693d036e68b6b40e451add07ba`. Le chemin PostgreSQL intégré sait relire en privé deux familles d’archives. L’admission des réponses relues et leur publication restent à qualifier. Les contrôles ci-dessous sont locaux, sur PostgreSQL 18.7. Aucun service en exploitation n’a été modifié.
+
+### Résultats intégrés depuis l’inventaire
+
+| Étape | Preuve sur main | Résultat observé |
+|---|---|---|
+| 00 | [#85 · `45b4c04`](https://github.com/armeldemarsac92/demotrack/pull/85#issuecomment-7681361749) | Inventaire et comparaison des deux historiques, sans changement applicatif. |
+| 01.01 | [#86 · `a50e84c`](https://github.com/armeldemarsac92/demotrack/pull/86#issuecomment-7681528362) | Échec tardif de l’outbox, aucun lot ni événement orphelin. |
+| 01.02 | [#87 · `a837df8`](https://github.com/armeldemarsac92/demotrack/pull/87#issuecomment-7681666720) | Double livraison, un seul effet avec reçu. L’ancienne révision ne remplace pas la courante. |
+| 01.03 | [#88 · `5570393`](https://github.com/armeldemarsac92/demotrack/pull/88#issuecomment-7681804398) | Fiche et preuve HTTP, retrait puis 404 maintenu après reconstruction. |
+| 01.04 | [#89 · `5b13532`](https://github.com/armeldemarsac92/demotrack/pull/89#issuecomment-7681977257) | Deux demandes simulées de 0,40 USD à 9,40 engagés, une seule réservation. Reprise locale sans nouvelle dépense. |
+| 01.05 | [#90 · `730cb40`](https://github.com/armeldemarsac92/demotrack/pull/90#issuecomment-7682112444) | PostgreSQL et RabbitMQ isolés, bout en bout avec API, retrait, reconstruction et reprise des erreurs. |
+| 01.06 | [#91 · `aaf6956`](https://github.com/armeldemarsac92/demotrack/pull/91#issuecomment-7682382492) | 40 réponses et 314 observations privées relues. Retrait par clé héritée et effacement vérifiés. |
+| 01.07 | [#92 · `8a157cd`](https://github.com/armeldemarsac92/demotrack/pull/92#issuecomment-7682623446) | 13 annexes et 338 affiliations citées, dont 108 sans date d’audition. Couverture retirée, réponse effacée. |
+
+### Pièces, droits et séparation
+
+La qualification privée réutilise les seules éditions vérifiées. Garder les PDF, textes, titulaires, URL individuelles, annotations et réponses hors du dépôt. Toute référence publique exige des droits de diffusion propres à la pièce et au passage. La [HATVP](https://www.hatvp.fr/mentions-legales/) exige l’intégrité, l’attribution et la mention de droits de reproduction réservés et strictement limités. Utilisation non commerciale. Les transferts historiques des 40 avis se limitent à 155 extraits professionnels. Les 113 plages proposées pour la comparaison publique ne valent pas autorisation de publier. Les 40 demandes ont `store=false`. Aucune transmission externe de contenu ni nouvelle dépense en 02.
+
+Le [lecteur 41](https://github.com/armeldemarsac92/demotrack/tree/8dcd189be621816a5f54166678d8b2bae0857897/backend) est figé au SHA de la PR 84 relevé en 00, hors de la compilation et de la publication de main. Son dernier changement est `5dc4dab`, sa première preuve de projection `cb3d062`. Les archives locales ci-dessous définissent les pièces et l’arbitrage. Pour vérifier une série, trier ses SHA-256 de PDF en ordre ordinal, un par ligne en minuscules, conserver les répétitions, terminer chaque ligne par LF et calculer SHA-256 sur les octets UTF-8.
+
+| Série | Contenu et affectation | Empreinte de série |
+|---|---|---|
+| R · 12 | Régressions du lecteur 41, ordre du manifeste `lecteur-41`, index initial par ordinal | `10fc17e48e46ae85114b81cd5c797db2b4dac4becfc43608d8a2bc95862d5c2b` |
+| E · 12 | Seconde lecture de développement, `echan-antecedents` | `508a387c75ca60431002d9993f7272c7b74789e9f829ecc34be9978af97ce022` |
+| P · 1 | Pilote 2024-A-184, quatre pages. Témoin de 03.01 et 03.02 | `04d8f1043cfa052e09ed27c17e74456c407645d0a3dbd10385966ad58605c17d` |
+| C · 8 | Calibration du réglage par attribut uniquement | `6410810af4168060ccf06f5eda95d77b3994661d20c5360c95e148a2a9bba5e0` |
+| T · 32 | Test aveugle historique de Sol, intégralité conservée pour réplication | `3af0f235302fb7c875230d15aa4b374eed6df4b306b67e6546ffc9e370cfd7e0` |
+| T hors recoupements · 30 | T sans T04 et T18 | `da855f2523c4f298eafeee8f21c9b052251cc9cc6106206a10dc18fe878c9c62` |
+| T hors développement · 28 | Série précédente sans T05 et T08, les deux cabinets admis sur le pilote | `ce4d5355635f9c40dcbf83afcc9050f7a232db02969b3fb683f6ec82fbddde3e` |
+| Réserve · 8 | Lignes `partition=reserve` de `candidate-frame.tsv`, hors réglage et sans relecture | `917c352173d2120d96cdd9961e420d86b0555bedf628deb8268f18dace53a3dc` |
+
+**Deux recoupements dans le test historique.** Numéroter C et T à partir de 01 par ordre numérique croissant des clés de chaque `answer-key.json`. T04 a déjà servi en R et T18 en E. Les empreintes identiques et les titulaires concordent, même quand les numéros diffèrent. Comparaison avec les 25 témoins connus et 160 autres empreintes de collecte ou calibration. Les 48 titulaires du tirage ont des noms normalisés distincts dans le catalogue. La réserve est disjointe des pièces et des titulaires comparables. Aucun rattachement antérieur sur les deux copies par empreinte, identifiant d’avis ou numéro. Conserver cette réserve fermée, sans en déduire un droit de transfert.
+
+T05 et T08 sont les dossiers 2025-229 et 2025-A-256, à isoler pour les régressions. Les 28 autres ont déjà des résultats historiques. Il s’agit d’un rejeu avec paramètres figés. Une nouvelle mesure aveugle exige des pièces et annotations tenues à l’écart du réglage. Ne jamais calibrer sur T.
+
+**Producteur réservé à 11.01.** [Région Bretagne, annuaire des élus 2015–2021](https://www.data.gouv.fr/datasets/annuaire-des-elu-e-s-2015-2021), Licence Ouverte 2.0, [ressource CSV du 2 juillet 2021](https://www.data.gouv.fr/api/1/datasets/r/08c9533c-474f-45b9-9684-1fbedcd6b681), 29 221 octets, SHA-256 `d752b76ecaaca4926c1152186e97dca42d842f5f70393b4d2a0ba1648d9a0bc9`. Contrat existant de mandat régional. Le relevé se limite à la licence, aux métadonnées et au condensat du flux. Aucun usage des lignes pour concevoir le moteur. Aucun lien au jeu ni à son portail dans le backend, les tests et les documents des trois SHA. Retenir uniquement mandat, titulaire, autorité, période attestée et référence. Exclure les appartenances politiques. En cas de changement d’octets, ne pas substituer silencieusement une autre édition.
+
+### Reproduire les entrées et le verdict
+
+- Extraire `git archive 8dcd189 -- backend/` dans un répertoire séparé. Vérifier les 472 blobs par rapport à l’arbre Git. Compiler en Release avec .NET 10 et PdfPig 0.1.16. Dans un processus hors publication, ouvrir les PDF strictement et appeler `HatvpMobilityOpinionConnector.Extract` avec la première page et le rappel des suivantes, puis `HatvpMobilityOpinionObservations.BuildSnapshot`. Même extraction `ContentOrderTextExtractor.GetText(page, true)` pour chaque page. Aucun hôte historique en écriture.
+- Joindre `hatvp-known-development.tsv` à l’index original par empreinte et ordinal. Vérifier ensemble numéro intégral, date et URL du catalogue. R05 et R06 désignent deux autres décisions si on enlève « -A- ». Le premier essai perdait deux fonctions et un projet. Seule l’exclusion de doublons peut utiliser la forme abrégée. En E, une URL homonyme a livré un PDF d’empreinte différente, écarté avant traitement.
+- Joindre `candidate-frame.tsv` à `intake.tsv` par `observation`. Les 40 entrées concordent avec le catalogue. Vérifier les octets du PDF, puis chaque ligne de `input.excerpts` à sa page et son décalage UTF-8. 158 pages, 494 lignes identiques. Les 585 références de ligne des 146 positions se résolvent, sans identifiant ambigu dans une réponse. Une référence localisable ne garantit pas la justesse du rôle.
+- Utiliser la double annotation et l’arbitrage figés avant les appels (`fb479c1`, `1eaa24d`). Sur 155 épisodes locaux, 101 terminés, 9 en cours, 6 exercices sans continuité établie, 38 projets et un cas ambigu. Dans `common-scope-final.tsv`, garder les 148 épisodes `supported` pour la comparaison à pièces constantes, dont 110 exercices et 38 projets. Six absents et un partiel restent dans le bilan local.
+- Relier `reader41-match.tsv` et les `review-*.tsv` décodés par les clés de chaque groupe. Une ligne exacte exige `correct` et l’épisode attendu. Dédupliquer par pièce et ordinal arbitré du tuple titulaire, rôle, organisme, modalité, période. Une incertitude compte dans les propositions et hors des exactes. Un avis muet reste au dénominateur. Les copies entre séries ne s’additionnent jamais.
+
+| Archive privée de référence | SHA-256 du fichier compressé |
+|---|---|
+| `hatvp-comparison-intake.tar.gz` | `219ba093df09a2cfc2d414421a4dc98cbc3b441383808cf70aff6caea9233aa7` |
+| `hatvp-compact-independent-frame.tar.gz` | `6782273fdb4d0e8be71e6d3329713e3f64981c183e1712d4004e999dc4226c0c` |
+| `hatvp-compact-independent-reference.tar.gz` | `496b0095ad872ace09b52a9485ca37ab77bbca914f947b750951d2424770bd5b` |
+| `hatvp-compact-independent-intake.tar.gz` | `bb1b1b280ad2b954af7910eef18d29fe2a6c7f4cf074e8562489995e6c66f985` |
+| `hatvp-field-evidence-qualification.tar.gz` | `618ceab7fd69788fbe528801e4fc1d8459c3916b4726ac90572c9e71721e58ca` |
+| `hatvp-field-evidence-holdout.tar.gz` | `b81c51940981e2ea25a7a9c67ad0e2990de9d4055cfc1e23405d81642a5059f9` |
+
+Pour identifier le rejeu payé, appliquer le même tri et le même hachage à `SHA_document|SHA_requête|SHA_réponse`, une ligne par rattachement, à partir de `knowledge.document_analysis_binding` et `knowledge.document_analysis_attempt`. Hacher les chaînes exactes, avant décodage. Mobilité p10, schéma 9, `e190055857e1911cb43420f9adb5caa54cecd906370cec9470ac04cb8cf4d65e` pour les 40 réponses. Pour le Sénat v3, retenir les réponses non retirées dont la demande et le rattachement partagent révision et génération, avec le lot admis à la révision courante de la portée. Deux sélections de 13 annexes partagent 10 triplets identiques.
+
+| Sélection Sénat | Empreinte de série | Contrôle |
+|---|---|---|
+| Pilote, mode manuel | `1ec9e0fba27ad803022764b7df237c50e4686cc5dac5508afd102141de35fce7` | Rejeu C# chronométré et décompte des 338 affiliations |
+| Stock protégé, mode catalogue | `90420d9491515c4091a41ce6ba8d723e2eced6ffa35cbdbc13be858b964150d7` | Éligibilité SQL et exclusion des trois autres rattachements retirés |
+
+### Mesure initiale
+
+| Série | Épisodes | Lecteur 41 exacts / proposés | Avis muets 41 | Sol exacts / proposés | Erreurs / incertitudes Sol | Gagnés / perdus parmi les exacts | Coût historique USD |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| C | 34 | 2 / 2 | 7 | 34 / 35 | 0 / 1 | 32 / 0 | 0,337250 |
+| T historique | 114 | 19 / 20 | 20 | 101 / 111 | 9 / 1 | 82 / 0 | 1,200738 |
+| T hors recoupements | 106 | 17 / 18 | 20 | 93 / 103 | 9 / 1 | 76 / 0 | 1,122298 |
+| T hors développement | 102 | 17 / 18 | 18 | 90 / 99 | 8 / 1 | 73 / 0 | 1,056794 |
+| C et T | 148 | 21 / 22 | 27 | 135 / 146 | 9 / 2 | 114 / 0 | 1,537988 |
+
+Les trois lignes T sont emboîtées. Sur les 28 pièces hors développement, la précision et le rappel stricts sont respectivement de 94,44 % et 16,67 % pour le lecteur 41, de 90,91 % et 88,24 % pour Sol. La comparaison porte sur les propositions. Sur C et T, le lecteur 41 extrait 16 fonctions terminées et 6 projets. Une position fixe deux bornes injustifiées. Sol propose 108 exercices et 38 projets. Les 40 lots de proposition du pilote restent restreints, sans événement. Deux admissions distinctes ont chacune une fonction et un projet. Refaire la comparaison jusqu’aux arêtes en 03.03 puis avec le jugement de sens en 07.
+
+**Régressions relues.** R fournit 15 fonctions terminées et un projet sur 50 pages. Seize localisateurs et aucun projet public. E fournit 14 fonctions, zéro projet sur 48 pages. P fournit une fonction terminée et un projet restreint. Aucun PDF au contenu différent n’a été compté. Les 22 interruptions de connexion lors de la récupération de C et T ont été reprises uniquement sur les fichiers manquants. Conserver les échecs de collecte séparés des 27 avis muets du lecteur.
+
+**Temps et coûts.** En série, hors transport, de l’ouverture PDF au mapping, R prend 1,040 s et C + T 2,229 s cumulées. Le p95 par rang supérieur de C + T est 129,770 ms, démarrages à froid compris. La campagne Sol historique T indique 26,927 s de médiane et 44,309 s au p95 par commande, jusqu’à quatre en parallèle. Les 40 usages archivés totalisent 328 134 tokens d’entrée, aucun en cache et 88 172 de sortie, dont 34 204 de raisonnement. Relecture locale sur main à partir des réponses du pilote, une passe, du contrôle du bail aux objets décodés, premier appel inclus. Mobilité 40/40 en 834 ms, p50 17,240 et p95 22,859 ms. Sénat 13/13 en 327 ms, p50 20,563 et p95 83,686 ms. Zéro nouveau transfert et coût marginal fournisseur nul. La collecte, le temps fournisseur et la relecture ont des bornes différentes.
+
+### États de départ et preuves
+
+Base vide sur `8a157cd`, huit migrations, aucune édition de mobilité ou du Sénat. Copie longue arrêtée au 13 décembre 2026, 2 108 documents de 31 sources, 1 456 empreintes distinctes, 907 lots avec événement et reçu, 1 927 852 observations dont 76 restreintes, 24 retraits. Son empreinte documentaire est `314ffe34ded3e582e6cdb63d9107e25602e3359dc134a7f0482ad3656602dba5`, même protocole appliqué à `source|sha256` par ligne d’`ingestion.document`. Cette copie contient des lecteurs de mobilité allant jusqu’à 37. Le témoin 41 est rejoué séparément.
+
+| État protégé | Portées acceptées et projetées au même numéro | Positions brutes | Projetées | Visibles avec localisateur | Projets privés |
+|---|---:|---:|---:|---:|---:|
+| Stock · mobilité | 165 | 89 | 66 | 66 | 23 |
+| Stock · Sénat | 16 | 441 | 441 | 433 | 0 |
+| Pilote · mobilité | 3 | 6 | 3 | 3 | 3 |
+| Pilote · Sénat | 2 | 35 | 35 | 35 | 0 |
+
+Joindre `ingestion.source_scope` et `knowledge.scope_projection` sur source, portée et révision, puis lot, document et `ingestion.position_observation`. Vérifier le reçu par `events.event_journal.import_id` et `events.consumer_receipts.event_id`. Sur les clés de `knowledge.position`, vérifier `read_model.projected_position` puis `read_model.position` par observation, personne et organisme ensemble, avec un accès latéral limité à une ligne. Le contrôle par identifiant seul a expiré à 15 s. Le contrôle borné des deux sources a pris 1,357 s. Huit preuves du Sénat sont absentes d’`ingestion.public_observation`. Aucun projet ni soutien restreint visible. Sur le stock, 3 des 16 tentatives du Sénat ont été retirées. Sur le pilote, les 13 annexes admises relues donnent 338 affiliations citées, dont 108 sans date. Leur relecture privée dépend de l’édition acceptée. Le tableau des preuves requiert en plus une projection à jour. Les 2 portées du Sénat qui remplissent cette seconde condition ne coïncident avec aucune des 13 annexes rejouées.
+
+Conserver pour les contrôles suivants les états vierge, protégé et corrigé. Une sortie muette, illisible, tronquée ou refusée préserve l’édition licite. Une correction d’URL ou de contenu invalide la réponse dépassée. Le retrait d’un soutien conserve le fait encore prouvé. Le dernier retrait masque fiche, lien et preuve même après reconstruction. Distinguer une copie d’une corroboration indépendante, un homonyme d’un titulaire, une audition d’un mandat et un projet d’un exercice. Maintenir les témoins intersources et les cas 1 000, conflit officiel, 21 puis 20 définis en 00.
+
+### Périmètre fixe du décompte
+
+Compter les fichiers C# de production entiers de l’arbre Git, hors tests et sorties de compilation, une seule fois chacun, lignes physiques y compris commentaires. Les classes partielles de même nom sont comptées une fois. Les records sont séparés. Les ports sont les interfaces. Les quatre règles nommées sont `DatedAppointmentRule`, `NamedDocumentCitationRule`, `NominalDocumentRule` et `OfficialPositionAffiliationRule`. Compter aussi les attributs `GeneratedRegex` pour suivre les règles lexicales. Cette mesure de surface inclut les portions partagées des fichiers. L’absence d’une fonction sur main ne constitue pas une suppression qualifiée.
+
+| Base | Périmètre | Fichiers | Lignes | Classes | Records | Ports | Règles nommées | Regex générées |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `8dcd189` | Mobilité seule | 7 | 1 895 | 3 | 8 | 0 | 0 | 93 |
+| `76a62e0` | Mobilité seule | 8 | 1 246 | 8 | 29 | 0 | 0 | 2 |
+| `8a157cd` | Mobilité privée seule | 1 | 118 | 1 | 1 | 0 | 0 | 0 |
+| `8dcd189` | Trajet avec socle | 56 | 15 337 | 72 | 117 | 2 | 4 | 111 |
+| `76a62e0` | Trajet avec socle | 70 | 18 122 | 89 | 165 | 2 | 4 | 20 |
+| `8a157cd` | Trajet partiel avec socle | 20 | 2 447 | 18 | 26 | 0 | 0 | 2 |
+| `8dcd189` | Backend entier | 166 | 38 595 | 174 | 360 | 2 | 4 | 401 |
+| `76a62e0` | Backend entier | 196 | 46 071 | 204 | 509 | 2 | 4 | 260 |
+| `8a157cd` | Backend entier | 131 | 24 602 | 85 | 185 | 0 | 0 | 114 |
+
+Définir la mobilité par les noms de fichier commençant par `HatvpMobilityOpinion` ou `Mobility`. Ajouter les dossiers `Canonical/Knowledge` et `Canonical/Messaging`, puis les noms suivants sous `backend`, extension .cs omise. Inclure les remplaçants directs lors des bascules.
+
+```text
+CanonicalApi CanonicalCommands CanonicalGraphEvidence CanonicalGraphTraversal CanonicalOutputCache
+IEnrichmentProvider CanonicalCollectionWorker CanonicalCollectionOptions CollectionScheduleStore
+CollectionRateLimitHandler CanonicalImports CanonicalSnapshotSources PostgreSqlDateHandler
+PostgreSqlMigrator EthicsConnector EnrichmentQueue CanonicalEnrichment CanonicalHost CanonicalWorker
+CanonicalReads CanonicalPublicEvidence CanonicalGraphStore CanonicalGraphEndpoints CanonicalIdentityReads
+CanonicalPositionFactReads CanonicalPreventionReads CanonicalPreventionObservations Observations
+EvidenceSnapshotStore SnapshotStore ObservationStaging DocumentAnalysisStore DocumentResponsesRun
+OpenAiBudget ArchivedDocumentAnalysis PositionTypeCatalog IdentityEvidenceRecheckWorker
+CanonicalMaintenance Program Telemetry
+```
+
+**SQL installé.** Sur base neuve migrée, compter les vues et vues matérialisées de `pg_class`, les corps `pg_proc.prosrc` des fonctions et procédures et les déclencheurs non internes. Compter les lignes non vides de `pg_get_viewdef(oid, true)` et des corps, dans `ingestion`, `knowledge`, `events`, `operations` et `read_model`. Les fichiers de migration restent historiques et ne se cumulent pas avec les définitions actives.
+
+| Base vierge | Migrations | Vues / lignes | Fonctions et procédures / lignes | Déclencheurs |
+|---|---:|---:|---:|---:|
+| `8dcd189` | 303 | 162 / 3 986 | 263 / 6 268 | 53 |
+| `76a62e0` | 380 | 173 / 4 215 | 324 / 7 866 | 81 |
+| `8a157cd` | 8 | 6 / 115 | 13 / 142 | 6 |
