@@ -1710,6 +1710,31 @@ Les paliers API seule à 100 et 500 utilisateurs respectent les huit objectifs d
 
 La sonde distincte de l’établissement `ff407e1a-3723-82d7-8037-5e8d85cfa320` aux limites maximales de quatre niveaux, 256 nœuds et 1 000 arêtes renvoie HTTP 503 en environ deux secondes. L’expansion bornée à 30 nœuds passe dans le scénario chronométré. Le palier de 60 s à dix utilisateurs sert de comparaison et le palier prolongé est requis pour atteindre le volume de mesures.
 
+#### Charge combinée à 500 utilisateurs sur la révision JORF 17
+
+Pendant 240 s de trafic programmé, k6 obtient 23 949 réponses HTTP 200, dont 23 511 depuis Redis, à 99,79 requêtes par seconde. Chaque lecture cumule de 2 290 à 2 309 mesures après échauffement. Les huit seuils sont respectés.
+
+| Lecture | p50 / p95 / p99, en ms |
+| --- | ---: |
+| Fiche personne | 2 / 3 / 18 |
+| Fiche organisation | 2 / 3 / 18 |
+| Recherche textuelle | 2 / 3 / 26 |
+| Chronologie professionnelle | 2 / 3 / 73 |
+| Relations directes | 2 / 3 / 42 |
+| Expansion bornée | 2 / 3 / 82 |
+| Recherche multicritère | 2 / 9 / 238 |
+| Recherche de chemin | 2 / 3 / 48 |
+| Employeurs communs | 2 / 327 / 686 |
+| Transition privée vers publique | 2 / 158 / 403 |
+
+L’archive DILA ajoute une édition de 38 021 observations et son reçu arrive en 81,168 s. La preuve de la nouvelle arête répond 200, puis 200 depuis Redis et 404 après retrait, pendant le palier. Le témoin indépendant rend le même contenu. Le worker prépare les candidats et termine la projection. La file de publication rejoint son état initial, sans événement en échec ni reçu manquant. L’enrichissement d’entreprise utilise la réponse archivée et reporte sa prochaine échéance. Le quotidien JORF conserve 41 nouvelles analyses en file. Le journal des tentatives OpenAI et des lots distants reste identique.
+
+Le CPU moyen de l’hôte est de 16,2 % et le pic d’attente d’E/S de 5 %. Les RSS maximaux échantillonnés atteignent 216 Mio pour l’API et 208 Mio pour le worker. Le pool API utilise jusqu’à 14 connexions, dont sept actives. PostgreSQL ajoute 8,4 Mio temporaires sans interblocage ni attente de verrou échantillonnée. Une préparation de candidats est annulée à l’arrêt du worker, huit secondes après la fenêtre de trafic. Un bail d’enrichissement d’entreprise est expiré au contrôle après arrêt.
+
+Sur les 549 lignes protégées, 54 rapprochements nominaux pointent vers l’affectation correspondante dans la nouvelle édition DILA. Les titulaires, fonctions, organismes et références concordent. Les 54 localisateurs du nouveau fichier conduisent aux affectations attendues, dont six à une autre position dans le JSON. Les 44 lignes gouvernementales gardent leurs faits et leurs liens. Les onze preuves visibles référencent désormais le fichier DILA de la nouvelle édition. Les 41 588 décisions JORF et les trois pièces du rapprochement des nominations concordent. Dans une transaction annulée, le retrait par la clé DILA historique masque un rapprochement réassocié et garde le lien JORF témoin.
+
+Les archives sont injectées au début de la fenêtre pour exercer un pic reproductible d’écritures. Le rapprochement avec une cadence quotidienne observée et les deux paliers combinés restants relèvent de la suite de la qualification.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
