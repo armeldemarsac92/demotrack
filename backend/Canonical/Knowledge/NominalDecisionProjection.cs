@@ -7,23 +7,40 @@ namespace Demotrack.Canonical.Knowledge;
 internal static class NominalDecisionProjection
 {
     public static async Task ApplyBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid importId, string source, long revision, bool incremental, Guid baselineId, CancellationToken token)
+        Guid importId, string source, long revision, string mode, Guid baselineId, long baselineRevision, CancellationToken token)
     {
+        var incremental = mode != "snapshot";
         var parameters = new { importId, source, revision, incremental, baselineId, scope = "", previousRevision = revision };
-        if (incremental)
+        if (mode == "stock_articles")
         {
-            if (source == JorfConnector.Source && await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-                    HasProviderRemovals, parameters, transaction, cancellationToken: token)))
+            await connection.ExecuteAsync(new CommandDefinition(SelectStockArticles + ReplaceTouchedDecisions,
+                parameters, transaction, cancellationToken: token));
+            return;
+        }
+
+        if (mode == "incremental")
+        {
+            if (source == JorfConnector.Source)
             {
-                await connection.ExecuteAsync(new CommandDefinition(
-                    CaptureProviderRemovals + CaptureWithdrawnDecisionInputs + QueueWithdrawnCabinetAppointments +
-                    QueueProviderRemovalDatedPositions,
-                    parameters, transaction, cancellationToken: token));
+                if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                        HasProviderRemovals, parameters, transaction, cancellationToken: token)))
+                {
+                    await connection.ExecuteAsync(new CommandDefinition(
+                        CaptureProviderRemovals + CaptureWithdrawnDecisionInputs + QueueWithdrawnCabinetAppointments +
+                        QueueProviderRemovalDatedPositions,
+                        parameters, transaction, cancellationToken: token));
+                }
+
+                if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                        SelectStockArticlesForTextVersions, parameters, transaction, cancellationToken: token)))
+                {
+                    await connection.ExecuteAsync(new CommandDefinition(ReplaceTouchedDecisions,
+                        new { importId = baselineId, source, revision = baselineRevision, incremental },
+                        transaction, cancellationToken: token));
+                }
             }
             await connection.ExecuteAsync(new CommandDefinition(
-                SelectTouchedArticles + AdvanceTextVersions + CaptureCabinetCoverageChanges +
-                CaptureTouchedReferences + CaptureTouchedDecisionNames + RemoveTouchedDecisions +
-                WriteDecisions + PublishTouchedPeople + IndexAppointmentDecisions + CaptureTouchedDecisionNames,
+                SelectTouchedArticles + AdvanceTextVersions + CaptureCabinetCoverageChanges + ReplaceTouchedDecisions,
                 parameters, transaction, cancellationToken: token));
             return;
         }
@@ -525,6 +542,48 @@ internal static class NominalDecisionProjection
         DROP TABLE nominal_withdrawn_decision;
         """;
 
+    private const string ReplaceTouchedDecisions =
+        CaptureTouchedReferences + CaptureTouchedDecisionNames + RemoveTouchedDecisions +
+        WriteDecisions + PublishTouchedPeople + IndexAppointmentDecisions + CaptureTouchedDecisionNames;
+
+    private const string SelectStockArticles = """
+        DELETE FROM nominal_touched_article;
+        INSERT INTO nominal_touched_article (text_id, article_id)
+        SELECT article.text_id, article.article_id
+        FROM ingestion.nominal_article_scope AS article
+        JOIN ingestion.batch AS patch ON patch.id = article.batch_id
+        WHERE article.batch_id = @importId AND NOT ingestion.jorf_article_has_later_daily_update(
+            article.text_id, article.article_id, patch.edition_order);
+        """;
+
+    // A provider text-version update displaces scoped interpretations of that text.
+    // Its article replacements are handled by the regular daily article projection.
+    private const string SelectStockArticlesForTextVersions = """
+        DELETE FROM nominal_touched_article;
+        INSERT INTO nominal_touched_article (text_id, article_id)
+        SELECT DISTINCT scope.text_id, scope.article_id
+        FROM ingestion.nominal_text_scope AS version
+        JOIN ingestion.batch AS daily ON daily.id = version.batch_id
+        JOIN ingestion.batch AS patch ON patch.jorf_stock_article_base_id = @baselineId
+            AND patch.publication_mode = 'stock_articles' AND patch.revision < daily.revision
+            AND patch.edition_order < daily.edition_order
+        JOIN ingestion.nominal_article_scope AS scope ON (scope.batch_id, scope.text_id) = (patch.id, version.text_id)
+        WHERE daily.id = @importId
+          AND NOT EXISTS (
+              SELECT FROM knowledge.nominal_text_revision AS previous
+              WHERE (previous.source, previous.text_id) = (@source, scope.text_id)
+                AND previous.edition_order > patch.edition_order
+          )
+          AND NOT EXISTS (
+              SELECT FROM ingestion.nominal_article_scope AS replacement
+              JOIN ingestion.batch AS official ON official.id = replacement.batch_id
+              WHERE replacement.article_id = scope.article_id AND official.source = @source
+                AND official.publication_mode = 'incremental' AND official.publication_scope = ''
+                AND official.edition_order > patch.edition_order AND official.revision <= daily.revision
+          );
+        SELECT EXISTS (SELECT FROM nominal_touched_article);
+        """;
+
     private const string SelectTouchedArticles = """
         DELETE FROM nominal_touched_article;
 
@@ -556,10 +615,30 @@ internal static class NominalDecisionProjection
                     WHERE previous.id = current.batch_id AND previous.revision < @revision
                 )
             )
-            RETURNING text_id, article_id
+            RETURNING text_id, article_id, edition_order
+        ), current_articles AS (
+            SELECT advanced.* FROM advanced
+            WHERE @source <> 'jorf' OR NOT EXISTS (
+                SELECT FROM ingestion.nominal_article_scope AS replacement
+                JOIN knowledge.nominal_article_revision AS published
+                  ON (published.source, published.text_id, published.article_id, published.batch_id)
+                   = (@source, replacement.text_id, replacement.article_id, replacement.batch_id)
+                JOIN ingestion.batch AS edition ON edition.id = published.batch_id
+                WHERE replacement.article_id = advanced.article_id AND replacement.text_id <> advanced.text_id
+                  AND (published.edition_order, edition.revision) > (advanced.edition_order, @revision)
+            )
         )
         INSERT INTO nominal_touched_article (text_id, article_id)
-        SELECT text_id, article_id FROM advanced;
+        SELECT text_id, article_id FROM current_articles
+        UNION
+        -- The official article can keep its identifier while changing its text.
+        SELECT previous.text_id, previous.article_id
+        FROM current_articles
+        JOIN read_model.projected_nominal_decision AS previous ON previous.article_id = current_articles.article_id
+            AND previous.text_id <> current_articles.text_id AND previous.source = @source
+        JOIN ingestion.batch AS proof ON (proof.source, proof.revision) = (previous.source, previous.revision)
+        WHERE @source = 'jorf' AND proof.publication_scope = ''
+          AND (proof.edition_order, proof.revision) < (current_articles.edition_order, @revision);
         """;
 
     private const string AdvanceTextVersions = """
@@ -739,8 +818,12 @@ internal static class NominalDecisionProjection
 
     private const string IndexAppointmentDecisions = """
         SELECT knowledge.refresh_reconciliation_appointments(ARRAY(
-            SELECT observation_id FROM ingestion.nominal_decision_observation
-            WHERE batch_id = @importId AND decision_kind = 'nomination'
+            SELECT detail.observation_id FROM ingestion.nominal_decision_observation AS detail
+            WHERE detail.batch_id = @importId AND detail.decision_kind = 'nomination'
+              AND (NOT @incremental OR EXISTS (
+                  SELECT FROM nominal_touched_article AS article
+                  WHERE (article.text_id, article.article_id) = (detail.text_id, detail.article_id)
+              ))
         ));
         """;
 

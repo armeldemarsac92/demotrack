@@ -1,5 +1,10 @@
 using Dapper;
 using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
 
@@ -8,6 +13,172 @@ namespace Demotrack.Tests;
 public sealed class ReconciliationCandidateIndexTests
 {
     private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
+
+    [PostgreSqlFact]
+    public async Task LaReinterpretationDesArticlesDuStockPreserveLesPreuvesVoisinesEtCedeAuQuotidien()
+    {
+        var token = CancellationToken.None;
+        SqlMapper.AddTypeHandler(new PostgreSqlDateHandler());
+        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
+        {
+            Database = "demotrack_qualification_jorf_" + Guid.NewGuid().ToString("N"),
+            Pooling = false
+        };
+        await using var admin = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(settings.ConnectionString)
+            { Database = "postgres" }.ConnectionString);
+        await admin.OpenAsync(token);
+        await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+            await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var maintenance = new CanonicalMaintenance(dataSource, projection, NullLogger<CanonicalMaintenance>.Instance);
+            var publishedOn = new DateOnly(2026, 12, 1);
+            var stockDate = publishedOn.AddDays(1);
+            var edition = stockDate.ToDateTime(TimeOnly.MinValue);
+            const string stock = "Freemium_jorf_global_20261202-000000.tar.gz";
+            var document = new ObservationDocument(stock,
+                "rules:33:stock:1990-2026", "DILA", "Stock JORF", JorfConnector.ExportBaseUrl + stock,
+                "Licence ouverte", DateTimeOffset.UtcNow, stockDate, new string('a', 64));
+            const string text = "JORFTEXT000000000001";
+            var selected = new NominalArticleScope(text, "JORFARTI000000000001", publishedOn);
+            var emptied = new NominalArticleScope(text, "JORFARTI000000000002", publishedOn);
+            var sibling = new NominalArticleScope(text, "JORFARTI000000000003", publishedOn);
+            var otherText = new NominalArticleScope("JORFTEXT000000000002", "JORFARTI000000000004", publishedOn);
+            var moved = new NominalArticleScope("JORFTEXT000000000003", "JORFARTI000000000005", publishedOn);
+            var movedDestination = moved with { TextId = "JORFTEXT000000000004" };
+            var baseline = new ObservationSnapshot("jorf", document,
+                [.. Appointment("ancien", selected), .. Appointment("avant", selected, "registre-avant"),
+                 .. Appointment("apres", selected), .. Appointment("retire", emptied),
+                 .. Appointment("voisin", sibling), .. Appointment("deplace", moved)],
+                6, 0, new Dictionary<string, int>(), new DateOnly(1990, 1, 1), stockDate, edition);
+            var baseBatch = await store.AcceptAsync(baseline, token);
+            Assert.Equal("accepted", baseBatch.Outcome);
+            await ProjectAsync(baseBatch);
+
+            await maintenance.WithdrawAsync("jorf", "observation", "registre-avant", token);
+            var renamed = Patch([selected],
+                [.. Appointment("ancien", selected), .. Appointment("apres", selected), .. Appointment("renomme", selected)]);
+            await using (var transaction = await connection.BeginTransactionAsync(token))
+            {
+                Assert.Null(await SnapshotStore.ValidateJorfStockArticlesAsync(renamed, connection, transaction, token));
+            }
+            var rejected = await store.AcceptAsync(renamed, token);
+            Assert.Equal(("preserved-current-edition", baseBatch.Revision), (rejected.Outcome, rejected.Revision));
+
+            var patch = Patch([selected, emptied, moved],
+                [.. Appointment("ancien", selected), .. Appointment("avant", selected, "registre-avant"),
+                 .. Appointment("apres", selected), .. Appointment("ajoute", selected), .. Appointment("deplace", moved),
+                 .. Appointment("deplace-correction", moved)]);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                store.AcceptAsync(patch with { Observations = Appointment("hors-scope", sibling) }, token));
+            var patched = await store.AcceptAsync(patch, token);
+            Assert.Equal("accepted", patched.Outcome);
+            var reread = await store.AcceptAsync(patch, token);
+            Assert.Equal(("unchanged", patched.BatchId, patched.Revision), (reread.Outcome, reread.BatchId, reread.Revision));
+            Assert.Equal(["ancien", "apres", "deplace", "retire", "voisin"], await ReadAppointmentsAsync());
+            await ProjectAsync(patched);
+            Assert.Equal(["ajoute", "ancien", "apres", "deplace", "deplace-correction", "voisin"], await ReadAppointmentsAsync());
+            Assert.Equal(["ajoute", "ancien", "apres", "deplace", "deplace-correction", "voisin"], await ReadIndexAsync());
+            Assert.Equal(0L, await connection.QuerySingleAsync<long>("""
+                SELECT (SELECT count(*) FROM knowledge.nominal_article_revision WHERE source = 'jorf')
+                    + (SELECT count(*) FROM knowledge.nominal_text_revision WHERE source = 'jorf')
+                """));
+            Assert.Equal(1L, await connection.QuerySingleAsync<long>("""
+                SELECT count(*) FROM read_model.government_nominal_decision_proof WHERE external_id = 'voisin'
+                """));
+
+            var renamedCorrection = Patch([selected],
+                [.. Appointment("ancien", selected), .. Appointment("avant", selected, "registre-avant"),
+                 .. Appointment("apres", selected), .. Appointment("ajoute-renomme", selected)], mapping: 35);
+            Assert.Equal("preserved-current-edition", (await store.AcceptAsync(renamedCorrection, token)).Outcome);
+            await maintenance.WithdrawAsync("jorf", "observation", "person-apres", token);
+            await ProjectAsync(patched, rebuild: true);
+            Assert.Equal(["ajoute", "ancien", "deplace", "deplace-correction", "voisin"], await ReadAppointmentsAsync());
+            Assert.Equal(["ajoute", "ancien", "deplace", "deplace-correction", "voisin"], await ReadIndexAsync());
+
+            var daily = await store.AcceptAsync(new ObservationSnapshot("jorf", document with
+                {
+                    ExternalId = "JORF_20261204-000000.tar.gz", Version = "rules:34:daily", Url = "https://example.test/daily",
+                    Sha256 = new string('b', 64), PublishedOn = stockDate.AddDays(2)
+                }, [], 0, 0, new Dictionary<string, int>(), EditionOrder: edition.AddDays(2),
+                ReplacedArticles: [otherText, movedDestination], ReplacedNominalTexts: [new(text, publishedOn)]), token);
+            Assert.Equal("accepted", daily.Outcome);
+            Assert.Equal("superseded", (await store.AcceptAsync(patch, token)).Outcome);
+            Assert.Equal("superseded", (await store.AcceptAsync(Patch([otherText], []), token)).Outcome);
+            await ProjectAsync(daily);
+            Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
+            Assert.Equal(["ancien", "retire", "voisin"], await ReadIndexAsync());
+
+            var lateDaily = await store.AcceptAsync(new ObservationSnapshot("jorf", document with
+                {
+                    ExternalId = "JORF_20261203-000000.tar.gz", Version = "rules:34:daily", Url = "https://example.test/late",
+                    Sha256 = new string('c', 64), PublishedOn = stockDate.AddDays(1)
+                }, Appointment("ancienne-association", moved), 1, 0, new Dictionary<string, int>(),
+                EditionOrder: edition.AddDays(1), ReplacedArticles: [moved], ReplacedNominalTexts: []), token);
+            Assert.Equal("accepted", lateDaily.Outcome);
+            await ProjectAsync(lateDaily);
+            Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
+            Assert.Equal(["ancien", "retire", "voisin"], await ReadIndexAsync());
+            await ProjectAsync(lateDaily, rebuild: true);
+            Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
+            Assert.Equal(["ancien", "retire", "voisin"], await ReadIndexAsync());
+
+            var otherArticle = new NominalArticleScope("JORFTEXT000000000005", "JORFARTI000000000006", publishedOn);
+            var oldBasePatch = Patch([otherArticle], Appointment("ancien-stock", otherArticle));
+            var pendingPatch = await store.AcceptAsync(oldBasePatch, token);
+            Assert.Equal("accepted", pendingPatch.Outcome);
+            var newBase = await store.AcceptAsync(baseline with
+                { Document = document with { Version = "rules:34:stock:1990-2026" } }, token);
+            Assert.Equal("accepted", newBase.Outcome);
+            Assert.Equal("superseded", (await store.AcceptAsync(oldBasePatch, token)).Outcome);
+            await ProjectAsync(pendingPatch);
+            Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
+            await ProjectAsync(newBase);
+            Assert.Equal(["ancien", "retire", "voisin"], await ReadAppointmentsAsync());
+            Assert.DoesNotContain("ancien-stock", await ReadIndexAsync());
+
+            ObservationSnapshot Patch(NominalArticleScope[] articles, Observation[] observations, int mapping = 34)
+            {
+                var selectionHash = SnapshotStore.JorfStockSelectionHash(articles.Select(article => article.ArticleId));
+                return new ObservationSnapshot("jorf", document with
+                    { Version = $"rules:{mapping}:stock:1990-2026:articles:{baseBatch.BatchId:D}:{selectionHash}" },
+                    observations, observations.Length / 2, 0, new Dictionary<string, int>(), EditionOrder: edition,
+                    ReplacedArticles: articles, JorfStockArticleBaseId: baseBatch.BatchId);
+            }
+
+            async Task ProjectAsync(SnapshotResult batch, bool rebuild = false) => await projection.ProjectAsync(
+                ObservationBatchAccepted.Create(batch.BatchId!.Value, "jorf", batch.Revision), token, rebuild);
+            Task<IEnumerable<string>> ReadAppointmentsAsync() => connection.QueryAsync<string>("""
+                SELECT external_id FROM read_model.nominal_decision WHERE source = 'jorf' ORDER BY external_id
+                """);
+            Task<IEnumerable<string>> ReadIndexAsync() => connection.QueryAsync<string>("""
+                SELECT DISTINCT proof.external_id
+                FROM knowledge.reconciliation_candidate_evidence AS entry
+                JOIN ingestion.observation AS proof ON proof.id = entry.observation_id
+                WHERE entry.visibility_scope = 'public' AND entry.target_kind = 'appointment'
+                ORDER BY proof.external_id
+                """);
+        }
+        finally
+        {
+            await admin.ExecuteAsync($"DROP DATABASE {settings.Database} WITH (FORCE)");
+        }
+    }
+
+    private static Observation[] Appointment(string key, NominalArticleScope article, string? sourceRecord = null)
+    {
+        var evidence = new ObservationEvidence(key, "article", "official_decision", article.PublishedOn, [],
+            SourceRecordId: sourceRecord ?? key);
+        return [
+            new PersonObservation(evidence with { ExternalId = "person-" + key }, key, "Camille", key),
+            new NominalDecisionObservation(evidence, key, "nomination", article.TextId, article.ArticleId,
+                "Décret de nomination", "Nomination", article.PublishedOn, article.PublishedOn.AddDays(-1), null)
+        ];
+    }
 
     [PostgreSqlFact]
     public async Task LeBudgetCompteLesRepresentantsDistinctsDansLePerimetreAutorise()

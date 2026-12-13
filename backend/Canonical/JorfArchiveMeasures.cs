@@ -27,21 +27,64 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
     public async Task<SnapshotResult> ImportAsync(string selector, JorfStockEdition? edition, CollectionLease? lease,
         CancellationToken token)
     {
-        if (selector == "stock" || selector.StartsWith("stock:", StringComparison.Ordinal))
-            edition ??= (await catalogue.ReadAsync(token)).StockEdition;
-        var filename = edition?.Filename ?? selector;
         await using var connection = dataSource.CreateConnection();
+        var selection = JorfConnector.ReadStockArticleSelection(selector);
+        if (selection is null && selector.StartsWith(JorfConnector.StockArticlesPrefix, StringComparison.Ordinal))
+            throw new ArgumentException("Indiquez les identifiants d’articles JORF séparés par des virgules.", nameof(selector));
+
+        SnapshotStore.JorfStockBase? stockBase = null;
+        string filename;
+        if (selection is not null)
+        {
+            var prefix = JorfConnector.StockArticlesPrefix + SnapshotStore.JorfStockSelectionHash(selection) + ":";
+            var queued = await connection.QuerySingleOrDefaultAsync<StagedSelection>(new CommandDefinition("""
+                SELECT selector, filename FROM ingestion.jorf_analysis_archive WHERE selector LIKE @pattern
+                """, new { pattern = prefix + "%" }, cancellationToken: token));
+            if (queued is not null)
+            {
+                (selector, filename) = (queued.Selector, queued.Filename);
+            }
+            else
+            {
+                stockBase = await SnapshotStore.ReadJorfStockBaseAsync(connection, null, token);
+                if (stockBase is null || !SnapshotStore.TryReadJorfStockEdition(stockBase, out var pinnedEdition))
+                    return new SnapshotResult(null, stockBase?.Revision ?? 0, "invalid-edition", 0);
+                if (stockBase.Withdrawn)
+                    return new SnapshotResult(null, stockBase.Revision, "withdrawn", 0);
+
+                edition = pinnedEdition;
+                filename = pinnedEdition.Filename;
+                selector = prefix + stockBase.Id.ToString("D");
+            }
+        }
+        else
+        {
+            if (selector == "stock" || selector.StartsWith("stock:", StringComparison.Ordinal))
+                edition ??= (await catalogue.ReadAsync(token)).StockEdition;
+            filename = edition?.Filename ?? selector;
+        }
+
         var staged = await ReadStagedAsync(connection, selector, filename, token);
-        if (staged?.Outcome is { } waiting)
+        if (selection is null && staged?.Outcome is { } waiting)
             return new SnapshotResult(null, 0, waiting, 0);
 
         JorfSnapshot archive;
         Array? stagedKeys = null;
         if (staged is null)
         {
-            archive = selector == "stock"
+            if (selection is not null && stockBase is null)
+                return new SnapshotResult(null, 0, "analysis-pending", 0);
+
+            archive = selector == "stock" || selection is not null
                 ? await jorf.ReadFullStockAsync(token, edition)
                 : await jorf.ReadAsync(selector, token, edition);
+            if (selection is not null)
+            {
+                if (archive.Document.Sha256 != stockBase!.Sha256 || archive.Document.Url != stockBase.Url ||
+                    archive.EditionOrder != stockBase.EditionOrder)
+                    throw new InvalidDataException("Le fichier de stock JORF ne correspond pas à l’édition complète acceptée.");
+                archive = SelectStockArticles(archive, stockBase.Id, selection);
+            }
             if (archive.MeasureArticles is { Count: > 0 })
             {
                 if (archive.RemovedNominalObjects is { Count: > 0 })
@@ -57,8 +100,8 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
                         Document = removals.Document with { Version = removals.Document.Version + "-removals" }
                     }, token, lease);
                 }
-                if (!await StageAsync(selector, filename, archive, lease, token))
-                    return new SnapshotResult(null, 0, "analysis-pending", 0);
+                if (await StageAsync(selector, filename, archive, lease, token) is { } outcome)
+                    return new SnapshotResult(null, 0, outcome, 0);
             }
         }
         else
@@ -76,6 +119,29 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
                 ?? throw new InvalidDataException("Archive d’analyse JORF manquante.");
             if (archive.Document.Sha256 != staged.Sha256 || archive.MeasureArticles is not { Count: > 0 })
                 throw new InvalidDataException("Archive d’analyse JORF incohérente.");
+
+            if (selection is not null)
+            {
+                if (archive.StockArticleBaseId is not { } baseId ||
+                    selector != JorfConnector.StockArticlesPrefix + SnapshotStore.JorfStockSelectionHash(selection) + $":{baseId:D}" ||
+                    !archive.MeasureArticles.Select(article => article.ArticleId).SequenceEqual(selection, StringComparer.Ordinal) ||
+                    archive.Document.Url != JorfConnector.ExportBaseUrl + filename)
+                    throw new InvalidDataException("Sélection d’articles du stock JORF incohérente.");
+
+                await connection.OpenAsync(token);
+                await using var transaction = await connection.BeginTransactionAsync(token);
+                await LockSourceAsync(connection, transaction, token);
+                var invalid = await SnapshotStore.ValidateJorfStockArticlesAsync(
+                    JorfObservations.BuildSnapshot(archive, token), connection, transaction, token);
+                await transaction.CommitAsync(token);
+                if (invalid is not null)
+                {
+                    await ClearStagedAsync(connection, selector, filename, archive.Document.Sha256!, token);
+                    return new SnapshotResult(null, 0, invalid, 0);
+                }
+                if (staged.Outcome is { } outcome)
+                    return new SnapshotResult(null, 0, outcome, 0);
+            }
         }
 
         if (archive.MeasureArticles is { Count: > 0 } articles)
@@ -120,12 +186,31 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         }
 
         var result = await snapshots.AcceptAsync(JorfObservations.BuildSnapshot(archive, token), token, lease);
-        if (result.Outcome is "accepted" or "unchanged" or "withdrawn" or "superseded")
-            await connection.ExecuteAsync(new CommandDefinition("""
-                DELETE FROM ingestion.jorf_analysis_archive WHERE (selector, filename, sha256) = (@selector, @filename, @Sha256)
-                """, new { selector, filename, archive.Document.Sha256 }, cancellationToken: token));
+        if (result.Outcome is "accepted" or "unchanged" or "withdrawn" or "superseded" or "preserved-current-edition")
+            await ClearStagedAsync(connection, selector, filename, archive.Document.Sha256!, token);
         return result;
     }
+
+    internal static JorfSnapshot SelectStockArticles(JorfSnapshot archive, Guid baseId, string[] selection)
+    {
+        var selected = selection.ToHashSet(StringComparer.Ordinal);
+        var articles = archive.MeasureArticles?.Where(article => selected.Contains(article.ArticleId))
+            .OrderBy(article => article.ArticleId, StringComparer.Ordinal).ToArray() ?? [];
+        if (!articles.Select(article => article.ArticleId).SequenceEqual(selection, StringComparer.Ordinal))
+            throw new InvalidDataException("Un article sélectionné ne correspond à aucune capture d’analyse dans le stock JORF accepté.");
+
+        var textIds = articles.Select(article => article.TextId).ToHashSet(StringComparer.Ordinal);
+        var acts = archive.Acts.Where(act => textIds.Contains(act.JorfText)).Select(act => act with
+        {
+            Facts = act.Facts.Where(fact => selected.Contains(fact.ArticleId)).ToArray()
+        }).ToArray();
+        return archive with { Acts = acts, MeasureArticles = articles, StockArticleBaseId = baseId };
+    }
+
+    private static Task ClearStagedAsync(NpgsqlConnection connection, string selector, string filename, string sha256,
+        CancellationToken token) => connection.ExecuteAsync(new CommandDefinition("""
+            DELETE FROM ingestion.jorf_analysis_archive WHERE (selector, filename, sha256) = (@selector, @filename, @sha256)
+            """, new { selector, filename, sha256 }, cancellationToken: token));
 
     private static Task<Staged?> ReadStagedAsync(NpgsqlConnection connection, string selector, string filename,
         CancellationToken token) => connection.QuerySingleOrDefaultAsync<Staged>(new CommandDefinition($"""
@@ -199,7 +284,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
             text ?? throw new InvalidDataException("Réponse JORF incomplète."));
     }
 
-    private async Task<bool> StageAsync(string selector, string filename, JorfSnapshot archive,
+    private async Task<string?> StageAsync(string selector, string filename, JorfSnapshot archive,
         CollectionLease? lease, CancellationToken token)
     {
         using var buffer = new MemoryStream();
@@ -211,10 +296,13 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         var document = archive.Document;
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
-        await connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO ingestion.source (key) VALUES ('jorf') ON CONFLICT DO NOTHING;
-            SELECT revision FROM ingestion.source WHERE key = 'jorf' FOR NO KEY UPDATE;
-            """, transaction: transaction, cancellationToken: token));
+        await LockSourceAsync(connection, transaction, token);
+        if (archive.StockArticleBaseId is not null &&
+            await SnapshotStore.ValidateJorfStockArticlesAsync(
+                JorfObservations.BuildSnapshot(archive, token), connection, transaction, token) is { } invalid)
+        {
+            return invalid;
+        }
         var archiveVersion = JorfObservations.DocumentVersion(archive);
         var aliases = await connection.QuerySingleAsync<string[]>(new CommandDefinition("""
             SELECT ingestion.document_withdrawal_keys('jorf', @ExternalId, @Version, @Sha256)
@@ -236,7 +324,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         if (sha != document.Sha256)
             throw new InvalidDataException("L’archive JORF a changé pendant sa préparation.");
         if (!sameKeys)
-            return false;
+            return "analysis-pending";
         var collectedAt = DateTimeOffset.Parse(document.CollectedAt, System.Globalization.CultureInfo.InvariantCulture);
         foreach (var group in articles.Chunk(ArticleBatchSize))
         {
@@ -291,8 +379,14 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
         if (lease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, lease, token);
         await transaction.CommitAsync(token);
-        return true;
+        return null;
     }
+
+    private static Task LockSourceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.source (key) VALUES ('jorf') ON CONFLICT DO NOTHING;
+            SELECT revision FROM ingestion.source WHERE key = 'jorf' FOR NO KEY UPDATE;
+            """, transaction: transaction, cancellationToken: token));
 
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
@@ -382,6 +476,7 @@ internal sealed class JorfArchiveMeasures(NpgsqlDataSource dataSource, IConfigur
 
     private sealed record Captured(string Url, string Sha256, string Payload, byte[] Fingerprint, int? ExtractionVersion,
         bool Stock, Array Aliases);
+    private sealed record StagedSelection(string Selector, string Filename);
     private sealed record Staged(string Sha256, string? Outcome);
     private sealed record StagedArchive(byte[] Snapshot, Array? ArticleKeys);
     private sealed record ArticleStatus(string Key, bool Withdrawn, string? Outcome, string? Payload, string? Response);

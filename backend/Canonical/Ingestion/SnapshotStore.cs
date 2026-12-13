@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Dapper;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
@@ -526,6 +528,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var document = snapshot.Document;
         var registry = snapshot.Source == EntrepriseConnector.Source;
         var capturedCatalogue = UsesCollectionOrder(snapshot);
+        var stockArticles = snapshot.JorfStockArticleBaseId is not null;
 
         var additionalWithdrawalKeys = snapshot.DocumentWithdrawalAliases ?? [];
         if (snapshot.Source is CadaConnector.Source or HatvpMobilityOpinionObservations.Source
@@ -547,6 +550,14 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         if (!rne && await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
+
+        if (stockArticles && await ValidateJorfStockArticleBatchAsync(snapshot, connection, transaction,
+                cancellationToken) is { } stockResult)
+        {
+            return stockResult.Outcome == "unchanged"
+                ? await CommitResultAsync(stockResult)
+                : stockResult with { Revision = revision };
+        }
 
         if (binding is { BoundBatchId: { } boundBatch, BoundRevision: { } boundRevision })
             return new SnapshotResult(boundBatch, boundRevision, "unchanged", 0);
@@ -589,7 +600,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 return new SnapshotResult(null, revision, "partial", 0);
         }
 
-        var existing = capturedCatalogue || rne ? null : await connection.QuerySingleOrDefaultAsync<ExistingBatch>(new CommandDefinition(
+        var existing = capturedCatalogue || rne || stockArticles ? null : await connection.QuerySingleOrDefaultAsync<ExistingBatch>(new CommandDefinition(
             """
             SELECT batch.id, batch.revision,
                    (CASE
@@ -636,7 +647,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 ? await CommitResultAsync(unchanged) : unchanged;
         }
 
-        var incremental = snapshot.ReplacedArticles is not null;
+        var incremental = snapshot.ReplacedArticles is not null && !stockArticles;
         if (snapshot.ReplacedNominalTexts is not null && (!incremental || snapshot.Source != JorfConnector.Source))
             throw new InvalidDataException("Seule une archive quotidienne JORF peut modifier le périmètre des versions d’acte.");
         if (snapshot.RemovedNominalObjects is { Count: > 0 } &&
@@ -691,7 +702,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             if (withdrawalsOnly && snapshot.RemovedNominalObjects is not { Count: > 0 })
                 return new SnapshotResult(null, revision, "superseded", 0);
         }
-        else if (!rne)
+        else if (!rne && !stockArticles)
         {
             previous = await ValidateSnapshotAsync(snapshot, scope, connection, transaction, cancellationToken);
             if (snapshot.Source == LobbyingConnector.Source && previous.FirstOrDefault() is { } formerLobbying
@@ -776,16 +787,18 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.batch (
                 id, source, revision, document_id, contract_version, received, rejected, coverage_start, coverage_end,
                 publication_mode, edition_order, publication_scope, provider_revision, nominal_text_scope_complete,
-                reused_main_document)
+                reused_main_document, jorf_stock_article_base_id)
             VALUES (@id, @Source, @acceptedRevision, @documentId, @ContractVersion, @Received, @Rejected, @CoverageStart, @CoverageEnd,
-                    @mode, @EditionOrder, @scope, @ProviderRevision, @nominalTextScopeComplete, @reusedMainDocument);
+                    @mode, @EditionOrder, @scope, @ProviderRevision, @nominalTextScopeComplete, @reusedMainDocument,
+                    @JorfStockArticleBaseId);
 
             INSERT INTO ingestion.document_batch_introduction (document_id, batch_id)
             SELECT @documentId, @id WHERE NOT @reusedMainDocument;
             """, new { id, snapshot.Source, acceptedRevision, documentId, ObservationSnapshot.ContractVersion,
                 Received = withdrawalsOnly ? 0 : snapshot.Received, Rejected = withdrawalsOnly ? 0 : snapshot.Rejected,
                 snapshot.CoverageStart, snapshot.CoverageEnd,
-                mode = incremental ? "incremental" : "snapshot", snapshot.EditionOrder, scope, snapshot.ProviderRevision,
+                mode = stockArticles ? "stock_articles" : incremental ? "incremental" : "snapshot",
+                snapshot.EditionOrder, scope, snapshot.ProviderRevision, snapshot.JorfStockArticleBaseId,
                 nominalTextScopeComplete = !withdrawalsOnly && snapshot.ReplacedNominalTexts is not null,
                 reusedMainDocument });
 
@@ -932,7 +945,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 new { snapshot.Source }, transaction, cancellationToken: token));
         await connection.ExecuteAsync(new CommandDefinition(ObservationStaging.SuppressWithdrawn, new { snapshot.Source },
             transaction, cancellationToken: token));
-        if (snapshot.Source == JorfConnector.Source && snapshot.CoverageStart is not null)
+        if (snapshot.Source == JorfConnector.Source &&
+            (snapshot.CoverageStart is not null || snapshot.JorfStockArticleBaseId is not null))
         {
             await connection.ExecuteAsync(new CommandDefinition("""
                 UPDATE observation_stage SET suppressed = true
@@ -1018,6 +1032,222 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             linkKeys = links.Select(link => link.Document.ExternalId).ToArray(),
             linkVersions = links.Select(link => link.Document.Version).ToArray(),
             linkHashes = links.Select(link => link.Document.Sha256).ToArray()
+        }, transaction, cancellationToken: token));
+    }
+
+    internal sealed record JorfStockBase(Guid Id, long Revision, DateTime? EditionOrder, string ExternalId, string Url,
+        string Sha256, string Version, DateOnly? PublishedOn, DateOnly? CoverageStart, DateOnly? CoverageEnd, bool Withdrawn);
+
+    internal static Task<JorfStockBase?> ReadJorfStockBaseAsync(NpgsqlConnection connection,
+        NpgsqlTransaction? transaction, CancellationToken token) =>
+        connection.QuerySingleOrDefaultAsync<JorfStockBase>(new CommandDefinition("""
+            SELECT batch.id, batch.revision, batch.edition_order AS EditionOrder, document.external_id AS ExternalId,
+                   document.url, document.sha256, document.version, document.published_on AS PublishedOn,
+                   batch.coverage_start AS CoverageStart, batch.coverage_end AS CoverageEnd,
+                   EXISTS (SELECT FROM ingestion.withdrawn_document AS withdrawn WHERE withdrawn.id = document.id) AS Withdrawn
+            FROM ingestion.batch AS batch
+            JOIN ingestion.document AS document ON document.id = batch.document_id
+            WHERE batch.source = 'jorf' AND batch.publication_mode = 'snapshot' AND batch.publication_scope = ''
+            ORDER BY batch.revision DESC LIMIT 1
+            """, transaction: transaction, cancellationToken: token));
+
+    internal static string JorfStockSelectionHash(IEnumerable<string> articleIds) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            string.Join(',', articleIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)))));
+
+    internal static bool TryReadJorfStockEdition(JorfStockBase stockBase, out JorfStockEdition edition)
+    {
+        edition = default;
+        if (!stockBase.Url.StartsWith(JorfConnector.ExportBaseUrl, StringComparison.Ordinal))
+            return false;
+        var filename = stockBase.Url[JorfConnector.ExportBaseUrl.Length..];
+        if (stockBase.ExternalId != filename || !JorfConnector.TryStockEditionOrder(filename, out var order)
+            || order != stockBase.EditionOrder || stockBase.CoverageStart != new DateOnly(1990, 1, 1)
+            || stockBase.CoverageEnd != DateOnly.FromDateTime(order) || stockBase.PublishedOn != stockBase.CoverageEnd
+            || JorfMappingRevision(stockBase.Version) <= 0)
+            return false;
+
+        var selector = order.Year == 1990 ? "1990" : FormattableString.Invariant($"1990-{order.Year}");
+        if (stockBase.Version.Split(':') is not ["rules", _, "stock", var years] || years != selector)
+            return false;
+
+        edition = new JorfStockEdition(filename, order);
+        return true;
+    }
+
+    internal static async Task<string?> ValidateJorfStockArticlesAsync(ObservationSnapshot snapshot,
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        // The archive can have deterministic proofs before the selected analyses finish.
+        var result = await ValidateJorfStockArticleBatchAsync(snapshot, connection, transaction, token, requireHistoricalKeys: false);
+        return result is { Outcome: not "unchanged" } ? result.Outcome : null;
+    }
+
+    private static async Task<SnapshotResult?> ValidateJorfStockArticleBatchAsync(ObservationSnapshot snapshot,
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token, bool requireHistoricalKeys = true)
+    {
+        var document = snapshot.Document;
+        var fields = document.Version.Split(':');
+        var decisions = snapshot.Observations.OfType<NominalDecisionObservation>().ToArray();
+        var people = snapshot.Observations.OfType<PersonObservation>().ToArray();
+        if (snapshot.Source != JorfConnector.Source || !string.IsNullOrEmpty(snapshot.PublicationScope)
+            || snapshot.JorfStockArticleBaseId is not { } baseId || baseId == Guid.Empty
+            || snapshot.EditionOrder is not { Kind: DateTimeKind.Unspecified } editionOrder
+            || snapshot.CoverageStart is not null || snapshot.CoverageEnd is not null || snapshot.MinimumCoverage.Count != 0
+            || snapshot.ReplacedNominalTexts is not null || snapshot.RemovedNominalObjects is not null
+            || snapshot.ReplacedArticles is not { Length: > 0 } articles
+            || articles.Select(article => article.ArticleId).Distinct(StringComparer.Ordinal).Count() != articles.Length
+            || articles.Any(article => !Regex.IsMatch(article.TextId, @"\AJORFTEXT[0-9]{12}\z")
+                || !Regex.IsMatch(article.ArticleId, @"\AJORFARTI[0-9]{12}\z"))
+            || fields is not ["rules", _, "stock", _, "articles", _, _]
+            || fields[5] != baseId.ToString("D") || fields[6] != JorfStockSelectionHash(articles.Select(article => article.ArticleId))
+            || snapshot.Observations.Count != people.Length + decisions.Length)
+        {
+            throw new InvalidDataException("Le périmètre de réinterprétation du stock JORF est invalide.");
+        }
+
+        var scopes = articles.ToHashSet();
+        var personKeys = people.Select(person => person.SourceEntityId).ToHashSet(StringComparer.Ordinal);
+        if (personKeys.Count != people.Length || !personKeys.SetEquals(decisions.Select(decision => decision.PersonKey))
+            || decisions.Any(decision => !scopes.Contains(new(decision.TextId, decision.ArticleId, decision.PublishedOn))))
+        {
+            throw new InvalidDataException("Les observations JORF ne correspondent pas aux articles sélectionnés.");
+        }
+
+        var baseline = await ReadJorfStockBaseAsync(connection, transaction, token);
+        if (baseline?.Id != baseId)
+            return new SnapshotResult(null, 0, "superseded", 0);
+
+        var baseFields = baseline.Version.Split(':');
+        var mapping = JorfMappingRevision(document.Version);
+        if (!TryReadJorfStockEdition(baseline, out _) || fields[3] != baseFields[3]
+            || (baseline.ExternalId, baseline.Url, baseline.Sha256, baseline.PublishedOn, baseline.EditionOrder)
+                != (document.ExternalId, document.Url, document.Sha256, document.PublishedOn, editionOrder)
+            || baseline.CoverageStart is not { } start || baseline.CoverageEnd is not { } end
+            || articles.Any(article => article.PublishedOn < start || article.PublishedOn > end))
+        {
+            throw new InvalidDataException("La sélection JORF ne correspond pas au stock officiel épinglé.");
+        }
+        if (mapping <= JorfMappingRevision(baseline.Version))
+            return new SnapshotResult(null, 0, "superseded", 0);
+        if (baseline.Withdrawn)
+            return new SnapshotResult(null, 0, "withdrawn", 0);
+
+        var status = await connection.QuerySingleAsync<JorfStockArticleStatus>(new CommandDefinition("""
+            WITH selected AS (
+                SELECT * FROM unnest(@texts, @articles, @dates::date[]) AS article(text_id, article_id, published_on)
+            ), matching_patch AS (
+                SELECT batch.id, batch.revision
+                FROM ingestion.batch AS batch
+                JOIN ingestion.document AS document ON document.id = batch.document_id
+                WHERE batch.publication_mode = 'stock_articles' AND batch.jorf_stock_article_base_id = @baseId
+                  AND document.version = @Version
+            )
+            SELECT EXISTS (
+                       SELECT FROM selected
+                       JOIN ingestion.nominal_decision_observation AS original ON original.batch_id = @baseId
+                           AND original.article_id = selected.article_id
+                       WHERE (original.text_id, original.published_on) <> (selected.text_id, selected.published_on)
+                       UNION ALL
+                       SELECT FROM selected
+                       JOIN ingestion.nominal_article_scope AS previous USING (article_id)
+                       JOIN ingestion.batch AS patch ON patch.id = previous.batch_id
+                       WHERE patch.publication_mode = 'stock_articles' AND patch.jorf_stock_article_base_id = @baseId
+                         AND (previous.text_id, previous.published_on) <> (selected.text_id, selected.published_on)
+                       UNION ALL
+                       SELECT FROM matching_patch
+                       WHERE EXISTS (
+                           SELECT text_id, article_id, published_on FROM selected
+                           EXCEPT
+                           SELECT text_id, article_id, published_on FROM ingestion.nominal_article_scope
+                           WHERE batch_id = matching_patch.id
+                       )
+                   ) AS ScopeConflict,
+                   EXISTS (
+                       SELECT FROM selected
+                       WHERE ingestion.jorf_article_has_later_daily_update(text_id, article_id, @editionOrder)
+                   ) AS OfficialUpdate,
+                   EXISTS (
+                       SELECT FROM selected
+                       WHERE ingestion.jorf_nominal_proof_is_removed(text_id, ARRAY[article_id], @editionOrder)
+                          OR ingestion.jorf_stock_observation_is_withdrawn(@Version, @Sha256, published_on)
+                          OR EXISTS (SELECT FROM ingestion.withdrawal
+                                      WHERE source = 'jorf' AND scope = 'document' AND external_id IN (text_id, article_id))
+                   ) AS ArticleWithdrawn,
+                   EXISTS (
+                       SELECT FROM selected
+                       JOIN ingestion.nominal_article_scope AS article USING (text_id, article_id)
+                       JOIN ingestion.batch AS batch ON batch.id = article.batch_id
+                       JOIN ingestion.document AS document ON document.id = batch.document_id
+                       WHERE batch.publication_mode = 'stock_articles' AND batch.jorf_stock_article_base_id = @baseId
+                         AND document.version <> @Version
+                         AND substring(document.version FROM '^rules:([0-9]{1,9}):stock:')::integer >= @mapping
+                   ) AS MappingConflict,
+                   (SELECT id FROM matching_patch) AS BatchId,
+                   (SELECT revision FROM matching_patch) AS Revision
+            """, new { baseId, editionOrder, mapping, document.Version, document.Sha256,
+                texts = articles.Select(article => article.TextId).ToArray(),
+                articles = articles.Select(article => article.ArticleId).ToArray(),
+                dates = articles.Select(article => article.PublishedOn.ToDateTime(TimeOnly.MinValue)).ToArray() },
+            transaction, cancellationToken: token));
+        if (status.ScopeConflict)
+            throw new InvalidDataException("Les preuves stockées divergent du périmètre de la sélection JORF.");
+        if (status.OfficialUpdate || status.MappingConflict)
+            return new SnapshotResult(null, 0, "superseded", 0);
+        if (status.ArticleWithdrawn)
+            return new SnapshotResult(null, 0, "withdrawn", 0);
+        if (status.BatchId is { } batchId && status.Revision is { } revision)
+            return new SnapshotResult(batchId, revision, "unchanged", 0);
+        if (requireHistoricalKeys && decisions.Length > 0 &&
+            !await PreservesJorfStockObservationKeysAsync(connection, transaction, baseId, decisions, people, token))
+        {
+            return new SnapshotResult(null, 0, "preserved-current-edition", 0);
+        }
+        return null;
+    }
+
+    private sealed record JorfStockArticleStatus(bool ScopeConflict, bool OfficialUpdate, bool ArticleWithdrawn,
+        bool MappingConflict, Guid? BatchId, long? Revision);
+
+    private static Task<bool> PreservesJorfStockObservationKeysAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, Guid baseId, NominalDecisionObservation[] decisions, PersonObservation[] people,
+        CancellationToken token)
+    {
+        var peopleByKey = people.ToDictionary(person => person.SourceEntityId, person => person.Evidence, StringComparer.Ordinal);
+        var subjects = decisions.Select(decision => peopleByKey[decision.PersonKey]).ToArray();
+        // Historical proofs may already be hidden. Their keys still address any replacement of the same proof.
+        return connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            WITH incoming AS (
+                SELECT * FROM unnest(@articles, @decisionIds, @decisionRecords, @personIds, @personRecords)
+                    AS proof(article_id, decision_id, decision_record, person_id, person_record)
+            ), historical_batches AS (
+                SELECT @baseId AS id
+                UNION ALL
+                SELECT batch.id FROM ingestion.batch AS batch
+                WHERE batch.publication_mode = 'stock_articles' AND batch.jorf_stock_article_base_id = @baseId
+            )
+            SELECT NOT EXISTS (
+                SELECT FROM historical_batches
+                JOIN ingestion.nominal_decision_observation AS historical ON historical.batch_id = historical_batches.id
+                JOIN ingestion.observation AS decision ON decision.id = historical.observation_id
+                JOIN ingestion.person_observation AS subject ON (subject.batch_id, subject.source_entity_id)
+                    = (historical.batch_id, historical.person_key)
+                JOIN ingestion.observation AS person ON person.id = subject.observation_id
+                WHERE historical.article_id IN (SELECT article_id FROM incoming)
+                  AND NOT EXISTS (
+                      SELECT FROM incoming
+                      WHERE (article_id, decision_id, decision_record, person_id, person_record)
+                          = (historical.article_id, decision.external_id, decision.source_record_id,
+                             person.external_id, person.source_record_id)
+                  )
+            );
+            """, new
+        {
+            baseId, articles = decisions.Select(decision => decision.ArticleId).ToArray(),
+            decisionIds = decisions.Select(decision => decision.Evidence.ExternalId).ToArray(),
+            decisionRecords = decisions.Select(decision => decision.Evidence.SourceRecordId ?? decision.Evidence.ExternalId).ToArray(),
+            personIds = subjects.Select(subject => subject.ExternalId).ToArray(),
+            personRecords = subjects.Select(subject => subject.SourceRecordId ?? subject.ExternalId).ToArray()
         }, transaction, cancellationToken: token));
     }
 

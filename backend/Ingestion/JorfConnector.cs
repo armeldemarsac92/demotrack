@@ -14,7 +14,8 @@ internal sealed record JorfSnapshot(
     DateTime EditionOrder, IReadOnlyList<JorfArticleScope>? ReplacedArticles,
     DateTimeOffset? ProviderUpdatedAt = null, IReadOnlyList<JorfTextScope>? ReplacedTexts = null,
     IReadOnlyList<JorfRemovedNominalObject>? RemovedNominalObjects = null,
-    IReadOnlyList<JorfMeasureArticle>? MeasureArticles = null, int? AnalysisVersion = null);
+    IReadOnlyList<JorfMeasureArticle>? MeasureArticles = null, int? AnalysisVersion = null,
+    Guid? StockArticleBaseId = null);
 
 internal sealed record JorfMeasureArticle(
     string TextId, string ArticleId, string Path, string Title, string Kind, string[] Segments,
@@ -48,6 +49,7 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     internal const string PrimeMinisterCabinetMeasureKind = "prime_minister_cabinet";
     // Version 26 only changes the daily archive reader.
     internal const int MinimumStockExtractionVersion = 25;
+    internal const string StockArticlesPrefix = "stock:articles:";
     private const string Dataset = "JORF – Lois et décrets";
     private const int MaxArchiveBytes = 24 * 1024 * 1024;
     private const int MaxTarBytes = 128 * 1024 * 1024;
@@ -124,7 +126,17 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
     }
 
     internal static bool IsArchiveSelector(string selector) => selector == "stock" ||
-        TryStockYears(selector, out _, out _) || TryDailyEditionOrder(selector, out _);
+        TryStockYears(selector, out _, out _) || TryDailyEditionOrder(selector, out _) ||
+        ReadStockArticleSelection(selector) is not null;
+
+    internal static string[]? ReadStockArticleSelection(string selector)
+    {
+        if (!selector.StartsWith(StockArticlesPrefix, StringComparison.Ordinal))
+            return null;
+
+        var ids = selector[StockArticlesPrefix.Length..].Split(',');
+        return ids.All(IsArticleId) ? ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray() : null;
+    }
 
     internal static bool IsArticleId(string? value) => value is not null && ArticleId().IsMatch(value);
 

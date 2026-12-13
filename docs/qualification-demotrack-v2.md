@@ -895,6 +895,13 @@ Un second corpus de 16 articles a été fixé et annoté avant l’appel à Terr
 
 Le décodeur reconnaît déjà les deux dates rendues au format français. Une réponse contient un espace de largeur nulle dans un nom imprimé sans cet espace. Le contrôle du localisateur rejetait alors les 52 lignes de cet article. La normalisation élimine ce caractère dans le nom et pour sa comparaison au passage cité. Le passage publié reste disponible à l’identique. Le rejeu des seize réponses passe de 202 à 254 décisions exactes. Le premier corpus de 29 articles conserve ses 133 décisions et ses 41 preuves historiques. La comparaison supplémentaire coûte 0,101772 USD, pour un total journalier partagé de 3,630407 USD et zéro réservation restante. [Test de décodage des noms JORF](../tests/Demotrack.Tests/JorfCabinetTests.cs)
 
+#### Publication ciblée d’articles du stock
+
+La commande `import jorf stock:articles:<identifiants séparés par des virgules>` associe la sélection au dernier stock intégral accepté et vérifie l’empreinte de son archive. Elle réutilise la collecte, la file d’analyse et le journal de projection du JORF. Les preuves existantes restent consultables pendant l’attente. Seuls les articles sélectionnés sont remplacés à la projection. Si une nouvelle lecture contient des décisions mais perd la clé historique d’une décision ou de sa personne, l’admission conserve l’édition publiée pour que les retraits continuent de s’appliquer. Une édition quotidienne plus récente qui couvre l’article ou son acte prévaut, y compris si elle ne contient aucune décision nominative. L’acceptation d’un nouveau stock rend les corrections de l’ancien stock inéligibles.
+
+Sur PostgreSQL 18, le rejeu de 29 réponses archivées a retrouvé les corps de requête à l’octet près. Les 41 décisions historiques ont gardé leurs clés et leurs preuves, 92 décisions ont été ajoutées et le quotidien témoin hors sélection a gardé son empreinte. Un second import retrouve le lot admis. Le retrait d’une observation reste effectif après reconstruction. Le test d’intégration couvre aussi le remplacement d’un article sans décision, le quotidien reçu après la correction et l’arrivée d’un nouveau stock avant la projection de la correction. Le rejeu n’a envoyé aucune requête à OpenAI.
+
+Sur la base de prévisualisation intégrale, les mêmes 29 réponses archivées ont produit la révision JORF 11. Le reçu `bbb90c84-b57c-8d3f-8ee4-fa3d0f689c41` est arrivé 34,642 s après publication dans RabbitMQ. La lecture publique passe de 40 413 à 40 505 décisions. Les 41 preuves précédentes gardent leurs clés et leurs localisateurs. L’empreinte des décisions hors sélection et les 549 lignes témoins de rapprochement et de preuve concordent. Les fiches de Luc Liogier et de Brieuc Pont répondent HTTP 200 avec les articles qui attestent leur nomination. Le budget partagé demeure à 3,630407 USD réglés et zéro réservation.
 
 #### Inventaire du parseur historique sur le stock
 
@@ -1498,23 +1505,24 @@ La compilation Release de `6fc4758` a été exécutée sur une restauration du c
 | Utilisateurs | Durée | Réponses 200 | Réponses Redis | Réponses par seconde | Mesures par parcours après échauffement |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 10 | 60 s | 120 | 110 | 2,02 | 9 à 10 |
+| 10 | 1 120 s | 2 227 | 1 897 | 1,99 | 220 à 223 |
 | 100 | 120 s | 2 389 | 2 349 | 19,91 | 216 à 224 |
 | 500 | 90 s | 8 953 | 8 923 | 99,50 | 792 à 806 |
 
-| Lecture | 100 utilisateurs p50 / p95 / p99, en ms | 500 utilisateurs p50 / p95 / p99, en ms |
-| --- | ---: | ---: |
-| Fiche personne | 2 / 2 / 5 | 1 / 2 / 9 |
-| Fiche organisation | 2 / 2 / 15 | 1 / 2 / 6 |
-| Recherche textuelle | 2 / 2 / 20 | 1 / 2 / 4 |
-| Chronologie professionnelle | 2 / 2 / 46 | 1 / 2 / 3 |
-| Relations directes | 2 / 3 / 32 | 1 / 2 / 3 |
-| Expansion bornée | 2 / 3 / 63 | 1 / 2 / 7 |
-| Recherche multicritère | 48 / 189 / 230 | 11 / 43 / 67 |
-| Recherche de chemin | 2 / 3 / 33 | 1 / 2 / 9 |
-| Employeurs communs | 2 / 2 / 314 | 1 / 2 / 3 |
-| Transition privée vers publique | 2 / 3 / 234 | 1 / 2 / 54 |
+| Lecture | 10 utilisateurs p50 / p95 / p99, en ms | 100 utilisateurs p50 / p95 / p99, en ms | 500 utilisateurs p50 / p95 / p99, en ms |
+| --- | ---: | ---: | ---: |
+| Fiche personne | 2 / 15 / 20 | 2 / 2 / 5 | 1 / 2 / 9 |
+| Fiche organisation | 2 / 15 / 38 | 2 / 2 / 15 | 1 / 2 / 6 |
+| Recherche textuelle | 2 / 20 / 26 | 2 / 2 / 20 | 1 / 2 / 4 |
+| Chronologie professionnelle | 2 / 58 / 127 | 2 / 2 / 46 | 1 / 2 / 3 |
+| Relations directes | 2 / 33 / 57 | 2 / 3 / 32 | 1 / 2 / 3 |
+| Expansion bornée | 2 / 78 / 156 | 2 / 3 / 63 | 1 / 2 / 7 |
+| Recherche multicritère | 211 / 366 / 428 | 48 / 189 / 230 | 11 / 43 / 67 |
+| Recherche de chemin | 2 / 35 / 106 | 2 / 3 / 33 | 1 / 2 / 9 |
+| Employeurs communs | 2 / 393 / 626 | 2 / 2 / 314 | 1 / 2 / 3 |
+| Transition privée vers publique | 2 / 305 / 466 | 2 / 3 / 234 | 1 / 2 / 54 |
 
-À 100 et 500 utilisateurs, les huit p95 restent sous leurs seuils et chaque route dépasse 200 mesures après échauffement. L’API atteint respectivement 195 et 216 Mio de RSS échantillonné. Les échantillons PostgreSQL comptent au plus trois et cinq sessions, sans attente de verrou. PostgreSQL n’ajoute aucun octet temporaire ni interblocage pendant les trois paliers. Le CPU moyen de l’hôte atteint respectivement 6,4 % et 6,6 %. Le nombre de tentatives d’analyse reste à 104. Le palier court de dix utilisateurs sert de comparaison initiale. La collecte, l’enrichissement et la projection simultanés relèvent des essais de charge combinée.
+Sur les trois paliers complets, les huit p95 restent sous leurs objectifs et chacune des dix routes dépasse 200 mesures après échauffement. Toutes les requêtes reçoivent HTTP 200. L’API atteint respectivement 205, 195 et 216 Mio de RSS échantillonné à 10, 100 et 500 utilisateurs. Les échantillons PostgreSQL comptent au plus deux, trois et cinq sessions, sans attente de verrou. PostgreSQL n’ajoute aucun octet temporaire ni interblocage. Le CPU moyen de l’hôte atteint respectivement 10,5 %, 6,4 % et 6,6 %. Le nombre de tentatives d’analyse reste à 104. La collecte, l’enrichissement et la projection simultanés relèvent des essais de charge combinée.
 
 ### Chiffres de couverture
 

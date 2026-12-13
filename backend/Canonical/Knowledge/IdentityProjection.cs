@@ -280,7 +280,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge, parameters, transaction, cancellationToken: token));
             }
 
-            if (!batch.Incremental)
+            if (batch.Mode == "snapshot")
             {
                 await connection.ExecuteAsync(new CommandDefinition(RemoveSourceProjection + PublishSourceIdentities + PublishFacts,
                     parameters, transaction, cancellationToken: token));
@@ -291,7 +291,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 nominalStarted = true;
             }
             await NominalDecisionProjection.ApplyBatchAsync(connection, transaction, batch.ImportId,
-                message.Source, batch.Revision, batch.Incremental, batch.BaselineId, token);
+                message.Source, batch.Revision, batch.Mode, batch.BaselineId, batch.BaselineRevision, token);
         }
         return batches.Select(batch => batch.ImportId).ToArray();
     }
@@ -311,7 +311,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 
     private sealed record AcceptedBatch(string Scope, double QueueDelaySeconds);
     private sealed record ProjectionState(long Revision, bool Received);
-    private sealed record ProjectionBatch(Guid ImportId, long Revision, bool Incremental, Guid BaselineId);
+    private sealed record ProjectionBatch(Guid ImportId, long Revision, string Mode, Guid BaselineId, long BaselineRevision);
 
     // A replacement snapshot resets the projection. Earlier feeds can still cover dates outside its window.
     private const string ProjectionPlan = """
@@ -320,16 +320,24 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             WHERE source = @Source AND publication_scope = '' AND publication_mode = 'snapshot' AND revision <= @Revision
             ORDER BY revision DESC LIMIT 1
         )
-        SELECT batch.id AS ImportId, batch.revision, batch.publication_mode = 'incremental' AS Incremental,
-               baseline.id AS BaselineId
+        SELECT batch.id AS ImportId, batch.revision, batch.publication_mode AS Mode,
+               baseline.id AS BaselineId, baseline.revision AS BaselineRevision
         FROM ingestion.batch AS batch
         CROSS JOIN baseline
         WHERE batch.source = @Source AND batch.publication_scope = '' AND batch.revision <= @Revision AND (
             (batch.id = baseline.id AND (@rebuild OR baseline.revision > @Current))
+            OR (batch.publication_mode = 'stock_articles' AND batch.jorf_stock_article_base_id = baseline.id
+                AND (@rebuild OR baseline.revision > @Current OR batch.revision > @Current)
+                AND NOT EXISTS (
+                    SELECT FROM ingestion.batch AS newer
+                    WHERE newer.source = batch.source AND newer.publication_scope = ''
+                      AND newer.publication_mode = 'snapshot' AND newer.revision > baseline.revision
+                ))
             OR (batch.publication_mode = 'incremental'
                 AND (@rebuild OR baseline.revision > @Current OR batch.revision > @Current))
         )
-        ORDER BY Incremental, batch.revision
+        ORDER BY CASE batch.publication_mode WHEN 'snapshot' THEN 0 WHEN 'stock_articles' THEN 1 ELSE 2 END,
+                 batch.revision
         """;
 
     private const string WriteKnowledge = """

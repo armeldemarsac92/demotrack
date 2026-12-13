@@ -1,4 +1,5 @@
 using System.Globalization;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
@@ -23,6 +24,17 @@ internal static class JorfObservations
         var archiveDate = ReadDate(document.PublishedAt!);
         var collectedAt = DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture);
         var version = DocumentVersion(snapshot);
+        var stockArticleBaseId = snapshot.StockArticleBaseId;
+        var replacedArticles = snapshot.ReplacedArticles;
+        if (stockArticleBaseId is { } baseId)
+        {
+            var publications = snapshot.Acts.ToDictionary(act => act.JorfText, act => ReadDate(act.PublishedAt),
+                StringComparer.Ordinal);
+            replacedArticles = snapshot.MeasureArticles!.Select(article =>
+                new JorfArticleScope(article.TextId, article.ArticleId, publications[article.TextId])).ToArray();
+            var digest = SnapshotStore.JorfStockSelectionHash(replacedArticles.Select(article => article.ArticleId));
+            version = $"{version}:articles:{baseId:D}:{digest}";
+        }
         var observations = new List<Observation>();
         var occurrences = new Dictionary<string, (JorfAct Act, JorfFact Fact)>(StringComparer.Ordinal);
         var received = 0;
@@ -61,13 +73,16 @@ internal static class JorfObservations
         return new ObservationSnapshot(JorfConnector.Source,
             new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
                 document.Url, document.License, collectedAt, archiveDate, document.Sha256, snapshot.ProviderUpdatedAt),
-            observations, received, Rejected: 0, MinimumCoverage: snapshot.Stock is null ? DailyCoverage : StockCoverage,
-            CoverageStart: snapshot.Stock?.Start, CoverageEnd: snapshot.Stock?.End, EditionOrder: snapshot.EditionOrder,
-            ReplacedArticles: snapshot.ReplacedArticles?.Select(scope =>
+            observations, received, Rejected: 0,
+            MinimumCoverage: snapshot.Stock is not null && stockArticleBaseId is null ? StockCoverage : DailyCoverage,
+            CoverageStart: stockArticleBaseId is null ? snapshot.Stock?.Start : null,
+            CoverageEnd: stockArticleBaseId is null ? snapshot.Stock?.End : null, EditionOrder: snapshot.EditionOrder,
+            ReplacedArticles: replacedArticles?.Select(scope =>
                 new NominalArticleScope(scope.TextId, scope.ArticleId, scope.PublishedOn)).ToArray(),
-            ReplacedNominalTexts: snapshot.ReplacedTexts?.Select(scope =>
-                new NominalTextScope(scope.TextId, scope.PublishedOn)).ToArray(),
-            RemovedNominalObjects: snapshot.RemovedNominalObjects);
+            ReplacedNominalTexts: stockArticleBaseId is null ? snapshot.ReplacedTexts?.Select(scope =>
+                new NominalTextScope(scope.TextId, scope.PublishedOn)).ToArray() : null,
+            RemovedNominalObjects: stockArticleBaseId is null ? snapshot.RemovedNominalObjects : null,
+            JorfStockArticleBaseId: stockArticleBaseId);
     }
 
     internal static string DocumentVersion(JorfSnapshot snapshot)

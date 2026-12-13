@@ -1,6 +1,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
+using Demotrack.Canonical;
 using Demotrack.Ingestion;
 using Xunit;
 
@@ -23,6 +24,24 @@ public sealed class JorfRemovalManifestTests
               <BLOC_TEXTUEL><CONTENU><p>Disposition générale.</p></CONTENU></BLOC_TEXTUEL>
             </ARTICLE>
             """;
+
+    [Theory]
+    [InlineData("stock:articles:")]
+    [InlineData("stock:articles:JORFARTI000000000001,")]
+    [InlineData("stock:articles:JORFARTI000000000001, JORFARTI000000000002")]
+    [InlineData("stock:articles:JORFTEXT000000000001")]
+    [InlineData("stock:articles:jorfarti000000000001")]
+    public void ManualStockArticleSelectorRequiresExactOfficialArticleIds(string selector) =>
+        Assert.False(CanonicalImports.IsSupported(JorfConnector.Source, selector));
+
+    [Fact]
+    public void ManualStockArticleSelectorCanonicalizesOrderAndDuplicates()
+    {
+        const string otherArticleId = "JORFARTI000000000003";
+        const string selector = $"stock:articles:{otherArticleId},{ArticleId},{otherArticleId}";
+        Assert.True(CanonicalImports.IsSupported(JorfConnector.Source, selector));
+        Assert.Equal([ArticleId, otherArticleId], Assert.IsType<string[]>(JorfConnector.ReadStockArticleSelection(selector)));
+    }
 
     [Fact]
     public void ReadsASecondmentProofFromItsCapturedArticle()
@@ -164,6 +183,36 @@ public sealed class JorfRemovalManifestTests
             (articleWithDifferentTitle.Kind, articleWithDifferentTitle.Title));
         Assert.Equal(3, captured.Acts.Count);
         Assert.All(captured.Acts, act => Assert.Empty(act.Facts));
+
+        if (stock)
+        {
+            var oldFact = new JorfFact("sibling", "nomination", "Léa PETIT", null, mismatchedArticleId, "loc", nomination);
+            var withDirectFact = captured with
+            {
+                Acts = captured.Acts.Select(act => act.JorfText == nominationTextId ? act with { Facts = [oldFact] } : act)
+                    .ToArray()
+            };
+            var baseId = Guid.NewGuid();
+            var selected = JorfArchiveMeasures.SelectStockArticles(withDirectFact, baseId, [nominationArticleId]);
+            Assert.Same(institutional, Assert.Single(selected.MeasureArticles!));
+            Assert.Empty(Assert.Single(selected.Acts).Facts);
+            Assert.Equal(captured.Stock, selected.Stock);
+            Assert.Equal(JorfObservations.DocumentVersion(captured), JorfObservations.DocumentVersion(selected));
+            var patch = JorfObservations.BuildSnapshot(selected, CancellationToken.None);
+            Assert.Equal(baseId, patch.JorfStockArticleBaseId);
+            Assert.Equal(captured.Document.ExternalId, patch.Document.ExternalId);
+            Assert.Equal(captured.Document.Sha256, patch.Document.Sha256);
+            Assert.StartsWith($"rules:34:stock:1990-2026:articles:{baseId:D}:", patch.Document.Version);
+            Assert.Equal(new NominalArticleScope(nominationTextId, nominationArticleId, new DateOnly(2026, 12, 10)),
+                Assert.Single(patch.ReplacedArticles!));
+            Assert.Empty(patch.MinimumCoverage);
+            Assert.Null(patch.CoverageStart);
+            Assert.Null(patch.CoverageEnd);
+            Assert.Null(patch.ReplacedNominalTexts);
+            Assert.Null(patch.RemovedNominalObjects);
+            Assert.Throws<InvalidDataException>(() =>
+                JorfArchiveMeasures.SelectStockArticles(captured, baseId, ["JORFARTI999999999999"]));
+        }
 
         (string, byte[]) Xml(string path, string xml) => (prefix + path, Encoding.UTF8.GetBytes(xml));
         static string Chronicle(string textId) => $"""
