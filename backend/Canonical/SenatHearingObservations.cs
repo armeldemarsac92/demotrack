@@ -32,7 +32,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         using var client = clients.CreateClient(Source);
         using var appendix = await ReadSelectedAppendixAsync(client, selector, timeout.Token);
         var edition = ReadAppendixEdition(appendix, selection, timeout.Token);
-        return edition.AnalysisRequested || edition.Snapshot is { Received: > 0 } ? edition
+        return edition.AnalysisRequested ? edition
             : throw new InvalidDataException("Aucune affiliation nominative n’est lisible dans cette annexe du Sénat.");
     }
 
@@ -100,22 +100,20 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         var heading = appendix.Heading;
         var scope = appendix.Document.ExternalId;
         var datedLayout = IsDatedWitnessLayout(Text(heading));
-        if (selection is not null || datedLayout)
+        if (ExplicitlyEmptyAppendix(heading))
         {
-            if (selection is null && (ExplicitlyEmptyAppendix(heading) ||
-                !HearingSectionBlocks(heading, token).Any(passage => passage.Block.LocalName == "p" && passage.Text.Length > 0)))
-                return new SenateHearingEdition(scope, null);
-
-            return new SenateHearingEdition(scope, null, AnalysisRequested: true,
-                AnalysisInput: selection is not null ? ReadAnalysisInput(appendix, selection, token) : null,
-                DatedWitnessDocument: datedLayout ? (appendix.Document, appendix.Cover) : null);
+            var empty = datedLayout || selection is not null ? null
+                : BuildSnapshot(scope, appendix.Document, appendix.Cover, appendix.Anchor, [], appendix.DepositedOn);
+            return new SenateHearingEdition(scope, empty);
         }
 
-        var affiliations = ReadAffiliations(heading, appendix.DepositedOn, token);
-        var snapshot = affiliations.Count > 0 || ExplicitlyEmptyAppendix(heading)
-            ? BuildSnapshot(scope, appendix.Document, appendix.Cover, appendix.Anchor, affiliations, appendix.DepositedOn)
-            : null;
-        return new SenateHearingEdition(scope, snapshot);
+        if (!HearingSectionBlocks(heading, token).Any(passage => passage.Text.Length > 0 &&
+            (datedLayout ? passage.Block.LocalName == "p" : IsPlainHearingParagraph(passage.Block))))
+            return new SenateHearingEdition(scope, null);
+
+        return new SenateHearingEdition(scope, null, AnalysisRequested: true,
+            AnalysisInput: selection is not null ? ReadAnalysisInput(appendix, selection, token) : null,
+            AppendixDocument: (appendix.Document, appendix.Cover));
     }
 
     private ObservationDocument SenateDocument(string scope, (string Title, DateOnly Date) edition,
@@ -195,95 +193,6 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         return new SenateReportEdition(Text(titles[0]), date, deposit.Groups["session"].Value);
     }
 
-    private static List<Affiliation> ReadAffiliations(IElement heading, DateOnly depositedOn, CancellationToken token)
-    {
-        var result = new List<Affiliation>();
-        var reading = !Text(heading).EndsWith("CONTRIBUTIONS ÉCRITES", StringComparison.OrdinalIgnoreCase);
-        string? organization = null;
-        DateOnly? hearingOn = null;
-        var paragraph = 0;
-        foreach (var (block, text) in HearingSectionBlocks(heading, token))
-        {
-            if (!IsPlainHearingParagraph(block))
-            {
-                organization = null;
-                hearingOn = null;
-                continue;
-            }
-
-            paragraph++;
-            if (reading && hearingOn.HasValue && block.PreviousElementSibling?.FirstElementChild is { LocalName: "u" } previousDate &&
-                ParseHearingDate(Text(previousDate), depositedOn) == hearingOn &&
-                block.FirstElementChild is { LocalName: "u" } hearingMode && block.ChildElementCount == 1 &&
-                text == Text(hearingMode) && (text.Equals("Audition", StringComparison.OrdinalIgnoreCase) ||
-                text.Equals("Table ronde", StringComparison.OrdinalIgnoreCase)))
-            {
-                organization = null;
-                continue;
-            }
-
-            if (block.ClassList.Contains("sh_center"))
-            {
-                hearingOn = null;
-                if (text.Equals("PERSONNES ENTENDUES", StringComparison.OrdinalIgnoreCase))
-                {
-                    reading = true;
-                    organization = null;
-                    continue;
-                }
-            }
-
-            if (!reading)
-                continue;
-            if (HearingSectionLabel().IsMatch(text))
-                hearingOn = null;
-            if (block.FirstElementChild is { LocalName: "u" } dateMarker)
-            {
-                organization = null;
-                hearingOn = block.ChildElementCount == 1 && text == Text(dateMarker)
-                    ? ParseHearingDate(text, depositedOn)
-                    : null;
-                continue;
-            }
-
-            if (ReadInlineOrganizationHeading(block) is { } inline)
-            {
-                organization = null;
-                var witnesses = inline.Label is { } inlineLabel
-                    ? ReadInlineAffiliations(inline.Emphasis, inlineLabel, paragraph, hearingOn)
-                    : [];
-                result.AddRange(witnesses);
-                if (witnesses.Count == 0)
-                    hearingOn = null;
-                continue;
-            }
-
-            if (block.FirstElementChild is { LocalName: "strong" or "b" } label &&
-                block.ChildElementCount == 1 && text == Text(label))
-            {
-                organization = ReadOrganization(text.TrimEnd(' ', ':'));
-                if (organization is null)
-                    hearingOn = null;
-                continue;
-            }
-
-            var witness = WitnessLine().Match(text);
-            if (organization is not null && witness.Success)
-            {
-                var role = ReadRole(witness.Groups["role"].Value);
-                if (role is not null)
-                    result.Add(new Affiliation(organization, witness.Groups["name"].Value, role, paragraph, hearingOn));
-            }
-            else
-            {
-                organization = null;
-                hearingOn = null;
-            }
-        }
-
-        return result;
-    }
-
     private static IEnumerable<(IElement Block, string Text)> HearingSectionBlocks(IElement heading,
         CancellationToken token)
     {
@@ -322,66 +231,6 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         var normalized = text.Replace("1er ", "1 ", StringComparison.OrdinalIgnoreCase);
         return DateOnly.TryParseExact(normalized, ["dddd d MMMM yyyy", "d MMMM yyyy"], French,
             DateTimeStyles.None, out var date) && date <= depositedOn ? date : null;
-    }
-
-    private static (IElement Emphasis, string? Label)? ReadInlineOrganizationHeading(IElement block)
-    {
-        var first = block.ChildNodes.FirstOrDefault(node => !string.IsNullOrWhiteSpace(node.TextContent));
-        if (block.FirstElementChild is { LocalName: "em" } emphasis)
-        {
-            var label = Text(emphasis);
-            if (label.StartsWith("- ", StringComparison.Ordinal))
-                return (emphasis, first == emphasis ? label[2..] : null);
-        }
-        if (first is IText marker && Text(marker) == "-" && marker.NextSibling is IElement { LocalName: "em" } organization)
-            return (organization, Text(organization));
-        return null;
-    }
-
-    private static List<Affiliation> ReadInlineAffiliations(
-        IElement emphasis, string heading, int paragraph, DateOnly? hearingOn)
-    {
-        if (!heading.EndsWith(':') || ReadOrganization(heading.TrimEnd(' ', ':')) is not { } organization)
-            return [];
-
-        var affiliations = new List<Affiliation>();
-        var next = emphasis.NextSibling;
-        while (next is IText whitespace && string.IsNullOrWhiteSpace(whitespace.TextContent))
-            next = next.NextSibling;
-        var plural = false;
-        while (next is IElement { LocalName: "strong" or "b" } witness && witness.NextSibling is IText roleNode)
-        {
-            var name = InlineName().Match(Text(witness));
-            var salutation = name.Groups["salutation"].Value;
-            if (!name.Success || (salutation.Length == 0 && !plural))
-                return [];
-            plural = salutation is "MM." or "Mmes" || (plural && salutation.Length == 0);
-
-            next = roleNode.NextSibling;
-            var roleText = Normalize(roleNode.TextContent);
-            if (!roleText.StartsWith(", ", StringComparison.Ordinal))
-                return [];
-            roleText = roleText[2..];
-            if (next is not null)
-            {
-                if (roleText.EndsWith(" et", StringComparison.Ordinal))
-                    roleText = roleText[..^3];
-                else if (next is IElement { LocalName: "strong" or "b", ChildElementCount: 0 } spacer &&
-                    string.IsNullOrWhiteSpace(spacer.TextContent) &&
-                    spacer.NextSibling is IText conjunction && Text(conjunction) == "et" &&
-                    conjunction.NextSibling is IElement { LocalName: "strong" or "b" } followingWitness &&
-                    ReadRole(roleText.TrimEnd(' ', ',')) is not null)
-                    next = followingWitness;
-                else if (!roleText.EndsWith(','))
-                    return [];
-                roleText = roleText.TrimEnd(' ', ',');
-            }
-
-            if (ReadRole(roleText) is { } role)
-                affiliations.Add(new Affiliation(organization, name.Groups["name"].Value, role, paragraph, hearingOn));
-        }
-
-        return next is null ? affiliations : [];
     }
 
     private static string? ReadOrganization(string value) =>
@@ -491,10 +340,6 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     [GeneratedRegex(@"\A(?:[-–—]\s*)?(?:contributions? écrites?|liste des contributions(?: écrites)?)\s*[:\-–—]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ContributionLabel();
-
-    [GeneratedRegex(@"\A(?:[-–—] )?(?:auditions?|tables?[ \-‐‑]rondes?|personnes entendues)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex HearingSectionLabel();
 
     [GeneratedRegex(@"\A[\p{Lu}\p{N}][^:;.!?–—/+&]{0,179}\z")]
     private static partial Regex OrganizationLabel();

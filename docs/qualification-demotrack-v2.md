@@ -608,6 +608,8 @@ Les quatre rapprochements de l’ANCT, la DGEFP, France Travail et France compé
 
 L’API publique restitue les 65 preuves des quatre annexes après la bascule. Les 16 périmètres d’audition visibles de la prévisualisation sont désormais issus de Responses et totalisent 433 fonctions. Les 17 rapprochements officiels de l’Assemblée, leurs preuves, ses 1 481 fonctions et ses cinq retraits conservent leurs empreintes.
 
+Le dernier interpréteur d’affiliations HTML a été retiré, soit 157 lignes nettes de backend. L’import manuel et le catalogue passent par la même capture vérifiée. La recollecte des quatre annexes officielles sans autorisation active conserve leur révision analysée, sans appel ni nouvelle observation. La recollecte du sommaire retiré renvoie `withdrawn` sur la copie. Pour une même affiliation, le test de parité obtient les mêmes clés en lisant le PDF et en convertissant la lecture structurée de l’annexe HTML. La recherche nominative utilise les preuves HTML déjà admises. Quand elle découvre une annexe à analyser, elle indique une recherche incomplète. L’import manuel ou le catalogue peut mettre l’analyse autorisée en file.
+
 Les six appels supplémentaires règlent 0,097419 USD. Le budget partagé de la journée comptable de Paris totalise 3,157610 USD, avec zéro réservation restante sur le plafond de 10 USD.
 
 ### Assemblée nationale — Repères des annexes d’audition

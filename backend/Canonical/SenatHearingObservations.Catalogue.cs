@@ -8,7 +8,7 @@ internal sealed record SenateHearingReport(Uri Url, (string Session, DateOnly Da
 internal sealed record SenateHearingCatalogue(IReadOnlyList<SenateHearingReport> Reports, IReadOnlyList<string> InvalidRows);
 internal sealed record SenateHearingEdition(string Scope, ObservationSnapshot? Snapshot,
     bool AnalysisRequested = false, SenateHearingAnalysisDocument? AnalysisInput = null,
-    (ObservationDocument Document, Uri Cover)? DatedWitnessDocument = null);
+    (ObservationDocument Document, Uri Cover)? AppendixDocument = null);
 
 internal sealed partial class SenatHearingObservations
 {

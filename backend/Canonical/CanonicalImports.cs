@@ -97,9 +97,7 @@ internal sealed partial class CanonicalImports(
                     return await ImportSenateHearingCatalogueAsync(
                         await senateHearings.ReadArchivedReportsAsync(window.From, window.Through, token), token, lease);
                 var manual = await senateHearings.ReadManualReportAsync(selector, senateAnalysis.FindManualSelection(selector), token);
-                return manual.Snapshot is { } senateSnapshot
-                    ? await store.AcceptSenateHearingAsync(senateSnapshot, selector, fromCatalogue: false, token, lease)
-                    : await ImportSenateHearingAnalysisAsync(manual, null, token, lease);
+                return await ImportSenateHearingAnalysisAsync(manual, null, token, lease);
             case FranceInvestStudiesConnector.Source:
                 return await ImportFranceInvestStudiesAsync(selector, token, lease);
             case GroupeSosNewsConnector.Source:
@@ -310,8 +308,8 @@ internal sealed partial class CanonicalImports(
         if (edition.AnalysisInput is { } input)
             return await senateAnalysis.QueueAsync(input, report, lease, token);
 
-        if (edition.DatedWitnessDocument is { } dated &&
-            await store.ReadSenateAnalysisEditionAsync(dated.Document, dated.Cover, token) is { } current)
+        if (edition.AppendixDocument is { } appendix &&
+            await store.ReadSenateAnalysisEditionAsync(appendix.Document, appendix.Cover, token) is { } current)
             return current;
 
         return new SnapshotResult(null, 0, "transfer-pending", 0);

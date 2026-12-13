@@ -27,7 +27,13 @@ public sealed class SenatHearingPdfTests
         using var htmlSite = new ReportSite(pdf, native: true);
 
         var snapshot = Assert.IsType<ObservationSnapshot>((await ReadReportAsync(pdfSite)).Snapshot);
-        var native = Assert.IsType<ObservationSnapshot>((await ReadReportAsync(htmlSite)).Snapshot);
+        var html = await ReadReportAsync(htmlSite);
+        var document = Assert.IsType<ObservationDocument>(html.AppendixDocument?.Document);
+        var selection = new SenateHearingAnalysisSelection(document.Sha256, new HashSet<int> { 1, 2 });
+        var approved = await ReadReportAsync(htmlSite, _ => selection);
+        var input = Assert.IsType<SenateHearingAnalysisDocument>(approved.AnalysisInput);
+        var native = SenatHearingObservations.BuildAnalysisSnapshot(input,
+            [new(Witness, Employer, Position, null, null, 2, OrganizationParagraph: 1)], allowUndated: true);
         var position = Assert.Single(snapshot.Observations.OfType<PositionObservation>());
         Assert.Equal(Witness, Assert.Single(snapshot.Observations.OfType<PersonObservation>()).FamilyName);
         Assert.Equal(Employer, Assert.Single(snapshot.Observations.OfType<OrganizationObservation>()).DisplayName);
@@ -85,9 +91,10 @@ public sealed class SenatHearingPdfTests
         Assert.Equal(requests, site.PdfRequests);
     }
 
-    private static Task<SenateHearingEdition> ReadReportAsync(ReportSite site) =>
+    private static Task<SenateHearingEdition> ReadReportAsync(ReportSite site,
+        Func<string, SenateHearingAnalysisSelection?>? selectAnalysis = null) =>
         new SenatHearingObservations(site, TimeProvider.System)
-            .ReadCatalogueReportAsync(new SenateHearingReport(new Uri(CoverUrl)), CancellationToken.None);
+            .ReadCatalogueReportAsync(new SenateHearingReport(new Uri(CoverUrl)), CancellationToken.None, selectAnalysis);
 
     private static byte[] ReadFixture()
     {
