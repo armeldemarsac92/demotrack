@@ -1091,6 +1091,14 @@ Sur un voisin de l’institution à fort degré, la preuve et sa fiche source r�
 
 Les paliers combinés qualifient les collectes rejouées et le retrait. La mesure au débit quotidien de production reste ouverte.
 
+#### Recherche du retrait par document
+
+Sur la copie intégrale, PostgreSQL calcule les clés de retrait 24 700 fois pour sélectionner 256 arêtes incidentes au conseil régional d’Île-de-France. La migration 361 borne la recherche au document du lot et à sa source, dont la clé étrangère garantit la correspondance. Le nombre de calculs descend à 4 368. Deux passages mesurent 1,72–1,82 s sur la référence et 1,03–1,05 s après migration. Les pages de 31 et de 256 arêtes concordent dans le même ordre.
+
+La lecture en masse des preuves de relations et de décisions compte 411 884 observations dans les deux versions. Elle prend 1,02 s après migration et 1,60 s sur la référence. Les compteurs de couverture et les indicateurs publics de qualité concordent. Les deux routes répondent respectivement en 8,36 et 7,55 s après migration, contre 9,44 et 8,67 s sur la référence. La commande `quality` complète a dépassé 50 s dans l’essai sur la référence. Un autre essai ajoute 69 demandes de retrait exactes ou historiques, puis compare les résultats dans les deux sens. Les 293 couples document–clé retirée et les 35 496 observations publiques concordent.
+
+L’API rend les mêmes voisinages, la même pagination, les mêmes résultats de chemin et la même preuve témoin. L’expansion de 30 nœuds conserve ses 29 arêtes et sa troncature. L’expansion aux limites maximales renvoie encore 503. Le retrait réel d’un document régional dans la copie invalide la preuve mise en cache, sa fiche source et le voisinage dont la racine est portée par ce document. Les trois routes renvoient 404. La preuve témoin indépendante et les cinq rapprochements Assemblée–DILA restituent leurs preuves de référence après ce retrait.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
