@@ -31,6 +31,13 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
 
         Si deux fonctions sont exercées auprès d’organismes différents, attribue chaque fonction séparément à l’organisme que précise son propre libellé. Une apposition hiérarchique décrivant le même poste reste dans un seul intitulé. Une fonction répétée sous un sigle ou une autre forme du même organisme donne une seule affiliation. En cas d’attribution incertaine entre plusieurs organismes, abstiens-toi pour la fonction concernée.
         """;
+    private const string AffiliationContinuity = """
+        Applique les précisions suivantes à l’ensemble de l’annexe.
+        Chaque fonction a son propre organisme. Dans « président du groupe B et responsable de l’activité auprès de A », le groupe B et A sont les organismes respectifs des deux fonctions. Ne rattache pas le premier titre à A pour la seule raison qu’il figure sous un intertitre A. Un intitulé ne suffit pas à considérer une organisation nommée comme un service interne d’une autre.
+        Lorsqu’un intertitre nomme un seul organisme et que la personne n’en mentionne aucun autre, cet intertitre établit l’affiliation. L’affiliation explicite d’une autre personne sous cet intertitre ne se transmet pas. Une rubrique commune à plusieurs directions locales ne permet pas de choisir l’une d’elles. Lorsqu’une délégation fait partie d’un organisme dont le sigle est explicitement repris dans la fonction, cite le sigle littéral de la ligne.
+        Conserve les précisions contiguës d’un intitulé qui décrivent une mission ou un service interne. Sépare deux fonctions qui peuvent être exercées indépendamment, même auprès du même organisme. Recopie exactement la casse, les accents et les mots des passages cités.
+        Rends une seule ligne lorsque la personne, la fonction et l’organisme sont les mêmes. Si plusieurs passages nomment cette personne et la même fonction et que l’organisme est établi pour ces passages, cite le dernier paragraphe qui atteste la fonction et le paragraphe qui nomme son organisme.
+        """;
     private const string SchemaText = """
         {"type":"object","properties":{"affiliations":{"type":"array","items":{"type":"object",
           "properties":{"person":{"type":"string"},"role":{"type":"string"},"organization":{"type":"string"},
@@ -192,7 +199,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
                 "seulement si un passage attribue explicitement cette fonction à la personne dans cet organisme. Une rubrique de délégation atteste seulement la présence à l’audition.", StringComparison.Ordinal);
             instructions += "\n\nAbstiens-toi si le lien entre la fonction et l’organisme repose seulement sur une rubrique. Une qualité de fondateur sans nouvelle fonction explicite ne suffit pas. Sépare l’intitulé de son complément d’employeur. Lorsque le libellé cité dans organization apparaît à la fin de la ligne comme complément d’affiliation, transcris dans role l’intitulé qui précède ce complément. Ainsi, dans « responsable de la communication du groupe Alpha », role est « responsable de la communication » et organization est « groupe Alpha ». Conserve les mots qui précisent la mission ou l’unité de la personne quand ils désignent autre chose que l’organisme cité dans organization.";
         }
-        if (approval.PromptVersion == "4")
+        if (approval.PromptVersion is "4" or "5")
             instructions += "\n\n" + RefinedAttribution;
         var attribution = "Conditions de réutilisation : https://www.assemblee-nationale.fr/dyn/info-site";
         if (approval.IncludesLists)
@@ -205,6 +212,8 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             instructions += "\n\nLes blocs list_entry sont des entrées de liste qui peuvent porter un nom, une fonction ou un organisme. Applique-leur les mêmes règles de preuve qu’aux paragraphes.";
         if (approval.IncludesNotes)
             instructions += "\n\nSi une note liée au paragraphe situe explicitement le début ou la fin de cette fonction, transcris son identifiant dans date_note. Renseigne null lorsque cette fonction n’a pas de note qui en précise les dates.";
+        if (approval.PromptVersion == "5")
+            instructions += "\n" + AffiliationContinuity;
         var schema = approval.IncludesNotes ? SchemaWithDateNote : Schema;
         var request = responses.PrepareDocument(instructions, input, "assembly_hearing_affiliations", schema, document.Producer,
             attribution, model: approval.Model, destination: destination);
@@ -349,7 +358,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             return null;
         var promptVersion = entry["PromptVersion"] ?? "1";
         var model = entry["Model"] ?? MobilityResponsesClient.TerraModel;
-        if (promptVersion is not ("1" or "2" or "3" or "4") ||
+        if (promptVersion is not ("1" or "2" or "3" or "4" or "5") ||
             model is not (MobilityResponsesClient.TerraModel or MobilityResponsesClient.Model))
             return null;
 
