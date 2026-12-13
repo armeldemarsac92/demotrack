@@ -67,6 +67,7 @@ type CanonicalDecision = CanonicalSource & {
   revision: number;
   decisionKind: string;
   title: string;
+  extractedRoleTitle?: string | null;
   excerpt: string | null;
   contextExcerpt: string | null;
   contextLocator: string | null;
@@ -222,6 +223,7 @@ export function canonicalDecision(decision: CanonicalDecision): Decision {
     id: String(decision.evidenceId),
     kind: decision.decisionKind,
     title: decision.title,
+    extractedRoleTitle: decision.extractedRoleTitle,
     excerpt: decision.excerpt,
     contextExcerpt: decision.contextExcerpt,
     publishedAt: decision.publishedOn,

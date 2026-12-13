@@ -59,6 +59,7 @@ export type Decision = {
   id: string;
   kind: string;
   title: string;
+  extractedRoleTitle?: string | null;
   publishedAt?: string | null;
   signedAt?: string | null;
   effectiveAt?: string | null;

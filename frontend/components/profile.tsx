@@ -103,6 +103,7 @@ export function Decisions({ decisions }: { decisions: Decision[] }) {
             <span className="tag">{decisionLabels[decision.kind] ?? "Mesure officielle"}</span>
           </div>
           <h3>{decision.title}</h3>
+          {decision.extractedRoleTitle && <p><strong>Fonction extraite</strong> {decision.extractedRoleTitle}</p>}
           {decision.contextExcerpt && <blockquote>{decision.contextExcerpt}</blockquote>}
           {decision.excerpt && <blockquote>{decision.excerpt}</blockquote>}
           <dl className="position-dates">
