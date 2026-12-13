@@ -72,9 +72,7 @@ internal static class AssembleeHearingObservations
         if (corrections.Length == 0)
             return null;
 
-        var proposed = result.Affiliations.ToLookup(affiliation => PositionKey(result.Report.Key,
-            Hash(ObservationNames.Normalize(affiliation.Organization)), Hash(ObservationNames.Normalize(affiliation.RawName)),
-            ObservationNames.Normalize(affiliation.Role)), StringComparer.Ordinal);
+        var proposed = ProposedPositions(result);
         var authorizedKeys = new HashSet<string>(StringComparer.Ordinal);
         var matches = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var correction in corrections)
@@ -93,6 +91,22 @@ internal static class AssembleeHearingObservations
         return matches;
     }
 
+    internal static bool MatchRetirements(AssembleeHearingReportRead result, AssembleeHearingRetirement[] retirements,
+        IReadOnlyDictionary<string, string>? previousPositionKeys)
+    {
+        var proposed = ProposedPositions(result);
+        var authorizedKeys = new HashSet<string>(previousPositionKeys?.Values ?? [], StringComparer.Ordinal);
+        return retirements.Length > 0 && retirements.All(retirement =>
+            ReadNameHash(result.Report.Key, retirement.PreviousKey) is not null &&
+            !string.IsNullOrWhiteSpace(retirement.Locator) && PrimaryLocator(retirement.Locator) == retirement.Locator &&
+            !proposed.Contains(retirement.PreviousKey) && authorizedKeys.Add(retirement.PreviousKey));
+    }
+
+    private static ILookup<string, AssembleeHearingAffiliation> ProposedPositions(AssembleeHearingReportRead result) =>
+        result.Affiliations.ToLookup(affiliation => PositionKey(result.Report.Key,
+            Hash(ObservationNames.Normalize(affiliation.Organization)), Hash(ObservationNames.Normalize(affiliation.RawName)),
+            ObservationNames.Normalize(affiliation.Role)), StringComparer.Ordinal);
+
     private static string? ReadNameHash(string reportKey, string key)
     {
         var prefix = $"{reportKey}:affiliation:";
@@ -104,7 +118,7 @@ internal static class AssembleeHearingObservations
             ? name : null;
     }
 
-    private static string PrimaryLocator(string locator) =>
+    internal static string PrimaryLocator(string locator) =>
         locator.Split([" / organisme ", " / note "], 2, StringSplitOptions.None)[0];
 
     private static string PositionKey(string reportKey, string organizationHash, string nameHash, string normalizedRole) =>
@@ -126,3 +140,4 @@ internal static class AssembleeHearingObservations
 }
 
 internal sealed record AssembleeHearingCorrection(string PreviousKey, string CorrectedKey, string Locator);
+internal sealed record AssembleeHearingRetirement(string PreviousKey, string Locator);

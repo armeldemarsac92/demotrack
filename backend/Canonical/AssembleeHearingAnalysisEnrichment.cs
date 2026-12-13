@@ -15,7 +15,6 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
     DocumentAnalysisStore analyses, SnapshotStore snapshots, NpgsqlDataSource dataSource) : IEnrichmentProvider
 {
     internal const string Contract = "assembly-hearing-responses-v1";
-    private const string Model = MobilityResponsesClient.TerraModel;
     private const string Instructions = """
         Extrais les affiliations professionnelles attestées dans cette annexe d’auditions de l’Assemblée nationale. Une ligne d’une personne entendue permet d’attribuer une fonction si elle relie le titulaire, l’intitulé et un organisme déterminé. Ne transforme ni une citation ni une contribution écrite en audition.
 
@@ -24,6 +23,13 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         L’organisme est celui qui emploie la personne pour cette fonction, tel qu’indiqué dans la même ligne ou dans l’intertitre dont elle dépend. Un organisme explicitement nommé pour cette fonction prime sur l’intertitre de la délégation. Un service interne dans le titre peut faire partie de l’intitulé. Indique le libellé de l’organisme mot pour mot, hormis les marques d’appel de note, deux-points et guillemets extérieurs. Un titre commun à plusieurs organismes ne suffit pas à choisir entre eux.
 
         Donne dans paragraph le numéro de la ligne qui porte le nom et la fonction. Donne dans organization_paragraph le numéro du paragraphe qui porte le libellé de l’organisme, y compris si c’est le même. Conserve l’ordre des lignes. N’utilise que l’annexe fournie. Ne donne aucune date d’emploi ou d’audition déduite d'une publication.
+        """;
+    private const string RefinedAttribution = """
+        Un intertitre nommant un organisme peut établir l’affiliation lorsque la ligne en dépend clairement. Une rubrique d’audition commune ou une fédération professionnelle ne suffit pas à attribuer un employeur. Si une fonction précise son propre organisme, rattache-la à celui-ci, y compris quand il est introduit par « de », « du », « au » ou « chez ». Quand la ligne et l’intertitre désignent clairement le même organisme, cite le libellé complet et le repère de l’intertitre.
+
+        Un service, un bureau ou un pôle interne précise l’intitulé de fonction. Garde cette précision dans role et cite l’organisme dont il dépend quand l’annexe l’établit. Une mission, un secteur ou un bénéficiaire ne constitue pas un organisme. Quand un complément final désigne seulement l’employeur, sépare-le de l’intitulé. Transcris toujours un intitulé contigu. Écarte les modalités de séance, les rôles propres à l’audition et les grades qui accompagnent un poste sans constituer un autre emploi.
+
+        Si deux fonctions sont exercées auprès d’organismes différents, attribue chaque fonction séparément à l’organisme que précise son propre libellé. Une apposition hiérarchique décrivant le même poste reste dans un seul intitulé. Une fonction répétée sous un sigle ou une autre forme du même organisme donne une seule affiliation. En cas d’attribution incertaine entre plusieurs organismes, abstiens-toi pour la fonction concernée.
         """;
     private const string SchemaText = """
         {"type":"object","properties":{"affiliations":{"type":"array","items":{"type":"object",
@@ -116,14 +122,13 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             return Pending(claim);
 
         var document = prepared.Document;
-        var input = new DocumentAnalysisInput(prepared.ReuseKey, Model, Contract,
+        var input = new DocumentAnalysisInput(prepared.ReuseKey, approval.Model, Contract,
             approval.PromptVersion, approval.IncludesNotes ? "2" : "1",
             null, captured.Report.DepositDate, document.Url, document.Sha256, document.Version,
             MaySubmit: !string.IsNullOrWhiteSpace(destination.Key), InputDocumentId: claim.InputRevision,
             DocumentAliases: [document.Url], DocumentaryInput: prepared.Fingerprint);
         return await reading.ReadAsync(claim, input, (_, _, _) => Task.FromResult<OpenAiRequest?>(prepared.Request),
-            (attempt, response, cancellationToken) => PublishAsync(captured, claim, input, attempt.Id, response,
-                approval.Corrections, cancellationToken),
+            (attempt, response, cancellationToken) => PublishAsync(captured, claim, input, attempt.Id, response, approval, cancellationToken),
             token, destination, () => destination == responses.CaptureDestination() && IsAuthorized(captured, input));
     }
 
@@ -187,6 +192,8 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
                 "seulement si un passage attribue explicitement cette fonction à la personne dans cet organisme. Une rubrique de délégation atteste seulement la présence à l’audition.", StringComparison.Ordinal);
             instructions += "\n\nAbstiens-toi si le lien entre la fonction et l’organisme repose seulement sur une rubrique. Une qualité de fondateur sans nouvelle fonction explicite ne suffit pas. Sépare l’intitulé de son complément d’employeur. Lorsque le libellé cité dans organization apparaît à la fin de la ligne comme complément d’affiliation, transcris dans role l’intitulé qui précède ce complément. Ainsi, dans « responsable de la communication du groupe Alpha », role est « responsable de la communication » et organization est « groupe Alpha ». Conserve les mots qui précisent la mission ou l’unité de la personne quand ils désignent autre chose que l’organisme cité dans organization.";
         }
+        if (approval.PromptVersion == "4")
+            instructions += "\n\n" + RefinedAttribution;
         var attribution = "Conditions de réutilisation : https://www.assemblee-nationale.fr/dyn/info-site";
         if (approval.IncludesLists)
         {
@@ -200,7 +207,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             instructions += "\n\nSi une note liée au paragraphe situe explicitement le début ou la fin de cette fonction, transcris son identifiant dans date_note. Renseigne null lorsque cette fonction n’a pas de note qui en précise les dates.";
         var schema = approval.IncludesNotes ? SchemaWithDateNote : Schema;
         var request = responses.PrepareDocument(instructions, input, "assembly_hearing_affiliations", schema, document.Producer,
-            attribution, model: Model, destination: destination);
+            attribution, model: approval.Model, destination: destination);
         if (request is null)
             return null;
 
@@ -223,9 +230,14 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         if (approval.IncludesLists)
             edition = new { Request = edition, Locators = captured.Paragraphs.Select(paragraph => paragraph.Locator) };
         var analysisFingerprint = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(edition));
-        var fingerprint = approval.Corrections is { } corrections
-            ? SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { Request = edition, Corrections = corrections }))
-            : analysisFingerprint;
+        var fingerprint = approval switch
+        {
+            { Retirements: { } retirements } => SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new { Request = edition, approval.Corrections, Retirements = retirements })),
+            { Corrections: { } corrections } => SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new { Request = edition, Corrections = corrections })),
+            _ => analysisFingerprint
+        };
         return new Prepared(document with { Version = $"{Contract}:{Convert.ToHexStringLower(fingerprint)}" },
             request, fingerprint, Convert.ToHexStringLower(analysisFingerprint));
     }
@@ -239,8 +251,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
     }
 
     private async Task<EnrichmentResult> PublishAsync(AssembleeHearingAnalysisInput captured, EnrichmentClaim claim,
-        DocumentAnalysisInput input, Guid attemptId, string response, AssembleeHearingCorrection[]? corrections,
-        CancellationToken token)
+        DocumentAnalysisInput input, Guid attemptId, string response, Approval approval, CancellationToken token)
     {
         if (!IsAuthorized(captured, input))
             return Pending(claim);
@@ -255,7 +266,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         {
             return new EnrichmentResult("openai-captured");
         }
-        if (rows is not { Length: > 0 })
+        if (rows is null || (rows.Length == 0 && approval.Retirements is not { Length: > 0 }))
             return new EnrichmentResult("openai-captured");
 
         var paragraphs = captured.Paragraphs.ToDictionary(paragraph => paragraph.Number);
@@ -293,61 +304,20 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
 
         var result = new AssembleeHearingReportRead(captured.Report, captured.Document, affiliations);
         IReadOnlyDictionary<string, string>? previousPositionKeys = null;
-        if (corrections is not null)
+        if (approval.Corrections is { } corrections)
         {
             previousPositionKeys = AssembleeHearingObservations.MatchCorrections(result, corrections);
-            if (previousPositionKeys is null ||
-                !await MatchesCorrectionHistoryAsync(captured.Report.Key, captured.Document.Sha256, corrections, token))
+            if (previousPositionKeys is null)
                 return new EnrichmentResult("openai-captured");
         }
+        if (approval.Retirements is { } retirements &&
+            !AssembleeHearingObservations.MatchRetirements(result, retirements, previousPositionKeys))
+            return new EnrichmentResult("openai-captured");
 
         var snapshot = AssembleeHearingObservations.BuildSnapshot(result, input.DocumentVersion, previousPositionKeys);
-        var published = await snapshots.AcceptAnalysisPublicationAsync(snapshot, claim, input, attemptId, response, token);
+        var published = await snapshots.AcceptAnalysisPublicationAsync(snapshot, claim, input, attemptId, response, token,
+            assemblyRetirements: approval.Retirements);
         return new EnrichmentResult(published.Outcome is "accepted" or "unchanged" ? "documented" : published.Outcome);
-    }
-
-    private async Task<bool> MatchesCorrectionHistoryAsync(string report, string sha256,
-        AssembleeHearingCorrection[] corrections, CancellationToken token)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        // A withdrawn observation still establishes which key identified the original line.
-        // Snapshot acceptance applies the same withdrawal checks to the new observation and its alias.
-        return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
-            WITH report_batches AS MATERIALIZED (
-                SELECT batch.id, document.sha256
-                FROM ingestion.document AS document
-                JOIN ingestion.batch AS batch ON (batch.source, batch.document_id) = (document.source, document.id)
-                WHERE (document.source, document.external_id, batch.publication_scope) = (@Source, @Report, @Report)
-            )
-            SELECT NOT EXISTS (
-                SELECT FROM unnest(@PreviousKeys, @CorrectedKeys, @Locators) AS correction(previous_key, corrected_key, locator)
-                WHERE NOT EXISTS (
-                    SELECT FROM report_batches AS batch
-                    JOIN ingestion.observation AS observed ON (observed.batch_id, observed.external_id) = (batch.id, correction.previous_key)
-                    JOIN ingestion.position_observation AS position ON position.observation_id = observed.id
-                    WHERE batch.sha256 = @Sha256 AND observed.source_record_id = @Report AND observed.visibility = 'public'
-                      AND split_part(split_part(observed.locator, ' / organisme ', 1), ' / note ', 1) = correction.locator
-                ) OR EXISTS (
-                    SELECT FROM report_batches AS batch
-                    JOIN ingestion.observation AS observed ON observed.batch_id = batch.id
-                    LEFT JOIN ingestion.observation_withdrawal_key AS alias ON alias.observation_id = observed.id
-                        AND alias.scope = 'observation' AND alias.carry_forward
-                    WHERE observed.source_record_id = @Report AND observed.kind = 'position'
-                      AND (observed.external_id = correction.corrected_key
-                           OR (observed.external_id = correction.previous_key AND alias.external_id <> correction.corrected_key)
-                           OR (observed.external_id <> correction.previous_key
-                               AND alias.external_id IN (correction.previous_key, correction.corrected_key)))
-                )
-            )
-            """, new
-        {
-            Source = Kind,
-            Report = report,
-            Sha256 = sha256,
-            PreviousKeys = corrections.Select(correction => correction.PreviousKey).ToArray(),
-            CorrectedKeys = corrections.Select(correction => correction.CorrectedKey).ToArray(),
-            Locators = corrections.Select(correction => correction.Locator).ToArray()
-        }, cancellationToken: token));
     }
 
     private static AssembleeHearingNote? FindNote(AssembleeHearingNote[]? notes, string citation)
@@ -376,13 +346,17 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             entry["TransferAuthorization"] is not { } reference || string.IsNullOrWhiteSpace(reference))
             return null;
         var promptVersion = entry["PromptVersion"] ?? "1";
-        if (promptVersion is not ("1" or "2" or "3"))
+        var model = entry["Model"] ?? MobilityResponsesClient.TerraModel;
+        if (promptVersion is not ("1" or "2" or "3" or "4") ||
+            model is not (MobilityResponsesClient.TerraModel or MobilityResponsesClient.Model))
             return null;
 
         var fields = entry.GetChildren().ToDictionary(field => field.Key, StringComparer.OrdinalIgnoreCase);
         var corrections = fields.TryGetValue("Corrections", out var configuredCorrections) ? ReadCorrections(configuredCorrections) : null;
+        var retirements = fields.TryGetValue("Retirements", out var configuredRetirements) ? ReadRetirements(configuredRetirements) : null;
         if (!fields.TryGetValue("Sections", out var configuredSections))
-            return ReadSelection(entry) is { } single ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, [single], corrections) : null;
+            return ReadSelection(entry) is { } single
+                ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, model, [single], corrections, retirements) : null;
 
         if (configuredSections.Value is not null || fields.ContainsKey("Anchor") || fields.ContainsKey("Paragraphs") ||
             fields.ContainsKey("Lists") || fields.ContainsKey("Notes"))
@@ -393,7 +367,8 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             if (ReadSelection(section) is not { } selection || !sections.TryAdd(selection.Anchor, selection))
                 return null;
 
-        return sections.Count > 0 ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, sections.Values.ToArray(), corrections) : null;
+        return sections.Count > 0
+            ? new Approval(hash.ToLowerInvariant(), reference, promptVersion, model, sections.Values.ToArray(), corrections, retirements) : null;
     }
 
     private static AssembleeHearingCorrection[] ReadCorrections(IConfigurationSection setting) => setting.Value is not null ? [] :
@@ -403,6 +378,12 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             .OrderBy(correction => correction.PreviousKey, StringComparer.Ordinal)
             .ThenBy(correction => correction.CorrectedKey, StringComparer.Ordinal)
             .ThenBy(correction => correction.Locator, StringComparer.Ordinal).ToArray();
+
+    private static AssembleeHearingRetirement[] ReadRetirements(IConfigurationSection setting) => setting.Value is not null ? [] :
+        setting.GetChildren()
+            .Select(retirement => new AssembleeHearingRetirement(retirement["PreviousKey"] ?? "", retirement["Locator"] ?? ""))
+            .OrderBy(retirement => retirement.PreviousKey, StringComparer.Ordinal)
+            .ThenBy(retirement => retirement.Locator, StringComparer.Ordinal).ToArray();
 
     private static AssembleeHearingSelection? ReadSelection(IConfigurationSection section)
     {
@@ -440,8 +421,8 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         return JsonSerializer.SerializeToElement(schema);
     }
 
-    private sealed record Approval(string Sha256, string Reference, string PromptVersion, AssembleeHearingSelection[] Sections,
-        AssembleeHearingCorrection[]? Corrections)
+    private sealed record Approval(string Sha256, string Reference, string PromptVersion, string Model, AssembleeHearingSelection[] Sections,
+        AssembleeHearingCorrection[]? Corrections, AssembleeHearingRetirement[]? Retirements)
     {
         public bool IncludesLists => Sections.Any(section => section.Lists is { Count: > 0 });
         public bool IncludesNotes => Sections.Any(section => section.Notes is { Count: > 0 });

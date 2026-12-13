@@ -114,6 +114,31 @@ public sealed class AssembleeHearingObservationsTests
         }]));
     }
 
+    [Fact]
+    public void ReviewedRetirementRequiresAnOmittedPositionAndADistinctKey()
+    {
+        var fixture = Report();
+        var previous = fixture.Affiliations[0];
+        var retirement = new AssembleeHearingRetirement(PositionKey(fixture, previous), previous.Locator);
+        var empty = fixture with { Affiliations = [] };
+        var retained = previous with { Role = "membre du conseil" };
+        var result = fixture with { Affiliations = [retained] };
+
+        Assert.True(AssembleeHearingObservations.MatchRetirements(empty, [retirement], null));
+        Assert.True(AssembleeHearingObservations.MatchRetirements(result, [retirement], null));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(fixture, [retirement], null));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result, [retirement, retirement], null));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result,
+            [retirement with { PreviousKey = "another-report" + retirement.PreviousKey }], null));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result,
+            [retirement with { Locator = retirement.Locator + " / note 1" }], null));
+
+        var correction = new AssembleeHearingCorrection(retirement.PreviousKey, PositionKey(fixture, retained), retained.Locator);
+        var mapping = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(
+            AssembleeHearingObservations.MatchCorrections(result, [correction]));
+        Assert.False(AssembleeHearingObservations.MatchRetirements(result, [retirement], mapping));
+    }
+
     private static string PositionKey(AssembleeHearingReportRead fixture, AssembleeHearingAffiliation affiliation) =>
         Assert.Single(AssembleeHearingObservations.BuildSnapshot(fixture with { Affiliations = [affiliation] })
             .Observations.OfType<PositionObservation>()).Evidence.ExternalId;

@@ -75,7 +75,7 @@ internal sealed partial class SnapshotStore
 
     public Task<SnapshotResult> AcceptAnalysisPublicationAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token,
-        SenateAnalysisCapture? capture = null)
+        SenateAnalysisCapture? capture = null, AssembleeHearingRetirement[]? assemblyRetirements = null)
     {
         var sourceMatches = claim.Kind switch
         {
@@ -89,13 +89,16 @@ internal sealed partial class SnapshotStore
         if (!sourceMatches || snapshot.Source != claim.Kind || snapshot.PublicationScope != claim.RequestKey ||
             snapshot.Document.Url != input.ReferenceUrl || snapshot.Document.Sha256 != input.DocumentSha256 ||
             snapshot.Document.Version != input.DocumentVersion ||
-            (capture is not null && snapshot.Source != SenatHearingObservations.Source))
+            (capture is not null && snapshot.Source != SenatHearingObservations.Source) ||
+            (assemblyRetirements is not null && (snapshot.Source != AssembleeHearingConnector.Source ||
+                input.ContractVersion != AssembleeHearingAnalysisEnrichment.Contract)))
             throw new ArgumentException("Le lot publié doit correspondre à la réponse et au document.", nameof(snapshot));
 
-        if (!snapshot.Observations.Any(observation => observation is PositionObservation))
+        if (!snapshot.Observations.Any(observation => observation is PositionObservation) &&
+            !(snapshot.Observations.Count == 0 && assemblyRetirements is { Length: > 0 }))
             return Task.FromResult(new SnapshotResult(null, 0, "no-result", 0));
 
-        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true, capture);
+        return AcceptAnalysisAsync(snapshot, claim, input, attemptId, responseJson, token, publishes: true, capture, assemblyRetirements);
     }
 
     internal Task<SnapshotResult> AcceptEcologieWithdrawalAsync(ObservationDocument document, int received, string[] gone,
@@ -232,12 +235,14 @@ internal sealed partial class SnapshotStore
 
     private Task<SnapshotResult> AcceptAnalysisAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
         DocumentAnalysisInput input, Guid attemptId, string responseJson, CancellationToken token, bool publishes,
-        SenateAnalysisCapture? capture = null) =>
+        SenateAnalysisCapture? capture = null, AssembleeHearingRetirement[]? assemblyRetirements = null) =>
         AcceptAsync(snapshot, async (connection, transaction, id, previous, cancellationToken) =>
         {
             var count = await WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken);
             if (IsHearingCutover(snapshot, input))
-                await PreserveHearingIdentityLocatorsAsync(connection, transaction, snapshot, id, cancellationToken);
+                await PreserveHearingIdentityLocatorsAsync(connection, transaction, snapshot, id, assemblyRetirements, cancellationToken);
+            if (assemblyRetirements is { Length: > 0 })
+                await RecordAssemblyRetirementsAsync(connection, transaction, snapshot, assemblyRetirements, cancellationToken);
             return count;
         }, token, claim,
             supportingEvidence: input.CatalogueObservationId is { } catalogueObservationId
@@ -245,25 +250,102 @@ internal sealed partial class SnapshotStore
             senateHearing: capture is not null ? new(capture.Mode, capture.Selector, capture.ExecutionOrigin)
                 : snapshot.Source == SenatHearingObservations.Source && input.InputDocumentId.HasValue
                     ? new("manual", new Uri(input.ReferenceUrl).AbsolutePath) : null,
-            analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes));
+            analysis: new AnalysisBinding(attemptId, claim, input, responseJson, publishes, assemblyRetirements: assemblyRetirements));
 
     private static bool IsHearingCutover(ObservationSnapshot snapshot, DocumentAnalysisInput input) =>
         (snapshot.Source, input.ContractVersion) is
             (SenatHearingObservations.Source, SenateHearingAnalysisEnrichment.VerbatimOrganizationContract) or
             (AssembleeHearingConnector.Source, AssembleeHearingAnalysisEnrichment.Contract);
 
-    private static (string ExternalId, string Key)[] AssemblyCorrectionAliases(ObservationSnapshot snapshot) =>
+    private static string AssemblyRetirementPrefix(string sha256) => $"assembly-hearing-retirement:{sha256}:";
+
+    private static AssembleeHearingCorrection[] AssemblyCorrections(ObservationSnapshot snapshot) =>
         snapshot.Source == AssembleeHearingConnector.Source
             ? snapshot.Observations.OfType<PositionObservation>()
                 .SelectMany(position => (position.Evidence.WithdrawalKeys ?? [])
                     .Where(alias => alias is { Scope: "observation", CarryForward: true })
-                    .Select(alias => (position.Evidence.ExternalId, alias.Key))).ToArray()
+                    .Select(alias => new AssembleeHearingCorrection(position.Evidence.ExternalId, alias.Key,
+                        AssembleeHearingObservations.PrimaryLocator(position.Evidence.Locator)))).ToArray()
             : [];
 
-    private static Task PreserveHearingIdentityLocatorsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationSnapshot snapshot, Guid batchId, CancellationToken token)
+    private static Task<bool> MatchesAssemblyReviewHistoryAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationSnapshot snapshot, AssembleeHearingCorrection[] corrections, AssembleeHearingRetirement[] retirements,
+        CancellationToken token)
     {
-        var correctionKeys = AssemblyCorrectionAliases(snapshot).Select(correction => correction.ExternalId).ToArray();
+        // A withdrawn observation can still establish the key and locator of the original line.
+        return connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            WITH report_batches AS MATERIALIZED (
+                SELECT batch.id, document.sha256
+                FROM ingestion.document AS document
+                JOIN ingestion.batch AS batch ON (batch.source, batch.document_id) = (document.source, document.id)
+                WHERE (document.source, document.external_id, batch.publication_scope) = (@Source, @Report, @Report)
+            )
+            SELECT NOT EXISTS (
+                SELECT FROM unnest(@PreviousKeys, @CorrectedKeys, @Locators) AS review(previous_key, corrected_key, locator)
+                WHERE NOT EXISTS (
+                    SELECT FROM report_batches AS batch
+                    JOIN ingestion.observation AS observed ON (observed.batch_id, observed.external_id) = (batch.id, review.previous_key)
+                    JOIN ingestion.position_observation AS position ON position.observation_id = observed.id
+                    WHERE batch.sha256 = @Sha256 AND observed.source_record_id = @Report AND observed.visibility = 'public'
+                      AND split_part(split_part(observed.locator, ' / organisme ', 1), ' / note ', 1) = review.locator
+                ) OR EXISTS (
+                    SELECT FROM report_batches AS batch
+                    JOIN ingestion.observation AS observed ON observed.batch_id = batch.id
+                    LEFT JOIN ingestion.observation_withdrawal_key AS alias ON alias.observation_id = observed.id
+                        AND alias.scope = 'observation' AND alias.carry_forward
+                    WHERE observed.source_record_id = @Report AND observed.kind = 'position'
+                      AND (observed.external_id = review.corrected_key
+                           OR (observed.external_id = review.previous_key AND alias.external_id IS NOT NULL
+                               AND alias.external_id IS DISTINCT FROM review.corrected_key)
+                           OR (observed.external_id <> review.previous_key
+                               AND alias.external_id IN (review.previous_key, review.corrected_key)))
+                )
+            )
+            """, new
+        {
+            snapshot.Source,
+            Report = snapshot.PublicationScope,
+            snapshot.Document.Sha256,
+            PreviousKeys = corrections.Select(correction => correction.PreviousKey)
+                .Concat(retirements.Select(retirement => retirement.PreviousKey)).ToArray(),
+            CorrectedKeys = corrections.Select(correction => (string?)correction.CorrectedKey)
+                .Concat(retirements.Select(_ => (string?)null)).ToArray(),
+            Locators = corrections.Select(correction => correction.Locator).Concat(retirements.Select(retirement => retirement.Locator)).ToArray()
+        }, transaction, cancellationToken: token));
+    }
+
+    private static Task RecordAssemblyRetirementsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationSnapshot snapshot, AssembleeHearingRetirement[] retirements, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id, carry_forward)
+            SELECT observed.id, 'observation', @prefix || observed.external_id, false
+            FROM ingestion.document AS document
+            JOIN ingestion.batch AS batch ON (batch.source, batch.document_id) = (document.source, document.id)
+            JOIN ingestion.observation AS observed ON observed.batch_id = batch.id
+            JOIN unnest(@keys::text[], @locators::text[]) AS retired(key, locator) ON retired.key = observed.external_id
+            WHERE (document.source, document.external_id, batch.publication_scope) = (@Source, @Report, @Report)
+              AND document.sha256 = @Sha256 AND observed.source_record_id = @Report AND observed.kind = 'position'
+              AND split_part(split_part(observed.locator, ' / organisme ', 1), ' / note ', 1) = retired.locator
+            ON CONFLICT DO NOTHING;
+
+            INSERT INTO ingestion.withdrawal (source, scope, external_id)
+            SELECT @Source, 'observation', @prefix || retired.key FROM unnest(@keys) AS retired(key)
+            ON CONFLICT DO NOTHING;
+            """, new
+        {
+            snapshot.Source,
+            Report = snapshot.PublicationScope,
+            snapshot.Document.Sha256,
+            prefix = AssemblyRetirementPrefix(snapshot.Document.Sha256),
+            keys = retirements.Select(retirement => retirement.PreviousKey).ToArray(),
+            locators = retirements.Select(retirement => retirement.Locator).ToArray()
+        }, transaction, cancellationToken: token));
+
+    private static Task PreserveHearingIdentityLocatorsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationSnapshot snapshot, Guid batchId, AssembleeHearingRetirement[]? retirements, CancellationToken token)
+    {
+        var reviewedKeys = AssemblyCorrections(snapshot).Select(correction => correction.PreviousKey)
+            .Concat((retirements ?? []).Select(retirement => retirement.PreviousKey)).ToArray();
         return connection.ExecuteAsync(new CommandDefinition("""
             WITH reassigned AS MATERIALIZED (
                 SELECT split_part(split_part(former.locator, ' / organisme ', 1), ' / note ', 1) AS locator,
@@ -273,18 +355,18 @@ internal sealed partial class SnapshotStore
                 JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
                     = (current.source, current.scope, current.revision)
                 JOIN ingestion.observation AS former ON former.batch_id = batch.id
-                    AND former.external_id = ANY (@correctionKeys)
+                    AND former.external_id = ANY (@reviewedKeys)
                 JOIN ingestion.position_observation AS former_role ON former_role.observation_id = former.id
-                JOIN ingestion.observation AS corrected
+                LEFT JOIN ingestion.observation AS corrected
                   ON (corrected.batch_id, corrected.external_id) = (@batchId, former.external_id)
-                JOIN ingestion.position_observation AS corrected_role ON corrected_role.observation_id = corrected.id
+                LEFT JOIN ingestion.position_observation AS corrected_role ON corrected_role.observation_id = corrected.id
                 WHERE (current.source, current.scope) = (@Source, @PublicationScope)
             ), incoming_positions AS MATERIALIZED (
                 SELECT role.person_key, role.organization_key,
                     split_part(split_part(proof.locator, ' / organisme ', 1), ' / note ', 1) AS locator
                 FROM ingestion.position_observation AS role
                 JOIN ingestion.observation AS proof ON proof.id = role.observation_id
-                WHERE role.batch_id = @batchId AND cardinality(@correctionKeys::text[]) > 0
+                WHERE role.batch_id = @batchId AND cardinality(@reviewedKeys::text[]) > 0
             )
             UPDATE ingestion.observation AS next SET locator = proof.locator
             FROM ingestion.source_scope AS current
@@ -300,9 +382,9 @@ internal sealed partial class SnapshotStore
                   SELECT FROM reassigned
                   WHERE reassigned.locator = split_part(split_part(proof.locator, ' / organisme ', 1), ' / note ', 1)
                     AND CASE proof.kind WHEN 'person' THEN
-                        reassigned.person_key = proof.external_id AND reassigned.corrected_person <> proof.external_id
+                        reassigned.person_key = proof.external_id AND reassigned.corrected_person IS DISTINCT FROM proof.external_id
                     ELSE
-                        reassigned.organization_key = proof.external_id AND reassigned.corrected_organization <> proof.external_id
+                        reassigned.organization_key = proof.external_id AND reassigned.corrected_organization IS DISTINCT FROM proof.external_id
                     END
                     AND NOT EXISTS (
                         SELECT FROM incoming_positions AS retained
@@ -311,7 +393,7 @@ internal sealed partial class SnapshotStore
                               = proof.external_id
                     )
               )
-            """, new { snapshot.Source, snapshot.PublicationScope, snapshot.Document.Sha256, batchId, correctionKeys },
+            """, new { snapshot.Source, snapshot.PublicationScope, snapshot.Document.Sha256, batchId, reviewedKeys },
             transaction, cancellationToken: token));
     }
 
@@ -330,15 +412,17 @@ internal sealed partial class SnapshotStore
         Guid? ReusableBatchId, long? ReusableRevision);
 
     private sealed record CurrentAnalysisPublication(Guid? BatchId, long? Revision, bool Reused,
-        bool PreservesPublicEvidence, bool AdmissionBlocked);
+        bool PreservesPublicEvidence, bool AdmissionBlocked, bool ReintroducesRetiredPosition);
 
     private sealed class AnalysisBinding(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
-        string responseJson, bool publishes, BiographyCollectionAdmission? biography = null)
+        string responseJson, bool publishes, BiographyCollectionAdmission? biography = null,
+        AssembleeHearingRetirement[]? assemblyRetirements = null)
     {
         public bool Publishes { get; } = publishes;
         public long? ExpectedSourceRevision => input.ExpectedSourceRevision;
         public bool IsBiographyCollection => biography is not null;
         public bool AllowsPersonOnly => biography is { AllowsPersonOnly: true };
+        public bool AllowsEmptyPublication => assemblyRetirements is { Length: > 0 };
 
         private const string AdmissionKey = """
             (binding.kind, binding.request_key, binding.documentary_generation,
@@ -469,21 +553,29 @@ internal sealed partial class SnapshotStore
         public async Task<SnapshotResult?> CheckPublicationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
             ObservationSnapshot snapshot, long sourceRevision, CancellationToken token)
         {
-            // A hearing cutover preserves public proofs from the same document. A reviewed correction
-            // keeps the position key and can replace the identities used only by that position.
+            // A hearing cutover preserves public proofs. A review can replace identities used only by revised positions.
             var proposed = IsHearingCutover(snapshot, input)
                 ? snapshot.Observations.Select(observation => observation.Evidence).ToArray() : null;
             var assembly = proposed is not null && snapshot.Source == AssembleeHearingConnector.Source;
-            var corrections = assembly ? AssemblyCorrectionAliases(snapshot) : [];
-            if (corrections.Length > 0)
+            var corrections = assembly ? AssemblyCorrections(snapshot) : [];
+            var retirements = assemblyRetirements ?? [];
+            if (corrections.Length > 0 || assemblyRetirements is not null)
+            {
+                if (!await MatchesAssemblyReviewHistoryAsync(connection, transaction, snapshot, corrections, retirements, token))
+                    return new SnapshotResult(null, sourceRevision, "openai-captured", 0);
+
                 await connection.ExecuteAsync(new CommandDefinition(IdentityResolution.Lock, transaction: transaction,
                     cancellationToken: token));
+            }
             var parameters = new DynamicParameters(Parameters());
             parameters.Add("proofKeys", proposed?.Select(proof => proof.ExternalId).ToArray());
             parameters.Add("proofLocators", proposed?.Select(proof => proof.Locator).ToArray());
             parameters.Add("assembly", assembly);
-            parameters.Add("correctedPositions", corrections.Select(correction => correction.ExternalId).ToArray());
-            parameters.Add("correctedAliases", corrections.Select(correction => correction.Key).ToArray());
+            parameters.Add("correctedPositions", corrections.Select(correction => correction.PreviousKey).ToArray());
+            parameters.Add("correctedAliases", corrections.Select(correction => correction.CorrectedKey).ToArray());
+            parameters.Add("retiredPositions", retirements.Select(retirement => retirement.PreviousKey).ToArray());
+            parameters.Add("retiredLocators", retirements.Select(retirement => retirement.Locator).ToArray());
+            parameters.Add("retirementPrefix", AssemblyRetirementPrefix(snapshot.Document.Sha256));
             var current = await connection.QuerySingleAsync<CurrentAnalysisPublication>(new CommandDefinition($"""
                 WITH current_batch AS (
                     SELECT batch.id, batch.revision, document.sha256, document.version, projected_batch.id AS projected_id
@@ -506,23 +598,41 @@ internal sealed partial class SnapshotStore
                     JOIN ingestion.observation AS previous ON previous.batch_id = current_batch.id AND previous.kind = 'position'
                     JOIN ingestion.observation_withdrawal_key AS alias ON alias.observation_id = previous.id
                     WHERE @assembly AND alias.scope = 'observation' AND alias.carry_forward
-                ), corrected AS MATERIALIZED (
-                    SELECT previous.id, EXISTS (
-                        SELECT FROM ingestion.observation AS supporting
-                        JOIN knowledge.identity_candidate AS link
-                          ON (link.claim_observation_id = supporting.id OR link.decision_observation_id = supporting.id)
-                        WHERE link.state = 'confirmed'
-                          AND supporting.external_id = previous.external_id
-                          AND supporting.batch_id IN (current_batch.id, current_batch.projected_id)
-                    ) AS qualified
+                ), reviewed_keys AS MATERIALIZED (
+                    SELECT incoming.key, NULL::text AS retirement_locator FROM incoming_lineage AS incoming
+                    WHERE NOT EXISTS (
+                        SELECT FROM current_lineage AS existing WHERE (existing.key, existing.alias) = (incoming.key, incoming.alias)
+                    )
+                    UNION ALL
+                    SELECT * FROM unnest(@retiredPositions::text[], @retiredLocators::text[]) AS retirement(key, locator)
+                ), reviewed_proofs AS MATERIALIZED (
+                    SELECT supporting.id, review.key, review.retirement_locator, supporting.locator
+                    FROM current_batch
+                    JOIN ingestion.observation AS supporting ON supporting.batch_id IN (current_batch.id, current_batch.projected_id)
+                        AND supporting.kind = 'position'
+                    JOIN reviewed_keys AS review ON review.key = supporting.external_id
+                ), reviewed_links AS MATERIALIZED (
+                    SELECT link.claim_observation_id, link.decision_observation_id
+                    FROM knowledge.identity_candidate AS link
+                    WHERE EXISTS (SELECT FROM reviewed_proofs) AND link.state = 'confirmed'
+                      AND (link.claim_observation_id = ANY (ARRAY(SELECT id FROM reviewed_proofs))
+                           OR link.decision_observation_id = ANY (ARRAY(SELECT id FROM reviewed_proofs)))
+                ), protected_review AS MATERIALIZED (
+                    SELECT DISTINCT proof.key
+                    FROM reviewed_proofs AS proof
+                    WHERE EXISTS (
+                        SELECT FROM reviewed_links AS link
+                        WHERE link.claim_observation_id = proof.id OR link.decision_observation_id = proof.id
+                    ) OR (proof.retirement_locator IS NOT NULL
+                        AND split_part(split_part(proof.locator, ' / organisme ', 1), ' / note ', 1) <> proof.retirement_locator
+                        AND EXISTS (SELECT FROM ingestion.public_observation_by_id(proof.id)))
+                ), reviewed AS MATERIALIZED (
+                    SELECT previous.id, review.retirement_locator IS NOT NULL AS retired, protected.key IS NOT NULL AS protected
                     FROM current_batch
                     JOIN ingestion.observation AS previous ON previous.batch_id = current_batch.id
-                    JOIN incoming_lineage AS incoming ON incoming.key = previous.external_id
-                    WHERE current_batch.sha256 = @DocumentSha256
-                      AND previous.kind = 'position'
-                      AND NOT EXISTS (
-                          SELECT FROM current_lineage AS existing WHERE (existing.key, existing.alias) = (incoming.key, incoming.alias)
-                      )
+                    JOIN reviewed_keys AS review ON review.key = previous.external_id
+                    LEFT JOIN protected_review AS protected USING (key)
+                    WHERE current_batch.sha256 = @DocumentSha256 AND previous.kind = 'position'
                 )
                 SELECT current_batch.id AS "BatchId", current_batch.revision AS "Revision",
                     EXISTS (
@@ -542,27 +652,31 @@ internal sealed partial class SnapshotStore
                           AND (current_batch.sha256 = @DocumentSha256 OR starts_with(current_batch.version, 'rules:')
                                OR @InputDocumentId IS NOT NULL)
                           AND (
-                              EXISTS (SELECT FROM corrected WHERE corrected.id = previous.id AND corrected.qualified)
+                              EXISTS (SELECT FROM reviewed WHERE reviewed.id = previous.id AND reviewed.protected)
                               OR (
                                   (@proofKeys::text[] IS NULL OR current_batch.sha256 <> @DocumentSha256 OR NOT EXISTS (
                                       SELECT FROM unnest(@proofKeys::text[], @proofLocators::text[]) AS proposed(key, locator)
                                       WHERE proposed.key = proof.external_id
                                         AND (proof.kind <> 'position' OR proposed.locator = proof.locator
                                              OR starts_with(proposed.locator, proof.locator || ' / '))
-                                  )) AND NOT (
-                                      proof.kind IN ('person', 'organization') AND cardinality(@correctedPositions::text[]) > 0
+                                  )) AND NOT EXISTS (
+                                      SELECT FROM reviewed WHERE reviewed.id = proof.id AND reviewed.retired AND NOT reviewed.protected
+                                  ) AND NOT (
+                                      proof.kind IN ('person', 'organization') AND EXISTS (SELECT FROM reviewed)
                                       AND EXISTS (
                                           SELECT FROM ingestion.position_observation AS role
                                           JOIN LATERAL ingestion.public_observation_by_id(role.observation_id) AS role_proof ON true
-                                          LEFT JOIN corrected ON corrected.id = role_proof.id
+                                          LEFT JOIN reviewed ON reviewed.id = role_proof.id
                                           WHERE role.batch_id = current_batch.id
                                             AND CASE proof.kind WHEN 'person' THEN role.person_key
                                                 ELSE role.organization_key END = proof.external_id
-                                          HAVING count(*) > 0 AND bool_and(corrected.id IS NOT NULL AND NOT corrected.qualified)
+                                          HAVING count(*) > 0 AND bool_and(reviewed.id IS NOT NULL AND NOT reviewed.protected)
                                       )
                                   )
                               )
                           )
+                    ) OR EXISTS (
+                        SELECT FROM protected_review WHERE key = ANY (@retiredPositions::text[])
                     ) OR EXISTS (
                         SELECT FROM current_lineage AS previous
                         WHERE previous.alias = ANY (@proofKeys::text[]) OR NOT EXISTS (
@@ -573,9 +687,17 @@ internal sealed partial class SnapshotStore
                         SELECT FROM knowledge.document_analysis_binding AS binding
                         WHERE {AdmissionKey} AND binding.admitted_batch_id IS NOT NULL
                           AND (binding.attempt_id <> @attemptId OR binding.withdrawn_at IS NOT NULL)
-                    ) AS "AdmissionBlocked"
+                    ) AS "AdmissionBlocked",
+                    @assembly AND EXISTS (
+                        SELECT FROM unnest(@proofKeys::text[] || @correctedAliases::text[]) AS proposed(key)
+                        JOIN ingestion.withdrawal AS retired
+                          ON (retired.source, retired.scope, retired.external_id) = (@Kind, 'observation', @retirementPrefix || proposed.key)
+                    ) AS "ReintroducesRetiredPosition"
                 FROM (VALUES (1)) AS requested LEFT JOIN current_batch ON true
                 """, parameters, transaction, cancellationToken: token));
+
+            if (current.ReintroducesRetiredPosition)
+                return new SnapshotResult(null, sourceRevision, "openai-captured", 0);
 
             if (current is { BatchId: { } batchId, Revision: { } revision })
             {

@@ -775,7 +775,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var count = withdrawalsOnly ? 0 : await write(connection, transaction, id, previous, cancellationToken);
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
-        if (analysis is { Publishes: true } && bodacc is null && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+        if (analysis is { Publishes: true } && bodacc is null &&
+            !(snapshot.Observations.Count == 0 && analysis.AllowsEmptyPublication) &&
+            !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             """
             SELECT EXISTS (SELECT FROM ingestion.position_observation WHERE batch_id = @id)
               OR (@allowsPersonOnly AND EXISTS (SELECT FROM ingestion.person_observation WHERE batch_id = @id))
