@@ -76,7 +76,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 
     public async Task<string> QueueDocumentAsync(string kind, ObservationDocument document, string[] aliases,
         byte[] fingerprint, CollectionLease? collectionLease, CancellationToken token,
-        SenateAnalysisCapture? capture = null, string? analysisInput = null)
+        SenateAnalysisCapture? capture = null, string? analysisInput = null, EnrichmentClaim? claim = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
@@ -84,6 +84,9 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.source (key) VALUES (@kind) ON CONFLICT DO NOTHING;
             SELECT revision FROM ingestion.source WHERE key = @kind FOR NO KEY UPDATE;
             """, new { kind }, transaction, cancellationToken: token));
+        if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
+            return "superseded";
+
         var withdrawn = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
             SELECT knowledge.document_analysis_withdrawn(@kind, NULL, @ExternalId, @Version, @Sha256, NULL, @aliases)
             """, new { kind, document.ExternalId, document.Version, document.Sha256, aliases }, transaction,
@@ -177,39 +180,6 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (collectionLease is not null)
             await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, token);
         return (queued.Id, queued.Queued ? "analysis-queued" : "unchanged");
-    }
-
-    internal async Task InvalidateCaptureAsync(string kind, ObservationDocument observed, CollectionLease? collectionLease,
-        CancellationToken token)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
-        await connection.ExecuteAsync(new CommandDefinition("""
-            SELECT revision FROM ingestion.source WHERE key = @kind FOR NO KEY UPDATE;
-            WITH correction AS (
-                INSERT INTO ingestion.document AS latest
-                    (source, external_id, version, producer, title, url, license, collected_at, sha256)
-                SELECT @kind, @ExternalId, 'observed-edition:' || @Version, @Producer, @Title, @Url, @License, @CollectedAt, @Sha256
-                FROM knowledge.enrichment_request AS request
-                JOIN ingestion.document AS pending ON (pending.source, pending.id) = (request.kind, request.input_revision)
-                WHERE (request.kind, request.request_key) = (@kind, @ExternalId)
-                  AND pending.sha256 <> @Sha256 AND pending.collected_at <= @CollectedAt
-                ON CONFLICT (source, external_id, version, sha256) DO UPDATE
-                SET collected_at = GREATEST(latest.collected_at, EXCLUDED.collected_at)
-                RETURNING id
-            )
-            UPDATE knowledge.enrichment_request AS request
-            SET input_revision = correction.id, documentary_generation = request.documentary_generation + 1,
-                documentary_input = NULL, outcome = 'transfer-pending', next_attempt_at = NULL,
-                lease_token = NULL, lease_expires_at = NULL, continuation = NULL,
-                analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
-            FROM correction
-            WHERE (request.kind, request.request_key) = (@kind, @ExternalId);
-            """, new { kind, observed.ExternalId, observed.Version, observed.Producer, observed.Title, observed.Url,
-                observed.License, observed.Sha256, observed.CollectedAt }, transaction, cancellationToken: token));
-        if (collectionLease is not null)
-            await CollectionScheduleStore.FenceAsync(connection, transaction, collectionLease, token);
-        await transaction.CommitAsync(token);
     }
 
     private sealed record CapturedRequest(long Id, bool Queued);

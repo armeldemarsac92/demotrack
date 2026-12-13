@@ -48,18 +48,6 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             _ => throw new ArgumentException("L’origine de la demande d’enrichissement est absente.", nameof(enrichment))
         };
 
-    public Task<SnapshotResult> AcceptAssembleeSearchResultAsync(ObservationSnapshot snapshot,
-        EnrichmentClaim claim, DocumentarySearchInput? documentaryInput, CancellationToken token)
-    {
-        if (snapshot.Source != AssembleeHearingConnector.Source || claim.Kind != AssembleeAffiliationEnrichment.Source)
-            throw new ArgumentException("Le rapport ne correspond pas à la recherche d’affiliation de l’Assemblée.", nameof(snapshot));
-
-        return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
-            WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken), token, claim,
-            documentaryInput: documentaryInput?.Fingerprint,
-            documentaryPremiseObservationIds: documentaryInput?.PremiseObservationIds);
-    }
-
     private const string HasCurrentScope = """
         SELECT EXISTS (
             SELECT FROM ingestion.source_scope WHERE (source, scope) = (@source, @scope)
@@ -84,27 +72,34 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         NpgsqlTransaction? transaction, string source, string scope, string? sha256, string? url, CancellationToken token) =>
         connection.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition("""
             SELECT NULL::uuid AS "BatchId", source.revision AS "Revision",
-                CASE WHEN @Url::text IS NOT NULL AND EXISTS (
+                CASE WHEN document.withdrawn THEN 'withdrawn' ELSE 'preserved-current-edition' END AS "Outcome",
+                0 AS "Observations"
+            FROM ingestion.source AS source
+            LEFT JOIN knowledge.enrichment_request AS request ON (request.kind, request.request_key) = (@Source, @Scope)
+            LEFT JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
+            CROSS JOIN LATERAL (
+                SELECT @Url::text IS NOT NULL AND EXISTS (
                     SELECT FROM ingestion.withdrawal AS withdrawn
                     WHERE (withdrawn.source, withdrawn.scope) = (@Source, 'document')
                       AND withdrawn.external_id IN (@Scope, @Url)
-                ) THEN 'withdrawn' ELSE 'preserved-current-edition' END AS "Outcome",
-                0 AS "Observations"
-            FROM ingestion.source AS source
-            WHERE source.key = @Source AND (EXISTS (
-                SELECT FROM ingestion.source_scope AS current
-                JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
-                    = (current.source, current.scope, current.revision)
-                JOIN knowledge.document_analysis_binding AS binding ON binding.admitted_batch_id = batch.id
-                    AND (binding.kind, binding.request_key) = (current.source, current.scope)
-                WHERE (current.source, current.scope) = (@Source, @Scope)
-            ) OR EXISTS (
-                SELECT FROM knowledge.enrichment_request AS request
-                JOIN ingestion.document AS captured ON (captured.source, captured.id) = (request.kind, request.input_revision)
-                WHERE (request.kind, request.request_key) = (@Source, @Scope)
-                  AND ((@Source = @AssemblySource AND (starts_with(captured.version, 'analysis-input:' || @AssemblyContract || ':')
-                        OR captured.version = 'observed-edition:' || @AssemblyContract))
-                    OR (captured.sha256 = @Sha256 AND starts_with(captured.version, 'analysis-input:' || @VerbatimContract || ':')))
+                ) AS withdrawn,
+                COALESCE(captured.version = 'observed-edition:' || @AssemblyContract, false) AS legacy_capture
+            ) AS document
+            WHERE source.key = @Source AND (document.withdrawn OR (
+                -- Collection can replace a legacy marker with a recoverable capture.
+                (@Url::text IS NULL OR NOT document.legacy_capture) AND (
+                    EXISTS (
+                        SELECT FROM ingestion.source_scope AS current
+                        JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                            = (current.source, current.scope, current.revision)
+                        JOIN knowledge.document_analysis_binding AS binding ON binding.admitted_batch_id = batch.id
+                            AND (binding.kind, binding.request_key) = (current.source, current.scope)
+                        WHERE (current.source, current.scope) = (@Source, @Scope)
+                    )
+                    OR (@Source = @AssemblySource AND (starts_with(captured.version, 'analysis-input:' || @AssemblyContract || ':')
+                        OR document.legacy_capture))
+                    OR (captured.sha256 = @Sha256 AND starts_with(captured.version, 'analysis-input:' || @VerbatimContract || ':'))
+                )
             ))
             """, new
         {

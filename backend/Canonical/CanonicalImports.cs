@@ -199,16 +199,14 @@ internal sealed partial class CanonicalImports(
         IReadOnlyList<AssembleeHearingReport> published, CancellationToken token, CollectionLease? lease, bool catalogueError = false)
     {
         var summary = new SnapshotResult(null, 0, "no-result", 0);
-        var accepted = false;
+        var queued = false;
         var failed = catalogueError;
         foreach (var report in published)
         {
             SnapshotResult result;
             try
             {
-                result = await assemblyAnalysis.QueueAsync(report, lease, token) ??
-                    await store.AcceptAsync(AssembleeHearingObservations.BuildSnapshot(
-                        await hearings.ReadReportAsync(report.Key, report, token)), token, lease);
+                result = await assemblyAnalysis.QueueAsync(report, lease, token);
             }
             catch (Exception error) when (error is InvalidDataException
                 or HttpRequestException { StatusCode: >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest
@@ -227,17 +225,16 @@ internal sealed partial class CanonicalImports(
                 return result;
 
             failed |= result.Outcome is "transfer-pending" or "input-too-large";
-            accepted |= result.Outcome == "accepted";
-            if (result.BatchId is not null && result.Revision >= summary.Revision)
-                summary = summary with { BatchId = result.BatchId, Revision = result.Revision };
+            queued |= result.Outcome == "analysis-queued";
+            if (result.Revision > summary.Revision)
+                summary = summary with { Revision = result.Revision };
             if (summary.Outcome != "unchanged")
                 summary = summary with { Outcome = result.Outcome };
-            summary = summary with { Observations = summary.Observations + result.Observations };
         }
 
         if (failed)
-            return summary with { Outcome = summary.BatchId is null ? "invalid-edition" : "partial" };
-        return accepted ? summary with { Outcome = "accepted" } : summary;
+            return summary with { Outcome = "invalid-edition" };
+        return queued ? summary with { Outcome = "analysis-queued" } : summary;
     }
 
     private async Task<SnapshotResult> ImportSenateHearingCatalogueAsync(

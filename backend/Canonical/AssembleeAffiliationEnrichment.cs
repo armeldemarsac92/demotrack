@@ -1,11 +1,10 @@
 using System.Net;
-using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
 internal sealed class AssembleeAffiliationEnrichment(ParliamentaryAffiliationSearch search, AssembleeHearingConnector hearings,
-    AssembleeHearingAnalysisEnrichment analysis, SnapshotStore snapshots, TimeProvider clock) : IEnrichmentProvider
+    AssembleeHearingAnalysisEnrichment analysis, TimeProvider clock) : IEnrichmentProvider
 {
     public const string Source = "assemblee-affiliation-search";
 
@@ -15,11 +14,7 @@ internal sealed class AssembleeAffiliationEnrichment(ParliamentaryAffiliationSea
 
     public Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token) =>
         search.ObserveAsync<AssembleeHearingReport, AssemblySearchCursor>(claim, SearchAsync,
-            async (report, cancellation) => AssembleeHearingObservations.BuildSnapshot(
-                await hearings.ReadReportAsync(report.Key, report, cancellation)),
-            (snapshot, _, currentClaim, documentaryInput, cancellation) =>
-                snapshots.AcceptAssembleeSearchResultAsync(snapshot, currentClaim, documentaryInput, cancellation),
-            token, analysis.ReadPublishedMatchAsync);
+            read: null, accept: null, token, readPublished: analysis.ReadPublishedMatchAsync);
 
     private async Task<ParliamentarySearchPage<AssembleeHearingReport, AssemblySearchCursor>> SearchAsync(
         ProfessionalAffiliationSearchLead lead, AssemblySearchCursor? cursor, CancellationToken token)

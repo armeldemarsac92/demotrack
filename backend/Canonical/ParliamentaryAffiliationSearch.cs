@@ -17,10 +17,10 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
         EnrichmentClaim claim,
         Func<ProfessionalAffiliationSearchLead, TCursor?, CancellationToken,
             Task<ParliamentarySearchPage<TReport, TCursor>>> search,
-        Func<TReport, CancellationToken, Task<ObservationSnapshot?>> read,
-        Func<ObservationSnapshot, TReport, EnrichmentClaim, DocumentarySearchInput?, CancellationToken, Task<SnapshotResult>> accept,
+        Func<TReport, CancellationToken, Task<ObservationSnapshot?>>? read,
+        Func<ObservationSnapshot, TReport, EnrichmentClaim, DocumentarySearchInput?, CancellationToken, Task<SnapshotResult>>? accept,
         CancellationToken token,
-        Func<TReport, ProfessionalAffiliationSearchLead, CancellationToken, Task<PublishedHearingMatch?>>? readPublished = null)
+        Func<TReport, ProfessionalAffiliationSearchLead, CancellationToken, Task<PublishedHearingMatch>>? readPublished = null)
         where TCursor : class
     {
         var lead = await ProfessionalAffiliationSearchLead.ReadAsync(dataSource, claim.RequestKey, token);
@@ -44,8 +44,9 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
             ObservationSnapshot? snapshot;
             try
             {
-                if (readPublished is not null && await readPublished(report, lead, token) is { } published)
+                if (readPublished is not null)
                 {
+                    var published = await readPublished(report, lead, token);
                     if (published.MentionsLead is true)
                         mentionedScopes.Add(published.Scope);
                     else if (published.MentionsLead is false)
@@ -55,7 +56,7 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
                     continue;
                 }
 
-                snapshot = await read(report, token);
+                snapshot = read is null ? null : await read(report, token);
             }
             catch (Exception error) when (error is InvalidDataException or HttpRequestException
                 { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.Gone })
@@ -64,7 +65,7 @@ internal sealed class ParliamentaryAffiliationSearch(NpgsqlDataSource dataSource
                 continue;
             }
 
-            if (snapshot?.PublicationScope is not { Length: > 0 } scope)
+            if (accept is null || snapshot?.PublicationScope is not { Length: > 0 } scope)
             {
                 incomplete = true;
                 continue;

@@ -359,7 +359,7 @@ public sealed class AssembleeHearingObservationsTests
     }
 
     [PostgreSqlFact]
-    public async Task ManualImportPreservesThePublishedProofAfterAnalysisCaptureAndHonorsWithdrawal()
+    public async Task ImportWaitsForAuthorizationAndPublishesOnlyTheResponsesEdition()
     {
         const string key = "AVISANR5L17B0101";
         const string source = AssembleeHearingConnector.Source;
@@ -397,9 +397,10 @@ public sealed class AssembleeHearingObservationsTests
             await new PostgreSqlMigrator(dataSource).ApplyAsync(token);
             await using var connection = await dataSource.OpenConnectionAsync(token);
             using var handler = new HearingImportFixture(report, html);
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
             var services = new ServiceCollection();
             services.AddLogging();
-            services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+            services.AddSingleton<IConfiguration>(configuration);
             services.AddSingleton(dataSource);
             services.AddSingleton<IdentityProjection>();
             CanonicalHost.RegisterEnrichment(services);
@@ -409,52 +410,101 @@ public sealed class AssembleeHearingObservationsTests
             var imports = provider.GetRequiredService<CanonicalImports>();
             var projection = provider.GetRequiredService<IdentityProjection>();
             var maintenance = new CanonicalMaintenance(dataSource, projection, NullLogger<CanonicalMaintenance>.Instance);
+            var analysis = provider.GetRequiredService<AssembleeHearingAnalysisEnrichment>();
+            var enrichment = provider.GetRequiredService<CanonicalEnrichment>();
 
             Task<IEnumerable<(long Id, string Locator)>> PublicProofsAsync() => connection.QueryAsync<(long, string)>(
                 """
                 SELECT observed.id, observed.locator FROM ingestion.public_observation AS observed
                 JOIN ingestion.position_observation AS position ON position.observation_id = observed.id
                 JOIN ingestion.batch AS batch ON batch.id = observed.batch_id
+                JOIN knowledge.scope_projection AS published
+                    ON (published.source, published.scope, published.revision) =
+                       (batch.source, batch.publication_scope, batch.revision)
                 WHERE batch.source = @source
                 """, new { source });
 
-            var initial = await imports.ImportAsync(source, selector, token);
-            Assert.Equal("accepted", initial.Outcome);
-            Assert.Equal(1, handler.HtmlRequests);
-            await projection.ProjectAsync(ObservationBatchAccepted.Create(initial.BatchId!.Value, source, initial.Revision), token);
-            var proof = Assert.Single(await PublicProofsAsync());
-            Assert.Equal($"{key}#hearing / annexe 1 / paragraphe 3", proof.Locator);
-
-            const string contract = AssembleeHearingAnalysisEnrichment.Contract;
-            var fingerprint = SHA256.HashData("captured assembly edition"u8);
-            var captured = AssembleeHearingObservations.ReadDocument(report, fixture.Document with
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(html)));
+            var locator = $"{key}#hearing / annexe 1 / paragraphe 3";
+            var legacy = new AssembleeHearingReportRead(report, fixture.Document with
             {
                 Url = report.HtmlUrl.AbsoluteUri,
-                Sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(html)))
-            }, $"{contract}:{Convert.ToHexStringLower(fingerprint)}");
-            var analyses = provider.GetRequiredService<DocumentAnalysisStore>();
-            Assert.Equal("analysis-queued", await analyses.QueueDocumentAsync(source, captured, [captured.Url], fingerprint,
-                null, token));
+                ExternalId = key,
+                Sha256 = sha256
+            }, [new("Ministère fictif", "Paul Martin", "chef de la mission des conventions", locator,
+                "– M. Paul Martin, chef de la mission des conventions ;")]);
+            var initial = await provider.GetRequiredService<SnapshotStore>()
+                .AcceptAsync(AssembleeHearingObservations.BuildSnapshot(legacy), token);
+            Assert.Equal("accepted", initial.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(initial.BatchId!.Value, source, initial.Revision), token);
+            var proof = Assert.Single(await PublicProofsAsync());
+            Assert.Equal(locator, proof.Locator);
 
-            var preserved = await imports.ImportAsync(source, selector, token);
-            Assert.Equal("preserved-current-edition", preserved.Outcome);
-            Assert.Equal(initial.Revision, preserved.Revision);
-            Assert.Equal(1, handler.HtmlRequests);
-            Assert.Equal(proof, Assert.Single(await PublicProofsAsync()));
+            await connection.ExecuteAsync("""
+                WITH observed AS (
+                    INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
+                    SELECT d.source, d.external_id, 'observed-edition:' || @Contract, d.producer, d.title, d.url,
+                           d.license, d.collected_at, d.sha256
+                    FROM ingestion.batch AS b JOIN ingestion.document AS d ON d.id = b.document_id
+                    WHERE b.id = @BatchId
+                    RETURNING id
+                )
+                INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority, outcome, next_attempt_at)
+                SELECT @source, @key, id, 0, 'transfer-pending', NULL FROM observed
+                """, new { source, key, initial.BatchId, AssembleeHearingAnalysisEnrichment.Contract });
 
             var schedule = new CollectionSchedule(source, selector, source, TimeSpan.FromDays(1));
             var schedules = new CollectionScheduleStore(dataSource);
             await schedules.SeedAsync([schedule], token);
             var lease = Assert.IsType<CollectionLease>(
                 await schedules.ClaimAsync([schedule], TimeSpan.FromMinutes(1), 10, token));
-            Assert.Equal("unchanged", (await imports.ImportAsync(source, selector, token, lease)).Outcome);
+            var staged = await imports.ImportAsync(source, selector, token, lease);
+            Assert.Equal("analysis-queued", staged.Outcome);
+            Assert.True(await schedules.CompleteAsync(lease, new(staged.Outcome, null, null, null), token));
+            Assert.NotNull(Assert.Single(await schedules.StatusAsync(token)).LastSucceededAt);
+            Assert.Equal("transfer-pending", await RunAsync());
+            Assert.Equal(0, handler.ResponsesRequests);
+            Assert.Equal("preserved-current-edition", (await imports.ImportAsync(source, selector, token)).Outcome);
             Assert.Equal(1, handler.HtmlRequests);
+            Assert.Equal(proof, Assert.Single(await PublicProofsAsync()));
 
-            await maintenance.WithdrawAsync(source, "document", captured.Url, token);
-            var withdrawn = await imports.ImportAsync(source, selector, token);
-            Assert.Equal("withdrawn", withdrawn.Outcome);
-            Assert.Equal(1, handler.HtmlRequests);
+            configuration["Canonical:MobilityReadingPilot:Region"] = "Global";
+            configuration["Canonical:MobilityReadingPilot:ProjectId"] = "proj_assembly_fixture";
+            configuration["OPENAI_API_KEY"] = "fixture";
+            const string approvals = "Canonical:AssemblyReading:Authorizations:0:";
+            configuration[approvals + "Report"] = key;
+            configuration[approvals + "ApprovedSha256"] = sha256;
+            configuration[approvals + "TransferAuthorization"] = "Extraits fictifs";
+            configuration[approvals + "Anchor"] = "hearing";
+            configuration[approvals + "Paragraphs:0"] = "2";
+            configuration[approvals + "Paragraphs:1"] = "3";
+            await connection.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = now() WHERE kind = @source",
+                new { source });
+
+            var queue = provider.GetRequiredService<EnrichmentQueue>();
+            var claim = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(source, source, token));
+            Assert.Equal("superseded", (await analysis.ObserveAsync(claim, token)).Outcome);
+            var delayed = AssembleeHearingObservations.ReadDocument(report, legacy.Document, "delayed");
+            Assert.Equal("superseded", await provider.GetRequiredService<DocumentAnalysisStore>().QueueDocumentAsync(
+                source, delayed, [delayed.Url], SHA256.HashData("delayed"u8), null, token, claim: claim));
+            Assert.False(await queue.FinishAsync(claim, "superseded", token));
+            Assert.Equal(0, handler.ResponsesRequests);
+            Assert.Equal("documented", await RunAsync());
+            Assert.Equal(1, handler.ResponsesRequests);
+            var accepted = await connection.QuerySingleAsync<ObservationBatchAccepted>("""
+                SELECT event_id AS "EventId", import_id AS "ImportId", source, revision, contract_version AS "ContractVersion"
+                FROM events.event_journal WHERE source = @source AND revision > @Revision
+                """, new { source, initial.Revision });
+            await projection.ProjectAsync(accepted, token);
+            Assert.Equal(locator + " / organisme au paragraphe 2", Assert.Single(await PublicProofsAsync()).Locator);
+
+            await maintenance.WithdrawAsync(source, "document", report.HtmlUrl.AbsoluteUri, token);
+            Assert.Equal("withdrawn", (await imports.ImportAsync(source, selector, token)).Outcome);
+            Assert.Equal(3, handler.HtmlRequests);
+            Assert.Equal(1, handler.ResponsesRequests);
             Assert.Empty(await PublicProofsAsync());
+
+            Task<string?> RunAsync() => enrichment.RunOneAsync(analysis, EnrichmentExecution.Worker, token);
         }
         finally
         {
@@ -468,6 +518,7 @@ public sealed class AssembleeHearingObservationsTests
         private readonly byte[] catalogue = CreateCatalogue(report);
 
         public int HtmlRequests { get; private set; }
+        public int ResponsesRequests { get; private set; }
 
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
@@ -477,6 +528,26 @@ public sealed class AssembleeHearingObservationsTests
             if (request.RequestUri == AssembleeHearingConnector.CatalogueUrl)
             {
                 content = new ByteArrayContent(catalogue);
+            }
+            else if (request.RequestUri?.AbsoluteUri == "https://api.openai.com/v1/responses")
+            {
+                ResponsesRequests++;
+                const string result = """
+                    {"affiliations":[{"person":"Paul Martin","role":"chef de la mission des conventions",
+                    "organization":"Ministère fictif","paragraph":3,"organization_paragraph":2}]}
+                    """;
+                var response = JsonSerializer.Serialize(new
+                {
+                    id = "resp_assembly_fixture",
+                    status = "completed",
+                    output = new[]
+                    {
+                        new { type = "message", role = "assistant", status = "completed",
+                            content = new[] { new { type = "output_text", text = result } } }
+                    },
+                    usage = new { input_tokens = 100, output_tokens = 25, input_tokens_details = new { cached_tokens = 0 } }
+                });
+                content = new StringContent(response, Encoding.UTF8, "application/json");
             }
             else
             {

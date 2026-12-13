@@ -176,13 +176,14 @@ internal sealed class CanonicalCollectionWorker(
                 var retryable = (lease.Source, result.Outcome) switch
                 {
                     (SenatHearingObservations.Source or FranceInvestStudiesConnector.Source or GroupeSosNewsConnector.Source, "partial") => true,
-                    (AssembleeHearingConnector.Source, "partial" or "invalid-edition") =>
+                    (AssembleeHearingConnector.Source, "partial" or "invalid-edition" or "input-too-large") =>
                         CanonicalImports.ParseHearingPublicationWindow(selector).HasValue,
                     _ => false
                 };
                 var retry = result.Outcome is "catch-up" or "analysis-pending" ? options.PollInterval
                     : retryable ? RetryDelay(lease.Attempts) : null;
-                var verified = result.Outcome is "accepted" or "unchanged" or "no-result" or "withdrawn" or "superseded";
+                var verified = result.Outcome is "accepted" or "unchanged" or "no-result" or "withdrawn" or "superseded"
+                    || (lease.Source, result.Outcome) == (AssembleeHearingConnector.Source, "analysis-queued");
                 var deferred = retryable && retry is null && (archive is not null || recent is not null);
                 return new CollectionCompletion(deferred ? IncompletePublicationOutcome(archive) : result.Outcome,
                     result.Revision > 0 ? result.Revision : null, retry, null,

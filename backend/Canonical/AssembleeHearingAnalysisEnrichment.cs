@@ -56,39 +56,53 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
 
     public string Kind => AssembleeHearingConnector.Source;
 
-    internal async Task<SnapshotResult?> QueueAsync(AssembleeHearingReport report, CollectionLease? lease,
-        CancellationToken token)
+    internal async Task<SnapshotResult> QueueAsync(AssembleeHearingReport report, CollectionLease? lease,
+        CancellationToken token, EnrichmentClaim? claim = null)
     {
-        var entries = Entries(report.Key);
-        if (entries.Length == 0)
-            return await snapshots.ReadAssemblyAnalysisEditionAsync(report, token);
-
-        var approval = FindApproval(entries);
+        var approval = FindApproval(Entries(report.Key));
         var destination = responses.CaptureDestination();
         if (!destination.IsConfigured || approval is null)
-            return new SnapshotResult(null, 0, "transfer-pending", 0);
+        {
+            if (await snapshots.ReadAssemblyAnalysisEditionAsync(report, token) is { } existing)
+                return existing;
+            return await QueueForApprovalAsync(new(report, await hearings.ReadDocumentAsync(report, token), []), lease, token, claim);
+        }
 
         var captured = await hearings.ReadForAnalysisAsync(report, approval.Sha256, approval.Sections, token);
         if (!Matches(captured, approval))
-        {
-            await analyses.InvalidateCaptureAsync(Kind,
-                AssembleeHearingObservations.ReadDocument(captured.Report, captured.Document, Contract), lease, token);
-            return new SnapshotResult(null, 0, "transfer-pending", 0);
-        }
+            return await QueueForApprovalAsync(captured with { Paragraphs = [] }, lease, token, claim);
         if (Prepare(captured, approval, destination) is not { } prepared)
-            return new SnapshotResult(null, 0, "input-too-large", 0);
+        {
+            var staged = await QueueForApprovalAsync(captured with { Paragraphs = [] }, lease, token, claim);
+            return staged.Outcome is "withdrawn" or "superseded" ? staged : staged with { Outcome = "input-too-large" };
+        }
 
-        var result = await analyses.QueueDocumentAsync(Kind, prepared.Document, [prepared.Document.Url], prepared.Fingerprint,
-            lease, token, analysisInput: JsonSerializer.Serialize(captured));
+        return await QueueCaptureAsync(captured, prepared.Document, prepared.Fingerprint, lease, token, claim);
+    }
+
+    private Task<SnapshotResult> QueueForApprovalAsync(AssembleeHearingAnalysisInput captured, CollectionLease? lease,
+        CancellationToken token, EnrichmentClaim? claim)
+    {
+        var fingerprint = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { captured.Report, captured.Document.Sha256 }));
+        var document = AssembleeHearingObservations.ReadDocument(captured.Report, captured.Document,
+            $"{Contract}:awaiting-authorization:{Convert.ToHexStringLower(fingerprint)}");
+        return QueueCaptureAsync(captured, document, fingerprint, lease, token, claim);
+    }
+
+    private async Task<SnapshotResult> QueueCaptureAsync(AssembleeHearingAnalysisInput captured, ObservationDocument document,
+        byte[] fingerprint, CollectionLease? lease, CancellationToken token, EnrichmentClaim? claim)
+    {
+        var result = await analyses.QueueDocumentAsync(Kind, document, [document.Url], fingerprint,
+            lease, token, analysisInput: JsonSerializer.Serialize(captured), claim: claim);
         return new SnapshotResult(null, 0, result, 0);
     }
 
-    internal async Task<PublishedHearingMatch?> ReadPublishedMatchAsync(AssembleeHearingReport report,
+    internal async Task<PublishedHearingMatch> ReadPublishedMatchAsync(AssembleeHearingReport report,
         ProfessionalAffiliationSearchLead lead, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         return await connection.QuerySingleOrDefaultAsync<PublishedHearingMatch>(new CommandDefinition("""
-            SELECT @key AS "Scope", (SELECT EXISTS (
+            SELECT @key AS "Scope", CASE WHEN EXISTS (
                 SELECT FROM ingestion.public_observation AS observed
                 JOIN ingestion.position_observation AS position ON position.observation_id = observed.id
                 JOIN ingestion.person_observation AS person ON (person.batch_id, person.source_entity_id) =
@@ -97,39 +111,50 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
                 WHERE observed.batch_id = batch.id AND person.normalized_name = @fullName
                   AND position.affiliation_identity_role = 'mention'
                   AND coalesce(position.affiliation_hearing_on, position.source_published_on, observed.observed_on) > @after
-            )
+            ) THEN true WHEN EXISTS (
+                SELECT FROM knowledge.document_analysis_binding AS binding
+                WHERE binding.admitted_batch_id = batch.id AND (binding.kind, binding.request_key) = (@kind, @key)
+                  AND binding.withdrawn_at IS NULL
+            ) THEN false END AS "MentionsLead"
             FROM knowledge.scope_projection AS current
             JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
                 (current.source, current.scope, current.revision)
-            WHERE (current.source, current.scope) = (@kind, @key)) AS "MentionsLead"
-            WHERE @authorized OR EXISTS (
-                SELECT FROM knowledge.enrichment_request WHERE (kind, request_key) = (@kind, @key)
-            )
+            WHERE (current.source, current.scope) = (@kind, @key)
             """, new
         {
             key = report.Key,
             kind = Kind,
-            authorized = Entries(report.Key).Length != 0,
             fullName = ObservationNames.Normalize($"{lead.GivenName} {lead.FamilyName}"),
             after = lead.AfterOn
-        }, cancellationToken: token));
+        }, cancellationToken: token)) ?? new PublishedHearingMatch(report.Key, null);
     }
 
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)
     {
-        var approval = FindApproval(Entries(claim.RequestKey));
-        var destination = responses.CaptureDestination();
-        if (!destination.IsConfigured || approval is null)
-            return Pending(claim);
-
         var stored = await analyses.ReadCapturedInputAsync(claim, token);
         if (stored is null)
             return new EnrichmentResult("superseded");
         if (stored.Payload is null)
             return new EnrichmentResult("withdrawn");
 
+        var approval = FindApproval(Entries(claim.RequestKey));
+        var destination = responses.CaptureDestination();
+        if (!destination.IsConfigured || approval is null)
+            return Pending(claim);
+
         var captured = JsonSerializer.Deserialize<AssembleeHearingAnalysisInput>(stored.Payload);
-        if (captured is null || captured.Report.Key != claim.RequestKey || !Matches(captured, approval) ||
+        if (captured is null || captured.Report.Key != claim.RequestKey)
+            return Pending(claim);
+        if (captured.Paragraphs.Length == 0)
+        {
+            return (await QueueAsync(captured.Report, null, token, claim)).Outcome switch
+            {
+                "analysis-queued" or "superseded" => new EnrichmentResult("superseded"),
+                "withdrawn" => new EnrichmentResult("withdrawn"),
+                _ => Pending(claim)
+            };
+        }
+        if (!Matches(captured, approval) ||
             Prepare(captured, approval, destination) is not { } prepared)
             return Pending(claim);
 

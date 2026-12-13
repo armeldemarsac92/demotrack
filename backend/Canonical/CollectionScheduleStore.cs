@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -216,7 +217,8 @@ internal sealed class CollectionScheduleStore(NpgsqlDataSource dataSource)
             """, new
         {
             lease.Source, lease.Selector, lease.Provider, lease.Token, completion.Outcome, completion.Revision,
-            Succeeded = completion.Outcome is "accepted" or "unchanged" or "checked" or "superseded" or "withdrawn" or "no-result",
+            Succeeded = completion.Outcome is "accepted" or "unchanged" or "checked" or "superseded" or "withdrawn" or "no-result"
+                || (lease.Source, completion.Outcome) == (AssembleeHearingConnector.Source, "analysis-queued"),
             completion.NextArchiveEnd, completion.NextRecentThrough, completion.DeferredArchiveSelector, completion.DeferredRecent,
             ArchiveRetry = lease.Selector.StartsWith(ArchivedPublicationWindow.RetryPrefix, StringComparison.Ordinal),
             ArchiveRetryPrefix = ArchivedPublicationWindow.RetryPrefix,

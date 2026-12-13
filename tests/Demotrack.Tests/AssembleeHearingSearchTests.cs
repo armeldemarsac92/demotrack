@@ -263,9 +263,9 @@ public sealed class AssembleeHearingSearchTests
         var connector = new AssembleeHearingConnector(new SearchHandler(html), TimeProvider.System);
 
         if (matches)
-            Assert.Equal(report, (await connector.ReadReportAsync(key, report, default)).Report);
+            Assert.Equal(key, (await connector.ReadDocumentAsync(report, default)).ExternalId);
         else
-            await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadReportAsync(key, report, default));
+            await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadDocumentAsync(report, default));
     }
 
     private static string Page(int count, params string[] rows) => $"""
