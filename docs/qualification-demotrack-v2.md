@@ -957,6 +957,12 @@ Le parcours par défaut utilise cette consigne et le parseur C# des délégation
 
 Le parcours quotidien reprend une archive en attente préparée en version 27 et réutilise ses quatre réponses en version 30. L’édition suivante retire huit décisions avant la fin de ses analyses. Le rejeu de l’ancienne édition laisse ces retraits effectifs. Un stock complet déjà admis en version 30 conserve le périmètre institutionnel dans son successeur en version 32 si les soumissions institutionnelles sont désactivées.
 
+#### Publication des délégations et des maintiens sur le stock intégral
+
+L’import ciblé du stock DILA retrouve à l’octet près les 298 requêtes correspondant aux réponses déjà réglées. La prévisualisation rejoue ces réponses sans nouvel appel à OpenAI. Le reçu de projection RabbitMQ `a08a091b-aaac-8729-9b3e-2a877b6df41d` confirme la révision JORF 14. Les 472 décisions historiques gardent leurs identifiants, passages cités et dates déjà établies. La projection ajoute 184 délégations et 19 maintiens, pour 41 019 décisions JORF. Les preuves hors sélection et les 549 lignes témoins de rapprochement et de preuve gardent leurs empreintes.
+
+Dans une transaction annulée, le retrait d’une délégation par sa clé historique et le retrait d’un article de maintien masquent exactement les deux décisions visées. La nomination indépendante reste visible. L’API et le frontend affichent une délégation issue de la liste des 38 bénéficiaires et le maintien daté du 31 janvier 2026. [Délégations](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000036970375) · [Maintien en détachement](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000054269137)
+
 ### BODACC — Lecture des mentions d’administration
 
 Sept fragments d’avis concernant des personnes morales couvrent trois paires de mentions concordantes et un départ. Le lecteur actuel vérifie les sept fragments quand il reçoit le titulaire et la fonction. Sol en raisonnement élevé extrait les sept faits, avec les citations littérales et les dates de publication. Il distingue le départ des mentions en cours, retrouve les deux dates de modification et relève onze intitulés dans les sept faits. La réponse ne fournit aucune date d’effet dépourvue d’indication dans le document.
