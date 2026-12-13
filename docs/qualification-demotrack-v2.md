@@ -468,6 +468,12 @@ Le corpus de prévisualisation contient 46 sujets projetés pour les avis de mob
 
 La comparaison dans les deux sens retrouve la citation de l’avis 2023-232 par l’avis 2025-A-167, avec le même ancrage et les mêmes identifiants de preuve. Les retraits du PDF puis de l’observation nominative, testés séparément sur la copie intégrale, masquent la citation avec les deux versions de la vue. Après installation de la migration, un retrait par la CLI révoque la confirmation enregistrée. Les preuves d’identité de l’Assemblée et les tentatives d’analyse gardent leurs empreintes. La migration est appliquée à la prévisualisation. La citation publique et ses deux identifiants de preuve concordent, et la requête retrouve son candidat en 593 ms côté client. [Migration 367](../backend/Canonical/Migrations/367_bound_named_document_citation_proof_selection.sql)
 
+### Retrait des surcharges historiques du rapprochement documentaire
+
+La migration 377 retire les trois surcharges SQL à cinq, six et sept paramètres de `stage_lobbying_career_candidates`. Le projecteur de prévisualisation et la base de départ `8dcd189` appellent déjà la signature à huit paramètres. L’inspection des vues, des fonctions et des dépendances PostgreSQL retrouve seulement une chaîne de délégation entre les signatures retirées. Les trois tests PostgreSQL ciblés couvrent la mise en place du schéma, la publication, la concurrence et les retraits.
+
+La CLI a appliqué la migration sur la prévisualisation. La définition conservée, les 15 preuves publiques des liens de carrière et les 24 retraits enregistrés gardent leurs empreintes. Les contrôles retrouvent aussi les 549 éléments témoins de rapprochement, les 44 lignes de preuve gouvernementales et les 41 588 décisions JORF. L’annuaire répond HTTP 200 après la migration. Un retour à un binaire antérieur au passage à huit paramètres demande de rétablir les signatures qu’il utilise. [Migration 377](../backend/Canonical/Migrations/377_drop_unused_lobbying_candidate_overloads.sql)
+
 ## Lot 5 — Auditions du Sénat
 
 Le lecteur courant a été rejoué sur les sommaires et annexes HTML officiels, avec les mêmes octets à chaque lecture. Le sommaire doit désigner l’annexe de la même édition. Le lecteur extrait ensuite les mentions de fonction et leur repère dans l’annexe.
@@ -1735,7 +1741,28 @@ Le CPU moyen de l’hôte est de 16,2 % et le pic d’attente d’E/S de 5 %. Le
 
 Sur les 549 lignes protégées, 54 rapprochements nominaux pointent vers l’affectation correspondante dans la nouvelle édition DILA. Les titulaires, fonctions, organismes et références concordent. Les 54 localisateurs du nouveau fichier conduisent aux affectations attendues, dont six à une autre position dans le JSON. Les 44 lignes gouvernementales gardent leurs faits et leurs liens. Les onze preuves visibles référencent désormais le fichier DILA de la nouvelle édition. Les 41 588 décisions JORF et les trois pièces du rapprochement des nominations concordent. Dans une transaction annulée, le retrait par la clé DILA historique masque un rapprochement réassocié et garde le lien JORF témoin.
 
-Les archives sont injectées au début de la fenêtre pour exercer un pic reproductible d’écritures. Le rapprochement avec une cadence quotidienne observée et les deux paliers combinés restants relèvent de la suite de la qualification.
+Les archives sont injectées au début de la fenêtre pour exercer un pic reproductible d’écritures. Le rapprochement avec une cadence quotidienne observée reste à mesurer.
+
+#### Charge combinée à 100 utilisateurs sur la révision JORF 17
+
+Le rejeu de 240 s reçoit 4 788 réponses HTTP 200, dont 4 453 depuis Redis, à 19,95 réponses par seconde. Chaque lecture cumule de 451 à 466 mesures après les dix premières secondes. Les huit p95 satisfont leurs seuils.
+
+| Lecture | p50 / p95 / p99, en ms |
+| --- | ---: |
+| Fiche personne | 2 / 7 / 20 |
+| Fiche organisation | 2 / 6 / 21 |
+| Recherche textuelle | 2 / 20 / 30 |
+| Chronologie professionnelle | 2 / 56 / 74 |
+| Relations directes | 2 / 15 / 45 |
+| Expansion bornée | 2 / 59 / 87 |
+| Recherche multicritère | 2 / 138 / 229 |
+| Recherche de chemin | 2 / 29 / 44 |
+| Employeurs communs | 2 / 369 / 644 |
+| Transition privée vers publique | 2 / 243 / 381 |
+
+La révision DILA 2 reçoit son reçu après 86,056 s. Le retrait lancé pendant les lectures passe après une attente de verrou échantillonnée et rend la preuve inaccessible en 35,72 s après lancement de la commande. Avant le retrait, la preuve répond 200 avec et sans cache. La preuve indépendante reste identique après le 404 de l’arête retirée. Les 54 preuves nominales réassociées retrouvent les mêmes affectations dans la nouvelle archive. Les 44 lignes gouvernementales et les 41 588 décisions JORF concordent avec les contrôles du palier à 500.
+
+Le CPU de l’hôte atteint 21,7 % en moyenne et l’attente d’E/S 9 % au maximum. L’API utilise au plus cinq connexions PostgreSQL et 206 Mio de RSS. Le worker atteint quatre connexions et 203 Mio. L’outbox revient à zéro publication en attente, en échec ou sans reçu. Les 41 analyses du quotidien JORF restent différées et le nombre d’appels OpenAI est stable. Une requête de préparation des candidats est annulée à l’arrêt du worker, après le relevé de fin.
 
 #### Lecture maximale du graphe après migration 376
 
@@ -1814,3 +1841,7 @@ La chronologie publique affiche la profession et la seconde lecture provient de 
 Lors de la bascule, arrêter les collecteurs utilisant `mandates-v2` avant d’activer `mandates-v3`. Chaque édition a ainsi un seul producteur actif. Le rejeu par l’application sur une instance isolée n’effectue aucun appel OpenAI.
 
 La prévisualisation a reçu la projection de la révision 3 en 63,27 s, avec le reçu `8b3a9e2f-249e-8c87-a2f9-033e45217b7e`. Les 1 931 libellés, matricules et localisateurs concordent avec l’archive. Les 29 091 observations historiques conservent leurs clés et leurs données sources, dont les 26 310 mandats. La nouvelle édition renseigne les deux composantes normalisées du nom pour les 2 015 fiches. Leur concaténation donne le nom complet normalisé déjà enregistré. Les 737 dossiers AGAS, les 549 éléments témoins de rapprochement, les 44 lignes de preuve gouvernementales et les 41 588 décisions JORF gardent leurs empreintes. Le nombre de rapprochements biographiques du Sénat reste à zéro sur cette base. Le rapprochement à huit pièces et ses retraits ont été vérifiés sur la copie isolée décrite ci-dessus. La chronologie du témoin affiche sa profession et la seconde lecture API est servie par Redis. Le rejeu utilise l’archive locale et ne déclenche aucun appel OpenAI.
+
+### Texte libre des déclarations HATVP
+
+L’export XML du 2 décembre 2026 contient 4 606 déclarations DI et 1 576 DIA. Son empreinte SHA-256 est `81da8a3bf57bb7ef6df3d368f9bbc124bc579e2287180d991735d1e518b96f15`. L’inventaire local relève, dans les quatre rubriques professionnelles décodées par le connecteur, 67 lignes avec un intitulé sans employeur utilisable, 93 avec un employeur utilisable et un intitulé de plus de 180 caractères, et cinq mandats dont la description dépasse cette longueur. Ces cas forment un corpus de comparaison à annoter. Les dates, les clés historiques, les références parlementaires et les retraits doivent rester rattachés au même dépôt. Aucun extrait n’a été envoyé à OpenAI. [Export et licence HATVP](https://www.hatvp.fr/open-data/)
