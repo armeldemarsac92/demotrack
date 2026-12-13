@@ -1735,6 +1735,16 @@ Sur les 549 lignes protégées, 54 rapprochements nominaux pointent vers l’aff
 
 Les archives sont injectées au début de la fenêtre pour exercer un pic reproductible d’écritures. Le rapprochement avec une cadence quotidienne observée et les deux paliers combinés restants relèvent de la suite de la qualification.
 
+#### Lecture maximale du graphe après migration 376
+
+Le profil du graphe de l’établissement `ff407e1a-3723-82d7-8037-5e8d85cfa320` localise l’essentiel du coût au dernier niveau. Les trois premières lectures SQL prennent 363 ms. La lecture suivante développe 44 nœuds, renvoie 312 arêtes candidates et prend 2,31 s. Deux essais limitant la lecture anticipée à huit et seize nœuds retrouvent exactement le même graphe, avec des durées proches de la référence. Le profil de huit nœuds de ce niveau montre notamment le coût des recherches d’emplois parlementaires déclarés et des recherches de partenaires d’exclusion dans les preuves gouvernementales.
+
+La migration 376 vérifie d’abord qu’une arête peut correspondre à un emploi parlementaire projeté avant de contrôler sa publication. Le contrôle gouvernemental cherche les partenaires uniquement en présence d’une exclusion active. Sur le corpus de référence, les 12 arêtes sans candidat et les 24 arêtes avec emploi parlementaire public gardent les mêmes décisions de visibilité. Sur PostgreSQL isolé, les résultats concordent avant et après la migration lorsque l’exclusion touche un membre, lorsqu’elle touche le lien compagnon, après restauration de chaque exclusion et après retrait de l’ancre.
+
+Sur la prévisualisation, l’expansion maximale de l’établissement renvoyait HTTP 503 en 2,04 s. Après migration, trois requêtes hors cache répondent HTTP 200 en 554, 576 et 633 ms, avec exactement les mêmes 256 nœuds, 263 arêtes, ordre et indicateur de troncature que le rejeu de diagnostic. Les deux lectures du conseil régional retrouvent leurs 237 nœuds et 294 arêtes en 1,39 et 1,53 s. L’annuaire répond HTTP 200. Les 549 lignes témoins, les 44 lignes de preuve gouvernementales, les 41 588 décisions JORF et les trois pièces du rapprochement des nominations concordent.
+
+Ces mesures HTTP portent sur une prévisualisation sans exclusion active. Le test des exclusions vérifie les décisions de publication. Les paliers en charge déjà lancés restent sur le binaire et la migration 375 fixés pour leur comparaison.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
