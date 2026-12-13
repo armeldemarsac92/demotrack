@@ -66,7 +66,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                 items = rows.Where(row => row.EvidenceId.HasValue).Take(size),
                 next = rows.Count > size ? rows[size - 1].EvidenceId : null
             });
-        });
+        }).CacheOutput(CanonicalOutputCache.Policy);
     }
 
     private const string EntityScope = """

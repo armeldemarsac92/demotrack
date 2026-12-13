@@ -1308,7 +1308,7 @@ La trace situe cette expiration dans `FactKeys`, qui recherche l’identifiant d
 
 ### Cache Redis des lectures publiques
 
-L’Output Cache d’ASP.NET Core passe avant le limiteur de concurrence des parcours SQL. Il varie par paramètres, version de l’application et snapshot courant de PostgreSQL. Tout commit invalide les anciennes clés pour les requêtes suivantes. Les deux configurations utilisent la même copie PostgreSQL avec cinq parcours de cabinet et le même scénario k6. Le worker projette les éditions témoins pendant les deux paliers. La collecte et l’enrichissement planifiés sont désactivés dans cette comparaison. [Output Cache ASP.NET Core](https://learn.microsoft.com/fr-fr/aspnet/core/performance/caching/output?view=aspnetcore-10.0) · [Snapshots PostgreSQL](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-PG-SNAPSHOT)
+L’Output Cache d’ASP.NET Core passe avant le limiteur de concurrence des parcours SQL. Il varie par paramètres, version de l’application et snapshot courant de PostgreSQL. Un commit qui modifie le snapshot rend les anciennes clés inaccessibles aux lectures suivantes. Les deux configurations utilisent la même copie PostgreSQL avec cinq parcours de cabinet et le même scénario k6. Le worker projette les éditions témoins pendant les deux paliers. La collecte et l’enrichissement planifiés sont désactivés dans cette comparaison. [Output Cache ASP.NET Core](https://learn.microsoft.com/fr-fr/aspnet/core/performance/caching/output?view=aspnetcore-10.0) · [Snapshots PostgreSQL](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-PG-SNAPSHOT)
 
 | Palier de 500 utilisateurs | Réponses 200 | Réponses 429 | Réponses 200/s | Expansion, p95 | Recherche multicritère, p95 | Parcours de cabinet, p95 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -1320,6 +1320,8 @@ Le scénario émet dix formes de requêtes répétées. Avec Redis, 5 817 rép
 Avec Redis et le même scénario, les paliers de 10 et 100 utilisateurs servent respectivement 119 et 1 174 réponses, toutes en HTTP 200. Aux deux paliers, la preuve a été relue depuis Redis sur la seconde instance puis a répondu 404 sur les deux instances après retrait. Le palier à 10 ne fournit que 11 à 13 mesures par route. À 100, le p95 atteint 186 ms pour l’expansion et 1 574 ms pour la recherche multicritère.
 
 La lecture distingue les valeurs de pagination. Elle passe directement par PostgreSQL quand la requête porte un en-tête d’autorisation ou contient un paramètre répété. Après arrêt de Redis, la première lecture retrouve la même preuve dans PostgreSQL et répond HTTP 200 en 275 ms.
+
+La route des décisions nominatives applique la même politique. La prochaine échéance d’une preuve parlementaire HATVP entre dans la clé commune. En qualification isolée, la lecture qui suit cette échéance recalcule la réponse sans changement de snapshot. La suivante est servie par Redis. Les deux pages de décisions restent distinctes. Un retrait appliqué par la CLI masque sa preuve à la lecture suivante et la réponse du témoin indépendant reste identique. Quand Redis est arrêté, la même fiche répond grâce à PostgreSQL. Sur le corpus de prévisualisation, la lecture de la prochaine échéance prend 0,15 ms pour 1 574 références.
 
 ### Sélection des candidats selon le mode de recherche
 

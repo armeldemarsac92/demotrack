@@ -53,14 +53,17 @@ internal sealed class CanonicalOutputCache(NpgsqlDataSource dataSource) : IOutpu
     private async Task<string?> ReadSnapshotAsync(CancellationToken token)
     {
         // A cache hit must use the current committed view, including withdrawals that never publish a new edition.
-        // PostgreSQL's snapshot changes when a writer commits, without an extra lock or a list of write paths.
+        // Parliamentary proofs also expire on their own, without a change to the PostgreSQL snapshot.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(1));
         try
         {
             await using var query = dataSource.CreateCommand("""
                 SELECT concat_ws('|', current_database(), extract(epoch FROM pg_postmaster_start_time()),
-                    current_date, pg_current_snapshot())
+                    current_date, pg_current_snapshot(), (
+                        SELECT min(valid_until) FROM ingestion.hatvp_parliament_reference
+                        WHERE valid_until > transaction_timestamp()
+                    ))
                 WHERE NOT pg_is_in_recovery()
                 """);
             return await query.ExecuteScalarAsync(deadline.Token) as string;
