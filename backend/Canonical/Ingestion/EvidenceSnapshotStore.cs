@@ -58,7 +58,7 @@ internal sealed partial class SnapshotStore
 
         return AcceptAsync(snapshot, (connection, transaction, id, previous, cancellationToken) =>
             WriteObservationsAsync(snapshot, connection, transaction, id, previous, cancellationToken),
-            token, claim, supportingEvidence: new EvidenceCatalogueReference(catalogueObservationId, claim.RequestKey, opinionOn));
+            token, claim, supportingEvidence: CatalogueEvidence(catalogueObservationId, claim.RequestKey, opinionOn, snapshot.Document.Url));
     }
 
     public Task<SnapshotResult> AcceptAnalysisProposalAsync(ObservationSnapshot snapshot, EnrichmentClaim claim,
@@ -268,7 +268,7 @@ internal sealed partial class SnapshotStore
             return count;
         }, token, claim,
             supportingEvidence: input.CatalogueObservationId is { } catalogueObservationId
-                ? new EvidenceCatalogueReference(catalogueObservationId, claim.RequestKey, input.OpinionOn) : null,
+                ? CatalogueEvidence(catalogueObservationId, claim.RequestKey, input.OpinionOn, snapshot.Document.Url) : null,
             senateHearing: capture is not null ? new(capture.Mode, capture.Selector, capture.ExecutionOrigin)
                 : snapshot.Source == SenatHearingObservations.Source && input.InputDocumentId.HasValue
                     ? new("manual", new Uri(input.ReferenceUrl).AbsolutePath) : null,
@@ -482,7 +482,14 @@ internal sealed partial class SnapshotStore
             transaction, cancellationToken: token));
     }
 
-    private sealed record EvidenceCatalogueReference(long ObservationId, string RequestKey, DateOnly OpinionOn);
+    private static AdmissionEvidence CatalogueEvidence(long observationId, string requestKey, DateOnly opinionOn, string url) =>
+        new(observationId, async (connection, transaction, token) =>
+        {
+            var current = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(EvidenceIsCurrent,
+                new { ObservationId = observationId, RequestKey = requestKey, OpinionOn = opinionOn, Url = url },
+                transaction, cancellationToken: token));
+            return current ? null : "superseded";
+        }, SourceLockedFirst: EthicsConnector.Source);
 
     private const string EvidenceIsCurrent = """
         SELECT EXISTS (
@@ -501,11 +508,13 @@ internal sealed partial class SnapshotStore
 
     private sealed class AnalysisBinding(Guid attemptId, EnrichmentClaim claim, DocumentAnalysisInput input,
         string responseJson, bool publishes, BiographyCollectionAdmission? biography = null,
-        AssembleeHearingRetirement[]? assemblyRetirements = null, IReadOnlySet<string>? duplicateAssemblyPositionKeys = null)
+        AssembleeHearingRetirement[]? assemblyRetirements = null, IReadOnlySet<string>? duplicateAssemblyPositionKeys = null,
+        bool publishesStagedProof = false)
     {
         private AssemblySplitSuccessor[] assemblySplitHistory = [];
 
         public bool Publishes { get; } = publishes;
+        public bool PublishesObservations => Publishes && !publishesStagedProof;
         public long? ExpectedSourceRevision => input.ExpectedSourceRevision;
         public bool IsBiographyCollection => biography is not null;
         public bool AllowsPersonOnly => biography is { AllowsPersonOnly: true };

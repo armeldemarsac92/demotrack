@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dapper;
 using Demotrack.Canonical.Messaging;
@@ -168,28 +167,6 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         }, cancellationToken, claim, checkUnchangedSupport: (connection, transaction, id, token) =>
             CanonicalLegalUnits.HasAcceptanceSupportAsync(connection, transaction, id, details, token));
 
-    public Task<SnapshotResult> AcceptBodaccMandateAsync(EnrichmentClaim claim, BodaccMandateCollection result,
-        CancellationToken cancellationToken, BodaccAnalysisAdmission? analysis = null)
-    {
-        var notices = result.Attestation?.Sources.Select(evidence => evidence.Document)
-            .OrderBy(document => document.ExternalId, StringComparer.Ordinal)
-            .Select(document => new { document.ExternalId, document.Sha256 }).ToArray();
-        var sha256 = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { result.PositionObservationId, result.Outcome, Siren = result.Attestation?.Siren, Notices = notices })));
-        var document = new ObservationDocument($"bodacc:mandate-check:{claim.RequestKey}",
-            result.CollectedAt.ToString("O", CultureInfo.InvariantCulture), "DILA / BODACC",
-            "Vérification d’un mandat social déclaré",
-            CanonicalBodaccMandates.CatalogueUrl,
-            "Licence ouverte 2.0", result.CollectedAt, PublishedOn: null, sha256);
-        var snapshot = new ObservationSnapshot(CanonicalBodaccMandates.Source, document, [], 1, 0,
-            new Dictionary<string, int>(), PublicationScope: claim.RequestKey);
-        return AcceptAsync(snapshot, (connection, transaction, id, previous, token) =>
-            BodaccMandateStaging.PersistAsync(connection, transaction, id, claim.RequestKey, result, token),
-            cancellationToken, claim, result,
-            analysis: analysis is not null ? new AnalysisBinding(analysis.AttemptId, claim, analysis.Input, analysis.ResponseJson,
-                publishes: true) : null);
-    }
-
     public Task<SnapshotResult> AcceptAgasAsync(CollectedSenatAgas collected, CancellationToken cancellationToken,
         CollectionLease? collectionLease = null) =>
         AcceptAsync(collected.Snapshot, (connection, transaction, id, previous, token) =>
@@ -324,14 +301,28 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     private delegate Task<bool> CheckBatchSupport(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid batchId, CancellationToken token);
 
+    private delegate Task<bool> LockEvidence(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token);
+
+    private delegate Task<string?> VerifyEvidence(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token);
+
+    private sealed record AdmissionEvidence(long? ObservationId, VerifyEvidence Verify,
+        string? SourceLockedFirst = null, LockEvidence? LockCurrent = null);
+
+    private enum EvidenceReuse { Different, Unchanged, UnchangedWithoutOrigin }
+
+    private delegate Task<EvidenceReuse> MatchPreviousEvidence(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Coverage previous, CancellationToken token);
+
     private async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, WriteSnapshot write,
-        CancellationToken cancellationToken, EnrichmentClaim? claim = null, BodaccMandateCollection? bodacc = null,
-        CollectionLease? collectionLease = null, EvidenceCatalogueReference? supportingEvidence = null,
+        CancellationToken cancellationToken, EnrichmentClaim? claim = null,
+        CollectionLease? collectionLease = null, AdmissionEvidence? supportingEvidence = null,
         SenateHearingCollection? senateHearing = null, CheckBatchSupport? checkUnchangedSupport = null,
         bool requireGroupeSosCorrection = false, byte[]? documentaryInput = null,
-        long[]? documentaryPremiseObservationIds = null, AnalysisBinding? analysis = null, string[]? ecologieWithdrawals = null)
+        long[]? documentaryPremiseObservationIds = null, AnalysisBinding? analysis = null, string[]? ecologieWithdrawals = null,
+        MatchPreviousEvidence? matchPreviousEvidence = null)
     {
-        var bodaccPositionId = bodacc?.PositionObservationId;
         if (HistoricalManualSources.Contains(snapshot.Source))
             throw new InvalidOperationException($"La source historique {snapshot.Source} ne reçoit plus de lots.");
 
@@ -375,8 +366,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (jorfAttributions)
             await ExecuteAsync("INSERT INTO ingestion.source (key) VALUES ('jorf') ON CONFLICT DO NOTHING");
         var supportingSource = jorfAttributions ? JorfConnector.Source
-            : supportingEvidence is not null ? EthicsConnector.Source
-            : snapshot.Source == SenatAgasConnector.Source ? SenatConnector.Source : null;
+            : supportingEvidence?.SourceLockedFirst ??
+                (snapshot.Source == SenatAgasConnector.Source ? SenatConnector.Source : null);
         if (supportingSource is not null)
             await ExecuteAsync("SELECT revision FROM ingestion.source WHERE key = @supportingSource FOR SHARE",
                 new { supportingSource });
@@ -450,7 +441,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
                     var requestedSiren = snapshot.Source == EntrepriseConnector.Source &&
                         snapshot.Source == claim.Kind && scope == claim.RequestKey;
-                    var inputObservation = bodaccPositionId ?? supportingEvidence?.ObservationId;
+                    var inputObservation = supportingEvidence?.ObservationId;
                     // The proof may still be valid when the exact input or priority no longer has the original attribution.
                     if (claim.AdmissionEventId is { } admissionEventId &&
                         (requestedSiren || inputObservation is not null || documentaryInput is not null))
@@ -503,8 +494,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 new { source = snapshot.Source, scope }, transaction, cancellationToken: cancellationToken)))
             return new SnapshotResult(null, 0, "no-result", 0);
 
-        if (bodaccPositionId is { } positionId &&
-            !await BodaccMandateStaging.IsCurrentAsync(connection, transaction, positionId, cancellationToken))
+        if (supportingEvidence?.LockCurrent is { } lockCurrentEvidence &&
+            !await lockCurrentEvidence(connection, transaction, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
         if (claim is not null && !await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, cancellationToken))
             return new SnapshotResult(null, revision, "superseded", 0);
@@ -528,17 +519,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (analysis is not null && binding is not { ResponseCurrent: true })
             return new SnapshotResult(null, revision, "superseded", 0);
 
-        if (bodacc is { Attestation: { } attestation } &&
-            await BodaccMandateStaging.HasWithdrawnNoticeAsync(connection, transaction, attestation, cancellationToken))
-            return new SnapshotResult(null, revision, "withdrawn", 0);
-        if (bodacc is { Attestation: null, ExplicitDeparture: false, PositionObservationId: { } unresolvedPositionId } &&
-            await BodaccMandateStaging.HasConfirmedCheckAsync(connection, transaction, unresolvedPositionId, cancellationToken))
-            return new SnapshotResult(null, revision, "preserved-current-edition", 0);
-
-        if (supportingEvidence is { } support && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-            EvidenceIsCurrent, new { support.ObservationId, support.RequestKey, support.OpinionOn, snapshot.Document.Url }, transaction,
-            cancellationToken: cancellationToken)))
-            return new SnapshotResult(null, revision, "superseded", 0);
+        if (supportingEvidence is not null &&
+            await supportingEvidence.Verify(connection, transaction, cancellationToken) is { } evidenceOutcome)
+            return new SnapshotResult(null, revision, evidenceOutcome, 0);
 
         if (rne)
         {
@@ -598,8 +581,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (binding is { ReusableBatchId: { } reusableBatch, ReusableRevision: { } reusableRevision })
             return await CommitResultAsync(new SnapshotResult(reusableBatch, reusableRevision, "unchanged", 0));
 
-        if (analysis is { Publishes: true, IsBiographyCollection: false } &&
-            snapshot.Source != CanonicalBodaccMandates.Source &&
+        if (analysis is { PublishesObservations: true, IsBiographyCollection: false } &&
             await analysis.CheckPublicationAsync(connection, transaction, snapshot, revision, cancellationToken) is { } publication)
             return publication;
 
@@ -710,6 +692,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             ON CONFLICT (siren) DO UPDATE SET observed_at = EXCLUDED.observed_at, sha256 = EXCLUDED.sha256
             """, new { scope, document.CollectedAt, document.Sha256 });
 
+        async Task<EvidenceReuse> MatchRegistryEvidenceAsync(Coverage current)
+        {
+            if (current.Sha256 != document.Sha256 || await RegistryAcronymNeedsPublicationAsync(current.BatchId))
+                return EvidenceReuse.Different;
+
+            await RecordRegistryObservationAsync();
+            return await HasUnchangedSupportAsync(current.BatchId) ? EvidenceReuse.Unchanged : EvidenceReuse.UnchangedWithoutOrigin;
+        }
+
         async Task<bool> RegistryAcronymNeedsPublicationAsync(Guid batchId)
         {
             if (snapshot.Observations.OfType<OrganizationObservation>()
@@ -738,7 +729,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         }
         else if (!rne && !stockArticles)
         {
-            previous = await ValidateSnapshotAsync(snapshot, scope, connection, transaction, cancellationToken);
+            MatchPreviousEvidence? evidenceMatcher = registry
+                ? (_, _, current, _) => MatchRegistryEvidenceAsync(current) : matchPreviousEvidence;
+            previous = await ValidateSnapshotAsync(snapshot, scope, connection, transaction, cancellationToken,
+                evidenceMatcher is not null || snapshot.Source == SenatAgasConnector.Source);
             if (snapshot.Source == LobbyingConnector.Source && previous.FirstOrDefault() is { } formerLobbying
                 && RemapsSameEdition(snapshot, formerLobbying) && formerLobbying.ProviderUpdatedAt is { } knownUpdate
                 && (document.ProviderUpdatedAt is null || document.ProviderUpdatedAt.Value.UtcDateTime < knownUpdate))
@@ -746,23 +740,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 // Different HTTP responses can give the same register bytes different Last-Modified values.
                 document = document with { ProviderUpdatedAt = new DateTimeOffset(knownUpdate, TimeSpan.Zero) };
             }
-            if (registry && previous.FirstOrDefault() is { } current &&
-                current.Sha256 == document.Sha256 && !await RegistryAcronymNeedsPublicationAsync(current.BatchId))
+            if (evidenceMatcher is not null && previous.FirstOrDefault() is { } current)
             {
-                await RecordRegistryObservationAsync();
-                return await CommitResultAsync(new SnapshotResult(current.BatchId, current.Revision, "unchanged", 0),
-                    recordOrigin: await HasUnchangedSupportAsync(current.BatchId));
-            }
-            if (bodacc is not null && previous.FirstOrDefault() is { } former)
-            {
-                var unchanged = new SnapshotResult(former.BatchId, former.Revision, "unchanged", 0);
-                if (former.Sha256 == document.Sha256)
-                    return await CommitResultAsync(unchanged);
-
-                // The response confirms the existing proofs. Their original publication and digests stay intact.
-                if (publishesAnalysis && await BodaccMandateStaging.MatchesPublicLegacyMandateAsync(connection, transaction,
-                        former.BatchId, scope, bodacc, cancellationToken))
-                    return await CommitResultAsync(unchanged, recordOrigin: false);
+                var reuse = await evidenceMatcher(connection, transaction, current, cancellationToken);
+                if (reuse != EvidenceReuse.Different)
+                    return await CommitResultAsync(new SnapshotResult(current.BatchId, current.Revision, "unchanged", 0),
+                        recordOrigin: reuse == EvidenceReuse.Unchanged);
             }
             if (capturedCatalogue)
             {
@@ -890,7 +873,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var count = withdrawalsOnly ? 0 : await write(connection, transaction, id, previous, cancellationToken);
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
-        if (analysis is { Publishes: true } && bodacc is null &&
+        if (analysis is { PublishesObservations: true } &&
             !(snapshot.Observations.Count == 0 && analysis.AllowsEmptyPublication) &&
             !await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             """
@@ -1357,7 +1340,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     }
 
     private static async Task<IReadOnlyList<Coverage>> ValidateSnapshotAsync(ObservationSnapshot snapshot, string scope, NpgsqlConnection connection,
-        NpgsqlTransaction transaction, CancellationToken cancellationToken)
+        NpgsqlTransaction transaction, CancellationToken cancellationToken, bool allowsLaterEvidenceCheck)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.validate");
         var previous = (await connection.QueryAsync<Coverage>(new CommandDefinition(
@@ -1428,9 +1411,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                     || incomingProviderTime >= current.ProviderUpdatedAt);
             var providerAdvanced = incomingProviderTime is { } updated &&
                 (current.ProviderUpdatedAt is null || updated > current.ProviderUpdatedAt);
-            var laterEvidenceCheck = snapshot.Source is EntrepriseConnector.Source or CanonicalBodaccMandates.Source
-                or SenatAgasConnector.Source &&
-                incoming.CollectedAt.UtcDateTime > current.CollectedAt;
+            var laterEvidenceCheck = allowsLaterEvidenceCheck && incoming.CollectedAt.UtcDateTime > current.CollectedAt;
             if (current.PublishedOn == incoming.PublishedOn && !broadensSameStock && !remapsSameEdition
                 && !stockAdvanced && !providerAdvanced && !laterEvidenceCheck && !UsesCollectionOrder(snapshot))
             {

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -7,9 +9,66 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record BodaccAnalysisAdmission(Guid AttemptId, DocumentAnalysisInput Input, string ResponseJson);
 
+internal sealed partial class SnapshotStore
+{
+    public Task<SnapshotResult> AcceptBodaccMandateAsync(EnrichmentClaim claim, BodaccMandateCollection result,
+        CancellationToken cancellationToken, BodaccAnalysisAdmission? analysis = null)
+    {
+        var notices = result.Attestation?.Sources.Select(evidence => evidence.Document)
+            .OrderBy(document => document.ExternalId, StringComparer.Ordinal)
+            .Select(document => new { document.ExternalId, document.Sha256 }).ToArray();
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { result.PositionObservationId, result.Outcome, Siren = result.Attestation?.Siren, Notices = notices })));
+        var document = new ObservationDocument($"bodacc:mandate-check:{claim.RequestKey}",
+            result.CollectedAt.ToString("O", CultureInfo.InvariantCulture), "DILA / BODACC",
+            "Vérification d’un mandat social déclaré",
+            CanonicalBodaccMandates.CatalogueUrl,
+            "Licence ouverte 2.0", result.CollectedAt, PublishedOn: null, sha256);
+        var snapshot = new ObservationSnapshot(CanonicalBodaccMandates.Source, document, [], 1, 0,
+            new Dictionary<string, int>(), PublicationScope: claim.RequestKey);
+        var evidence = new AdmissionEvidence(result.PositionObservationId,
+            (connection, transaction, token) => BodaccMandateStaging.VerifyEvidenceAsync(connection, transaction, result, token),
+            LockCurrent: result.PositionObservationId is { } positionId
+                ? (connection, transaction, token) => BodaccMandateStaging.LockCurrentPositionAsync(connection, transaction, positionId, token)
+                : null);
+        return AcceptAsync(snapshot, (connection, transaction, id, _, token) =>
+            BodaccMandateStaging.PersistAsync(connection, transaction, id, claim.RequestKey, result, token),
+            cancellationToken, claim, supportingEvidence: evidence,
+            analysis: analysis is not null ? new AnalysisBinding(analysis.AttemptId, claim, analysis.Input, analysis.ResponseJson,
+                publishes: true, publishesStagedProof: true) : null,
+            matchPreviousEvidence: MatchPreviousEvidenceAsync);
+
+        async Task<EvidenceReuse> MatchPreviousEvidenceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+            Coverage previous, CancellationToken token)
+        {
+            if (previous.Sha256 == document.Sha256)
+                return EvidenceReuse.Unchanged;
+
+            // A certified legacy match keeps the original publication and its proof digests.
+            if (analysis is not null && await BodaccMandateStaging.MatchesPublicLegacyMandateAsync(
+                    connection, transaction, previous.BatchId, claim.RequestKey, result, token))
+                return EvidenceReuse.UnchangedWithoutOrigin;
+
+            return EvidenceReuse.Different;
+        }
+    }
+}
+
 internal static class BodaccMandateStaging
 {
-    public static Task<bool> HasConfirmedCheckAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    public static async Task<string?> VerifyEvidenceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        BodaccMandateCollection result, CancellationToken token)
+    {
+        if (result.Attestation is { } attestation &&
+            await HasWithdrawnNoticeAsync(connection, transaction, attestation, token))
+            return "withdrawn";
+        if (result is { Attestation: null, ExplicitDeparture: false, PositionObservationId: { } unresolvedPositionId } &&
+            await HasConfirmedCheckAsync(connection, transaction, unresolvedPositionId, token))
+            return "preserved-current-edition";
+        return null;
+    }
+
+    private static Task<bool> HasConfirmedCheckAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         long positionObservationId, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
         SELECT EXISTS (
             SELECT FROM ingestion.current_hatvp_bodacc_position AS position
@@ -67,7 +126,7 @@ internal static class BodaccMandateStaging
         }, transaction, cancellationToken: token));
     }
 
-    public static Task<bool> HasWithdrawnNoticeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    private static Task<bool> HasWithdrawnNoticeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         BiographyOrganizationAttestation attestation, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition("""
         SELECT EXISTS (
             SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = 'bodacc'
@@ -80,7 +139,7 @@ internal static class BodaccMandateStaging
             versions = attestation.Sources.Select(proof => proof.Document.Id).ToArray()
         }, transaction, cancellationToken: token));
 
-    public static async Task<bool> IsCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    public static async Task<bool> LockCurrentPositionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         long positionObservationId, CancellationToken token)
     {
         // Keep the accepted HATVP batch and its withdrawals fixed until the BODACC batch commits.

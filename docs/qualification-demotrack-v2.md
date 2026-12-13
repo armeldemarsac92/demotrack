@@ -1035,6 +1035,16 @@ Les deux mandats corroborés de SEDIBEX préparent les mêmes trois passages pro
 
 Sur la copie intégrale, les deux baux se règlent en réutilisant une seule réponse et les quatre preuves gardent leurs identifiants et leurs empreintes. Le retrait par le chemin applicatif d’un avis commun masque les deux rapprochements et expurge la réponse liée. Le même rejeu en prévisualisation termine les deux contrôles. Les deux réponses HTTP publiques sont identiques octet pour octet et le frontend affiche le mandat avec ses avis. [Licence de l’API BODACC](https://www.data.gouv.fr/dataservices/api-bulletin-officiel-des-annonces-civiles-et-commerciales-bodacc)
 
+#### Admission des preuves BODACC dans la transaction commune
+
+L’entrée BODACC vérifie la position HATVP, les avis retirés et la conservation d’un mandat confirmé. L’admission commune verrouille le bail puis la réponse et publie le lot, son périmètre et son événement dans la même transaction. BODACC et le registre des entreprises utilisent le même mécanisme pour réutiliser un lot. Une empreinte identique permet d’enregistrer l’origine de la collecte. Une confirmation qui reproduit les preuves historiques conserve leur origine.
+
+Les rejeux PostgreSQL avant et après le changement refusent une position ou un bail périmé, réutilisent le lot à empreinte identique et produisent les mêmes deux preuves structurées. La demande différée reprend après libération du budget. Un historique incomplet laisse le mandat confirmé en place. Le rectificatif retire la preuve et expurge la réponse. Le rejeu et la reconstruction conservent le retrait.
+
+Sur la copie intégrale, une réponse persistée suffit à réexaminer les deux mandats historiques. Leurs quatre preuves conservent les identifiants de lot et d’avis, les empreintes et les localisateurs. Le retrait d’un avis commun masque les deux rapprochements et expurge la réponse liée. Les 549 éléments témoins de rapprochement, les 44 preuves gouvernementales et les 41 588 décisions JORF concordent après ce retrait ciblé. Les quatre preuves BODACC historiques concordent aussi dans la prévisualisation après la bascule HATVP v5.
+
+Le rejeu du registre sur le corpus intégral avance la date de dernière vérification en conservant le lot et sa révision. Les 69 tests ciblés passent. Le formateur C# relève les mêmes écarts préexistants sur les trois fichiers.
+
 ## Lot 5 — Communiqués de nomination de Bercy
 
 Le 13 décembre 2026, le flux RSS officiel renvoie 116 entrées. Dix-sept portent les deux catégories retenues par le collecteur. Le rejeu du lecteur C# restitue les trois nominations de l’édition 2. Les trois dates d’effet, localisateurs et empreintes des items concordent avec leurs preuves publiques PostgreSQL. [Flux de Bercy](https://presse.economie.gouv.fr/search/nomination/feed/rss2/)
