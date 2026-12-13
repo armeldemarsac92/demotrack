@@ -1,0 +1,72 @@
+using System.Globalization;
+using System.Text;
+
+namespace Demotrack.Canonical;
+
+internal sealed record ObservationDocument(
+    string ExternalId, string Version, string Producer, string Title, string Url, string License,
+    DateTimeOffset CollectedAt, DateOnly? PublishedOn, string Sha256, DateTimeOffset? ProviderUpdatedAt = null);
+
+internal sealed record ObservationSnapshot(
+    string Source, ObservationDocument Document, IReadOnlyList<Observation> Observations,
+    int Received, int Rejected, IReadOnlyDictionary<string, int> MinimumCoverage)
+{
+    public const int ContractVersion = 1;
+}
+
+internal sealed record ObservationEvidence(
+    string ExternalId, string Locator, string AssertionKind, DateOnly? ObservedOn,
+    IReadOnlyList<string> References, bool IsPublic = true, string? SourceRecordId = null);
+
+internal abstract record Observation(ObservationEvidence Evidence);
+
+internal sealed record PersonObservation(
+    ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName) : Observation(Evidence);
+
+internal sealed record OrganizationObservation(
+    ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
+    string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null)
+    : Observation(Evidence);
+
+internal sealed record PositionObservation(
+    ObservationEvidence Evidence, string PersonKey, string OrganizationKey, string Title,
+    string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null)
+    : Observation(Evidence);
+
+internal static class ObservationNames
+{
+    public static string Normalize(string original)
+    {
+        var result = new StringBuilder(original.Length);
+        var separator = false;
+        foreach (var rune in original.Normalize(NormalizationForm.FormD).EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark
+                or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark)
+            {
+                continue;
+            }
+
+            if (!Rune.IsLetterOrDigit(rune))
+            {
+                separator = result.Length > 0;
+                continue;
+            }
+
+            if (separator)
+            {
+                result.Append(' ');
+                separator = false;
+            }
+
+            result.Append(rune.Value switch
+            {
+                'Œ' or 'œ' => "oe",
+                'Æ' or 'æ' => "ae",
+                _ => Rune.ToLowerInvariant(rune).ToString()
+            });
+        }
+
+        return result.ToString();
+    }
+}
