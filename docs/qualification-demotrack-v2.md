@@ -1559,6 +1559,14 @@ Le retrait d’une corroboration détache l’alias concerné, conserve la preuv
 
 Le premier appel maximal sur la prévisualisation a expiré après le premier redémarrage. Après actualisation des statistiques PostgreSQL des tables utilisées, l’API de prévisualisation restitue les 237 nœuds et 294 arêtes en 2,36 s côté client lors de la première lecture, puis en 12 et 2,4 ms depuis Redis. L’annuaire et la fiche du conseil régional répondent en HTTP 200.
 
+#### Retraits ciblés lors de la lecture des identités
+
+La lecture par identifiant matérialisait les retraits documentaires et nominatifs de toutes les identités à chaque appel. La migration 375 associe ces retraits au document ou au dossier nominal de l’identité recherchée. Les lectures en masse utilisent la même vue. Le rejeu SQL des 294 arêtes du conseil régional d’Île-de-France passe de 1,27 s à 0,83 s avec les mêmes résultats ordonnés. La liste des 153 074 identités candidates garde la même empreinte. Trois retraits d’essai, sur un document DILA, un article JORF et une observation régionale, masquent ensemble 19 003 identités sur la copie. La comparaison dans les deux sens ne trouve aucun écart entre les deux définitions.
+
+Sur la copie intégrale, la médiane de trois lectures HTTP sans Redis passe de 656 à 348 ms pour 30 nœuds et 29 arêtes, et de 1,70 à 1,21 s pour 237 nœuds et 294 arêtes. Les réponses concordent avec la référence, y compris les troncatures, les voisinages filtrés, les preuves régionales et la fiche des deux nominations corroborées du JORF. Les chiffres de couverture et les indicateurs de qualité concordent lorsque la date de calcul est écartée. Le retrait du décret d’attributions par la commande standard sépare les deux identités dans le graphe. Les deux nominations et la preuve régionale témoin restent publiques.
+
+La prévisualisation est passée à la migration 375. Dans une série de trois requêtes hors cache après démarrage des lectures, l’expansion de 30 nœuds répond en 352 à 381 ms. Cette mesure reste au-dessus de la cible de 300 ms. L’expansion maximale rend 237 nœuds et 294 arêtes en 1,37 à 1,40 s. Une lecture répétée des 30 nœuds est servie par Redis en 5 ms. L’annuaire répond HTTP 200. Les dossiers JORF vérifiés conservent leurs preuves, dont les trois pièces du rapprochement des deux nominations.
+
 #### Palier combiné à 500 utilisateurs après l’allègement du graphe
 
 Le binaire Release de `bb5e9a2` utilise une nouvelle copie du corpus intégral, analysée après restauration. PostgreSQL, Redis et RabbitMQ sont isolés du réseau externe. Le poste dispose de 16 processeurs logiques. Le limiteur conserve 16 lectures actives et quatre places en file. Le scénario k6 rejoue les dix parcours, dont une transition privée vers publique attestée, avec une pause de trois à sept secondes entre consultations. [Scénario k6](qualification-lectures.k6.js)
