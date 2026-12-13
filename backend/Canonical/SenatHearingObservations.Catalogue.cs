@@ -70,6 +70,9 @@ internal sealed partial class SenatHearingObservations
         return report.Success ? (url, report.Groups["report"].Value, cover.Success) : null;
     }
 
+    internal static string? ReadReportScope(Uri url) => ReadCatalogueLink(url.AbsoluteUri) is { } report
+        ? $"{report.Key}:hearings" : null;
+
     public async Task<SenateHearingEdition> ReadCatalogueReportAsync(SenateHearingReport entry, CancellationToken token,
         Func<string, SenateHearingAnalysisSelection?>? selectAnalysis = null)
     {

@@ -1,7 +1,5 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using Dapper;
-using Npgsql;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -12,7 +10,7 @@ namespace Demotrack.Canonical;
 
 internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnector hearings, IConfiguration configuration,
     MobilityResponsesClient responses, DocumentResponsesRun reading,
-    DocumentAnalysisStore analyses, SnapshotStore snapshots, NpgsqlDataSource dataSource) : IEnrichmentProvider
+    DocumentAnalysisStore analyses, SnapshotStore snapshots) : IEnrichmentProvider
 {
     internal const string Contract = "assembly-hearing-responses-v1";
     private const string Instructions = """
@@ -102,38 +100,6 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         var result = await analyses.QueueDocumentAsync(Kind, document, [document.Url], fingerprint,
             lease, token, analysisInput: JsonSerializer.Serialize(captured), claim: claim);
         return new SnapshotResult(null, 0, result, 0);
-    }
-
-    internal async Task<PublishedHearingMatch> ReadPublishedMatchAsync(AssembleeHearingReport report,
-        ProfessionalAffiliationSearchLead lead, CancellationToken token)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        return await connection.QuerySingleOrDefaultAsync<PublishedHearingMatch>(new CommandDefinition("""
-            SELECT @key AS "Scope", CASE WHEN EXISTS (
-                SELECT FROM ingestion.public_observation AS observed
-                JOIN ingestion.position_observation AS position ON position.observation_id = observed.id
-                JOIN ingestion.person_observation AS person ON (person.batch_id, person.source_entity_id) =
-                    (position.batch_id, position.person_key)
-                JOIN LATERAL ingestion.public_observation_by_id(person.observation_id) AS person_proof ON true
-                WHERE observed.batch_id = batch.id AND person.normalized_name = @fullName
-                  AND position.affiliation_identity_role = 'mention'
-                  AND coalesce(position.affiliation_hearing_on, position.source_published_on, observed.observed_on) > @after
-            ) THEN true WHEN EXISTS (
-                SELECT FROM knowledge.document_analysis_binding AS binding
-                WHERE binding.admitted_batch_id = batch.id AND (binding.kind, binding.request_key) = (@kind, @key)
-                  AND binding.withdrawn_at IS NULL
-            ) THEN false END AS "MentionsLead"
-            FROM knowledge.scope_projection AS current
-            JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
-                (current.source, current.scope, current.revision)
-            WHERE (current.source, current.scope) = (@kind, @key)
-            """, new
-        {
-            key = report.Key,
-            kind = Kind,
-            fullName = ObservationNames.Normalize($"{lead.GivenName} {lead.FamilyName}"),
-            after = lead.AfterOn
-        }, cancellationToken: token)) ?? new PublishedHearingMatch(report.Key, null);
     }
 
     public async Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token)

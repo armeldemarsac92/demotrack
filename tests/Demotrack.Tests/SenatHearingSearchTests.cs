@@ -12,6 +12,14 @@ public sealed class SenatHearingSearchTests
     private const string MinutesUrl = "https://www.senat.fr/compte-rendu-commissions/20250512/ce_aides_publiques.html";
     private static readonly DateOnly AfterOn = new(2025, 1, 1);
 
+    [Theory]
+    [InlineData("https://www.senat.fr/rap/r25-702/r25-702.html", "r25-702:hearings")]
+    [InlineData("https://www.senat.fr/notice-rapport/2025/r25-702-notice.html", "r25-702:hearings")]
+    [InlineData("https://www.senat.fr.example.org/rap/r25-702/r25-702.html", null)]
+    [InlineData(MinutesUrl, null)]
+    public void ReadsTheSamePublicationScopeFromTheOfficialReportCoverAndNotice(string url, string? scope) =>
+        Assert.Equal(scope, SenatHearingObservations.ReadReportScope(new Uri(url)));
+
     [Fact]
     public async Task FindsThreeDistinctOfficialReportsAndThreeCommissionMinutesInSearchOrder()
     {

@@ -4,7 +4,7 @@ using Demotrack.Ingestion;
 namespace Demotrack.Canonical;
 
 internal sealed class AssembleeAffiliationEnrichment(ParliamentaryAffiliationSearch search, AssembleeHearingConnector hearings,
-    AssembleeHearingAnalysisEnrichment analysis, TimeProvider clock) : IEnrichmentProvider
+    TimeProvider clock) : IEnrichmentProvider
 {
     public const string Source = "assemblee-affiliation-search";
 
@@ -13,8 +13,8 @@ internal sealed class AssembleeAffiliationEnrichment(ParliamentaryAffiliationSea
     public string Kind => Source;
 
     public Task<EnrichmentResult> ObserveAsync(EnrichmentClaim claim, CancellationToken token) =>
-        search.ObserveAsync<AssembleeHearingReport, AssemblySearchCursor>(claim, SearchAsync,
-            read: null, accept: null, token, readPublished: analysis.ReadPublishedMatchAsync);
+        search.ObserveAsync<AssembleeHearingReport, AssemblySearchCursor>(claim, AssembleeHearingConnector.Source,
+            report => report.Key, SearchAsync, read: null, accept: null, token);
 
     private async Task<ParliamentarySearchPage<AssembleeHearingReport, AssemblySearchCursor>> SearchAsync(
         ProfessionalAffiliationSearchLead lead, AssemblySearchCursor? cursor, CancellationToken token)
