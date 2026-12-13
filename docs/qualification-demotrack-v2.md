@@ -1574,6 +1574,27 @@ Le lot DILA reçoit son reçu en 76,303 s. La preuve de la nouvelle arête répo
 
 L’API atteint 205 Mio de RSS et le worker 203 Mio. Le CPU moyen du poste atteint 16,7 % et le pic d’attente d’E/S 2 %. PostgreSQL ajoute 8,4 Mio temporaires sans interblocage. Les 217 à 225 mesures par route en API seule et les 337 à 341 en charge combinée dépassent le minimum prévu.
 
+#### Palier à 500 utilisateurs sur la révision JORF 12
+
+Sur la même copie de référence, l’API seule sert 8 950 réponses HTTP 200 en 90 s, dont 8 920 depuis Redis. Le palier combiné sert 17 939 réponses HTTP 200 en 180 s à 99,66 requêtes par seconde, dont 17 609 depuis Redis. Les huit objectifs de p95 sont respectés dans les deux configurations. Après dix secondes d’échauffement, chaque route fournit de 791 à 805 mesures en API seule et de 1 696 à 1 702 en charge combinée. Une lecture d’archive indépendante a occupé le poste au début du palier API seule. Elle a été suspendue avant le palier combiné.
+
+| Lecture | API seule p50 / p95 / p99, en ms | Charge combinée p50 / p95 / p99, en ms |
+| --- | ---: | ---: |
+| Fiche personne | 2 / 3 / 4 | 1 / 2 / 18 |
+| Fiche organisation | 1 / 3 / 3 | 1 / 2 / 19 |
+| Recherche textuelle | 2 / 3 / 4 | 1 / 2 / 29 |
+| Chronologie professionnelle | 2 / 3 / 10 | 1 / 2 / 88 |
+| Relations directes | 2 / 3 / 8 | 1 / 2 / 51 |
+| Expansion bornée | 2 / 3 / 3 | 1 / 2 / 101 |
+| Recherche multicritère | 2 / 3 / 228 | 1 / 60 / 302 |
+| Recherche de chemin | 1 / 3 / 5 | 1 / 2 / 58 |
+| Employeurs communs | 1 / 3 / 427 | 1 / 435 / 788 |
+| Transition privée vers publique | 1 / 3 / 300 | 1 / 154 / 410 |
+
+Pendant les lectures, le lot DILA admet 38 021 observations et reçoit son reçu en 79,109 s. La preuve de la nouvelle arête répond 200, puis 200 depuis Redis et 404 après retrait. Le contenu de la preuve indépendante concorde avant et après. L’enrichissement d’entreprise aboutit à partir de la réponse archivée et 41 analyses du quotidien JORF restent en file. Le journal conserve ses 149 tentatives OpenAI et aucun lot distant n’est créé. La publication revient à zéro événement en attente, en échec ou sans reçu. Une requête du worker est annulée après son signal d’arrêt et la fin des mesures.
+
+L’API atteint 213 Mio de RSS et le worker 184 Mio en charge combinée. Le CPU moyen du poste atteint 16,8 % et le pic d’attente d’E/S 3 %. PostgreSQL ajoute 8,4 Mio temporaires sans interblocage ni attente de verrou échantillonnée.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
