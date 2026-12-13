@@ -4,6 +4,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
@@ -138,37 +139,78 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         }
     }
 
+    internal Task<AssembleeHearingAnalysisInput> ReadForAnalysisAsync(AssembleeHearingReport report,
+        string approvedSha256, string anchor, IReadOnlySet<int> approvedParagraphs, CancellationToken token) =>
+        ReadForAnalysisAsync(report, approvedSha256, [new(anchor, approvedParagraphs)], token);
+
     internal async Task<AssembleeHearingAnalysisInput> ReadForAnalysisAsync(AssembleeHearingReport report,
-        string approvedSha256, string anchor, IReadOnlySet<int> approvedParagraphs, CancellationToken token)
+        string approvedSha256, IReadOnlyList<AssembleeHearingSelection> sections, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         var (html, source) = await ReadEditionAsync(report, timeout.Token);
         using (html)
         {
-            if (source.Sha256 != approvedSha256)
+            if (source.Sha256 != approvedSha256 || sections.Count == 0)
                 return new(report, source, []);
 
-            var section = $"{report.Key}#{anchor} / annexe ";
-            var matches = ReadHearingAppendices(html, report.Key, timeout.Token)
-                .Where(appendix => appendix.Locator.StartsWith(section, StringComparison.Ordinal)).Take(2).ToArray();
-            if (matches is not [var matched])
+            var approved = new Dictionary<string, IReadOnlySet<int>>(StringComparer.Ordinal);
+            foreach (var section in sections)
+                if (string.IsNullOrWhiteSpace(section.Anchor) || section.Paragraphs.Count == 0 ||
+                    !approved.TryAdd(section.Anchor, section.Paragraphs))
+                    return new(report, source, []);
+
+            var multipleSections = approved.Count > 1;
+            if (!HaveUniqueAnchors(html, approved, timeout.Token))
                 return new(report, source, []);
 
-            var paragraphs = new List<AssembleeHearingParagraph>(approvedParagraphs.Count);
-            var ordinal = 0;
-            foreach (var (_, text, locator) in ReadHearingBlocks(matched, timeout.Token))
+            var capturedSections = new HashSet<string>(StringComparer.Ordinal);
+            var paragraphs = new List<AssembleeHearingParagraph>();
+            var offset = 0;
+            foreach (var appendix in ReadHearingAppendices(html, report.Key, timeout.Token))
             {
-                if (SectionBoundaryLabel().IsMatch(text))
-                    break;
-                if (locator is not null && approvedParagraphs.Contains(++ordinal))
-                    paragraphs.Add(new(ordinal, locator, text));
-                if (paragraphs.Count == approvedParagraphs.Count)
-                    break;
+                if (appendix.Anchor is not { } anchor || !approved.TryGetValue(anchor, out var selection))
+                    continue;
+                if (!capturedSections.Add(anchor))
+                    return new(report, source, []);
+
+                var ordinal = 0;
+                var captured = 0;
+                foreach (var (_, text, locator) in ReadHearingBlocks(appendix, timeout.Token, forTransfer: true))
+                {
+                    if (locator is null || !selection.Contains(++ordinal))
+                        continue;
+
+                    paragraphs.Add(new(offset + ordinal, locator, text, multipleSections ? anchor : null,
+                        multipleSections ? ordinal : null));
+                    if (++captured == selection.Count)
+                        break;
+                }
+
+                if (captured != selection.Count)
+                    return new(report, source, []);
+                offset += ordinal;
             }
 
-            return new(report, source, paragraphs.Count == approvedParagraphs.Count ? paragraphs.ToArray() : []);
+            return new(report, source, capturedSections.Count == approved.Count ? paragraphs.ToArray() : []);
         }
+    }
+
+    private static bool HaveUniqueAnchors(IDocument html, IReadOnlyDictionary<string, IReadOnlySet<int>> approved,
+        CancellationToken token)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var element in html.QuerySelectorAll("[id], a[name]"))
+        {
+            token.ThrowIfCancellationRequested();
+            var id = element.GetAttribute("id");
+            var name = element.LocalName == "a" ? element.GetAttribute("name") : null;
+            if ((id is not null && approved.ContainsKey(id) && !found.Add(id)) ||
+                (name is not null && name != id && approved.ContainsKey(name) && !found.Add(name)))
+                return false;
+        }
+
+        return found.Count == approved.Count;
     }
 
     private async Task<(IDocument Html, SourceDocument Source)> ReadEditionAsync(AssembleeHearingReport report,
@@ -415,7 +457,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         return affiliations;
     }
 
-    private readonly record struct HearingAppendix(IElement Heading, string Locator, bool SymbolLayout,
+    private readonly record struct HearingAppendix(IElement Heading, string? Anchor, string Locator, bool SymbolLayout,
         bool BudgetLayout, bool NumberedLayout);
 
     private static IEnumerable<HearingAppendix> ReadHearingAppendices(
@@ -454,13 +496,13 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             var section = string.IsNullOrWhiteSpace(anchor)
                 ? $"{reportKey} / annexe {sectionNumber}"
                 : $"{reportKey}#{anchor} / annexe {sectionNumber}";
-            yield return new HearingAppendix(heading, section, symbolLayout, budgetLayout,
+            yield return new HearingAppendix(heading, anchor, section, symbolLayout, budgetLayout,
                 anchoredBody && appendix.Groups["number"].Success);
         }
     }
 
     private static IEnumerable<(IElement Element, string Text, string? Locator)> ReadHearingBlocks(
-        HearingAppendix appendix, CancellationToken cancellationToken)
+        HearingAppendix appendix, CancellationToken cancellationToken, bool forTransfer = false)
     {
         var paragraphNumber = 0;
         var anchoredLayout = appendix.SymbolLayout || appendix.BudgetLayout;
@@ -469,6 +511,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             cancellationToken.ThrowIfCancellationRequested();
             if (appendix.SymbolLayout && block.LocalName == "ul")
             {
+                if (forTransfer && block.QuerySelectorAll("li, p").Any(item => IsTransferBoundary(Text(item))))
+                    yield break;
+
                 var item = block.ChildElementCount == 1 ? block.FirstElementChild : null;
                 if (item is { LocalName: "li" } && item.QuerySelector("ul, ol, p, a[id], a[name], a[href], br") is null)
                 {
@@ -489,6 +534,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
 
             var text = Text(block);
             if (IsSectionHeading(block, ignoreBulletBookmarks: appendix.BudgetLayout && text.StartsWith("– ", StringComparison.Ordinal)) ||
+                (forTransfer && IsTransferBoundary(text)) ||
                 (SectionBoundaryLabel().IsMatch(text) && (anchoredLayout || IsBold(block))))
                 yield break;
 
@@ -496,6 +542,9 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
             yield return (block, text, $"{appendix.Locator} / paragraphe {paragraphNumber}");
         }
     }
+
+    private static bool IsTransferBoundary(string title) => SectionBoundaryLabel().IsMatch(title) ||
+        AppendixLabel().IsMatch(title) || SymbolAppendixLabel().IsMatch(title) || BudgetAppendixLabel().IsMatch(title);
 
     private static string? ReadOrganizationLabel(IElement element, string text)
     {
@@ -707,4 +756,8 @@ internal sealed record AssembleeHearingAffiliation(string Organization, string R
 internal sealed record AssembleeHearingAnalysisInput(AssembleeHearingReport Report, SourceDocument Document,
     AssembleeHearingParagraph[] Paragraphs);
 
-internal sealed record AssembleeHearingParagraph(int Number, string Locator, string Text);
+internal sealed record AssembleeHearingSelection(string Anchor, IReadOnlySet<int> Paragraphs);
+
+internal sealed record AssembleeHearingParagraph(int Number, string Locator, string Text,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SectionAnchor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NumberInSection = null);

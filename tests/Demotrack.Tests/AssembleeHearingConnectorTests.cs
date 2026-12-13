@@ -324,10 +324,119 @@ public sealed class AssembleeHearingConnectorTests
                 "Agence fictive"), paragraph),
             paragraph => Assert.Equal(new AssembleeHearingParagraph(3, $"{key}#hearing / annexe 1 / paragraphe 3",
                 "Mme Sarah Laurent, directrice juridique"), paragraph));
+        Assert.Equal(["Number", "Locator", "Text"], JsonSerializer.SerializeToElement(captured.Paragraphs[0])
+            .EnumerateObject().Select(property => property.Name));
         Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256, "hearing", new HashSet<int> { 5 },
             CancellationToken.None)).Paragraphs);
         Assert.Empty((await connector.ReadForAnalysisAsync(report, new string('0', 64), "hearing", new HashSet<int> { 1 },
             CancellationToken.None)).Paragraphs);
+    }
+
+    [Fact]
+    public async Task CaptureUsesDocumentOrderAndPreservesLocalCoordinatesAcrossApprovedAnnexes()
+    {
+        var (connector, report, sha256) = MultiAnnexReport();
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("commission", new HashSet<int> { 1, 2 }), new("rapporteurs", new HashSet<int> { 1, 3 })],
+            CancellationToken.None);
+
+        Assert.Equal(sha256, captured.Document.Sha256);
+        Assert.Collection(captured.Paragraphs,
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(1,
+                $"{report.Key}#rapporteurs / annexe 1 / paragraphe 1", "Agence fictive", "rapporteurs", 1), paragraph),
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(3,
+                $"{report.Key}#rapporteurs / annexe 1 / paragraphe 3", "Mme Sarah Laurent, directrice juridique", "rapporteurs", 3), paragraph),
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(4,
+                $"{report.Key}#commission / annexe 3 / paragraphe 1", "Fédération fictive", "commission", 1), paragraph),
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(5,
+                $"{report.Key}#commission / annexe 3 / paragraphe 2", "M. Robin Renard, secrétaire", "commission", 2), paragraph));
+    }
+
+    [Theory]
+    [InlineData(1, "absent", 1, false)]
+    [InlineData(1, "rapporteurs", 1, false)]
+    [InlineData(1, "commission", 3, false)]
+    [InlineData(4, "commission", 1, false)]
+    [InlineData(1, "commission", 1, true)]
+    public async Task CaptureRejectsTheEntireSelectionWhenAnApprovedAnnexIsMissingDuplicatedOrIncomplete(
+        int firstParagraph, string secondAnchor, int secondParagraph, bool duplicateDocumentAnchor)
+    {
+        var (connector, report, sha256) = MultiAnnexReport(duplicateDocumentAnchor);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { firstParagraph }), new(secondAnchor, new HashSet<int> { secondParagraph })],
+            CancellationToken.None);
+
+        Assert.Empty(captured.Paragraphs);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CaptureStopsAtTheNextAnnexRegardlessOfHeadingStyle(bool styled)
+    {
+        var (connector, report, sha256) = MultiAnnexReport(styled: styled);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 5 })], CancellationToken.None);
+
+        Assert.Empty(captured.Paragraphs);
+    }
+
+    [Fact]
+    public async Task CaptureRejectsAnAmbiguousAnchorForASingleAnnex()
+    {
+        var (connector, report, sha256) = MultiAnnexReport(duplicateDocumentAnchor: true);
+
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("commission", new HashSet<int> { 2 })], CancellationToken.None);
+
+        Assert.Empty(captured.Paragraphs);
+    }
+
+    [Fact]
+    public async Task CaptureStopsAtWrittenContributionsInsideAList()
+    {
+        var bytes = Encoding.UTF8.GetBytes(ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="rapporteurs">PERSONNES ENTENDUES PAR LES RAPPORTEURS</a></p>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            <ul><li><p>Contributions écrites :</p></li></ul>
+            <p>M. Louis Brun, directeur</p>
+            """));
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(bytes)), TimeProvider.System);
+        var report = new AssembleeHearingReport("AVISANR5L17B0101", "Rapport fictif", new DateOnly(2024, 10, 16), null);
+        var sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+
+        Assert.Single((await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 1 })], CancellationToken.None)).Paragraphs);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256,
+            [new("rapporteurs", new HashSet<int> { 1, 2 })], CancellationToken.None)).Paragraphs);
+    }
+
+    private static (AssembleeHearingConnector Connector, AssembleeHearingReport Report, string Sha256) MultiAnnexReport(
+        bool duplicateDocumentAnchor = false, bool styled = true)
+    {
+        var duplicate = duplicateDocumentAnchor ? "<p id=commission>Rappel des travaux</p>" : "";
+        var omittedTitle = styled ? "<strong>LISTE DES PERSONNES AUDITIONNÉES</strong>" : "LISTE DES PERSONNES AUDITIONNÉES";
+        var html = ReportHtml($"""
+            {duplicate}
+            <p><a name="rapporteurs"><strong>LISTE DES PERSONNES AUDITIONNÉES</strong></a></p>
+            <p><strong>Agence fictive</strong></p>
+            <p>M. Paul Martin, chef de la mission</p>
+            <p>Mme Sarah Laurent, directrice juridique</p>
+            <p id="omitted">{omittedTitle}</p>
+            <p>Société omise</p>
+            <p id="commission"><strong>LISTE DES PERSONNES AUDITIONNÉES</strong></p>
+            <p><strong>Fédération fictive</strong></p>
+            <p>M. Robin Renard, secrétaire</p>
+            <p>Contributions écrites :</p>
+            <p>M. Louis Brun, directeur</p>
+            """);
+        var raw = Encoding.UTF8.GetBytes(html);
+        var connector = new AssembleeHearingConnector(new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
+        var report = new AssembleeHearingReport("AVISANR5L17B0101", "Rapport fictif", new DateOnly(2024, 10, 16), null);
+        return (connector, report, Convert.ToHexStringLower(SHA256.HashData(raw)));
     }
 
     [Theory]
