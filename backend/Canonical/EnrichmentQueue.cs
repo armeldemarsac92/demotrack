@@ -1,0 +1,105 @@
+using Dapper;
+using Demotrack.Canonical.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
+{
+    private const int LeaseSeconds = 120;
+    private const int MaxAttempts = 6;
+
+    private const string LockClaimLease = """
+        SELECT lease_expires_at, continuation
+        FROM knowledge.enrichment_request
+        WHERE (kind, request_key, lease_token, input_revision, documentary_generation) =
+              (@Kind, @RequestKey, @LeaseToken, @InputRevision, @DocumentaryGeneration)
+        FOR UPDATE
+        """;
+
+    public async Task<EnrichmentClaim?> ClaimAsync(string kind, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition("""
+            WITH candidate AS (
+                SELECT request.kind, request.request_key, attempt.status AS analysis_status
+                FROM knowledge.enrichment_request AS request
+                LEFT JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = CASE
+                    WHEN pg_input_is_valid(request.continuation, 'uuid')
+                    THEN request.continuation::uuid END
+                WHERE request.kind = @Kind
+                  AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
+                  AND attempt.payload_redacted_at IS NULL
+                  AND (attempt.status = 'response_received' OR (
+                      (request.continuation IS NULL OR attempt.status IN ('retryable_failure', 'permanent_failure'))
+                      AND request.attempts < @MaxAttempts
+                      AND ((request.analysis_budget_wait_usd IS NULL AND request.next_attempt_at <= statement_timestamp())
+                           OR (request.analysis_budget_wait_usd IS NOT NULL AND (
+                               COALESCE((SELECT budget.settled_usd + budget.reserved_usd
+                                         FROM knowledge.document_analysis_daily_budget AS budget
+                                         WHERE budget.budget_day = (statement_timestamp() AT TIME ZONE 'Europe/Paris')::date), 0)
+                                   + request.analysis_budget_wait_usd <= @DailyLimitUsd
+                               OR EXISTS (SELECT FROM knowledge.document_analysis_attempt AS reusable
+                                          WHERE reusable.reuse_key = request.analysis_budget_wait_key
+                                            AND reusable.status = 'response_received' AND reusable.payload_redacted_at IS NULL)
+                           )))
+                  ))
+                ORDER BY request.priority DESC, request.next_attempt_at, request.request_key
+                LIMIT 1
+                FOR UPDATE OF request SKIP LOCKED
+            )
+            UPDATE knowledge.enrichment_request AS request
+            SET lease_token = @LeaseToken,
+                lease_expires_at = clock_timestamp() + @LeaseSeconds * interval '1 second',
+                next_attempt_at = statement_timestamp(),
+                attempts = LEAST(request.attempts + 1, @MaxAttempts),
+                outcome = NULL,
+                continuation = CASE WHEN candidate.analysis_status = 'response_received'
+                    THEN request.continuation END,
+                analysis_budget_wait_usd = NULL,
+                analysis_budget_wait_key = NULL
+            FROM candidate
+            WHERE (request.kind, request.request_key) = (candidate.kind, candidate.request_key)
+            RETURNING request.kind AS "Kind", request.request_key AS "RequestKey", request.input_revision AS "InputRevision",
+                request.attempts AS "Attempts", request.lease_token AS "LeaseToken", request.documentary_generation AS "DocumentaryGeneration",
+                request.continuation AS "Continuation", request.admission_event_id AS "AdmissionEventId"
+            """, new { Kind = kind, LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts, OpenAiBudget.DailyLimitUsd },
+            cancellationToken: token));
+    }
+
+    public static Task<bool> LockCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        EnrichmentClaim claim, CancellationToken token) => connection.QuerySingleAsync<bool>(new CommandDefinition($"""
+        WITH locked AS MATERIALIZED ({LockClaimLease})
+        SELECT EXISTS (SELECT FROM locked WHERE lease_expires_at > clock_timestamp()
+            AND continuation IS NOT DISTINCT FROM @Continuation)
+        """, new { claim.Kind, claim.RequestKey, claim.LeaseToken, claim.InputRevision, claim.DocumentaryGeneration, claim.Continuation },
+        transaction, cancellationToken: token));
+
+    public async Task<bool> FinishAsync(EnrichmentClaim claim, string outcome, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        var finished = await connection.ExecuteAsync(new CommandDefinition($"""
+            WITH locked AS MATERIALIZED ({LockClaimLease})
+            UPDATE knowledge.enrichment_request AS request
+            SET outcome = @Outcome, next_attempt_at = NULL, continuation = NULL,
+                lease_token = NULL, lease_expires_at = NULL,
+                analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
+            FROM locked
+            WHERE (request.kind, request.request_key) = (@Kind, @RequestKey)
+              AND locked.lease_expires_at > clock_timestamp()
+              AND NOT EXISTS (
+                  SELECT FROM knowledge.document_analysis_attempt
+                  WHERE id = CASE WHEN pg_input_is_valid(locked.continuation, 'uuid') THEN locked.continuation::uuid END
+                    AND status IN ('submission_started', 'outcome_unknown')
+              )
+            """, new { claim.Kind, claim.RequestKey, claim.LeaseToken, claim.InputRevision, claim.DocumentaryGeneration, Outcome = outcome },
+            cancellationToken: token));
+        return finished == 1;
+    }
+}
+
+internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,
+    long DocumentaryGeneration, string? Continuation = null, Guid? AdmissionEventId = null)
+{
+    public override string ToString() => $"{nameof(EnrichmentClaim)} {{ Kind = {Kind}, Attempts = {Attempts} }}";
+}
