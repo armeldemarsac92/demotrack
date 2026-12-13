@@ -178,8 +178,14 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             .Replace("N’utilise que l’annexe fournie.",
                 "Les champs section identifient les annexes. Une fonction et son organisme doivent être prouvés dans la même section.",
                 StringComparison.Ordinal);
-        if (approval.PromptVersion == "2")
+        if (approval.PromptVersion is "2" or "3")
             instructions += "\n\nSi la fonction indique une affectation en disant « au », « à la », « chez » ou « auprès de » suivi d’un organisme ou service nommé, cite ce libellé dans organization et le paragraphe de la personne dans organization_paragraph, même pour un sigle. Un intertitre de délégation ne remplace jamais cette affectation explicite. Une population suivie ou un domaine thématique ne constitue pas un organisme. Donne une seule affiliation quand un intitulé et une précision hiérarchique en apposition décrivent le même poste ; transcris alors l’intitulé contigu complet.";
+        if (approval.PromptVersion == "3")
+        {
+            instructions = instructions.Replace("tel qu’indiqué dans la même ligne ou dans l’intertitre dont elle dépend.",
+                "seulement si un passage attribue explicitement cette fonction à la personne dans cet organisme. Une rubrique de délégation atteste seulement la présence à l’audition.", StringComparison.Ordinal);
+            instructions += "\n\nAbstiens-toi si le lien entre la fonction et l’organisme repose seulement sur une rubrique. Une qualité de fondateur sans nouvelle fonction explicite ne suffit pas. Sépare l’intitulé de son complément d’employeur. Lorsque le libellé cité dans organization apparaît à la fin de la ligne comme complément d’affiliation, transcris dans role l’intitulé qui précède ce complément. Ainsi, dans « responsable de la communication du groupe Alpha », role est « responsable de la communication » et organization est « groupe Alpha ». Conserve les mots qui précisent la mission ou l’unité de la personne quand ils désignent autre chose que l’organisme cité dans organization.";
+        }
         var attribution = "Conditions de réutilisation : https://www.assemblee-nationale.fr/dyn/info-site";
         if (approval.IncludesLists)
         {
@@ -309,7 +315,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             entry["TransferAuthorization"] is not { } reference || string.IsNullOrWhiteSpace(reference))
             return null;
         var promptVersion = entry["PromptVersion"] ?? "1";
-        if (promptVersion is not ("1" or "2"))
+        if (promptVersion is not ("1" or "2" or "3"))
             return null;
 
         var fields = entry.GetChildren().ToDictionary(field => field.Key, StringComparer.OrdinalIgnoreCase);

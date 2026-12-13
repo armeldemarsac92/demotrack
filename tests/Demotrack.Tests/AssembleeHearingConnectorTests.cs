@@ -262,8 +262,9 @@ public sealed class AssembleeHearingConnectorTests
             <p class="assnatAN1PARTIE"><a id="contributions">Contributions écrites</a></p>
             <p class="assnatANTexte">M. Jean Dupont, conseiller juridique du groupe Boréal</p>
             """, kind: "RAPPORT D’INFORMATION");
+        var raw = Encoding.UTF8.GetBytes(html);
         var connector = new AssembleeHearingConnector(
-            new FixtureHttpHandler(_ => HtmlContent(Encoding.UTF8.GetBytes(html))), TimeProvider.System);
+            new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
         const string key = "RINFANR5L17B0101";
         var report = new AssembleeHearingReport(key, "Rapport d’information fictif", new DateOnly(2024, 10, 16), null);
 
@@ -273,6 +274,67 @@ public sealed class AssembleeHearingConnectorTests
         Assert.Equal("Sarah Dubois", affiliation.RawName);
         Assert.Equal("responsable des affaires publiques", affiliation.Role);
         Assert.Equal($"{key}#hearing / annexe / paragraphe 3", affiliation.Locator);
+
+        var sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(raw));
+        var captured = await connector.ReadForAnalysisAsync(report, sha256, "hearing", new HashSet<int> { 1, 3 },
+            CancellationToken.None);
+
+        Assert.Collection(captured.Paragraphs,
+            heading => Assert.Equal(new AssembleeHearingParagraph(1, $"{key}#hearing / annexe / paragraphe 1",
+                "– Groupe Boréal *"), heading),
+            paragraph => Assert.Equal(new AssembleeHearingParagraph(3, affiliation.Locator,
+                "Mme Sarah Dubois, responsable des affaires publiques du groupe Boréal"), paragraph));
+    }
+
+    [Fact]
+    public async Task InformationReportCaptureStopsAtAParagraphWithItsOwnId()
+    {
+        var raw = Encoding.UTF8.GetBytes(ReportHtml("""
+            <p class="assnatAN1PARTIE"><a id="hearing">Liste des personnes auditionnées par le<br />rapporteur spécial</a></p>
+            <p><strong>– Groupe Boréal</strong></p>
+            <p id="outside"></p>
+            <p>Mme Sarah Dubois, responsable des affaires publiques du groupe Boréal</p>
+            """, kind: "RAPPORT D’INFORMATION"));
+        var connector = new AssembleeHearingConnector(
+            new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
+        const string key = "RINFANR5L17B0101";
+        var report = new AssembleeHearingReport(key, "Rapport d’information fictif", new DateOnly(2024, 10, 16), null);
+        var sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(raw));
+
+        var affiliation = Assert.Single((await connector.ReadReportAsync(key, report, CancellationToken.None)).Affiliations);
+        Assert.Equal($"{key}#hearing / annexe / paragraphe 3", affiliation.Locator);
+        Assert.Empty((await connector.ReadForAnalysisAsync(report, sha256, "hearing", new HashSet<int> { 2, 3 },
+            CancellationToken.None)).Paragraphs);
+    }
+
+    [Theory]
+    [InlineData("", "hearing", "annexe")]
+    [InlineData("hearing", "title", "annexe 1")]
+    public async Task InformationReportCaptureKeepsTheStandardAnchorAndApprovedNotes(
+        string headingId, string linkId, string headingLocator)
+    {
+        var raw = Encoding.UTF8.GetBytes(ReportHtml($"""
+            <p id="{headingId}" class="assnatAN1PARTIE"><a id="{linkId}">Liste des personnes auditionnées<br />par le rapporteur spécial</a></p>
+            <p><strong>– Groupe Boréal</strong></p>
+            <p><a id="bullet"></a>– M. Paul Martin, chef de la mission (<a id="ref-a"></a><a href="#note-a">[1]</a>)</p>
+            <div id="note-a"><p class="assnatFootnoteText">(<a href="#ref-a">[1]</a>) Pour la mission temporaire</p></div>
+            """, kind: "RAPPORT D’INFORMATION"));
+        var connector = new AssembleeHearingConnector(
+            new FixtureHttpHandler(_ => HtmlContent(raw)), TimeProvider.System);
+        const string key = "RINFANR5L17B0101";
+        var report = new AssembleeHearingReport(key, "Rapport d’information fictif", new DateOnly(2024, 10, 16), null);
+        var sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(raw));
+        var captured = await connector.ReadForAnalysisAsync(report, sha256,
+            [new("hearing", new HashSet<int> { 1, 2 }, Notes: new HashSet<string> { "note-a" })], CancellationToken.None);
+
+        Assert.Collection(captured.Paragraphs,
+            heading => Assert.Equal(new AssembleeHearingParagraph(1, $"{key}#hearing / {headingLocator} / paragraphe 1",
+                "– Groupe Boréal"), heading),
+            paragraph =>
+            {
+                Assert.Equal($"{key}#hearing / annexe 1 / paragraphe 2", paragraph.Locator);
+                Assert.Equal(new AssembleeHearingNote("note-a", "Pour la mission temporaire", "[1]"), Assert.Single(paragraph.Notes!));
+            });
     }
 
     [Fact]

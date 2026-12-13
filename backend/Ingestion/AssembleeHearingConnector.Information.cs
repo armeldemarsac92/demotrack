@@ -7,50 +7,21 @@ internal sealed partial class AssembleeHearingConnector
 {
     private const string GroupPrefix = "Groupe ";
 
-    private static IEnumerable<AssembleeHearingAffiliation> ReadExplicitGroupAffiliations(
-        IDocument html, string reportKey, CancellationToken token)
+    private static AssembleeHearingAffiliation? ReadInformationAffiliation(
+        IElement element, string text, string locator, ref string? organization)
     {
-        foreach (var heading in html.QuerySelectorAll("body > div[class^='assnatSection'] > p"))
+        if (text.StartsWith("– ", StringComparison.Ordinal))
+            organization = ReadOrganizationLabel(element, text[2..]);
+        else if (text.Length > 0)
         {
-            token.ThrowIfCancellationRequested();
-            if (!IsSectionHeading(heading) || !BudgetAppendixLabel().IsMatch(NormalizeText(CoverText(heading))) ||
-                heading.ParentElement is not { } body || !ReportBodySection().IsMatch(body.ClassName ?? "") ||
-                heading.QuerySelectorAll("a[id]").Where(anchor => !string.IsNullOrWhiteSpace(anchor.TextContent))
-                    .ToArray() is not [{ Id.Length: > 0 } anchor])
-                continue;
-
-            var paragraphNumber = 0;
-            string? organization = null;
-            for (var block = heading.NextElementSibling; block is { LocalName: "p" }; block = block.NextElementSibling)
-            {
-                token.ThrowIfCancellationRequested();
-                if (IsSectionHeading(block) || block.QuerySelector("a[href], br") is not null)
-                    break;
-
-                paragraphNumber++;
-                var text = Text(block);
-                if (SectionBoundaryLabel().IsMatch(text))
-                    break;
-                if (text.Length == 0)
-                    continue;
-                if (text.StartsWith("– ", StringComparison.Ordinal))
-                {
-                    organization = ReadOrganizationLabel(block, text[2..]);
-                    continue;
-                }
-
-                var person = PersonLine().Match(text);
-                if (!person.Success)
-                {
-                    organization = null;
-                    continue;
-                }
-
-                if (organization is not null && ReadExplicitGroupRole(organization, person.Groups["role"].Value) is { } role)
-                    yield return new AssembleeHearingAffiliation(organization, person.Groups["name"].Value, role,
-                        $"{reportKey}#{anchor.Id} / annexe / paragraphe {paragraphNumber}", text);
-            }
+            var person = PersonLine().Match(text);
+            if (!person.Success)
+                organization = null;
+            else if (organization is not null && ReadExplicitGroupRole(organization, person.Groups["role"].Value) is { } role)
+                return new AssembleeHearingAffiliation(organization, person.Groups["name"].Value, role, locator, text);
         }
+
+        return null;
     }
 
     private static bool IsGroupLabel(string? organization) =>
