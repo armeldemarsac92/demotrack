@@ -665,6 +665,34 @@ Le rejeu PostgreSQL part d’une déclaration HATVP reconstituée, de deux avis 
 
 La collecte transmet à la confirmation les références d’avis déjà vérifiées et utilise la lecture complète de l’historique pour tous les mandats. La capture BODACC partage la vérification d’identité des documents avec le Sénat et le JORF. Ce changement retire 42 lignes C# nettes. Les 157 tests ciblés passent. Le rejeu des deux avis retrouve les mêmes extraits et les preuves structurées stockées à l’identique, avec les mêmes effets pour le report, la reprise et les retraits.
 
+## Lot 5 — Communiqués de nomination de Bercy
+
+Le 13 décembre 2026, le flux RSS officiel renvoie 116 entrées. Dix-sept portent les deux catégories retenues par le collecteur. Le rejeu du lecteur C# restitue les trois nominations de l’édition 2. Les trois dates d’effet, localisateurs et empreintes des items concordent avec leurs preuves publiques PostgreSQL. [Flux de Bercy](https://presse.economie.gouv.fr/search/nomination/feed/rss2/)
+
+| Item historique | Date d’effet publique | SHA‑256 de la preuve RSS |
+|---|---|---|
+| [154302](https://presse.economie.gouv.fr/nomination-de-fabrice-lenglart-au-poste-de-directeur-general-de-linsee/) | 2025-06-30 | `ed5d16c130342f6a86a5a7b78659c14602fcec6c957020b2bad73236661fca8e` |
+| [133020](https://presse.economie.gouv.fr/nominationdeclairecheremetinski/) | 2024-07-01 | `8f8e23c0f8c26ca521ce3617fcc169ed3816e8e7abdd985995a6c540894baac8` |
+| [127695](https://presse.economie.gouv.fr/nomination-de-florian-colas-au-poste-de-directeur-general-des-douanes-et-des-droits-indirects/) | 2024-04-04 | `08620c01e99a703a2db9d58bf56f06bd21531269df2bade9f85b61b5fe66721d` |
+
+La comparaison soumet les mêmes passages aux deux modèles en raisonnement élevé. Le premier groupe contient les trois items historiques. Le second contient cinq cas annotés avant l’appel, avec une nomination sans jour de prise de fonction, une prise de fonction annoncée au 13 mai, une élection multilatérale, un appel à candidatures et une nomination d’entreprise saluée par les ministres. [DGFiP](https://presse.economie.gouv.fr/nomination-de-guillaume-robert-au-poste-de-directeur-general-adjoint-de-la-direction-generale-des-finances-publiques/) · [Affaires juridiques](https://presse.economie.gouv.fr/nomination-de-clemence-olsina-au-poste-de-directrice-de-la-direction-des-affaires-juridiques/) · [Fonds de réponse aux pertes et préjudices](https://presse.economie.gouv.fr/jean-christophe-donnellier-inspecteur-general-de-la-direction-generale-du-tresor-elu-copresident-du-fonds-de-reponse-aux-pertes-et-prejudices/) · [Appel Insee](https://presse.economie.gouv.fr/lancement-dun-appel-a-candidature-pour-le-poste-de-directeur-general-de-linsee/) · [Renault Group](https://presse.economie.gouv.fr/eric-lombard-et-marc-ferracci-saluent-la-nomination-de-francois-provost-nouveau-directeur-general-de-renault-group/)
+
+La sélection manuelle retient les paragraphes éditoriaux nécessaires à la comparaison des faits professionnels. Les noms de personnes sont remplacés dans l’entrée, les numéros de paragraphes restent ceux de l’item RSS. Les photos, contacts, pièces jointes et citations de tiers restent hors du transfert. Le cas Renault vérifie le classement d’une nomination d’entreprise et l’attribution de la décision à son conseil. La qualification s’appuie sur les mentions propres à l’espace presse et les dispositions du CRPA applicables aux informations publiques. [Éditeur de l’espace presse](https://presse.economie.gouv.fr/mentions-legales/) · [CRPA L321-1](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032255214) · [CRPA L322-1 et L322-2](https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000031366350/LEGISCTA000032255218/)
+
+Les deux modèles retrouvent les trois nominations publiées et leurs dates d’effet. Ils distinguent l’intérim de la nomination à la DGFiP, conservent l’absence de date d’effet précise pour l’élection et écartent les fonctions du prédécesseur. L’appel à candidatures ne produit aucune fonction. Sol retrouve l’enseignement du droit public absent de la réponse Terra. Il signale aussi une affectation passée à Bruxelles dont le titre reste inconnu. Terra renvoie une ligne générique supplémentaire qui regroupe plusieurs postes au Trésor. Sol prend moins souvent un mois de nomination pour un mois de prise de fonctions. La nomination et l’élection au Fonds vert montrent encore la nécessité de distinguer date de décision et date d’effet dans le contrat. Les 54 lignes proposées par Terra et les 55 de Sol comprennent des passages de carrière sans poste nommé et le cas d’entreprise. Leur total ne mesure pas les fonctions admissibles.
+
+Le calcul des identifiants existants à partir des libellés proposés change deux clés d’organisme sur trois avec chaque modèle. Un contrôle de continuité séparé présente les trois observations historiques avec des références opaques. Terra et Sol confirment les trois références. Les deux rejettent la date d’effet volontairement décalée d’un jour et répondent « insuffisante » lorsque le seul jour précis appartient au prédécesseur. Le régime d’ancres existant reste nécessaire pour les désignations administratives attestées dans un autre paragraphe.
+
+| Lecture | Tentative Terra | Tentative Sol |
+|---|---|---|
+| Trois items historiques | `a7ede2c9-5b8c-474e-8766-8000651cd867` | `d2b465a4-da16-42b6-b6d2-40e5b54e70b1` |
+| Cinq cas hors développement | `e0079b32-41e8-41f8-bf8f-02de8eaa8c03` | `bf18b246-a2fe-4c56-aa04-0305739d3a57` |
+| Continuité et deux contre-exemples | `26b38730-a36a-4c00-a050-cc4a1c5fce09` | `a0f21ff3-97a1-444d-9a88-fbb1bbf63c52` |
+
+Les six réponses et les entrées exactes sont conservées dans `knowledge.document_analysis_attempt`. Les appels coûtent 0,169497 USD au total, dont 0,054373 USD pour Terra et 0,115124 USD pour Sol. Chaque réservation est passée par le budget commun. Les réponses d’extraction arrivent entre 48 et 55 secondes. Les contrôles de continuité arrivent en 13 secondes environ.
+
+Sol est retenu pour la suite de la qualification de l’extraction. Le collecteur C# reste en service pendant le rejeu de la préparation automatique sur les neuf autres items et la qualification des preuves, corrections et retraits de l’édition projetée.
+
 ## Lot 6 — Traitement différé par Batch et regroupement Decisions
 
 Le lot fictif reprend la requête Sol déjà passée en direct sur les cinq affiliations inventées. Il ajoute une variante fictive à sortie volontairement limitée à 128 jetons pour vérifier la reprise. La confirmation distante rattache le lot à une tentative et à sa réservation dans le budget commun. Un nouveau processus reprend le suivi à partir de cette confirmation.
