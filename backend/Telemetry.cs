@@ -1,6 +1,11 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using MassTransit.Logging;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 
 namespace Demotrack;
 
@@ -23,6 +28,35 @@ internal static class Telemetry
     public static readonly Gauge<long> EnrichmentBacklogAge = Meter.CreateGauge<long>("demotrack.enrichment.backlog.age", "s");
     public static readonly Counter<long> EmployerSearches = Meter.CreateCounter<long>("demotrack.employer.searches");
     public static readonly Histogram<long> EmployerBacklog = Meter.CreateHistogram<long>("demotrack.employer.backlog");
+
+    public static void Configure(IHostApplicationBuilder builder, string service)
+    {
+        var consoleTelemetry = builder.Configuration.GetValue<bool>("Telemetry:Console");
+        var otlpTelemetry = !string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+        builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.None);
+        builder.Services.AddOpenTelemetry().ConfigureResource(resource => resource.AddService(service))
+            .WithTracing(tracing =>
+            {
+                tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation()
+                    .AddSource(Name, DiagnosticHeaders.DefaultListenerName, "Npgsql")
+                    .AddProcessor(new HttpUrlRedaction());
+                if (consoleTelemetry) tracing.AddConsoleExporter();
+                if (otlpTelemetry) tracing.AddOtlpExporter();
+            })
+            .WithMetrics(metrics =>
+            {
+                metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddMeter(Name, "Npgsql");
+                if (consoleTelemetry) metrics.AddConsoleExporter();
+                if (otlpTelemetry) metrics.AddOtlpExporter();
+            });
+        builder.Logging.AddOpenTelemetry(options =>
+        {
+            options.IncludeScopes = true;
+            if (consoleTelemetry) options.AddConsoleExporter();
+            if (otlpTelemetry) options.AddOtlpExporter();
+        });
+    }
 }
 
 internal sealed class HttpUrlRedaction : BaseProcessor<Activity>

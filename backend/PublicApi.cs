@@ -1,9 +1,23 @@
+using System.Threading.RateLimiting;
 using Demotrack.Graph;
 
 namespace Demotrack;
 
 internal static class PublicApi
 {
+    public static void AddApiServices(this IServiceCollection services)
+    {
+        services.AddOpenApi();
+        services.AddProblemDetails();
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
+                RateLimitPartition.GetConcurrencyLimiter(
+                    "public-api", _ => new ConcurrencyLimiterOptions { PermitLimit = 16, QueueLimit = 4 }));
+        });
+    }
+
     public static void MapPublicApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
