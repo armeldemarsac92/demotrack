@@ -1,0 +1,180 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Dapper;
+using Demotrack.Ingestion;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed record ArchivedMobilityAnalysis(Guid AttemptId, JsonElement Input, JsonElement Result)
+{
+    public override string ToString() => nameof(ArchivedMobilityAnalysis);
+}
+
+internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource)
+{
+    public const string Kind = "hatvp-mobility-opinions";
+
+    public async Task<ArchivedMobilityAnalysis?> ReadArchivedAsync(EnrichmentClaim claim, string approvedSha256,
+        CancellationToken token)
+    {
+        if (claim.Kind != Kind || !Guid.TryParse(claim.Continuation, out var attemptId))
+            return null;
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            SELECT key FROM ingestion.source WHERE key IN ('ethics', @Kind) ORDER BY key FOR SHARE
+            """, new { Kind }, transaction, cancellationToken: token));
+        if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
+            return null;
+
+        // A private capture has its own scope. Only an independently admitted batch can own the public scope.
+        var archive = await connection.QuerySingleOrDefaultAsync<Archive>(new CommandDefinition("""
+            SELECT opinion.opinion_number AS "Number", to_char(opinion.opinion_on, 'YYYY-MM-DD') AS "Day",
+                   opinion.category, opinion.reference_url AS "Url", catalogue.producer,
+                   attempt.model, attempt.request_json AS "Request", attempt.response_json AS "Response"
+            FROM knowledge.document_analysis_binding AS binding
+            JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+            JOIN ingestion.ethics_opinion_observation AS opinion ON opinion.observation_id = binding.catalogue_observation_id
+            JOIN ingestion.batch AS edition ON edition.id = opinion.batch_id
+            JOIN ingestion.source AS source ON (source.key, source.revision) = (edition.source, edition.revision)
+            JOIN read_model.prevention_proof AS proof ON proof.id = opinion.observation_id
+            JOIN ingestion.document AS catalogue ON catalogue.id = edition.document_id
+            JOIN ingestion.batch AS capture ON capture.id = binding.proposal_batch_id
+            JOIN ingestion.document AS document ON document.id = capture.document_id
+            LEFT JOIN ingestion.source_scope AS current ON (current.source, current.scope) = (binding.kind, binding.request_key)
+            WHERE (binding.attempt_id, binding.kind, binding.request_key, binding.input_revision,
+                   binding.documentary_generation, binding.document_sha256) =
+                  (@attemptId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @approvedSha256)
+              AND binding.withdrawn_at IS NULL AND attempt.payload_redacted_at IS NULL
+              AND attempt.status = 'response_received' AND attempt.schema_version = '9'
+              AND attempt.prompt_version IN ('10', '11')
+              AND attempt.contract_version = 'hatvp-mobility-observations-v4-excerpt-p' || attempt.prompt_version || '-fields-sol'
+              AND attempt.request_sha256 = encode(sha256(convert_to(attempt.request_json, 'UTF8')), 'hex')
+              AND (edition.source, edition.revision, proof.external_id) = ('ethics', binding.input_revision, binding.request_key)
+              AND catalogue.url = @CatalogueUrl AND opinion.reference_url = ANY(proof.document_references)
+              AND opinion.category IN ('Reconversion professionnelle (agent)', 'Reconversion professionnelle (resp.)',
+                                       'Création / reprise d''entreprise')
+              AND binding.document_version = 'responses:2:3:' || to_char(opinion.opinion_on, 'YYYY-MM-DD')
+              AND capture.source = binding.kind
+              AND capture.publication_scope = binding.request_key || ':responses:' || replace(attempt.id::text, '-', '')
+              AND document.external_id = binding.kind || ':' || capture.publication_scope
+              AND document.version = binding.document_version || ':capture:' || capture.revision
+              AND document.sha256 = binding.document_sha256 AND document.url = opinion.reference_url
+              AND document.producer = catalogue.producer AND document.license = catalogue.license AND document.license <> ''
+              AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = capture.id)
+              AND NOT EXISTS (SELECT FROM ingestion.observation WHERE batch_id = capture.id AND visibility <> 'restricted')
+              AND ((current.scope IS NULL AND binding.admitted_batch_id IS NULL) OR EXISTS (
+                  SELECT FROM knowledge.scope_projection AS projected
+                  JOIN ingestion.batch AS admitted ON (admitted.source, admitted.publication_scope, admitted.revision) =
+                      (projected.source, projected.scope, projected.revision)
+                  JOIN ingestion.document AS active ON active.id = admitted.document_id
+                  WHERE (projected.source, projected.scope, projected.revision) = (current.source, current.scope, current.revision)
+                    AND admitted.id = binding.admitted_batch_id AND active.sha256 = document.sha256 AND active.url = document.url
+                    AND active.version = binding.document_version || ':capture:' || admitted.revision
+              ))
+              AND NOT knowledge.hatvp_analysis_withdrawn(opinion.observation_id, binding.request_key,
+                  binding.document_version, binding.document_sha256, attempt.id)
+            FOR SHARE OF binding, attempt
+            """, new
+        {
+            attemptId,
+            Kind,
+            claim.RequestKey,
+            claim.InputRevision,
+            claim.DocumentaryGeneration,
+            approvedSha256,
+            EthicsConnector.CatalogueUrl
+        }, transaction, cancellationToken: token));
+
+        if (archive is null || !Uri.TryCreate(archive.Url, UriKind.Absolute, out var url) ||
+            url is not
+            {
+                Scheme: "https", IsDefaultPort: true, Host: "www.hatvp.fr", UserInfo.Length: 0,
+                Query.Length: 0, Fragment.Length: 0
+            } ||
+            !url.AbsolutePath.StartsWith("/wordpress/wp-content/uploads/", StringComparison.Ordinal) ||
+            !url.AbsolutePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(url.AbsoluteUri)));
+        if (claim.RequestKey != $"{EthicsConnector.Source}:{archive.Number}:{hash}")
+            return null;
+
+        try
+        {
+            var options = new JsonDocumentOptions { AllowDuplicateProperties = false };
+            var request = JsonElement.Parse(archive.Request, options);
+            if (!HasValue(request, "model", archive.Model) || !request.TryGetProperty("input", out var body) ||
+                ReadString(body) is not { } json)
+                return null;
+            var input = JsonElement.Parse(json, options);
+            if (!HasValue(input, "producer", archive.Producer) || !HasValue(input, "opinion_number", archive.Number) ||
+                !HasValue(input, "opinion_on", archive.Day) || !HasValue(input, "category", archive.Category) ||
+                !input.TryGetProperty("excerpts", out var excerpts) || excerpts.ValueKind != JsonValueKind.Array ||
+                excerpts.GetArrayLength() == 0 || ReadCompletedText(archive.Response) is not { } text)
+                return null;
+            var result = JsonElement.Parse(text, options);
+            return result.ValueKind == JsonValueKind.Object &&
+                result.TryGetProperty("observations", out var observations) && observations.ValueKind == JsonValueKind.Array
+                ? new(attemptId, input, result) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record Archive(string Number, string Day, string Category, string Url, string Producer, string Model,
+        string Request, string Response)
+    {
+        public override string ToString() => nameof(Archive);
+    }
+
+    internal static string? ReadCompletedText(string responseJson)
+    {
+        using var response = JsonDocument.Parse(responseJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        var root = response.RootElement;
+        if (!HasValue(root, "status", "completed") ||
+            !root.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array)
+            return null;
+
+        JsonElement text = default;
+        foreach (var item in output.EnumerateArray())
+        {
+            if (!HasValue(item, "type", "message"))
+                continue;
+            if (!HasValue(item, "role", "assistant") || !HasValue(item, "status", "completed") ||
+                !item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+                return null;
+
+            foreach (var part in content.EnumerateArray())
+            {
+                if (text.ValueKind != JsonValueKind.Undefined || !HasValue(part, "type", "output_text") ||
+                    !part.TryGetProperty("text", out text) || text.ValueKind != JsonValueKind.String)
+                    return null;
+            }
+        }
+
+        return ReadString(text);
+    }
+
+    private static bool HasValue(JsonElement element, string property, string expected) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) &&
+        ReadString(value) == expected;
+
+    internal static string? ReadString(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.String)
+            return null;
+        try
+        {
+            return element.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+}
