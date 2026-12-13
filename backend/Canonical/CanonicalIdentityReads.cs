@@ -1,5 +1,6 @@
 using System.Data;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Dapper;
 using Demotrack.Canonical.Knowledge;
 using Npgsql;
@@ -269,7 +270,8 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                    decision.context_excerpt AS ContextExcerpt, decision.source, decision.revision, document.external_id AS DocumentKey,
                    decision.external_id AS ObservationKey, decision.locator, document.producer,
                    document.title AS Document, document.url AS DocumentUrl, document.version AS DocumentVersion,
-                   document.license, proof.assertion_kind AS AssertionKind, proof.document_references AS OtherReferences
+                   document.license, proof.assertion_kind AS AssertionKind, proof.document_references AS OtherReferences,
+                   detail.extracted_role_title AS ExtractedRoleTitle
             FROM entity_scope
             LEFT JOIN LATERAL (
                 SELECT decision.*
@@ -291,6 +293,7 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
                 ORDER BY evidence.observation_id
                 LIMIT @limit
             ) AS decision ON true
+            LEFT JOIN ingestion.nominal_decision_observation AS detail ON detail.observation_id = decision.observation_id
             LEFT JOIN ingestion.observation AS proof ON proof.id = decision.observation_id
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = decision.observation_id
             LEFT JOIN ingestion.document AS document ON (document.source, document.id) =
@@ -319,5 +322,6 @@ internal sealed class CanonicalIdentityReads(NpgsqlDataSource dataSource)
         string? TextId, string? ArticleId, string? Title, string? Excerpt, DateOnly? PublishedOn, DateOnly? SignedOn,
         DateOnly? EffectiveOn, string? ContextLocator, string? ContextExcerpt, string? Source, long? Revision,
         string? DocumentKey, string? ObservationKey, string? Locator, string? Producer, string? Document,
-        string? DocumentUrl, string? DocumentVersion, string? License, string? AssertionKind, Array? OtherReferences);
+        string? DocumentUrl, string? DocumentVersion, string? License, string? AssertionKind, Array? OtherReferences,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExtractedRoleTitle);
 }

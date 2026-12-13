@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Demotrack.Ingestion;
 using Xunit;
 
@@ -22,11 +23,17 @@ public sealed class JorfCabinetTests
 
         Assert.Equal("jorf:fact:42a5958fdb4226ef22b2b06609da99526a9fe8e83b128c0f7a5f181643106b88", fact.Id);
         Assert.Equal("nomination", fact.Kind);
+        Assert.Equal("directeur adjoint du cabinet", fact.ExtractedRoleTitle);
         Assert.Equal("Bertrand BEY", fact.PersonName);
         Assert.Equal("2022-08-16", fact.EffectiveAt);
         Assert.Equal(excerpt, fact.Excerpt);
         Assert.Equal(articleId, fact.ArticleId);
         Assert.Equal($"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment 1 ({articleId})", fact.Locator);
+
+        var oldFactJson = JsonSerializer.SerializeToElement(fact with { ExtractedRoleTitle = null });
+        Assert.False(oldFactJson.TryGetProperty(nameof(JorfFact.ExtractedRoleTitle), out _));
+        var oldFact = Assert.IsType<JorfFact>(oldFactJson.Deserialize<JorfFact>());
+        Assert.Equal(fact with { ExtractedRoleTitle = null }, oldFact);
     }
 
     [Fact]

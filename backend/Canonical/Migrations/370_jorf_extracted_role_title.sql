@@ -1,0 +1,1 @@
+ALTER TABLE ingestion.nominal_decision_observation ADD COLUMN extracted_role_title text;

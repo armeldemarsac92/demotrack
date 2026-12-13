@@ -60,6 +60,7 @@ public sealed class JorfRemovalManifestTests
         Assert.Equal(ArticleId, fact.ArticleId);
         Assert.Equal(excerpt, fact.Excerpt);
         Assert.Equal("2026-09-01", fact.EffectiveAt);
+        Assert.Null(fact.ExtractedRoleTitle);
     }
 
     [Fact]

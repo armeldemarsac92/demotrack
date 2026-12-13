@@ -72,6 +72,11 @@ public sealed class JorfCabinetIssuerTests
         var decisions = snapshot.Observations.OfType<NominalDecisionObservation>();
         var decision = Assert.Single(decisions, decision => decision.Excerpt == Nominee);
         var undated = Assert.Single(decisions, decision => decision.Excerpt.StartsWith("M. Noé", StringComparison.Ordinal));
+        Assert.Equal("conseillère aménagement, logement et environnement", decision.ExtractedRoleTitle);
+        Assert.Equal("chef de cabinet", undated.ExtractedRoleTitle);
+        Assert.Equal(VersionTitle, decision.Title);
+        Assert.Equal([$"https://www.legifrance.gouv.fr/jorf/id/{TextId}",
+            $"https://www.legifrance.gouv.fr/jorf/article_jo/{ArticleId}"], decision.Evidence.References);
         Assert.Null(undated.CabinetIssuer);
         Assert.Equal(new DateOnly(2025, 1, 8), decision.EffectiveOn);
         Assert.Equal(heading, decision.ContextExcerpt);

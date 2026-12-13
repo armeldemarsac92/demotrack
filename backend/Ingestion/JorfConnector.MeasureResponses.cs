@@ -83,7 +83,7 @@ internal sealed partial class JorfConnector
                 ? JsonSerializer.Deserialize<InstitutionalOutput>(completedOutputText, MeasureWire)?.Facts
                     ?.Select(row => row is null || string.IsNullOrWhiteSpace(row.Role) ? null :
                         new MeasureRow(row.Article, row.Kind, row.Name, row.EffectiveAt, row.Segment,
-                            row.ScopeSegment, false, row.ScopeEndSegment)).ToArray()
+                            row.ScopeSegment, false, row.ScopeEndSegment) { ExtractedRoleTitle = row.Role }).ToArray()
                 : JsonSerializer.Deserialize<MeasureOutput>(completedOutputText, MeasureWire)?.Facts;
         }
         catch (JsonException)
@@ -137,7 +137,7 @@ internal sealed partial class JorfConnector
                 throw new InvalidDataException("Le segment de preuve JORF ne désigne pas le bénéficiaire renvoyé.");
             var fact = CreateFact(article.ArticleId, article.Path, index, row.Kind, name, MeasureExcerpt(excerpt),
                 effectiveDate, contextLocator,
-                hasContext ? string.Join('\n', scope.Select(MeasureExcerpt)) : null);
+                hasContext ? string.Join('\n', scope.Select(MeasureExcerpt)) : null, extractedRoleTitle: row.ExtractedRoleTitle);
             if (article.CabinetSignature is { } signature
                 && (article.Kind != PrimeMinisterCabinetMeasureKind || scopeStart >= index
                     || !HasCompetingCabinetHeading(excerpts.AsSpan(scopeStart + 1, index - scopeStart - 1))))
@@ -196,7 +196,11 @@ internal sealed partial class JorfConnector
     private sealed record MeasureOutput(MeasureRow?[]? Facts);
 
     private sealed record MeasureRow(string Article, string Kind, string Name, string? EffectiveAt,
-        int Segment, int? ScopeSegment, bool Conditional, int? ScopeEndSegment);
+        int Segment, int? ScopeSegment, bool Conditional, int? ScopeEndSegment)
+    {
+        // Keep the existing format for non-institutional responses.
+        internal string? ExtractedRoleTitle { get; init; }
+    }
 
     private sealed record InstitutionalOutput(InstitutionalRow?[]? Facts);
 

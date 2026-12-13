@@ -49,7 +49,8 @@ internal static class JorfObservations
                 received++;
                 if (!occurrences.TryAdd(fact.Id, (act, fact)))
                 {
-                    if (occurrences[fact.Id] != (act, fact))
+                    var (previousAct, previousFact) = occurrences[fact.Id];
+                    if (previousAct != act || previousFact != (fact with { ExtractedRoleTitle = previousFact.ExtractedRoleTitle }))
                     {
                         throw new InvalidDataException("Deux occurrences JORF portent le même identifiant et des preuves différentes.");
                     }
@@ -66,7 +67,7 @@ internal static class JorfObservations
                 observations.Add(new NominalDecisionObservation(evidence, personId, fact.Kind, act.JorfText,
                     fact.ArticleId, act.Title, fact.Excerpt, publishedOn, signedOn, ReadOptionalDate(fact.EffectiveAt),
                     fact.ContextLocator, fact.ContextExcerpt, fact.GovernmentActSilent,
-                    fact.GovernmentActSilent ? act.GovernmentActArticleIds : null, fact.CabinetIssuer));
+                    fact.GovernmentActSilent ? act.GovernmentActArticleIds : null, fact.CabinetIssuer, fact.ExtractedRoleTitle));
             }
         }
 

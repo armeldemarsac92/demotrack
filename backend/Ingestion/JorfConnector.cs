@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -34,7 +35,8 @@ internal sealed record JorfAct(
 internal sealed record JorfFact(
     string Id, string Kind, string PersonName, string? EffectiveAt, string ArticleId, string Locator, string Excerpt,
     string? ContextLocator = null, string? ContextExcerpt = null, string? GovernmentRole = null,
-    bool GovernmentActSilent = false, JorfCabinetIssuer? CabinetIssuer = null);
+    bool GovernmentActSilent = false, JorfCabinetIssuer? CabinetIssuer = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExtractedRoleTitle = null);
 
 internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -581,12 +583,13 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
 
     private static JorfFact CreateFact(string id, string path, int index, string kind, string name, string excerpt,
         string? effectiveAt, string? contextLocator = null, string? contextExcerpt = null, string? governmentRole = null,
-        int? lastIndex = null)
+        int? lastIndex = null, string? extractedRoleTitle = null)
     {
         var statement = contextExcerpt is null ? excerpt : $"{contextExcerpt}\n{excerpt}";
         var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{id}\n{kind}\n{statement}")));
         return new JorfFact($"jorf:fact:{key}", kind, name, effectiveAt, id,
-            ArticleLocator(path, id, index, lastIndex), excerpt, contextLocator, contextExcerpt, governmentRole);
+            ArticleLocator(path, id, index, lastIndex), excerpt, contextLocator, contextExcerpt, governmentRole,
+            ExtractedRoleTitle: extractedRoleTitle);
     }
 
     private static string ArticleLocator(string path, string id, int index, int? lastIndex = null) =>
