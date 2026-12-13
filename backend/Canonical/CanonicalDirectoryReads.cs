@@ -147,13 +147,19 @@ internal sealed class CanonicalDirectoryReads(NpgsqlDataSource dataSource)
                coalesce(role.title, decision.title) AS Subtitle, page.normalized_name AS SortName
         FROM page
         LEFT JOIN LATERAL (
-            SELECT detail.title
-            FROM read_model.projected_position AS position
-            JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
-            JOIN ingestion.observation AS observation ON observation.id = position.observation_id
-            WHERE position.person_id = page.entity_id
-              AND read_model.career_position_is_public(position.observation_id)
-            ORDER BY detail.effective_from DESC NULLS LAST, observation.observed_on DESC NULLS LAST, position.observation_id DESC
+            SELECT candidate.title
+            FROM (
+                SELECT detail.title, detail.effective_from, observation.observed_on, position.observation_id
+                FROM read_model.projected_position AS position
+                JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
+                JOIN ingestion.observation AS observation ON observation.id = position.observation_id
+                WHERE position.person_id = page.entity_id
+                ORDER BY detail.effective_from DESC NULLS LAST, observation.observed_on DESC NULLS LAST, position.observation_id DESC
+                -- Keep the proof check after the sort so it can stop at the first public role.
+                OFFSET 0
+            ) AS candidate
+            WHERE read_model.career_position_is_public(candidate.observation_id)
+            ORDER BY candidate.effective_from DESC NULLS LAST, candidate.observed_on DESC NULLS LAST, candidate.observation_id DESC
             LIMIT 1
         ) AS role ON true
         LEFT JOIN LATERAL (
