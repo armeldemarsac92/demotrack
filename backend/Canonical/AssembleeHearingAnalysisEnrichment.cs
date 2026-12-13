@@ -43,6 +43,13 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
         Quand le même poste de direction est attribué à deux personnes dans un même bloc, vérifie si chaque rattachement est établi. Par exemple, « présidente et vice-présidente du conseil X » sous la rubrique Y établit la vice-présidence du conseil X. Si un autre nom dans le même bloc occupe explicitement la présidence de Y, la première ligne n’établit pas à elle seule une seconde présidence de Y.
         Relis avant de conclure : chaque valeur role, person et organization doit apparaître caractère pour caractère dans son passage, avec sa casse et ses signes diacritiques exacts, même lorsque la typographie du document varie.
         """;
+    private const string VisitAndRoleBoundaries = """
+        Dans un titre de rencontre, distingue le nom de l’organisme de la personne, le lieu et le sujet de la rencontre. Un complément « sur le thème de », « au sujet de » ou « à l’occasion de » décrit la rencontre et ne fait pas partie du nom de l’organisme.
+        Garde dans role le secteur couvert, la zone géographique et les antennes dont le poste est chargé. Si ôter le nom de l’organisme ferait perdre une précision de l’intitulé, garde l’expression contiguë qui porte cette précision.
+        Dans une ligne de délégation qui réunit plusieurs personnes, attribue à chaque personne seulement l’organisme que le texte établit pour elle. Une fonction biographique peut établir une affiliation sans attester une rencontre distincte avec cet organisme.
+        Écarte les fonctions exercées en tant que parent d’élève et la simple qualité de membre ou d’adhérent sans responsabilité attestée.
+        Garde le grade ou la qualité de conseiller dans l’intitulé contigu lorsque la ligne le donne avec un poste de direction et ne les présente pas comme deux postes distincts.
+        """;
     private const string SchemaText = """
         {"type":"object","properties":{"affiliations":{"type":"array","items":{"type":"object",
           "properties":{"person":{"type":"string"},"role":{"type":"string"},"organization":{"type":"string"},
@@ -229,7 +236,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
                 "seulement si un passage attribue explicitement cette fonction à la personne dans cet organisme. Une rubrique de délégation atteste seulement la présence à l’audition.", StringComparison.Ordinal);
             instructions += "\n\nAbstiens-toi si le lien entre la fonction et l’organisme repose seulement sur une rubrique. Une qualité de fondateur sans nouvelle fonction explicite ne suffit pas. Sépare l’intitulé de son complément d’employeur. Lorsque le libellé cité dans organization apparaît à la fin de la ligne comme complément d’affiliation, transcris dans role l’intitulé qui précède ce complément. Ainsi, dans « responsable de la communication du groupe Alpha », role est « responsable de la communication » et organization est « groupe Alpha ». Conserve les mots qui précisent la mission ou l’unité de la personne quand ils désignent autre chose que l’organisme cité dans organization.";
         }
-        if (approval.PromptVersion is "4" or "5" or "6")
+        if (approval.PromptVersion is "4" or "5" or "6" or "7")
             instructions += "\n\n" + RefinedAttribution;
         var attribution = "Conditions de réutilisation : https://www.assemblee-nationale.fr/dyn/info-site";
         if (approval.IncludesLists)
@@ -242,10 +249,12 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             instructions += "\n\nLes blocs list_entry sont des entrées de liste qui peuvent porter un nom, une fonction ou un organisme. Applique-leur les mêmes règles de preuve qu’aux paragraphes.";
         if (approval.IncludesNotes)
             instructions += "\n\nSi une note liée au paragraphe situe explicitement le début ou la fin de cette fonction, transcris son identifiant dans date_note. Renseigne null lorsque cette fonction n’a pas de note qui en précise les dates.";
-        if (approval.PromptVersion is "5" or "6")
+        if (approval.PromptVersion is "5" or "6" or "7")
             instructions += "\n" + AffiliationContinuity;
-        if (approval.PromptVersion == "6")
+        if (approval.PromptVersion is "6" or "7")
             instructions += "\n" + DistinctDuties;
+        if (approval.PromptVersion == "7")
+            instructions += "\n\n" + VisitAndRoleBoundaries;
         var schema = approval.IncludesNotes ? SchemaWithDateNote : Schema;
         var request = responses.PrepareDocument(instructions, input, "assembly_hearing_affiliations", schema, document.Producer,
             attribution, model: approval.Model, destination: destination);
@@ -390,7 +399,7 @@ internal sealed class AssembleeHearingAnalysisEnrichment(AssembleeHearingConnect
             return null;
         var promptVersion = entry["PromptVersion"] ?? "1";
         var model = entry["Model"] ?? MobilityResponsesClient.TerraModel;
-        if (promptVersion is not ("1" or "2" or "3" or "4" or "5" or "6") ||
+        if (promptVersion is not ("1" or "2" or "3" or "4" or "5" or "6" or "7") ||
             model is not (MobilityResponsesClient.TerraModel or MobilityResponsesClient.Model))
             return null;
 
