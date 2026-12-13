@@ -1532,6 +1532,27 @@ La compilation Release de `6fc4758` a été exécutée sur une restauration du c
 
 Sur les trois paliers complets, les huit p95 restent sous leurs objectifs et chacune des dix routes dépasse 200 mesures après échauffement. Toutes les requêtes reçoivent HTTP 200. L’API atteint respectivement 205, 195 et 216 Mio de RSS échantillonné à 10, 100 et 500 utilisateurs. Les échantillons PostgreSQL comptent au plus deux, trois et cinq sessions, sans attente de verrou. PostgreSQL n’ajoute aucun octet temporaire ni interblocage. Le CPU moyen de l’hôte atteint respectivement 10,5 %, 6,4 % et 6,6 %. Le nombre de tentatives d’analyse reste à 104. La collecte, l’enrichissement et la projection simultanés relèvent des essais de charge combinée.
 
+#### Palier combiné à 10 utilisateurs sur la révision JORF 12
+
+Le binaire Release de `94ec754` utilise une copie intégrale restaurée et analysée, avec ses propres PostgreSQL, Redis et RabbitMQ. La minute de comparaison API seule sert 120 réponses HTTP 200, dont 109 depuis Redis. Le palier combiné de 19 minutes sert 2 256 réponses HTTP 200, dont 988 depuis Redis, à 1,98 requête par seconde. Les latences côté client excluent les dix premières secondes.
+
+| Lecture | Mesures | p50 / p95 / p99 en ms |
+| --- | ---: | ---: |
+| Fiche personne | 224 | 5 / 17 / 22 |
+| Fiche organisation | 223 | 5 / 17 / 25 |
+| Recherche textuelle | 225 | 17 / 28 / 35 |
+| Chronologie professionnelle | 223 | 46 / 78 / 135 |
+| Relations directes | 224 | 14 / 39 / 72 |
+| Expansion bornée | 223 | 62 / 100 / 180 |
+| Recherche multicritère | 223 | 129 / 218 / 269 |
+| Recherche de chemin | 223 | 30 / 50 / 125 |
+| Employeurs communs | 224 | 297 / 598 / 794 |
+| Transition privée vers publique | 225 | 128 / 349 / 436 |
+
+L’import DILA admet 38 021 observations à partir de 28 885 entrées et reçoit son reçu en 78,653 s. L’enrichissement d’entreprise aboutit avec la réponse HTTP archivée pendant une préparation de candidats nominatifs. Le worker démarre 153 résolutions nominatives pendant les lectures. Le quotidien JORF laisse 41 analyses en file. Le journal conserve ses 149 tentatives OpenAI et aucun lot distant n’est créé.
+
+La nouvelle arête répond 200, puis 200 depuis Redis et 404 après le retrait par la CLI, pendant les lectures. La preuve indépendante reste identique. Le palier se termine avec zéro publication en attente, en échec ou sans reçu. Une requête de préparation des candidats est interrompue au signal d’arrêt du worker, après le relevé de fin. Les huit p95 respectent leurs objectifs. Les mesures atteignent 205 Mio de RSS pour l’API et 236 Mio pour le worker. Le CPU moyen du poste atteint 13,7 %, le pic d’attente d’E/S 10 %. PostgreSQL ajoute 8,4 Mio temporaires sans interblocage ni attente de verrou dans les échantillons. Ce palier couvre une édition DILA, un quotidien JORF, un enrichissement archivé et le traitement de la file nominale existante. La cadence quotidienne et les paliers combinés à 100 et 500 utilisateurs sur ce corpus restent à qualifier.
+
 ### Chiffres de couverture
 
 Sur la base de qualification intégrale, `/api/canonical/statistics` dépassait le délai SQL de dix secondes. Une mesure isolée de la lecture des fonctions montre que la jointure tardive aux éditions actives écarte 77,5 millions de paires. La requête sélectionne désormais les éditions en amont et réutilise un ensemble de preuves limité aux observations référencées. PostgreSQL applique les mêmes règles de visibilité et de retrait à cette lecture et aux recherches unitaires.
