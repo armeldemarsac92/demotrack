@@ -713,3 +713,34 @@ Reprendre les empreintes des sections référencées. Pour le JORF, le titre et 
 Mesurer le rappel brut des mentions annotées. Exiger une proposition distincte par mention, ancrée par des sous-chaînes exactes au bon passage. Pour une mesure JORF, retrouver le titulaire et le rôle dans les citations du segment. Pour une fonction déclarée, retrouver son ancre littérale dans le champ cité. Vérifier les correspondances multiples sans compter deux fois une proposition. Conserver dans le dénominateur les absences, refus, erreurs et citations invalides. Rapporter séparément les références sans mention ciblée. Le reste des faits explicites est conservé sans le compter comme erreur faute d'annotation exhaustive. Ces références historiques déjà connues ne forment pas un nouveau test aveugle.
 
 Contrôler une réponse partielle, un défaut d'ancrage isolé, un retrait pendant le calcul, un rejeu compatible et un budget insuffisant. Mesurer la normalisation en d02 puis la précision des admissions en d03. Aucun fait public, rapprochement ni changement de lecteur dans cette branche.
+
+### Résultat de la lecture brute
+
+Protocole `ad053f1`. Rejeu privé de 281 entrées sans accès au fournisseur, dont une synthétique hors mesure. Dans les 280 entrées réelles, les dix réutilisations portent uniquement sur des clauses de publication sans cible, identiques dans le même périmètre autorisé. Chaque édition garde son propre rattachement.
+
+| Référence | Sans cible | Propositions | Avec citations conformes | Citations exactes | Rappel des mentions |
+|---|---:|---:|---:|---:|---:|
+| JORF, réglage | 12 | 246 | 246 | 256 | 133/133 |
+| JORF, contrôle | 113 | 1 142 | 1 135 | 1 161 | 337/354 (95,20 %) |
+| Déclarations, deux champs | 0 | 10 | 10 | 10 | 10/10 |
+
+Le contrôle retrouve 292 nominations sur 301 et 45 fins de fonctions sur 53. Sur les 17 manques, huit ont le nom et le rôle dans des propositions distinctes du même segment, quatre n’ont ni l’un ni l’autre, quatre manquent du rôle exact et une du nom. Sept lignes rejetées isolément comportent une citation modifiée, dont deux pour l’apostrophe. Cinq manques concernent un segment avec rejet. Aucune réponse interrompue dans le lot réel.
+
+Le rappel porte sur les citations d’une même proposition. En demandant en plus les termes du nom et de la fonction dans l’énoncé lui-même, à la casse et à l’apostrophe près, on retrouve 132/133, 332/354 et 10/10. Ces deux mesures ne permettent de conclure ni sur l’attribution de la fonction ni sur sa modalité. Les 1 391 propositions conservées avec 1 427 citations restent privées.
+
+| Lecture réelle, appels distincts | Entrée | Sortie dont raisonnement | Coût calculé en USD |
+|---|---:|---:|---:|
+| JORF, 268 | 71 567 | 136 741 dont 67 017 | 0,0755272 |
+| Déclarations, 2 | 400 | 857 dont 469 | 0,0004685 |
+
+Les usages retournés représentent 0,0759957 USD, soit 0,0761583 avec l’essai synthétique. Provision restante nulle. L’appel standard à [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) n’impose aucune consigne de raisonnement ni de longueur. La capacité maximale du fournisseur sert uniquement à provisionner le coût avant envoi. Stockage distant désactivé dans la demande, [cache explicite](https://developers.openai.com/api/docs/guides/prompt-caching) sans point de réutilisation demandé. La réutilisation mesurée est locale.
+
+### Conservation et retrait
+
+`canonical qualify-document` lit sur l’entrée standard la base de qualification et une approbation par identifiant de document, empreinte de pièce et empreinte de l’entrée autorisée. Le document porte les passages dans l’ordre, l’autorisation, la destination et les clés de retrait. Les passages seuls et leur numéro partent au modèle. Une même réponse persistée peut servir les éditions compatibles. Une réponse de statut incertain bloque une seconde dépense. Un refus explicite libère la provision. La file existante conserve le délai d’un 429.
+
+La migration 406 reprend en une fois les essais privés 404 et 405, jamais livrés. Les deux passages de la migration sur la copie du stock conservent les empreintes des 70 640 demandes, 907 reçus, 840 tentatives, 841 rattachements dont trois retirés, 875 entrées et du budget. Les deux schémas, court et historique, acceptent le rejeu.
+
+Sur deux éditions partageant une réponse, le premier retrait conserve la capture commune. Le second efface demande, réponse et propositions. Les deux relectures sont refusées. Sur schéma historique, le retrait d’un groupe HATVP, la suppression d’un article par le fournisseur et le retrait d’une année JORF retirent chacun le rattachement et les données de l’essai visé. Le témoin indépendant subsiste. Une modification en place des passages est refusée. Les tests couvrent aussi une interruption en milieu de ligne, un retrait pendant l’appel et deux réservations concurrentes au bord du budget.
+
+Aucun changement des publications. Ces pièces déjà étudiées ne qualifient à elles seules aucun remplacement. Les décisions JORF et HATVP restent ouvertes jusqu’à l’évaluation de la normalisation, des apports individuels et du maintien des preuves valides.

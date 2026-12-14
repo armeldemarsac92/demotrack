@@ -14,10 +14,10 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        if (!runApi && (args is not (["migrate"] or ["qualify-mobility"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
+        if (!runApi && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -34,8 +34,9 @@ internal static class CanonicalHost
 
         await using var app = builder.Build();
         var token = app.Lifetime.ApplicationStopping;
-        if (args is ["qualify-mobility"])
-            return await QualifyMobilityAsync(app.Services.GetRequiredService<NpgsqlDataSource>(), token);
+        if (args is ["qualify-mobility" or "qualify-document"])
+            return await QualifyAsync(app.Services.GetRequiredService<NpgsqlDataSource>(), app.Configuration,
+                args[0] == "qualify-document", token);
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
         if (!runApi)
@@ -66,36 +67,58 @@ internal static class CanonicalHost
         return 0;
     }
 
-    private static async Task<int> QualifyMobilityAsync(NpgsqlDataSource dataSource, CancellationToken token)
+    private static async Task<int> QualifyAsync(NpgsqlDataSource dataSource, IConfiguration configuration, bool raw,
+        CancellationToken token)
     {
         var database = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database;
         if (database is null || !database.StartsWith("demotrack_qualification_", StringComparison.Ordinal))
             return 2;
 
-        MobilityPilot? pilot;
+        var options = new JsonSerializerOptions
+        {
+            RespectRequiredConstructorParameters = true,
+            RespectNullableAnnotations = true,
+            AllowDuplicateProperties = false
+        };
         try
         {
-            pilot = await JsonSerializer.DeserializeAsync<MobilityPilot>(Console.OpenStandardInput(),
-                new JsonSerializerOptions
+            if (raw)
+            {
+                var job = await JsonSerializer.DeserializeAsync<ReadingPilot>(Console.OpenStandardInput(), options, token);
+                if (job?.Database != database)
+                    return 2;
+                using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
                 {
-                    RespectRequiredConstructorParameters = true,
-                    RespectNullableAnnotations = true,
-                    AllowDuplicateProperties = false
-                }, token);
+                    Timeout = Timeout.InfiniteTimeSpan
+                };
+                var key = configuration["OPENAI_API_KEY"];
+                var settings = configuration.GetSection("Canonical:DocumentAnalysis");
+                var project = settings["ProjectId"];
+                var region = settings["Region"];
+                var luna = !string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(project) && region is "Europe" or "Global"
+                    ? new LunaResponses(http, key, project, region == "Europe") : null;
+                var outcome = await new DocumentExtraction(dataSource, luna).RunAsync(job.Approval, token);
+                Console.WriteLine($"Demotrack canonical {outcome}");
+                return outcome == "documented" ? 0 : 1;
+            }
+
+            var pilot = await JsonSerializer.DeserializeAsync<MobilityPilot>(Console.OpenStandardInput(), options, token);
+            if (pilot?.Database != database || string.IsNullOrWhiteSpace(pilot.RequestKey))
+                return 2;
+
+            var result = await new HatvpMobilityOpinionEnrichment(dataSource).QualifyAsync(pilot.RequestKey, pilot.Approval, token);
+            if (result is null)
+                return 1;
+            Console.WriteLine($"Demotrack canonical {result.Outcome}, revision {result.Revision}");
+            return 0;
         }
         catch (JsonException)
         {
             return 2;
         }
-        if (pilot is null || pilot.Database != database || string.IsNullOrWhiteSpace(pilot.RequestKey))
-            return 2;
-
-        var result = await new HatvpMobilityOpinionEnrichment(dataSource).QualifyAsync(pilot.RequestKey, pilot.Approval, token);
-        if (result is null)
-            return 1;
-        Console.WriteLine($"Demotrack canonical {result.Outcome}, revision {result.Revision}");
-        return 0;
     }
+
+    private sealed record ReadingPilot(string Database, DocumentApproval Approval);
 
     private sealed record MobilityPilot(string Database, string RequestKey, MobilityApproval Approval)
     {
