@@ -262,6 +262,41 @@ public sealed class SnapshotStoreTests
             Assert.Empty(reverse.GetProperty("items").EnumerateArray());
         });
 
+    [PostgreSqlFact]
+    public Task ExpansionFollowsTwoPositionsOnceAndStopsAtTheFirstMissingSupport() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var edition = Edition(1, 'a');
+            var person = edition.Observations.OfType<PersonObservation>().Single();
+            var role = edition.Observations.OfType<PositionObservation>().Single();
+            var colleague = person with { Evidence = person.Evidence with { ExternalId = "colleague" }, SourceEntityId = "c", GivenName = "Noa" };
+            var other = role with { Evidence = role.Evidence with { ExternalId = "second" }, PersonKey = "c", Title = "Conseil" };
+            var result = await store.AcceptAsync(edition with { Observations = [.. edition.Observations, colleague, other], Received = 2 }, default);
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+            var id = await db.QuerySingleAsync<Guid>("SELECT from_id FROM read_model.graph_edge WHERE title = 'Direction'");
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var path = $"/api/canonical/graph/{id}/expand?maxDepth=3&view=summary";
+            var full = await http.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal(3, full.GetProperty("nodes").GetArrayLength());
+            Assert.Equal(["Direction", "Conseil"], full.GetProperty("edges").EnumerateArray()
+                .Select(edge => edge.GetProperty("summary").GetProperty("title").GetString()));
+            Assert.False(full.GetProperty("truncated").GetBoolean());
+
+            var limited = await http.GetFromJsonAsync<JsonElement>(path + "&maxNodes=2");
+            Assert.Single(limited.GetProperty("edges").EnumerateArray());
+            Assert.True(limited.GetProperty("truncated").GetBoolean());
+
+            await store.WithdrawAsync(edition.Source, "observation", "second", default);
+            var remaining = await http.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal(2, remaining.GetProperty("nodes").GetArrayLength());
+            Assert.Single(remaining.GetProperty("edges").EnumerateArray());
+            Assert.False(remaining.GetProperty("truncated").GetBoolean());
+        });
+
     private static async Task<WebApplication> StartApiAsync(NpgsqlDataSource dataSource)
     {
         var builder = WebApplication.CreateSlimBuilder();
