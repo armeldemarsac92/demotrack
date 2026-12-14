@@ -1,0 +1,125 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Dapper;
+using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Xunit;
+using static Demotrack.Tests.PostgreSqlTest;
+
+namespace Demotrack.Tests;
+
+public sealed class LegalUnitTests
+{
+    [PostgreSqlFact]
+    public Task UneInscriptionNeConfirmePasUneIdentiteEtLesDeuxSuiventLeursPreuves() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string siren = "123456782";
+            const string other = "987654324";
+            const string registrant = "lobbying:org:SIREN:" + siren;
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+
+            OrganizationObservation Service(params string[] references) => new(
+                new("service", "ligne 1", "official_record", null, []), "service", "Bureau",
+                "administrative_service", "public", null, [], references);
+
+            async Task<Guid> Publish(string source, int day, string url, OrganizationObservation entry, string scope = "")
+            {
+                var document = new ObservationDocument(source, $"v{day}", "Test", "Annuaire", url, "Test",
+                    DateTimeOffset.UtcNow, new DateOnly(2026, 1, day), new string((char)('a' + day), 64));
+                await using var tx = await db.BeginTransactionAsync();
+                var edition = await SnapshotStore.AcceptAsync(db, tx,
+                    new(source, document, [entry], 1, 0, new Dictionary<string, int>()),
+                    scope, null, default);
+                var batch = edition.BatchId!.Value;
+                if (scope.Length > 0)
+                    await db.ExecuteAsync("""
+                        INSERT INTO ingestion.legal_unit_observation (batch_id, siren, outcome, legal_form, administrative_state)
+                        VALUES (@batch, @scope, 'checked', '5710', 'A')
+                        """, new { batch, scope }, tx);
+                await tx.CommitAsync();
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, source, edition.Revision), default);
+                return await db.QuerySingleAsync<Guid>(
+                    "SELECT entity_id FROM read_model.projected_identity WHERE source = @source AND revision = @Revision",
+                    new { source, edition.Revision });
+            }
+
+            Task<Guid> Directory(int day, params string[] references) =>
+                Publish("dila", day, "https://example.test/annuaire", Service(references));
+            Task<Guid> Register(int day, string key)
+            {
+                var id = $"entreprises:siren:{key}";
+                return Publish("entreprises", day, $"https://recherche-entreprises.api.gouv.fr/search?q={key}",
+                    new(new(id, "$.results[0]", "official_record", null, []), id,
+                        "Atelier", "legal_unit", "unknown", null, [], [$"siren:{key}"], null, SirenEvidence.Register), key);
+            }
+
+            var service = await Directory(1, $"siren:{siren}");
+            var alias = await Publish("lobbying", 1, "https://www.hatvp.fr/agora/opendata/agora_repertoire_opendata.json",
+                new(new(registrant, "$.publications[0]", "declaration", null, []), registrant,
+                    "Atelier déclaré", "registered_interest_organization", "unknown", null, [], [$"siren:{siren}"]));
+            var unit = await Register(1, siren);
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Logging.SetMinimumLevel(LogLevel.Error);
+            builder.Services.AddSingleton(dataSource);
+            builder.Services.AddSingleton<CanonicalReads>();
+            await using var app = builder.Build();
+            CanonicalReads.MapCanonicalReads(app);
+            app.Urls.Add("http://127.0.0.1:0");
+            await app.StartAsync();
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            static string Path(Guid id) => $"/api/canonical/entities/{id}/legal-unit";
+
+            var registered = await http.GetFromJsonAsync<JsonElement>(Path(service));
+            Assert.Equal(unit, registered.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
+            Assert.Equal(service, registered.GetProperty("identifierProof").GetProperty("organizationId").GetGuid());
+            Assert.Equal("registration", registered.GetProperty("identifierProof").GetProperty("relation").GetString());
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(alias))).StatusCode);
+
+            // Replay a previously confirmed decision bound to the two exact observations.
+            await db.ExecuteAsync("""
+                INSERT INTO knowledge.identity_candidate (
+                    claim_observation_id, decision_observation_id, claimant_id, subject_id, reference_id,
+                    rule_version, state, method)
+                SELECT anchor.observation_id, member.observation_id, anchor.entity_id, member.entity_id, @siren,
+                       1, 'confirmed', 'exact_legal_unit_siren'
+                FROM read_model.projected_identity AS anchor, read_model.projected_identity AS member
+                WHERE anchor.entity_id = @unit AND member.entity_id = @alias
+                """, new { unit, alias, siren });
+            var confirmed = await http.GetFromJsonAsync<JsonElement>(Path(alias));
+            Assert.Equal("identity", confirmed.GetProperty("identifierProof").GetProperty("relation").GetString());
+
+            await Directory(2, $"siren:{other}");
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.organization_registration"));
+            await Publish("contested", 1, "https://example.test/registre",
+                new(new("other", "ligne 1", "official_record", null, []), "other",
+                    "Autre unité", "legal_unit", "unknown", null, [], [$"siren:{other}"], null, SirenEvidence.Register));
+            var nextUnit = await Register(2, other);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.organization_registration"));
+            await store.WithdrawAsync("contested", "observation", "other", default);
+            var corrected = await http.GetFromJsonAsync<JsonElement>(Path(service));
+            Assert.Equal(nextUnit, corrected.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
+            await Directory(3, $"siren:{siren}", $"siret:{other}00010");
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
+            await Directory(4, $"siren:{siren}");
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(Path(service))).StatusCode);
+
+            await store.WithdrawAsync("lobbying", "observation", registrant, default);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(alias))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(Path(service))).StatusCode);
+            await store.WithdrawAsync("dila", "observation", "service", default);
+            await projection.RebuildAsync("dila", default);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(unit))).StatusCode);
+        });
+}
