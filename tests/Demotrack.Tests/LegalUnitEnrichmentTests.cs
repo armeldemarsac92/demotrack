@@ -98,6 +98,36 @@ public sealed class LegalUnitEnrichmentTests
             Assert.Equal(1, provider.Calls);
         });
 
+    [PostgreSqlFact]
+    public Task LaLimiteDuRegistreSurvitAuRedemarrageSansBloquerLesAutresFournisseurs() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            await db.ExecuteAsync("""
+                INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority, next_attempt_at)
+                VALUES ('entreprises', 'first', 1, 2, now()), ('entreprises', 'second', 1, 1, now()),
+                       ('document', 'other', 1, 1, now());
+                """);
+            var first = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync("entreprises", default));
+            var until = DateTimeOffset.UtcNow.AddMinutes(1);
+            Assert.True(await EnrichmentQueue.FinishAsync(db, null, first, "rate-limited", until, true, default));
+
+            // Responses can outlive their lease and arrive in either order.
+            var later = until.AddMinutes(1);
+            Assert.False(await EnrichmentQueue.FinishAsync(db, null, first, "rate-limited", later, true, default));
+            Assert.False(await EnrichmentQueue.FinishAsync(db, null, first, "rate-limited", until, true, default));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT blocked_until = @later FROM knowledge.enrichment_provider_cooldown WHERE provider = 'entreprises'
+                """, new { later }));
+
+            var restarted = new EnrichmentQueue(dataSource);
+            Assert.Null(await restarted.ClaimAsync("entreprises", default));
+            Assert.NotNull(await restarted.ClaimAsync("document", default));
+
+            await db.ExecuteAsync("UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = now() WHERE provider = 'entreprises'");
+            var second = Assert.IsType<EnrichmentClaim>(await restarted.ClaimAsync("entreprises", default));
+            Assert.Equal("second", second.RequestKey);
+        });
+
     private static ObservationSnapshot Attestation(string source)
     {
         var service = source == "dila";
