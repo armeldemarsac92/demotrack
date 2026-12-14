@@ -118,7 +118,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                    evidence.kind AS EvidenceKind, 'source_identity' AS IdentityState
             FROM read_model.identity AS identity
             JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (identity.source, identity.revision)
-            JOIN ingestion.public_observation AS evidence ON evidence.id = identity.observation_id
+            CROSS JOIN LATERAL (
+                SELECT * FROM ingestion.public_observation WHERE id = identity.observation_id LIMIT 1
+            ) AS evidence
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = identity.observation_id
             JOIN ingestion.document AS document ON (document.source, document.id) =
                 (identity.source, coalesce(linked.document_id, identity.document_id))
