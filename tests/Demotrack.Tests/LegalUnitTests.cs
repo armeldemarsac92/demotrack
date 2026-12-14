@@ -65,7 +65,13 @@ public sealed class LegalUnitTests
             var alias = await Publish("lobbying", 1, "https://www.hatvp.fr/agora/opendata/agora_repertoire_opendata.json",
                 new(new(registrant, "$.publications[0]", "declaration", null, []), registrant,
                     "Atelier déclaré", "registered_interest_organization", "unknown", null, [], [$"siren:{siren}"]));
+            async Task<int> ActiveRegisters(string key) => await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.reconciliation_candidates('public', 'organization',
+                    ARRAY[ROW('register', 'siren:' || @key)::knowledge.reconciliation_block_key])
+                """, new { key });
+
             var unit = await Register(1, siren);
+            Assert.Equal(1, await ActiveRegisters(siren));
 
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.SetMinimumLevel(LogLevel.Error);
@@ -99,9 +105,11 @@ public sealed class LegalUnitTests
                 new(new("other", "ligne 1", "official_record", null, []), "other",
                     "Autre unité", "legal_unit", "unknown", null, [], [$"siren:{other}"], null, SirenEvidence.Register));
             var nextUnit = await Register(2, other);
+            Assert.Equal(2, await ActiveRegisters(other));
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.organization_registration"));
             await store.WithdrawAsync("contested", "observation", "other", default);
+            Assert.Equal(1, await ActiveRegisters(other));
             var corrected = await http.GetFromJsonAsync<JsonElement>(Path(service));
             Assert.Equal(nextUnit, corrected.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
             await Directory(3, $"siren:{siren}", $"siret:{other}00010");
