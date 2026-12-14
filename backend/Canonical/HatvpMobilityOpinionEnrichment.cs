@@ -14,7 +14,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
     public const string Kind = "hatvp-mobility-opinions";
 
     internal sealed record Capture(ArchivedDocumentAnalysis Analysis, string Url, string Producer, string License,
-        string Number, string Version, Guid? Admitted)
+        string Number, string Version, Guid? Admitted, long? CurrentRevision)
     {
         public override string ToString() => nameof(Capture);
     }
@@ -50,6 +50,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         // No database lock is held during acquisition or PDF decoding.
         var current = await ReadLockedAsync(connection, transaction, claim, approval.DocumentSha256, token);
         if (current is null || current.Admitted is not null || current.Url != capture.Url ||
+            current.CurrentRevision != capture.CurrentRevision ||
             current.Analysis.AttemptId != capture.Analysis.AttemptId ||
             current.Analysis.Input.GetRawText() != capture.Analysis.Input.GetRawText() ||
             current.Analysis.Result.GetRawText() != capture.Analysis.Result.GetRawText())
@@ -59,7 +60,8 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             current.Url, current.License, DateTimeOffset.UtcNow, null, approval.DocumentSha256);
         var snapshot = new ObservationSnapshot(Kind, document, observations, observations.Count, 0,
             new Dictionary<string, int> { ["position"] = 1 });
-        var result = await SnapshotStore.AcceptAsync(connection, transaction, snapshot, claim.RequestKey, token);
+        var result = await SnapshotStore.AcceptAsync(connection, transaction, snapshot, claim.RequestKey,
+            current.CurrentRevision, token);
         if (result.Outcome != "accepted" || result.BatchId is null)
             return null;
 
@@ -154,6 +156,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             SELECT opinion.opinion_number AS "Number", to_char(opinion.opinion_on, 'YYYY-MM-DD') AS "Day",
                    opinion.category, opinion.reference_url AS "Url", catalogue.producer, catalogue.license,
                    binding.document_version AS "Version", binding.admitted_batch_id AS "Admitted",
+                   current.revision AS "CurrentRevision",
                    attempt.model, attempt.request_json AS "Request", attempt.response_json AS "Response"
             FROM knowledge.document_analysis_binding AS binding
             JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
@@ -192,8 +195,17 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                       (projected.source, projected.scope, projected.revision)
                   JOIN ingestion.document AS active ON active.id = admitted.document_id
                   WHERE (projected.source, projected.scope, projected.revision) = (current.source, current.scope, current.revision)
-                    AND admitted.id = binding.admitted_batch_id AND active.sha256 = document.sha256 AND active.url = document.url
-                    AND active.version = binding.document_version || ':capture:' || admitted.revision
+                    AND active.url = document.url AND active.external_id = binding.kind || ':' || binding.request_key
+                    AND ((admitted.id = binding.admitted_batch_id AND active.sha256 = document.sha256
+                          AND active.version = binding.document_version || ':capture:' || admitted.revision)
+                         OR (binding.admitted_batch_id IS NULL AND EXISTS (
+                             SELECT FROM knowledge.document_analysis_binding AS prior
+                             WHERE (prior.kind, prior.request_key, prior.admitted_batch_id) =
+                                   (binding.kind, binding.request_key, admitted.id)
+                               AND prior.withdrawn_at IS NULL AND prior.document_sha256 = active.sha256
+                               AND (prior.input_revision, prior.documentary_generation) <
+                                   (binding.input_revision, binding.documentary_generation)
+                         )))
               ))
               AND NOT knowledge.hatvp_analysis_withdrawn(opinion.observation_id, binding.request_key,
                   binding.document_version, binding.document_sha256, attempt.id)
@@ -225,11 +237,11 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             input.TryGetProperty("excerpts", out var excerpts) && excerpts.ValueKind == JsonValueKind.Array &&
             excerpts.GetArrayLength() > 0 && analysis.Result.TryGetProperty("observations", out var observations) &&
             observations.ValueKind == JsonValueKind.Array ? new Capture(analysis, archive.Url, archive.Producer,
-                archive.License, archive.Number, archive.Version, archive.Admitted) : null;
+                archive.License, archive.Number, archive.Version, archive.Admitted, archive.CurrentRevision) : null;
     }
 
     private sealed record Archive(string Number, string Day, string Category, string Url, string Producer,
-        string License, string Version, Guid? Admitted, string Model,
+        string License, string Version, Guid? Admitted, long? CurrentRevision, string Model,
         string Request, string Response)
     {
         public override string ToString() => nameof(Archive);

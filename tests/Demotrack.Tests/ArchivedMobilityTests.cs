@@ -42,9 +42,9 @@ public sealed class ArchivedMobilityTests
            "citations":[{"line_id":1,"supports":["holder"]},{"line_id":3,"supports":["holder","role","organization","modality","classification"]}]}]}
         """;
 
-    private static MobilityApproval Approval(string sha) => new(sha,
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Input))),
-        "Camille Exemple", [1, 2], [new("Directrice", "Elle", "Alpha", "ended", [2], [2], [2])]);
+    private static MobilityApproval Approval(string sha, string input = Input, string title = "Directrice") => new(sha,
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input))),
+        "Camille Exemple", [1, 2], [new(title, "Elle", "Alpha", "ended", [2], [2], [2])]);
 
     [Theory]
     [InlineData("Directrice", "Comptable")]
@@ -99,45 +99,54 @@ public sealed class ArchivedMobilityTests
         }, "fixture", approval));
     }
 
-    [PostgreSqlFact]
-    public Task ArchivedOpinionRequiresCurrentLeaseAndCatalogueAndIsRedactedOnWithdrawal() =>
-        WithDatabase(async (dataSource, db) =>
+    private const string Kind = HatvpMobilityOpinionEnrichment.Kind;
+    private const string LegacyKey = "ethics:qualification:legacy";
+
+    private static async Task<(string Key, Guid Attempt, Guid Proposal, byte[] Bytes, MobilityApproval Approval)>
+        ArchiveAsync(Npgsql.NpgsqlConnection db, int generation, string title, bool omitProject = false)
+    {
+        const string producer = "HATVP";
+        const string category = "Reconversion professionnelle (agent)";
+        const string number = "2024-9999";
+        const string opinionOn = "2024-01-15";
+        const string officialUrl = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf";
+        const string model = "qualification";
+        var input = Input.Replace("Directrice", title, StringComparison.Ordinal);
+        var request = JsonSerializer.Serialize(new { model, input });
+        var output = System.Text.Json.Nodes.JsonNode.Parse(Output.Replace("Directrice", title, StringComparison.Ordinal))!;
+        if (omitProject)
         {
-            const string kind = HatvpMobilityOpinionEnrichment.Kind;
-            const string producer = "HATVP";
-            const string category = "Reconversion professionnelle (agent)";
-            const string number = "2024-9999";
-            const string opinionOn = "2024-01-15";
-            const string officialUrl = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf";
-            const string legacyKey = "ethics:qualification:legacy";
-            const string model = "qualification";
-            var request = JsonSerializer.Serialize(new { model, input = Input });
-            var response = JsonSerializer.Serialize(new
+            var observations = output["observations"]!.AsArray();
+            observations.Remove(observations.Single(item => item!["id"]!.GetValue<string>() == "plan"));
+        }
+        var response = JsonSerializer.Serialize(new
+        {
+            status = "completed",
+            output = new[] { new
             {
-                status = "completed",
-                output = new[] { new
-                {
-                    type = "message", role = "assistant", status = "completed",
-                    content = new[] { new { type = "output_text", text = Output } }
-                } }
-            });
-            var pdf = new PdfDocumentBuilder();
-            var font = pdf.AddStandard14Font(Standard14Font.Helvetica);
-            foreach (var excerpt in JsonElement.Parse(Input).GetProperty("excerpts").EnumerateArray())
-            {
-                var text = excerpt.GetProperty("lines")[0].GetProperty("text").GetString()!;
-                pdf.AddPage(PageSize.A4).AddText(text, 10, new PdfPoint(40, 750), font);
-            }
-            var bytes = pdf.Build();
-            var approvedSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
-            var attemptId = Guid.NewGuid();
-            var catalogueBatchId = Guid.NewGuid();
-            var proposalBatchId = Guid.NewGuid();
-            var requestKey = $"ethics:{number}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(officialUrl)))}";
-            var proposalScope = $"{requestKey}:responses:{attemptId:N}";
-            var documentVersion = $"responses:2:3:{opinionOn}";
+                type = "message", role = "assistant", status = "completed",
+                content = new[] { new { type = "output_text", text = output.ToJsonString() } }
+            } }
+        });
+        var pdf = new PdfDocumentBuilder();
+        var font = pdf.AddStandard14Font(Standard14Font.Helvetica);
+        foreach (var excerpt in JsonElement.Parse(input).GetProperty("excerpts").EnumerateArray())
+        {
+            var text = excerpt.GetProperty("lines")[0].GetProperty("text").GetString()!;
+            pdf.AddPage(PageSize.A4).AddText(text, 10, new PdfPoint(40, 750), font);
+        }
+        var bytes = pdf.Build();
+        var approvedSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var attemptId = Guid.NewGuid();
+        var catalogueBatchId = Guid.NewGuid();
+        var proposalBatchId = Guid.NewGuid();
+        var requestKey = $"ethics:{number}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(officialUrl)))}";
+        var proposalScope = $"{requestKey}:responses:{attemptId:N}";
+        var documentVersion = $"responses:2:3:{opinionOn}";
+        if (generation == 1)
+        {
             await db.ExecuteAsync("""
-                INSERT INTO ingestion.source (key, revision) VALUES ('ethics', 1), (@kind, 1);
+                INSERT INTO ingestion.source (key, revision) VALUES ('ethics', 1), (@kind, 0);
                 WITH catalogue AS (
                     INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
                     VALUES ('ethics', 'ethics:catalogue', '1', @producer, 'Catalogue de qualification', @CatalogueUrl,
@@ -159,64 +168,130 @@ public sealed class ArchivedMobilityTests
                 SELECT observation_id, 'observation', @legacyKey FROM ingestion.ethics_opinion_observation;
 
                 INSERT INTO knowledge.document_analysis_daily_budget (budget_day) VALUES (current_date);
-                INSERT INTO knowledge.document_analysis_attempt
-                    (id, reuse_key, model, contract_version, prompt_version, schema_version, pricing_version,
-                     request_sha256, request_json, origin_kind, origin_request_key, origin_lease_token,
-                     budget_day, reserved_cost_usd, status, response_json)
-                VALUES (@attemptId, repeat('b', 64), @model, 'hatvp-mobility-observations-v4-excerpt-p10-fields-sol',
-                        '10', '9', 'test', encode(sha256(convert_to(@request, 'UTF8')), 'hex'), @request,
-                        @kind, @requestKey, gen_random_uuid(), current_date, 0.01, 'response_received', @response);
-                WITH proposal AS (
-                    INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
-                    VALUES (@kind, @kind || ':' || @proposalScope, @documentVersion || ':capture:1',
-                            @producer, 'Avis de qualification', @officialUrl, @TermsUrl, now(), @approvedSha256) RETURNING id
-                )
-                INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected,
-                                             publication_mode, edition_order, publication_scope)
-                SELECT @proposalBatchId, @kind, 1, id, 3, 1, 0, 'snapshot', NULL, @proposalScope
-                FROM proposal;
-                INSERT INTO ingestion.observation
-                    (batch_id, external_id, source_record_id, kind, locator, assertion_kind, visibility, document_references)
-                VALUES (@proposalBatchId, 'person:qualification', 'person:qualification', 'person',
-                        'Citation fictive', 'assertion', 'restricted', ARRAY[@officialUrl]);
-                INSERT INTO knowledge.document_analysis_binding
-                    (attempt_id, catalogue_observation_id, kind, request_key, input_revision, documentary_generation,
-                     document_sha256, document_version, proposal_batch_id)
-                SELECT @attemptId, observation_id, @kind, @requestKey, 1, 1, @approvedSha256, @documentVersion, @proposalBatchId
-                FROM ingestion.ethics_opinion_observation;
-                INSERT INTO knowledge.enrichment_request
-                    (kind, request_key, input_revision, priority, documentary_generation, continuation)
-                VALUES (@kind, @requestKey, 1, 1, 1, CAST(@attemptId AS text));
                 """, new
             {
-                kind,
+                Kind,
                 producer,
                 category,
                 number,
                 opinionOn,
                 officialUrl,
-                legacyKey,
-                model,
-                request,
-                response,
-                approvedSha256,
-                attemptId,
+                LegacyKey,
                 catalogueBatchId,
-                proposalBatchId,
                 requestKey,
-                proposalScope,
-                documentVersion,
                 EthicsConnector.CatalogueUrl,
                 EthicsConnector.TermsUrl
             });
+        }
 
+        await db.ExecuteAsync("""
+            INSERT INTO knowledge.document_analysis_attempt
+                (id, reuse_key, model, contract_version, prompt_version, schema_version, pricing_version,
+                 request_sha256, request_json, origin_kind, origin_request_key, origin_lease_token,
+                 budget_day, reserved_cost_usd, status, response_json)
+            VALUES (@attemptId, encode(sha256(convert_to(@request, 'UTF8')), 'hex'), @model, 'hatvp-mobility-observations-v4-excerpt-p10-fields-sol',
+                    '10', '9', 'test', encode(sha256(convert_to(@request, 'UTF8')), 'hex'), @request,
+                    @kind, @requestKey, gen_random_uuid(), current_date, 0.01, 'response_received', @response);
+            WITH next AS (
+                UPDATE ingestion.source SET revision = revision + 1 WHERE key = @kind RETURNING revision
+            ), proposal AS (
+                INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
+                SELECT @kind, @kind || ':' || @proposalScope, @documentVersion || ':capture:' || revision,
+                        @producer, 'Avis de qualification', @officialUrl, @TermsUrl, now(), @approvedSha256 FROM next RETURNING id
+            )
+            INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected,
+                                         publication_mode, edition_order, publication_scope)
+            SELECT @proposalBatchId, @kind, revision, id, 3, 1, 0, 'snapshot', NULL, @proposalScope
+            FROM proposal, next;
+            INSERT INTO ingestion.observation
+                (batch_id, external_id, source_record_id, kind, locator, assertion_kind, visibility, document_references)
+            VALUES (@proposalBatchId, 'person:qualification', 'person:qualification', 'person',
+                    'Citation fictive', 'assertion', 'restricted', ARRAY[@officialUrl]);
+            INSERT INTO knowledge.document_analysis_binding
+                (attempt_id, catalogue_observation_id, kind, request_key, input_revision, documentary_generation,
+                 document_sha256, document_version, proposal_batch_id)
+            SELECT @attemptId, observation_id, @kind, @requestKey, 1, @generation, @approvedSha256, @documentVersion, @proposalBatchId
+            FROM ingestion.ethics_opinion_observation;
+            INSERT INTO knowledge.enrichment_request
+                (kind, request_key, input_revision, priority, documentary_generation)
+            VALUES (@kind, @requestKey, 1, 1, @generation)
+            ON CONFLICT (kind, request_key) DO UPDATE SET documentary_generation = EXCLUDED.documentary_generation,
+                lease_token = NULL, lease_expires_at = NULL;
+            UPDATE knowledge.enrichment_request SET continuation = @attemptId::text
+            WHERE kind = @kind AND request_key = @requestKey;
+            """, new
+        {
+            Kind,
+            generation,
+            producer,
+            model,
+            request,
+            response,
+            approvedSha256,
+            attemptId,
+            proposalBatchId,
+            requestKey,
+            proposalScope,
+            documentVersion,
+            officialUrl,
+            EthicsConnector.TermsUrl
+        });
+        return (requestKey, attemptId, proposalBatchId, bytes, Approval(approvedSha256, input, title));
+    }
+
+    [PostgreSqlFact]
+    public Task OnlyTheLatestCorrectionCanReplaceThePublishedOpinion() =>
+        WithDatabase(async (dataSource, db) =>
+        {
             var token = CancellationToken.None;
-            var claim = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync(kind, token, requestKey));
+            var queue = new EnrichmentQueue(dataSource);
+            var reader = new HatvpMobilityOpinionEnrichment(dataSource);
+            var projection = new IdentityProjection(dataSource);
+
+            async Task Publish(int generation, string title)
+            {
+                var (key, _, _, bytes, approval) = await ArchiveAsync(db, generation, title);
+                var claim = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, key));
+                var capture = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
+                    await reader.ReadArchivedAsync(claim, approval.DocumentSha256, token));
+                var accepted = Assert.IsType<SnapshotResult>(await reader.AcceptAsync(claim, approval, capture, bytes, token));
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, Kind, accepted.Revision), token);
+                Assert.Equal(title, await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
+            }
+
+            await Publish(1, "Directrice");
+            var pending = await ArchiveAsync(db, 2, "Responsable", omitProject: true);
+            var old = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, pending.Key));
+            var late = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
+                await reader.ReadArchivedAsync(old, pending.Approval.DocumentSha256, token));
+            Assert.Null(await reader.AcceptAsync(old, pending.Approval, late, [0], token));
+            Assert.Null(await reader.AcceptAsync(old, pending.Approval, late, pending.Bytes, token));
+            Assert.Equal("Directrice", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
+
+            await Publish(3, "Presidente");
+            Assert.Null(await reader.AcceptAsync(old, pending.Approval, late, pending.Bytes, token));
+            Assert.Equal("Presidente", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET documentary_generation = 2;
+                UPDATE knowledge.enrichment_request SET continuation = @Attempt::text;
+                """, new { pending.Attempt });
+            var retry = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, pending.Key));
+            Assert.Null(await reader.ReadArchivedAsync(retry, pending.Approval.DocumentSha256, token));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
+        });
+
+    [PostgreSqlFact]
+    public Task ArchivedOpinionRequiresCurrentLeaseAndCatalogueAndIsRedactedOnWithdrawal() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var (requestKey, attemptId, proposalBatchId, bytes, approval) = await ArchiveAsync(db, 1, "Directrice");
+            var approvedSha256 = approval.DocumentSha256;
+            var token = CancellationToken.None;
+            var claim = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync(Kind, token, requestKey));
             var reader = new HatvpMobilityOpinionEnrichment(dataSource);
             var capture = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
                 await reader.ReadArchivedAsync(claim, approvedSha256, token));
             Assert.Equal(attemptId, capture.Analysis.AttemptId);
-            var approval = Approval(approvedSha256);
             Assert.Null(await reader.AcceptAsync(claim, approval, capture, [0], token));
             Assert.Null(await reader.ReadArchivedAsync(claim, new string('b', 64), token));
             Assert.Null(await reader.ReadArchivedAsync(claim with { LeaseToken = Guid.NewGuid() }, approvedSha256, token));
@@ -250,7 +325,7 @@ public sealed class ArchivedMobilityTests
             Assert.Contains("page 2", job.Locator);
             Assert.Contains("page 3", plan.Locator);
 
-            await new IdentityProjection(dataSource).ProjectAsync(ObservationBatchAccepted.Create(batch, kind, accepted.Revision), token);
+            await new IdentityProjection(dataSource).ProjectAsync(ObservationBatchAccepted.Create(batch, Kind, accepted.Revision), token);
             Assert.Equal("Directrice", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.identity"));
             var replay = await reader.QualifyAsync(requestKey, approval, token);
@@ -264,16 +339,16 @@ public sealed class ArchivedMobilityTests
             await using (var transaction = await db.BeginTransactionAsync())
             {
                 await db.ExecuteAsync("""
-                    INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@kind, 'observation', 'person:qualification')
-                    """, new { kind }, transaction);
+                    INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'observation', 'person:qualification')
+                    """, new { Kind }, transaction);
                 Assert.True(await db.QuerySingleAsync<bool>(erased, new { attemptId, proposalBatchId }, transaction));
                 Assert.False(await db.QuerySingleAsync<bool>("""
-                    SELECT visible FROM knowledge.published_revision WHERE source = @kind AND scope = @requestKey
-                    """, new { kind, requestKey }, transaction));
+                    SELECT visible FROM knowledge.published_revision WHERE source = @Kind AND scope = @requestKey
+                    """, new { Kind, requestKey }, transaction));
                 await transaction.RollbackAsync();
             }
 
-            await new SnapshotStore(dataSource).WithdrawAsync("ethics", "observation", legacyKey, token);
+            await new SnapshotStore(dataSource).WithdrawAsync("ethics", "observation", LegacyKey, token);
             Assert.Null(await reader.FindAdmissionAsync(requestKey, approval, token));
             Assert.True(await db.QuerySingleAsync<bool>(erased, new { attemptId, proposalBatchId }));
         });
