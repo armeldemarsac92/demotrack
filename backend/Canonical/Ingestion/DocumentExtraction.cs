@@ -22,7 +22,6 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         """;
 
     private const string Kind = "document-facts";
-    private const string Contract = "raw-facts-v1";
     private static readonly JsonSerializerOptions Strict = new()
     {
         AllowDuplicateProperties = false,
@@ -30,9 +29,10 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         RespectNullableAnnotations = true
     };
 
-    internal async Task<string> RunAsync(DocumentApproval approval, CancellationToken token)
+    private static readonly JsonSerializerOptions Fields = new(Strict) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    internal async Task<string> RunAsync(DocumentApproval approval, CancellationToken token, Guid? rawAttemptId = null)
     {
-        var key = Digest($"{Contract}:{LunaResponses.Model}:{Instructions}:{approval.DocumentId}:{approval.Sha256}:{approval.InputSha256}");
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
             SELECT (analysis_input || jsonb_build_object('ContentKey', ingestion.reading_content_key(source, analysis_input)))::text
@@ -47,24 +47,55 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             scope.Passages.Any(string.IsNullOrWhiteSpace) || string.IsNullOrWhiteSpace(scope.Destination))
             return "transfer-pending";
 
-        var parameters = new { Kind, key, approval.DocumentId };
+        RawFact[]? raw = null;
+        string? rawFactsSha256 = null;
+        var contract = "raw-facts-v1";
+        var instructions = Instructions;
+        var version = "";
+        if (rawAttemptId is { } id)
+        {
+            var json = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
+                SELECT anchored_facts::text FROM knowledge.document_raw_facts
+                WHERE (input_document_id, id) = (@DocumentId, @id)
+                """, new { approval.DocumentId, id }, cancellationToken: token));
+            if (json is null)
+                return "missing-extraction";
+            raw = JsonSerializer.Deserialize<RawFact[]>(json, Strict)!;
+            rawFactsSha256 = Digest(json);
+            contract = "normalized-facts-v1";
+            instructions = DocumentNormalization.Instructions;
+            version = $":{id}:{rawFactsSha256}";
+        }
+
+        var operation = $"{contract}:{LunaResponses.Model}:{instructions}";
+        var key = Digest($"{operation}:{approval.DocumentId}:{approval.Sha256}:{approval.InputSha256}{version}");
+        var generation = raw is null ? 0 : DocumentNormalization.Generation;
+        var parameters = new { Kind, key, approval.DocumentId, generation };
         await db.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority)
-            VALUES (@Kind, @key, @DocumentId, 1)
-            ON CONFLICT DO NOTHING
+            INSERT INTO knowledge.enrichment_request AS job (kind, request_key, input_revision, priority, documentary_generation)
+            VALUES (@Kind, @key, @DocumentId, 1, @generation)
+            ON CONFLICT (kind, request_key) DO UPDATE SET documentary_generation = EXCLUDED.documentary_generation,
+                attempts = 0, next_attempt_at = statement_timestamp(), outcome = NULL
+            WHERE job.documentary_generation < EXCLUDED.documentary_generation AND job.lease_token IS NULL
+              AND job.outcome IN ('normalized', 'no-anchored-fact')
             """, parameters, cancellationToken: token));
         var queue = new EnrichmentQueue(dataSource);
         var claim = await queue.ClaimAsync(Kind, token, key, archivedOnly: false);
         if (claim is null)
-            return await db.ExecuteScalarAsync<string>(new CommandDefinition("""
+        {
+            var previous = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
                 SELECT outcome FROM knowledge.enrichment_request
                 WHERE (kind, request_key, input_revision) = (@Kind, @key, @DocumentId)
                 """, parameters, cancellationToken: token)) ?? "pending";
+            return previous == "normalized" ? await ReconcileAsync(db, approval, key, token) : previous;
+        }
 
-        var reuseKey = Digest($"{Contract}:{LunaResponses.Model}:{Instructions}:{scope.ContentKey}");
-        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, Contract, "1", "1", approval);
+        var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
+        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, "1", "1", approval, rawAttemptId, rawFactsSha256);
         var request = luna?.Destination == scope.Destination
-            ? luna.Prepare(Instructions, JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte })))
+            ? luna.Prepare(instructions, raw is null
+                ? JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte }))
+                : JsonSerializer.Serialize(raw.Select((f, i) => new { n = i + 1, citations = f.Citations.Select(c => c.Quote) })))
             : null;
         var store = new DocumentAnalysisStore(dataSource);
         var started = await store.BeginAsync(claim, input, request, token);
@@ -93,21 +124,34 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             """, new { attempt.Id, approval.DocumentId }, cancellationToken: token));
         if (body is null)
             return "withdrawn";
-        var facts = Read(body, scope.Passages);
-        var outcome = facts.Count > 0 ? "documented" : "no-anchored-fact";
+        var facts = raw is null
+            ? JsonSerializer.Serialize(Read(body, scope.Passages))
+            : JsonSerializer.Serialize(DocumentNormalization.Check(ReadLines<NormalizedFact>(body, Fields), raw), Fields);
+        var outcome = facts == "[]" ? "no-anchored-fact" : raw is null ? "documented" : "normalized";
         await db.OpenAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
         if (!await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, null, false, token))
             return "superseded";
+        // A conversion may invalidate candidates shared by several editions. Lock bindings before
+        // their attempt, in the same order as a withdrawal, before changing that shared list.
+        await db.ExecuteAsync(new CommandDefinition("""
+            SELECT 1 FROM knowledge.document_analysis_binding
+            WHERE attempt_id = @Id AND withdrawn_at IS NULL ORDER BY input_document_id FOR UPDATE
+            """, new { attempt.Id }, transaction, cancellationToken: token));
         var changed = await db.ExecuteAsync(new CommandDefinition("""
-            UPDATE knowledge.document_analysis_attempt AS a SET anchored_facts = @facts::jsonb
+            UPDATE knowledge.document_analysis_attempt AS a
+            SET anchored_facts = @facts::jsonb, conversion_generation = @generation
             FROM ingestion.available_document_reading AS d
             JOIN knowledge.document_analysis_binding AS b ON b.input_document_id = d.id
             WHERE a.id = @Id AND a.response_json = @body AND b.attempt_id = a.id AND b.withdrawn_at IS NULL
+              AND a.conversion_generation <= @generation
               AND (d.id, d.sha256, d.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
+              AND (a.raw_attempt_id IS NULL OR EXISTS (SELECT FROM knowledge.document_raw_facts AS parent
+                  WHERE (parent.input_document_id, parent.id, parent.facts_sha256) = (d.id, a.raw_attempt_id, a.raw_facts_sha256)))
             """, new
         {
-            facts = JsonSerializer.Serialize(facts),
+            facts,
+            generation,
             attempt.Id,
             body,
             approval.DocumentId,
@@ -117,15 +161,67 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         if (changed != 1)
             return "superseded";
         await transaction.CommitAsync(token);
-        return outcome;
+        return outcome == "normalized" ? await ReconcileAsync(db, approval, key, token) : outcome;
+    }
+
+    // Only the cited, typed fields of this edition are available to candidate selection.
+    // Re-evaluate the stock even on an offline replay. These are never identity decisions.
+    private static async Task<string> ReconcileAsync(NpgsqlConnection db, DocumentApproval document,
+        string key, CancellationToken token)
+    {
+        var request = "reading:" + key;
+        if (db.State != System.Data.ConnectionState.Open)
+            await db.OpenAsync(token);
+        await using var tx = await db.BeginTransactionAsync(token);
+        var facts = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
+            SELECT n.facts::text FROM knowledge.document_normalized_facts AS n
+            JOIN knowledge.document_analysis_binding AS b ON
+              (b.attempt_id, b.input_document_id, b.request_key) = (n.attempt_id, n.document_id, n.request_key)
+            WHERE (n.document_id, n.sha256, n.input_sha256, n.request_key) = (@DocumentId, @Sha256, @InputSha256, @request)
+              AND b.withdrawn_at IS NULL FOR UPDATE OF b
+            """, new { document.DocumentId, document.Sha256, document.InputSha256, request }, tx, cancellationToken: token));
+        if (facts is null)
+            return "withdrawn";
+
+        var mentions = JsonSerializer.Deserialize<NormalizedFact[]>(facts, Fields)!;
+        var terms = JsonSerializer.Serialize(mentions.Select((fact, i) => new
+        {
+            i = i + 1,
+            holder = fact.Titulaire is { } name ? ObservationNames.Normalize(name) : null,
+            organization = fact.Organisme is { } label ? ObservationNames.Normalize(label) : null,
+            label = fact.Organisme,
+            role = fact.Fonction,
+            started = fact.Modalite == "affirme" && (fact.Nature switch
+            {
+                "nomination" => fact.Date,
+                "exercice" => fact.Debut,
+                _ => null
+            }) is { Valeur.Length: 10 } day ? day.Valeur : null
+        }));
+        var updated = await db.ExecuteAsync(new CommandDefinition("""
+            UPDATE knowledge.document_analysis_binding AS b
+            SET reconciliation = knowledge.document_candidates(@terms::jsonb, source.document_keys)
+            FROM knowledge.document_normalized_facts AS source
+            WHERE (source.document_id, source.request_key, source.facts) = (@DocumentId, @request, @facts::jsonb)
+              AND (b.input_document_id, b.request_key, b.attempt_id) = (source.document_id, source.request_key, source.attempt_id)
+              AND b.withdrawn_at IS NULL
+            """, new { document.DocumentId, request, facts, terms }, tx, cancellationToken: token));
+        await tx.CommitAsync(token);
+        return updated == 1 ? "normalized" : "superseded";
     }
 
     internal static string Digest(string value) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    internal static IReadOnlyList<RawFact> Read(string body, string[] passages)
+    internal static IReadOnlyList<RawFact> Read(string body, string[] passages) =>
+        ReadLines<RawFact>(body, Strict).Where(fact =>
+            !string.IsNullOrWhiteSpace(fact.Statement) && fact.Citations.Length > 0 &&
+            fact.Citations.All(c => c is not null && c.Passage > 0 && c.Passage <= passages.Length &&
+                !string.IsNullOrWhiteSpace(c.Quote) && passages[c.Passage - 1].Contains(c.Quote, StringComparison.Ordinal))).ToArray();
+
+    private static List<T> ReadLines<T>(string body, JsonSerializerOptions options)
     {
-        var result = new List<RawFact>();
+        var result = new List<T>();
         try
         {
             var response = JsonElement.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
@@ -148,10 +244,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
                     {
                         try
                         {
-                            var fact = JsonSerializer.Deserialize<RawFact>(line, Strict);
-                            if (fact is not null && !string.IsNullOrWhiteSpace(fact.Statement) && fact.Citations.Length > 0 &&
-                                fact.Citations.All(c => c is not null && c.Passage > 0 && c.Passage <= passages.Length &&
-                                    !string.IsNullOrWhiteSpace(c.Quote) && passages[c.Passage - 1].Contains(c.Quote, StringComparison.Ordinal)))
+                            var fact = JsonSerializer.Deserialize<T>(line, options);
+                            if (fact is not null)
                                 result.Add(fact);
                         }
                         catch (JsonException)

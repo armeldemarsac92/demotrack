@@ -181,6 +181,11 @@ public sealed class ReconciliationCandidateTests
                     new PositionObservation(Evidence($"role-{source}"), "p", "o", "Conseil", "elected_mandate", "unknown")
                 ]);
 
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM jsonb_array_elements(knowledge.document_candidates(
+                    '[{"i":1,"holder":"l exemple","organization":"directory"}]', '{}')) AS item
+                WHERE item ->> 'target' = 'person' AND item ->> 'outcome' = 'candidate'
+                """));
             Assert.Equal("candidate", Assert.Single(await Select(db, "role-directory", "person")).Outcome);
             Assert.Equal(new Match("waiting", null), Assert.Single(await Select(db, "role-other", "person")));
             Assert.Empty(await Select(db, "role-directory", "episode"));
@@ -216,6 +221,11 @@ public sealed class ReconciliationCandidateTests
                     "company", "AR Services", "legal_unit", "private", null, [], [])
             ]);
 
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM jsonb_array_elements(knowledge.document_candidates(
+                    '[{"i":1,"label":"AR","organization":"ar","holder":"alex exemple"}]', '{}')) AS item
+                WHERE item ->> 'target' = 'person' AND item ->> 'outcome' = 'candidate'
+                """));
             var first = Assert.Single(await Select(db, "mandant", "organization"));
             var second = Assert.Single(await Select(db, "subsidiary", "organization"));
             Assert.Equal("official", first.Outcome);
@@ -234,6 +244,30 @@ public sealed class ReconciliationCandidateTests
             Assert.Equal(first, Assert.Single(await Select(db, "mandant", "organization")));
             Assert.Equal(second, Assert.Single(await Select(db, "subsidiary", "organization")));
             Assert.Equal("mandant", await Mandant());
+        });
+
+    [PostgreSqlFact]
+    public Task LaMentionPriveeGardeLesDeuxHomonymesJusquAuRetraitSansInventerDeDate() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            foreach (var source in new[] { "first", "second" })
+                await Publish(dataSource, source,
+                [
+                    new OrganizationObservation(Evidence($"group-{source}"), "o", "Atelier", "association",
+                        "private", null, [], []),
+                    new PersonObservation(Evidence($"holder-{source}"), "p", "Camille", "Exemple"),
+                    new PositionObservation(Evidence($"role-{source}"), "p", "o", "Direction", "mandate", "ended", Day)
+                ]);
+
+            Task<string[]> Candidates() => db.QuerySingleAsync<string[]>("""
+                SELECT array_agg(item ->> 'outcome' ORDER BY item ->> 'target')
+                FROM jsonb_array_elements(knowledge.document_candidates(
+                    '[{"i":1,"holder":"camille exemple","organization":"atelier"}]', '{}')) AS item
+                """);
+            Assert.Equal(["waiting", "candidate", "candidate", "candidate", "candidate"], await Candidates());
+            await new SnapshotStore(dataSource).WithdrawAsync("first", "document", "first", default);
+            Assert.Equal(["waiting", "candidate", "candidate"], await Candidates());
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.enrichment_request"));
         });
 
     private static readonly DateOnly Day = new(2026, 1, 1);

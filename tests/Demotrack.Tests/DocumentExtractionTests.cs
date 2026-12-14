@@ -64,6 +64,61 @@ public sealed class DocumentExtractionTests
         });
 
     [PostgreSqlFact]
+    public Task NormalizationIsBoundToOneExtractionAndReplaysWithoutPayment() =>
+        WithDatabase(async (source, db) =>
+        {
+            var token = CancellationToken.None;
+            var reply = new Reply();
+            using var http = new HttpClient(reply);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var reader = new DocumentExtraction(source, luna);
+            var job = await Capture(db, luna, "first");
+            Assert.Equal("documented", await reader.RunAsync(job, token));
+            var id = await db.ExecuteScalarAsync<Guid>("SELECT id FROM knowledge.document_raw_facts");
+
+            var other = await Capture(db, luna, "another");
+            Assert.Equal("missing-extraction", await reader.RunAsync(other, token, id));
+            reply.Text = """{"n":1,"nature":"nomination","fonction":"présidente","titulaire":"Inconnue","date":{"texte":"2024","valeur":null}}""";
+            Assert.Equal("normalized", await reader.RunAsync(job, token, id));
+            Assert.Equal("présidente", await db.ExecuteScalarAsync<string>("""
+                SELECT anchored_facts -> 0 ->> 'fonction' FROM knowledge.document_analysis_attempt
+                WHERE raw_attempt_id = @id AND anchored_facts -> 0 ->> 'titulaire' IS NULL
+                """, new { id }));
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET documentary_generation = 0 WHERE outcome = 'normalized'
+                """);
+            Assert.Equal("normalized", await new DocumentExtraction(source, null).RunAsync(job, token, id));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_binding AS b JOIN knowledge.document_normalized_facts AS n
+                  ON b.attempt_id = n.attempt_id
+                WHERE n.raw_attempt_id = @id AND n.facts -> 0 ->> 'fonction' = 'présidente'
+                  AND b.reconciliation @> '[{"target":"concept","outcome":"waiting"}]'
+                """, new { id }));
+            Assert.Equal("documented", await reader.RunAsync(other, token));
+            Assert.Equal("normalized", await reader.RunAsync(other, token, id));
+            Assert.Equal(2, reply.Calls);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>(
+                "SELECT count(*) FROM knowledge.document_analysis_binding WHERE reconciliation IS NOT NULL"));
+            await db.ExecuteAsync("""
+                UPDATE knowledge.document_analysis_attempt SET anchored_facts = '[]', conversion_generation = conversion_generation + 1
+                WHERE raw_attempt_id IS NOT NULL
+                """);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>(
+                "SELECT count(*) FROM knowledge.document_analysis_binding WHERE reconciliation IS NOT NULL"));
+            Assert.Equal(0, await db.ExecuteAsync("""
+                UPDATE knowledge.document_analysis_attempt SET anchored_facts = '[{"n":1}]' WHERE raw_attempt_id IS NOT NULL
+                """));
+            var store = new SnapshotStore(source);
+            await store.WithdrawAsync("minutes", "document", "first", token);
+            await store.WithdrawAsync("minutes", "document", "another", token);
+            Assert.Equal(4, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_attempt AS a
+                JOIN knowledge.document_analysis_binding AS b ON b.attempt_id = a.id
+                WHERE a.request_json IS NULL AND a.response_json IS NULL AND a.anchored_facts IS NULL AND b.reconciliation IS NULL
+                """));
+        });
+
+    [PostgreSqlFact]
     public Task ExplicitThrottlingReleasesTheReservationAndDefersTheJob() =>
         WithDatabase(async (source, db) =>
         {
@@ -115,6 +170,7 @@ public sealed class DocumentExtractionTests
 
     private sealed class Reply : HttpMessageHandler
     {
+        public string Text { get; set; } = """{"fait":"élection","preuves":[{"passage":1,"citation":"élit sa présidente"}]}""";
         public bool Limited { get; init; }
         public int Calls { get; private set; }
         public Func<Task>? BeforeReply { get; set; }
@@ -127,7 +183,7 @@ public sealed class DocumentExtractionTests
                 await BeforeReply();
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(Response("""{"fait":"élection","preuves":[{"passage":1,"citation":"élit sa présidente"}]}"""))
+                Content = new StringContent(Response(Text))
             };
         }
     }

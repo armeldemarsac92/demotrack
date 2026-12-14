@@ -10,7 +10,7 @@ internal enum DocumentAnalysisStartKind
 
 internal sealed record DocumentAnalysisInput(
     string ReuseKey, string Model, string ContractVersion, string PromptVersion, string SchemaVersion,
-    DocumentApproval? Approval = null);
+    DocumentApproval? Approval = null, Guid? RawAttemptId = null, string? RawFactsSha256 = null);
 
 internal sealed record DocumentAnalysisAttempt(Guid Id, string Status, string? RequestJson, string? ResponseJson,
     string? FailureOutcome, string ContractVersion)
@@ -45,6 +45,11 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                         WHERE (id, sha256, input_sha256) = (@DocumentId, @Sha256, @InputSha256))
                     """, approval)))
                 return new(DocumentAnalysisStartKind.Withdrawn);
+            if (input.RawAttemptId is { } raw && !await connection.ExecuteScalarAsync<bool>(Command("""
+                    SELECT EXISTS (SELECT FROM knowledge.document_raw_facts
+                        WHERE (input_document_id, id, facts_sha256) = (@DocumentId, @raw, @RawFactsSha256))
+                    """, new { approval.DocumentId, raw, input.RawFactsSha256 })))
+                return new(DocumentAnalysisStartKind.Superseded);
         }
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
@@ -115,10 +120,10 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             await connection.ExecuteAsync(Command("""
                 INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
                     schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
-                    origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at)
+                    origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at, raw_attempt_id, raw_facts_sha256)
                 VALUES (@attemptId, @ReuseKey, @Model, @ContractVersion, @PromptVersion, @SchemaVersion, @PricingVersion,
                     @requestSha256, @Json, @Kind, @RequestKey, @LeaseToken, @budgetDay::date,
-                    @MaximumCostUsd, 'submission_started', @reservedAt)
+                    @MaximumCostUsd, 'submission_started', @reservedAt, @RawAttemptId, @RawFactsSha256)
                 """, new
             {
                 attemptId,
@@ -127,6 +132,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 input.ContractVersion,
                 input.PromptVersion,
                 input.SchemaVersion,
+                input.RawAttemptId,
+                input.RawFactsSha256,
                 request.PricingVersion,
                 requestSha256,
                 request.Json,
