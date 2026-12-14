@@ -586,3 +586,30 @@ Une question pour la rubrique `mandatElectifDto` de l’export HATVP du 2 décem
 Comparer la lecture structurée v4 et la lecture approuvée v5 de `76a62e0` après `0978999`, `129c1e4` et `98ab3a9`. Rejouer hors réseau, sans compléter les autorisations. Cibler la liste de six fonctions et conserver la liste de quatre comme témoin. Les résultats des dix lignes sont connus. Les trois autres lignes longues ont des localisateurs distincts et le même intitulé que le témoin. Les contrôler comme copies, les exclure du bénéfice hors développement. Contrôler aussi les mandats hors sélection dans le XML, y compris les titres courts absents des annotations.
 
 Comparer chaque fonction, organisme, citation et date aux annotations et au XML. Compter séparément réponse, observations admises, preuves publiques et arêtes. Exiger la conservation des témoins, le rejet d’une édition incompatible et d’un résultat incomplet, la correction concurrente, le retrait individuel puis par ancienne clé et la reconstruction après retrait. Le retour doit respecter les retraits intervenus depuis. Sans gain public exact sur des pièces indépendantes, sans simplification à capacité égale ou si une garantie échoue, conserver le lecteur existant. La reprise du comportement de V2 reste obligatoire en 18.08-16.
+
+### Résultat de 18.02
+
+Le journal d’origine contient exactement la réponse archivée de `8d0d8c3`, réglée 0,018322 USD. Le rejeu utilise son adaptation au contrat v5, SHA-256 `3e2404e9f46a4b2a373ba889adcfce3c85a8bc5fe6b78e77bfdb261ae6f608a8`. Pour les deux listes, les dix titres, organismes et citations correspondent à la réponse d’origine. Les dix citations sont littérales et contiennent les dix ancres attendues dans leurs titres ou extraits. Les titres et les neuf organismes sont présents dans leurs extraits après normalisation des signes, accents et casse. Aucune inférence de relation pour le dixième mandat. Aucun appel externe.
+
+Sur les 6 180 déclarations décodées, les observations de fonction passent de 69 918 à 69 925. Les 17 132 autres lignes de mandat donnent les mêmes 17 110 observations, comparées champ par champ. Les 22 autres lignes restent sans observation distincte. Les trois copies longues conservent chacune leur ancienne lecture. La sélection des dix lignes est la même que dans l’essai historique.
+
+Pour éprouver la persistance, conserver les dépôts contenant ces dix lignes et les trois copies, puis compléter à 1 000 dépôts par nombre croissant d’activités et localisateur ordinal. Sur une base vierge migrée jusqu’à 382, appliquer les lectures successives avec `SnapshotStore`, la file d’analyse locale et `IdentityProjection`. La capture locale utilise les clés historiques des six observations et les groupes de mandat. Le transport et la sélection des autorisations ne sont pas requalifiés ici. La copie du stock protégé conserve les six clés, leurs six localisateurs et quatre arêtes, identiques au témoin structuré.
+
+| Mesure sur les mêmes dépôts | v4 | v5 |
+|---|---:|---:|
+| Fonctions publiques des dix lignes, toutes rubriques | 6 | 13 |
+| Arêtes correspondantes | 4 | 10 |
+| Fonctions individuelles exactes des deux listes selon les ancres | 0/10 | 10/10 |
+| Observations des deux listes | 2 intitulés collectifs tronqués | 10 déclarations distinctes |
+| Arêtes des deux listes | 0 | 9 |
+| Identités intersources publiées | 0 | 0 |
+
+Les dix preuves de position sont accessibles en HTTP, avec le localisateur de ligne et la référence à `descriptionMandat`. Les neuf preuves d’arête et leurs permaliens répondent aussi. Les deux dates individuelles sont juillet 2017 et juillet 2021, au mois. Aucune date de fin, conservation individuelle ou preuve d’exercice n’est ajoutée. Les titres, dates et localisateurs concordent sur les deux fiches API. Deux événements, deux reçus, une réponse rejouée. Aucune paire d’identité à juger sur ce seul export.
+
+La mauvaise empreinte, une ligne entière manquante et une ligne vide non autorisée sont refusées. Sur une copie de la révision 1, une correction simulée du document bloque l’admission concurrente sur la ligne source. Deux sessions attendent. Après libération, la correction est acceptée en révision 2 et la réponse calculée sur la première est écartée. Aucune des six nouvelles fonctions n’est admise. Sur la révision 2 enrichie de l’essai nominal, le collecteur v4 conserve l’édition active.
+
+Le retrait individuel laisse cinq fonctions sur six, efface capture, requête et réponse en conservant le coût. Le retrait par clé historique de la ligne laisse zéro fonction sur six et quatre sur quatre après reconstruction. Les six preuves de position et les six preuves d’arête retirées répondent 404. Les voisinages des deux titulaires passent de six et trois arêtes liées à ces listes à zéro et trois. Les quatre preuves de position et les trois arêtes du témoin restent consultables. Retour à froid vérifié sur la copie v4 avec les deux retraits reportés avant reconstruction. La preuve historique visée répond 404 et celle de l’autre liste 200.
+
+**Décision.** Pas de bascule. Retirer seulement la sixième fonction de la réponse archivée laisse toutes les lignes présentes. Le décodeur v5 accepte alors cinq fonctions. Le contrôle de couverture de la ligne ne garantit donc pas la conservation de chaque fait. L’essai ne démontre aucun gain sur une formulation indépendante. Conserver les producteurs actuels. La reprise [18.08-16](parite-fonctionnelle.md) doit aussi protéger l’édition licite en cas de réponse partielle.
+
+Du parent de `0978999` à `76a62e0`, le périmètre C# du connecteur, du mapping, des observations, de l’analyse et du client Responses passe de 1 069 à 1 598 lignes. Avec l’ingestion partagée, la projection et la lecture, 17 783 à 18 474 lignes, 86 à 88 classes, 146 à 157 enregistrements, deux interfaces et cinq types suffixés `Rule`. Ces références ont des capacités différentes. Le diff produit de cette expérience est nul et aucune économie à parité n’est créditée.
