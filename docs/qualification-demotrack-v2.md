@@ -561,3 +561,11 @@ Contre-épreuve locale complémentaire après rejeu. Sur chaque segment en parta
 **Décision.** B n’est pas activé. Les deux retraits manqués et le retour à chaud suffisent à exclure la bascule. Aucun producteur, retrait ou traitement XML existant n’est supprimé. La capacité de la branche V2, y compris la décision nominale, les corrections et le manifeste officiel, reste à reprendre dans l’inventaire de parité.
 
 Sur les quatre fichiers métier de `6fc4758`, le diff historique vaut +55/−81. Le périmètre C# JORF, rapprochement, ingestion partagée et publication passe alors de 19 363 à 19 337 lignes dans 73 fichiers, toujours 87 classes, 164 enregistrements, deux interfaces et cinq types suffixés `Rule`. Dans cette PR, le même relevé sur `main` reste à 5 456 lignes dans 33 fichiers, 27 classes, 54 enregistrements, zéro interface et zéro type suffixé `Rule`. Les capacités des deux branches diffèrent. Aucune économie interbranche n’est comptabilisée. Diff produit de l’expérience nul.
+
+## 18.01-p00 · Parité fonctionnelle obligatoire
+
+La [matrice de parité](parite-fonctionnelle.md) complète 00 à la demande du propriétaire le 14 décembre 2026. La cible couvre l’union du backend Neo4j historique, de la PR #84 et de V2. La reprise des capacités constatées reste obligatoire même si une expérience documentaire est écartée. Toute suppression fonctionnelle exige un accord explicite du propriétaire. Aucun accord de suppression n’est enregistré.
+
+Le relevé compare les arbres Git et les contrats OpenAPI des quatre exécutables en qualification locale. Sur les 50 routes métier PostgreSQL de référence, 9 sont enregistrées dans le main de départ `4ea6721`. Les 30 historiques sont encore servies par l’hôte Neo4j. Une URL existante ne suffit pas à démontrer l’accès à l’intégralité des données ni le parcours dans l’interface.
+
+Les 382 lignes de contrôle sont affectées aux reprises 18.08 après 18.02–18.07. Trois ressources supplémentaires du catalogue sont documentées séparément sans producteur identifié. Aucune parité globale, réduction de complexité à fonctionnalités équivalentes ou suppression de Neo4j n’est acquise par cet inventaire. Le contrôle 18.09 et la qualification 19 restent bloquants.
