@@ -23,10 +23,13 @@ internal static class CanonicalHost
 
         var builder = WebApplication.CreateBuilder();
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
+        var redis = builder.Configuration.GetConnectionString("Redis");
         if (runApi)
         {
             builder.Services.AddApiServices();
             builder.Services.AddSingleton<CanonicalReads>();
+            if (!string.IsNullOrWhiteSpace(redis))
+                CanonicalOutputCache.Register(builder.Services, redis);
         }
 
         await using var app = builder.Build();
@@ -40,6 +43,8 @@ internal static class CanonicalHost
 
         app.UseExceptionHandler();
         app.UseRateLimiter();
+        if (!string.IsNullOrWhiteSpace(redis))
+            CanonicalOutputCache.Use(app);
         app.MapOpenApi();
         app.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));
         app.MapGet("/health", async (NpgsqlDataSource dataSource, CancellationToken token) =>

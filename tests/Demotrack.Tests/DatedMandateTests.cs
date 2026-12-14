@@ -73,8 +73,31 @@ public sealed class DatedMandateTests
             Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
             await Publish(dataSource, "another", Record(seat, "Conseil", null));
             Assert.Empty(await db.QueryAsync("SELECT * FROM read_model.mandate_identity"));
-            await new SnapshotStore(dataSource).WithdrawAsync("another", "document", "another", default);
+            var store = new SnapshotStore(dataSource);
+            await store.WithdrawAsync("another", "document", "another", default);
             Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
+
+            await db.ExecuteAsync("""
+                INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id)
+                SELECT observation_id, 'observation', 'electoral-notice'
+                FROM read_model.projected_identity WHERE source = 'directory' AND kind = 'person'
+                """);
+            await store.WithdrawAsync("directory", "observation", "electoral-notice", default);
+            Assert.Empty(await db.QueryAsync("SELECT FROM read_model.mandate_identity"));
+            Assert.Equal("register", await db.QuerySingleAsync<string>("SELECT source FROM read_model.position"));
+            await db.ExecuteAsync("""
+                WITH appendix AS (
+                    INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
+                    VALUES ('register', 'appendix', '1', 'Registre', 'Annexe', 'https://example.test/appendix',
+                            'Test', now(), repeat('a', 64)) RETURNING id
+                )
+                INSERT INTO ingestion.observation_document (observation_id, document_id)
+                SELECT observation_id, appendix.id FROM read_model.projected_position, appendix WHERE source = 'register'
+                """);
+            await store.WithdrawAsync("register", "document", "appendix", default);
+            Assert.Empty(await db.QueryAsync("SELECT FROM read_model.position"));
+            await new IdentityProjection(dataSource).RebuildAsync("register", default);
+            Assert.Empty(await db.QueryAsync("SELECT FROM read_model.position"));
         });
 
     [Fact]
