@@ -9,7 +9,8 @@ internal enum DocumentAnalysisStartKind
 }
 
 internal sealed record DocumentAnalysisInput(
-    string ReuseKey, string Model, string ContractVersion, string PromptVersion, string SchemaVersion);
+    string ReuseKey, string Model, string ContractVersion, string PromptVersion, string SchemaVersion,
+    DocumentApproval? Approval = null);
 
 internal sealed record DocumentAnalysisAttempt(Guid Id, string Status, string? RequestJson, string? ResponseJson,
     string? FailureOutcome, string ContractVersion)
@@ -31,6 +32,20 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         // Independent queue entries can have the same compatible analysis.
         await connection.ExecuteAsync(Command(
             "SELECT pg_advisory_xact_lock(hashtextextended('document-analysis:' || @ReuseKey, 0))", new { input.ReuseKey }));
+        if (input.Approval is { } approval)
+        {
+            // Serialize the final permission check with withdrawal, including the first binding.
+            await connection.ExecuteAsync(Command("""
+                SELECT key FROM ingestion.source WHERE key =
+                    (SELECT source FROM ingestion.document WHERE id = @DocumentId) FOR NO KEY UPDATE
+                """, approval));
+            if (claim.InputRevision != approval.DocumentId ||
+                !await connection.ExecuteScalarAsync<bool>(Command("""
+                    SELECT EXISTS (SELECT FROM ingestion.available_document_reading
+                        WHERE (id, sha256, input_sha256) = (@DocumentId, @Sha256, @InputSha256))
+                    """, approval)))
+                return new(DocumentAnalysisStartKind.Withdrawn);
+        }
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
@@ -42,7 +57,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                    contract_version AS "ContractVersion"
             FROM knowledge.document_analysis_attempt
             WHERE reuse_key = @ReuseKey
-              AND (status IN ('submission_started', 'outcome_unknown', 'response_received')
+              AND (status IN ('submission_started', 'outcome_unknown')
+                OR (status = 'response_received' AND (payload_redacted_at IS NULL OR origin_kind <> 'document-facts'))
                 OR (status = 'permanent_failure' AND request_sha256 = @requestSha256))
             ORDER BY status = 'permanent_failure'
             LIMIT 1 FOR UPDATE
@@ -54,7 +70,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (attempt is not null)
         {
             if (attempt.RequestJson is null)
-                return new(DocumentAnalysisStartKind.Withdrawn);
+                return new(attempt.Status is "submission_started" or "outcome_unknown"
+                    ? DocumentAnalysisStartKind.Unknown : DocumentAnalysisStartKind.Withdrawn);
 
             kind = attempt.Status is "response_received" or "permanent_failure"
                 ? DocumentAnalysisStartKind.Reuse : DocumentAnalysisStartKind.Unknown;
@@ -124,6 +141,11 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             attempt = new(attemptId, "submission_started", request.Json, null, null, input.ContractVersion);
         }
 
+        if (input.Approval is { } document && !await connection.ExecuteScalarAsync<bool>(Command("""
+            SELECT knowledge.bind_document_reading(@Id, @DocumentId, @RequestKey)
+            """, new { attempt.Id, document.DocumentId, claim.RequestKey })))
+            return new(DocumentAnalysisStartKind.Withdrawn);
+
         await connection.ExecuteAsync(Command("""
             UPDATE knowledge.enrichment_request
             SET continuation = @Id::text,
@@ -134,6 +156,28 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             """, new { attempt.Id, claim.Kind, claim.RequestKey, claim.LeaseToken, waiting = kind == DocumentAnalysisStartKind.Unknown }));
         await transaction.CommitAsync(token);
         return new(kind, attempt);
+    }
+
+    // Only for a refusal known to precede execution. Ambiguous submissions keep their entire reservation.
+    public async Task RejectAsync(EnrichmentClaim claim, Guid id, string outcome, DateTimeOffset? retryAt, CancellationToken token)
+    {
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await db.BeginTransactionAsync(token);
+        await db.ExecuteAsync(new CommandDefinition("""
+            WITH failed AS (
+                UPDATE knowledge.document_analysis_attempt
+                SET status = @status, settled_cost_usd = 0, validation_outcome = @outcome,
+                    validated_at = clock_timestamp(), updated_at = clock_timestamp()
+                WHERE id = @id AND status = 'submission_started' AND origin_lease_token = @LeaseToken
+                RETURNING budget_day, reserved_cost_usd
+            )
+            UPDATE knowledge.document_analysis_daily_budget AS budget
+            SET reserved_usd = budget.reserved_usd - failed.reserved_cost_usd
+            FROM failed WHERE failed.budget_day = budget.budget_day
+            """, new { id, outcome, claim.LeaseToken, status = retryAt.HasValue ? "retryable_failure" : "permanent_failure" },
+            transaction, cancellationToken: token));
+        await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, retryAt, retryAt.HasValue, token);
+        await transaction.CommitAsync(token);
     }
 
     public async Task RecordResponseAsync(Guid attemptId, string responseJson, string? remoteId, string? usageJson,

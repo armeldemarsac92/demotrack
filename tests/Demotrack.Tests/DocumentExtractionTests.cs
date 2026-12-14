@@ -1,0 +1,134 @@
+using System.Net;
+using System.Text.Json;
+using Dapper;
+using Demotrack.Canonical.Ingestion;
+using Xunit;
+using static Demotrack.Tests.PostgreSqlTest;
+
+namespace Demotrack.Tests;
+
+public sealed class DocumentExtractionTests
+{
+    private static readonly string[] Passages = ["Le conseil élit sa présidente.", "La fusion reste à l'étude."];
+
+    [Fact]
+    public void IncompleteOutputKeepsOnlyWholeFactsQuotedInTheRightPassage()
+    {
+        var facts = DocumentExtraction.Read(Response("""
+            {"fait":"élection","preuves":[{"passage":1,"citation":"élit sa présidente"}]}
+            {"fait":"mauvais repère","preuves":[{"passage":1,"citation":"fusion"}]}
+            {"fait":"invention","preuves":[{"passage":2,"citation":"fusion approuvée"}]}
+            {"fait":"projet","preuves":[{"passage":2,"citation":"reste à l'étude"}]}
+            {"fait":"inachevé"
+            """, "incomplete"), Passages);
+
+        Assert.Equal(["élection", "projet"], facts.Select(fact => fact.Statement));
+    }
+
+    [PostgreSqlFact]
+    public Task PaidFactsSurviveReplayButNeverTheWithdrawalOfTheirCapture() =>
+        WithDatabase(async (source, db) =>
+        {
+            var token = CancellationToken.None;
+            var handler = new Reply();
+            using var http = new HttpClient(handler);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var extractor = new DocumentExtraction(source, luna);
+            var store = new SnapshotStore(source);
+            var approval = await Capture(db, luna, "original");
+            Assert.Equal("withdrawn", await extractor.RunAsync(approval with { InputSha256 = new string('b', 64) }, token));
+            Assert.Equal("documented", await extractor.RunAsync(approval, token));
+            Assert.Equal("documented", await new DocumentExtraction(source, null).RunAsync(approval, token));
+            var copy = await Capture(db, luna, "copy");
+            Assert.Equal("documented", await extractor.RunAsync(copy, token));
+            Assert.Equal(1, handler.Calls);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>(
+                "SELECT jsonb_array_length(anchored_facts) FROM knowledge.document_analysis_attempt"));
+            await store.WithdrawAsync("minutes", "observation", "original", token);
+            Assert.Equal("withdrawn", await extractor.RunAsync(approval, token));
+
+            Assert.Equal("documented", await extractor.RunAsync(copy, token));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>(
+                "SELECT count(*) FROM knowledge.document_analysis_binding WHERE withdrawn_at IS NULL"));
+            await store.WithdrawAsync("minutes", "document", "copy", token);
+            // The former charge is no longer reusable, but its erasure is not a ban on a different document.
+            Assert.Equal("documented", await extractor.RunAsync(await Capture(db, luna, "independent"), token));
+            var next = await Capture(db, luna, "corrected");
+            handler.BeforeReply = () => store.WithdrawAsync("minutes", "document", "corrected", token);
+            Assert.Equal("withdrawn", await extractor.RunAsync(next, token));
+            Assert.Equal(3, handler.Calls);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_attempt
+                WHERE request_json IS NULL AND response_json IS NULL AND anchored_facts IS NULL AND settled_cost_usd > 0
+                """));
+        });
+
+    [PostgreSqlFact]
+    public Task ExplicitThrottlingReleasesTheReservationAndDefersTheJob() =>
+        WithDatabase(async (source, db) =>
+        {
+            using var http = new HttpClient(new Reply { Limited = true });
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var job = await Capture(db, luna, "first");
+            var result = await new DocumentExtraction(source, luna).RunAsync(job, CancellationToken.None);
+            Assert.Equal("rate-limited", result);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT budget.reserved_usd = 0 AND attempt.settled_cost_usd = 0 AND attempt.status = 'retryable_failure'
+                   AND job.next_attempt_at > now() + interval '4 minutes' AND job.lease_token IS NULL
+                FROM knowledge.document_analysis_daily_budget AS budget
+                JOIN knowledge.document_analysis_attempt AS attempt USING (budget_day)
+                JOIN knowledge.enrichment_request AS job ON job.request_key = attempt.origin_request_key
+                """));
+        });
+
+    private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key)
+    {
+        var input = JsonSerializer.Serialize(new
+        {
+            Contract = "document-v1",
+            Authorization = "qualification",
+            luna.Destination,
+            Passages = key == "corrected" ? [.. Passages, "Rectificatif."] : Passages,
+            Groups = Array.Empty<string>(),
+            Aliases = new[] { "observation:" + key }
+        });
+        await db.ExecuteAsync("""
+            INSERT INTO ingestion.source (key) VALUES ('minutes') ON CONFLICT DO NOTHING;
+            INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
+                sha256, analysis_input)
+            VALUES ('minutes', @key, '1', 'council', 'session', 'https://example.org/', 'test', now(),
+                repeat('a',64), @input::jsonb)
+            """, new { key, input });
+        return await db.QuerySingleAsync<DocumentApproval>("""
+            SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256"
+            FROM ingestion.available_document_reading WHERE source = 'minutes' AND @key = ANY(document_keys)
+            """, new { key });
+    }
+
+    private static string Response(string text, string status = "completed") => JsonSerializer.Serialize(new
+    {
+        model = LunaResponses.Model,
+        status,
+        output = new[] { new { type = "message", role = "assistant", status, content = new[] { new { type = "output_text", text } } } },
+        usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
+    });
+
+    private sealed class Reply : HttpMessageHandler
+    {
+        public bool Limited { get; init; }
+        public int Calls { get; private set; }
+        public Func<Task>? BeforeReply { get; set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            if (Limited)
+                return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(5)) } };
+            if (BeforeReply is not null)
+                await BeforeReply();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(Response("""{"fait":"élection","preuves":[{"passage":1,"citation":"élit sa présidente"}]}"""))
+            };
+        }
+    }
+}
