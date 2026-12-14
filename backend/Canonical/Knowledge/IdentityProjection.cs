@@ -293,7 +293,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                   AND changes.n_tup_ins > current_setting('autovacuum_analyze_threshold')::integer
                       + greatest(relation.reltuples, 0) * current_setting('autovacuum_analyze_scale_factor')::real
             ) THEN
-                ANALYZE read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
+                -- Candidate blocks also join the incoming batch and graph visibility checks withdrawals.
+                ANALYZE ingestion.position_observation (batch_id, temporal_status), ingestion.withdrawal,
+                        read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
             END IF;
         END $projection$;
 
