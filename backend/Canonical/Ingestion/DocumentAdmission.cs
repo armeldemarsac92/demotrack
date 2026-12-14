@@ -1,0 +1,193 @@
+using System.Globalization;
+using System.Text.Json;
+using Dapper;
+using Npgsql;
+using static Demotrack.Canonical.Ingestion.DocumentExtraction;
+
+namespace Demotrack.Canonical.Ingestion;
+
+// Supplied by an independent reviewer, never by the extraction or by a candidate match.
+internal sealed record DocumentPublication(Guid AttemptId, string FactsSha256, string SubjectReference,
+    string GivenName, string FamilyName, string AssertionKind, PositionVerification[] Facts, bool MayPublish);
+
+internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
+{
+    private static readonly JsonSerializerOptions Fields = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    internal async Task<SnapshotResult?> AcceptAsync(DocumentApproval document, DocumentPublication publication,
+        CancellationToken token)
+    {
+        if (!publication.MayPublish || publication.Facts is not { Length: > 0 } ||
+            string.IsNullOrWhiteSpace(publication.SubjectReference) || string.IsNullOrWhiteSpace(publication.GivenName) ||
+            string.IsNullOrWhiteSpace(publication.FamilyName))
+            return null;
+
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        await using var tx = await db.BeginTransactionAsync(token);
+        CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
+        var source = await db.QuerySingleOrDefaultAsync<string>(Command("""
+            SELECT d.source FROM ingestion.document d JOIN ingestion.source s ON s.key = d.source
+            WHERE d.id = @DocumentId AND starts_with(current_database(), 'demotrack_qualification_')
+            FOR NO KEY UPDATE OF s
+            """, document));
+        if (source is null)
+            return null;
+
+        var capture = await db.QuerySingleOrDefaultAsync<Capture>(Command("""
+            SELECT n.facts::text AS "Facts", raw.anchored_facts::text AS "Raw",
+                   (d.analysis_input->'Passages')::text AS "Passages", d.producer AS "Producer",
+                   d.external_id AS "ExternalId", d.version AS "Version", d.license AS "License"
+            FROM knowledge.document_normalized_facts n
+            JOIN ingestion.document d ON d.id = n.document_id
+            JOIN knowledge.document_analysis_binding b ON (b.input_document_id, b.request_key, b.attempt_id) =
+                (n.document_id, n.request_key, n.attempt_id)
+            JOIN knowledge.document_analysis_attempt a ON a.id = n.attempt_id
+            JOIN knowledge.document_analysis_attempt raw ON raw.id = n.raw_attempt_id
+            WHERE (n.document_id, n.sha256, n.input_sha256, n.attempt_id) =
+                (@DocumentId, @Sha256, @InputSha256, @AttemptId)
+              AND encode(sha256(convert_to(n.facts::text,'UTF8')), 'hex') = @FactsSha256
+              AND b.reconciliation IS NOT NULL AND b.withdrawn_at IS NULL
+            FOR SHARE OF d, b, a, raw
+            """, new { document.DocumentId, document.Sha256, document.InputSha256, publication.AttemptId, publication.FactsSha256 }));
+        if (capture is null)
+            return null;
+
+        var facts = JsonSerializer.Deserialize<NormalizedFact[]>(capture.Facts, Fields)!;
+        var raw = JsonSerializer.Deserialize<RawFact[]>(capture.Raw)!;
+        var passages = JsonSerializer.Deserialize<string[]>(capture.Passages)!;
+        var holder = $"{publication.GivenName} {publication.FamilyName}";
+        var scope = "reading:" + Digest(JsonSerializer.Serialize(new
+        {
+            source,
+            publication.SubjectReference,
+            publication.GivenName,
+            publication.FamilyName,
+            publication.AssertionKind
+        }));
+        var person = scope + ":person";
+        var changed = false;
+        var verified = false;
+
+        foreach (var check in publication.Facts)
+        {
+            if (check is null || !check.Matches(holder, publication.AssertionKind, facts, raw, passages))
+                continue;
+
+            var organization = scope + ":organization:" + Digest(check.Organization);
+            var fact = scope + ":position:" + Digest(JsonSerializer.Serialize(new
+            {
+                check.Title,
+                check.Organization,
+                check.StartsOn,
+                check.EndsOn
+            }));
+            var key = "support:" + Digest(JsonSerializer.Serialize(new { capture.ExternalId, capture.Version, document.Sha256, fact }));
+            var support = new Support(key, fact, organization, check.Title, check.Organization,
+                "passages " + string.Join(", ", check.Passages.Order()), check.StartsOn, check.EndsOn);
+            var decision = await db.QuerySingleOrDefaultAsync<string>(Command("""
+                WITH review AS (
+                    SELECT EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @source AND scope = 'observation'
+                        AND (external_id IN (@key, @fact, @person, @organization) OR external_id = ANY(@aliases))) AS revoked
+                )
+                INSERT INTO knowledge.document_support AS prior
+                    (external_id, source, scope, fact_key, person_key, organization_key, document_id,
+                     attempt_id, facts_sha256, ordinal, aliases, approved, withdrawn_at)
+                SELECT @key, @source, @scope, @fact, @person, @organization, @DocumentId,
+                       @AttemptId, @FactsSha256, @Index, @aliases, CASE WHEN NOT revoked THEN @payload::jsonb END,
+                       CASE WHEN revoked THEN transaction_timestamp() END
+                FROM review
+                WHERE @Replaces::text IS NULL OR (@Replaces <> @key AND EXISTS (
+                    SELECT FROM knowledge.document_support WHERE (source, scope, external_id) = (@source, @scope, @Replaces)
+                      AND (withdrawn_at IS NULL OR EXISTS (
+                          SELECT FROM knowledge.document_support WHERE external_id = @key AND withdrawn_at IS NULL))))
+                ON CONFLICT (external_id) DO UPDATE SET
+                    aliases = ARRAY(SELECT DISTINCT unnest(prior.aliases || EXCLUDED.aliases)),
+                    withdrawn_at = EXCLUDED.withdrawn_at,
+                    approved = CASE WHEN EXCLUDED.withdrawn_at IS NULL THEN prior.approved END
+                WHERE prior.withdrawn_at IS NULL
+                RETURNING CASE WHEN withdrawn_at IS NOT NULL THEN 'withdrawn'
+                               WHEN EXISTS (SELECT FROM knowledge.document_support WHERE external_id = @key) THEN 'unchanged'
+                               ELSE 'added' END
+                """, new
+            {
+                key,
+                source,
+                scope,
+                fact,
+                person,
+                organization,
+                document.DocumentId,
+                publication.AttemptId,
+                publication.FactsSha256,
+                check.Index,
+                check.Replaces,
+                aliases = check.Aliases ?? [],
+                payload = JsonSerializer.Serialize(support)
+            }));
+            if (decision is null or "withdrawn")
+                continue;
+            verified = true;
+            changed |= decision == "added";
+            if (check.Replaces is not null)
+            {
+                changed |= await db.ExecuteAsync(Command("""
+                    UPDATE knowledge.document_support SET withdrawn_at = transaction_timestamp(), approved = NULL
+                    WHERE (source, scope, external_id) = (@source, @scope, @Replaces) AND withdrawn_at IS NULL
+                    """, new { source, scope, check.Replaces })) != 0;
+            }
+        }
+
+        if (!verified)
+        {
+            // A newly discovered alias can point at an earlier revocation, even without another admission.
+            await tx.CommitAsync(token);
+            return null;
+        }
+        var previous = await db.QuerySingleOrDefaultAsync<long?>(Command("""
+            SELECT revision FROM ingestion.source_scope WHERE (source, scope) = (@source, @scope)
+            """, new { source, scope }));
+        if (!changed)
+        {
+            await tx.CommitAsync(token);
+            return new SnapshotResult(null, previous!.Value, "unchanged", 0);
+        }
+
+        // A short answer is never a replacement snapshot. Rebuild from every still-supported fact.
+        var retained = (await db.QueryAsync<string>(Command("""
+            SELECT approved::text FROM knowledge.document_support
+            WHERE (source, scope) = (@source, @scope) AND withdrawn_at IS NULL ORDER BY external_id
+            """, new { source, scope }))).Select(json => JsonSerializer.Deserialize<Support>(json)!).ToArray();
+        ObservationEvidence Evidence(string key, string locator, string? fact = null) =>
+            new(key, locator, publication.AssertionKind, null, [], SourceRecordId: fact);
+        var observations = new List<Observation>
+        {
+            new PersonObservation(Evidence(person, holder), person, publication.GivenName, publication.FamilyName)
+        };
+        foreach (var item in retained.DistinctBy(s => s.OrganizationKey))
+            observations.Add(new OrganizationObservation(Evidence(item.OrganizationKey, item.Organization), item.OrganizationKey,
+                item.Organization, "documented_organization", "unknown", null, [], []));
+        foreach (var item in retained)
+            observations.Add(new PositionObservation(Evidence(item.Key, item.Locator, item.Fact), person,
+                item.OrganizationKey, item.Title, "documented_position", item.EndsOn is null ? "unknown" : "ended",
+                Day(item.StartsOn), Day(item.EndsOn)));
+
+        var digest = Digest(JsonSerializer.Serialize(retained));
+        var manifest = new ObservationDocument(scope, digest, capture.Producer, "Pièces vérifiées", "urn:demotrack:" + scope,
+            capture.License, DateTimeOffset.UtcNow, null, digest);
+        var snapshot = new ObservationSnapshot(source, manifest, observations, observations.Count, 0, new Dictionary<string, int>());
+        var result = await SnapshotStore.AcceptAsync(db, tx, snapshot, scope, previous, token);
+        if (result.Outcome != "accepted" || result.BatchId is null || result.Observations != observations.Count)
+            return null;
+
+        await db.ExecuteAsync(Command("SELECT knowledge.link_document_proofs(@BatchId)", new { result.BatchId }));
+        await tx.CommitAsync(token);
+        return result;
+    }
+
+    private static DateOnly? Day(string? date) => date is null ? null :
+        DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private sealed record Capture(string Facts, string Raw, string Passages, string Producer, string ExternalId, string Version, string License);
+    private sealed record Support(string Key, string Fact, string OrganizationKey, string Title, string Organization,
+        string Locator, string? StartsOn, string? EndsOn);
+}

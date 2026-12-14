@@ -796,3 +796,30 @@ Avec 8 101 lignes de même intitulé, vérifier chaque preuve avant les catégor
 Sur la copie historique en lecture seule, les mêmes termes et clés des 280 entrées donnent 368 candidats en 12,01 s au total. Sur 1 863 recherches, 301 recherches d’organisme et deux de personne donnent des candidats, 144 recherches de concept dépassent le seuil et 1 416 attendent un soutien. Aucune identité confirmée. Faute de référence indépendante pour ces paires réelles, le rappel des candidats reste indéterminé sur ce lot. Les deux homonymes du contrôle sont tous deux présents parmi les vingt premiers. Aucune demande externe sans attestation. Les résultats privés restent attachés à leur édition et sont recalculés sur les preuves courantes au rejeu.
 
 Ces mesures empêchent d’assimiler une correspondance textuelle à une admission. En d03, vérifier chaque soutien indépendamment. En d04 et d05, réexaminer l’attribution des dates, la nature des actes et le découpage des fonctions en conservant les preuves antérieures valides.
+
+## 18.04-d03 · Admission par fait et conservation des preuves
+
+Une décision indépendante porte sur une édition, une normalisation précise, un titulaire identifié dans sa notice, une modalité et des fonctions numérotées. Le qualificateur local vérifie les empreintes, les passages, les attributs littéraux, les dates approuvées et les retraits. Le rapprochement préalable peut rester indéterminé. Il ne suffit jamais à confondre deux personnes. Le dossier est limité à une référence attestée dans sa source. Un intitulé seul, un projet ou une négation ne permettent aucune publication de fonction.
+
+La projection s'appuie sur toutes les pièces encore valides du dossier. Une fonction commune à deux pièces a deux soutiens. La fiche et le voisinage comptent une seule fonction. Chaque soutien garde sa référence et son document. Le manifeste interne n'est pas une preuve. Un retrait explicite, une ancienne clé retrouvée ou une rectification reconnue retire le seul soutien visé dans les éditions concernées. L'omission ne le retire pas. Les déclarations restent des déclarations.
+
+### Précision et restitution en qualification
+
+Reprise privée des réponses de d01 et d02. Sous-ensemble contrôlé des nominations au cabinet du Premier ministre dont la relation normalisée cite explicitement le titulaire, le rôle et le cabinet, avec effet fidèle ou inconnu. Vérification contre l'annotation, l'en-tête et le segment de chaque personne. Pour les neuf nominations hors réglage, contrôle supplémentaire contre les décisions antérieures du stock. Les identifiants de décision restent des clés de retrait. Aucun nouvel appel OpenAI, aucune nouvelle fusion d'identité.
+
+| Partition | Articles concernés | Cibles du corpus entier | Nominations admises | Exactes et étayées | Date d'effet établie | Fonctions servies |
+|---|---:|---:|---:|---:|---:|---:|
+| Réglage | 3 | 133 | 4 | 4 | 0 | 4 |
+| Hors réglage | 6 | 354 | 9 | 9 | 3 | 9 |
+
+**Précision des admissions contrôlées** de 13/13, dont 9/9 hors réglage. Ces décisions vérifiées individuellement couvrent 13 des 487 cibles initiales. Elles ne mesurent ni la précision autonome du modèle ni celle des autres organismes. Dix dates restent inconnues. Les neuf articles, treize titulaires et vingt-deux renvois à des passages sont les mêmes sur les deux schémas. La répétition du contrôle ne double aucun dénominateur.
+
+Sur chacun des deux schémas, PostgreSQL, RabbitMQ, deux API et Next.js restituent les treize fonctions, avec treize reçus. Vérification de chaque voisinage, détail et lien source, de la version et de l'empreinte d'origine. Le parcours depuis la fiche passe par l'explorateur puis la preuve. La deuxième API lit 39 réponses du cache partagé par schéma. Les pages de preuve ne montrent pas le manifeste.
+
+### Corrections et retour arrière
+
+Dans les cas fictifs, un fait invalide mêlé à deux fonctions valides n'empêche aucune des deux admissions. Deux validations concurrentes de la deuxième pièce produisent une seule nouvelle édition. Elle omet une fonction et en confirme une autre. Les trois soutiens donnent deux fonctions et un lien de corroboration. Le retrait d'un premier soutien garde les deux autres liens à l'identique. La correction suivante remplace une seule fonction. Un retrait arrivé pendant la validation bloque le traitement tardif. Après six soutiens au total, les retraits successifs laissent trois fonctions, puis une, puis zéro, y compris après reconstruction.
+
+La première version du correctif dédupliquait dans l'API. Avec le binaire précédent `5d9d009`, deux fonctions et trois pièces donnaient trois lignes, trois arêtes et zéro corroboration. Les vues et la fonction de preuve communes corrigent ces résultats à 2, 2 et 1, y compris avec ce binaire. Une ancienne clé déjà retirée fait tomber son soutien dès qu'elle est retrouvée. Une pièce rectificative qui confirme la même fonction peut remplacer sa devancière. Les deux anciens liens passent en 404 dans les API et sur la page source.
+
+Après le dernier retrait, les deux API rendent 404 pour l'entité, le voisinage et la preuve. La page source rend aussi 404. Les pages de profil Next.js transmises en flux affichent l'état introuvable sans données du profil, avec un statut HTTP 200. Une reconstruction sans édition active ne rétablit rien. La migration 410 remplace l'essai 409, isolé et jamais livré. Le contrôle transactionnel sur la copie du stock conserve les empreintes des 907 éditions, des 907 reçus, des 840 tentatives, des 841 rattachements et des 146 089 arêtes. Les 182 rapprochements datés et 17 écarts restent distincts. La qualification ne déploie rien en exploitation. Les bilans de remplacement JORF et HATVP suivent en d04 et d05.
