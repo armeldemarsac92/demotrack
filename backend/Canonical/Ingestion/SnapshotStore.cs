@@ -89,7 +89,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var category = observation switch
             {
                 PersonObservation person => person.CoverageKind,
-                PositionObservation position => position.PositionKind,
+                PositionObservation { TemporalConflict: false } position => position.PositionKind,
                 _ => null
             };
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
@@ -290,7 +290,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 kind = Kind(observation),
                 locator = evidence.Locator,
                 assertion_kind = evidence.AssertionKind,
-                visibility = evidence.IsPublic && position?.TemporalStatus != "planned" ? "public" : "restricted",
+                visibility = evidence.IsPublic && position is not { TemporalStatus: "planned" } and not { TemporalConflict: true }
+                    ? "public" : "restricted",
                 observed_on = evidence.ObservedOn,
                 document_references = evidence.References,
                 proof_id = evidence.Capture?.Approval.DocumentId,
@@ -332,6 +333,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 effective_from_precision = position?.EffectiveFromPrecision,
                 effective_to_precision = position?.EffectiveToPrecision,
                 source_published_on = position?.SourcePublishedOn,
+                temporal_conflict = position?.TemporalConflict,
+                elected_at = position?.ElectedAt,
+                source_status = position?.SourceStatus,
                 mandate_basis = position?.Mandate?.Basis.ToString(),
                 mandate_role = position?.Mandate?.Role,
                 mandate_authorities = position?.Mandate?.Authorities
@@ -360,7 +364,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 published_acronym text, mission text, website text, subject_key text, object_key text, relationship_type text,
                 position_kind text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
                 effective_from_precision text, effective_to_precision text, source_published_on date,
-                mandate_basis text, mandate_role text, mandate_authorities text[])
+                temporal_conflict boolean, elected_at date, source_status text, mandate_basis text, mandate_role text, mandate_authorities text[])
         ), withdrawn AS (
             SELECT external_id, kind, source_entity_id
             FROM supplied
@@ -431,10 +435,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.position_observation (
                 observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind,
                 temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
-                mandate_basis, mandate_role, mandate_authorities, affiliation_identity_role, employer_person_key, employer_position_key)
+                temporal_conflict, elected_at, source_status, mandate_basis, mandate_role, mandate_authorities,
+                affiliation_identity_role, employer_person_key, employer_position_key)
             SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind,
                    temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
-                   mandate_basis, mandate_role, mandate_authorities, affiliation_role, employer_person_key, employer_position_key
+                   temporal_conflict, elected_at, source_status, mandate_basis, mandate_role, mandate_authorities,
+                   affiliation_role, employer_person_key, employer_position_key
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'position'
         )

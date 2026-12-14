@@ -13,14 +13,14 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
     public const string ExportUrl = "https://data.senat.fr/data/senateurs/export_sens.zip";
     public const string VotesUrl = "https://data.senat.fr/data/dosleg/dosleg.zip";
     public const string License = "Licence ouverte du Sénat (https://data.senat.fr/licence/)";
-    private const string SenatorsFile = "export_sens.sql";
+    internal const string SenatorsFile = "export_sens.sql";
     private const string VotesFile = "dosleg.sql";
     private const int MiB = 1024 * 1024;
     private const int MaxLineBytes = 256 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
 
-    public async Task<SenatSnapshot> ReadAsync(CancellationToken cancellationToken)
+    public async Task<SenatSnapshot> ReadAsync(CancellationToken cancellationToken, bool includeProfessions = false)
     {
         var (payload, document) = await DownloadAsync(ExportUrl, "Sénateurs, mandats et commissions", SenatorsFile,
             cancellationToken);
@@ -30,6 +30,7 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
         var actors = new Dictionary<string, SenatActor>(StringComparer.Ordinal);
         var bodies = new Dictionary<string, SenatBody>(StringComparer.Ordinal);
         var mandates = new Dictionary<string, SenatMandate>(StringComparer.Ordinal);
+        var rejectedTerms = new List<SenatMandate>();
         var committeeRoles = new List<(string MembershipId, SenatMandate Role)>();
         var bureauTitles = new Dictionary<string, string>(StringComparer.Ordinal);
         var committeeTitles = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -43,13 +44,18 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
             {
                 case "sen":
                     var actorId = ActorId(row, "senmat");
+                    const string professionField = "sendespro";
+                    var profession = includeProfessions ? row.Value(professionField) : null;
                     actors.Add(actorId, new SenatActor(actorId, row.Required("senprenomuse"), row.Required("sennomuse"),
-                        row.Locator(SenatorsFile, actorId)));
+                        row.Locator(SenatorsFile, actorId), profession,
+                        profession is null ? null : row.Locator(SenatorsFile, $"{actorId}:{professionField}")));
                     break;
                 case "elusen":
                     received++;
-                    AddMandate(mandates, Mandate(row, "eluid", ActorId(row, "senmat"), "senat", "SENAT", "Mandat de sénateur",
-                        "eludatdeb", "eludatfin", row.Date("eludatelu")), ref rejected);
+                    var term = Mandate(row, "eluid", ActorId(row, "senmat"), "senat", "SENAT", "Mandat de sénateur",
+                        "eludatdeb", "eludatfin", row.Date("eludatelu"));
+                    if (!AddMandate(mandates, term, ref rejected))
+                        rejectedTerms.Add(term);
                     break;
                 case "bur":
                     if (row.Required("burcod") != "AUCUNSEN")
@@ -127,7 +133,8 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
             throw new InvalidDataException("L’export du Sénat ne contient aucun mandat sénatorial exploitable.");
         }
 
-        return new SenatSnapshot(document, actors.Values.ToArray(), bodies.Values.ToArray(), resolved, received, excluded, rejected);
+        return new SenatSnapshot(document, actors.Values.ToArray(), bodies.Values.ToArray(), resolved,
+            rejectedTerms.Where(term => actors.ContainsKey(term.ActorId)).ToArray(), received, excluded, rejected);
     }
 
     public async IAsyncEnumerable<SenatScrutin> ReadVotesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
@@ -352,14 +359,15 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
         return line;
     }
 
-    private static void AddMandate(Dictionary<string, SenatMandate> mandates, SenatMandate mandate, ref int rejected)
+    private static bool AddMandate(Dictionary<string, SenatMandate> mandates, SenatMandate mandate, ref int rejected)
     {
         if (mandate.EndsAt < mandate.StartsAt)
         {
             rejected++;
-            return;
+            return false;
         }
         mandates.Add(mandate.ExternalId, mandate);
+        return true;
     }
 
     private static SenatMandate Mandate(CopyRow row, string idField, string actorId, string bodyId, string type, string title,
@@ -462,8 +470,10 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
 }
 
 internal sealed record SenatSnapshot(SourceDocument Document, IReadOnlyList<SenatActor> Actors,
-    IReadOnlyList<SenatBody> Bodies, IReadOnlyList<SenatMandate> Mandates, int Received, int Excluded, int Rejected);
-internal sealed record SenatActor(string ExternalId, string GivenName, string FamilyName, string Locator);
+    IReadOnlyList<SenatBody> Bodies, IReadOnlyList<SenatMandate> Mandates, IReadOnlyList<SenatMandate> RejectedTerms,
+    int Received, int Excluded, int Rejected);
+internal sealed record SenatActor(string ExternalId, string GivenName, string FamilyName, string Locator,
+    string? DeclaredProfession, string? ProfessionLocator);
 internal sealed record SenatBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record SenatMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
     DateOnly? StartsAt, DateOnly? EndsAt, DateOnly? ElectedAt, string Status, string Locator);

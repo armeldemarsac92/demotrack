@@ -140,6 +140,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                 evidence.DeclaredRetained,
                 evidence.DeclaredStartDate,
                 evidence.DeclaredEndDate,
+                evidence.ElectedAt,
+                evidence.SourceStatus,
                 publicReference = true,
                 filename = evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
                     evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
@@ -547,7 +549,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                        WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) END AS DeclaredStartDate,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN
                    left(position.effective_to::text, CASE position.effective_to_precision
-                       WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) END AS DeclaredEndDate
+                       WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) END AS DeclaredEndDate,
+               position.elected_at::text AS ElectedAt, position.source_status AS SourceStatus
         FROM allowed
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
@@ -827,5 +830,6 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
     private sealed record DocumentaryEvidence(string Title, string Producer, string ExternalId, string Url, string Version,
         string License, DateTime CollectedAt, string? PublishedAt, DateTime? UpdatedAt, string? ObservedAt, string Locator,
         Array References, string AssertionKind, string? RecordUrl, string? ContextLocator, string? Excerpt, string? FiledAt,
-        bool? DeclaredRetained, string? DeclaredStartDate, string? DeclaredEndDate);
+        bool? DeclaredRetained, string? DeclaredStartDate, string? DeclaredEndDate,
+        string? ElectedAt, string? SourceStatus);
 }

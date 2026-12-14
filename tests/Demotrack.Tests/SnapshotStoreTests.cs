@@ -739,6 +739,75 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task SenatMandateWithdrawalPreservesTheDeclaredProfessionAndItsProof() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string actorId = "99999F";
+            const string profession = "Relieuse d’art";
+            const string filename = "export_sens.sql";
+            const string actorLocator = filename + "#L10 (sen:99999F)";
+            const string professionLocator = filename + "#L10 (sen:99999F:sendespro)";
+            var digest = new string('a', 64);
+            var document = new SourceDocument($"senat:{digest}", "Sénat", "Sénateurs et mandats", "export_sens.zip",
+                SenatConnector.ExportUrl, "Sénateurs et mandats", "2026-03-03T08:00:00Z", "2026-03-02T08:00:00Z",
+                filename, SenatConnector.License, digest);
+            var actor = new SenatActor(actorId, "Ari", "Fictif", actorLocator, profession, professionLocator);
+            var chamber = new SenatBody("senat", "Sénat", "SENAT", filename + "#elusen");
+            var mandate = new SenatMandate("elusen:999991", actorId, chamber.ExternalId, chamber.Type, "Mandat de sénateur",
+                new DateOnly(2023, 10, 2), null, new DateOnly(2023, 9, 24), "ACTIF", filename + "#L20 (elusen:999991)");
+            var snapshot = new SenatSnapshot(document, [actor], [chamber], [mandate], [], Received: 1, Excluded: 0, Rejected: 0);
+            var edition = SenatObservations.Map(snapshot) with
+            {
+                MinimumCoverage = new Dictionary<string, int> { ["parliamentary_mandate"] = 1 }
+            };
+
+            var store = new SnapshotStore(dataSource);
+            var result = await store.AcceptAsync(edition, default);
+            Assert.Equal("accepted", result.Outcome);
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+
+            var person = await db.QuerySingleAsync<Guid>(
+                "SELECT entity_id FROM read_model.identity WHERE source_entity_id = @key", new { key = $"senat:person:{actorId}" });
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var profileUrl = $"/api/canonical/entities/{person}";
+            async Task<JsonElement[]> PositionsAsync() =>
+                (await http.GetFromJsonAsync<JsonElement>($"{profileUrl}/positions")).GetProperty("items").EnumerateArray().ToArray();
+            static string ProofUrl(JsonElement item) => $"/api/canonical/sources/{item.GetProperty("sourceReference").GetString()}";
+
+            var positions = await PositionsAsync();
+            Assert.Equal(2, positions.Length);
+            var seat = Assert.Single(positions, item => item.GetProperty("positionKind").GetString() == "parliamentary_mandate");
+            var declared = Assert.Single(positions, item => item.GetProperty("positionKind").GetString() == "declared_profession");
+            Assert.Equal(mandate.Title, seat.GetProperty("title").GetString());
+            var mandateProof = await http.GetFromJsonAsync<JsonElement>(ProofUrl(seat));
+            Assert.Equal(mandate.Locator, mandateProof.GetProperty("locator").GetString());
+            Assert.Equal("2023-09-24", mandateProof.GetProperty("electedAt").GetString());
+            Assert.Equal("ACTIF", mandateProof.GetProperty("sourceStatus").GetString());
+
+            await store.WithdrawAsync(edition.Source, "observation", "senat:position:elusen:999991:senat", default);
+            using var withdrawnProof = await http.GetAsync(ProofUrl(seat));
+            Assert.Equal(HttpStatusCode.NotFound, withdrawnProof.StatusCode);
+            var profile = await http.GetFromJsonAsync<JsonElement>(profileUrl);
+            Assert.Empty(profile.GetProperty("parliamentaryMandates").EnumerateArray());
+            var entry = Assert.Single(profile.GetProperty("declaredProfessions").EnumerateArray());
+            Assert.Equal(profession, entry.GetProperty("label").GetString());
+            var remaining = Assert.Single(await PositionsAsync());
+            Assert.Equal(JsonValueKind.Null, remaining.GetProperty("organizationId").ValueKind);
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT employer_person_key IS NULL AND employer_position_key IS NULL
+                FROM ingestion.position_observation WHERE position_kind = 'declared_profession'
+                """));
+            Assert.Equal(ProofUrl(declared), ProofUrl(remaining));
+            Assert.Equal(ProofUrl(declared), ProofUrl(entry));
+            var proof = await http.GetFromJsonAsync<JsonElement>(ProofUrl(entry));
+            Assert.Equal(professionLocator, proof.GetProperty("locator").GetString());
+            Assert.Equal(document.Url, proof.GetProperty("url").GetString());
+            Assert.Equal("declaration", proof.GetProperty("nature").GetString());
+        });
+
+    [PostgreSqlFact]
     public Task AssembleeActorIdLinksArchiveMandatesUntilTheirActorProofIsWithdrawn() =>
         WithDatabase(async (dataSource, db) =>
         {
