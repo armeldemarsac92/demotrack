@@ -652,3 +652,21 @@ Les deux modes du lecteur local, avec ou sans déclaration, ont les mêmes effec
 La première consultation à froid d’une preuve d’arête a expiré sur trois démarrages du backend de `704c9b3`. La [correction 18.03-c01](https://github.com/armeldemarsac92/demotrack/pull/128#issuecomment-7697613138) intégrée en `a0a9896` conserve le délai de deux secondes. Les deux consultations à froid renvoient 200 en 1 203 et 1 247 ms. Les avis concordent sur la clé, l’empreinte, la date, le localisateur et l’URL. Les 68 contrôles de preuve et les 15 tests ciblés passent. Le lecteur local est inchangé.
 
 **Décision.** Aucun gain public indépendant démontré sur les départs. Pas de bascule. Les quatre faits supplémentaires des extraits libres restent des propositions. Le sous-ensemble C# du BODACC et du client Responses passe de 1 327 lignes avant `5a01eb1` à 1 549 dans `76a62e0`. Avec la collecte, la projection et la lecture partagées, le relevé passe de 16 293 à 18 425 lignes, 87 à 90 classes, 144 à 163 enregistrements, deux interfaces et cinq types suffixés `Rule`. Les capacités des deux références diffèrent. Aucune économie à parité n’est créditée. Diff produit nul pour cette expérience. Les reprises S38 et S54 restent nécessaires.
+
+## 18.04 · Épisode d’une biographie ministérielle
+
+### Périmètre fixé avant le rejeu
+
+Corpus du ministère de la Transition écologique. À qui la notice 6 attribue-t-elle l’épisode du passage 2 et sur quelle période ? L’annotation donne deux bornes au mois. Contrôler aussi le passage 1 de la notice 5 sans période attendue. Aucune date déduite de l’édition de la page, aucune attribution par nom seul. Licence ouverte Etalab 2.0 sous réserve des droits de tiers. Travailler localement sur les passages déjà autorisés, sans retransmission.
+
+| Référence privée | SHA-256 |
+|---|---|
+| Manifeste des sept HTML | `54bcfa13d8bcb08c823555dd0556ff1a225aa5ec343693498b107e9bd2ac3304` |
+| Quatre notices de développement, 26 épisodes | `e438a5808de965f500b1ac1cab0bf25dc98587c0c24d5f33a6b41a715b82492a` |
+| Trois notices de contrôle, 31 épisodes | `c36158ab3ecdd628085754d6cbd98da28b524e44c11c38c7c810f4d3a66662ec` |
+| Lecture historique des mêmes HTML | `5663dfb0c07d6e954940f4588032c9f048018b4d3fa5362ec7224b3526b61be7` |
+| Trente et une preuves de référence | `7094ba343b88381a29f5ed4feaa6841743da29fa726f9685eadb459cf04862fa` |
+
+Comparer la lecture structurée archivée et la dernière lecture Sol par notice de la collection admise à `76a62e0` après `086e424` et `3b5f90f`. Respecter les deux exclusions de passage. La partition est historique et les résultats d’ensemble sont connus. Pour la comparaison stricte, exiger même notice, élément, intitulé, organisme et deux bornes à leur précision. Neutraliser casse, espaces et formes d’apostrophe. Compter une fois un épisode de même titulaire, rôle, organisme, modalité et période. Distinguer une divergence de formulation d’une erreur de sens. Conserver les cas muets dans les dénominateurs.
+
+Contrôler la citation dans la version capturée, l’homonymie, la correction concurrente, la preuve jusqu’au graphe, le retrait et la reconstruction. Exiger un gain public exact sur les notices de contrôle, la préservation des clés et preuves encore valides et une baisse de complexité avant toute bascule. Sinon conserver le producteur actuel. La reprise de [S49](parite/sources.md#s49) reste obligatoire en 18.08-42.
