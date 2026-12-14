@@ -160,15 +160,6 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING;
-
-            WITH affected AS (
-                SELECT ARRAY(
-                    SELECT id FROM knowledge.maintained_batch WHERE source = @source
-                ) AS batches
-            )
-            SELECT knowledge.refresh_legal_units(batches, NULL, @scope, @key),
-                   knowledge.reconcile_mandates(batches, @scope, @key)
-            FROM affected;
             """, new { source, scope, key }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }

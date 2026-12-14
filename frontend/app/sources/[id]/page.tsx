@@ -2,13 +2,22 @@ import { FileText } from "lucide-react";
 import { notFound } from "next/navigation";
 import { EvidenceDetails } from "@/components/evidence";
 import { type Evidence, getApi, readEntitySegment } from "@/lib/api";
+import { canonicalSourceEndpoint } from "@/lib/source-evidence";
 
 export const metadata = { title: "Référence documentaire" };
 
+function sourceEndpoint(segment: string) {
+  const canonical = canonicalSourceEndpoint(segment);
+  if (canonical) return canonical;
+
+  const id = readEntitySegment(segment);
+  return id ? `/api/sources/${encodeURIComponent(id)}` : null;
+}
+
 export default async function SourcePage({ params }: { params: Promise<{ id: string }> }) {
-  const id = readEntitySegment((await params).id);
-  if (!id) notFound();
-  const evidence = await getApi<Evidence>(`/api/sources/${encodeURIComponent(id)}`);
+  const endpoint = sourceEndpoint((await params).id);
+  if (!endpoint) notFound();
+  const evidence = await getApi<Evidence>(endpoint);
   if (!evidence) notFound();
 
   return (

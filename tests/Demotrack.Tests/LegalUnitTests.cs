@@ -84,7 +84,13 @@ public sealed class LegalUnitTests
             Assert.Equal("registration", registered.GetProperty("identifierProof").GetProperty("relation").GetString());
             // The same registry event also re-examines the declarant's identity.
             var confirmed = await http.GetFromJsonAsync<JsonElement>(Path(alias));
-            Assert.Equal("identity", confirmed.GetProperty("identifierProof").GetProperty("relation").GetString());
+            var identifier = confirmed.GetProperty("identifierProof");
+            Assert.Equal("identity", identifier.GetProperty("relation").GetString());
+            var aliasProof = "/api/canonical/sources/" + identifier.GetProperty("sourceReference").GetString();
+            var registerProof = "/api/canonical/sources/" + registered.GetProperty("legalUnit")
+                .GetProperty("proof").GetProperty("sourceReference").GetString();
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(aliasProof)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(registerProof)).StatusCode);
 
             await Directory(2, $"siren:{other}");
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
@@ -103,12 +109,19 @@ public sealed class LegalUnitTests
             await Directory(4, $"siren:{siren}");
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(Path(service))).StatusCode);
 
-            await store.WithdrawAsync("lobbying", "observation", registrant, default);
+            await db.ExecuteAsync("""
+                INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id)
+                SELECT observation_id, 'document', 'notice' FROM read_model.projected_identity WHERE entity_id = @alias
+                """, new { alias });
+            await store.WithdrawAsync("lobbying", "document", "notice", default);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(aliasProof)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(registerProof)).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(alias))).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(Path(service))).StatusCode);
             await store.WithdrawAsync("dila", "observation", "service", default);
             await projection.RebuildAsync("dila", default);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(unit))).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(registerProof)).StatusCode);
         });
 }
