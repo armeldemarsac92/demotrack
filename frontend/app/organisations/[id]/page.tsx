@@ -1,12 +1,14 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { CanonicalOrganizationFunctions } from "@/components/canonical-organization-functions";
+import { EntityIcon, kindLabels } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
 import { Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
-import { entityPath, externalLink, getApi, readEntitySegment, type Organization, withQuery } from "@/lib/api";
+import { type CanonicalEntity, entityPath, externalLink, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
-type Props = { params: Promise<{ id: string }> };
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
 
 const organizationSectorLabels = {
   public: "Public",
@@ -18,13 +20,22 @@ const organizationSectorLabels = {
 export async function generateMetadata({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) return { title: "Organisation" };
+  if (isCanonicalEntityId(id)) {
+    const organization = await readCanonicalEntity(id).catch(() => null);
+    return { title: organization?.kind === "organization" ? organization.name : "Organisation" };
+  }
   const organization = await getApi<Organization>(`/api/organizations/${encodeURIComponent(id)}`).catch(() => null);
   return { title: organization?.name || "Organisation" };
 }
 
-export default async function OrganizationPage({ params }: Props) {
+export default async function OrganizationPage({ params, searchParams }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
+  if (isCanonicalEntityId(id)) {
+    const organization = await readCanonicalEntity(id);
+    if (organization?.kind !== "organization") notFound();
+    return <CanonicalOrganizationProfile organization={organization} after={readPositionCursor(await searchParams)} />;
+  }
   const organization = await getApi<Organization>(`/api/organizations/${encodeURIComponent(id)}`);
   if (!organization) notFound();
 
@@ -84,6 +95,42 @@ export default async function OrganizationPage({ params }: Props) {
           <Hierarchy related={organization.parents} empty="Aucun niveau supérieur documenté." />
           <h3>Au niveau inférieur</h3>
           <Hierarchy related={organization.children} empty="Aucun niveau inférieur documenté." />
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function CanonicalOrganizationProfile({ organization, after }: { organization: CanonicalEntity; after?: string }) {
+  const path = entityPath(organization);
+  const documentUrl = externalLink(organization.documentUrl);
+
+  return (
+    <div className="frame standard-page">
+      <Link className="back-link" href="/annuaire"><ArrowLeft size={17} aria-hidden="true" /> L’annuaire</Link>
+      <header className="page-heading profile-heading">
+        <div>
+          <div className="overline"><EntityIcon kind="organization" /> {kindLabels.organization}</div>
+          <h1>{organization.name}</h1>
+          {organization.subtitle && <p>{organization.subtitle}</p>}
+        </div>
+      </header>
+      <div className="profile-columns">
+        <section className="profile-section profile-primary">
+          <h2>Fonctions documentées</h2>
+          <p><Link className="text-link" href={`${path}/fonctions`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
+          <CanonicalOrganizationFunctions id={organization.id} path={path} after={after} />
+        </section>
+        <aside className="profile-sidebar">
+          <h2>Source de la fiche</h2>
+          <h3>{documentUrl ? <a className="text-link" href={documentUrl}>{organization.document} <ArrowUpRight size={16} aria-hidden="true" /></a> : organization.document}</h3>
+          <dl className="metadata">
+            <div><dt>Producteur</dt><dd>{organization.producer}</dd></div>
+            {organization.observedOn && <div><dt>Observation</dt><dd>{formatDate(organization.observedOn)}</dd></div>}
+            {organization.documentVersion && <div><dt>Version</dt><dd>{organization.documentVersion}</dd></div>}
+            {organization.license && <div><dt>Licence</dt><dd>{organization.license}</dd></div>}
+            {organization.locator && <div className="metadata-full"><dt>Localisation dans le document</dt><dd>{organization.locator}</dd></div>}
+          </dl>
         </aside>
       </div>
     </div>

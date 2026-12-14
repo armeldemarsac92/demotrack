@@ -1,3 +1,5 @@
+import { cache } from "react";
+
 export type Kind = "organization" | "person";
 export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional";
 
@@ -79,6 +81,30 @@ export type Organization = Entity & {
   parents: Related[];
   children: Related[];
   positions: Position[];
+};
+
+export type CanonicalEntity = Entity & {
+  producer: string;
+  document: string;
+  documentUrl: string;
+  documentVersion: string;
+  license: string;
+  locator: string;
+  observedOn: string | null;
+};
+
+type CanonicalPosition = {
+  evidenceId: number;
+  personName: string;
+  title: string;
+  temporalStatus: string;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  observedOn: string | null;
+  document: string;
+  documentUrl: string;
+  sourceReference: string | null;
+  supportingSourceReference: string | null;
 };
 
 export type Decision = {
@@ -321,6 +347,26 @@ export async function readApi<T>(path: string, timeoutMs?: number): Promise<T> {
   const result = await getApi<T>(path, timeoutMs);
   if (result === null) throw new Error("Ressource API indisponible");
   return result;
+}
+
+export function isCanonicalEntityId(id: string) {
+  return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
+}
+
+export function readPositionCursor(query: Query) {
+  const after = readParam(query, "after");
+  return /^\d+$/.test(after) && Number.isSafeInteger(Number(after)) ? after : undefined;
+}
+
+export const readCanonicalEntity = cache((id: string) =>
+  getApi<CanonicalEntity>(`/api/canonical/entities/${encodeURIComponent(id)}`),
+);
+
+export function readCanonicalPositions(id: string, after?: string) {
+  return getApi<{ items: CanonicalPosition[]; next: number | null }>(withQuery(
+    `/api/canonical/entities/${encodeURIComponent(id)}/positions`,
+    { after },
+  ));
 }
 
 export function entityPath(entity: Pick<Entity, "kind" | "id">) {
