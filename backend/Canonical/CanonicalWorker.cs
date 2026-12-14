@@ -1,5 +1,6 @@
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
 using MassTransit;
 using MassTransit.Middleware;
 using Npgsql;
@@ -59,6 +60,17 @@ internal static class CanonicalWorker
         });
         worker.Services.Configure<MassTransitHostOptions>(options => options.WaitUntilStarted = true);
         worker.Services.AddHostedService<ObservationOutboxRelay>();
+        if (worker.Configuration.GetValue("Sync:Enabled", true) &&
+            worker.Configuration.GetValue("Sync:Sources:entreprises", true))
+        {
+            worker.Services.AddSingleton(TimeProvider.System);
+            worker.Services.AddHttpClient(EntrepriseConnector.Source, client =>
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)"))
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+                .RemoveAllLoggers();
+            worker.Services.AddSingleton<EntrepriseConnector>();
+            worker.Services.AddHostedService<LegalUnitEnrichment>();
+        }
 
         using var host = worker.Build();
         await host.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(CancellationToken.None);

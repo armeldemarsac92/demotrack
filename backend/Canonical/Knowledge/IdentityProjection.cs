@@ -84,10 +84,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             "SELECT revision FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE",
             new { source }, transaction, cancellationToken: token));
         var editions = (await connection.QueryAsync<PublishedEdition>(new CommandDefinition("""
-            SELECT batch.id AS "ImportId", batch.source AS "Source", batch.revision AS "Revision", current.scope AS "Scope"
-            FROM knowledge.published_revision AS current
-            JOIN ingestion.batch AS batch USING (source, revision)
-            WHERE current.source = @source AND current.visible
+            SELECT id AS "ImportId", source AS "Source", revision AS "Revision", scope AS "Scope"
+            FROM knowledge.maintained_batch WHERE source = @source
             """, new { source }, transaction, cancellationToken: token))).AsList();
         if (editions.Count == 0)
             return false;
@@ -195,29 +193,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 
         SELECT knowledge.index_candidates(@ImportId);
 
-        -- Serialize services and register entries on the existing identity lock.
-        -- The following statement must see the other projection after it commits.
-        SELECT pg_advisory_xact_lock(501794120947239668)
-        WHERE EXISTS (SELECT FROM ingestion.legal_unit_observation WHERE batch_id = @ImportId)
-           OR EXISTS (SELECT FROM ingestion.organization_observation
-                      WHERE batch_id = @ImportId AND organization_kind = 'administrative_service');
-
-        -- A service can change identifiers or disappear. Include its former edge
-        -- even when the new edition has no corresponding registry entry.
-        WITH affected AS (
-            SELECT reference.siren FROM knowledge.organization_siren AS reference
-            WHERE reference.batch_id = @ImportId AND reference.purpose = 'registration'
-              AND EXISTS (SELECT FROM ingestion.legal_unit_observation WHERE siren = reference.siren)
-            UNION
-            SELECT siren FROM ingestion.legal_unit_observation WHERE batch_id = @ImportId
-            UNION
-            SELECT edge.siren FROM knowledge.organization_registration AS edge
-            JOIN ingestion.organization_observation AS endpoint
-              ON endpoint.observation_id IN (edge.organization_observation_id, edge.legal_unit_observation_id)
-            JOIN ingestion.batch AS prior ON prior.id = endpoint.batch_id
-            WHERE (prior.source, prior.publication_scope) = (@Source, @Scope)
-        )
-        SELECT knowledge.refresh_organization_registrations(siren) FROM affected ORDER BY siren;
+        SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],
+            NULLIF(@ImportId, CAST(@PreviousImport AS uuid)));
 
         SELECT knowledge.reconcile_mandates(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)]);
         """;

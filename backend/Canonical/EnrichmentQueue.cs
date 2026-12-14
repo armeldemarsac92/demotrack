@@ -17,7 +17,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         FOR UPDATE
         """;
 
-    public async Task<EnrichmentClaim?> ClaimAsync(string kind, CancellationToken token, string? requestKey = null)
+    public async Task<EnrichmentClaim?> ClaimAsync(string kind, CancellationToken token, string? requestKey = null,
+        bool requireAdmission = false)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition("""
@@ -27,7 +28,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 LEFT JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = CASE
                     WHEN pg_input_is_valid(request.continuation, 'uuid')
                     THEN request.continuation::uuid END
-                WHERE request.kind = @Kind
+                WHERE request.kind = @Kind AND (NOT @requireAdmission OR request.admission_event_id IS NOT NULL)
                   AND (CAST(@requestKey AS text) IS NULL OR
                        (request.request_key = @requestKey AND attempt.status = 'response_received'))
                   AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
@@ -65,7 +66,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             RETURNING request.kind AS "Kind", request.request_key AS "RequestKey", request.input_revision AS "InputRevision",
                 request.attempts AS "Attempts", request.lease_token AS "LeaseToken", request.documentary_generation AS "DocumentaryGeneration",
                 request.continuation AS "Continuation", request.admission_event_id AS "AdmissionEventId"
-            """, new { Kind = kind, requestKey, LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts, OpenAiBudget.DailyLimitUsd },
+            """, new { Kind = kind, requestKey, requireAdmission, LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts, OpenAiBudget.DailyLimitUsd },
             cancellationToken: token));
     }
 
@@ -80,10 +81,18 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     public async Task<bool> FinishAsync(EnrichmentClaim claim, string outcome, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await FinishAsync(connection, null, claim, outcome, null, false, token);
+    }
+
+    internal static async Task<bool> FinishAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction,
+        EnrichmentClaim claim, string outcome, DateTimeOffset? next, bool retry, CancellationToken token)
+    {
         var finished = await connection.ExecuteAsync(new CommandDefinition($"""
             WITH locked AS MATERIALIZED ({LockClaimLease})
             UPDATE knowledge.enrichment_request AS request
-            SET outcome = @Outcome, next_attempt_at = NULL, continuation = NULL,
+            SET outcome = @Outcome, continuation = NULL,
+                next_attempt_at = CASE WHEN @retry AND attempts >= @MaxAttempts THEN NULL ELSE @Next END,
+                attempts = CASE WHEN @Next IS NOT NULL AND NOT @retry THEN 0 ELSE attempts END,
                 lease_token = NULL, lease_expires_at = NULL,
                 analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
             FROM locked
@@ -94,8 +103,18 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                   WHERE id = CASE WHEN pg_input_is_valid(locked.continuation, 'uuid') THEN locked.continuation::uuid END
                     AND status IN ('submission_started', 'outcome_unknown')
               )
-            """, new { claim.Kind, claim.RequestKey, claim.LeaseToken, claim.InputRevision, claim.DocumentaryGeneration, Outcome = outcome },
-            cancellationToken: token));
+            """, new
+        {
+            claim.Kind,
+            claim.RequestKey,
+            claim.LeaseToken,
+            claim.InputRevision,
+            claim.DocumentaryGeneration,
+            Outcome = outcome,
+            Next = next,
+            MaxAttempts,
+            retry
+        }, transaction, cancellationToken: token));
         return finished == 1;
     }
 }
