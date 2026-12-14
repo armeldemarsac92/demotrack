@@ -8,8 +8,11 @@ namespace Demotrack.Canonical;
 
 internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken deadline)
 {
-    internal static void Map(RouteGroupBuilder routes) =>
+    internal static void Map(RouteGroupBuilder routes)
+    {
         routes.MapGet("/graph/{id:guid}/neighbors", NeighborsAsync);
+        routes.MapGet("/graph/{id:guid}/expand", ExpandAsync);
+    }
 
     private static Task<IResult> NeighborsAsync(Guid id, long? after, int? limit, string? view,
         [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token)
@@ -25,11 +28,87 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
                 return Results.NotFound();
 
             var size = limit ?? 25;
-            var links = await graph.LinksAsync(root, filter, after ?? 0, size + 1);
-            long? next = links.Count > size ? links[size - 1].EdgeId : null;
+            var links = await graph.LinksAsync([(root.Id, root.Kind)], filter, after ?? 0, size + 1, []);
+            long? next = links.Length > size ? links[size - 1].EdgeId : null;
             var items = await graph.SummariesAsync(links.Take(size).ToArray());
             return Results.Ok(new { requestedId = id, root, items, next, truncated = next.HasValue });
         });
+    }
+
+    private static Task<IResult> ExpandAsync(Guid id, int? maxDepth, int? maxNodes, int? maxEdges, string? view,
+        [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        var filter = filters.Parse();
+        if (filter is null || maxDepth is < 1 or > 4 || maxNodes is < 1 or > 256 || maxEdges is < 1 or > 1000 ||
+            view is not (null or "summary"))
+            return Task.FromResult(Results.BadRequest());
+
+        return ReadAsync(dataSource, token, async graph =>
+        {
+            var root = await graph.ResolveAsync(id);
+            if (root is null)
+                return Results.NotFound();
+
+            var (links, truncated) = await graph.TraverseAsync(root, filter, maxDepth ?? 2, maxNodes ?? 256, maxEdges ?? 1000);
+            var edges = await graph.SummariesAsync(links);
+            var nodes = edges.SelectMany(edge => new[] { edge.From, edge.To }).Prepend(root).DistinctBy(node => node.Id);
+            return Results.Ok(new { requestedId = id, root, nodes, edges, truncated });
+        });
+    }
+
+    private async Task<(Link[] Links, bool Truncated)> TraverseAsync(Node root, Filter filter, int depth, int maxNodes, int maxEdges)
+    {
+        var discovered = new HashSet<Guid> { root.Id };
+        var used = new HashSet<long>();
+        var links = new List<Link>();
+        List<(Guid Id, string Kind)> frontier = [(root.Id, root.Kind)];
+        for (var level = 0; level < depth && frontier.Count > 0; level++)
+        {
+            var next = new List<(Guid, string)>();
+            foreach (var batch in frontier.Chunk(maxNodes == 256 ? 64 : 8))
+            {
+                // A full page can contain several relations to an already known node.
+                var size = maxEdges - links.Count + 1;
+                if (maxNodes < 256)
+                    size = Math.Min(size, maxNodes - discovered.Count + 1);
+                if (batch.Length > 8)
+                    size = Math.Min(size, 128);
+                var rows = await LinksAsync(batch, filter, 0, size, used);
+                var groups = rows.ToLookup(link => link.RootId);
+                foreach (var current in batch)
+                {
+                    var page = groups[current.Id].ToArray();
+                    var limit = size;
+                    while (page.Length > 0)
+                    {
+                        foreach (var link in page)
+                        {
+                            if (!used.Add(link.EdgeId))
+                                continue;
+
+                            var neighbor = link.FromId == current.Id ? link.ToId : link.FromId;
+                            var isNew = discovered.Add(neighbor);
+                            if (links.Count == maxEdges || discovered.Count > maxNodes)
+                                return ([.. links], true);
+
+                            links.Add(link);
+                            if (isNew)
+                                next.Add((neighbor, link.NeighborKind));
+                        }
+
+                        if (page.Length < limit)
+                            break;
+
+                        limit = Math.Min(128, maxEdges - links.Count + 1);
+                        page = await LinksAsync([current], filter, page[^1].EdgeId, limit, used);
+                    }
+                }
+            }
+
+            frontier = next;
+        }
+
+        return ([.. links], frontier.Count > 0);
     }
 
     private static async Task<IResult> ReadAsync(NpgsqlDataSource dataSource, CancellationToken token,
@@ -66,7 +145,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
             SELECT entity_id AS Id, kind, display_name AS Name FROM read_model.resolve_public_graph_node(@id)
             """, new { id }));
 
-    private async Task<List<Link>> LinksAsync(Node root, Filter filter, long after, int limit)
+    private async Task<Link[]> LinksAsync((Guid Id, string Kind)[] roots, Filter filter, long after, int limit, HashSet<long> used)
     {
         var query = filter.Direction switch
         {
@@ -76,28 +155,34 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         };
         return (await connection.QueryAsync<Link>(Query(query, new
         {
-            root.Id,
-            root.Kind,
+            ids = roots.Select(root => root.Id).ToArray(),
+            kinds = roots.Select(root => root.Kind).ToArray(),
+            excluded = used.ToArray(),
             after,
             limit,
             filter.RelationshipType,
             filter.NeighborKind,
             FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-        }))).AsList();
+        }))).ToArray();
     }
 
     // Keep the index ordered by edge id on each side. Apply the same
     // eligibility and period checks before each limit, including the witness.
     private static string SelectLinks(string branches) => $$"""
-        SELECT DISTINCT ON (candidate.EdgeId) candidate.*
-        FROM read_model.graph_incidence(@Id, @Kind, @after) AS scope
-        CROSS JOIN LATERAL unnest(scope.members) AS member(id)
+        SELECT root.id AS RootId, page.*
+        FROM unnest(@ids::uuid[], @kinds::text[]) WITH ORDINALITY AS root(id, kind, ordinal)
         CROSS JOIN LATERAL (
-            {{branches}}
-        ) AS candidate
-        ORDER BY candidate.EdgeId, candidate.ToId, candidate.FromId
-        LIMIT @limit
+            SELECT DISTINCT ON (candidate.EdgeId) candidate.*
+            FROM read_model.graph_incidence(root.id, root.kind, @after) AS scope
+            CROSS JOIN LATERAL unnest(scope.members) AS member(id)
+            CROSS JOIN LATERAL (
+                {{branches}}
+            ) AS candidate
+            ORDER BY candidate.EdgeId, candidate.ToId, candidate.FromId
+            LIMIT @limit
+        ) AS page
+        ORDER BY root.ordinal, page.EdgeId
         """;
 
     private static string Incident(bool outgoing, bool related = false, bool additional = false)
@@ -108,7 +193,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
             ? $"read_model.graph_related_edges(member.id, {(outgoing ? "true" : "false")}, @after, coalesce(@RelationshipType, ''))"
             : "read_model.graph_relation";
         var type = related ? "edge.relationship_type" : "edge.public_type";
-        var match = additional ? "member.id = @Id AND edge.edge_id = ANY(scope.additional)" : $"edge.{local} = member.id";
+        var match = additional ? "member.id = root.id AND edge.edge_id = ANY(scope.additional)" : $"edge.{local} = member.id";
         if (related)
             match += """
                  AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = edge.observation_id)
@@ -118,13 +203,13 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
                      WHERE linked.observation_id = edge.observation_id)
                 """;
         return $$"""
-            (SELECT edge.edge_id AS EdgeId, {{(outgoing ? "@Id" : "neighbor.entity_id")}} AS FromId,
-                    {{(outgoing ? "neighbor.entity_id" : "@Id")}} AS ToId, {{type}} AS RelationshipType
+            (SELECT edge.edge_id AS EdgeId, {{(outgoing ? "root.id" : "neighbor.entity_id")}} AS FromId,
+                    {{(outgoing ? "neighbor.entity_id" : "root.id")}} AS ToId, neighbor.kind AS NeighborKind, {{type}} AS RelationshipType
              FROM {{source}} AS edge
              CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.{{other}}) AS neighbor
-             WHERE {{match}} AND edge.edge_id > @after
+             WHERE {{match}} AND edge.edge_id > @after AND edge.edge_id <> ALL(@excluded::bigint[])
                {{(related ? "" : "AND (edge.edge_id <> ALL(scope.hidden) OR NOT edge.corroborates)")}}
-               AND neighbor.entity_id <> @Id
+               AND neighbor.entity_id <> root.id
                AND (@RelationshipType::text IS NULL OR {{type}} = @RelationshipType)
                AND (@NeighborKind::text IS NULL OR neighbor.kind = @NeighborKind)
                AND ((@FromDate::date IS NULL AND @ToDate::date IS NULL)
@@ -202,7 +287,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
 
     private sealed record Node(Guid Id, string Kind, string Name);
-    private sealed record Link(long EdgeId, Guid FromId, Guid ToId, string RelationshipType);
+    private sealed record Link(Guid RootId, long EdgeId, Guid FromId, Guid ToId, string NeighborKind, string RelationshipType);
     private sealed record Edge(long EdgeId, Node From, Node To, string RelationshipType, Dates Summary);
     private sealed record Dates(string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
