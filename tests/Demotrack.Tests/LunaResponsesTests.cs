@@ -33,6 +33,19 @@ public sealed class LunaResponsesTests
     }
 
     [Fact]
+    public void KeepsTheSourceAndReproductionTermsOutsideTheModelInput()
+    {
+        using var client = new HttpClient();
+        var luna = new LunaResponses(client, "test", "proj_test", europe: false);
+        var notice = new DocumentNotice("Éditeur", "Reproduction limitée");
+        using var json = JsonDocument.Parse(luna.Prepare("Consigne", "Extrait", notice).Json);
+        var metadata = json.RootElement.GetProperty("metadata");
+        Assert.Equal(notice.Source, metadata.GetProperty("source").GetString());
+        Assert.Equal(notice.Reproduction, metadata.GetProperty("reproduction").GetString());
+        Assert.Equal("Extrait", json.RootElement.GetProperty("input").GetString());
+    }
+
+    [Fact]
     public void PricesTheWholeRequestAtTheApplicableRegionAndContextRates()
     {
         using var client = new HttpClient();

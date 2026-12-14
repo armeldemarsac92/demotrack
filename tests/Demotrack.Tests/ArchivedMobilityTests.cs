@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -49,20 +50,103 @@ public sealed class ArchivedMobilityTests
     [Theory]
     [InlineData("Directrice", "Comptable")]
     [InlineData("Elle", "Une autre personne")]
-    [InlineData("planned", "exercised")]
     [InlineData("ended", "current")]
     [InlineData("[1,2,3]", "[1]")]
     [InlineData("\"uncertainty\":null", "\"uncertainty\":\"Attribution incertaine\"")]
     [InlineData("\"role\",", "")]
     [InlineData("\"line_id\":2", "\"line_id\":4")]
-    [InlineData("findings", "incomplete")]
-    public void ContradictionOrIncompleteProofKeepsTheWholeReadingPrivate(string original, string replacement)
+    [InlineData("findings", "refused")]
+    public void NoObservationIsAdmittedWithoutAVerifiedExercise(string original, string replacement)
     {
         var changed = Output.Replace(original, replacement, StringComparison.Ordinal);
         Assert.NotEqual(Output, changed);
         var analysis = new ArchivedDocumentAnalysis(Guid.NewGuid(), JsonElement.Parse(Input), JsonElement.Parse(changed));
         var approval = Approval("fixture") with { PublicLines = [1, 2, 3] };
         Assert.Null(MobilityAdmission.Read(analysis, "fixture", approval));
+    }
+
+    [Theory]
+    [InlineData("plan", "state", "\"exercised\"")]
+    [InlineData("plan", "uncertainty", "\"Attribution incertaine\"")]
+    [InlineData("plan", "title", "17")]
+    [InlineData("plan", "id", "\"b\"")]
+    [InlineData("plan", "citations", """
+        [{"line_id":1,"supports":["holder"]},
+         {"line_id":3,"supports":["holder","role","organization","modality","classification"]},
+         {"line_id":3,"supports":["role"]}]
+        """)]
+    [InlineData("b", "name", "\"Gamma\"")]
+    [InlineData("b", "type", "\"person\"")]
+    public void ADefectiveProjectLeavesTheVerifiedExerciseAndItsEvidence(string id, string field, string value)
+    {
+        var result = JsonNode.Parse(Output)!;
+        var item = result["observations"]!.AsArray().Single(item => item!["id"]!.GetValue<string>() == id)!;
+        item[field] = JsonNode.Parse(value);
+        var analysis = new ArchivedDocumentAnalysis(Guid.NewGuid(), JsonElement.Parse(Input), JsonSerializer.SerializeToElement(result));
+        var admitted = MobilityAdmission.Read(analysis, "fixture", Approval("fixture") with { PublicLines = [1, 2, 3] });
+
+        var job = Assert.Single(admitted!.OfType<PositionObservation>());
+        Assert.Equal("Directrice", job.Title);
+        Assert.True(job.Evidence.IsPublic);
+        Assert.Contains("page 2", job.Evidence.Locator);
+        Assert.Equal("Alpha", Assert.Single(admitted!.OfType<OrganizationObservation>()).DisplayName);
+    }
+
+    [Fact]
+    public void ARepeatedIdentifierCannotBeUsedEvenWhenOneObservationIsMalformed()
+    {
+        var result = JsonNode.Parse(Output)!;
+        result["observations"]!.AsArray().Add(JsonNode.Parse("""{"type":"organization","id":"a","name":17}"""));
+        var analysis = new ArchivedDocumentAnalysis(Guid.NewGuid(), JsonElement.Parse(Input), JsonSerializer.SerializeToElement(result));
+
+        Assert.Null(MobilityAdmission.Read(analysis, "fixture", Approval("fixture")));
+    }
+
+    [Theory]
+    [InlineData("omitted")]
+    [InlineData("uncovered")]
+    [InlineData("duplicate")]
+    public void AnExerciseWithIndependentProofSurvivesAProblemWithAnotherExercise(string problem)
+    {
+        var input = Input.Replace("envisage de devenir", "a été", StringComparison.Ordinal);
+        var fullOutput = Output.Replace("\"state\":\"planned\",\"exercise_period\":null",
+            "\"state\":\"exercised\",\"exercise_period\":\"ended\"", StringComparison.Ordinal);
+        var approval = Approval("fixture", input);
+        approval = approval with
+        {
+            PublicLines = [1, 2, 3],
+            Exercises = [.. approval.Exercises, new("Comptable", "Elle", "Beta", "ended", [3], [3], [3])]
+        };
+        var analysis = new ArchivedDocumentAnalysis(Guid.NewGuid(), JsonElement.Parse(input), JsonElement.Parse(fullOutput));
+        Assert.Collection(MobilityAdmission.Read(analysis, "fixture", approval)!.OfType<PositionObservation>(),
+            job => Assert.Equal("Directrice", job.Title),
+            job => Assert.Equal("Comptable", job.Title));
+
+        var partial = JsonNode.Parse(fullOutput)!;
+        var observations = partial["observations"]!.AsArray();
+        var other = observations.Single(item => item!["id"]!.GetValue<string>() == "plan")!;
+        switch (problem)
+        {
+            case "omitted":
+                observations.Remove(other);
+                break;
+            case "uncovered":
+                partial["issue"] = "incomplete";
+                partial["coverage"] = JsonNode.Parse("""{"pages":[1,2],"reason":"Page 3 non lue"}""");
+                break;
+            case "duplicate":
+                var duplicate = other.DeepClone();
+                duplicate["id"] = "other";
+                observations.Add(duplicate);
+                break;
+        }
+
+        var admitted = MobilityAdmission.Read(analysis with { Result = JsonSerializer.SerializeToElement(partial) }, "fixture", approval);
+        var position = Assert.Single(admitted!.OfType<PositionObservation>());
+        Assert.True(position.Evidence.IsPublic);
+        Assert.Equal("Directrice", position.Title);
+        Assert.DoesNotContain("page 3", position.Evidence.Locator);
+        Assert.Equal("Alpha", Assert.Single(admitted!.OfType<OrganizationObservation>()).DisplayName);
     }
 
     [Fact]
@@ -103,7 +187,8 @@ public sealed class ArchivedMobilityTests
     private const string LegacyKey = "ethics:qualification:legacy";
 
     private static async Task<(string Key, Guid Attempt, Guid Proposal, byte[] Bytes, MobilityApproval Approval)>
-        ArchiveAsync(Npgsql.NpgsqlConnection db, int generation, string title, bool omitProject = false)
+        ArchiveAsync(Npgsql.NpgsqlConnection db, int generation, string title, bool omitExercise = false,
+            bool twoJobs = false, byte[]? originalPdf = null, bool dated = false, bool omitProject = false)
     {
         const string producer = "HATVP";
         const string category = "Reconversion professionnelle (agent)";
@@ -111,14 +196,43 @@ public sealed class ArchivedMobilityTests
         const string opinionOn = "2024-01-15";
         const string officialUrl = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf";
         const string model = "qualification";
-        var input = Input.Replace("Directrice", title, StringComparison.Ordinal);
-        var request = JsonSerializer.Serialize(new { model, input });
-        var output = System.Text.Json.Nodes.JsonNode.Parse(Output.Replace("Directrice", title, StringComparison.Ordinal))!;
-        if (omitProject)
+        const string cabinet = "Cabinet du ministre du travail";
+        string ForOpinion(string template)
         {
-            var observations = output["observations"]!.AsArray();
-            observations.Remove(observations.Single(item => item!["id"]!.GetValue<string>() == "plan"));
+            var text = template.Replace("Directrice", title, StringComparison.Ordinal);
+            return dated ? text.Replace("direction", "ministerial_cabinet", StringComparison.Ordinal)
+                .Replace("Alpha.", "Alpha du 1er mars 2020 au 1er juin 2021.", StringComparison.Ordinal)
+                .Replace("Alpha", cabinet, StringComparison.Ordinal) : text;
         }
+        var input = ForOpinion(Input);
+        if (twoJobs)
+            input = input.Replace("envisage de devenir", "a exerce le poste de", StringComparison.Ordinal);
+        var request = JsonSerializer.Serialize(new { model, input, generation });
+        var output = JsonNode.Parse(ForOpinion(Output))!;
+        var observations = output["observations"]!.AsArray();
+        if (dated && generation is 2 or 4)
+        {
+            var first = observations.Single(item => item!["id"]!.GetValue<string>() == "job")!;
+            var precision = generation == 2 ? "day" : "month";
+            var prefix = generation == 2 ? "1er " : "";
+            first["starts_on"] = JsonSerializer.SerializeToNode(new { raw = prefix + "mars 2020", value = "2020-03-01", precision });
+            first["ends_on"] = JsonSerializer.SerializeToNode(new { raw = prefix + "juin 2021", value = "2021-06-01", precision });
+            var supports = first["citations"]![1]!["supports"]!.AsArray();
+            supports.Add("start");
+            supports.Add("end");
+        }
+        if (omitProject)
+            observations.Remove(observations.Single(item => item!["id"]!.GetValue<string>() == "plan"));
+        if (twoJobs)
+        {
+            var second = observations.Single(item => item!["id"]!.GetValue<string>() == "plan")!;
+            second["state"] = "exercised";
+            second["exercise_period"] = "ended";
+            if (!omitExercise)
+                observations.Remove(second);
+        }
+        if (omitExercise)
+            observations.Remove(observations.Single(item => item!["id"]!.GetValue<string>() == "job"));
         var response = JsonSerializer.Serialize(new
         {
             status = "completed",
@@ -135,7 +249,7 @@ public sealed class ArchivedMobilityTests
             var text = excerpt.GetProperty("lines")[0].GetProperty("text").GetString()!;
             pdf.AddPage(PageSize.A4).AddText(text, 10, new PdfPoint(40, 750), font);
         }
-        var bytes = pdf.Build();
+        var bytes = originalPdf ?? pdf.Build();
         var approvedSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
         var attemptId = Guid.NewGuid();
         var catalogueBatchId = Guid.NewGuid();
@@ -236,8 +350,105 @@ public sealed class ArchivedMobilityTests
             officialUrl,
             EthicsConnector.TermsUrl
         });
-        return (requestKey, attemptId, proposalBatchId, bytes, Approval(approvedSha256, input, title));
+        var approval = Approval(approvedSha256, input, title);
+        if (dated)
+            approval = approval with { Exercises = [approval.Exercises[0] with { Organization = cabinet }] };
+        if (twoJobs)
+            approval = approval with
+            {
+                PublicLines = [1, 2, 3],
+                Exercises = omitExercise ? [new("Comptable", "Elle", "Beta", "ended", [3], [3], [3])] : approval.Exercises
+            };
+        return (requestKey, attemptId, proposalBatchId, bytes, approval);
     }
+
+    [PostgreSqlFact]
+    public Task ComplementaryReadingsOfTheSameOpinionKeepBothVerifiedExercises() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var token = CancellationToken.None;
+            var queue = new EnrichmentQueue(dataSource);
+            var reader = new HatvpMobilityOpinionEnrichment(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            byte[]? original = null;
+            var proofs = new List<string>();
+            for (var generation = 1; generation <= 2; generation++)
+            {
+                var (key, attempt, _, bytes, approval) = await ArchiveAsync(db, generation, "Directrice",
+                    omitExercise: generation == 2, twoJobs: true, originalPdf: original);
+                original = bytes;
+                proofs.Add($"{key}:responses:{attempt:N}");
+                var claim = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, key));
+                var capture = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
+                    await reader.ReadArchivedAsync(claim, approval.DocumentSha256, token));
+                var accepted = Assert.IsType<SnapshotResult>(await reader.AcceptAsync(claim, approval, capture, bytes, token));
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, Kind, accepted.Revision), token);
+                Assert.Equal(generation, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+                Assert.Equal("unchanged", (await reader.FindAdmissionAsync(key, approval, token))?.Outcome);
+                if (generation == 2)
+                    Assert.Null(await reader.FindAdmissionAsync(key, approval with { PublicLines = [1, 3] }, token));
+            }
+            Assert.True(await projection.RebuildAsync(Kind, token));
+            Assert.Equal(["Comptable", "Directrice"], (await db.QueryAsync<string>("""
+                SELECT edge.title FROM read_model.graph_edge AS edge
+                WHERE read_model.ordinary_graph_edge_is_public(edge) ORDER BY 1
+                """)).ToArray());
+            foreach (var (index, survivor) in new[] { (0, "Comptable"), (1, "Directrice") })
+            {
+                await using var tx = await db.BeginTransactionAsync();
+                await db.ExecuteAsync("""
+                    INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'document', @proof)
+                    """, new { Kind, Proof = proofs[index] }, tx);
+                Assert.Equal(survivor, Assert.Single(await db.QueryAsync<string>("SELECT title FROM read_model.position", transaction: tx)));
+                Assert.Equal(survivor, Assert.Single(await db.QueryAsync<string>("""
+                    SELECT title FROM read_model.graph_edge e WHERE read_model.ordinary_graph_edge_is_public(e)
+                    """, transaction: tx)));
+                await tx.RollbackAsync();
+            }
+            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "document",
+                "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf", token);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge"));
+        });
+
+    [PostgreSqlFact]
+    public Task AnExerciseGainsAndLosesDatedMandateEvidenceWithTheReadingThatProvesIt() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var token = CancellationToken.None;
+            var reader = new HatvpMobilityOpinionEnrichment(dataSource);
+            string? datedProof = null, monthProof = null;
+            byte[]? original = null;
+            for (var generation = 1; generation <= 4; generation++)
+            {
+                var (key, attempt, _, bytes, approval) = await ArchiveAsync(db, generation, "Directrice", originalPdf: original, dated: true);
+                if (generation == 2)
+                    datedProof = $"{key}:responses:{attempt:N}";
+                if (generation == 4)
+                    monthProof = $"{key}:responses:{attempt:N}";
+                original = bytes;
+                var claim = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync(Kind, token, key));
+                var capture = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
+                    await reader.ReadArchivedAsync(claim, approval.DocumentSha256, token));
+                var accepted = Assert.IsType<SnapshotResult>(await reader.AcceptAsync(claim, approval, capture, bytes, token));
+                await new IdentityProjection(dataSource).ProjectAsync(
+                    ObservationBatchAccepted.Create(accepted.BatchId!.Value, Kind, accepted.Revision), token);
+                Assert.Equal(generation == 1 ? null : "2020-03-01", Assert.Single(await db.QueryAsync<string?>(
+                    "SELECT effective_from::text FROM read_model.position")));
+                Assert.Equal(generation == 1 ? 0 : 1, await db.ExecuteScalarAsync<int>(
+                    "SELECT count(*) FROM knowledge.mandate_input WHERE basis = 'Exercise'"));
+            }
+            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "document", datedProof!, token);
+            Assert.True(await new IdentityProjection(dataSource).RebuildAsync(Kind, token));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.mandate_input"));
+            Assert.Equal("2020-03-01", Assert.Single(await db.QueryAsync<string>(
+                "SELECT effective_from::text FROM read_model.position")));
+            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "document", monthProof!, token);
+            Assert.True(Assert.Single(await db.QueryAsync<bool>(
+                "SELECT effective_from IS NULL AND effective_to IS NULL FROM read_model.position")));
+            Assert.True(Assert.Single(await db.QueryAsync<bool>("""
+                SELECT effective_from IS NULL FROM read_model.graph_edge e WHERE read_model.ordinary_graph_edge_is_public(e)
+                """)));
+        });
 
     [PostgreSqlFact]
     public Task OnlyTheLatestCorrectionCanReplaceThePublishedOpinion() =>
@@ -250,10 +461,18 @@ public sealed class ArchivedMobilityTests
 
             async Task Publish(int generation, string title)
             {
-                var (key, _, _, bytes, approval) = await ArchiveAsync(db, generation, title);
+                var (key, _, _, bytes, approval) = await ArchiveAsync(db, generation, title, omitProject: generation > 1);
                 var claim = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, key));
                 var capture = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
                     await reader.ReadArchivedAsync(claim, approval.DocumentSha256, token));
+                if (generation > 1)
+                {
+                    Assert.Null(await reader.AcceptAsync(claim, approval, capture, bytes, token));
+                    var previous = await db.QuerySingleAsync<string>("""
+                        SELECT o.external_id FROM read_model.position p JOIN ingestion.observation o ON o.id = p.observation_id
+                        """);
+                    approval = approval with { Exercises = [approval.Exercises[0] with { Replaces = previous }] };
+                }
                 var accepted = Assert.IsType<SnapshotResult>(await reader.AcceptAsync(claim, approval, capture, bytes, token));
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, Kind, accepted.Revision), token);
                 Assert.Equal(title, await db.QuerySingleAsync<string>("""
@@ -268,7 +487,7 @@ public sealed class ArchivedMobilityTests
                 INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id)
                 SELECT observation_id, 'observation', @composite FROM read_model.position
                 """, new { composite });
-            var pending = await ArchiveAsync(db, 2, "Responsable", omitProject: true);
+            var pending = await ArchiveAsync(db, 2, "Responsable", omitExercise: true);
             var old = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, pending.Key));
             var late = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
                 await reader.ReadArchivedAsync(old, pending.Approval.DocumentSha256, token));
@@ -391,7 +610,18 @@ public sealed class ArchivedMobilityTests
                 await transaction.RollbackAsync();
             }
 
+            var reading = await db.QuerySingleAsync<long>("""
+                INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256, analysis_input)
+                SELECT d.source, @Kind || ':' || @requestKey, 'reading:1', d.producer, d.title, d.url, d.license, now(), d.sha256,
+                       jsonb_build_object('Contract', 'document-v1', 'CatalogueKey', @requestKey, 'CatalogueSha256', repeat('a', 64),
+                                          'Passages', jsonb_build_array('Extrait'),
+                                          'Aliases', '[]'::jsonb, 'Groups', '[]'::jsonb)
+                FROM ingestion.document d JOIN ingestion.batch b ON b.document_id = d.id WHERE b.id = @batch
+                RETURNING id
+                """, new { Kind, requestKey, batch });
             await new SnapshotStore(dataSource).WithdrawAsync("ethics", "observation", LegacyKey, token);
+            Assert.True(await db.QuerySingleAsync<bool>(
+                "SELECT analysis_input IS NULL FROM ingestion.document WHERE id = @reading", new { reading }));
             Assert.False(await new IdentityProjection(dataSource).RebuildAsync(Kind, token));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge"));
             Assert.Null(await reader.FindAdmissionAsync(requestKey, approval, token));

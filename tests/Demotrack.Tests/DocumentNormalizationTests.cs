@@ -22,6 +22,18 @@ public sealed class DocumentNormalizationTests
     }
 
     [Fact]
+    public void LineWrappingDoesNotSplitAFieldButDistinctCitationsDo()
+    {
+        const string quote = "directrice\n  générale depuis le 14\nmars 2020 au Conseil";
+        RawFact[] raw = [new("Fonction", [new(1, quote), new(1, "des Arts")])];
+        var proposed = new NormalizedFact(1, Fonction: "directrice générale", Organisme: "Conseil des Arts",
+            Debut: new("14 mars 2020", "2020-03-14"));
+
+        Assert.Equal(proposed with { Organisme = null }, Assert.Single(DocumentNormalization.Check([proposed], raw)));
+        Assert.Equal(quote, raw[0].Citations[0].Quote);
+    }
+
+    [Fact]
     public void AQuoteCannotCutOffADigitOrPartOfARole()
     {
         RawFact[] raw = [new("Fonction", [new(1, "vice-présidente le 14 mars 2020")])];
