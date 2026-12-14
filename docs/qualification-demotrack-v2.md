@@ -613,3 +613,20 @@ Le retrait individuel laisse cinq fonctions sur six, efface capture, requête et
 **Décision.** Pas de bascule. Retirer seulement la sixième fonction de la réponse archivée laisse toutes les lignes présentes. Le décodeur v5 accepte alors cinq fonctions. Le contrôle de couverture de la ligne ne garantit donc pas la conservation de chaque fait. L’essai ne démontre aucun gain sur une formulation indépendante. Conserver les producteurs actuels. La reprise [18.08-16](parite-fonctionnelle.md) doit aussi protéger l’édition licite en cas de réponse partielle.
 
 Du parent de `0978999` à `76a62e0`, le périmètre C# du connecteur, du mapping, des observations, de l’analyse et du client Responses passe de 1 069 à 1 598 lignes. Avec l’ingestion partagée, la projection et la lecture, 17 783 à 18 474 lignes, 86 à 88 classes, 146 à 157 enregistrements, deux interfaces et cinq types suffixés `Rule`. Ces références ont des capacités différentes. Le diff produit de cette expérience est nul et aucune économie à parité n’est créditée.
+
+## 18.03 · Départ d’un dirigeant dans les annonces du BODACC
+
+### Périmètre fixé avant le rejeu
+
+Dans une mention d’administration de personne morale, le titulaire quitte-t-il la fonction indiquée ? Contrôler le rôle et la société. Une mention, une nomination du successeur et une date de modification ne prouvent pas le départ du titulaire. Le jour de parution ne donne pas une date d’effet. Exiger une citation rattachée à l’avis et la concordance du SIREN inscrit au registre et dans la personne morale. Aucun rapprochement sur le seul libellé.
+
+| DILA, BODACC, fichiers du rejeu local | SHA-256 |
+|---|---|
+| Sept avis bruts, dont le départ visé | `2a0f796012808a16aae430163e7c23e51ca9da530a71042f509bb51f33b5890d` |
+| Annotations des sept avis | `f12d72836cf688a37036576b6f883a00639e7857c3357e027280ad2c58114641` |
+| Quatre autres extraits annotés dont une succession | `e96690f0bf624d0eb2d81748eef7bf4ffa15e7e76f35a9b786551cca8cd46461` |
+| Réponse du contrôle distinct sur les deux mandats corroborés | `490041fd48cd91e00f9711e8f087b8a43797bc2776aa9f2345a56c6a003699f8` |
+
+Comparer la vérification locale à titulaire et rôle fournis et les extractions Sol archivées. Les résultats historiques sont connus. Les onze premiers avis ont servi au développement. Les quatre extraits seuls ne permettent aucune admission d’entreprise. Les trois avis du dernier contrôle sont disjoints et réservent les rapprochements déjà qualifiés. Distinguer vérification, proposition, confirmation par deux annonces distinctes et preuve servie. Compter une fois chaque titulaire par rôle, société, modalité et période. Contrôler la rectification, la course avec une réponse tardive, la conservation de la preuve encore suffisante et le retour depuis les observations persistées.
+
+Les références sont `704c9b3` pour la vérification locale et `76a62e0` après `5a01eb1` et `dc96e3f` pour l’analyse et l’admission historiques. Aucun transfert, aucun nouveau jugement d’identité. Exiger un gain public exact sur des pièces indépendantes, une réduction de complexité, zéro confusion de rôle, d’identité ou de société et le respect des retraits. À défaut, conserver les traitements actuels et reprendre les capacités de [S38](parite/sources.md#s38) en 18.08-27.
