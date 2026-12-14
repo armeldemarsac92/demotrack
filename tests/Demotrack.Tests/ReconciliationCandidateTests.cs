@@ -187,6 +187,55 @@ public sealed class ReconciliationCandidateTests
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.mandate_identity"));
         });
 
+    [PostgreSqlFact]
+    public Task LeSigleNeTransferePasLeMandatALaFiliale() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string parent = "siren:123456782";
+            const string subsidiary = "siren:987654324";
+            OrganizationObservation Unit(string key, string name, string siren, SirenEvidence proof) => new(
+                Evidence(key), key, name, "legal_unit", "private", null, [], [siren], null, proof);
+
+            await Publish(dataSource, "directory",
+            [
+                Unit("parent", "Ateliers réunis", parent, SirenEvidence.Register) with { FormerNames = ["Atelier Réuni", "AR"] },
+                Unit("subsidiary", "AR Services", subsidiary, SirenEvidence.Register)
+            ]);
+            await Publish(dataSource, "announcement",
+            [
+                Unit("mandant", "Atelier Réuni", parent, SirenEvidence.Attestation),
+                new PersonObservation(Evidence("director"), "p", "Alex", "Exemple"),
+                new PositionObservation(Evidence("office"), "p", "mandant", "Dirigeant", "mandate", "unknown")
+            ]);
+            const string sentence = "AR Services, filiale du groupe AR";
+            await Publish(dataSource, "employer",
+            [
+                new OrganizationObservation(Evidence("group") with { Locator = sentence },
+                    "group", "AR", "legal_unit", "private", null, [], []),
+                new OrganizationObservation(Evidence("company") with { Locator = sentence },
+                    "company", "AR Services", "legal_unit", "private", null, [], [])
+            ]);
+
+            var first = Assert.Single(await Select(db, "mandant", "organization"));
+            var second = Assert.Single(await Select(db, "subsidiary", "organization"));
+            Assert.Equal("official", first.Outcome);
+            Assert.Equal("official", second.Outcome);
+            Assert.NotEqual(first.Member, second.Member);
+            Assert.Equal(new Match("candidate", subsidiary), Assert.Single(await Select(db, "company", "organization")));
+            Assert.Equal(new Match("candidate", parent), Assert.Single(await Select(db, "group", "organization")));
+
+            Task<string> Mandant() => db.QuerySingleAsync<string>("""
+                SELECT organization.source_entity_id FROM read_model.position AS position
+                JOIN read_model.identity AS organization ON organization.entity_id = position.organization_id
+                """);
+            Assert.Equal("mandant", await Mandant());
+            await new SnapshotStore(dataSource).WithdrawAsync("employer", "document", "employer", default);
+            Assert.Empty(await Select(db, "company", "organization"));
+            Assert.Equal(first, Assert.Single(await Select(db, "mandant", "organization")));
+            Assert.Equal(second, Assert.Single(await Select(db, "subsidiary", "organization")));
+            Assert.Equal("mandant", await Mandant());
+        });
+
     private static readonly DateOnly Day = new(2026, 1, 1);
     private static ObservationEvidence Evidence(string id) => new(id, "page 1", "official_record", Day, []);
 

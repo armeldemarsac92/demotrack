@@ -423,3 +423,60 @@ La recherche privée indépendante sur T19 part aussi des deux extractions avant
 Sur le premier exercice, les renvois à la version numérotée couvrent titulaire, rôle, organisme et deux bornes de précision jour. Le projet reste privé. Les deux libellés de la question correspondent au rôle extrait et à l’acte, après séparation du complément de cabinet déjà vérifié. Ôter le localisateur de la signature fait échouer le contrôle documentaire. L’extraction reste sans admission indépendante sur le pilote. Le stock conserve ses six arêtes de position, avec les reçus de leurs cinq éditions. Aucune des six paires examinées n’a de confirmation nominale. Aucun lien d’identité induit par le vocabulaire. Il n’y a pas d’identité nouvellement confirmée dont on puisse mesurer la précision.
 
 La réponse p10 de T19, 0,029588 USD, est déjà comptée en 03.03. Sa question coûtait 0,0000347 USD. Les 28 questions unitaires toutes séries confondues totalisent 0,0009271 USD. Aucun nouvel envoi ou débit. Le jugement supplémentaire ne fait gagner aucune arête, sans perte d’arête existante. Les deux variantes de jugement restent hors du moteur. La normalisation commune et ses appelants sont inchangés. Aucun ajout de client, de file ou de table. Le trajet C# mesuré en [06](https://github.com/armeldemarsac92/demotrack/pull/99#issuecomment-7685111308) reste à 3 139 lignes, dont 2 841 non vides, 20 classes, 50 records, zéro port et zéro règle nommée. Les 407 lignes des trois fichiers historiques `ConceptDecisionEnrichment`, `ConceptDecisionStore` et `ConceptDecisionsClient` ne sont pas importées. Elles n’étaient pas présentes dans la base de cette branche.
+
+## 11.01 · Preuve intersources
+
+La [première tentative](https://github.com/armeldemarsac92/demotrack/pull/104) sur `0794a90` a retrouvé 0 des 82 pistes du conseil régional et 0 des 2 biographies de l’audition. La [correction séparée](https://github.com/armeldemarsac92/demotrack/pull/105#issuecomment-7687505574) a remplacé la recherche par nom complet et identifiant local dans ces cas. Reprise depuis `9d485a2` avec une deuxième région, réservée avant le changement. Les droits, les règles de confirmation et les preuves exigées restent inchangés.
+
+### Deux annuaires en qualification privée
+
+Le test `RegionalDirectoryTests` lit les deux exports hors dépôt depuis le répertoire `DEMOTRACK_TEST_REGIONAL_CSV` avec une base isolée fournie par `DEMOTRACK_TEST_ANALYSIS_POSTGRES`. Il vérifie l’empreinte avant décodage. Une ligne donne un titulaire et une fonction, avec son orthographe, sa période, le conseil, l’édition et le numéro de ligne. Aucune reprise d’appartenance politique, de date de naissance, de coordonnées ni d’identifiant fondé sur ces données.
+
+- `regional.csv` désigne [l’édition bretonne de 02](https://www.data.gouv.fr/api/1/datasets/r/08c9533c-474f-45b9-9684-1fbedcd6b681). Le [RNE du 2 décembre 2020 archivé par Regards Citoyens](https://raw.githubusercontent.com/regardscitoyens/rne-history/0b5efe1fb2f76a06ae5e3549a205d71f53c9f618/4-rne-cr.txt) a pour SHA-256 `ebce0fcac66bbe43cd72d4ac8fd2ef13301c2fde051fbc1f0621a08ab3c9c74a`. La comparaison porte sur les 83 lignes de cette région. La date de début dans le CSV est au mois.
+- `independent.csv` désigne [l’export](https://www.data.gouv.fr/api/1/datasets/r/226b9614-b54d-4b7f-bc18-613198f059dd) de la [Région des Pays de la Loire](https://www.data.gouv.fr/datasets/elus-au-conseil-regional-des-pays-de-la-loire-2021), édition du 14 octobre 2026, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), 57 132 octets, SHA-256 `7e42ae5ac9aea129f89a4aa1586d6fd890024ebaddc3df18d18536ebeea82347`. Le [dictionnaire régional](https://data.paysdelaloire.fr/api/explore/v2.1/catalog/datasets/elus-au-conseil-regional-des-pays-de-la-loire-test-maj) distingue élection et prise de fonction dans le rôle actuel. L’[installation le 2 juillet 2021](https://www.paysdelaloire.fr/sites/default/files/2021-07/dp_21-07-02_region_seance-installation.pdf) est une troisième date. Les 90 mandats du [RNE](https://www.data.gouv.fr/datasets/repertoire-national-des-elus-1/) proviennent de l’édition du stock observée le 9 décembre 2026, SHA-256 `d873b350a37f62c8763aa44a43a2cbfe751085271d17ed13ef9ae255e2ded086`.
+
+Les cibles sont comptées sur les lignes sources avant lecture des candidats. L’égalité des nom et prénom normalisés au sein du même conseil définit ici une piste exacte. Elle ne confirme jamais seule une identité.
+
+| Conseil | Lignes lues et fonctions servies | Titulaires avec piste exacte | Rappel des pistes exactes à 20 | Autres pistes renvoyées | Épisodes corroborés |
+|---|---:|---:|---:|---:|---:|
+| Bretagne | 82/82 | 81/82 | 82/82 | 0 | 0 |
+| Pays de la Loire | 93/93 | 85/93 | 85/85 | 0 | 0 |
+
+La Bretagne a un doublon côté RNE, un titulaire sans piste et deux écarts de mois. Aux Pays de la Loire, trois pistes incertaines sont manquées, dont un prénom de sept lettres différant d’une lettre et deux patronymes partiellement communs avec le même prénom. Rappel élargi de 85/88, soit 96,6 %, en les comptant toutes. Cinq lignes restent sans piste. Ce décompte exploratoire ne modifie aucun seuil. Pour les 85 paires exactes, la date du rôle diffère du début du mandat dans le RNE. Aucune date substituée, aucune conclusion d’unicité ni de continuité.
+
+Sur base vierge et schéma historique, mêmes nombres de pistes et mêmes abstentions. Sur l’API de qualification du schéma long, 175/175 lignes du CSV retrouvées une fois par titulaire, rôle, organisme, modalité et période. Comparaison HTTP du titulaire, du rôle, des dates et du condensat avec les octets réservés. Ouverture des références de première et dernière lignes de chaque liste. Retrait d’une ligne ligérienne puis reconstruction, 92 + 82 fonctions subsistent et l’ancienne référence renvoie 404.
+
+### Trois parcours annotés
+
+| Pièces privées | Résultat et preuve du réexamen |
+|---|---|
+| JORF individuel signé et avis de mobilité, même titulaire, cabinet et prise d’effet le 12 mars. L’avis atteste une période close, sans renvoi à l’article. | « Directrice du cabinet » et « directeur de cabinet » donnent une identité et un épisode, avec deux citations ouvertes par HTTP. La copie de la même pièce seule donne zéro lien. Après son retrait le soutien indépendant subsiste. Un homonyme suspend le lien, son retrait le rétablit. Corriger la ligne nominative laisse deux fonctions sources sans rapprochement. Deux connexions bloquées simultanément sur le verrou de projection confirment la concurrence. Le calcul tardif et la reconstruction ne rétablissent pas le lien. |
+| Annuaire, mandat BODACC dans S1 et publication « AR Services, filiale du groupe AR » | Seul le registre donne S2. La publication ne porte aucun numéro. Son nom « AR Services » donne une piste vers S2 et le sigle une piste vers S1 par le nom d’usage. Deux référents officiels distincts, un seul mandat chez S1. La filiation orientée reste une assertion ouverte dans la citation, le parent n’étant pas établi par le seul sigle. Après retrait de la publication, les deux preuves légales subsistent et ce mandat reste chez S1. Aucune arête de filiation créée. |
+| Audition de « C. Exemple » et deux biographies | Deux notices publiques rattachent chacune les mentions d’une personne et de l’institut au même enregistrement. Deux pistes, aucune identité confirmée. L’audition et la mission sans date restent distinctes. Le projet reste privé, sa référence répond 404. Le retrait du projet conserve les pistes. Retirer la mention publique d’institut de la première notice laisse l’autre piste. |
+
+Ces observations évaluent la décision après extraction. Elles ne mesurent pas la qualité d’un nouveau lecteur. La qualification des formulations et les abstentions du jugement statistique restent celles de 07. Les contrôles incluent le millier d’attestations, deux registres incompatibles, 21 puis 20 cibles distinctes et les épisodes du même titulaire. Aucun emploi fabriqué, aucun faux lien observé, aucune preuve restreinte servie, aucun appel IA. La comparaison des [preuves datées](https://github.com/armeldemarsac92/demotrack/pull/101#issuecomment-7686026825) conserve 31/31 cabinets, les six refus et 182/182 mandats sans les 17 jours discordants. Les retraits n’entraînent aucun travail distant.
+
+Sur la copie protégée, deux dossiers de carrière ont chacun deux liens. Chaque lien cite neuf éléments, huit observations et cinq éditions distinctes. L’article et la signature utilisent la même observation. Dans une transaction annulée, retirer l’édition employeur du premier dossier par ordre d’empreinte retire ses deux liens. Les deux liens de l’autre dossier restent. Dans chacun, la fonction de cabinet, la décision de nomination et le lien nominal subsistent. L’annulation restitue les quatre liens. Ces cas historiques ne sont pas comptés comme découvertes.
+
+### Trois découvertes non ciblées
+
+Le [travailleur de 09](https://github.com/armeldemarsac92/demotrack/pull/102#issuecomment-7686561709) a reçu les trois premières demandes arrivées à échéance du répertoire des représentants d’intérêts, priorité 20, sans bail, résultat, retrait ou unité locale, dans l’ordre échéance puis clé. Aucun choix nominatif. La déclaration HATVP porte le SHA-256 `a659a5dc1cf9bf5d726da6a0ccdd935e0f76ef6ff7bf22796140a58fb9d766b3`. Chaque ligne identifie l’emplacement exact par empreinte de son localisateur UTF-8 et l’édition de la réponse Annuaire par ses octets.
+
+| Révision reçue | SHA-256 du localisateur de la déclaration | SHA-256 de la réponse Annuaire |
+|---|---|---|
+| R1 | `cb20c18a7616a4fcd53c380d4d99b4b20841e9e15dd691eed6e61b60e07a7e0c` | `39d47bb674e16172e10054b1f1555098231ec642c39c0ff894560f9576dc584a` |
+| R2 | `ba49a7d46c240743058b3619f8e96a872c66379b21631fd1c80b1410913f0981` | `5b283b68260769449fc5bf4b0fb78a18e4bb99a45626a514f04e35f1ebdd6a76` |
+| R3 | `8f0bdca8a6c38ad6ba40b24f7d66b0356d7752795607d18b7fcb982548b84291` | `7211a05ac61ec2617bbd757dd6eb3e74e6ae7dd5a4b7c6684787f239be433f20` |
+
+Pour chaque ligne, le journal relie la demande à l’admission du répertoire. La réponse, le lot et l’événement partagent la transaction d’acceptation. Le rapprochement `exact_legal_unit_siren` version 1 et le reçu partagent celle de projection. Les trois numéros vérifiés et les droits des deux pièces concordent. Les trois identités d’unité légale sont confirmées, aucune erreur observée sur ces trois cas. Les six lectures des deux extrémités et les douze ouvertures de preuves répondent 200 avec les éditions et les citations attendues. Les trois appels réels ont eu lieu en 09. La reprise réutilise les trois captures exactes sans réinterroger l’Annuaire, sans nouvel appel au rejeu, à la lecture ou à la reconstruction. Les anciennes confirmations sans événement d’origine sont exclues.
+
+### Périmètre du code
+
+Même trajet C# qu’en [10](https://github.com/armeldemarsac92/demotrack/pull/103#issuecomment-7686972954), collecteurs concernés et code partagé comptés une fois. Les chemins de la branche historique et ceux intégrés n’ont pas la même couverture fonctionnelle.
+
+| État | Fichiers | Lignes | Non vides | Classes | Records | Ports | Types de règle | Regex générées |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Référence historique `76a62e0` | 81 | 21 263 | 19 236 | 96 | 204 | 2 | 5 | 93 |
+| Après correction `9d485a2` et après les deux producteurs privés | 33 | 5 495 | 4 874 | 30 | 64 | 0 | 0 | 73 |
+
+Zéro nouveau branchement dans le moteur, zéro fichier de production modifié en 11.01. Les deux imports sont inscrits uniquement dans le test local. L’ancienne sélection par clé locale seule a été remplacée dans la migration 393, sans deuxième résolveur. La différence avec la branche historique ne représente pas des suppressions dans cette PR. Aucun changement de publication. La décision sur le lecteur de mobilité reste à prendre en 11.02.
