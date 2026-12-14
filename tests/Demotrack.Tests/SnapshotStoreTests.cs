@@ -247,6 +247,88 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task PeopleDirectoryIncludesSomeoneWithoutAPositionAndLinksToTheHoldersPositions() =>
+        WithDatabase(async (dataSource, _) =>
+        {
+            var edition = Edition(1, 'a');
+            var person = edition.Observations.OfType<PersonObservation>().Single();
+            var unassigned = person with
+            {
+                Evidence = person.Evidence with { ExternalId = "unassigned" },
+                SourceEntityId = "u",
+                GivenName = "Alex",
+                FamilyName = "Cas"
+            };
+            var store = new SnapshotStore(dataSource);
+            var result = await store.AcceptAsync(edition with { Observations = [.. edition.Observations, unassigned] }, default);
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string path = "/api/canonical/directory?kind=person&limit=1";
+            var first = await http.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal("Alex Cas", Assert.Single(first.GetProperty("items").EnumerateArray()).GetProperty("name").GetString());
+
+            var next = first.GetProperty("next").GetString()!;
+            var last = await http.GetFromJsonAsync<JsonElement>($"{path}&after={Uri.EscapeDataString(next)}");
+            var numbered = await http.GetFromJsonAsync<JsonElement>($"{path}&page=2");
+            Assert.True(JsonElement.DeepEquals(last, numbered));
+            var holder = Assert.Single(last.GetProperty("items").EnumerateArray());
+            Assert.Equal("Camille Exemple", holder.GetProperty("name").GetString());
+            Assert.Equal(JsonValueKind.Null, last.GetProperty("next").ValueKind);
+
+            var id = holder.GetProperty("id").GetGuid();
+            var permalink = await http.GetFromJsonAsync<JsonElement>("/api/canonical/entities/resolve?kind=person&sourceId=p");
+            Assert.Equal(id, permalink.GetProperty("id").GetGuid());
+            var functions = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{id}/positions");
+            Assert.Equal("Direction", Assert.Single(functions.GetProperty("items").EnumerateArray()).GetProperty("title").GetString());
+        });
+
+    [PostgreSqlFact]
+    public Task ChronologySkipsWithdrawnPositionsAndPaginatesDistinctObservationsWithTheSameDates() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var edition = Edition(1, 'a');
+            var undated = edition.Observations.OfType<PositionObservation>().Single();
+            var recent = undated with { Evidence = undated.Evidence with { ExternalId = "recent" }, EffectiveFrom = new DateOnly(2025, 12, 1) };
+            var tied = recent with { Evidence = recent.Evidence with { ExternalId = "tied-a", ObservedOn = new DateOnly(2025, 12, 31) } };
+            var corroborating = tied with { Evidence = tied.Evidence with { ExternalId = "tied-b" } };
+            var withdrawn = recent with { Evidence = recent.Evidence with { ExternalId = "withdrawn" }, EffectiveFrom = new DateOnly(2025, 12, 15) };
+            var store = new SnapshotStore(dataSource);
+            var result = await store.AcceptAsync(edition with
+            {
+                Observations = [.. edition.Observations, recent, tied, corroborating, withdrawn],
+                Received = 5
+            }, default);
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+            var roles = (await db.QueryAsync<(long Id, Guid Person, Guid Organization, string Key)>("""
+                SELECT observation_id, person_id, organization_id, external_id FROM read_model.position ORDER BY observation_id DESC
+                """)).AsList();
+            var tiedIds = roles.Where(row => row.Key is "tied-a" or "tied-b").Select(row => row.Id).ToArray();
+            await store.WithdrawAsync(edition.Source, "observation", withdrawn.Evidence.ExternalId, default);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            foreach (var id in new[] { roles[0].Person, roles[0].Organization })
+            {
+                var path = $"/api/canonical/entities/{id}/chronology?limit=2";
+                var first = await http.GetFromJsonAsync<JsonElement>(path);
+                Assert.Equal([roles.Single(row => row.Key == "recent").Id, tiedIds[0]],
+                    first.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("evidenceId").GetInt64()));
+                var next = first.GetProperty("next").GetString()!;
+                Assert.Equal($"2025-12-01/2025-12-31/{tiedIds[0]}", next);
+                var last = await http.GetFromJsonAsync<JsonElement>($"{path}&after={Uri.EscapeDataString(next)}");
+                var numbered = await http.GetFromJsonAsync<JsonElement>($"{path}&page=2");
+                Assert.True(JsonElement.DeepEquals(last, numbered));
+                Assert.Equal([tiedIds[1], roles.Single(row => row.Key == "role").Id],
+                    last.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("evidenceId").GetInt64()));
+                Assert.Equal(JsonValueKind.Null, last.GetProperty("next").ValueKind);
+            }
+        });
+
+    [PostgreSqlFact]
     public Task NeighborsSkipWithdrawnEdgesBeforePaginationAndKeepTheirDirection() =>
         WithDatabase(async (dataSource, db) =>
         {

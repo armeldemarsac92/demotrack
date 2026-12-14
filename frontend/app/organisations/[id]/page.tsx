@@ -1,15 +1,15 @@
 import { ArrowUpRight } from "lucide-react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { cache, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { CanonicalFunctions } from "@/components/canonical-functions";
 import { CanonicalHierarchy } from "@/components/canonical-hierarchy";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
-import { type CanonicalEntity, entityPath, externalLink, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment, readParam, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
-import { readCanonicalDirectory } from "@/lib/canonical-directory";
+import { type CanonicalEntity, entityPath, externalLink, readEntitySegment, readParam, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
 import { canonicalCursor } from "@/lib/canonical-graph";
 import { formatDate } from "@/lib/format";
+import { readProfileEntity } from "@/lib/profile-reads";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
 
@@ -20,28 +20,17 @@ const organizationSectorLabels = {
   mixed: "Économie mixte",
 };
 
-const readOrganization = cache(async (id: string) => {
-  if (isCanonicalEntityId(id)) {
-    const organization = await readCanonicalEntity(id);
-    if (organization) return organization.kind === "organization" ? { canonical: organization } : null;
-    const directory = await readCanonicalDirectory("organization", "roots", 1).catch(() => undefined);
-    if (directory !== null) return null;
-  }
-  const organization = await getApi<Organization>(`/api/organizations/${encodeURIComponent(id)}`);
-  return organization ? { legacy: organization } : null;
-});
-
 export async function generateMetadata({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) return { title: "Organisation" };
-  const result = await readOrganization(id).catch(() => null);
+  const result = await readProfileEntity(id, "organization").catch(() => null);
   return { title: result?.canonical?.name ?? result?.legacy?.name ?? "Organisation" };
 }
 
 export default async function OrganizationPage({ params, searchParams }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
-  const result = await readOrganization(id);
+  const result = await readProfileEntity(id, "organization");
   if (!result) notFound();
   if (result.canonical) {
     const query = await searchParams;
@@ -145,7 +134,7 @@ function CanonicalOrganizationProfile({ organization, after, hierarchyAfter }: {
           <section className="profile-section">
             <h2>Fonctions documentées</h2>
             <p><Link className="text-link" href={`${path}/fonctions`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
-            <CanonicalFunctions id={organization.id} path={path} after={after} query={{ hierarchyAfter }} />
+            <CanonicalFunctions entity={organization} path={path} after={after} query={{ hierarchyAfter }} />
           </section>
         </div>
         <div>

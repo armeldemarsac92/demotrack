@@ -91,6 +91,7 @@ export type CanonicalEntity = Entity & {
   license: string;
   locator: string;
   observedOn: string | null;
+  identityState?: string | null;
   organizationKind?: string | null;
   originalType?: string | null;
   acronym?: string | null;
@@ -120,17 +121,22 @@ export type Hearing = { on: string | null };
 
 type CanonicalPosition = {
   evidenceId: number;
+  personId?: string | null;
   personName: string;
   organizationId: string | null;
   organizationName: string | null;
   title: string;
   assertionKind: string;
   temporalStatus: string;
-  hearing?: Hearing;
+  sector?: string | null;
+  temporalConflict?: boolean;
+  hearing?: Hearing | null;
+  affiliationHearingOn?: string | null;
+  publishedOn?: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
-  effectiveFromPrecision: "year" | "month" | "day" | null;
-  effectiveToPrecision: "year" | "month" | "day" | null;
+  effectiveFromPrecision: "year" | "month" | "day" | "second" | null;
+  effectiveToPrecision: "year" | "month" | "day" | "second" | null;
   observedOn: string | null;
   document: string;
   documentUrl: string;
@@ -389,6 +395,18 @@ export function readPositionCursor(query: Query) {
   return /^\d+$/.test(after) && Number.isSafeInteger(Number(after)) ? after : undefined;
 }
 
+export function readChronologyCursor(query: Query) {
+  const after = readParam(query, "after");
+  const parts = /^(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})\/([1-9]\d{0,18})$/.exec(after);
+  if (!parts) return undefined;
+  const [, from, observed, evidenceId] = parts;
+  const validDates = [from, observed].every((day) => {
+    const parsed = new Date(`${day}T00:00:00Z`);
+    return day >= "0001-01-01" && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day;
+  });
+  return validDates && BigInt(evidenceId) <= 9223372036854775807n ? after : undefined;
+}
+
 export const readCanonicalEntity = cache((id: string) =>
   getApi<CanonicalEntity>(`/api/canonical/entities/${encodeURIComponent(id)}`),
 );
@@ -397,6 +415,13 @@ export function readCanonicalPositions(id: string, after?: string) {
   return getApi<{ items: CanonicalPosition[]; next: number | null }>(withQuery(
     `/api/canonical/entities/${encodeURIComponent(id)}/positions`,
     { after },
+  ));
+}
+
+export function readCanonicalChronology(id: string, after?: string, page?: number) {
+  return getApi<{ items: CanonicalPosition[]; next: string | null }>(withQuery(
+    `/api/canonical/entities/${encodeURIComponent(id)}/chronology`,
+    { limit: 24, after, page },
   ));
 }
 

@@ -1,4 +1,4 @@
-import { getApi, isCanonicalEntityId, withQuery, type Entity, type Kind } from "@/lib/api";
+import { getApi, isCanonicalEntityId, MAX_PAGE, readApi, readPage, readParam, withQuery, type Entity, type Kind, type Paged, type Query } from "@/lib/api";
 
 export type DirectoryView = "roots" | "all";
 
@@ -13,4 +13,28 @@ export function directoryCursor(value: string, scope: DirectoryView | "person") 
 
 export function readCanonicalDirectory(kind: Kind, view?: DirectoryView, limit = 24, pagination: DirectoryPagination = {}) {
   return getApi<DirectoryPage>(withQuery("/api/canonical/directory", { kind, view, limit, ...pagination }));
+}
+
+export function readDirectoryPagination(query: Query, scope: DirectoryView | "person") {
+  const rawCursor = readParam(query, "after");
+  const after = directoryCursor(rawCursor, scope);
+  const page = !rawCursor && readParam(query, "page") ? readPage(query) : undefined;
+  const position = Number(readParam(query, "position"));
+  const validPosition = Number.isSafeInteger(position) && position > 1 && position <= MAX_PAGE;
+  const cursorPage = after ? (validPosition ? position : undefined) : 1;
+  return { after, page, cursorPage };
+}
+
+export async function readDirectoryWithLegacy(scope: DirectoryView | "person", after?: string, page?: number) {
+  const pageSize = 24;
+  const kind = scope === "person" ? "person" : "organization";
+  const view = scope === "person" ? undefined : scope;
+  const result = await readCanonicalDirectory(kind, view, pageSize, after ? { after } : { page });
+  if (result !== null) {
+    return { ...result, numbered: page === undefined ? null : { page, hasMore: result.next !== null } };
+  }
+  const legacy = await readApi<Paged<Entity>>(withQuery(kind === "person" ? "/api/persons" : "/api/organizations", {
+    page: page ?? 1, pageSize, roots: view === "roots" ? "true" : undefined, source: view ? "dila" : undefined,
+  }));
+  return { items: legacy.items, next: null, numbered: legacy };
 }

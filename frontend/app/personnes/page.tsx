@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { UsersRound } from "lucide-react";
-import { Empty, EntityRows, Pagination } from "@/components/directory";
-import { type Entity, type Paged, type Query, readPage, readApi, withQuery } from "@/lib/api";
+import { CursorPagination, Empty, EntityRows, Pagination } from "@/components/directory";
+import { type Query } from "@/lib/api";
+import { readDirectoryPagination, readDirectoryWithLegacy } from "@/lib/canonical-directory";
 
 export const metadata = { title: "Personnes" };
 
 export default async function PeoplePage({ searchParams }: { searchParams: Promise<Query> }) {
-  const result = await readApi<Paged<Entity>>(withQuery("/api/persons", { page: readPage(await searchParams), pageSize: 24 }));
+  const { after, page, cursorPage } = readDirectoryPagination(await searchParams, "person");
+  const result = await readDirectoryWithLegacy("person", after, page).catch(() => null);
   return (
     <div className="frame standard-page">
       <header className="page-heading">
@@ -19,8 +21,14 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
         <Link className="filter" href="/annuaire?vue=toutes">Toutes les organisations</Link>
         <Link className="filter" href="/personnes" aria-current="page">Les personnes</Link>
       </nav>
-      {result.items.length ? <EntityRows entities={result.items} /> : <Empty>Aucune personne sur cette page.</Empty>}
-      <Pagination result={result} path="/personnes" query={{}} />
+      {!result ? <Empty>L’annuaire est temporairement indisponible.</Empty> : (
+        <>
+          {result.items.length ? <EntityRows entities={result.items} /> : <Empty>Aucune personne sur cette page.</Empty>}
+          {result.numbered
+            ? <Pagination result={result.numbered} path="/personnes" query={{}} />
+            : <CursorPagination path="/personnes" after={after} next={result.next} page={cursorPage} />}
+        </>
+      )}
     </div>
   );
 }

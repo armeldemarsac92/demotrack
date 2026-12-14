@@ -19,6 +19,7 @@ const statusLabels = {
 };
 
 const sectorLabels = { public: "Secteur public", private: "Secteur privé" };
+const canonicalIdentityLabels = { corroborated: "Identité corroborée", provisional: "Identité provisoire" };
 
 export function ProfileHeader({ entity }: { entity: Entity }) {
   return (
@@ -38,12 +39,14 @@ export function ProfileHeader({ entity }: { entity: Entity }) {
 
 export function CanonicalProfileSource({ entity }: { entity: CanonicalEntity }) {
   const documentUrl = externalLink(entity.documentUrl);
+  const identity = entity.identityState === "corroborated" || entity.identityState === "provisional" ? canonicalIdentityLabels[entity.identityState] : null;
 
   return (
     <aside className="profile-sidebar">
       <h2>Source de la fiche</h2>
       <h3>{documentUrl ? <a className="text-link" href={documentUrl}>{entity.document} <ArrowUpRight size={16} aria-hidden="true" /></a> : entity.document}</h3>
       <dl className="metadata">
+        {identity && <div><dt>État du rapprochement</dt><dd>{identity}</dd></div>}
         <div><dt>Producteur</dt><dd>{entity.producer}</dd></div>
         {entity.observedOn && <div><dt>Observation</dt><dd>{formatDate(entity.observedOn)}</dd></div>}
         {entity.documentVersion && <div><dt>Version</dt><dd>{entity.documentVersion}</dd></div>}

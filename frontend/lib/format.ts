@@ -16,6 +16,12 @@ export function formatDate(value?: string | null, precision?: string | null) {
   return /^\d{4}-\d{2}$/.test(value) ? months.format(date) : dates.format(date);
 }
 
+export function formatCivilDate(value?: string | null, precision?: string | null) {
+  const timestamp = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})$/.exec(value ?? "");
+  return timestamp && (precision == null || precision === "second")
+    ? `${formatDate(timestamp[1])} à ${timestamp[2]}` : formatDate(value, precision);
+}
+
 export function normalizeStatus(value: string) {
   return value.trim().replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().replaceAll("_", "-");
 }
