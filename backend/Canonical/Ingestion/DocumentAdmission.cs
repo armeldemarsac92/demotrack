@@ -39,6 +39,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                    (d.analysis_input->'Passages')::text AS "Passages", d.producer AS "Producer",
                    d.external_id AS "ExternalId", d.version AS "Version", d.license AS "License",
                    d.url AS "Url", (d.analysis_input->'Hearing')::text AS "Hearing",
+                   (d.analysis_input->'ReportPage')::text AS "Page",
                    least(d.published_on, (d.collected_at AT TIME ZONE 'Europe/Paris')::date)::text AS "KnownBy"
             FROM knowledge.document_normalized_facts n
             JOIN ingestion.document d ON d.id = n.document_id
@@ -52,6 +53,12 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
               AND (NOT d.analysis_input ? 'Hearing' OR (d.analysis_input->'Aliases') ?& ARRAY[
                   'document:' || d.url, 'document:' || split_part(d.url, '#', 1),
                   'document:' || split_part(d.url, '#', 1) || '#' || (d.analysis_input->'Hearing'->>'Session')])
+              AND (NOT d.analysis_input ? 'ReportPage' OR (
+                  d.version = 'assembly-page:' || (d.analysis_input->'ReportPage'->>'HtmlSha256')
+                  AND (d.analysis_input->'Aliases') ?& ARRAY[
+                      'document:' || d.external_id, 'document:' || d.url, 'document:' || split_part(d.url, '#', 1),
+                      'document:' || (d.analysis_input->'ReportPage'->>'HtmlUrl'),
+                      'document:' || split_part(d.analysis_input->'ReportPage'->>'HtmlUrl', '#', 1)]))
               AND b.reconciliation IS NOT NULL AND b.withdrawn_at IS NULL
             FOR SHARE OF d, b, a, raw
             """, new { document.DocumentId, document.Sha256, document.InputSha256, publication.AttemptId, publication.FactsSha256 }));
@@ -95,6 +102,13 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 publication.SubjectReference != hearing.Reference(capture.Url))
                 return null;
         }
+        var page = capture.Page is null ? null : JsonSerializer.Deserialize<ReportPage>(capture.Page);
+        if (page is not null || source == "assemblee-hearings" || publication.AssertionKind == "hearing_list")
+        {
+            if (source != "assemblee-hearings" || publication.AssertionKind != "hearing_list" || page is null ||
+                publication.OriginalDocument is not { } pdf || !page.Matches(pdf, document.Sha256, capture.Url, passages))
+                return null;
+        }
         var scope = "reading:" + Digest(JsonSerializer.Serialize(new
         {
             source,
@@ -114,6 +128,9 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             if (check is null || !check.Matches(holder, publication.AssertionKind, facts, raw, passages, declarant is not null))
                 continue;
 
+            if (page is not null && !page.Identifies(publication.SubjectReference, raw[facts[check.Index - 1].N - 1], holder, check.Title))
+                continue;
+
             var organization = check.Organization is null ? null : scope + ":organization:" + Digest(check.Organization);
             var fact = scope + ":position:" + Digest(JsonSerializer.Serialize(new
             {
@@ -124,8 +141,10 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             }));
             var key = "support:" + Digest(JsonSerializer.Serialize(new { capture.ExternalId, capture.Version, document.Sha256, fact }));
             var support = new Support(key, fact, organization, check.Title, check.Organization,
-                declarant?.Locator ?? hearing?.Locator ?? "passages " + string.Join(", ", check.Passages.Order()), check.StartsOn, check.EndsOn,
-                hearing is null ? declarant?.Kind : "professional_affiliation", declarant is null ? null : capture.ExternalId, declarant?.Record);
+                declarant?.Locator ?? hearing?.Locator ?? page?.Locator(check.Passages) ?? "passages " + string.Join(", ", check.Passages.Order()),
+                check.StartsOn, check.EndsOn,
+                page is not null ? check.PositionKind : hearing is null ? declarant?.Kind : "professional_affiliation",
+                declarant is null ? page?.HtmlUrl : capture.ExternalId, declarant?.Record);
             var decision = await db.QuerySingleOrDefaultAsync<string>(Command("""
                 WITH review AS (
                     SELECT EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @source AND scope = 'observation'
@@ -164,7 +183,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 check.Index,
                 check.Replaces,
                 origin = declarant?.Origin,
-                aliases = check.Aliases ?? [],
+                aliases = page is null ? check.Aliases ?? [] : (check.Aliases ?? []).Append(capture.ExternalId).ToArray(),
                 payload = JsonSerializer.Serialize(support)
             }));
             if (decision is null or "withdrawn")
@@ -201,7 +220,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             WHERE (source, scope) = (@source, @scope) AND withdrawn_at IS NULL ORDER BY external_id
             """, new { source, scope }))).Select(json => JsonSerializer.Deserialize<Support>(json)!).ToArray();
         ObservationEvidence Evidence(string key, string locator, string? record) =>
-            new(key, locator, hearing is null ? publication.AssertionKind : "official_record", null, [], SourceRecordId: record);
+            new(key, locator, hearing is null && page is null ? publication.AssertionKind : "official_record", null, [], SourceRecordId: record);
         var observations = new List<Observation>
         {
             new PersonObservation(Evidence(person, declarant?.HolderLocator ?? holder, declarant?.HolderRecord), personKey,
@@ -243,7 +262,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
     private sealed record Declaration(string Kind, string Locator, string HolderLocator, string Record, string HolderRecord, long Origin);
 
     private sealed record Capture(string Facts, string Raw, string Passages, string Producer, string ExternalId, string Version,
-        string License, string Url, string? Hearing, string KnownBy);
+        string License, string Url, string? Hearing, string? Page, string KnownBy);
     private sealed record Support(string Key, string Fact, string? OrganizationKey, string Title, string? Organization,
         string Locator, string? StartsOn, string? EndsOn, string? Kind = null, string? Field = null, string? Record = null);
 }

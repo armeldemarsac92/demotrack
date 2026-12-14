@@ -73,6 +73,25 @@ public sealed class PositionVerificationTests
     }
 
     [Fact]
+    public void HearingListKeepsTheProfessionWithoutInventingAnEmployerOrAStartDate()
+    {
+        const string quote = $"{Holder}, économiste.";
+        var row = new RawFact("Profession", [new(1, quote)]);
+        var fact = new NormalizedFact(1, "exercice", "affirme", Holder, "économiste");
+        var approval = new PositionVerification(1, [1], "exercice", "économiste", null, PositionKind: "professional_affiliation");
+        var page = new ReportPage(12, new string('a', 64), "https://example.test/rapport.html#rubrique", [7, 8]);
+
+        Assert.True(page.Identifies(page.HtmlUrl + "@7", row, Holder, approval.Title));
+        Assert.False(page.Identifies(page.HtmlUrl + "@8", row, Holder, approval.Title));
+        var combined = new RawFact("Deux lignes", [new(1, quote), new(2, "Un autre intervenant, juriste.")]);
+        Assert.False(page.Identifies(page.HtmlUrl + "@7", combined, Holder, "juriste"));
+        Assert.True(approval.Matches(Holder, "hearing_list", [fact], [row], [quote]));
+        Assert.False((approval with { Organization = Organization }).Matches(Holder, "hearing_list", [fact], [row], [quote]));
+        Assert.False((approval with { StartsOn = "2024-01-01" }).Matches(Holder, "hearing_list", [fact], [row], [quote]));
+        Assert.False(approval.Matches(Holder, "official_record", [fact], [row], [quote]));
+    }
+
+    [Fact]
     public void ProjectsAndDenialsAreRefusedAndDeclaredPositionsRequireDeclarationEvidence()
     {
         var quote = $"{Holder} se dit {Title} du {Organization}.";

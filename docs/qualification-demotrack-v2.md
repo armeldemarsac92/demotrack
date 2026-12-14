@@ -1147,3 +1147,60 @@ Le second essai récupère les quatre fonctions cumulées, répétées deux fois
 **Preuves.** Le contrôle initial de chaque schéma passe sur 112 lectures des deux API, dont 48 réutilisées via Redis, et 33 pages. Dans Chrome les deux fonctions sont visibles avant la demande de preuves. Deux pièces apparaissent à l’ouverture du détail. Une réponse partielle conserve les soutiens précédents. Retirer un paragraphe ramène les douze soutiens à dix pour les mêmes sept fonctions. Retirer ensuite le compte rendu du 24 mars laisse les deux autres fonctions, purge les quatorze réponses sans soutien et bloque une admission tardive. Les dix anciens liens vers les pièces rendent 404. Reconstruire avec les deux binaires, dont `0bdf87b3`, conserve ces résultats.
 
 Avant le contrôle 425, une substitution locale du lien de preuve en transaction faisait passer la date du 26 au 5 mars. La suppression du lien masquait sa nature d’audition. Les deux manipulations sont refusées après 425. Le retrait autorisé conserve la réattribution aux preuves survivantes. La publication échoue aussi sans l’alias de retrait du compte rendu ou de la séance, ou si la séance est postérieure à la collecte. Les contrôles des seize éditions antérieures restent distincts de cette expérimentation.
+
+## 18.06 · Listes de personnes entendues dans les rapports de l’Assemblée
+
+### Protocole avant les appels
+
+Départ `59bd9602`. Reprendre les listes d’auditions, y compris les intertitres et l’annexe numérotée. Limiter la question aux fonctions et organismes explicitement cités et à leurs pages. Dépôt, publication et audition sont distincts. Aucune durée d’emploi ni identité officielle ne découle de la liste. La collecte S33 reste en 18.08-44.
+
+| Rapport du producteur, HTML et PDF | Page physique | Passages déjà autorisés | Personnes | Fonctions de référence | Positions en V2 |
+|---|---:|---:|---:|---:|---:|
+| [3547, annexe II](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3547.html#_Toc256000025) · [PDF](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3547.pdf#page=45) | 45/47 | 8 | 6 | 6 | 6 |
+| [3540, contrôle](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3540.html#_Toc256000015) · [PDF](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3540.pdf#page=43) | 43/49 | 4 | 2 | 2 | 2 |
+| [3536, contrôle](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3536.html#_Toc256000008) · [PDF](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3536.pdf#page=45) | 45/45 | 15 | 11 | 14 | 12 |
+
+**Couverture vérifiée.** Les trois HTML téléchargés ont exactement les empreintes antérieures. Les paragraphes et intertitres se retrouvent dans les deux formats et dans les entrées archivées. Le bilan historique appelle la liste du 3547 « annexe 1 ». La page 45 et le sommaire indiquent II. Les pages 46 du 3547 et 44 du 3540 sont blanches. La contribution écrite séparée du 3536 est exclue. Les deux écarts d’entrée constatés en 18.04-d06 concernent `RAPPANR5L17B3291-tIII-a16` et `RAPPANR5L17B0629`, hors essai. Aucune réutilisation de ces deux entrées.
+
+| Rapport | SHA-256 du HTML | SHA-256 du PDF |
+|---|---|---|
+| 3547 | 803f661168ed938dc4e1f5b8ed02ff23d0daeef5fda8657c7a7b5cb9d4c4b59c | 06a7b7b7afb9625ed39fe40c7fc91b6474f92daca57db7553bb782edf21db76f |
+| 3540 | 024079c8e1b646ba22f04f4d83e78033a3a3a392aa49037400d0c0746dde2460 | abbea8b716ee91f23f8e90721abf624eb2e11b1579944971718b025add83ca53 |
+| 3536 | c2b91d720d17d9b2e805b4642d5327e4a351b2850961c34f8e641ba3879b3c00 | b639a27d5f84c7f620092fc3d0a651842e13f87554a96a022ef63ace1e6802a0 |
+
+La relecture indépendante, avant consultation des interprétations, est figée sous `4e8cb7d694423069772be370912a64725091a833be73b73f84e939998723f062`. Les 22 fonctions incluent une profession sans organisme. Un programme et un comité cités n’établissent pas de personne morale. Les 20 positions de Terra sont étayées, dont une graphie incluant l’article de l’organisme. Coût antérieur 0,014582 USD. Inclure ces vingt acquis dans la comparaison même si les nouvelles réponses les omettent.
+
+**Mesure.** Sous la [Licence ouverte de l’Assemblée](https://data.assemblee-nationale.fr/licence-ouverte-open-licence), communiquer uniquement les mêmes 27 passages professionnels et une mention du producteur, de la version et du rapport. Les fichiers restent locaux. D’abord Luna, extraction 2 puis normalisation 3 inchangées. Mesurer les titulaires et fonctions dans les formulations et citations, les 21 organismes dans le paragraphe ou son intertitre, les champs normalisés, les candidats et les faits effectivement admis. Comparer les contrôles séparément. Vérifier la page physique, les repères et les refus sur autre édition, page erronée, absence de citation et retrait. Mesurer les connaissances et preuves conservées lors d’une lecture partielle jusqu’à la fiche et au graphe.
+
+### Écarts observés avant réexamen
+
+Le 3547 renvoie huit formulations. Les six lignes de titulaires changent la puce de présentation U+F0BE en U+F13E. Les citations modifiées échouent au contrôle littéral. L’extraction du 3536 conserve les quatre fonctions du dernier passage dans une même formulation avec la citation intégrale. La normalisation 3 les regroupe, sans restituer de couple exploitable pour ce passage. Les sept couples strictement fidèles de cette première série sur les trois rapports correspondent tous à des acquis.
+
+Éprouver uniquement sur le 3536 la consigne 4 de `ef576e0` à partir des mêmes quinze citations. Contrôler les quatre fonctions et l’absence d’organisme de la profession. Conserver les acquis et rejeter les regroupements ambigus. Ne pas élargir le transfert du 3547 ni remplacer une citation par une transcription supposée. Les vérifications locales de la page et de l’édition doivent préserver le titulaire et le repère des preuves antérieures.
+
+### Contrôle local des citations du 3547
+
+La normalisation 4 sur le 3536 isole les 14 fonctions avec les 13 organismes exacts. La profession sans organisme le reste. Pour le 3547, les six écarts sont chacun limités au premier caractère, une puce de liste non textuelle suivie d’une espace. Les six suffixes, y compris les espaces et la ponctuation, concordent littéralement. Vérifier la réutilisation en qualification uniquement. À partir de la réponse brute conservée, exiger un seul passage par ligne et les huit numéros d’origine dans l’ordre. Garder les deux intertitres intacts. Pour les six lignes en cause, ne retenir comme citation que le texte original après la puce et l’espace, intégralement présent à l’identique dans la réponse et dans le même passage. Rejeter toute autre différence. Versionner ce contrôle manuel comme conversion 1. Ne modifier ni le texte source ni la réponse. Aucune règle sur les puces dans le produit.
+
+Contrôler l’incompatibilité de la normalisation à deux intertitres avec les huit citations. Soumettre uniquement cette nouvelle liste à la consigne 4 de Luna. Aucun appel de réextraction. Comparer aux six relations antérieures sur cette pièce de réglage, sans étendre à d’autres documents ni activer cette variante par défaut.
+
+### Résultats et décision
+
+| Pièce | Fonctions dans les faits bruts ancrés | Titulaire et fonction exacts après normalisation 3 | Après contrôle local et reprise ciblée | Admis après vérification |
+|---|---:|---:|---:|---:|
+| 3547 | 0/6 | 0/6 | 6/6 | 6/6 |
+| 3540 | 2/2 | 2/2 | 2/2 sans reprise | 2/2 |
+| 3536 | 14/14 | 5/14 | 14/14 | 14/14 |
+| Ensemble | 16/22 | 7/22 | 22/22 | 22/22 |
+
+**Extraction.** Luna a rendu 27 formulations. Le contrôle automatique en a ancré 21. Les 16 fonctions des deux contrôles sont reprises. Les six du 3547 ne sont comptées qu’après intervention humaine. La conversion 1 a rendu caduque la normalisation fondée sur les seuls intertitres. Aucun nouvel envoi du texte brut. Dans les 22 fonctions finalement citées, huit organismes se lisent avec le titulaire, treize demandent un intertitre. La profession restante n’en mentionne aucun.
+
+**Normalisation.** Sur les 16 fonctions initialement récupérées, 7 ensembles exacts en version 3. Sur le 3536, les 14 titulaires étaient présents et 10 des 13 organismes exacts. La version 4 sépare les quatre fonctions du § 20, dont deux apports vérifiés, une profession et la présidence d’un programme. Elle retrouve les 13 organismes. Le 3547 fournit 6 fonctions sur 6 après correction locale. Bilan combiné de 21 organismes et une absence respectée. Les deux reprises sont des réglages sur écarts connus. Elles ne démontrent pas le rappel autonome de cette variante sur une autre collection.
+
+**Réconciliation.** Les trois lectures retenues ont laissé 89 recherches en attente dans la base compacte. Sur la copie du stock, 90 recherches sur 24 lignes normalisées, dont 11 recherches d’organisation et 3 de personne avec candidats, 11 dépassements sur des concepts. L’unique rapprochement déjà confirmé avec l’annuaire sur ces rapports se retrouve parmi les candidats de la personne et de l’organisme. Un seul témoin ne suffit pas pour conclure à une qualité générale. Aucune confirmation sur ressemblance seule.
+
+**Admission.** Contrôle indépendant des 22 fonctions de 19 personnes. Les trois pages physiques concordent avec les octets, l’édition et les paragraphes. La contribution écrite après la liste du 3536 est exclue. Le titulaire et la fonction doivent être cités dans le même paragraphe. Une fonction en relations institutionnelles garde sa qualification. La publication porte uniquement sur une affiliation citée, sans création d’une période, d’un employeur ou d’une date d’audition. Les 20 faits antérieurs sont conservés. Une lecture limitée aux deux apports puis le rejeu de la précédente et de l’ensemble laissent 22 fonctions et 21 arêtes. Les fiches, sources et graphes renvoient à la page et aux paragraphes.
+
+**Retrait.** Une clé individuelle laisse 21 fonctions et 20 arêtes. Le retrait du HTML laisse 8 fonctions. Une admission en attente derrière le verrou est refusée. Le retrait du PDF d’un autre rapport en laisse deux, y compris après reconstruction avec les deux binaires. L’ancien identifiant d’observation du dernier rapport purge aussi ses passages. Les huit requêtes et réponses sont alors expurgées. Le rejeu tardif échoue.
+
+**Coût et portée.** Trois extractions à 0,0013485 USD au total, trois normalisations initiales à 0,0016047 et deux reprises à 0,0017524, soit 0,0047056 USD. Le 14 décembre, 929 tentatives réglées, 0,3921910 USD, aucune réservation restante. Ces essais ne remplacent ni la collecte S33 ni la qualification des autres annexes. Conserver la séparation des phases et le contrôle de provenance. Aucune bascule générale ni suppression de fonctionnalité.
