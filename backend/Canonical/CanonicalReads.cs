@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using System.Text;
 using Dapper;
@@ -37,9 +38,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             if (after is < 0 || limit is < 1 or > 100)
                 return Results.BadRequest();
 
-            var size = limit ?? 25;
-            var rows = await reads.PositionsAsync(id, after ?? 0, size + 1, token);
-            return Results.Ok(new { items = rows.Take(size), next = rows.Count > size ? rows[size - 1].EvidenceId : (long?)null });
+            var (items, next) = await reads.PositionsAsync(id, after ?? 0, limit ?? 25, token);
+            return Results.Ok(new { items, next });
         });
 
         routes.MapGet("/sources/{id}", async (string id, CanonicalReads reads, CancellationToken token) =>
@@ -130,15 +130,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
 
     // Bind both participants before checking visibility. An observation id alone lets the
     // planner evaluate identity restrictions across the whole corpus.
-    private const string VisiblePosition = """
-        FROM candidate
-        CROSS JOIN LATERAL (
-            SELECT * FROM read_model.position
-            WHERE (observation_id, person_id, organization_id) =
-                (candidate.id, candidate.person_id, candidate.organization_id)
-            LIMIT 1
-        ) AS position
-        JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (position.source, position.revision)
+    private const string PositionEvidence = """
         JOIN ingestion.observation AS evidence ON evidence.id = position.observation_id
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = position.observation_id
         JOIN ingestion.document AS document ON (document.source, document.id) =
@@ -153,28 +145,76 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         ) AS organization
         """;
 
-    private async Task<List<PositionDetail>> PositionsAsync(Guid id, long after, int limit, CancellationToken token)
+    private const string VisiblePosition = """
+        FROM candidate
+        CROSS JOIN LATERAL (
+            SELECT * FROM read_model.position
+            WHERE (observation_id, person_id, organization_id) =
+                (candidate.id, candidate.person_id, candidate.organization_id)
+            LIMIT 1
+        ) AS position
+        JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (position.source, position.revision)
+        """ + "\n" + PositionEvidence;
+
+    private async Task<(IReadOnlyList<PositionDetail> Items, long? Next)> PositionsAsync(
+        Guid id, long after, int size, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        return (await connection.QueryAsync<PositionDetail>(new CommandDefinition("""
-            WITH candidate AS MATERIALIZED (
-                SELECT observation_id AS id, person_id, organization_id
-                FROM read_model.projected_position
-                WHERE (person_id = @id OR organization_id = @id) AND observation_id > @after
-            )
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+
+        // Advance over withdrawn candidates, but only expose the last displayed key as a cursor.
+        var keys = new List<long>(size + 1);
+        var chunk = size + 1;
+        while (keys.Count <= size)
+        {
+            var candidates = (await connection.QueryAsync<(long Id, bool Visible)>(new CommandDefinition("""
+                WITH candidate AS MATERIALIZED (
+                    (SELECT observation_id AS id, person_id, organization_id
+                     FROM read_model.projected_position
+                     WHERE person_id = @id AND observation_id > @after
+                     ORDER BY observation_id LIMIT @chunk)
+                    UNION
+                    (SELECT observation_id AS id, person_id, organization_id
+                     FROM read_model.projected_position
+                     WHERE organization_id = @id AND observation_id > @after
+                     ORDER BY observation_id LIMIT @chunk)
+                    ORDER BY id LIMIT @chunk
+                ), visible AS MATERIALIZED (
+                    SELECT position.observation_id AS id
+                """ + "\n" + VisiblePosition + "\n" + """
+                )
+                SELECT candidate.id, visible.id IS NOT NULL
+                FROM candidate LEFT JOIN visible USING (id)
+                ORDER BY candidate.id
+                """, new { id, after, chunk }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+
+            keys.AddRange(candidates.Where(row => row.Visible).Select(row => row.Id));
+            if (candidates.Count < chunk)
+                break;
+            after = candidates[^1].Id;
+            chunk = 100;
+        }
+
+        if (keys.Count == 0)
+            return ([], null);
+
+        // Same snapshot as the visibility checks. The extra key needs no details.
+        var items = await connection.QueryAsync<PositionDetail>(new CommandDefinition("""
             SELECT position.observation_id AS EvidenceId, position.person_id AS PersonId,
-                   position.organization_id AS OrganizationId, position.title, position.position_kind AS PositionKind,
-                   position.temporal_status AS TemporalStatus, position.observed_on::text AS ObservedOn,
-                   position.effective_from::text AS EffectiveFrom, position.effective_to::text AS EffectiveTo,
-                   position.source, position.revision, position.assertion_kind AS AssertionKind,
-                   position.external_id AS ObservationKey, position.locator,
+                   position.organization_id AS OrganizationId, detail.title, detail.position_kind AS PositionKind,
+                   detail.temporal_status AS TemporalStatus, evidence.observed_on::text AS ObservedOn,
+                   detail.effective_from::text AS EffectiveFrom, detail.effective_to::text AS EffectiveTo,
+                   position.source, position.revision, evidence.assertion_kind AS AssertionKind,
+                   position.external_id AS ObservationKey, evidence.locator,
                    document.producer, document.title AS Document, document.url AS DocumentUrl,
                    document.external_id AS DocumentKey, document.version AS DocumentVersion,
-                   document.sha256 AS DocumentSha256, document.license, position.document_references AS OtherReferences,
+                   document.sha256 AS DocumentSha256, document.license, evidence.document_references AS OtherReferences,
                    person.display_name AS PersonName, organization.display_name AS OrganizationName,
                    support.source AS SupportingSource, support.revision AS SupportingRevision,
                    support.external_id AS SupportingObservationKey
-            """ + "\n" + VisiblePosition + "\n" + """
+            FROM read_model.projected_position AS position
+            JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
+            """ + "\n" + PositionEvidence + "\n" + """
             LEFT JOIN LATERAL (
                 SELECT witness.source, witness.revision, witness.external_id
                 FROM read_model.mandate_identity AS pair
@@ -182,8 +222,11 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                 WHERE pair.claim_observation_id = position.observation_id AND pair.same_episode
                 LIMIT 1
             ) AS support ON true
-            ORDER BY position.observation_id LIMIT @limit
-            """, new { id, after, limit }, commandTimeout: 2, cancellationToken: token))).AsList();
+            WHERE position.observation_id = ANY(@keys)
+            ORDER BY position.observation_id
+            """, new { keys = keys.Take(size).ToArray() }, transaction, commandTimeout: 2, cancellationToken: token));
+        await transaction.CommitAsync(token);
+        return (items.AsList(), keys.Count > size ? keys[size - 1] : null);
     }
 
     private async Task<DocumentaryEvidence?> EvidenceAsync(ProofReference reference, CancellationToken token)
