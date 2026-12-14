@@ -11,17 +11,30 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 {
     public async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
-        using var activity = Telemetry.Activities.StartActivity("canonical.import");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+        var result = await AcceptAsync(connection, transaction, snapshot, "", cancellationToken);
+        if (result.Outcome == "accepted")
+            await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
+    internal static async Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ObservationSnapshot snapshot, string scope, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
+        using var activity = Telemetry.Activities.StartActivity("canonical.import");
         CommandDefinition Command(string sql, object parameters) =>
             new(sql, parameters, transaction, cancellationToken: cancellationToken);
 
         var revision = await LockSourceAsync(connection, transaction, snapshot.Source, cancellationToken);
 
+        var nextRevision = revision + 1;
         var document = snapshot.Document;
+        if (scope.Length != 0)
+            document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
+
         Task<bool> DocumentWithdrawnAsync() => connection.QuerySingleAsync<bool>(Command("""
             SELECT EXISTS (
                 SELECT FROM ingestion.withdrawal
@@ -38,8 +51,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             JOIN ingestion.batch AS batch ON batch.document_id = document.id
             WHERE document.source = @Source AND document.external_id = @ExternalId
               AND document.version = @Version AND document.sha256 = @Sha256
-              AND batch.contract_version = @ContractVersion
-            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, ObservationSnapshot.ContractVersion }));
+              AND batch.contract_version = @ContractVersion AND batch.publication_scope = @scope
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, ObservationSnapshot.ContractVersion, scope }));
         if (existing is not null)
             return existing;
 
@@ -51,8 +64,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             FROM ingestion.batch AS batch
             JOIN ingestion.document AS document ON document.id = batch.document_id
             LEFT JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id
-            WHERE batch.source = @Source AND batch.revision = @Revision
-            """, new { snapshot.Source, Revision = revision }))).AsList();
+            WHERE batch.source = @Source AND batch.publication_scope = @scope
+              AND batch.revision = CASE WHEN @scope = '' THEN @Revision ELSE (
+                  SELECT revision FROM ingestion.source_scope WHERE (source, scope) = (@Source, @scope)
+              ) END
+            """, new { snapshot.Source, Revision = revision, scope }))).AsList();
         var counts = new Dictionary<string, int>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var observation in snapshot.Observations)
@@ -87,10 +103,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         }));
 
         var batchId = Guid.NewGuid();
-        var nextRevision = revision + 1;
         await connection.ExecuteAsync(Command("""
-            INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected)
-            VALUES (@BatchId, @Source, @Revision, @DocumentId, @ContractVersion, @Received, @Rejected);
+            INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected, publication_scope)
+            VALUES (@BatchId, @Source, @Revision, @DocumentId, @ContractVersion, @Received, @Rejected, @scope);
+
+            INSERT INTO ingestion.source_scope (source, scope, revision)
+            SELECT @Source, @scope, @Revision WHERE @scope <> ''
+            ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
 
             INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
             SELECT @BatchId, kind, observed
@@ -98,6 +117,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             """, new
         {
             BatchId = batchId,
+            scope,
             snapshot.Source,
             Revision = nextRevision,
             DocumentId = documentId,
@@ -111,14 +131,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         var count = await connection.QuerySingleAsync<int>(Command(WriteObservations,
             new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(snapshot.Observations) }));
 
-        if (await DocumentWithdrawnAsync())
+        if ((scope.Length != 0 && count != snapshot.Observations.Count) || await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
 
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",
             new { snapshot.Source, Revision = nextRevision }));
         await PostgreSqlOutbox.RecordAsync(connection, transaction,
             ObservationBatchAccepted.Create(batchId, snapshot.Source, nextRevision), cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
         return new SnapshotResult(batchId, nextRevision, "accepted", count);
     }
 

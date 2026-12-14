@@ -13,23 +13,138 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
 {
     public const string Kind = "hatvp-mobility-opinions";
 
-    public async Task<IReadOnlyList<Observation>?> ReadAdmissibleAsync(EnrichmentClaim claim, MobilityApproval approval,
-        CancellationToken token)
+    internal sealed record Capture(ArchivedDocumentAnalysis Analysis, string Url, string Producer, string License,
+        string Number, string Version, Guid? Admitted)
     {
-        var archive = await ReadArchivedAsync(claim, approval.DocumentSha256, token);
-        return archive is null ? null : MobilityAdmission.Read(archive, $"{Kind}:{claim.RequestKey}", approval);
+        public override string ToString() => nameof(Capture);
     }
 
-    public async Task<ArchivedDocumentAnalysis?> ReadArchivedAsync(EnrichmentClaim claim, string approvedSha256,
-        CancellationToken token)
+    public async Task<SnapshotResult?> QualifyAsync(string requestKey, MobilityApproval approval, CancellationToken token)
     {
-        if (claim.Kind != Kind || !Guid.TryParse(claim.Continuation, out var attemptId))
+        var claim = await new EnrichmentQueue(dataSource).ClaimAsync(Kind, token, requestKey);
+        if (claim is null)
+            return await FindAdmissionAsync(requestKey, approval, token);
+
+        var capture = await ReadArchivedAsync(claim, approval.DocumentSha256, token);
+        if (capture is null)
+            return null;
+        if (capture.Admitted is not null)
+            return await FindAdmissionAsync(requestKey, approval, token);
+
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        var pdf = await HatvpMobilityOpinionConnector.CollectAsync(client, new Uri(capture.Url), token);
+        return await AcceptAsync(claim, approval, capture, pdf, token);
+    }
+
+    internal async Task<SnapshotResult?> AcceptAsync(EnrichmentClaim claim, MobilityApproval approval, Capture capture,
+        byte[] pdf, CancellationToken token)
+    {
+        var key = $"{Kind}:{claim.RequestKey}";
+        if (!HatvpMobilityOpinionConnector.Matches(pdf, approval.DocumentSha256, capture.Analysis.Input) ||
+            MobilityAdmission.Read(capture.Analysis, key, approval) is not { } observations)
             return null;
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
+
+        // No database lock is held during acquisition or PDF decoding.
+        var current = await ReadLockedAsync(connection, transaction, claim, approval.DocumentSha256, token);
+        if (current is null || current.Admitted is not null || current.Url != capture.Url ||
+            current.Analysis.AttemptId != capture.Analysis.AttemptId ||
+            current.Analysis.Input.GetRawText() != capture.Analysis.Input.GetRawText() ||
+            current.Analysis.Result.GetRawText() != capture.Analysis.Result.GetRawText())
+            return null;
+
+        var document = new ObservationDocument(key, current.Version, current.Producer, $"Avis de mobilité HATVP n° {current.Number}",
+            current.Url, current.License, DateTimeOffset.UtcNow, null, approval.DocumentSha256);
+        var snapshot = new ObservationSnapshot(Kind, document, observations, observations.Count, 0,
+            new Dictionary<string, int> { ["position"] = 1 });
+        var result = await SnapshotStore.AcceptAsync(connection, transaction, snapshot, claim.RequestKey, token);
+        if (result.Outcome != "accepted" || result.BatchId is null)
+            return null;
+
+        var bound = await connection.ExecuteAsync(new CommandDefinition("""
+            WITH admitted AS (
+                UPDATE knowledge.document_analysis_binding
+                SET admitted_batch_id = @BatchId, admitted_at = transaction_timestamp()
+                WHERE (attempt_id, kind, request_key, input_revision, documentary_generation, document_sha256) =
+                      (@AttemptId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @DocumentSha256)
+                  AND withdrawn_at IS NULL AND admitted_batch_id IS NULL
+                RETURNING attempt_id
+            )
+            UPDATE knowledge.enrichment_request
+            SET outcome = 'documented', next_attempt_at = NULL, continuation = NULL,
+                lease_token = NULL, lease_expires_at = NULL
+            WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+              AND lease_expires_at > clock_timestamp() AND continuation = (SELECT attempt_id::text FROM admitted)
+            """, new
+        {
+            result.BatchId,
+            current.Analysis.AttemptId,
+            Kind,
+            claim.RequestKey,
+            claim.InputRevision,
+            claim.DocumentaryGeneration,
+            approval.DocumentSha256,
+            claim.LeaseToken
+        }, transaction, cancellationToken: token));
+        if (bound != 1)
+            return null;
+
+        await transaction.CommitAsync(token);
+        return result;
+    }
+
+    internal async Task<SnapshotResult?> FindAdmissionAsync(string requestKey, MobilityApproval approval, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        var replay = await connection.QuerySingleOrDefaultAsync<Admission>(new CommandDefinition("""
+            SELECT batch.id AS "BatchId", batch.revision AS "Revision", attempt.id AS "AttemptId",
+                   attempt.model, attempt.request_json AS "Request", attempt.response_json AS "Response"
+            FROM knowledge.enrichment_request AS request
+            JOIN knowledge.document_analysis_binding AS binding
+              ON (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
+                 (request.kind, request.request_key, request.input_revision, request.documentary_generation)
+            JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
+            JOIN ingestion.batch AS batch ON batch.id = binding.admitted_batch_id
+            JOIN ingestion.source_scope AS accepted ON (accepted.source, accepted.scope, accepted.revision) =
+                (batch.source, batch.publication_scope, batch.revision)
+            JOIN knowledge.published_revision AS published ON (published.source, published.scope, published.revision) =
+                (accepted.source, accepted.scope, accepted.revision) AND published.visible
+            JOIN events.event_journal AS event ON event.import_id = batch.id
+            JOIN events.consumer_receipts AS receipt ON receipt.event_id = event.event_id AND receipt.consumer_name = @Consumer
+            WHERE request.kind = @Kind AND request.request_key = @requestKey
+              AND binding.withdrawn_at IS NULL AND binding.document_sha256 = @DocumentSha256
+              AND attempt.status = 'response_received' AND attempt.payload_redacted_at IS NULL
+              AND attempt.request_sha256 = encode(sha256(convert_to(attempt.request_json, 'UTF8')), 'hex')
+            """, new { Kind, requestKey, approval.DocumentSha256, Consumer = Knowledge.IdentityProjection.ConsumerName },
+            cancellationToken: token));
+        if (replay is null || Read(replay.AttemptId, replay.Model, replay.Request, replay.Response) is not { } analysis ||
+            MobilityAdmission.Read(analysis, $"{Kind}:{requestKey}", approval) is null)
+            return null;
+        return new SnapshotResult(replay.BatchId, replay.Revision, "unchanged", 0);
+    }
+
+    private sealed record Admission(Guid BatchId, long Revision, Guid AttemptId, string Model, string Request, string Response)
+    {
+        public override string ToString() => nameof(Admission);
+    }
+
+    internal async Task<Capture?> ReadArchivedAsync(EnrichmentClaim claim, string approvedSha256, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        return await ReadLockedAsync(connection, transaction, claim, approvedSha256, token);
+    }
+
+    private static async Task<Capture?> ReadLockedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        EnrichmentClaim claim, string approvedSha256, CancellationToken token)
+    {
+        if (claim.Kind != Kind || !Guid.TryParse(claim.Continuation, out var attemptId))
+            return null;
+
         await connection.ExecuteAsync(new CommandDefinition("""
-            SELECT key FROM ingestion.source WHERE key IN ('ethics', @Kind) ORDER BY key FOR SHARE
+            SELECT key FROM ingestion.source WHERE key IN ('ethics', @Kind) ORDER BY key FOR NO KEY UPDATE
             """, new { Kind }, transaction, cancellationToken: token));
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return null;
@@ -37,7 +152,8 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         // A private capture has its own scope. Only an independently admitted batch can own the public scope.
         var archive = await connection.QuerySingleOrDefaultAsync<Archive>(new CommandDefinition("""
             SELECT opinion.opinion_number AS "Number", to_char(opinion.opinion_on, 'YYYY-MM-DD') AS "Day",
-                   opinion.category, opinion.reference_url AS "Url", catalogue.producer,
+                   opinion.category, opinion.reference_url AS "Url", catalogue.producer, catalogue.license,
+                   binding.document_version AS "Version", binding.admitted_batch_id AS "Admitted",
                    attempt.model, attempt.request_json AS "Request", attempt.response_json AS "Response"
             FROM knowledge.document_analysis_binding AS binding
             JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
@@ -94,13 +210,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         }, transaction, cancellationToken: token));
 
         if (archive is null || !Uri.TryCreate(archive.Url, UriKind.Absolute, out var url) ||
-            url is not
-            {
-                Scheme: "https", IsDefaultPort: true, Host: "www.hatvp.fr", UserInfo.Length: 0,
-                Query.Length: 0, Fragment.Length: 0
-            } ||
-            !url.AbsolutePath.StartsWith("/wordpress/wp-content/uploads/", StringComparison.Ordinal) ||
-            !url.AbsolutePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            !HatvpMobilityOpinionConnector.IsOfficialPdf(url))
             return null;
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(url.AbsoluteUri)));
         if (claim.RequestKey != $"{EthicsConnector.Source}:{archive.Number}:{hash}")
@@ -114,10 +224,12 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             HasValue(input, "opinion_on", archive.Day) && HasValue(input, "category", archive.Category) &&
             input.TryGetProperty("excerpts", out var excerpts) && excerpts.ValueKind == JsonValueKind.Array &&
             excerpts.GetArrayLength() > 0 && analysis.Result.TryGetProperty("observations", out var observations) &&
-            observations.ValueKind == JsonValueKind.Array ? analysis : null;
+            observations.ValueKind == JsonValueKind.Array ? new Capture(analysis, archive.Url, archive.Producer,
+                archive.License, archive.Number, archive.Version, archive.Admitted) : null;
     }
 
-    private sealed record Archive(string Number, string Day, string Category, string Url, string Producer, string Model,
+    private sealed record Archive(string Number, string Day, string Category, string Url, string Producer,
+        string License, string Version, Guid? Admitted, string Model,
         string Request, string Response)
     {
         public override string ToString() => nameof(Archive);

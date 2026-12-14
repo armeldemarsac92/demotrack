@@ -106,7 +106,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                    document.sha256 AS DocumentSha256, document.license, evidence.document_references AS OtherReferences,
                    evidence.kind AS EvidenceKind, 'source_identity' AS IdentityState
             FROM read_model.identity AS identity
-            JOIN knowledge.source_projection AS current ON (current.source, current.revision) = (identity.source, identity.revision)
+            JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (identity.source, identity.revision)
             JOIN ingestion.public_observation AS evidence ON evidence.id = identity.observation_id
             JOIN ingestion.document AS document ON (document.source, document.id) = (identity.source, identity.document_id)
             WHERE identity.entity_id = @id
@@ -123,7 +123,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                 (candidate.id, candidate.person_id, candidate.organization_id)
             LIMIT 1
         ) AS position
-        JOIN knowledge.source_projection AS current ON (current.source, current.revision) = (position.source, position.revision)
+        JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (position.source, position.revision)
         JOIN ingestion.public_observation AS evidence ON evidence.id = position.observation_id
         JOIN ingestion.document AS document ON (document.source, document.id) = (position.source, position.document_id)
         JOIN read_model.projected_identity AS person ON (person.entity_id, person.source, person.revision) =

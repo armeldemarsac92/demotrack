@@ -17,7 +17,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         FOR UPDATE
         """;
 
-    public async Task<EnrichmentClaim?> ClaimAsync(string kind, CancellationToken token)
+    public async Task<EnrichmentClaim?> ClaimAsync(string kind, CancellationToken token, string? requestKey = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition("""
@@ -28,6 +28,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                     WHEN pg_input_is_valid(request.continuation, 'uuid')
                     THEN request.continuation::uuid END
                 WHERE request.kind = @Kind
+                  AND (CAST(@requestKey AS text) IS NULL OR
+                       (request.request_key = @requestKey AND attempt.status = 'response_received'))
                   AND (request.lease_expires_at IS NULL OR request.lease_expires_at <= statement_timestamp())
                   AND attempt.payload_redacted_at IS NULL
                   AND (attempt.status = 'response_received' OR (
@@ -63,7 +65,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             RETURNING request.kind AS "Kind", request.request_key AS "RequestKey", request.input_revision AS "InputRevision",
                 request.attempts AS "Attempts", request.lease_token AS "LeaseToken", request.documentary_generation AS "DocumentaryGeneration",
                 request.continuation AS "Continuation", request.admission_event_id AS "AdmissionEventId"
-            """, new { Kind = kind, LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts, OpenAiBudget.DailyLimitUsd },
+            """, new { Kind = kind, requestKey, LeaseToken = Guid.NewGuid(), LeaseSeconds, MaxAttempts, OpenAiBudget.DailyLimitUsd },
             cancellationToken: token));
     }
 
