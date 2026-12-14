@@ -31,12 +31,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             message.Revision,
             message.ContractVersion,
             EventType = ObservationBatchAccepted.EventType,
-            SnapshotContractVersion = ObservationSnapshot.ContractVersion,
-            Consumer = ConsumerName
+            SnapshotContractVersion = ObservationSnapshot.ContractVersion
         };
 
-        var accepted = await connection.QuerySingleOrDefaultAsync<bool>(Command("""
-            SELECT true
+        var scope = await connection.QuerySingleOrDefaultAsync<string>(Command("""
+            SELECT batch.publication_scope
             FROM ingestion.source AS source
             JOIN ingestion.batch AS batch ON batch.source = source.key
             JOIN events.event_journal AS journal ON journal.import_id = batch.id
@@ -47,18 +46,21 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
               AND journal.contract_version = @ContractVersion
             FOR NO KEY UPDATE OF source
             """, parameters));
-        if (!accepted)
+        if (scope is null)
             throw new InvalidOperationException("Aucun lot accepté ne correspond à l’événement du journal.");
 
+        var edition = new { message.ImportId, message.Source, message.Revision, Scope = scope, Consumer = ConsumerName, message.EventId };
         var apply = await connection.QuerySingleAsync<bool>(Command("""
             SELECT NOT EXISTS (
-                SELECT FROM knowledge.source_projection WHERE source = @Source AND revision >= @Revision
-            ) AND NOT EXISTS (
+                SELECT FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope AND revision >= @Revision
+            ) AND (@Scope = '' OR EXISTS (
+                SELECT FROM ingestion.source_scope WHERE (source, scope, revision) = (@Source, @Scope, @Revision)
+            )) AND NOT EXISTS (
                 SELECT FROM events.consumer_receipts WHERE consumer_name = @Consumer AND event_id = @EventId
             )
-            """, parameters));
+            """, edition));
         if (apply)
-            await connection.ExecuteAsync(Command(WriteKnowledge + PublishSnapshot, parameters));
+            await connection.ExecuteAsync(Command(WriteKnowledge + PublishSnapshot, edition));
 
         await connection.ExecuteAsync(Command("""
             INSERT INTO events.consumer_receipts (consumer_name, event_id, applied_projection_generation)
@@ -78,22 +80,22 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition(
             "SELECT revision FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE",
             new { source }, transaction, cancellationToken: token));
-        var current = await connection.QuerySingleOrDefaultAsync<PublishedEdition>(new CommandDefinition("""
-            SELECT batch.id AS "ImportId", batch.source AS "Source", batch.revision AS "Revision"
-            FROM knowledge.source_projection AS current
+        var editions = (await connection.QueryAsync<PublishedEdition>(new CommandDefinition("""
+            SELECT batch.id AS "ImportId", batch.source AS "Source", batch.revision AS "Revision", current.scope AS "Scope"
+            FROM knowledge.published_revision AS current
             JOIN ingestion.batch AS batch USING (source, revision)
-            WHERE current.source = @source
-            """, new { source }, transaction, cancellationToken: token));
-        if (current is null)
+            WHERE current.source = @source AND current.visible
+            """, new { source }, transaction, cancellationToken: token))).AsList();
+        if (editions.Count == 0)
             return false;
 
-        await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + PublishSnapshot, current,
+        await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + PublishSnapshot, editions,
             transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
         return true;
     }
 
-    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision);
+    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope);
 
     private const string WriteKnowledge = """
         WITH identity_keys AS (
@@ -132,8 +134,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         """;
 
     private const string PublishSnapshot = """
-        DELETE FROM read_model.projected_position WHERE source = @Source;
-        DELETE FROM read_model.projected_identity WHERE source = @Source;
+        DELETE FROM read_model.projected_position
+        WHERE source = @Source AND revision = (
+            SELECT revision FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope
+        );
+        DELETE FROM read_model.projected_identity
+        WHERE source = @Source AND revision = (
+            SELECT revision FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope
+        );
 
         INSERT INTO read_model.projected_identity (
             entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
@@ -161,7 +169,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         JOIN ingestion.document AS document ON document.id = batch.document_id
         WHERE detail.batch_id = @ImportId;
 
-        INSERT INTO knowledge.source_projection (source, revision) VALUES (@Source, @Revision)
+        INSERT INTO knowledge.source_projection (source, revision)
+        SELECT @Source, @Revision WHERE @Scope = ''
         ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision;
+
+        INSERT INTO knowledge.scope_projection (source, scope, revision)
+        SELECT @Source, @Scope, @Revision WHERE @Scope <> ''
+        ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
         """;
 }

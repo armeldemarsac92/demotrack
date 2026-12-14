@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
@@ -13,10 +14,10 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        if (!runApi && (args is not (["migrate"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
+        if (!runApi && (args is not (["migrate"] or ["qualify-mobility"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -30,6 +31,9 @@ internal static class CanonicalHost
 
         await using var app = builder.Build();
         var token = app.Lifetime.ApplicationStopping;
+        if (args is ["qualify-mobility"])
+            return await QualifyMobilityAsync(app.Services.GetRequiredService<NpgsqlDataSource>(), token);
+
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
         if (!runApi)
             return await RunCommandAsync(args, app.Services.GetRequiredService<NpgsqlDataSource>(), token);
@@ -55,6 +59,42 @@ internal static class CanonicalHost
             CanonicalReads.MapCanonicalReads(app);
         await app.RunAsync();
         return 0;
+    }
+
+    private static async Task<int> QualifyMobilityAsync(NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        var database = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database;
+        if (database is null || !database.StartsWith("demotrack_qualification_", StringComparison.Ordinal))
+            return 2;
+
+        MobilityPilot? pilot;
+        try
+        {
+            pilot = await JsonSerializer.DeserializeAsync<MobilityPilot>(Console.OpenStandardInput(),
+                new JsonSerializerOptions
+                {
+                    RespectRequiredConstructorParameters = true,
+                    RespectNullableAnnotations = true,
+                    AllowDuplicateProperties = false
+                }, token);
+        }
+        catch (JsonException)
+        {
+            return 2;
+        }
+        if (pilot is null || pilot.Database != database || string.IsNullOrWhiteSpace(pilot.RequestKey))
+            return 2;
+
+        var result = await new HatvpMobilityOpinionEnrichment(dataSource).QualifyAsync(pilot.RequestKey, pilot.Approval, token);
+        if (result is null)
+            return 1;
+        Console.WriteLine($"Demotrack canonical {result.Outcome}, revision {result.Revision}");
+        return 0;
+    }
+
+    private sealed record MobilityPilot(string Database, string RequestKey, MobilityApproval Approval)
+    {
+        public override string ToString() => nameof(MobilityPilot);
     }
 
     private static async Task<int> RunCommandAsync(string[] args, NpgsqlDataSource dataSource, CancellationToken token)
