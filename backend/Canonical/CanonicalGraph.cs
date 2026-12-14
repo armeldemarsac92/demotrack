@@ -8,6 +8,8 @@ namespace Demotrack.Canonical;
 
 internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken deadline)
 {
+    private const int MaxNodes = 256;
+
     internal static void Map(RouteGroupBuilder routes)
     {
         routes.MapGet("/graph/{id:guid}/neighbors", NeighborsAsync);
@@ -39,7 +41,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token)
     {
         var filter = filters.Parse();
-        if (filter is null || maxDepth is < 1 or > 4 || maxNodes is < 1 or > 256 || maxEdges is < 1 or > 1000 ||
+        if (filter is null || maxDepth is < 1 or > 4 || maxNodes is < 1 or > MaxNodes || maxEdges is < 1 or > 1000 ||
             view is not (null or "summary"))
             return Task.FromResult(Results.BadRequest());
 
@@ -49,7 +51,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
             if (root is null)
                 return Results.NotFound();
 
-            var (links, truncated) = await graph.TraverseAsync(root, filter, maxDepth ?? 2, maxNodes ?? 256, maxEdges ?? 1000);
+            var (links, truncated) = await graph.TraverseAsync(root, filter, maxDepth ?? 2, maxNodes ?? MaxNodes, maxEdges ?? 1000);
             var edges = await graph.SummariesAsync(links);
             var nodes = edges.SelectMany(edge => new[] { edge.From, edge.To }).Prepend(root).DistinctBy(node => node.Id);
             return Results.Ok(new { requestedId = id, root, nodes, edges, truncated });
@@ -65,43 +67,24 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         for (var level = 0; level < depth && frontier.Count > 0; level++)
         {
             var next = new List<(Guid, string)>();
-            foreach (var batch in frontier.Chunk(maxNodes == 256 ? 64 : 8))
+            foreach (var batch in frontier.Chunk(maxNodes == MaxNodes ? 64 : 8))
             {
-                // A full page can contain several relations to an already known node.
                 var size = maxEdges - links.Count + 1;
-                if (maxNodes < 256)
+                if (maxNodes < MaxNodes)
                     size = Math.Min(size, maxNodes - discovered.Count + 1);
-                if (batch.Length > 8)
-                    size = Math.Min(size, 128);
-                var rows = await LinksAsync(batch, filter, 0, size, used);
-                var groups = rows.ToLookup(link => link.RootId);
-                foreach (var current in batch)
+
+                await foreach (var link in BatchAsync(batch, filter, size, used, maxEdges))
                 {
-                    var page = groups[current.Id].ToArray();
-                    var limit = size;
-                    while (page.Length > 0)
-                    {
-                        foreach (var link in page)
-                        {
-                            if (!used.Add(link.EdgeId))
-                                continue;
+                    if (!used.Add(link.EdgeId))
+                        continue;
 
-                            var neighbor = link.FromId == current.Id ? link.ToId : link.FromId;
-                            var isNew = discovered.Add(neighbor);
-                            if (links.Count == maxEdges || discovered.Count > maxNodes)
-                                return ([.. links], true);
+                    var isNew = discovered.Add(link.NeighborId);
+                    if (links.Count == maxEdges || discovered.Count > maxNodes)
+                        return ([.. links], true);
 
-                            links.Add(link);
-                            if (isNew)
-                                next.Add((neighbor, link.NeighborKind));
-                        }
-
-                        if (page.Length < limit)
-                            break;
-
-                        limit = Math.Min(128, maxEdges - links.Count + 1);
-                        page = await LinksAsync([current], filter, page[^1].EdgeId, limit, used);
-                    }
+                    links.Add(link);
+                    if (isNew)
+                        next.Add((link.NeighborId, link.NeighborKind));
                 }
             }
 
@@ -109,6 +92,33 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         }
 
         return ([.. links], frontier.Count > 0);
+    }
+
+    // Read one breadth-first batch in discovery order. Parallel relationships
+    // can fill a page without reaching the node limit, so continue by edge id.
+    private async IAsyncEnumerable<Link> BatchAsync((Guid Id, string Kind)[] roots, Filter filter,
+        int size, HashSet<long> used, int maxEdges)
+    {
+        if (roots.Length > 8)
+            size = Math.Min(size, 128);
+        var rows = await LinksAsync(roots, filter, 0, size, used);
+        var byRoot = rows.ToLookup(link => link.RootId);
+        foreach (var root in roots)
+        {
+            var page = byRoot[root.Id].ToArray();
+            var limit = size;
+            while (true)
+            {
+                foreach (var link in page)
+                    yield return link;
+
+                if (page.Length < limit)
+                    break;
+
+                limit = Math.Min(128, maxEdges - used.Count + 1);
+                page = await LinksAsync([root], filter, page[^1].EdgeId, limit, used);
+            }
+        }
     }
 
     private static async Task<IResult> ReadAsync(NpgsqlDataSource dataSource, CancellationToken token,
@@ -287,7 +297,11 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
 
     private sealed record Node(Guid Id, string Kind, string Name);
-    private sealed record Link(Guid RootId, long EdgeId, Guid FromId, Guid ToId, string NeighborKind, string RelationshipType);
+    private sealed record Link(Guid RootId, long EdgeId, Guid FromId, Guid ToId, string NeighborKind, string RelationshipType)
+    {
+        public Guid NeighborId => FromId == RootId ? ToId : FromId;
+    }
+
     private sealed record Edge(long EdgeId, Node From, Node To, string RelationshipType, Dates Summary);
     private sealed record Dates(string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
