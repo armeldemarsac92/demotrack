@@ -16,12 +16,12 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource]
+        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source]
             ? args[1] : null;
         if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -100,6 +100,7 @@ internal static class CanonicalHost
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
                 await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
+            SenatConnector.Source => await services.GetRequiredService<SenatObservations>().ImportAsync(token),
             _ => throw new ArgumentOutOfRangeException(nameof(source))
         };
 
@@ -113,6 +114,10 @@ internal static class CanonicalHost
             case DilaConnector.Source:
                 services.AddSingleton<DilaConnector>();
                 services.AddSingleton<DilaObservations>();
+                break;
+            case SenatConnector.Source:
+                services.AddSingleton<SenatConnector>();
+                services.AddSingleton<SenatObservations>();
                 break;
             case AssembleeConnector.Source:
             case AssembleeConnector.ArchiveSource:

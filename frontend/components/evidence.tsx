@@ -43,6 +43,8 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <div><dt>Nature</dt><dd>{evidence.nature ? displayStatus(evidence.nature, natureLabels) : "Non précisée"}</dd></div>
         <div><dt>Publication</dt><dd>{formatDate(evidence.publishedAt)}</dd></div>
         {evidence.observedAt && <div><dt>Observation</dt><dd>{formatDate(evidence.observedAt)}</dd></div>}
+        {evidence.electedAt && <div><dt>Date d’élection</dt><dd>{formatDate(evidence.electedAt)}</dd></div>}
+        {evidence.sourceStatus && <div><dt>Statut dans la source</dt><dd>{evidence.sourceStatus}</dd></div>}
         {evidence.updatedAt && <div><dt>Mise à jour de la source</dt><dd>{formatDate(evidence.updatedAt)}</dd></div>}
         {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatDate(evidence.filedAt)}</dd></div>}
         {typeof evidence.declaredRetained === "boolean" && <div>

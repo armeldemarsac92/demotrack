@@ -51,7 +51,8 @@ internal sealed record PositionObservation(
     string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null,
     MandateEvidence? Mandate = null, string? EffectiveFromPrecision = null, string? EffectiveToPrecision = null,
     bool AffiliationReference = false, DateOnly? SourcePublishedOn = null,
-    string? EmployerPersonKey = null, string? EmployerPositionKey = null)
+    string? EmployerPersonKey = null, string? EmployerPositionKey = null,
+    bool TemporalConflict = false, DateOnly? ElectedAt = null, string? SourceStatus = null)
     : Observation(Evidence);
 
 internal static class ObservationNames

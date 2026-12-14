@@ -36,6 +36,8 @@ export type Evidence = {
   declaredRetained?: boolean | null;
   declaredStartDate?: string | null;
   declaredEndDate?: string | null;
+  electedAt?: string | null;
+  sourceStatus?: string | null;
 };
 
 export type Position = {
