@@ -91,6 +91,29 @@ export type CanonicalEntity = Entity & {
   license: string;
   locator: string;
   observedOn: string | null;
+  organizationKind?: string | null;
+  originalType?: string | null;
+  acronym?: string | null;
+  mission?: string | null;
+  website?: string | null;
+  formerNames?: string[] | null;
+  registryIdentifiers?: string[] | null;
+  sourceReference?: string | null;
+};
+
+export type CanonicalRelationship = {
+  evidenceId: number;
+  subjectId: string;
+  subjectName: string;
+  objectId: string;
+  objectName: string;
+  relationshipType: "DIRECTORY_GROUPING" | "PART_OF";
+  sourceReference: string | null;
+  locator: string | null;
+  documentUrl: string | null;
+  document: string;
+  producer: string;
+  observedOn: string | null;
 };
 
 export type Hearing = { on: string | null };
@@ -374,6 +397,13 @@ export function readCanonicalPositions(id: string, after?: string) {
   return getApi<{ items: CanonicalPosition[]; next: number | null }>(withQuery(
     `/api/canonical/entities/${encodeURIComponent(id)}/positions`,
     { after },
+  ));
+}
+
+export function readCanonicalRelationships(id: string, after?: number) {
+  return getApi<{ items: CanonicalRelationship[]; next: number | null }>(withQuery(
+    `/api/canonical/entities/${encodeURIComponent(id)}/relationships`,
+    { after, limit: 25 },
   ));
 }
 

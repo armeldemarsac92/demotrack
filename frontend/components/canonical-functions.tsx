@@ -10,7 +10,13 @@ const temporalStatusLabels = {
   unknown: "Statut inconnu",
 };
 
-export async function CanonicalFunctions({ id, path, kind = "organization", after }: { id: string; path: string; kind?: Kind; after?: string }) {
+export async function CanonicalFunctions({ id, path, kind = "organization", after, query = {} }: {
+  id: string;
+  path: string;
+  kind?: Kind;
+  after?: string;
+  query?: Record<string, string | number | undefined>;
+}) {
   const page = await readCanonicalPositions(id, after).catch(() => null);
 
   if (!page) {
@@ -19,6 +25,7 @@ export async function CanonicalFunctions({ id, path, kind = "organization", afte
         <Empty>Fonctions indisponibles</Empty>
         <form action={path} method="get">
           {after && <input type="hidden" name="after" value={after} />}
+          {Object.entries(query).map(([name, value]) => value === undefined ? null : <input key={name} type="hidden" name={name} value={value} />)}
           <button type="submit" className="button button-outline">Réessayer</button>
         </form>
       </>
@@ -72,8 +79,8 @@ export async function CanonicalFunctions({ id, path, kind = "organization", afte
       )}
       {(after || page.next !== null) && (
         <nav className="filters" aria-label="Pages des fonctions">
-          {after && <Link className="filter" href={path} prefetch={false}>Premières fonctions</Link>}
-          {page.next !== null && <Link className="filter" href={withQuery(path, { after: page.next })} prefetch={false}>Fonctions suivantes</Link>}
+          {after && <Link className="filter" href={withQuery(path, query)} prefetch={false}>Premières fonctions</Link>}
+          {page.next !== null && <Link className="filter" href={withQuery(path, { ...query, after: page.next })} prefetch={false}>Fonctions suivantes</Link>}
         </nav>
       )}
     </>

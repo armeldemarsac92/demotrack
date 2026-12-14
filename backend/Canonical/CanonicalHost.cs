@@ -2,6 +2,7 @@ using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -14,15 +15,19 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        if (!runApi && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
+        var importDila = args is ["import", DilaConnector.Source];
+        if (!runApi && !importDila && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
         var builder = WebApplication.CreateBuilder();
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
+        if (importDila)
+            DilaObservations.Register(builder.Services);
+
         var redis = builder.Configuration.GetConnectionString("Redis");
         if (runApi)
         {
@@ -39,6 +44,15 @@ internal static class CanonicalHost
                 args[0] == "qualify-document", token);
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
+        if (importDila)
+        {
+            var result = await app.Services.GetRequiredService<DilaObservations>().ImportAsync(token);
+            if (result is null)
+                return 1;
+
+            Console.WriteLine($"Demotrack canonical dila {result.Outcome}, revision {result.Revision}");
+            return result.Outcome is "accepted" or "unchanged" ? 0 : 1;
+        }
         if (!runApi)
             return await RunCommandAsync(args, app.Services.GetRequiredService<NpgsqlDataSource>(), token);
 

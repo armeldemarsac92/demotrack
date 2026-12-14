@@ -52,6 +52,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             WHERE document.source = @Source AND document.external_id = @ExternalId
               AND document.version = @Version AND document.sha256 = @Sha256
               AND batch.contract_version = @ContractVersion AND batch.publication_scope = @scope
+              AND NOT EXISTS (
+                  SELECT FROM ingestion.batch newer
+                  WHERE newer.source = batch.source AND newer.publication_scope = batch.publication_scope
+                    AND newer.revision > batch.revision
+              )
             """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, ObservationSnapshot.ContractVersion, scope }));
         if (existing is not null)
             return existing;
@@ -242,6 +247,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         PersonObservation => "person",
         OrganizationObservation => "organization",
         PositionObservation => "position",
+        RelationshipObservation => "relationship",
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -252,11 +258,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var person = observation as PersonObservation;
             var organization = observation as OrganizationObservation;
             var position = observation as PositionObservation;
+            var link = observation as RelationshipObservation;
             var label = observation switch
             {
                 PersonObservation holder => $"{holder.GivenName} {holder.FamilyName}",
                 OrganizationObservation entity => entity.DisplayName,
                 PositionObservation office => office.Title,
+                RelationshipObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
@@ -286,9 +294,16 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 registry_identifiers = organization?.RegistryIdentifiers,
                 siren_evidence = organization?.SirenEvidence?.ToString(),
                 invalid_siret = organization?.InvalidSiret,
+                published_acronym = organization?.Acronym,
+                mission = organization?.Mission,
+                website = organization?.Website,
+                subject_key = link?.SubjectKey,
+                object_key = link?.ObjectKey,
+                relationship_type = link?.RelationshipType,
                 person_key = position?.PersonKey,
                 organization_key = position?.OrganizationKey,
                 position_kind = position?.PositionKind,
+                affiliation_role = position?.AffiliationReference == true ? "reference" : null,
                 temporal_status = position?.TemporalStatus,
                 effective_from = position?.EffectiveFrom,
                 effective_to = position?.EffectiveTo,
@@ -298,7 +313,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 mandate_role = position?.Mandate?.Role,
                 mandate_authorities = position?.Mandate?.Authorities
             };
-        }));
+        }), CompactRows);
+
+    private static readonly JsonSerializerOptions CompactRows = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
 
     private sealed record PreviousCoverage(long Revision, string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
         DateTime? ProviderUpdatedAt, string? Kind, int Observed);
@@ -313,7 +333,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
-                position_kind text, temporal_status text, effective_from date, effective_to date,
+                published_acronym text, mission text, website text, subject_key text, object_key text, relationship_type text,
+                position_kind text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
                 effective_from_precision text, effective_to_precision text,
                 mandate_basis text, mandate_role text, mandate_authorities text[])
         ), withdrawn AS (
@@ -329,12 +350,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT *
             FROM supplied
             WHERE NOT EXISTS (SELECT FROM withdrawn WHERE withdrawn.external_id = supplied.external_id)
-              AND NOT (
-                  supplied.kind = 'position' AND EXISTS (
-                      SELECT FROM withdrawn
-                      WHERE (withdrawn.kind, withdrawn.source_entity_id)
-                            IN (('person', supplied.person_key), ('organization', supplied.organization_key))
-                  )
+              AND NOT EXISTS (
+                  SELECT FROM withdrawn
+                  WHERE (withdrawn.kind = 'person' AND withdrawn.source_entity_id = supplied.person_key)
+                     OR (withdrawn.kind = 'organization' AND withdrawn.source_entity_id
+                         IN (supplied.organization_key, supplied.subject_key, supplied.object_key))
               )
         ), observed AS (
             INSERT INTO ingestion.observation (
@@ -361,19 +381,25 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         ), organizations AS (
             INSERT INTO ingestion.organization_observation (
                 observation_id, batch_id, source_entity_id, display_name, normalized_name, organization_kind,
-                sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret)
+                sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym, mission, website)
             SELECT observed.id, @BatchId, source_entity_id, display_name, normalized_label, organization_kind,
-                   sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret
+                   sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym, mission, website
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'organization'
+        ), relationships AS (
+            INSERT INTO ingestion.relationship_observation (
+                observation_id, batch_id, subject_key, object_key, relationship_type)
+            SELECT observed.id, @BatchId, subject_key, object_key, relationship_type
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'relationship'
         ), positions AS (
             INSERT INTO ingestion.position_observation (
                 observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind,
                 temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision,
-                mandate_basis, mandate_role, mandate_authorities)
+                mandate_basis, mandate_role, mandate_authorities, affiliation_identity_role)
             SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind,
                    temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision,
-                   mandate_basis, mandate_role, mandate_authorities
+                   mandate_basis, mandate_role, mandate_authorities, affiliation_role
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'position'
         )

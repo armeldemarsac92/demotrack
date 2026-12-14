@@ -123,6 +123,17 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         FROM identity_keys
         ON CONFLICT (source, kind, source_entity_id) DO NOTHING;
 
+        -- The first full import cannot wait for autovacuum to see uncommitted identities.
+        DO $first$
+        BEGIN
+            IF (SELECT reltuples < current_setting('autovacuum_analyze_threshold')::integer FROM pg_class
+                WHERE oid = 'knowledge.identity'::regclass)
+                AND EXISTS (SELECT FROM knowledge.identity OFFSET current_setting('autovacuum_analyze_threshold')::integer)
+            THEN
+                ANALYZE knowledge.identity;
+            END IF;
+        END $first$;
+
         INSERT INTO knowledge.identity_evidence (observation_id, entity_id)
         SELECT detail.observation_id, identity.id
         FROM knowledge.identity_observation AS detail
@@ -142,6 +153,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
           AND (position.organization_key IS NULL OR organization.id IS NOT NULL)
         ON CONFLICT (observation_id) DO NOTHING;
 
+
+        INSERT INTO knowledge.relationship (observation_id, subject_id, object_id)
+        SELECT link.observation_id, child.id, parent.id
+        FROM ingestion.relationship_observation link
+        JOIN knowledge.identity child ON (child.source, child.kind, child.source_entity_id) =
+            (@Source, 'organization', link.subject_key)
+        JOIN knowledge.identity parent ON (parent.source, parent.kind, parent.source_entity_id) =
+            (@Source, 'organization', link.object_key)
+        WHERE link.batch_id = @ImportId
+        ON CONFLICT (observation_id) DO NOTHING;
         """;
 
     private const string PublishSnapshot = """
@@ -172,6 +193,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
               SELECT revision FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope
           );
 
+        DELETE FROM read_model.projected_relationship
+        WHERE source = @Source AND revision = (
+            SELECT revision FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope
+        );
         DELETE FROM read_model.projected_position
         WHERE source = @Source AND revision = (
             SELECT revision FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope
@@ -214,9 +239,32 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         WHERE detail.batch_id = @ImportId
           AND (detail.organization_key IS NULL OR organization.entity_id IS NOT NULL);
 
+        INSERT INTO read_model.projected_relationship (
+            observation_id, subject_id, object_id, source, revision, document_id, document_key, external_id, source_record_id)
+        SELECT link.observation_id, link.subject_id, link.object_id, @Source, @Revision, document.id,
+               document.external_id, proof.external_id, proof.source_record_id
+        FROM ingestion.relationship_observation detail
+        JOIN knowledge.relationship link USING (observation_id)
+        JOIN read_model.projected_identity child ON child.entity_id = link.subject_id
+        JOIN read_model.projected_identity parent ON parent.entity_id = link.object_id
+        JOIN ingestion.observation proof ON proof.id = link.observation_id AND proof.visibility = 'public'
+        JOIN ingestion.batch batch ON batch.id = detail.batch_id
+        JOIN ingestion.document document ON document.id = batch.document_id
+        WHERE detail.batch_id = @ImportId;
+
         INSERT INTO knowledge.source_projection (source, revision)
         SELECT @Source, @Revision WHERE @Scope = ''
         ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision;
+
+        DO $first$
+        BEGIN
+            IF (SELECT reltuples < current_setting('autovacuum_analyze_threshold')::integer FROM pg_class
+                WHERE oid = 'read_model.projected_identity'::regclass)
+                AND EXISTS (SELECT FROM read_model.projected_identity OFFSET current_setting('autovacuum_analyze_threshold')::integer)
+            THEN
+                ANALYZE read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
+            END IF;
+        END $first$;
 
         SELECT knowledge.index_candidates(@ImportId);
 
