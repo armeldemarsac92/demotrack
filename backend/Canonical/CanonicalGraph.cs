@@ -138,7 +138,7 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             return to is null
                 ? Results.Ok(new { requestedId = fromId, root, nodes, edges, truncated })
                 : Results.Ok(new { fromId, toId, from = root, to, found = links is not null, nodes, edges, truncated });
-        });
+        }, reusePlan: toId is null);
     }
 
     private async Task<(Link[]? Links, bool Truncated)> TraverseAsync(Node root, Guid? target, Filter filter,
@@ -151,7 +151,9 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
         var used = new HashSet<long>();
         List<Link>? expansion = target is null ? [] : null;
         List<(Guid Id, string Kind)> frontier = [(root.Id, root.Kind)];
-        var batchSize = target is null && maxNodes == MaxNodes ? 64 : 8;
+        // A small expansion often fills up partway through the next level.
+        // Resolve fewer neighbors ahead of the first edge beyond its budget.
+        var batchSize = target.HasValue ? 8 : maxNodes == MaxNodes ? 64 : 2;
         for (var level = 0; level < depth && frontier.Count > 0; level++)
         {
             var next = new List<(Guid, string)>();
@@ -312,6 +314,12 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
                      SELECT FROM ingestion.observation_document AS linked
                      JOIN ingestion.withdrawn_document AS withdrawn ON withdrawn.id = linked.document_id
                      WHERE linked.observation_id = edge.observation_id)
+                """;
+        else
+            // Aliases keep their kind. Reject mismatches before resolving the public neighbor.
+            match += $$"""
+                 AND (@NeighborKind::text IS NULL OR @NeighborKind = (
+                     SELECT kind FROM knowledge.identity WHERE id = edge.{{other}}))
                 """;
         return $$"""
             (SELECT edge.edge_id AS EdgeId, {{(outgoing ? "root.id" : "neighbor.entity_id")}} AS FromId,
