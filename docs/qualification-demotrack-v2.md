@@ -258,3 +258,115 @@ CanonicalMaintenance Program Telemetry
 | `8dcd189` | 303 | 162 / 3 986 | 263 / 6 268 | 53 |
 | `76a62e0` | 380 | 173 / 4 215 | 324 / 7 866 | 81 |
 | `8a157cd` | 8 | 6 / 115 | 13 / 142 | 6 |
+
+## 03.03 · De la lecture d’un avis à la relation consultable
+
+**Aucune bascule.** L’écart d’extraction atteint +114 épisodes exacts sur 40 avis, dont +85 exercices. Un seul exercice supplémentaire franchit les contrôles actuels sur ces mêmes pièces. Sur les 28 avis hors développement, le gain public démontré reste nul. La comparaison du sens à candidats constants reste à faire en 07, la preuve intersources et la décision de bascule en 11.01 et 11.02.
+
+Repartir des [séries de 02](https://github.com/armeldemarsac92/demotrack/pull/93#issuecomment-7682948723), des règles d’[admission de 03.01](https://github.com/armeldemarsac92/demotrack/pull/94#issuecomment-7683302995) et de la [projection de 03.02](https://github.com/armeldemarsac92/demotrack/pull/95#issuecomment-7683732987). Les mêmes PDF servent aux deux variantes. A lit les pages avec le lecteur 41 figé à `8dcd189`. B relit les extraits transférables des réponses Sol p10, schéma 9. La comparaison porte sur les épisodes étayés dans ces extraits. Les contrôles d’admission utilisent les autorisations et les citations indépendantes de la notation. Aucune annotation d’évaluation n’est fournie au lecteur.
+
+### Pièces comparables à droits constants
+
+- Réf. donne les épisodes attendus, puis les exercices parmi eux. A et B donnent les exacts sur les propositions. Chaque ligne correspond à une réponse B persistée et un lot de proposition privé. Les 146 positions proposées correspondent aux 146 positions restreintes, sans événement. P compte les projets de B.
+- Écarts B recense les champs en erreur. R désigne le rôle, O l’organisme et C la citation. Le signe ? indique une incertitude, le point une ligne sans proposition erronée ni incertaine. Les omissions restent dans le rappel. +/− compare les ensembles d’épisodes exacts de B et de A.
+- Stock et Pilote donnent les positions admises, projets inclus, puis les arêtes directes réellement servies par chaque ancienne base. Dans ces deux colonnes, un tiret indique une édition absente et 0/0 une édition présente et muette. Ces colonnes décrivent des états protégés. Le stock utilise des versions antérieures à 41. Le pilote comprend des admissions antérieures aux contrôles de 03.01.
+- Rejeu B donne les positions admises puis les relations consultables avec preuve sous les règles actuelles, en qualification. Pour A, **0/0 sur chaque ligne** sous les mêmes droits. Les 38 avis sans approbation indépendante restent privés et les deux autres sont muets chez A. Les rôles déjà licites sur le stock restent protégés.
+- Collecte et A indiquent en ms le temps de récupération des octets vérifiés en 02 et la lecture locale, hors attentes entre les pièces. B indique en secondes l’intervalle `submitted_at` → `updated_at` des réponses persistées le 12 décembre 2026. Aucune des 40 tentatives ne porte de `validated_at`. USD B indique le règlement de p10. USD total cumule toutes les tentatives de mobilité rattachées à ce PDF dans le pilote, une seule fois par identifiant.
+
+| Avis | Réf. | A | B | P | Écarts B | +/− | Stock | Pilote | Rejeu B | Collecte ms | A ms | B s | USD B | USD total |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| C01 | 6/5 | 0/0 | 6/6 | 1 | · | 6/0 | — | — | 0/0 | 86,994 | 16,220 | 40,754 | 0,051838 | 0,0571366 |
+| C02 | 5/4 | 2/2 | 5/5 | 1 | · | 3/0 | — | — | 0/0 | 72,217 | 17,489 | 29,086 | 0,046780 | 0,0519454 |
+| C03 | 6/5 | 0/0 | 6/6 | 1 | · | 6/0 | — | — | 0/0 | 76,333 | 18,999 | 40,873 | 0,050266 | 0,0553118 |
+| C04 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 70,641 | 14,237 | 16,844 | 0,032292 | 0,0361902 |
+| C05 | 5/4 | 0/0 | 5/5 | 1 | · | 5/0 | — | — | 0/0 | 64,687 | 43,730 | 32,262 | 0,044406 | 0,0493918 |
+| C06 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 62,630 | 23,228 | 21,083 | 0,033422 | 0,0371482 |
+| C07 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 72,714 | 14,461 | 20,111 | 0,035144 | 0,0394935 |
+| C08 | 3/2 | 0/0 | 3/4 | 1 | ? | 3/0 | — | — | 0/0 | 73,850 | 27,581 | 29,609 | 0,043102 | 0,0476987 |
+| T01 | 7/6 | 0/0 | 7/7 | 1 | · | 7/0 | — | — | 0/0 | 67,821 | 18,826 | 39,629 | 0,049682 | 0,0512089 |
+| T02 | 6/5 | 0/0 | 6/6 | 1 | · | 6/0 | — | — | 0/0 | 74,864 | 34,346 | 40,778 | 0,049662 | 0,0510904 |
+| T03 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 69,203 | 27,166 | 21,182 | 0,034512 | 0,0357914 |
+| T04 | 4/3 | 1/1 | 4/4 | 1 | · | 3/0 | 2/2 | — | 0/0 | 0,163 | 16,012 | 24,679 | 0,038000 | 0,0393638 |
+| T05 | 2/1 | 0/0 | 1/2 | 1 | O | 1/0 | 0/0 | 2/1 | 0/0 | 80,681 | 34,018 | 18,563 | 0,035078 | 0,0363512 |
+| T06 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 66,241 | 21,779 | 22,750 | 0,039454 | 0,0408845 |
+| T07 | 6/5 | 1/1 | 4/6 | 1 | RO | 3/0 | — | — | 0/0 | 71,401 | 13,833 | 48,508 | 0,056998 | 0,0583112 |
+| T08 | 2/1 | 0/0 | 2/2 | 1 | · | 2/0 | 0/0 | 2/1 | 2/1 | 60,574 | 13,273 | 15,158 | 0,030426 | 0,0607796 |
+| T09 | 3/2 | 0/0 | 2/2 | 1 | · | 2/0 | — | — | 0/0 | 466,314 | 562,479 | 23,734 | 0,037926 | 0,0390841 |
+| T10 | 6/5 | 0/0 | 4/5 | 1 | O | 4/0 | 0/0 | — | 0/0 | 495,941 | 552,846 | 32,179 | 0,044198 | 0,0459222 |
+| T11 | 5/4 | 0/0 | 5/5 | 1 | · | 5/0 | — | — | 0/0 | 247,576 | 7,430 | 28,010 | 0,039834 | 0,0411700 |
+| T12 | 4/3 | 1/1 | 4/4 | 1 | · | 3/0 | — | — | 0/0 | 59,730 | 88,720 | 24,149 | 0,037268 | 0,0386322 |
+| T13 | 4/3 | 0/0 | 4/4 | 1 | · | 4/0 | — | — | 0/0 | 299,470 | 3,779 | 26,646 | 0,041294 | 0,0428885 |
+| T14 | 2/1 | 0/0 | 2/2 | 1 | · | 2/0 | 0/0 | — | 0/0 | 53,281 | 36,238 | 12,939 | 0,024532 | 0,0255264 |
+| T15 | 1/1 | 0/1 | 0/1 | 0 | ? | 0/0 | — | — | 0/0 | 58,069 | 129,770 | 14,368 | 0,030870 | 0,0320178 |
+| T16 | 2/1 | 0/0 | 2/2 | 1 | · | 2/0 | — | — | 0/0 | 36,793 | 62,042 | 13,334 | 0,029780 | 0,0310518 |
+| T17 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 93,836 | 43,089 | 23,429 | 0,035552 | 0,0367269 |
+| T18 | 4/3 | 1/1 | 4/4 | 1 | · | 3/0 | — | — | 0/0 | 66,963 | 7,958 | 24,219 | 0,040440 | 0,0418903 |
+| T19 | 3/2 | 3/3 | 3/3 | 1 | · | 0/0 | 3/2 | — | 0/0 | 89,793 | 113,695 | 18,073 | 0,029588 | 0,0307352 |
+| T20 | 2/1 | 2/2 | 2/2 | 1 | · | 0/0 | 2/1 | — | 0/0 | 215,818 | 18,182 | 13,361 | 0,027186 | 0,0282751 |
+| T21 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 193,827 | 20,056 | 23,939 | 0,034016 | 0,0352711 |
+| T22 | 6/5 | 2/2 | 6/6 | 1 | · | 4/0 | 2/1 | — | 0/0 | 130,579 | 7,846 | 36,933 | 0,048080 | 0,0496413 |
+| T23 | 4/3 | 2/2 | 4/4 | 1 | · | 2/0 | 2/1 | — | 0/0 | 156,797 | 4,534 | 25,328 | 0,037988 | 0,0395472 |
+| T24 | 3/2 | 3/3 | 3/3 | 1 | · | 0/0 | 3/2 | — | 0/0 | 78,368 | 52,609 | 16,832 | 0,033274 | 0,0346200 |
+| T25 | 2/1 | 0/0 | 1/2 | 1 | OC | 1/0 | — | — | 0/0 | 212,669 | 4,557 | 14,606 | 0,030782 | 0,0319569 |
+| T26 | 2/1 | 0/0 | 2/2 | 1 | · | 2/0 | — | — | 0/0 | 34,215 | 6,405 | 15,301 | 0,028032 | 0,0290909 |
+| T27 | 3/2 | 1/1 | 3/3 | 1 | · | 2/0 | 1/1 | — | 0/0 | 78,216 | 107,038 | 17,989 | 0,028354 | 0,0293790 |
+| T28 | 5/5 | 0/0 | 4/5 | 0 | R | 4/0 | — | — | 0/0 | 53,201 | 18,247 | 37,301 | 0,047742 | 0,0491239 |
+| T29 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 104,784 | 4,291 | 23,132 | 0,038242 | 0,0398344 |
+| T30 | 5/4 | 0/0 | 1/4 | 1 | O | 1/0 | — | — | 0/0 | 148,781 | 9,317 | 21,069 | 0,037774 | 0,0391720 |
+| T31 | 3/2 | 0/0 | 3/3 | 1 | · | 3/0 | — | — | 0/0 | 349,912 | 6,432 | 24,334 | 0,040396 | 0,0417756 |
+| T32 | 3/2 | 2/2 | 3/3 | 1 | · | 1/0 | 2/1 | — | 0/0 | 220,053 | 6,138 | 30,296 | 0,043778 | 0,0452327 |
+
+**Lecture des pertes.** A reste muet sur 27 pièces. Il manque 127 épisodes exacts, dont 95 exercices. Sur T15, A invente deux bornes et B reste incertain. B manque 13 épisodes exacts, dont 10 exercices. Neuf propositions sont fausses et deux incertaines. Les erreurs se recouvrent sur huit organismes, trois rôles et une citation. Les 585 références localisées de B ne suffisent donc pas à établir les relations. Sur T hors développement, A retrouve 11 exercices sur 76, B en retrouve 67. Aucune perte d’épisode exact de A dans l’extraction de B. Les 28 pièces hors développement excluent T04 et T18, déjà utilisées en R et E, ainsi que les deux cabinets T05 et T08.
+
+**Du graphe au reçu.** Pour chaque position projetée, joindre la portée acceptée à la portée publiée par source et révision. Exiger la visibilité de la position par le triplet observation, personne et organisme, un localisateur non vide et le reçu `canonical_identity` de son lot. Compter les `edge_id` distincts de `read_model.graph_edge` où `fact_kind = 'position'`, avec la même observation orientée de la personne vers l’organisme. Sur les bases complètes, 66 positions, 66 arêtes et 66 positions avec reçu vérifié sur le stock, 3/3/3 sur le pilote. Un même reçu de lot peut couvrir plusieurs positions. Sur C et T, 12 éditions dans le stock et 11 arêtes sur 8 pièces, deux éditions sur le pilote et deux arêtes. Les onze soutiens antérieurs n’ont aucune nouvelle admission B dans ce rejeu. Ils seraient perdus en remplaçant globalement les éditions.
+
+- T05 porte une erreur d’organisme et la réponse indique une incertitude. L’arête historique du pilote est exclue des gains. La relecture et la demande de réutilisation de cette admission échouent aux contrôles actuels.
+- Pour T08, la fonction de la base neuve et celle de l’arête du pilote ont le même titulaire, rôle, organisme, type, statut, bornes, visibilité, SHA et localisateur. Vérification du reçu sur les deux bases. La base neuve sert la relation par la liste de fonctions et sa preuve HTTP. La vue de graphe appartient aux copies avancées. Le type libre du projet privé est remplacé par le code neutre, sans changement de modalité. L’attribution au cabinet ne suffit pas à corroborer le mandat JORF. Le nom seul laisse la question ouverte. La répétition avec portefeuille cité fournit la désignation plus précise.
+
+### Régressions du lecteur 41
+
+Numéroter avec l’ordinal du manifeste commun aux trois séries. A donne exercices / projets. Les colonnes de graphe suivent la convention précédente. La dernière indique le recoupement avec T ou la version historique du pilote. Aucun coût Sol p10 supplémentaire. Les pièces sans réponse comparable restent dans le bilan des régressions et hors du calcul apparié.
+
+| Pièce | A | Pages | A ms | Stock | Pilote | Autre lecture |
+|---|---:|---:|---:|---:|---:|---|
+| R01 | 2/0 | 4 | 599,369 | 0/0 | — | — |
+| R02 | 1/0 | 6 | 21,589 | — | — | — |
+| R03 | 1/0 | 4 | 25,853 | — | — | — |
+| R04 | 1/0 | 4 | 152,803 | — | — | — |
+| R05 | 1/0 | 4 | 46,578 | — | — | — |
+| R06 | 1/1 | 4 | 52,452 | 0/0 | — | — |
+| R07 | 1/0 | 4 | 23,401 | — | — | — |
+| R08 | 1/0 | 4 | 33,738 | — | — | — |
+| R09 | 1/0 | 4 | 17,428 | 2/2 | — | T04 |
+| R10 | 1/0 | 4 | 22,563 | — | — | — |
+| R11 | 1/0 | 4 | 25,276 | — | — | — |
+| R12 | 3/0 | 4 | 18,652 | — | — | — |
+| E13 | 1/0 | 4 | 574,259 | — | — | T18 |
+| E14 | 1/0 | 4 | 182,291 | — | — | — |
+| E15 | 1/0 | 4 | 38,602 | — | — | — |
+| E16 | 1/0 | 4 | 538,575 | — | — | — |
+| E17 | 1/0 | 4 | 5,807 | 1/1 | — | — |
+| E18 | 3/0 | 4 | 22,079 | — | — | — |
+| E19 | 1/0 | 4 | 7,253 | — | — | — |
+| E20 | 1/0 | 4 | 15,041 | — | — | — |
+| E21 | 1/0 | 4 | 15,068 | 1/1 | — | — |
+| E22 | 1/0 | 4 | 7,985 | 1/1 | — | — |
+| E23 | 1/0 | 4 | 4,990 | — | — | — |
+| E24 | 1/0 | 4 | 18,059 | — | — | — |
+| P25 | 1/1 | 4 | 21,321 | 2/1 | 2/1 | p2 |
+
+R09 et T04 partagent les mêmes octets. L’ancienne base porte deux arêtes alors que 41 extrait un seul exercice. E13 recoupe T18. Après déduplication, 63 PDF, 18 éditions du stock avec 22 positions dont sept projets et 15 arêtes sur 12 PDF. Les trois PDF du pilote ont chacun une fonction servie et un projet privé. P25 conserve l’attestation de cabinet de 2024. Avec la règle de corroboration historique, le remplacement par la désignation de Luna perdrait le rapprochement JORF. Cette ancienne réponse ne fournit pas les preuves par attribut. L’édition licite est conservée.
+
+### Correction, nouvelle adresse et reprise
+
+1. Sur `b6ea9f4`, l’archive d’une correction ne pouvait pas être relue dès qu’une première version était publiée. Le rattachement entrant devait déjà posséder ce lot. À URL constante, exiger un prédécesseur rattaché à la portée projetée, une révision de catalogue ou génération strictement plus récente, puis revérifier la révision remplacée sous verrou. Le contrôle de couverture demeure. À révision de catalogue constante, sur trois PDF générés, une première fonction est visible. Des octets illisibles puis une réponse qui omet le projet privé sont refusés sans incident. La troisième édition corrige le titre. La deuxième ne peut plus être admise à son retour, y compris avec un nouveau bail valide. Deux événements, une fonction finale. En cas de renouvellement du catalogue, la preuve de l’ancienne ligne peut devenir caduque avant l’admission suivante. La conservation de la fonction ne vaut que si ses preuves restent licites et courantes.
+2. Sur une copie isolée de T08, simuler une seconde adresse dans une nouvelle édition du catalogue. Rattacher les mêmes octets et la même réponse à la nouvelle clé. Collecter les octets à l’adresse officielle initiale. Aucun appel à l’adresse simulée. Interrompre le processus après lecture, faire expirer le bail et redémarrer. Réutilisation sans droit d’envoi, rejet d’une empreinte d’entrée altérée puis vérification des huit lignes dans le PDF. Deux provenances, un seul contenu, une seule tentative facturée. Deux livraisons du nouvel événement, deux reçus au total avec celui de l’édition initiale. Rejeu inchangé à 199.
+3. Après reconstruction, ancienne fiche et ancienne preuve à 404, fiche courante, liste et preuve à 200. Une fonction, aucun projet dans les réponses. Le retrait de la première URL laisse le second rattachement et la réponse. Le retrait de la seconde efface l’entrée et la réponse, fait disparaître fiche et preuve, et laisse une liste vide. Les deux copies ne constituent qu’une pièce. Le contrôle de soutiens indépendants relève de 08 et 10.
+
+### Coût du parcours et code actif
+
+Les 40 collectes réussies totalisent 5,016 s, les lectures A 2,229 s et les intervalles historiques de B 1 003,370 s cumulées. Le p95 de B sur cette borne est 40,778 s. Les commandes historiques incluent d’autres frais de traitement et peuvent se chevaucher. La somme des temps individuels ne mesure pas la durée réelle de la campagne parallèle. Relecture de 40 captures, droits et décision locale sur la copie du pilote en 920 ms, hors téléchargement. Sur la base neuve du pilote, la commande T08 intégrée en 03.02 a pris 1,878 s avec collecte, puis 0,643 s au rejeu. Ces temps excluent la livraison par le courtier.
+
+A coûte 0 USD de traitement distant. Pour B, 1,537988 USD, soit 0,011393 par épisode exact et 0,013491 par épisode exact gagné. Le coût de la seule réponse T08 est 0,030426 USD. Sa répétition de vérification coûte 0,029292 USD. En incluant tous les essais sur les 40 PDF, 1,6466627 USD pour un seul exercice supplémentaire consultable dans cette comparaison privée. Ajouter 0,0038129 USD pour les quatre essais sur P25, soit 101 tentatives pour 1,6504756 USD. Les autres campagnes restent hors de ce périmètre. Aucun nouveau transfert ni supplément au rejeu. La comptabilité du pilote, toutes familles confondues, donne 0,9590967, 6,7470238 et 4,4783237 USD engagés les 11, 12 et 13 décembre à Paris, dont 0,723165 réservés le 12. Le [contrôle concurrent à 9,40 USD](https://github.com/armeldemarsac92/demotrack/pull/89#issuecomment-7681977257) reste couvert par les tests de réservation et de reprise.
+
+Même décompte qu’en 02. Entre `b6ea9f4` et la correction, la mobilité passe de 589 à 601 lignes C# en trois fichiers, trois classes et 19 records. Avec le socle, 2 992 puis 3 012 lignes, 22 fichiers, 20 classes, 45 records, zéro interface, zéro règle nommée et deux regex générées. Les 1 895 lignes du lecteur 41 et les 15 337 avec socle couvrent des fonctions supplémentaires. La réduction nette à fonctionnalité égale reste à démontrer. Aucune migration ni suppression de producteur dans cette comparaison.
