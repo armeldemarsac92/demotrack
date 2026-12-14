@@ -13,7 +13,7 @@ export function Empty({ children }: { children: React.ReactNode }) {
   return <p className="empty">{children}</p>;
 }
 
-export function EntityRows({ entities }: { entities: Entity[] }) {
+export function EntityRows<T extends Entity>({ entities, details }: { entities: T[]; details?: (entity: T) => React.ReactNode }) {
   return (
     <ul className="entity-list">
       {entities.map((entity) => (
@@ -26,6 +26,7 @@ export function EntityRows({ entities }: { entities: Entity[] }) {
             </span>
             <ArrowRight size={18} aria-hidden="true" />
           </Link>
+          {details?.(entity)}
         </li>
       ))}
     </ul>

@@ -554,6 +554,69 @@ public sealed class SnapshotStoreTests
             Assert.Empty(await db.QueryAsync<long>("SELECT edge_id FROM read_model.graph_relation"));
         });
 
+    [PostgreSqlFact]
+    public Task OrganizationSearchLosesFormerNameAndAcronymProofWhenTheEditionIsWithdrawn() =>
+        WithDatabase(async (dataSource, _) =>
+        {
+            const string source = "dila";
+            const string name = "Office des constellations";
+            const string formerName = "Bureau des éphémérides";
+            const string acronym = "OCX";
+            var edition = Edition(1, 'a');
+            var organization = edition.Observations.OfType<OrganizationObservation>().Single() with
+            {
+                SourceEntityId = "office-constellations",
+                DisplayName = name,
+                FormerNames = [formerName],
+                Acronym = acronym
+            };
+            var store = new SnapshotStore(dataSource);
+            var accepted = await store.AcceptAsync(edition with
+            {
+                Source = source,
+                Observations = [organization],
+                MinimumCoverage = new Dictionary<string, int> { ["organization"] = 1 }
+            }, default);
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var resolution = $"/api/canonical/search/organization?identity={organization.SourceEntityId}";
+            var resolved = await http.GetFromJsonAsync<JsonElement>(resolution);
+            Assert.Equal("organization", resolved.GetProperty("kind").GetString());
+            Assert.Equal(name, resolved.GetProperty("name").GetString());
+            var id = resolved.GetProperty("id").GetGuid();
+
+            var searches = new[] { formerName, acronym }
+                .Select(query => $"/api/canonical/search?q={Uri.EscapeDataString(query)}&kind=organization")
+                .ToArray();
+            foreach (var search in searches)
+            {
+                var match = Assert.Single((await http.GetFromJsonAsync<JsonElement>($"{search}&source={source}"))
+                    .GetProperty("items").EnumerateArray());
+                Assert.Equal(id, match.GetProperty("id").GetGuid());
+                Assert.Equal(name, match.GetProperty("name").GetString());
+                var fact = Assert.Single(match.GetProperty("matchedFacts").EnumerateArray());
+                Assert.Equal(source, fact.GetProperty("source").GetString());
+                Assert.Equal(accepted.Revision, fact.GetProperty("revision").GetInt64());
+                Assert.Equal(organization.Evidence.ExternalId, fact.GetProperty("observationKey").GetString());
+            }
+
+            var otherSource = await http.GetFromJsonAsync<JsonElement>($"{searches[0]}&source=hatvp");
+            Assert.Empty(otherSource.GetProperty("items").EnumerateArray());
+
+            await store.WithdrawAsync(source, "document", edition.Document.ExternalId, default);
+            foreach (var search in searches)
+            {
+                var withdrawn = await http.GetFromJsonAsync<JsonElement>($"{search}&source={source}");
+                Assert.Empty(withdrawn.GetProperty("items").EnumerateArray());
+            }
+
+            using var withdrawnOrganization = await http.GetAsync(resolution);
+            Assert.Equal(HttpStatusCode.NotFound, withdrawnOrganization.StatusCode);
+        });
+
     private static async Task<(Guid First, Guid Second, string Source)> ProjectColleaguesAsync(
         SnapshotStore store, NpgsqlDataSource dataSource, NpgsqlConnection db)
     {

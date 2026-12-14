@@ -26,6 +26,18 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         });
         CanonicalSourceDocuments.Map(app);
         CanonicalGraph.Map(routes);
+        CanonicalSearch.Map(app, routes);
+        routes.MapGet("/search/organization", async (string? identity, CanonicalReads reads, CancellationToken token) =>
+        {
+            if (identity is not { Length: > 0 and <= 200 } ||
+                identity.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not (':' or '-' or '_' or ' ')))
+                return Results.BadRequest();
+
+            var id = Guid.TryParse(identity, out var guid) ? guid : await reads.ResolveAsync("organization", identity, token);
+            var entity = id is { } key ? await reads.EntityAsync(key, token) : null;
+            return entity is { Kind: "organization" } ? Results.Ok(new { entity.Id, entity.Kind, entity.Name }) : Results.NotFound();
+        });
+
         routes.MapGet("/directory", (string? kind, string? view, string? source, string? after, string? limit,
             string? page, CanonicalReads reads, CancellationToken token) =>
             CanonicalDirectoryReads.ReadAsync(reads.dataSource, kind, view, source, after, limit, page, token));
@@ -132,16 +144,18 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                     evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
                 recordUrl = evidence.RecordUrl,
                 references = evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
-                nature = evidence.AssertionKind switch
-                {
-                    "official_record" => "administrative",
-                    "official_decision" => "official-act",
-                    "declaration" => "declaration",
-                    _ => "observation"
-                }
+                nature = EvidenceNature(evidence.AssertionKind)
             });
         });
     }
+
+    internal static string EvidenceNature(string kind) => kind switch
+    {
+        "official_record" => "administrative",
+        "official_decision" => "official-act",
+        "declaration" => "declaration",
+        _ => "observation"
+    };
 
     private static bool IsSourceKey(string source) =>
         source.Length is >= 1 and <= 64 && source.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
@@ -186,11 +200,16 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             FROM knowledge.identity AS registered
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(registered.id) AS target
             CROSS JOIN LATERAL (
-                SELECT source, revision FROM read_model.identity WHERE entity_id = target.entity_id LIMIT 1
+                SELECT source, revision, observation_id, source_entity_id
+                FROM read_model.identity WHERE entity_id = target.entity_id LIMIT 1
             ) AS proof
-            JOIN read_model.directory_current_revision AS published
-              ON (published.source, published.revision) = (proof.source, proof.revision)
             WHERE registered.source_entity_id = @key AND registered.kind = @kind AND target.kind = @kind
+              AND CASE WHEN proof.source = 'entreprises'
+                  THEN read_model.search_registration(proof.observation_id, proof.source_entity_id)
+                  ELSE EXISTS (
+                      SELECT FROM read_model.directory_current_revision AS current
+                      WHERE (current.source, current.revision) = (proof.source, proof.revision)
+                  ) END
             HAVING count(DISTINCT target.entity_id) = 1
             """, new { key, kind }, token)).SingleOrDefault();
     }
@@ -217,7 +236,6 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                    coalesce(detail.published_acronym, detail.acronym) AS Acronym, detail.mission, detail.website AS WebsiteValue,
                    detail.former_names AS FormerNames, detail.registry_identifiers AS RegistryIdentifiers
             FROM read_model.identity AS identity
-            JOIN read_model.directory_current_revision AS current USING (source, revision)
             CROSS JOIN LATERAL (
                 SELECT * FROM ingestion.public_observation WHERE id = identity.observation_id LIMIT 1
             ) AS evidence
@@ -227,7 +245,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = identity.observation_id
             JOIN ingestion.document AS document ON (document.source, document.id) =
                 (identity.source, coalesce(linked.document_id, identity.document_id))
-            WHERE identity.entity_id = (SELECT entity_id FROM read_model.resolve_public_graph_node(@id)) AND
+            WHERE identity.entity_id = (SELECT entity_id FROM read_model.resolve_public_graph_node(@id))
+              AND CASE WHEN identity.source = 'entreprises'
+                  THEN read_model.search_registration(identity.observation_id, identity.source_entity_id)
+                  ELSE EXISTS (
+                      SELECT FROM read_model.directory_current_revision AS current
+                      WHERE (current.source, current.revision) = (identity.source, identity.revision)
+                  ) END AND
             """ + "\n" + VisibleIdentityConditions, new { id }, token)).SingleOrDefault();
     }
 
@@ -750,7 +774,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                 ? Reference("position", SupportingSource, revision, SupportingObservationKey) : null;
     }
 
-    private static string? Reference(string kind, string source, long revision, string observationKey)
+    internal static string? Reference(string kind, string source, long revision, string observationKey)
     {
         if (!IsSourceKey(source) || Encoding.UTF8.GetByteCount(observationKey) > MaxEncodedKeyLength * 3 / 4)
             return null;

@@ -84,6 +84,11 @@ public sealed class LegalUnitTests
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
             static string Path(Guid id) => $"/api/canonical/entities/{id}/legal-unit";
 
+            var search = $"/api/canonical/search?source=entreprises&q={siren}";
+            var hit = Assert.Single((await http.GetFromJsonAsync<JsonElement>(search)).GetProperty("items").EnumerateArray());
+            Assert.Equal(alias, hit.GetProperty("id").GetGuid());
+            Assert.Equal("entreprises", hit.GetProperty("matchedFacts")[0].GetProperty("source").GetString());
+
             var registered = await http.GetFromJsonAsync<JsonElement>(Path(service));
             Assert.Equal(unit, registered.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
             Assert.Equal(service, registered.GetProperty("identifierProof").GetProperty("organizationId").GetGuid());
@@ -134,6 +139,7 @@ public sealed class LegalUnitTests
             await store.WithdrawAsync("lobbying", "document", "notice", default);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(aliasProof)).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(registerProof)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/api/canonical/entities/{unit}")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(alias))).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(Path(service))).StatusCode);
             await store.WithdrawAsync("dila", "observation", "service", default);
@@ -141,5 +147,7 @@ public sealed class LegalUnitTests
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(unit))).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(registerProof)).StatusCode);
+            Assert.Empty((await http.GetFromJsonAsync<JsonElement>(search)).GetProperty("items").EnumerateArray());
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/api/canonical/entities/{unit}")).StatusCode);
         });
 }
