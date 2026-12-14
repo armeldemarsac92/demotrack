@@ -88,7 +88,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             new { source }, transaction, cancellationToken: token));
         var editions = (await connection.QueryAsync<PublishedEdition>(new CommandDefinition("""
             SELECT id AS "ImportId", source AS "Source", revision AS "Revision", scope AS "Scope"
-            FROM knowledge.maintained_batch WHERE source = @source
+            FROM knowledge.maintained_batch WHERE source = @source ORDER BY scope
             """, new { source }, transaction, cancellationToken: token))).AsList();
         if (editions.Count != 0)
             await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + PublishSnapshot, editions,
@@ -136,14 +136,32 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         FROM ingestion.position_observation AS position
         JOIN knowledge.identity AS person ON person.source = @Source
             AND person.kind = 'person' AND person.source_entity_id = position.person_key
-        JOIN knowledge.identity AS organization ON organization.source = @Source
+        LEFT JOIN knowledge.identity AS organization ON organization.source = @Source
             AND organization.kind = 'organization' AND organization.source_entity_id = position.organization_key
         WHERE position.batch_id = @ImportId
+          AND (position.organization_key IS NULL OR organization.id IS NOT NULL)
         ON CONFLICT (observation_id) DO NOTHING;
 
         """;
 
     private const string PublishSnapshot = """
+        -- A missing field is not a correction. Only an explicit change of author
+        -- or a row reassigned to another person invalidates a verified declaration.
+        UPDATE knowledge.document_support AS s SET withdrawn_at = transaction_timestamp(), approved = NULL
+        FROM ingestion.position_observation AS original
+        JOIN ingestion.observation AS proof ON proof.id = original.observation_id
+        JOIN ingestion.person_observation AS author
+            ON (author.batch_id, author.source_entity_id) = (original.batch_id, original.person_key)
+        WHERE @Scope = '' AND s.source = @Source AND s.withdrawn_at IS NULL
+          AND s.original_observation_id = original.observation_id AND (
+              EXISTS (SELECT FROM ingestion.person_observation AS current
+                      WHERE (current.batch_id, current.source_entity_id) = (@ImportId, original.person_key)
+                        AND (current.given_name, current.family_name) IS DISTINCT FROM (author.given_name, author.family_name))
+              OR EXISTS (SELECT FROM ingestion.observation AS row
+                         JOIN ingestion.position_observation AS current ON current.observation_id = row.id
+                         WHERE (row.batch_id, row.external_id) = (@ImportId, proof.external_id)
+                           AND current.person_key <> original.person_key));
+
         DELETE FROM knowledge.reconciliation_candidate_evidence AS entry
         USING ingestion.observation AS observed, ingestion.batch AS batch
         WHERE entry.observation_id = observed.id AND observed.batch_id = batch.id
@@ -183,11 +201,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         FROM ingestion.position_observation AS detail
         JOIN knowledge.position AS position ON position.observation_id = detail.observation_id
         JOIN read_model.projected_identity AS person ON person.entity_id = position.person_id
-        JOIN read_model.projected_identity AS organization ON organization.entity_id = position.organization_id
+        LEFT JOIN read_model.projected_identity AS organization ON organization.entity_id = position.organization_id
         JOIN ingestion.public_observation AS observation ON observation.id = detail.observation_id
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
-        WHERE detail.batch_id = @ImportId;
+        WHERE detail.batch_id = @ImportId
+          AND (detail.organization_key IS NULL OR organization.entity_id IS NOT NULL);
 
         INSERT INTO knowledge.source_projection (source, revision)
         SELECT @Source, @Revision WHERE @Scope = ''

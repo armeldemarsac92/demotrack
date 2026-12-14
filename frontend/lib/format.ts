@@ -6,8 +6,10 @@ export function formatNumber(value?: number | null) {
   return value == null ? "Indisponible" : numbers.format(value);
 }
 
-export function formatDate(value?: string | null) {
+export function formatDate(value?: string | null, precision?: string | null) {
   if (!value) return "Inconnue";
+  if (precision === "year") value = value.slice(0, 4);
+  if (precision === "month") value = value.slice(0, 7);
   if (/^\d{4}$/.test(value)) return value;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Inconnue";

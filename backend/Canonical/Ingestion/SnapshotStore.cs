@@ -66,10 +66,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             JOIN ingestion.document AS document ON document.id = batch.document_id
             LEFT JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id
             WHERE batch.source = @Source AND batch.publication_scope = @scope
-              AND batch.revision = CASE WHEN @scope = '' THEN @Revision ELSE (
+              AND batch.revision = CASE WHEN @scope = '' THEN (
+                  SELECT max(revision) FROM ingestion.batch WHERE source = @Source AND publication_scope = ''
+              ) ELSE (
                   SELECT revision FROM ingestion.source_scope WHERE (source, scope) = (@Source, @scope)
               ) END
-            """, new { snapshot.Source, Revision = revision, scope }))).AsList();
+            """, new { snapshot.Source, scope }))).AsList();
         var counts = new Dictionary<string, int>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var observation in snapshot.Observations)
@@ -290,6 +292,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 temporal_status = position?.TemporalStatus,
                 effective_from = position?.EffectiveFrom,
                 effective_to = position?.EffectiveTo,
+                effective_from_precision = position?.EffectiveFromPrecision,
+                effective_to_precision = position?.EffectiveToPrecision,
                 mandate_basis = position?.Mandate?.Basis.ToString(),
                 mandate_role = position?.Mandate?.Role,
                 mandate_authorities = position?.Mandate?.Authorities
@@ -310,6 +314,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
                 position_kind text, temporal_status text, effective_from date, effective_to date,
+                effective_from_precision text, effective_to_precision text,
                 mandate_basis text, mandate_role text, mandate_authorities text[])
         ), withdrawn AS (
             SELECT external_id, kind, source_entity_id
@@ -364,9 +369,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         ), positions AS (
             INSERT INTO ingestion.position_observation (
                 observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind,
-                temporal_status, effective_from, effective_to, mandate_basis, mandate_role, mandate_authorities)
+                temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision,
+                mandate_basis, mandate_role, mandate_authorities)
             SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind,
-                   temporal_status, effective_from, effective_to, mandate_basis, mandate_role, mandate_authorities
+                   temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision,
+                   mandate_basis, mandate_role, mandate_authorities
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'position'
         )

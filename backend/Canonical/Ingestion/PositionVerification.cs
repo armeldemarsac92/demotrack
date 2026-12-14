@@ -1,13 +1,15 @@
 namespace Demotrack.Canonical.Ingestion;
 
-internal sealed record PositionVerification(int Index, int[] Passages, string Nature, string Title, string Organization,
+internal sealed record PositionVerification(int Index, int[] Passages, string Nature, string Title, string? Organization,
     string? StartsOn = null, string? EndsOn = null, string? Replaces = null, string[]? Aliases = null)
 {
     internal bool Matches(string holder, string assertionKind, IReadOnlyList<NormalizedFact> facts,
-        IReadOnlyList<RawFact> raw, IReadOnlyList<string> passages)
+        IReadOnlyList<RawFact> raw, IReadOnlyList<string> passages, bool verifiedDeclarant = false)
     {
+        var declared = assertionKind == "declaration";
         if (Index <= 0 || Index > facts.Count || Passages is not { Length: > 0 } ||
-            string.IsNullOrWhiteSpace(holder) || string.IsNullOrWhiteSpace(Title) || string.IsNullOrWhiteSpace(Organization))
+            string.IsNullOrWhiteSpace(holder) || string.IsNullOrWhiteSpace(Title) ||
+            (Organization is null ? !declared : string.IsNullOrWhiteSpace(Organization)))
             return false;
 
         var proposed = facts[Index - 1];
@@ -23,22 +25,23 @@ internal sealed record PositionVerification(int Index, int[] Passages, string Na
             return false;
 
         var fact = DocumentNormalization.Check([proposed], raw).Single();
-        if (fact.Titulaire != holder || fact.Fonction != Title || fact.Organisme != Organization)
+        if (fact.Fonction != Title || fact.Organisme != Organization ||
+            fact.Titulaire != holder && !(declared && verifiedDeclarant && fact.Titulaire is null))
             return false;
 
         return assertionKind switch
         {
-            "official_decision" => fact.Nature == "nomination" && MatchesDay(StartsOn, fact.Date) && EndsOn is null,
+            "official_decision" => fact.Nature == "nomination" && MatchesDate(StartsOn, fact.Date) && EndsOn is null,
             "assertion" or "official_record" => fact.Nature == "exercice" && MatchesPeriod(fact),
-            "declaration" => fact.Nature is "declaration" or "exercice" && MatchesPeriod(fact),
+            "declaration" => fact.Nature is "declaration" or "exercice" && MatchesPeriod(fact, partialDates: true),
             _ => false
         };
     }
 
-    private bool MatchesPeriod(NormalizedFact fact) =>
-        MatchesDay(StartsOn, fact.Debut) && MatchesDay(EndsOn, fact.Fin) &&
+    private bool MatchesPeriod(NormalizedFact fact, bool partialDates = false) =>
+        MatchesDate(StartsOn, fact.Debut, partialDates) && MatchesDate(EndsOn, fact.Fin, partialDates) &&
         (StartsOn is null || EndsOn is null || string.CompareOrdinal(StartsOn, EndsOn) <= 0);
 
-    private static bool MatchesDay(string? approved, CitedDate? cited) =>
-        approved is null || approved.Length == 10 && approved == cited?.Valeur;
+    private static bool MatchesDate(string? approved, CitedDate? cited, bool partialDates = false) =>
+        approved is null || (partialDates || approved.Length == 10) && approved == cited?.Valeur;
 }

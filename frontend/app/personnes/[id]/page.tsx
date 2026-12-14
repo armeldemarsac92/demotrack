@@ -1,12 +1,13 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { cache } from "react";
+import { CanonicalFunctions } from "@/components/canonical-functions";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
-import { type Person, type VerifiedIdentity, entityPath, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment } from "@/lib/api";
+import { type Person, type Query, type VerifiedIdentity, entityPath, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment, readPositionCursor } from "@/lib/api";
 import { displayStatus } from "@/lib/format";
 
-type Props = { params: Promise<{ id: string }> };
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
 
 const readPerson = cache((id: string) => getApi<Person & Partial<VerifiedIdentity>>(
   `/api/persons/${encodeURIComponent(id)}`,
@@ -46,7 +47,7 @@ export async function generateMetadata({ params }: Props) {
   return { title: person?.name || "Personne" };
 }
 
-export default async function PersonPage({ params }: Props) {
+export default async function PersonPage({ params, searchParams }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
   if (isCanonicalEntityId(id)) {
@@ -55,7 +56,13 @@ export default async function PersonPage({ params }: Props) {
     return (
       <div className="frame standard-page">
         <ProfileHeader entity={person} />
-        <CanonicalProfileSource entity={person} />
+        <div className="profile-columns">
+          <section className="profile-section profile-primary">
+            <h2>Fonctions documentées</h2>
+            <CanonicalFunctions id={person.id} path={entityPath(person)} kind="person" after={readPositionCursor(await searchParams)} />
+          </section>
+          <CanonicalProfileSource entity={person} />
+        </div>
       </div>
     );
   }

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CanonicalOrganizationFunctions } from "@/components/canonical-organization-functions";
+import { CanonicalFunctions } from "@/components/canonical-functions";
 import { Pagination } from "@/components/directory";
 import { Timeline } from "@/components/profile";
 import { entityPath, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment, readPage, readPositionCursor, type Organization, type Paged, type Position, type Query, withQuery } from "@/lib/api";
@@ -21,7 +21,7 @@ export default async function OrganizationCareersPage({ params, searchParams }: 
       <div className="frame standard-page narrow">
         <Link className="back-link" href={path} prefetch={false}>{organization.name}</Link>
         <header className="page-heading"><h1>Fonctions documentées</h1></header>
-        <CanonicalOrganizationFunctions id={organization.id} path={`${path}/fonctions`} after={readPositionCursor(await searchParams)} />
+        <CanonicalFunctions id={organization.id} path={`${path}/fonctions`} after={readPositionCursor(await searchParams)} />
       </div>
     );
   }

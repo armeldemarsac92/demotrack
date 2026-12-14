@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Empty } from "@/components/directory";
-import { externalLink, readCanonicalPositions, sourcePath, withQuery } from "@/lib/api";
+import { entityPath, externalLink, readCanonicalPositions, sourcePath, withQuery, type Kind } from "@/lib/api";
 import { displayStatus, formatDate } from "@/lib/format";
 
 const temporalStatusLabels = {
@@ -10,7 +10,7 @@ const temporalStatusLabels = {
   unknown: "Statut inconnu",
 };
 
-export async function CanonicalOrganizationFunctions({ id, path, after }: { id: string; path: string; after?: string }) {
+export async function CanonicalFunctions({ id, path, kind = "organization", after }: { id: string; path: string; kind?: Kind; after?: string }) {
   const page = await readCanonicalPositions(id, after).catch(() => null);
 
   if (!page) {
@@ -33,16 +33,21 @@ export async function CanonicalOrganizationFunctions({ id, path, after }: { id: 
         <ol className="timeline">
           {page.items.map((position) => {
             const documentUrl = externalLink(position.documentUrl);
+            const declared = position.assertionKind === "declaration";
+            const organizationPath = position.organizationId && entityPath({ kind: "organization", id: position.organizationId });
             return (
               <li key={position.evidenceId}>
                 <div className="position-tags">
-                  <span className="tag">{displayStatus(position.temporalStatus, temporalStatusLabels)}</span>
+                  <span className="tag">{declared ? "Fonction déclarée" : displayStatus(position.temporalStatus, temporalStatusLabels)}</span>
                 </div>
                 <h3>{position.title}</h3>
-                <p>{position.personName}</p>
+                {kind === "organization" && <p>{position.personName}</p>}
+                {kind === "person" && position.organizationName && (
+                  <p>{organizationPath ? <Link className="text-link" href={organizationPath} prefetch={false}>{position.organizationName}</Link> : position.organizationName}</p>
+                )}
                 <dl className="position-dates">
-                  <div><dt>Début</dt><dd>{formatDate(position.effectiveFrom)}</dd></div>
-                  <div><dt>Fin</dt><dd>{formatDate(position.effectiveTo)}</dd></div>
+                  <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd>{formatDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd></div>
+                  <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd>{formatDate(position.effectiveTo, position.effectiveToPrecision)}</dd></div>
                   <div><dt>Observation</dt><dd>{formatDate(position.observedOn)}</dd></div>
                 </dl>
                 {position.sourceReference ? (

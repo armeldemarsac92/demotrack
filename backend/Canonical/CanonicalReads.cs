@@ -145,11 +145,19 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             (position.source, coalesce(linked.document_id, position.document_id))
         CROSS JOIN LATERAL (
             SELECT display_name FROM read_model.projected_identity
-            WHERE (entity_id, source, revision) = (position.person_id, position.source, position.revision) LIMIT 1
+            WHERE (entity_id, source) = (position.person_id, position.source)
+              AND (revision = position.revision OR EXISTS (
+                  SELECT FROM knowledge.document_support s
+                  WHERE s.source = position.source AND s.external_id = position.external_id
+                    AND s.original_observation_id IS NOT NULL AND s.withdrawn_at IS NULL))
+            LIMIT 1
         ) AS person
         CROSS JOIN LATERAL (
             SELECT display_name FROM read_model.projected_identity
-            WHERE (entity_id, source, revision) = (position.organization_id, position.source, position.revision) LIMIT 1
+            WHERE (entity_id, source, revision) = (position.organization_id, position.source, position.revision)
+            UNION ALL
+            SELECT NULL WHERE position.organization_id IS NULL
+            LIMIT 1
         ) AS organization
         """;
 
@@ -157,8 +165,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         FROM candidate
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.position
-            WHERE (observation_id, person_id, organization_id) =
-                (candidate.id, candidate.person_id, candidate.organization_id)
+            WHERE (observation_id, person_id) = (candidate.id, candidate.person_id)
+              AND organization_id IS NOT DISTINCT FROM candidate.organization_id
             LIMIT 1
         ) AS position
         JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (position.source, position.revision)
@@ -212,6 +220,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                    position.organization_id AS OrganizationId, detail.title, detail.position_kind AS PositionKind,
                    detail.temporal_status AS TemporalStatus, evidence.observed_on::text AS ObservedOn,
                    detail.effective_from::text AS EffectiveFrom, detail.effective_to::text AS EffectiveTo,
+                   coalesce(detail.effective_from_precision, CASE WHEN detail.effective_from IS NOT NULL THEN 'day' END) AS EffectiveFromPrecision,
+                   coalesce(detail.effective_to_precision, CASE WHEN detail.effective_to IS NOT NULL THEN 'day' END) AS EffectiveToPrecision,
                    position.source, position.revision, evidence.assertion_kind AS AssertionKind,
                    position.external_id AS ObservationKey, evidence.locator,
                    document.producer, document.title AS Document, document.url AS DocumentUrl,
@@ -377,11 +387,12 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         string Producer, string Document, string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256,
         string License, Array OtherReferences, string EvidenceKind, string IdentityState);
 
-    private sealed record PositionDetail(long EvidenceId, Guid PersonId, Guid OrganizationId, string Title,
+    private sealed record PositionDetail(long EvidenceId, Guid PersonId, Guid? OrganizationId, string Title,
         string PositionKind, string TemporalStatus, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
+        string? EffectiveFromPrecision, string? EffectiveToPrecision,
         string Source, long Revision, string AssertionKind, string ObservationKey, string Locator, string Producer, string Document,
         string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,
-        Array OtherReferences, string PersonName, string OrganizationName, string? SupportingSource,
+        Array OtherReferences, string PersonName, string? OrganizationName, string? SupportingSource,
         long? SupportingRevision, string? SupportingObservationKey)
     {
         public string? SourceReference => Reference("position", Source, Revision, ObservationKey);

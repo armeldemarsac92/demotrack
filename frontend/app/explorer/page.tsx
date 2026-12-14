@@ -46,13 +46,6 @@ function readYear(query: Query, key: string) {
   return /^[1-9]\d{3}$/.test(value) ? value : "";
 }
 
-function proofDate(value: string | null, precision: string | null) {
-  if (!value) return null;
-  if (precision === "year") return formatDate(value.slice(0, 4));
-  if (precision === "month") return formatDate(value.slice(0, 7));
-  return formatDate(value);
-}
-
 async function canonicalNeighborhood(id: string, type?: Kind, from?: string, to?: string, after?: number): Promise<Neighborhood | null> {
   const graph = await readCanonicalGraph(id, {
     neighborKind: type,
@@ -64,7 +57,10 @@ async function canonicalNeighborhood(id: string, type?: Kind, from?: string, to?
 
   const neighbors = graph.items.map(({ edgeId, from, to, relationshipType, summary }): Neighbor => {
     const outgoing = from.id === graph.root.id;
-    return { edgeId, entity: outgoing ? to : from, outgoing, label: canonicalRelationLabels[relationshipType] ?? "Lien documenté", summary };
+    const label = summary.assertionKind === "declaration" && (relationshipType === "HOLDS_OFFICE_AT" || relationshipType === "HOLDS_POSITION_AT")
+      ? "Fonction déclarée"
+      : canonicalRelationLabels[relationshipType] ?? "Lien documenté";
+    return { edgeId, entity: outgoing ? to : from, outgoing, label, summary };
   });
   return { root: graph.root, neighbors, next: graph.next };
 }
@@ -93,11 +89,9 @@ async function legacyNeighborhood(kind: Kind, id: string, type?: Kind, from?: st
 }
 
 function RelationSummary({ summary }: { summary: CanonicalGraphSummary }) {
-  const start = proofDate(summary.effectiveFrom, summary.effectiveFromPrecision);
-  const end = proofDate(summary.effectiveTo, summary.effectiveToPrecision);
   const dates = [
-    start && `Début ${start}`,
-    end && `Fin ${end}`,
+    summary.effectiveFrom && `Début ${formatDate(summary.effectiveFrom, summary.effectiveFromPrecision)}`,
+    summary.effectiveTo && `Fin ${formatDate(summary.effectiveTo, summary.effectiveToPrecision)}`,
     summary.observedOn && `Observé le ${formatDate(summary.observedOn)}`,
   ].filter(Boolean).join(" · ");
 

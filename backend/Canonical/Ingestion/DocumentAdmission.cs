@@ -52,6 +52,29 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         if (capture is null)
             return null;
 
+        // A structured declaration identifies its author outside the free-text field.
+        // Match the exact public row of this export, never a name in another edition.
+        var declarant = publication.AssertionKind != "declaration" ? null :
+            await db.QuerySingleOrDefaultAsync<Declaration>(Command("""
+                SELECT item.position_kind AS "Kind", claim.locator AS "Locator", holder.locator AS "HolderLocator",
+                       claim.source_record_id AS "Record", holder.source_record_id AS "HolderRecord", claim.id AS "Origin"
+                FROM ingestion.document field
+                JOIN knowledge.source_projection current ON current.source = field.source
+                JOIN ingestion.batch b ON (b.source, b.revision) = (current.source, current.revision)
+                JOIN ingestion.document original ON original.id = b.document_id AND original.sha256 = field.sha256
+                JOIN ingestion.person_observation name ON (name.batch_id, name.source_entity_id) = (b.id, @SubjectReference)
+                JOIN ingestion.public_observation holder ON holder.id = name.observation_id
+                JOIN ingestion.position_observation item ON (item.batch_id, item.person_key) = (b.id, name.source_entity_id)
+                JOIN ingestion.public_observation claim ON claim.id = item.observation_id
+                WHERE field.id = @DocumentId AND claim.assertion_kind = 'declaration' AND item.organization_key IS NULL
+                  AND (name.given_name, name.family_name) = (@GivenName, @FamilyName)
+                  AND starts_with(field.external_id, claim.locator || '/')
+                  AND (field.analysis_input -> 'Aliases') ? ('observation:' || claim.external_id)
+                  AND (field.analysis_input -> 'Aliases') ? ('observation:' || holder.external_id)
+                  AND NOT EXISTS (SELECT FROM ingestion.batch next
+                      WHERE next.source = b.source AND next.publication_scope = '' AND next.revision > b.revision)
+                """, new { document.DocumentId, publication.SubjectReference, publication.GivenName, publication.FamilyName }));
+
         var facts = JsonSerializer.Deserialize<NormalizedFact[]>(capture.Facts, Fields)!;
         var raw = JsonSerializer.Deserialize<RawFact[]>(capture.Raw)!;
         var passages = JsonSerializer.Deserialize<string[]>(capture.Passages)!;
@@ -65,15 +88,16 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             publication.AssertionKind
         }));
         var person = scope + ":person";
+        var personKey = declarant is null ? person : publication.SubjectReference;
         var changed = false;
         var verified = false;
 
         foreach (var check in publication.Facts)
         {
-            if (check is null || !check.Matches(holder, publication.AssertionKind, facts, raw, passages))
+            if (check is null || !check.Matches(holder, publication.AssertionKind, facts, raw, passages, declarant is not null))
                 continue;
 
-            var organization = scope + ":organization:" + Digest(check.Organization);
+            var organization = check.Organization is null ? null : scope + ":organization:" + Digest(check.Organization);
             var fact = scope + ":position:" + Digest(JsonSerializer.Serialize(new
             {
                 check.Title,
@@ -83,7 +107,8 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             }));
             var key = "support:" + Digest(JsonSerializer.Serialize(new { capture.ExternalId, capture.Version, document.Sha256, fact }));
             var support = new Support(key, fact, organization, check.Title, check.Organization,
-                "passages " + string.Join(", ", check.Passages.Order()), check.StartsOn, check.EndsOn);
+                declarant?.Locator ?? "passages " + string.Join(", ", check.Passages.Order()), check.StartsOn, check.EndsOn,
+                declarant?.Kind, declarant is null ? null : capture.ExternalId, declarant?.Record);
             var decision = await db.QuerySingleOrDefaultAsync<string>(Command("""
                 WITH review AS (
                     SELECT EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @source AND scope = 'observation'
@@ -91,10 +116,10 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 )
                 INSERT INTO knowledge.document_support AS prior
                     (external_id, source, scope, fact_key, person_key, organization_key, document_id,
-                     attempt_id, facts_sha256, ordinal, aliases, approved, withdrawn_at)
+                     attempt_id, facts_sha256, ordinal, aliases, approved, withdrawn_at, original_observation_id)
                 SELECT @key, @source, @scope, @fact, @person, @organization, @DocumentId,
                        @AttemptId, @FactsSha256, @Index, @aliases, CASE WHEN NOT revoked THEN @payload::jsonb END,
-                       CASE WHEN revoked THEN transaction_timestamp() END
+                       CASE WHEN revoked THEN transaction_timestamp() END, @origin
                 FROM review
                 WHERE @Replaces::text IS NULL OR (@Replaces <> @key AND EXISTS (
                     SELECT FROM knowledge.document_support WHERE (source, scope, external_id) = (@source, @scope, @Replaces)
@@ -121,6 +146,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 publication.FactsSha256,
                 check.Index,
                 check.Replaces,
+                origin = declarant?.Origin,
                 aliases = check.Aliases ?? [],
                 payload = JsonSerializer.Serialize(support)
             }));
@@ -157,19 +183,27 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             SELECT approved::text FROM knowledge.document_support
             WHERE (source, scope) = (@source, @scope) AND withdrawn_at IS NULL ORDER BY external_id
             """, new { source, scope }))).Select(json => JsonSerializer.Deserialize<Support>(json)!).ToArray();
-        ObservationEvidence Evidence(string key, string locator, string? fact = null) =>
-            new(key, locator, publication.AssertionKind, null, [], SourceRecordId: fact);
+        ObservationEvidence Evidence(string key, string locator, string? record) =>
+            new(key, locator, publication.AssertionKind, null, [], SourceRecordId: record);
         var observations = new List<Observation>
         {
-            new PersonObservation(Evidence(person, holder), person, publication.GivenName, publication.FamilyName)
+            new PersonObservation(Evidence(person, declarant?.HolderLocator ?? holder, declarant?.HolderRecord), personKey,
+                publication.GivenName, publication.FamilyName)
         };
         foreach (var item in retained.DistinctBy(s => s.OrganizationKey))
-            observations.Add(new OrganizationObservation(Evidence(item.OrganizationKey, item.Organization), item.OrganizationKey,
-                item.Organization, "documented_organization", "unknown", null, [], []));
+            if (item is { OrganizationKey: { } key, Organization: { } organization })
+                observations.Add(new OrganizationObservation(Evidence(key, organization, item.Record), key, organization,
+                    "documented_organization", "unknown", null, [], []));
         foreach (var item in retained)
-            observations.Add(new PositionObservation(Evidence(item.Key, item.Locator, item.Fact), person,
-                item.OrganizationKey, item.Title, "documented_position", item.EndsOn is null ? "unknown" : "ended",
-                Day(item.StartsOn), Day(item.EndsOn)));
+        {
+            var evidence = Evidence(item.Key, item.Locator, item.Record ?? item.Fact);
+            if (item.Field is not null)
+                evidence = evidence with { References = [item.Field] };
+            observations.Add(new PositionObservation(evidence, personKey, item.OrganizationKey, item.Title,
+                item.Kind ?? "documented_position", item.EndsOn is null ? "unknown" : "ended",
+                Day(item.StartsOn), Day(item.EndsOn), EffectiveFromPrecision: Precision(item.StartsOn),
+                EffectiveToPrecision: Precision(item.EndsOn)));
+        }
 
         var digest = Digest(JsonSerializer.Serialize(retained));
         var manifest = new ObservationDocument(scope, digest, capture.Producer, "Pièces vérifiées", "urn:demotrack:" + scope,
@@ -185,9 +219,13 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
     }
 
     private static DateOnly? Day(string? date) => date is null ? null :
-        DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        DateOnly.ParseExact(date, ["yyyy", "yyyy-MM", "yyyy-MM-dd"], CultureInfo.InvariantCulture);
+
+    private static string? Precision(string? date) => date?.Length switch { 4 => "year", 7 => "month", _ => null };
+
+    private sealed record Declaration(string Kind, string Locator, string HolderLocator, string Record, string HolderRecord, long Origin);
 
     private sealed record Capture(string Facts, string Raw, string Passages, string Producer, string ExternalId, string Version, string License);
-    private sealed record Support(string Key, string Fact, string OrganizationKey, string Title, string Organization,
-        string Locator, string? StartsOn, string? EndsOn);
+    private sealed record Support(string Key, string Fact, string? OrganizationKey, string Title, string? Organization,
+        string Locator, string? StartsOn, string? EndsOn, string? Kind = null, string? Field = null, string? Record = null);
 }
