@@ -40,8 +40,9 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         byte[] pdf, CancellationToken token)
     {
         var key = $"{Kind}:{claim.RequestKey}";
+        var replacements = new HashSet<string>();
         if (!HatvpMobilityOpinionConnector.Matches(pdf, approval.DocumentSha256, capture.Analysis.Input) ||
-            MobilityAdmission.Read(capture.Analysis, key, approval) is not { } observations)
+            MobilityAdmission.Read(capture.Analysis, key, approval, replacements) is not { } observations)
             return null;
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -56,10 +57,38 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             current.Analysis.Result.GetRawText() != capture.Analysis.Result.GetRawText())
             return null;
 
+        var verified = observations.OfType<PositionObservation>().Where(p => p.Evidence.IsPublic)
+            .ToDictionary(p => p.Evidence.ExternalId);
+        if (current.CurrentRevision is { } revision)
+        {
+            var previous = await connection.QueryAsync<StoredPosition>(new CommandDefinition("""
+                SELECT d.sha256, d.producer, d.license, o.external_id AS "Key", o.source_record_id AS "Anchor", o.locator, o.visibility = 'public' AS "Visible",
+                       p.title, p.position_kind AS "Kind", p.temporal_status AS "Status", p.effective_from::timestamp AS "Start",
+                       p.effective_to::timestamp AS "End", p.mandate_basis IS NOT NULL AS "Mandate",
+                       p.organization_key AS "OrganizationKey", org.display_name AS "Organization", company.locator AS "OrganizationLocator",
+                       person.given_name AS "Given", person.family_name AS "Family", holder.locator AS "HolderLocator"
+                FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
+                JOIN ingestion.position_observation p ON p.batch_id = b.id
+                JOIN ingestion.observation o ON o.id = p.observation_id
+                JOIN ingestion.organization_observation org ON org.batch_id = b.id AND org.source_entity_id = p.organization_key
+                JOIN ingestion.observation company ON company.id = org.observation_id
+                JOIN ingestion.person_observation person ON person.batch_id = b.id AND person.source_entity_id = p.person_key
+                JOIN ingestion.observation holder ON holder.id = person.observation_id
+                WHERE (b.source, b.publication_scope, b.revision) = (@Kind, @RequestKey, @revision)
+                  AND (o.visibility = 'public' OR p.temporal_status = 'planned')
+                """, new { Kind, claim.RequestKey, revision }, transaction, cancellationToken: token));
+            if (Retain(previous, observations, approval, current, replacements, verified) is not { } combined)
+                return null;
+            observations = combined;
+        }
+
+        if (replacements.Count != 0)
+            return null;
+
         var document = new ObservationDocument(key, current.Version, current.Producer, $"Avis de mobilité HATVP n° {current.Number}",
             current.Url, current.License, DateTimeOffset.UtcNow, null, approval.DocumentSha256);
         var snapshot = new ObservationSnapshot(Kind, document, observations, observations.Count, 0,
-            new Dictionary<string, int> { ["position"] = 1 });
+            new Dictionary<string, int>());
         var result = await SnapshotStore.AcceptAsync(connection, transaction, snapshot, claim.RequestKey,
             current.CurrentRevision, token);
         if (result.Outcome != "accepted" || result.BatchId is null)
@@ -93,9 +122,12 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             WHERE observed.batch_id = @BatchId AND alias.external_id <> observed.external_id
             ON CONFLICT DO NOTHING;
 
-            WITH admitted AS (
+            WITH linked AS MATERIALIZED (
+                SELECT knowledge.link_position_proofs(@BatchId, @CurrentRevision, @verified::jsonb)
+            ), admitted AS (
                 UPDATE knowledge.document_analysis_binding
                 SET admitted_batch_id = @BatchId, admitted_at = transaction_timestamp()
+                FROM linked
                 WHERE (attempt_id, kind, request_key, input_revision, documentary_generation, document_sha256) =
                       (@AttemptId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @DocumentSha256)
                   AND withdrawn_at IS NULL AND admitted_batch_id IS NULL
@@ -113,6 +145,13 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         {
             result.BatchId,
             current.Url,
+            current.CurrentRevision,
+            verified = JsonSerializer.Serialize(verified.Select(p => new
+            {
+                id = p.Key,
+                starts = p.Value.EffectiveFrom,
+                ends = p.Value.EffectiveTo
+            })),
             DocumentKey = key,
             current.Analysis.AttemptId,
             Kind,
@@ -129,12 +168,79 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         return result;
     }
 
+    private sealed record StoredPosition(string Sha256, string Producer, string License, string Key, string Anchor,
+        string Locator, bool Visible, string Title, string Kind, string Status, DateTime? Start, DateTime? End, bool Mandate,
+        string OrganizationKey, string Organization, string OrganizationLocator, string Given, string Family, string HolderLocator)
+    {
+        public override string ToString() => nameof(StoredPosition);
+    }
+
+    // Only the accepted snapshot can supply an omitted exercise. Never copy a citation to different bytes.
+    private static IReadOnlyList<Observation>? Retain(IEnumerable<StoredPosition> previous,
+        IReadOnlyList<Observation> incoming, MobilityApproval approval, Capture current, HashSet<string> replacements,
+        Dictionary<string, PositionObservation> verified)
+    {
+        var retained = incoming.ToDictionary(o => o.Evidence.ExternalId);
+        var person = incoming.OfType<PersonObservation>().Single();
+        foreach (var old in previous)
+        {
+            var samePdf = old.Sha256 == approval.DocumentSha256;
+            if (old.Visible && !retained.ContainsKey(old.Key) && replacements.Remove(old.Key))
+                continue;
+            if (!old.Visible && !samePdf)
+                continue;
+            if (person.GivenName != old.Given || person.FamilyName != old.Family ||
+                samePdf && (old.Producer != current.Producer || old.License != current.License ||
+                    old.Visible && !MobilityAdmission.Covers(current.Analysis.Input, approval.PublicLines,
+                        [old.HolderLocator, old.Locator, old.OrganizationLocator])))
+                return null;
+
+            if (retained.TryGetValue(old.Key, out var same) && same is PositionObservation position &&
+                (!old.Visible || (old.Start is null || position.EffectiveFrom is not null) &&
+                 (old.End is null || position.EffectiveTo is not null)))
+                continue;
+            if (!samePdf)
+                return null;
+
+            var start = old.Start is { } from ? DateOnly.FromDateTime(from) : (DateOnly?)null;
+            var end = old.End is { } to ? DateOnly.FromDateTime(to) : (DateOnly?)null;
+            // An omitted bound cannot split the same independently identified exercise in two.
+            var matches = incoming.OfType<PositionObservation>().Where(p => old.Visible && p.Evidence.IsPublic &&
+                (p.Evidence.SourceRecordId == old.Anchor || old.Anchor == old.Key && p.Evidence.Locator == old.Locator &&
+                 p.OrganizationKey == old.OrganizationKey && p.Title == old.Title && p.TemporalStatus == old.Status)).ToArray();
+            if (matches is [var match])
+            {
+                if (match.EffectiveFrom is { } s && start is not null && s != start ||
+                    match.EffectiveTo is { } e && end is not null && e != end)
+                    return null;
+                retained.Remove(match.Evidence.ExternalId);
+                verified.Remove(match.Evidence.ExternalId);
+                verified.Add(old.Key, match);
+                start ??= match.EffectiveFrom;
+                end ??= match.EffectiveTo;
+                if (start > end)
+                    return null;
+            }
+            ObservationEvidence Evidence(string id, string locator) => new(id, locator,
+                old.Visible ? "official_record" : "assertion", person.Evidence.ObservedOn, [], old.Visible);
+            if (!retained.TryGetValue(old.OrganizationKey, out var employer) || old.Visible && !employer.Evidence.IsPublic)
+                retained[old.OrganizationKey] = new OrganizationObservation(Evidence(old.OrganizationKey, old.OrganizationLocator),
+                    old.OrganizationKey, old.Organization, "documented_organization", "unknown", null, [], []);
+            retained.Add(old.Key, new PositionObservation(Evidence(old.Key, old.Locator) with { SourceRecordId = old.Anchor },
+                person.SourceEntityId, old.OrganizationKey, old.Title, old.Kind, old.Status, start, end,
+                old.Mandate ? CabinetMandates.Exercise(old.Title, old.Organization) : null));
+        }
+        return retained.Values.ToArray();
+    }
+
     internal async Task<SnapshotResult?> FindAdmissionAsync(string requestKey, MobilityApproval approval, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         var replay = await connection.QuerySingleOrDefaultAsync<Admission>(new CommandDefinition("""
             SELECT batch.id AS "BatchId", batch.revision AS "Revision", attempt.id AS "AttemptId",
-                   attempt.model, attempt.request_json AS "Request", attempt.response_json AS "Response"
+                   attempt.model, attempt.request_json AS "Request", attempt.response_json AS "Response",
+                   (SELECT json_agg(o.locator)::text FROM ingestion.observation o
+                    WHERE o.batch_id = batch.id AND o.visibility = 'public') AS "Published"
             FROM knowledge.enrichment_request AS request
             JOIN knowledge.document_analysis_binding AS binding
               ON (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation) =
@@ -154,12 +260,13 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             """, new { Kind, requestKey, approval.DocumentSha256, Consumer = Knowledge.IdentityProjection.ConsumerName },
             cancellationToken: token));
         if (replay is null || Read(replay.AttemptId, replay.Model, replay.Request, replay.Response) is not { } analysis ||
-            MobilityAdmission.Read(analysis, $"{Kind}:{requestKey}", approval) is null)
+            MobilityAdmission.Read(analysis, $"{Kind}:{requestKey}", approval) is null || replay.Published is null ||
+            !MobilityAdmission.Covers(analysis.Input, approval.PublicLines, JsonSerializer.Deserialize<string[]>(replay.Published)!))
             return null;
         return new SnapshotResult(replay.BatchId, replay.Revision, "unchanged", 0);
     }
 
-    private sealed record Admission(Guid BatchId, long Revision, Guid AttemptId, string Model, string Request, string Response)
+    private sealed record Admission(Guid BatchId, long Revision, Guid AttemptId, string Model, string Request, string Response, string? Published)
     {
         public override string ToString() => nameof(Admission);
     }
@@ -244,7 +351,11 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                              SELECT FROM knowledge.document_analysis_binding AS prior
                              WHERE (prior.kind, prior.request_key, prior.admitted_batch_id) =
                                    (binding.kind, binding.request_key, admitted.id)
-                               AND prior.withdrawn_at IS NULL AND prior.document_sha256 = active.sha256
+                               AND prior.document_sha256 = active.sha256
+                               AND (prior.withdrawn_at IS NULL OR EXISTS (
+                                   SELECT FROM knowledge.published_revision live
+                                   WHERE (live.source, live.scope, live.revision) =
+                                         (current.source, current.scope, current.revision) AND live.visible))
                                AND (prior.input_revision, prior.documentary_generation) <
                                    (binding.input_revision, binding.documentary_generation)
                          )))

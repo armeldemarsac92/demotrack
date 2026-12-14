@@ -2,8 +2,11 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Demotrack.Canonical.Ingestion;
+
+internal sealed record DocumentNotice(string Source, string Reproduction);
 
 internal sealed class LunaResponses(HttpClient client, string key, string project, bool europe)
 {
@@ -17,7 +20,13 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
     private const decimal CacheWritePrice = 0.125m;
     private const decimal OutputPrice = 0.50m;
 
-    internal OpenAiRequest Prepare(string instructions, string input)
+    private static readonly JsonSerializerOptions Wire = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    internal OpenAiRequest Prepare(string instructions, string input, DocumentNotice? notice = null)
     {
         var json = JsonSerializer.Serialize(new
         {
@@ -27,8 +36,9 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
             store = false,
             service_tier = "default",
             truncation = "disabled",
-            prompt_cache_options = new { mode = "explicit" }
-        });
+            prompt_cache_options = new { mode = "explicit" },
+            metadata = notice
+        }, Wire);
 
         // Reserve the provider's full context and output allowance at the highest applicable rates.
         var maximum = Price(MaximumInputTokens, MaximumOutputTokens, cached: 0, written: MaximumInputTokens);
