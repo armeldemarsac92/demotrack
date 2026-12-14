@@ -125,6 +125,68 @@ public sealed class ReconciliationCandidateTests
             Assert.Empty(await Select(db, "role-0", "episode"));
         });
 
+    [PostgreSqlFact]
+    public Task LinitialeRetrouveLesDeuxNoticesPubliquesSansIndexerLeProjet() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            OrganizationObservation Employer(string id, SirenEvidence proof, string? record = null) => new(
+                Evidence(id) with { SourceRecordId = record }, "o", "Institut", "legal_unit", "public",
+                null, [], ["siren:123456782"], null, proof);
+
+            await Publish(dataSource, "register", [Employer("authority", SirenEvidence.Register)]);
+            foreach (var (source, given, status) in new[]
+            {
+                ("hearing", "C.", "unknown"), ("proposal", "Camille", "planned"), ("assignment", "Claire", "unknown")
+            })
+                await Publish(dataSource, source,
+                [
+                    Employer($"organization-{source}", SirenEvidence.Attestation, $"holder-{source}"),
+                    new PersonObservation(Evidence($"holder-{source}"), "p", given, "Exemple"),
+                    new PositionObservation(Evidence($"role-{source}"), "p", "o", "Mission", "documented_position", status)
+                ]);
+
+            var matches = await Select(db, "role-hearing", "person");
+            Assert.Equal(2, matches.Select(hit => hit.Member).Distinct().Count());
+            Assert.All(matches, match => Assert.Equal("candidate", match.Outcome));
+            Assert.Empty(await Select(db, "role-proposal", "person"));
+            Assert.Single(await Select(db, "role-assignment", "person"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE source = 'proposal'"));
+
+            await db.ExecuteAsync("""
+                UPDATE ingestion.person_observation SET normalized_name_parts = NULL
+                WHERE observation_id = (SELECT id FROM ingestion.observation WHERE external_id = 'holder-assignment')
+                """);
+            await new IdentityProjection(dataSource).RebuildAsync("assignment", default);
+            Assert.Equal(2, (await Select(db, "role-hearing", "person")).Length);
+
+            var store = new SnapshotStore(dataSource);
+            await store.WithdrawAsync("proposal", "observation", "role-proposal", default);
+            Assert.Equal(2, (await Select(db, "role-hearing", "person")).Length);
+            await store.WithdrawAsync("proposal", "observation", "organization-proposal", default);
+            Assert.Single(await Select(db, "role-hearing", "person"));
+            await new IdentityProjection(dataSource).RebuildAsync("proposal", default);
+            Assert.Single(await Select(db, "role-hearing", "person"));
+        });
+
+    [PostgreSqlFact]
+    public Task LeCodeInstitutionnelRapprocheDesTitulairesSansEtablirUnEpisode() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            foreach (var (source, code) in new[] { ("register", "11"), ("directory", "11"), ("other", "24") })
+                await Publish(dataSource, source,
+                [
+                    new OrganizationObservation(Evidence($"council-{source}"), "o", source, "regional_council",
+                        "public", null, [], [$"insee:region:{code}"]),
+                    new PersonObservation(Evidence($"holder-{source}"), "p", "Lou", "Exemple"),
+                    new PositionObservation(Evidence($"role-{source}"), "p", "o", "Conseil", "elected_mandate", "unknown")
+                ]);
+
+            Assert.Equal("candidate", Assert.Single(await Select(db, "role-directory", "person")).Outcome);
+            Assert.Equal(new Match("waiting", null), Assert.Single(await Select(db, "role-other", "person")));
+            Assert.Empty(await Select(db, "role-directory", "episode"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.mandate_identity"));
+        });
+
     private static readonly DateOnly Day = new(2026, 1, 1);
     private static ObservationEvidence Evidence(string id) => new(id, "page 1", "official_record", Day, []);
 
