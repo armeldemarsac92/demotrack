@@ -95,11 +95,11 @@ internal static class CanonicalHost
 
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
         DateTimeOffset? modifiedSince = null) => source switch
-    {
-        DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
-        AssembleeConnector.Source => await services.GetRequiredService<AssembleeObservations>().ImportAsync(token),
-        _ => throw new ArgumentOutOfRangeException(nameof(source))
-    };
+        {
+            DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
+            AssembleeConnector.Source => await services.GetRequiredService<AssembleeObservations>().ImportAsync(token),
+            _ => throw new ArgumentOutOfRangeException(nameof(source))
+        };
 
     internal static void RegisterImport(IServiceCollection services, string source)
     {

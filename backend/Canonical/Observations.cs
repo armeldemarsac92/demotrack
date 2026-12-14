@@ -20,12 +20,14 @@ internal sealed record CapturedStatement(Ingestion.DocumentApproval Approval, st
 internal sealed record ObservationEvidence(
     string ExternalId, string Locator, string AssertionKind, DateOnly? ObservedOn,
     IReadOnlyList<string> References, bool IsPublic = true, string? SourceRecordId = null,
-    CapturedStatement? Capture = null, string[]? WithdrawalAliases = null);
+    CapturedStatement? Capture = null, string[]? WithdrawalAliases = null, string? WithdrawalGroup = null,
+    string? WithdrawalMember = null, string[]? MemberAliases = null);
 
 internal abstract record Observation(ObservationEvidence Evidence);
 
 internal sealed record PersonObservation(
-    ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName) : Observation(Evidence);
+    ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
+    string? CoverageKind = null) : Observation(Evidence);
 
 // Set only by a mapping that has verified the legal unit and the issuing register.
 internal enum SirenEvidence { Register, Attestation }
@@ -48,7 +50,8 @@ internal sealed record PositionObservation(
     ObservationEvidence Evidence, string PersonKey, string? OrganizationKey, string Title,
     string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null,
     MandateEvidence? Mandate = null, string? EffectiveFromPrecision = null, string? EffectiveToPrecision = null,
-    bool AffiliationReference = false, DateOnly? SourcePublishedOn = null)
+    bool AffiliationReference = false, DateOnly? SourcePublishedOn = null,
+    string? EmployerPersonKey = null, string? EmployerPositionKey = null)
     : Observation(Evidence);
 
 internal static class ObservationNames

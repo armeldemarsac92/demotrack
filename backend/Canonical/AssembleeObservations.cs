@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 
@@ -6,13 +9,14 @@ namespace Demotrack.Canonical;
 
 internal sealed class AssembleeObservations(AssembleeConnector connector, SnapshotStore store)
 {
-    internal const string MappingVersion = "mandates-only-v1:";
+    internal const string MappingVersion = "mandates-v5:";
 
     private static readonly IReadOnlyDictionary<string, int> MinimumCoverage = new Dictionary<string, int>
     {
-        ["person"] = 500,
+        ["parliamentary_actor"] = 500,
         ["organization"] = 300,
-        ["parliamentary_mandate"] = 15_000
+        ["parliamentary_mandate"] = 15_000,
+        ["parliamentary_collaboration"] = 1_600
     };
 
     internal async Task<SnapshotResult> ImportAsync(CancellationToken token) =>
@@ -31,14 +35,15 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
         updated = updated.ToUniversalTime();
         var edition = DateOnly.FromDateTime(updated.UtcDateTime);
         var collected = DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture);
-        var observations = new List<Observation>(snapshot.Actors.Count + snapshot.Bodies.Count + snapshot.Mandates.Count);
+        var observations = new List<Observation>(snapshot.Actors.Count + snapshot.Bodies.Count + snapshot.Mandates.Count +
+            snapshot.Collaborations.Count * 2);
 
         foreach (var actor in snapshot.Actors)
         {
             var key = PersonKey(actor.ExternalId);
             observations.Add(new PersonObservation(
                 new ObservationEvidence(key, actor.Locator, "official_record", edition, [], SourceRecordId: actor.ExternalId),
-                key, actor.GivenName, actor.FamilyName));
+                key, actor.GivenName, actor.FamilyName, CoverageKind: "parliamentary_actor"));
 
             if (!string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {
@@ -67,7 +72,7 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
 
         foreach (var mandate in snapshot.Mandates)
         {
-            var legacyKey = $"assemblee:position:{mandate.ExternalId}:{mandate.BodyId}";
+            var legacyKey = LegacyMandateKey(mandate.ExternalId, mandate.BodyId);
             var status = mandate.EndsAt < edition ? "ended" : mandate.StartsAt > edition ? "planned" : "unknown";
             observations.Add(new PositionObservation(
                 new ObservationEvidence($"{legacyKey}:{mandate.ActorId}", mandate.Locator, "official_record", edition, [],
@@ -79,14 +84,78 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
                 SourcePublishedOn: mandate.PublishedAt));
         }
 
-        var editionTimestamp = updated.ToString("O", CultureInfo.InvariantCulture);
+        var editionTimestamp = updated.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+        AppendCollaborations(snapshot, edition, editionTimestamp, observations);
         return new ObservationSnapshot(AssembleeConnector.Source,
             new ObservationDocument(document.ExternalId, $"{MappingVersion}{document.Filename}:{editionTimestamp}",
                 document.Producer, document.Title, document.Url, document.License, collected, edition, document.Sha256, updated),
             observations, snapshot.Received, snapshot.Rejected, MinimumCoverage);
     }
 
+    private static void AppendCollaborations(AssembleeSnapshot snapshot, DateOnly edition, string editionTimestamp,
+        List<Observation> observations)
+    {
+        var actors = snapshot.Actors.Select(actor => actor.ExternalId).ToHashSet(StringComparer.Ordinal);
+        var chambers = snapshot.Bodies.Where(body => body.Type == "ASSEMBLEE")
+            .Select(body => body.ExternalId).ToHashSet(StringComparer.Ordinal);
+        var mandates = snapshot.Mandates.Where(mandate => mandate.Type == "ASSEMBLEE")
+            .Select(mandate => (mandate.ActorId, mandate.ExternalId, mandate.BodyId)).ToHashSet();
+        var locators = new HashSet<string>(StringComparer.Ordinal);
+        var document = snapshot.Document;
+        var legacyDocumentV5 = document.Id + ":mandates-v5";
+        var legacyDocumentV4 = document.Id + ":mandates-v4";
+
+        foreach (var row in snapshot.Collaborations)
+        {
+            var (actorId, mandateId, bodyId) = (row.ActorId, row.MandateId, row.BodyId);
+            if (!actors.Contains(actorId) || !chambers.Contains(bodyId) || !mandates.Contains((actorId, mandateId, bodyId)))
+            {
+                throw new InvalidDataException("Une collaboration de l’Assemblée référence un mandat de député absent de la photographie.");
+            }
+            if (!locators.Add(row.Locator))
+            {
+                throw new InvalidDataException("Deux collaborations de l’Assemblée partagent un même localisateur.");
+            }
+
+            var employerKey = PersonKey(actorId);
+            var legacyMandateKey = LegacyMandateKey(mandateId, bodyId);
+            var employerMandateKey = $"{legacyMandateKey}:{actorId}";
+            var chamberKey = OrganizationKey(bodyId);
+            var mention = CollaborationHash(document.Id, document.Sha256, editionTimestamp, row.Locator);
+            var personKey = $"assemblee:collaboration-person:{mention}";
+            var positionKey = $"assemblee:collaboration-position:{mention}";
+            var member = $"assemblee:collaboration-withdrawal:{CollaborationHash(actorId,
+                row.GivenName.Normalize(NormalizationForm.FormC).ToUpperInvariant(),
+                row.FamilyName.Normalize(NormalizationForm.FormC).ToUpperInvariant())}";
+            string[] legacyMemberAliases = [LegacyCollaborationId(legacyDocumentV4, row.Locator), LegacyCollaborationId(document.Id, row.Locator)];
+            var evidence = new ObservationEvidence(personKey, row.Locator, "official_record", edition, [],
+                SourceRecordId: LegacyCollaborationId(legacyDocumentV5, row.Locator),
+                WithdrawalAliases: [actorId, employerKey, mandateId, employerMandateKey, legacyMandateKey, bodyId, chamberKey,
+                    legacyDocumentV5, legacyDocumentV4, document.Id],
+                WithdrawalGroup: $"assemblee:collaborations:{actorId}", WithdrawalMember: member,
+                MemberAliases: [positionKey, .. legacyMemberAliases]);
+            observations.Add(new PersonObservation(evidence, personKey, row.GivenName, row.FamilyName));
+
+            var positionEvidence = evidence with { ExternalId = positionKey, MemberAliases = [personKey, .. legacyMemberAliases] };
+            var status = row.StartsAt is null || row.EndsAt is null ? "unknown"
+                : row.EndsAt < edition ? "ended" : row.StartsAt > edition ? "planned" : "unknown";
+            observations.Add(new PositionObservation(positionEvidence, personKey, chamberKey,
+                "Collaboration parlementaire", "parliamentary_collaboration", status, row.StartsAt, row.EndsAt,
+                EffectiveFromPrecision: row.StartsAt is null ? null : "day",
+                EffectiveToPrecision: row.EndsAt is null ? null : "day",
+                EmployerPersonKey: employerKey, EmployerPositionKey: employerMandateKey));
+        }
+    }
+
+    private static string LegacyCollaborationId(string documentId, string locator) =>
+        $"assemblee:collaboration:{CollaborationHash(documentId, locator)}";
+
+    private static string CollaborationHash(params string[] values) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(values)));
+
     private static string PersonKey(string externalId) => $"assemblee:person:{externalId}";
 
     private static string OrganizationKey(string externalId) => $"assemblee:org:{externalId}";
+
+    private static string LegacyMandateKey(string mandateId, string bodyId) => $"assemblee:position:{mandateId}:{bodyId}";
 }

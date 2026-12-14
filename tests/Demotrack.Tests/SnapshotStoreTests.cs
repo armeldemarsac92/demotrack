@@ -643,11 +643,19 @@ public sealed class SnapshotStoreTests
             var membership = new AssembleeMandate("PM999992", actorId, group.ExternalId, group.Type, "Membre",
                 new DateOnly(2024, 7, 15), new DateOnly(2025, 10, 3), new DateOnly(2024, 7, 16),
                 actorLocator + ".mandats.mandat[1]");
-            var snapshot = new AssembleeSnapshot(document, [actor], [assembly, group], [seat, membership], [],
+            var mention = new ParliamentaryCollaboration(actorId, seat.ExternalId, assembly.ExternalId, "Ari", "Exemple",
+                null, null, seat.Locator + ".collaborateurs.collaborateur");
+            var snapshot = new AssembleeSnapshot(document, [actor], [assembly, group], [seat, membership], [mention],
                 Received: 2, Excluded: 0, Rejected: 0, VersionUpdatedAt: editionDate + "T08:00:00Z");
             var edition = AssembleeObservations.Map(snapshot) with
             {
-                MinimumCoverage = new Dictionary<string, int> { ["person"] = 1, ["organization"] = 2, ["parliamentary_mandate"] = 2 }
+                MinimumCoverage = new Dictionary<string, int>
+                {
+                    ["parliamentary_actor"] = 1,
+                    ["organization"] = 2,
+                    ["parliamentary_mandate"] = 2,
+                    ["parliamentary_collaboration"] = 1
+                }
             };
 
             var store = new SnapshotStore(dataSource);
@@ -655,7 +663,18 @@ public sealed class SnapshotStoreTests
             Assert.Equal("accepted", result.Outcome);
             await new IdentityProjection(dataSource).ProjectAsync(
                 ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
-            var person = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE kind = 'person'");
+            var person = await db.QuerySingleAsync<Guid>(
+                "SELECT entity_id FROM read_model.identity WHERE source_entity_id = @key", new { key = $"assemblee:person:{actorId}" });
+            var employer = await db.QuerySingleAsync<Guid>("SELECT employer_person_id FROM ingestion.public_parliamentary_collaboration");
+            Assert.Equal(person, employer);
+            Assert.Equal("provisional", await db.QuerySingleAsync<string>(
+                "SELECT read_model.directory_identity_state(person_id) FROM ingestion.public_parliamentary_collaboration"));
+
+            var correction = edition.Document with { Sha256 = new string('b', 64), ProviderUpdatedAt = edition.Document.ProviderUpdatedAt!.Value.AddHours(1) };
+            await store.WithdrawAsync(edition.Source, "document", $"assemblee:{correction.Sha256}:mandates-v5", default);
+            Assert.Equal("withdrawn", (await store.AcceptAsync(edition with { Document = correction }, default)).Outcome);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
+
             await using var app = await StartApiAsync(dataSource);
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
             var profileUrl = $"/api/canonical/entities/{person}";
@@ -698,6 +717,7 @@ public sealed class SnapshotStoreTests
 
             var seatPosition = Assert.Single(positions, item => item.GetProperty("title").GetString() == seat.Title);
             await store.WithdrawAsync(edition.Source, "observation", seat.ExternalId, default);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.public_parliamentary_collaboration"));
             using var withdrawnMandate = await http.GetAsync(ProofUrl(seatPosition));
             Assert.Equal(HttpStatusCode.NotFound, withdrawnMandate.StatusCode);
             Assert.Empty((await http.GetFromJsonAsync<JsonElement>(profileUrl)).GetProperty("parliamentaryMandates").EnumerateArray());

@@ -142,15 +142,27 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         WHERE detail.batch_id = @ImportId
         ON CONFLICT (observation_id) DO NOTHING;
 
-        INSERT INTO knowledge.position (observation_id, person_id, organization_id)
-        SELECT position.observation_id, person.id, organization.id
+        INSERT INTO knowledge.position (
+            observation_id, person_id, organization_id, employer_person_id, employer_position_observation_id)
+        SELECT position.observation_id, person.id, organization.id, employer.id, mandate.observation_id
         FROM ingestion.position_observation AS position
         JOIN knowledge.identity AS person ON person.source = @Source
             AND person.kind = 'person' AND person.source_entity_id = position.person_key
         LEFT JOIN knowledge.identity AS organization ON organization.source = @Source
             AND organization.kind = 'organization' AND organization.source_entity_id = position.organization_key
+        LEFT JOIN knowledge.identity AS employer ON (employer.source, employer.kind, employer.source_entity_id) =
+            (@Source, 'person', position.employer_person_key)
+        LEFT JOIN LATERAL (
+            SELECT id FROM ingestion.observation
+            WHERE (batch_id, external_id) = (position.batch_id, position.employer_position_key)
+            LIMIT 1
+        ) AS reference ON true
+        LEFT JOIN ingestion.position_observation AS mandate ON mandate.observation_id = reference.id
+            AND mandate.person_key = position.employer_person_key AND mandate.organization_key = position.organization_key
         WHERE position.batch_id = @ImportId
           AND (position.organization_key IS NULL OR organization.id IS NOT NULL)
+          AND (position.employer_person_key IS NULL OR employer.id IS NOT NULL)
+          AND (position.employer_position_key IS NULL OR mandate.observation_id IS NOT NULL)
         ON CONFLICT (observation_id) DO NOTHING;
 
 
@@ -258,15 +270,19 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT @Source, @Revision WHERE @Scope = ''
         ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision;
 
-        DO $first$
+        -- A replacement revision is absent from the previous statistics until commit.
+        DO $projection$
         BEGIN
-            IF (SELECT reltuples < current_setting('autovacuum_analyze_threshold')::integer FROM pg_class
-                WHERE oid = 'read_model.projected_identity'::regclass)
-                AND EXISTS (SELECT FROM read_model.projected_identity OFFSET current_setting('autovacuum_analyze_threshold')::integer)
-            THEN
+            IF EXISTS (
+                SELECT FROM pg_stat_xact_user_tables AS changes
+                JOIN pg_class AS relation ON relation.oid = changes.relid
+                WHERE changes.relid IN ('read_model.projected_identity'::regclass, 'read_model.projected_position'::regclass)
+                  AND changes.n_tup_ins > current_setting('autovacuum_analyze_threshold')::integer
+                      + greatest(relation.reltuples, 0) * current_setting('autovacuum_analyze_scale_factor')::real
+            ) THEN
                 ANALYZE read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
             END IF;
-        END $first$;
+        END $projection$;
 
         SELECT knowledge.index_candidates(@ImportId);
 
