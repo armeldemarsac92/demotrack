@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, Search } from "lucide-react";
-import { Empty, EntityRows, Pagination } from "@/components/directory";
+import { CursorPagination, Empty, EntityRows, Pagination } from "@/components/directory";
+import { EvidenceList } from "@/components/evidence";
 import { Timeline } from "@/components/profile";
 import { SearchForm } from "@/components/search-form";
 import {
-  INSTITUTIONAL_SEARCH_TIMEOUT_MS, entityPath, getApi, isEntityId, readApi, readCareerFilters, readPage, readParam, readSearch,
+  INSTITUTIONAL_SEARCH_TIMEOUT_MS, entityPath, getApi, readCareerFilters, readPage, readParam, readSearch,
   type Career, type Entity, type Kind, type Paged, type Position, type Query, withQuery,
 } from "@/lib/api";
+import { invalidSelection, readCanonicalSearch, readSearchOrganization, searchEvidence } from "@/lib/canonical-search";
 
 export const metadata = { title: "Recherche" };
 
@@ -35,26 +37,40 @@ const careerDescriptions: Record<Career, string> = {
   institutional: "La recherche retient les personnes qui ont au moins deux fonctions institutionnelles distinctes documentées par des sources officielles. Chaque fonction affichée répond aux filtres choisis.",
 };
 
+const path = "/recherche";
+
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
   const { q, kind, career } = readSearch(query);
-  const organizationId = readParam(query, "organizationId") || undefined;
-  if (query.organizationId !== undefined && (!career || !organizationId || !isEntityId(organizationId))) notFound();
+  const organizationId = query.organizationId === undefined ? undefined : readParam(query, "organizationId");
+  const after = query.after === undefined ? undefined : readParam(query, "after");
+  if (invalidSelection(after ?? null, organizationId ?? null, career)) notFound();
+  const page = !after && readParam(query, "page") ? readPage(query) : undefined;
 
   const careerFilters = career ? readCareerFilters(query) : undefined;
   const { fromYear, toYear } = careerFilters ?? {};
   const invalidYear = [fromYear, toYear].some((year) => year !== undefined && !/^[1-9][0-9]{3}$/.test(year));
   const reversedPeriod = fromYear !== undefined && toYear !== undefined && Number(fromYear) > Number(toYear);
-  const periodError = invalidYear ? "Indiquez des années entre 1000 et 9999."
+  const source = career ? undefined : readParam(query, "source") || undefined;
+  const invalidSource = source && !/^[a-z0-9_-]{1,80}$/i.test(source);
+  const searchError = !career && q && !/[\p{L}\p{Nd}]/u.test(q) ? "Saisissez un nom ou un mot à rechercher."
+    : invalidSource ? "Choisissez une source dans la liste."
+    : invalidYear ? "Indiquez des années entre 1000 et 9999."
     : reversedPeriod ? "L’année de fin doit être égale ou postérieure à l’année de début." : null;
-  const search = { q, kind, career, organizationId, ...careerFilters };
-  const [organization, result] = await Promise.all([
-    organizationId ? getApi<Entity>(`/api/organizations/${encodeURIComponent(organizationId)}`) : null,
-    !periodError && (q || career) ? readApi<Paged<SearchMatch>>(withQuery("/api/search", {
-      ...search, kind: career ? "person" : kind, page: readPage(query), pageSize: 24,
-    }), career === "institutional" ? INSTITUTIONAL_SEARCH_TIMEOUT_MS : undefined) : null,
+  const names = { q, kind, source };
+  const search = { ...names, career, organizationId, ...careerFilters };
+  const shouldSearch = !searchError && Boolean(q || career || source);
+  const [organization, canonical] = await Promise.all([
+    organizationId ? readSearchOrganization(organizationId) : null,
+    shouldSearch && !career ? readCanonicalSearch(names, after, page).catch(() => undefined) : null,
   ]);
   if (organizationId && !organization) notFound();
+  const legacy = shouldSearch && canonical === null && !source && !after
+    ? await getApi<Paged<SearchMatch>>(withQuery("/api/search", {
+      ...search, kind: career ? "person" : kind, page: page ?? 1, pageSize: 24,
+    }), career === "institutional" ? INSTITUTIONAL_SEARCH_TIMEOUT_MS : undefined).catch(() => null) : null;
+  const result = canonical ?? legacy;
+  const numbered = legacy ?? (canonical && page !== undefined ? { page, hasMore: canonical.next !== null } : null);
   return (
     <div className="frame standard-page">
       <header className="page-heading">
@@ -62,20 +78,21 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
         <h1>{career ? "Trouver un parcours professionnel" : "Trouver une fiche"}</h1>
         {organization
           ? <p>Organisation étudiée · <Link className="text-link" href={entityPath(organization)}>{organization.name}</Link></p>
-          : !career && <p>Recherchez une personne ou une organisation par nom ou par sigle.</p>}
+          : !career && <p>Recherchez une personne ou une organisation par nom, sigle, SIREN ou SIRET.</p>}
       </header>
-      <SearchForm key={JSON.stringify(search)} {...search} careerFilters={careerFilters} />
+      <SearchForm key={JSON.stringify(search)} {...search} careerFilters={careerFilters}
+        textSource={career ? undefined : (invalidSource ? "" : source ?? "")} />
       <p className="directory-shortcut"><Link className="text-link" href="/recherche/collaborations">
         Rechercher une collaboration parlementaire
       </Link></p>
       <p className="directory-shortcut"><Link className="text-link" href="/recherche/employeurs-communs">
         Employeurs communs
       </Link></p>
-      {periodError && <p className="note" role="alert">{periodError}</p>}
+      {searchError && <p className="note" role="alert">{searchError}</p>}
       <nav className="filters" aria-label="Parcours professionnels">
-        <Link className="filter" href={withQuery("/recherche", { q, kind })} aria-current={!career ? "page" : undefined}>Tous les parcours</Link>
+        <Link className="filter" href={withQuery(path, names)} aria-current={!career ? "page" : undefined}>Noms</Link>
         {careers.map(({ label, value }) => (
-          <Link className="filter" key={value} href={withQuery("/recherche", { q, career: value, organizationId, ...careerFilters })}
+          <Link className="filter" key={value} href={withQuery(path, { q, career: value, organizationId, ...careerFilters })}
             aria-current={career === value ? "page" : undefined}>{label}</Link>
         ))}
       </nav>
@@ -83,36 +100,43 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       {result ? (
         <section className="search-results">
           <div className="section-lead">
-            <h2>{q ? <>Résultats pour «&nbsp;{q}&nbsp;»</> : "Parcours documentés"}</h2>
-            <div className="actions">
+            <h2>{q ? <>Résultats pour «&nbsp;{q}&nbsp;»</> : career ? "Parcours documentés" : "Fiches trouvées"}</h2>
+            {legacy && <div className="actions">
               <a className="button button-outline" href={withQuery("/api/search/export", { ...search, format: "csv" })}>
                 <Download size={17} aria-hidden="true" /> Exporter en CSV
               </a>
               <a className="button button-outline" href={withQuery("/api/search/export", { ...search, format: "json" })}>
                 <Download size={17} aria-hidden="true" /> Exporter en JSON
               </a>
-            </div>
+            </div>}
           </div>
           {!career && <nav className="filters" aria-label="Filtrer par type de fiche">
             {filters.map((filter) => (
-              <Link key={filter.title} className="filter" href={withQuery("/recherche", { q, kind: filter.kind })} aria-current={kind === filter.kind ? "page" : undefined}>
+              <Link key={filter.title} className="filter" href={withQuery(path, { ...names, kind: filter.kind })} aria-current={kind === filter.kind ? "page" : undefined}>
                 {filter.title}
               </Link>
             ))}
           </nav>}
           {result.items.length === 0 ? <Empty>Aucun résultat sur cette page pour cette recherche.</Empty>
-            : career ? <ul className="career-results">
-              {result.items.map((person) => (
+            : career && legacy ? <ul className="career-results">
+              {legacy.items.map((person) => (
                 <li key={person.id}>
                   <Link className="text-link" href={entityPath(person)}>{person.name}</Link>
                   <Timeline positions={person.positions ?? []} entity={person} />
                 </li>
               ))}
             </ul>
-            : <EntityRows entities={result.items} />}
-          <Pagination result={result} path="/recherche" query={search} />
+            : canonical ? <EntityRows entities={canonical.items} details={(entity) => entity.matchedFacts.length > 0 && (
+              <EvidenceList sources={entity.matchedFacts.map(searchEvidence)} />
+            )} /> : <EntityRows entities={result.items} />}
+          {numbered ? <Pagination result={numbered} path={path} query={search} />
+            : canonical && <CursorPagination path={path} query={names} after={after} next={canonical.next} />}
         </section>
-      ) : <p className="directory-shortcut">Vous pouvez aussi <Link className="text-link" href="/annuaire">parcourir l’annuaire</Link>.</p>}
+      ) : shouldSearch ? <p className="note" role="alert">
+        La recherche {source ? "par source " : ""}est indisponible.{" "}
+        <a className="text-link" href={withQuery(path, { ...search, after, page })}>Réessayer</a>
+        {after && <> <Link className="text-link" href={withQuery(path, search)}>Revenir aux premiers résultats</Link></>}
+      </p> : <p className="directory-shortcut">Vous pouvez aussi <Link className="text-link" href="/annuaire">parcourir l’annuaire</Link>.</p>}
     </div>
   );
 }

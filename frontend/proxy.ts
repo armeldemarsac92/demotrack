@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { fetchApi, readEntitySegment } from "@/lib/api";
+import { fetchApi, readCareer, readEntitySegment } from "@/lib/api";
+import { invalidSelection, readSearchOrganization } from "@/lib/canonical-search";
 import { readProfileEntity } from "@/lib/profile-reads";
 import { readSourceSegment } from "@/lib/source-evidence";
 
@@ -7,7 +8,13 @@ import { readSourceSegment } from "@/lib/source-evidence";
 export async function proxy(request: NextRequest) {
   const [, section, segment] = request.nextUrl.pathname.split("/");
   let missing = false;
-  if (section === "sources") {
+  if (section === "recherche") {
+    const params = request.nextUrl.searchParams;
+    const organization = params.get("organizationId");
+    missing = params.getAll("after").length > 1 || params.getAll("organizationId").length > 1 ||
+      invalidSelection(params.get("after"), organization, readCareer(params.get("career") ?? "")) ||
+      (!!organization && (await readSearchOrganization(organization).catch(() => undefined)) === null);
+  } else if (section === "sources") {
     const source = readSourceSegment(segment);
     const response = source ? await fetchApi(source.endpoint).catch(() => undefined) : undefined;
     await response?.body?.cancel().catch(() => undefined);
@@ -25,4 +32,4 @@ export async function proxy(request: NextRequest) {
     : NextResponse.next({ headers });
 }
 
-export const config = { matcher: ["/sources/:id", "/personnes/:id", "/personnes/:id/carriere", "/organisations/:id", "/organisations/:id/fonctions"] };
+export const config = { matcher: ["/recherche", "/sources/:id", "/personnes/:id", "/personnes/:id/carriere", "/organisations/:id", "/organisations/:id/fonctions"] };
