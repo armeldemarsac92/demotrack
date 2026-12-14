@@ -36,6 +36,9 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                   AND (attempt.status = 'response_received' OR (
                       (request.continuation IS NULL OR attempt.status IN ('retryable_failure', 'permanent_failure'))
                       AND request.attempts < @MaxAttempts
+                      AND NOT EXISTS (
+                          SELECT FROM knowledge.enrichment_provider_cooldown
+                          WHERE provider = @Kind AND blocked_until > statement_timestamp())
                       AND ((request.analysis_budget_wait_usd IS NULL AND request.next_attempt_at <= statement_timestamp())
                            OR (request.analysis_budget_wait_usd IS NOT NULL AND (
                                COALESCE((SELECT budget.settled_usd + budget.reserved_usd
@@ -88,7 +91,13 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         EnrichmentClaim claim, string outcome, DateTimeOffset? next, bool retry, CancellationToken token)
     {
         var finished = await connection.ExecuteAsync(new CommandDefinition($"""
-            WITH locked AS MATERIALIZED ({LockClaimLease})
+            WITH locked AS MATERIALIZED ({LockClaimLease}), cooldown AS (
+                -- The provider's deadline still applies if the triggering claim was superseded.
+                INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
+                SELECT @Kind, @Next::timestamptz WHERE @Retry AND @Outcome = 'rate-limited' AND @Next IS NOT NULL
+                ON CONFLICT (provider) DO UPDATE
+                SET blocked_until = greatest(provider.blocked_until, EXCLUDED.blocked_until)
+            )
             UPDATE knowledge.enrichment_request AS request
             SET outcome = @Outcome, continuation = NULL,
                 next_attempt_at = CASE WHEN @retry AND attempts >= @MaxAttempts THEN NULL ELSE @Next END,

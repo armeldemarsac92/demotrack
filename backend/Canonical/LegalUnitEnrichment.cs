@@ -39,10 +39,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         }
         catch (EntrepriseRetryAfterException limited)
         {
-            var outcome = await RetryAsync(claim, "rate-limited", limited.Delay, token);
-            // The cooldown applies to the whole register, not just this SIREN.
-            await Task.Delay(limited.Delay, clock, token);
-            return outcome;
+            return await RetryAsync(claim, "rate-limited", limited.Delay, token);
         }
         catch (Exception error) when (!token.IsCancellationRequested &&
             error is HttpRequestException or InvalidDataException or System.Text.Json.JsonException or OperationCanceledException)
