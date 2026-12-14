@@ -159,7 +159,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         await LockSourceAsync(connection, transaction, source, token);
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
-            VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING
+            VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING;
+
+            SELECT knowledge.reconcile_mandates(ARRAY(
+                SELECT batch.id FROM knowledge.published_revision AS current
+                JOIN ingestion.batch AS batch USING (source, revision)
+                WHERE current.source = @source AND current.visible), @scope, @key);
             """, new { source, scope, key }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
@@ -239,6 +244,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
+                normalized_name_parts = person is null || string.IsNullOrWhiteSpace(person.GivenName) ? null
+                    : new[] { ObservationNames.Normalize(person.GivenName), ObservationNames.Normalize(person.FamilyName) },
                 display_name = organization?.DisplayName,
                 title = position?.Title,
                 normalized_label = ObservationNames.Normalize(label),
@@ -254,7 +261,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 position_kind = position?.PositionKind,
                 temporal_status = position?.TemporalStatus,
                 effective_from = position?.EffectiveFrom,
-                effective_to = position?.EffectiveTo
+                effective_to = position?.EffectiveTo,
+                mandate_basis = position?.Mandate?.Basis.ToString(),
+                mandate_role = position?.Mandate?.Role,
+                mandate_authorities = position?.Mandate?.Authorities
             };
         }));
 
@@ -267,10 +277,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             FROM jsonb_to_recordset(CAST(@Rows AS jsonb)) AS observation(
                 external_id text, source_record_id text, kind text, locator text, assertion_kind text,
                 visibility text, observed_on date, document_references text[], source_entity_id text,
-                given_name text, family_name text, display_name text, title text, normalized_label text,
+                given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
-                position_kind text, temporal_status text, effective_from date, effective_to date)
+                position_kind text, temporal_status text, effective_from date, effective_to date,
+                mandate_basis text, mandate_role text, mandate_authorities text[])
         ), withdrawn AS (
             SELECT external_id, kind, source_entity_id
             FROM supplied
@@ -300,8 +311,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             RETURNING id, external_id
         ), people AS (
             INSERT INTO ingestion.person_observation (
-                observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name)
-            SELECT observed.id, @BatchId, source_entity_id, given_name, family_name, normalized_label
+                observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name, normalized_name_parts)
+            SELECT observed.id, @BatchId, source_entity_id, given_name, family_name, normalized_label, normalized_name_parts
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'person'
         ), organizations AS (
@@ -315,9 +326,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         ), positions AS (
             INSERT INTO ingestion.position_observation (
                 observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind,
-                temporal_status, effective_from, effective_to)
+                temporal_status, effective_from, effective_to, mandate_basis, mandate_role, mandate_authorities)
             SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind,
-                   temporal_status, effective_from, effective_to
+                   temporal_status, effective_from, effective_to, mandate_basis, mandate_role, mandate_authorities
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'position'
         )

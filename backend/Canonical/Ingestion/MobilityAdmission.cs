@@ -155,8 +155,12 @@ internal static class MobilityAdmission
                 post.StartsOn,
                 post.EndsOn
             }));
+            var mandate = publish && kind == "ministerial_cabinet" && status == "ended" &&
+                post.StartsOn?.Precision == "day" && post.EndsOn?.Precision == "day" &&
+                post.StartsOn.Value < post.EndsOn.Value
+                ? CabinetMandates.Exercise(post.Title, org.Name) : null;
             accepted.Add(new PositionObservation(Evidence(post, key, publish), personKey, orgKey, post.Title, kind,
-                status, post.StartsOn?.Value, post.EndsOn?.Value));
+                status, post.StartsOn?.Value, post.EndsOn?.Value, mandate));
         }
         accepted.AddRange(organizations.Values);
         if (approval.Exercises.Length == 0 || remaining.Count != 0 ||
