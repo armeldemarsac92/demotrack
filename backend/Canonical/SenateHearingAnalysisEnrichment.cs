@@ -10,7 +10,7 @@ using static Demotrack.Canonical.Ingestion.ArchivedDocumentAnalysis;
 namespace Demotrack.Canonical;
 
 internal sealed record ArchivedSenateAnalysis(Guid AttemptId, string ExecutionOrigin, DateOnly DepositedOn,
-    IReadOnlyList<SenateHearingReading> Affiliations);
+    IReadOnlyList<SenateHearingReading> Affiliations, int PendingDates);
 
 internal sealed record SenateHearingReading(string Person, string Organization, string Role, DateOnly? HearingOn,
     int? DateParagraph, int RoleParagraph, int? OrganizationParagraph)
@@ -100,6 +100,7 @@ internal sealed class SenateHearingAnalysisEnrichment(NpgsqlDataSource dataSourc
             }
 
             var readings = new List<SenateHearingReading>();
+            var pendingDates = 0;
             foreach (var row in rows.EnumerateArray())
             {
                 if (row.Deserialize<Affiliation>() is not
@@ -123,15 +124,43 @@ internal sealed class SenateHearingAnalysisEnrichment(NpgsqlDataSource dataSourc
                         : context is null || context <= date || context >= role || organization.Length == 0))
                     return null;
 
+                if (date is { } paragraph && ParseHearingDate(passages[paragraph], depositedOn) != affiliation.HearingOn)
+                {
+                    pendingDates++;
+                    continue;
+                }
+
                 readings.Add(new(affiliation.Person, affiliation.Organization ?? organization, affiliation.Role,
                     affiliation.HearingOn, date, role, context));
             }
-            return readings.Count > 0 ? new(attemptId, archive.Origin, depositedOn, readings) : null;
+            return readings.Count == 0 && pendingDates == 0
+                ? null
+                : new(attemptId, archive.Origin, depositedOn, readings, pendingDates);
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    internal static DateOnly? ParseHearingDate(string heading, DateOnly depositedOn)
+    {
+        const string prefix = "Séance du ";
+        if (heading.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            heading = heading[prefix.Length..];
+
+        // Some headings name the delegation after the date. A second possible date is ambiguous.
+        var separator = heading.IndexOf(" - ", StringComparison.Ordinal);
+        if (separator >= 0)
+        {
+            if (heading.AsSpan(separator).ContainsAnyInRange('0', '9'))
+                return null;
+            heading = heading[..separator];
+        }
+
+        var normalized = Regex.Replace(heading, @"\b1er ", "1 ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return DateOnly.TryParseExact(normalized, ["dddd d MMMM yyyy", "d MMMM yyyy"],
+            CultureInfo.GetCultureInfo("fr-FR"), DateTimeStyles.None, out var date) && date <= depositedOn ? date : null;
     }
 
     private static string Normalize(string value) => Regex.Replace(value, @"\s+", " ").Trim().Normalize();

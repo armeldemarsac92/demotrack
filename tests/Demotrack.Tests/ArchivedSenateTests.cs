@@ -10,8 +10,17 @@ namespace Demotrack.Tests;
 
 public sealed class ArchivedSenateTests
 {
+    [Theory]
+    [InlineData("vendredi 6 mars 2026")]
+    [InlineData("mercredi 17 février 2026")]
+    [InlineData("mardi 17 février 2026 - 18 février 2026")]
+    public void ADateAfterDepositOrAContradictoryHeadingCannotDateTheHearing(string heading)
+    {
+        Assert.Null(SenateHearingAnalysisEnrichment.ParseHearingDate(heading, new DateOnly(2026, 3, 5)));
+    }
+
     [PostgreSqlFact]
-    public Task ArchivedAffiliationRequiresCurrentLeaseAndIsRedactedOnCoverWithdrawal() =>
+    public Task ContradictoryHearingWaitsForCorrectionAndWithdrawalRevokesTheArchive() =>
         WithDatabase(async (dataSource, db) =>
         {
             const string kind = SenateHearingAnalysisEnrichment.Kind;
@@ -21,7 +30,7 @@ public sealed class ArchivedSenateTests
             const string title = "Annexe de qualification";
             const string producer = "Sénat";
             const string license = "Conditions de reproduction du Sénat (https://www.senat.fr/mentions-legales.html)";
-            const string depositedOn = "2025-03-20";
+            const string depositedOn = "2026-03-05";
             const string contract = "senate-hearing-affiliations-v3";
             const string model = "qualification";
             const string person = "Camille Exemple";
@@ -30,22 +39,32 @@ public sealed class ArchivedSenateTests
             var input = JsonSerializer.Serialize(new
             {
                 source = new { Title = title, Producer = producer, Url = url, License = license, DepositedOn = depositedOn },
-                paragraphs = new[] { new { paragraph = 1, text = $"{person}, {role} ({organization})." } }
+                paragraphs = new[]
+                {
+                    new { paragraph = 1, text = "Séance du mardi 17 février 2026" },
+                    new { paragraph = 2, text = organization },
+                    new { paragraph = 3, text = $"Dominique Exemple, {role}." },
+                    new { paragraph = 4, text = $"{person}, {role} ({organization})." }
+                }
             });
             var request = JsonSerializer.Serialize(new { model, input });
-            var output = JsonSerializer.Serialize(new
+            string Response(string date, bool includeUndated = true)
             {
-                affiliations = new[] { new { person, organization, role, hearing_on = (string?)null, paragraphs = new int?[] { null, 1 } } }
-            });
-            var response = JsonSerializer.Serialize(new
-            {
-                status = "completed",
-                output = new[] { new
+                var undated = new { person, organization, role, hearing_on = (string?)null, paragraphs = new int?[] { null, 4 } };
+                var dated = undated with { person = "Dominique Exemple", hearing_on = date, paragraphs = [1, 3, 2] };
+                var output = JsonSerializer.Serialize(new { affiliations = includeUndated ? new[] { dated, undated } : [dated] });
+                return JsonSerializer.Serialize(new
                 {
-                    type = "message", role = "assistant", status = "completed",
-                    content = new[] { new { type = "output_text", text = output } }
-                } }
-            });
+                    status = "completed",
+                    output = new[] { new
+                    {
+                        type = "message", role = "assistant", status = "completed",
+                        content = new[] { new { type = "output_text", text = output } }
+                    } }
+                });
+            }
+
+            var response = Response("2026-03-06", includeUndated: false);
             var approvedSha256 = Convert.ToHexStringLower(SHA256.HashData("Annexe fictive"u8));
             var attemptId = Guid.NewGuid();
             var documentVersion = $"{contract}:{depositedOn}";
@@ -103,13 +122,29 @@ public sealed class ArchivedSenateTests
             var reader = new SenateHearingAnalysisEnrichment(dataSource);
             var archived = Assert.IsType<ArchivedSenateAnalysis>(await reader.ReadArchivedAsync(claim, approvedSha256, token));
             Assert.Equal(attemptId, archived.AttemptId);
+            Assert.Equal(1, archived.PendingDates);
             Assert.Equal("manual_import", archived.ExecutionOrigin);
-            var affiliation = Assert.Single(archived.Affiliations);
+            Assert.Empty(archived.Affiliations);
+
+            await db.ExecuteAsync("UPDATE knowledge.document_analysis_attempt SET response_json = @correction",
+                new { correction = Response("2026-02-18") });
+            var unanchored = Assert.IsType<ArchivedSenateAnalysis>(await reader.ReadArchivedAsync(claim, approvedSha256, token));
+            Assert.Equal(1, unanchored.PendingDates);
+            var affiliation = Assert.Single(unanchored.Affiliations);
             Assert.Equal(person, affiliation.Person);
             Assert.Equal(organization, affiliation.Organization);
             Assert.Equal(role, affiliation.Role);
             Assert.Null(affiliation.HearingOn);
-            Assert.Equal(1, affiliation.RoleParagraph);
+            Assert.Equal(4, affiliation.RoleParagraph);
+
+            await db.ExecuteAsync("UPDATE knowledge.document_analysis_attempt SET response_json = @correction",
+                new { correction = Response("2026-02-17") });
+            var corrected = Assert.IsType<ArchivedSenateAnalysis>(await reader.ReadArchivedAsync(claim, approvedSha256, token));
+            Assert.Equal(0, corrected.PendingDates);
+            Assert.Contains(affiliation, corrected.Affiliations);
+            var hearing = Assert.Single(corrected.Affiliations, a => a.HearingOn.HasValue);
+            Assert.Equal(new DateOnly(2026, 2, 17), hearing.HearingOn);
+            Assert.Equal((1, 3, 2), (hearing.DateParagraph, hearing.RoleParagraph, hearing.OrganizationParagraph));
             Assert.Null(await reader.ReadArchivedAsync(claim with { LeaseToken = Guid.NewGuid() }, approvedSha256, token));
 
             await db.ExecuteAsync("""
