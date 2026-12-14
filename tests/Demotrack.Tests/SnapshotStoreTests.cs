@@ -222,6 +222,46 @@ public sealed class SnapshotStoreTests
             Assert.Equal(roles.Skip(3).Select(role => role.Id), items.Select(item => item.GetProperty("evidenceId").GetInt64()));
         });
 
+    [PostgreSqlFact]
+    public Task NeighborsSkipWithdrawnEdgesBeforePaginationAndKeepTheirDirection() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var edition = Edition(1, 'a');
+            var role = edition.Observations.OfType<PositionObservation>().Single();
+            var other = role with { Evidence = role.Evidence with { ExternalId = "second" }, Title = "Conseil" };
+            var last = role with { Evidence = role.Evidence with { ExternalId = "third" }, Title = "Mission" };
+            var result = await store.AcceptAsync(edition with { Observations = [.. edition.Observations, other, last], Received = 3 }, default);
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+            var edges = (await db.QueryAsync<(long Id, Guid Person, Guid Office, string Key, string Title)>("""
+                SELECT e.edge_id, e.from_id, e.to_id, o.external_id, e.title
+                FROM read_model.graph_edge e JOIN ingestion.observation o ON o.id = e.observation_id
+                ORDER BY e.edge_id
+                """)).AsList();
+            Assert.Equal(3, edges.Count);
+            await store.WithdrawAsync(edition.Source, "observation", edges[0].Key, default);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var path = $"/api/canonical/graph/{edges[0].Office}/neighbors?limit=1&view=summary";
+            var query = path + "&direction=incoming&neighborKind=person&relationshipType=HOLDS_OFFICE_AT";
+            var page = await http.GetFromJsonAsync<JsonElement>(query);
+            var item = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal(edges[1].Person, item.GetProperty("from").GetProperty("id").GetGuid());
+            Assert.Equal(edges[1].Title, item.GetProperty("summary").GetProperty("title").GetString());
+            Assert.False(item.TryGetProperty("proof", out _));
+            Assert.Equal(edges[1].Id, page.GetProperty("next").GetInt64());
+            Assert.True(page.GetProperty("truncated").GetBoolean());
+
+            var next = await http.GetFromJsonAsync<JsonElement>($"{query}&after={edges[1].Id}");
+            Assert.Equal(edges[2].Id, Assert.Single(next.GetProperty("items").EnumerateArray()).GetProperty("edgeId").GetInt64());
+            Assert.Equal(JsonValueKind.Null, next.GetProperty("next").ValueKind);
+            Assert.False(next.GetProperty("truncated").GetBoolean());
+            var reverse = await http.GetFromJsonAsync<JsonElement>(path + "&direction=outgoing");
+            Assert.Empty(reverse.GetProperty("items").EnumerateArray());
+        });
+
     private static async Task<WebApplication> StartApiAsync(NpgsqlDataSource dataSource)
     {
         var builder = WebApplication.CreateSlimBuilder();

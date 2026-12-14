@@ -88,6 +88,11 @@ public sealed class LegalUnitTests
             Assert.Equal(unit, registered.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
             Assert.Equal(service, registered.GetProperty("identifierProof").GetProperty("organizationId").GetGuid());
             Assert.Equal("registration", registered.GetProperty("identifierProof").GetProperty("relation").GetString());
+            var neighbors = $"/api/canonical/graph/{service}/neighbors?relationshipType=REGISTERED_UNDER";
+            var page = await http.GetFromJsonAsync<JsonElement>(neighbors);
+            var edge = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal(service, edge.GetProperty("from").GetProperty("id").GetGuid());
+            Assert.Equal(alias, edge.GetProperty("to").GetProperty("id").GetGuid());
             // The same registry event also re-examines the declarant's identity.
             var confirmed = await http.GetFromJsonAsync<JsonElement>(Path(alias));
             var identifier = confirmed.GetProperty("identifierProof");
@@ -108,10 +113,15 @@ public sealed class LegalUnitTests
             Assert.Equal(2, await ActiveRegisters(other));
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.organization_registration"));
+            var conflict = await http.GetFromJsonAsync<JsonElement>(neighbors);
+            Assert.Empty(conflict.GetProperty("items").EnumerateArray());
             await store.WithdrawAsync("contested", "observation", "other", default);
             Assert.Equal(1, await ActiveRegisters(other));
             var corrected = await http.GetFromJsonAsync<JsonElement>(Path(service));
             Assert.Equal(nextUnit, corrected.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
+            var updated = await http.GetFromJsonAsync<JsonElement>(neighbors);
+            var newEdge = Assert.Single(updated.GetProperty("items").EnumerateArray());
+            Assert.Equal(nextUnit, newEdge.GetProperty("to").GetProperty("id").GetGuid());
             await Directory(3, $"siren:{siren}", $"siret:{other}00010");
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             await Directory(4, $"siren:{siren}");

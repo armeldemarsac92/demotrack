@@ -20,6 +20,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             return next(context);
         });
+        CanonicalGraph.Map(routes);
         routes.MapGet("/entities/{id:guid}", async (Guid id, CanonicalReads reads, CancellationToken token) =>
         {
             var entity = await reads.EntityAsync(id, token);
