@@ -91,11 +91,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + PublishSnapshot, editions,
                 transaction, cancellationToken: token));
 
-        // A citation can join two scopes. Validate it once against the final projection, under the same lock.
-        var citations = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-            "SELECT knowledge.rebuild_document_citations(@source)", new { source }, transaction, cancellationToken: token));
+        // Cross-scope proofs must see all editions, including the last one.
+        var (careers, citations) = await connection.QuerySingleAsync<(bool, bool)>(new CommandDefinition("""
+            SELECT knowledge.rebuild_lobbying_proofs(@source), knowledge.rebuild_document_citations(@source)
+            """, new { source }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
-        return editions.Count != 0 || citations;
+        return editions.Count != 0 || careers || citations;
     }
 
     private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope)
