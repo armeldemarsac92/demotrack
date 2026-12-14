@@ -1147,3 +1147,27 @@ Le second essai récupère les quatre fonctions cumulées, répétées deux fois
 **Preuves.** Le contrôle initial de chaque schéma passe sur 112 lectures des deux API, dont 48 réutilisées via Redis, et 33 pages. Dans Chrome les deux fonctions sont visibles avant la demande de preuves. Deux pièces apparaissent à l’ouverture du détail. Une réponse partielle conserve les soutiens précédents. Retirer un paragraphe ramène les douze soutiens à dix pour les mêmes sept fonctions. Retirer ensuite le compte rendu du 24 mars laisse les deux autres fonctions, purge les quatorze réponses sans soutien et bloque une admission tardive. Les dix anciens liens vers les pièces rendent 404. Reconstruire avec les deux binaires, dont `0bdf87b3`, conserve ces résultats.
 
 Avant le contrôle 425, une substitution locale du lien de preuve en transaction faisait passer la date du 26 au 5 mars. La suppression du lien masquait sa nature d’audition. Les deux manipulations sont refusées après 425. Le retrait autorisé conserve la réattribution aux preuves survivantes. La publication échoue aussi sans l’alias de retrait du compte rendu ou de la séance, ou si la séance est postérieure à la collecte. Les contrôles des seize éditions antérieures restent distincts de cette expérimentation.
+
+## 18.06 · Listes de personnes entendues dans les rapports de l’Assemblée
+
+### Protocole avant les appels
+
+Départ `59bd9602`. Reprendre les listes d’auditions, y compris les intertitres et l’annexe numérotée. Limiter la question aux fonctions et organismes explicitement cités et à leurs pages. Dépôt, publication et audition sont distincts. Aucune durée d’emploi ni identité officielle ne découle de la liste. La collecte S33 reste en 18.08-44.
+
+| Rapport du producteur, HTML et PDF | Page physique | Passages déjà autorisés | Personnes | Fonctions de référence | Positions en V2 |
+|---|---:|---:|---:|---:|---:|
+| [3547, annexe II](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3547.html#_Toc256000025) · [PDF](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3547.pdf#page=45) | 45/47 | 8 | 6 | 6 | 6 |
+| [3540, contrôle](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3540.html#_Toc256000015) · [PDF](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3540.pdf#page=43) | 43/49 | 4 | 2 | 2 | 2 |
+| [3536, contrôle](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3536.html#_Toc256000008) · [PDF](https://www.assemblee-nationale.fr/dyn/opendata/RAPPANR5L17B3536.pdf#page=45) | 45/45 | 15 | 11 | 14 | 12 |
+
+**Couverture vérifiée.** Les trois HTML téléchargés ont exactement les empreintes antérieures. Les paragraphes et intertitres se retrouvent dans les deux formats et dans les entrées archivées. Le bilan historique appelle la liste du 3547 « annexe 1 ». La page 45 et le sommaire indiquent II. Les pages 46 du 3547 et 44 du 3540 sont blanches. La contribution écrite séparée du 3536 est exclue. Les deux écarts d’entrée constatés en 18.04-d06 concernent `RAPPANR5L17B3291-tIII-a16` et `RAPPANR5L17B0629`, hors essai. Aucune réutilisation de ces deux entrées.
+
+| Rapport | SHA-256 du HTML | SHA-256 du PDF |
+|---|---|---|
+| 3547 | 803f661168ed938dc4e1f5b8ed02ff23d0daeef5fda8657c7a7b5cb9d4c4b59c | 06a7b7b7afb9625ed39fe40c7fc91b6474f92daca57db7553bb782edf21db76f |
+| 3540 | 024079c8e1b646ba22f04f4d83e78033a3a3a392aa49037400d0c0746dde2460 | abbea8b716ee91f23f8e90721abf624eb2e11b1579944971718b025add83ca53 |
+| 3536 | c2b91d720d17d9b2e805b4642d5327e4a351b2850961c34f8e641ba3879b3c00 | b639a27d5f84c7f620092fc3d0a651842e13f87554a96a022ef63ace1e6802a0 |
+
+La relecture indépendante, avant consultation des interprétations, est figée sous `4e8cb7d694423069772be370912a64725091a833be73b73f84e939998723f062`. Les 22 fonctions incluent une profession sans organisme. Un programme et un comité cités n’établissent pas de personne morale. Les 20 positions de Terra sont étayées, dont une graphie incluant l’article de l’organisme. Coût antérieur 0,014582 USD. Inclure ces vingt acquis dans la comparaison même si les nouvelles réponses les omettent.
+
+**Mesure.** Sous la [Licence ouverte de l’Assemblée](https://data.assemblee-nationale.fr/licence-ouverte-open-licence), communiquer uniquement les mêmes 27 passages professionnels et une mention du producteur, de la version et du rapport. Les fichiers restent locaux. D’abord Luna, extraction 2 puis normalisation 3 inchangées. Mesurer les titulaires et fonctions dans les formulations et citations, les 21 organismes dans le paragraphe ou son intertitre, les champs normalisés, les candidats et les faits effectivement admis. Comparer les contrôles séparément. Vérifier la page physique, les repères et les refus sur autre édition, page erronée, absence de citation et retrait. Mesurer les connaissances et preuves conservées lors d’une lecture partielle jusqu’à la fiche et au graphe.
