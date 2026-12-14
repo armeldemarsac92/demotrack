@@ -87,6 +87,16 @@ internal static class CanonicalHost
                 var job = await JsonSerializer.DeserializeAsync<ReadingPilot>(Console.OpenStandardInput(), options, token);
                 if (job?.Database != database)
                     return 2;
+                if (job.Publication is not null)
+                {
+                    if (job.RawAttemptId is not null)
+                        return 2;
+                    var admission = await new DocumentAdmission(dataSource).AcceptAsync(job.Approval, job.Publication, token);
+                    if (admission is null)
+                        return 1;
+                    Console.WriteLine($"Demotrack canonical {admission.Outcome}, revision {admission.Revision}");
+                    return 0;
+                }
                 using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
                 {
                     Timeout = Timeout.InfiniteTimeSpan
@@ -118,7 +128,8 @@ internal static class CanonicalHost
         }
     }
 
-    private sealed record ReadingPilot(string Database, DocumentApproval Approval, Guid? RawAttemptId = null);
+    private sealed record ReadingPilot(string Database, DocumentApproval Approval, Guid? RawAttemptId = null,
+        DocumentPublication? Publication = null);
 
     private sealed record MobilityPilot(string Database, string RequestKey, MobilityApproval Approval)
     {

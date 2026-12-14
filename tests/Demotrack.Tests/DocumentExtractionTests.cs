@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
@@ -136,14 +138,95 @@ public sealed class DocumentExtractionTests
                 """));
         });
 
-    private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key)
+    [PostgreSqlFact]
+    public Task APartialReadingAddsEvidenceWithoutReplacingAnotherValidFact() =>
+        WithDatabase(async (source, db) =>
+        {
+            var token = CancellationToken.None;
+            var reply = new Reply();
+            using var http = new HttpClient(reply);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var reader = new DocumentExtraction(source, luna);
+            var admission = new DocumentAdmission(source);
+            var store = new SnapshotStore(source);
+            var projection = new IdentityProjection(source);
+
+            async Task<(DocumentApproval Document, DocumentPublication Publication)> Prepare(string key, string[] roles)
+            {
+                var lines = roles.Select(role => $"Alix Fictivel est {role} du Conseil fictif.").ToArray();
+                var doc = await Capture(db, luna, key, lines);
+                reply.Text = string.Join('\n', lines.Select((line, i) =>
+                    JsonSerializer.Serialize(new { fait = line, preuves = new[] { new { passage = i + 1, citation = line } } })));
+                Assert.Equal("documented", await reader.RunAsync(doc, token));
+                var raw = await db.ExecuteScalarAsync<Guid>(
+                    "SELECT id FROM knowledge.document_raw_facts WHERE input_document_id = @DocumentId", doc);
+                reply.Text = string.Join('\n', roles.Select((role, i) => JsonSerializer.Serialize(new
+                {
+                    n = i + 1,
+                    nature = "exercice",
+                    modalite = "affirme",
+                    titulaire = "Alix Fictivel",
+                    fonction = role,
+                    organisme = "Conseil fictif"
+                })));
+                Assert.Equal("normalized", await reader.RunAsync(doc, token, raw));
+                var (id, hash) = await db.QuerySingleAsync<(Guid, string)>("""
+                    SELECT attempt_id, encode(sha256(convert_to(facts::text,'UTF8')), 'hex')
+                    FROM knowledge.document_normalized_facts WHERE document_id = @DocumentId
+                    """, doc);
+                return (doc, new DocumentPublication(id, hash, "notice-1", "Alix", "Fictivel", "assertion",
+                    roles.Select((role, i) => new PositionVerification(i + 1, [i + 1], "exercice", role, "Conseil fictif",
+                        Aliases: [$"{key}:{i}"])).ToArray(), true));
+            }
+
+            Task Project(SnapshotResult batch) => projection.ProjectAsync(
+                ObservationBatchAccepted.Create(batch.BatchId!.Value, "minutes", batch.Revision), token);
+            async Task<string[]> Titles() => (await db.QueryAsync<string>(
+                "SELECT title FROM read_model.position ORDER BY title")).ToArray();
+
+            var (original, first) = await Prepare("first", ["directrice", "membre"]);
+            Assert.Null(await admission.AcceptAsync(original, first with { MayPublish = false }, token));
+            Assert.Null(await admission.AcceptAsync(original, first with { FactsSha256 = new string('b', 64) }, token));
+            var invalid = first.Facts[0] with { Title = "présidente" };
+            await Project((await admission.AcceptAsync(original, first with { Facts = [invalid, .. first.Facts] }, token))!);
+            var (next, partial) = await Prepare("second", ["directrice"]);
+            await Project((await admission.AcceptAsync(next, partial, token))!);
+            Assert.Equal("unchanged", (await admission.AcceptAsync(next, partial, token))!.Outcome);
+            Assert.Equal(["directrice", "membre"], await Titles());
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.secondary_document_position"));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM read_model.supported_position p
+                JOIN ingestion.observation_document d USING (observation_id) WHERE d.document_id = @DocumentId
+                """, original));
+
+            var replaced = await db.ExecuteScalarAsync<string>(
+                "SELECT external_id FROM knowledge.document_support WHERE 'first:0' = ANY(aliases)");
+            var correction = partial with { Facts = [partial.Facts[0] with { Replaces = replaced }] };
+            await Project((await admission.AcceptAsync(next, correction, token))!);
+            Assert.Equal("unchanged", (await admission.AcceptAsync(next, correction, token))!.Outcome);
+            Assert.Equal(["directrice", "membre"], await Titles());
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.secondary_document_position"));
+            await store.WithdrawAsync("minutes", "document", "second", token);
+            Assert.Null(await admission.AcceptAsync(next, partial, token));
+            await projection.RebuildAsync("minutes", token);
+            Assert.Equal(["membre"], await Titles());
+
+            await store.WithdrawAsync("minutes", "observation", "former-key", token);
+            var revised = first.Facts[1] with { Aliases = ["former-key"] };
+            Assert.Null(await admission.AcceptAsync(original, first with { Facts = [revised] }, token));
+            Assert.Null(await admission.AcceptAsync(original, first, token));
+            Assert.Empty(await Titles());
+            Assert.Equal(4, reply.Calls);
+        });
+
+    private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key, string[]? passages = null)
     {
         var input = JsonSerializer.Serialize(new
         {
             Contract = "document-v1",
             Authorization = "qualification",
             luna.Destination,
-            Passages = key == "corrected" ? [.. Passages, "Rectificatif."] : Passages,
+            Passages = passages ?? (key == "corrected" ? [.. Passages, "Rectificatif."] : Passages),
             Groups = Array.Empty<string>(),
             Aliases = new[] { "observation:" + key }
         });
