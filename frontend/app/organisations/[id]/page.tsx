@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { CanonicalOrganizationFunctions } from "@/components/canonical-organization-functions";
 import { EvidenceList } from "@/components/evidence";
-import { Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
+import { CanonicalProfileSource, Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
 import { type CanonicalEntity, entityPath, externalLink, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
@@ -102,28 +102,17 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
 
 function CanonicalOrganizationProfile({ organization, after }: { organization: CanonicalEntity; after?: string }) {
   const path = entityPath(organization);
-  const documentUrl = externalLink(organization.documentUrl);
 
   return (
     <div className="frame standard-page">
-      <ProfileHeader entity={organization} showGraph={false} />
+      <ProfileHeader entity={organization} />
       <div className="profile-columns">
         <section className="profile-section profile-primary">
           <h2>Fonctions documentées</h2>
           <p><Link className="text-link" href={`${path}/fonctions`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
           <CanonicalOrganizationFunctions id={organization.id} path={path} after={after} />
         </section>
-        <aside className="profile-sidebar">
-          <h2>Source de la fiche</h2>
-          <h3>{documentUrl ? <a className="text-link" href={documentUrl}>{organization.document} <ArrowUpRight size={16} aria-hidden="true" /></a> : organization.document}</h3>
-          <dl className="metadata">
-            <div><dt>Producteur</dt><dd>{organization.producer}</dd></div>
-            {organization.observedOn && <div><dt>Observation</dt><dd>{formatDate(organization.observedOn)}</dd></div>}
-            {organization.documentVersion && <div><dt>Version</dt><dd>{organization.documentVersion}</dd></div>}
-            {organization.license && <div><dt>Licence</dt><dd>{organization.license}</dd></div>}
-            {organization.locator && <div className="metadata-full"><dt>Localisation dans le document</dt><dd>{organization.locator}</dd></div>}
-          </dl>
-        </aside>
+        <CanonicalProfileSource entity={organization} />
       </div>
     </div>
   );

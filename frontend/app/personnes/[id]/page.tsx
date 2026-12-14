@@ -2,8 +2,8 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { cache } from "react";
 import { EvidenceList } from "@/components/evidence";
-import { Decisions, ProfileHeader, Timeline } from "@/components/profile";
-import { type Person, type VerifiedIdentity, entityPath, getApi, readEntitySegment } from "@/lib/api";
+import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
+import { type Person, type VerifiedIdentity, entityPath, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment } from "@/lib/api";
 import { displayStatus } from "@/lib/format";
 
 type Props = { params: Promise<{ id: string }> };
@@ -38,6 +38,10 @@ function identitySourceLabel(id: string) {
 export async function generateMetadata({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) return { title: "Personne" };
+  if (isCanonicalEntityId(id)) {
+    const person = await readCanonicalEntity(id).catch(() => null);
+    return { title: person?.kind === "person" ? person.name : "Personne" };
+  }
   const person = await readPerson(id).catch(() => null);
   return { title: person?.name || "Personne" };
 }
@@ -45,6 +49,16 @@ export async function generateMetadata({ params }: Props) {
 export default async function PersonPage({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
+  if (isCanonicalEntityId(id)) {
+    const person = await readCanonicalEntity(id);
+    if (person?.kind !== "person") notFound();
+    return (
+      <div className="frame standard-page">
+        <ProfileHeader entity={person} />
+        <CanonicalProfileSource entity={person} />
+      </div>
+    );
+  }
   const [person, linkedIdentity] = await Promise.all([
     readPerson(id),
     id.startsWith("canonical:person:") ? null :

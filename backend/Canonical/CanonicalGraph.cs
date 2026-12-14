@@ -6,7 +6,7 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken deadline)
+internal sealed partial class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken deadline)
 {
     private const int MaxNodes = 256;
     private const int MaxEdges = 1000;
@@ -17,6 +17,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         routes.MapGet("/graph/{id:guid}/expand", ExpandAsync);
         routes.MapGet("/graph/path", PathAsync);
         routes.MapGet("/graph/common", CommonAsync);
+        routes.MapGet("/graph/edges/{edgeId:long}/evidence", EvidenceAsync);
     }
 
     private static Task<IResult> NeighborsAsync(Guid id, long? after, int? limit, string? view,
@@ -347,28 +348,32 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
     private static readonly string Incoming = SelectLinks(ToEdges);
     private static readonly string Both = SelectLinks(FromEdges + "\nUNION ALL\n" + ToEdges);
 
+    private const string DateBounds = """
+        CASE edge.effective_from_precision
+            WHEN 'year' THEN to_char(edge.effective_from, 'YYYY')
+            WHEN 'month' THEN to_char(edge.effective_from, 'YYYY-MM')
+            WHEN 'second' THEN edge.effective_from::text || 'T' || right(detail.effective_from_raw, 8)
+            ELSE edge.effective_from::text END AS EffectiveFrom,
+        CASE edge.effective_to_precision
+            WHEN 'year' THEN to_char(edge.effective_to, 'YYYY')
+            WHEN 'month' THEN to_char(edge.effective_to, 'YYYY-MM')
+            WHEN 'second' THEN edge.effective_to::text || 'T' || right(detail.effective_to_raw, 8)
+            ELSE edge.effective_to::text END AS EffectiveTo,
+        edge.effective_from_precision AS EffectiveFromPrecision, edge.effective_to_precision AS EffectiveToPrecision,
+        coalesce(detail.temporal_conflict, false) AS TemporalConflict
+        """;
+
     private async Task<Edge[]> SummariesAsync(Link[] links)
     {
         if (links.Length == 0)
             return [];
 
-        var rows = await connection.QueryAsync<Description>(Query("""
+        var rows = await connection.QueryAsync<Description>(Query($$"""
             SELECT edge.edge_id AS EdgeId,
                    origin.kind AS FromKind, origin.display_name AS FromName,
                    target.kind AS ToKind, target.display_name AS ToName,
                    edge.title, edge.observed_on::text AS ObservedOn,
-                   CASE edge.effective_from_precision
-                       WHEN 'year' THEN to_char(edge.effective_from, 'YYYY')
-                       WHEN 'month' THEN to_char(edge.effective_from, 'YYYY-MM')
-                       WHEN 'second' THEN edge.effective_from::text || 'T' || right(detail.effective_from_raw, 8)
-                       ELSE edge.effective_from::text END AS EffectiveFrom,
-                   CASE edge.effective_to_precision
-                       WHEN 'year' THEN to_char(edge.effective_to, 'YYYY')
-                       WHEN 'month' THEN to_char(edge.effective_to, 'YYYY-MM')
-                       WHEN 'second' THEN edge.effective_to::text || 'T' || right(detail.effective_to_raw, 8)
-                       ELSE edge.effective_to::text END AS EffectiveTo,
-                   edge.effective_from_precision AS EffectiveFromPrecision, edge.effective_to_precision AS EffectiveToPrecision,
-                   coalesce(detail.temporal_conflict, false) AS TemporalConflict
+                   {{DateBounds}}
             FROM unnest(@ids::bigint[], @origins::uuid[], @targets::uuid[]) AS link(id, origin, target)
             JOIN read_model.graph_descriptions(@ids) AS edge ON edge.edge_id = link.id
             JOIN read_model.projected_identity AS origin ON origin.entity_id = link.origin
