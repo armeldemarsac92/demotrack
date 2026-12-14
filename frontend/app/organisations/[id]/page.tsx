@@ -1,8 +1,7 @@
-import { ArrowLeft, ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { CanonicalOrganizationFunctions } from "@/components/canonical-organization-functions";
-import { EntityIcon, kindLabels } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
 import { Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
 import { type CanonicalEntity, entityPath, externalLink, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
@@ -107,14 +106,7 @@ function CanonicalOrganizationProfile({ organization, after }: { organization: C
 
   return (
     <div className="frame standard-page">
-      <Link className="back-link" href="/annuaire"><ArrowLeft size={17} aria-hidden="true" /> L’annuaire</Link>
-      <header className="page-heading profile-heading">
-        <div>
-          <div className="overline"><EntityIcon kind="organization" /> {kindLabels.organization}</div>
-          <h1>{organization.name}</h1>
-          {organization.subtitle && <p>{organization.subtitle}</p>}
-        </div>
-      </header>
+      <ProfileHeader entity={organization} showGraph={false} />
       <div className="profile-columns">
         <section className="profile-section profile-primary">
           <h2>Fonctions documentées</h2>

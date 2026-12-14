@@ -134,14 +134,7 @@ public sealed class SnapshotStoreTests
             await projection.ProjectAsync(ObservationBatchAccepted.Create(first.BatchId!.Value, "directory", 1), token, 0);
             var person = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE kind = 'person'");
 
-            var builder = WebApplication.CreateSlimBuilder();
-            builder.Logging.SetMinimumLevel(LogLevel.Error);
-            builder.Services.AddSingleton(dataSource);
-            builder.Services.AddSingleton<CanonicalReads>();
-            await using var app = builder.Build();
-            CanonicalReads.MapCanonicalReads(app);
-            app.Urls.Add("http://127.0.0.1:0");
-            await app.StartAsync(token);
+            await using var app = await StartApiAsync(dataSource);
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
             var profileUrl = $"/api/canonical/entities/{person}";
             var profile = await http.GetFromJsonAsync<JsonElement>(profileUrl);
@@ -171,6 +164,51 @@ public sealed class SnapshotStoreTests
             Assert.Equal(HttpStatusCode.NotFound, rebuilt.StatusCode);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
         });
+
+    [PostgreSqlFact]
+    public Task OrganizationPagesSkipWithdrawnPositionsWithoutLosingTheNextVisibleOne() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var edition = Edition(1, 'a');
+            var first = edition.Observations.OfType<PositionObservation>().Single();
+            var others = Enumerable.Range(2, 5).Select(i => first with
+            {
+                Evidence = first.Evidence with { ExternalId = $"role-{i}" }
+            });
+            var result = await store.AcceptAsync(edition with { Observations = [.. edition.Observations, .. others], Received = 6 }, default);
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+
+            var roles = (await db.QueryAsync<(long Id, Guid Organization, string Key)>("""
+                SELECT observation_id, organization_id, external_id FROM read_model.position ORDER BY observation_id
+                """)).AsList();
+            foreach (var role in roles.Take(3))
+                await store.WithdrawAsync(edition.Source, "observation", role.Key, default);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var path = $"/api/canonical/entities/{roles[0].Organization}/positions?limit=2";
+            var page = await http.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal(roles[4].Id, page.GetProperty("next").GetInt64());
+            var last = await http.GetFromJsonAsync<JsonElement>($"{path}&after={roles[4].Id}");
+            Assert.Equal(JsonValueKind.Null, last.GetProperty("next").ValueKind);
+            var items = page.GetProperty("items").EnumerateArray().Concat(last.GetProperty("items").EnumerateArray());
+            Assert.Equal(roles.Skip(3).Select(role => role.Id), items.Select(item => item.GetProperty("evidenceId").GetInt64()));
+        });
+
+    private static async Task<WebApplication> StartApiAsync(NpgsqlDataSource dataSource)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.Services.AddSingleton(dataSource);
+        builder.Services.AddSingleton<CanonicalReads>();
+        var app = builder.Build();
+        CanonicalReads.MapCanonicalReads(app);
+        app.Urls.Add("http://127.0.0.1:0");
+        await app.StartAsync();
+        return app;
+    }
 
     private static ObservationSnapshot Edition(int day, char digest)
     {

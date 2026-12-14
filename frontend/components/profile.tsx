@@ -20,7 +20,7 @@ const statusLabels = {
 
 const sectorLabels = { public: "Secteur public", private: "Secteur privé" };
 
-export function ProfileHeader({ entity }: { entity: Entity }) {
+export function ProfileHeader({ entity, showGraph = true }: { entity: Entity; showGraph?: boolean }) {
   return (
     <>
       <Link className="back-link" href={entity.kind === "person" ? "/personnes" : "/annuaire"}><ArrowLeft size={17} aria-hidden="true" /> {entity.kind === "person" ? "Les personnes" : "L’annuaire"}</Link>
@@ -30,7 +30,7 @@ export function ProfileHeader({ entity }: { entity: Entity }) {
           <h1>{entity.name}</h1>
           {entity.subtitle && <p>{entity.subtitle}</p>}
         </div>
-        <Link className="button button-outline" href={graphPath(entity)}><Network size={18} aria-hidden="true" /> Explorer les liens</Link>
+        {showGraph && <Link className="button button-outline" href={graphPath(entity)}><Network size={18} aria-hidden="true" /> Explorer les liens</Link>}
       </header>
     </>
   );
