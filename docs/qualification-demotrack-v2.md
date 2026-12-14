@@ -516,3 +516,22 @@ Le lecteur 41 était absent de `78147f3`. Aucune suppression de ce lecteur n’e
 | 11.02 | 33 | 5 546 | 4 923 | 30 | 64 | 0 | 0 | 73 |
 
 Sur le seul lecteur, 7 fichiers et 1 895 lignes à la référence 41, 3 fichiers et 650 lignes en 11.02. La migration 394 conserve les tables et les index avancés. Ces résultats ne valent ni ouverture au public ni déploiement.
+
+## 18.01 · Nominations au cabinet du Premier ministre
+
+### Périmètre fixé avant le rejeu
+
+Une question pour les arrêtés de composition du cabinet du Premier ministre. Quel article nomme quel titulaire, dans quelle fonction et à quelle date d’effet si elle est indiquée ? Les fins de fonctions et clauses de publication servent de témoins négatifs. Source DILA, JORF, stock du 8 novembre 2026 à 14 h, Licence Ouverte 2.0. SHA-256 de l’archive `6e09df4105f15b62ff363c74c39637e1c9007a801aa8cca2f4bbeddb27edeb1a`. Essai local sur les XML et les réponses acquises. Aucun nouvel envoi.
+
+| Échantillon | Articles | Empreinte SHA-256 des identifiants triés, un par ligne avec LF final |
+|---|---:|---|
+| Réglage initial, 12 arrêtés | 29 | `00bbce9ae7ea457a16929e2f5f845b0371be47f4af56ae2e19dbe20c044a1e2c` |
+| Deuxième sélection historique, exclue du test après correction du décodage | 16 | `2c10124225f4245db2f68da67267f9b1fece3c5f462ebc9f2e18054381132ce8` |
+| Autres articles des arrêtés déjà vus | 5 | `4307f8a5fea62f6e822502a7e3512ef68c763b952c2c972b3b73f44c5058b603` |
+| Contrôle par arrêté distinct, 68 articles de 2024, 81 de 2025 et 100 de 2026 | 249 | `e68359b8bbadd175137cd2235f12f731a1f77f526234d42a00951cbe790ff911` |
+
+Les quatre clauses de 2024 déjà dans les 29 sont comptées une fois. Les annotations archivées des 113 arrêtés de contrôle comportent 301 nominations, dont 60 sans date complète, et 53 fins de fonctions. Inclure les 113 articles muets dans le bilan. Les résultats d’ensemble de la qualification historique sont connus. C’est une contre-épreuve sur sa partition indépendante, sans réentraînement ni nouveau test aveugle.
+
+A relit le XML à `92bd05a`. Conserver séparément les 41 décisions et leurs pièces historiques. B rejoue Responses Terra, contrat `jorf-institutional-v1`, consigne 3, schéma 1, avec le décodeur figé à `76a62e0` après `6fc4758`. Comparer l’article, le segment, la personne, la nature et la date. Distinguer une correspondance de décision, un intitulé exact et la preuve d’émetteur. Compter une fois le même titulaire, rôle, cabinet, modalité et période. Ne jamais substituer le jour de signature ou de publication à une date d’effet absente.
+
+Pour les deux lectures, exiger la même preuve d’acte daté que pour 08 avant projection d’une fonction. L’article, le visa et la signature doivent se rattacher au même texte et les localisateurs à la même édition. Toute ambiguïté suspend l’attribution. Aucun score de rapprochement n’est ajouté. Contrôler les corrections, le retrait et le rejeu avant toute bascule. Exiger un gain strict de faits publics exacts hors développement, les 41 preuves antérieures préservées, zéro fausse identité ou attribution grave et une réduction du code actif complet.
