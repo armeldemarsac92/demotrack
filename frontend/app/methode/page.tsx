@@ -22,6 +22,7 @@ export default async function MethodPage() {
         <div className="overline"><BookOpen size={18} aria-hidden="true" /> Transparence</div>
         <h1>Sources et méthode</h1>
         <p>Demotrack facilite la vérification des liens professionnels et institutionnels à partir de documents identifiables.</p>
+        <Link className="text-link" href="/sources">Parcourir le catalogue des sources</Link>
       </header>
       <div className="methods-layout">
         <nav className="method-index" aria-label="Dans cette page">

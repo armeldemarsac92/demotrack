@@ -24,6 +24,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             return next(context);
         });
+        CanonicalSourceDocuments.Map(app);
         CanonicalGraph.Map(routes);
         routes.MapGet("/directory", (string? kind, string? view, string? source, string? after, string? limit,
             string? page, CanonicalReads reads, CancellationToken token) =>
@@ -119,6 +120,14 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                 evidence.UpdatedAt,
                 evidence.ObservedAt,
                 evidence.Locator,
+                locators = evidence.ContextLocator is { Length: > 0 } contextLocator && contextLocator != evidence.Locator
+                    ? new[] { contextLocator, evidence.Locator } : null,
+                evidence.Excerpt,
+                evidence.FiledAt,
+                evidence.DeclaredRetained,
+                evidence.DeclaredStartDate,
+                evidence.DeclaredEndDate,
+                publicReference = true,
                 filename = evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
                     evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
                 recordUrl = evidence.RecordUrl,
@@ -147,7 +156,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         long? edgeId = null;
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
-        else if (kind is not ("position" or "organization" or "person" or "relationship"))
+        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "interest"))
             return null;
 
         try
@@ -469,43 +478,83 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         return (items.Take(size).ToArray(), items.Count > size ? items[size - 1].EvidenceId : null);
     }
 
-    private const string EvidenceFields = """
+    private const string EvidenceQuery = """
         SELECT document.title, document.producer, document.external_id AS ExternalId,
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
-               document.published_on::text AS PublishedAt, document.provider_updated_at AS UpdatedAt,
-               evidence.observed_on::text AS ObservedAt, evidence.locator,
+               coalesce(position.source_published_on, detail.published_on, document.published_on)::text AS PublishedAt,
+               document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt, evidence.locator,
                evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
                CASE WHEN cardinality(evidence.document_references) = 1 AND EXISTS (
                    SELECT FROM ingestion.organization_observation notice
                    WHERE notice.observation_id = evidence.id AND notice.organization_kind IN ('administrative_service', 'directory_group')
-               ) THEN evidence.document_references[1] END AS RecordUrl
+               ) THEN evidence.document_references[1] END AS RecordUrl,
+               detail.context_locator AS ContextLocator, detail.excerpt, detail.filed_at AS FiledAt,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN position.declared_retained END AS DeclaredRetained,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN
+                   left(position.effective_from::text, CASE position.effective_from_precision
+                       WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) END AS DeclaredStartDate,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN
+                   left(position.effective_to::text, CASE position.effective_to_precision
+                       WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) END AS DeclaredEndDate
+        FROM allowed
+        CROSS JOIN LATERAL (
+            SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
+        ) AS evidence
+        JOIN ingestion.document AS document ON (document.source, document.id) = (@Source, allowed.document_id)
+        LEFT JOIN ingestion.position_observation AS position ON position.observation_id = evidence.id
+        LEFT JOIN ingestion.observation AS declaration
+          ON evidence.assertion_kind = 'declaration' AND declaration.kind = 'declaration'
+         AND (declaration.batch_id, declaration.external_id) = (evidence.batch_id, evidence.source_record_id)
+        LEFT JOIN LATERAL (
+            SELECT * FROM read_model.source_excerpt
+            WHERE observation_id = CASE WHEN @Kind IN ('decision', 'interest') THEN evidence.id ELSE declaration.id END
+              AND kind = CASE WHEN @Kind IN ('decision', 'interest') THEN @Kind ELSE 'declaration' END
+            LIMIT 1
+        ) AS detail ON true
+        WHERE (@Kind NOT IN ('decision', 'interest') OR detail.observation_id IS NOT NULL)
+          AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id OFFSET 0)
         """;
 
     private const string ObservationKey = """
         WITH observation_key AS MATERIALIZED (
-            SELECT observation.id, batch.source, batch.revision
+            SELECT observation.id, batch.source, batch.revision, batch.document_id, batch.publication_scope
             FROM ingestion.batch AS batch
             JOIN ingestion.observation AS observation ON (observation.batch_id, observation.external_id) = (batch.id, @ObservationKey)
             WHERE (batch.source, batch.revision) = (@Source, @Revision)
         )
         """;
 
-    private const string VisibleIdentity = """
+    private const string VisibleObservation = """
+        SELECT key.id, coalesce(linked.document_id, key.document_id) AS document_id
         FROM observation_key AS key
-        CROSS JOIN LATERAL (
-            SELECT * FROM read_model.identity
-            WHERE (observation_id, source, revision) = (key.id, key.source, key.revision) LIMIT 1
-        ) AS identity
-        JOIN read_model.directory_current_revision AS current
-          ON (current.source, current.revision) = (identity.source, identity.revision)
-        CROSS JOIN LATERAL (
-            SELECT * FROM ingestion.public_observation WHERE id = identity.observation_id LIMIT 1
-        ) AS evidence
-        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = identity.observation_id
-        JOIN ingestion.document AS document ON (document.source, document.id) =
-            (identity.source, coalesce(linked.document_id, identity.document_id))
-        WHERE identity.kind = @Kind AND
-        """ + "\n" + VisibleIdentityConditions;
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = key.id
+        WHERE (EXISTS (
+            SELECT FROM read_model.directory_current_revision AS current
+            WHERE (current.source, current.revision) = (key.source, key.revision)
+        ) OR (@Kind = 'entity' AND key.publication_scope <> ''
+            AND read_model.source_document_scoped_proof_is_public(key.id, 'organization')))
+        """;
+
+    // Complete editions cite the selected identity. An independently published
+    // scope can also cite a different public observation of that same identity.
+    private const string VisibleIdentity = VisibleObservation + "\n" + """
+        AND EXISTS (
+            SELECT FROM knowledge.identity_evidence AS binding
+            JOIN read_model.identity AS identity ON identity.entity_id = binding.entity_id
+            WHERE binding.observation_id = key.id AND identity.source = key.source
+              AND (identity.kind = @Kind OR @Kind = 'entity')
+              AND ((identity.observation_id, identity.revision) = (key.id, key.revision)
+                  OR (@Kind = 'entity' AND key.publication_scope <> '' AND key.source <> 'entreprises'))
+              AND (@Kind <> 'entity' OR identity.kind <> 'organization'
+                  OR identity.source NOT IN ('hatvp', 'biographies', 'ecologie-biographies', 'bercy-biographies'))
+              AND (@Kind <> 'entity' OR identity.source <> 'entreprises' OR EXISTS (
+                  SELECT FROM (
+                      SELECT observation_id FROM read_model.verified_legal_unit_registration
+                      WHERE siren = key.publication_scope LIMIT 1
+                  ) AS unit WHERE unit.observation_id = key.id
+              ))
+        )
+        """;
 
     private const string RelationshipObservationKey = ObservationKey + """
         , candidate AS MATERIALIZED (
@@ -532,21 +581,25 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                 WHERE entry.observation_id = (SELECT id FROM observation_key)
             )
             """;
-        var sql = (reference.EdgeId, reference.Kind) switch
+        const string selectProof = "SELECT evidence.id, document.id AS document_id\n";
+        var publication = (reference.EdgeId, reference.Kind) switch
         {
-            (not null, _) => EvidenceFields + "\n" + VisibleEdge,
-            (_, "position") => positionKey + "\n" + EvidenceFields + "\n" + VisiblePosition,
-            (_, "relationship") => RelationshipObservationKey + "\n" + EvidenceFields + "\n" + VisibleRelationship,
-            _ => ObservationKey + "\n" + EvidenceFields + "\n" + VisibleIdentity
+            (not null, _) => selectProof + VisibleEdge,
+            (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,
+            (_, "relationship") => RelationshipObservationKey + "\n" + selectProof + VisibleRelationship,
+            (_, "decision" or "interest") => ObservationKey + "\n" + VisibleObservation,
+            _ => ObservationKey + "\n" + VisibleIdentity
         };
 
-        var evidence = (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(
-            dataSource, sql, reference, token)).SingleOrDefault();
+        async Task<DocumentaryEvidence?> ReadAsync(string allowed) =>
+            (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource,
+                $"WITH allowed AS MATERIALIZED ({allowed})\n{EvidenceQuery}", reference, token)).SingleOrDefault();
+
+        var evidence = await ReadAsync(publication);
         if (evidence is not null || reference.Kind != "organization")
             return evidence;
 
-        return (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource,
-            legalUnitKey + "\n" + EvidenceFields + "\n" + VisibleLegalUnit, reference, token)).SingleOrDefault();
+        return await ReadAsync(legalUnitKey + "\n" + selectProof + VisibleLegalUnit);
     }
 
     private const string VisibleEdge = """
@@ -708,5 +761,6 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
 
     private sealed record DocumentaryEvidence(string Title, string Producer, string ExternalId, string Url, string Version,
         string License, DateTime CollectedAt, string? PublishedAt, DateTime? UpdatedAt, string? ObservedAt, string Locator,
-        Array References, string AssertionKind, string? RecordUrl);
+        Array References, string AssertionKind, string? RecordUrl, string? ContextLocator, string? Excerpt, string? FiledAt,
+        bool? DeclaredRetained, string? DeclaredStartDate, string? DeclaredEndDate);
 }

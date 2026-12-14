@@ -1,6 +1,9 @@
 import Link from "next/link";
+import { connection } from "next/server";
 
-export default function NotFound() {
+// A withdrawn reference or a pending edition can become available again.
+export default async function NotFound() {
+  await connection();
   return (
     <div className="frame standard-page">
       <header className="page-heading">

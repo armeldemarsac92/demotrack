@@ -1,18 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { fetchApi, readEntitySegment } from "@/lib/api";
 import { readProfileEntity } from "@/lib/profile-reads";
-import { canonicalSourceEndpoint } from "@/lib/source-evidence";
+import { readSourceSegment } from "@/lib/source-evidence";
 
 // Check before the shared loading boundary starts streaming a 200 response.
 export async function proxy(request: NextRequest) {
   const [, section, segment] = request.nextUrl.pathname.split("/");
   let missing = false;
   if (section === "sources") {
-    const endpoint = canonicalSourceEndpoint(segment);
-    if (!endpoint) return NextResponse.next();
-    const response = await fetchApi(endpoint).catch(() => undefined);
+    const source = readSourceSegment(segment);
+    const response = source ? await fetchApi(source.endpoint).catch(() => undefined) : undefined;
     await response?.body?.cancel().catch(() => undefined);
-    missing = response?.status === 404;
+    missing = source === null || response?.status === 404;
   } else {
     const id = readEntitySegment(segment);
     if (!id) return NextResponse.next();

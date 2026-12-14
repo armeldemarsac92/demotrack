@@ -1,21 +1,16 @@
 import { FileText } from "lucide-react";
 import { notFound } from "next/navigation";
 import { EvidenceDetails } from "@/components/evidence";
-import { type Evidence, getApi, readEntitySegment, sourcePath } from "@/lib/api";
-import { canonicalSourceEndpoint } from "@/lib/source-evidence";
+import { type Evidence, getApi, sourcePath } from "@/lib/api";
+import { readSourceSegment } from "@/lib/source-evidence";
 
 export const metadata = { title: "Référence documentaire" };
 
 export default async function SourcePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const canonicalEndpoint = canonicalSourceEndpoint(id);
-  const legacyId = canonicalEndpoint ? null : readEntitySegment(id);
-  const endpoint = canonicalEndpoint ?? (legacyId ? `/api/sources/${encodeURIComponent(legacyId)}` : null);
-  if (!endpoint) notFound();
-  const request = getApi<Evidence>(endpoint);
-  const evidence = canonicalEndpoint
-    ? await request.catch(() => undefined)
-    : await request;
+  const source = readSourceSegment(id);
+  if (!source) notFound();
+  const evidence = await getApi<Evidence>(source.endpoint).catch(() => undefined);
   if (evidence === null) notFound();
 
   return (
@@ -26,7 +21,7 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
       </header>
       {evidence ? <div className="reference-card"><EvidenceDetails evidence={evidence} /></div> : (
         <p className="reference-card" role="alert">
-          La référence documentaire est temporairement indisponible. <a className="text-link" href={sourcePath(decodeURIComponent(id))}>Réessayer</a>
+          La référence documentaire est temporairement indisponible. <a className="text-link" href={sourcePath(source.id)}>Réessayer</a>
         </p>
       )}
     </div>
