@@ -33,8 +33,11 @@ internal enum SirenEvidence { Register, Attestation }
 internal sealed record OrganizationObservation(
     ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
     string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null,
-    SirenEvidence? SirenEvidence = null)
+    SirenEvidence? SirenEvidence = null, string? Acronym = null, string? Mission = null, string? Website = null)
     : Observation(Evidence);
+
+internal sealed record RelationshipObservation(
+    ObservationEvidence Evidence, string SubjectKey, string ObjectKey, string RelationshipType) : Observation(Evidence);
 
 // Only an independently verified, day-precise mandate carries these matching keys.
 internal enum MandateBasis { Appointment, Register, Exercise }
@@ -44,7 +47,8 @@ internal sealed record MandateEvidence(MandateBasis Basis, string Role, string[]
 internal sealed record PositionObservation(
     ObservationEvidence Evidence, string PersonKey, string? OrganizationKey, string Title,
     string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null,
-    MandateEvidence? Mandate = null, string? EffectiveFromPrecision = null, string? EffectiveToPrecision = null)
+    MandateEvidence? Mandate = null, string? EffectiveFromPrecision = null, string? EffectiveToPrecision = null,
+    bool AffiliationReference = false)
     : Observation(Evidence);
 
 internal static class ObservationNames

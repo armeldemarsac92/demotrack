@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Network } from "lucide-react";
-import { entityPath, externalLink, graphPath, isCanonicalEntityId, type CanonicalEntity, type Decision, type Entity, type Position, type Related } from "@/lib/api";
+import { entityPath, externalLink, graphPath, isCanonicalEntityId, sourcePath, type CanonicalEntity, type Decision, type Entity, type Position, type Related } from "@/lib/api";
 import { displayStatus, formatDate } from "@/lib/format";
 import { Empty, EntityIcon, kindLabels } from "./directory";
 import { EvidenceList } from "./evidence";
@@ -50,6 +50,7 @@ export function CanonicalProfileSource({ entity }: { entity: CanonicalEntity }) 
         {entity.license && <div><dt>Licence</dt><dd>{entity.license}</dd></div>}
         {entity.locator && <div className="metadata-full"><dt>Localisation dans le document</dt><dd>{entity.locator}</dd></div>}
       </dl>
+      {entity.sourceReference && <Link className="text-link" href={sourcePath(entity.sourceReference)} prefetch={false}>Voir la référence documentaire <ArrowRight size={16} aria-hidden="true" /></Link>}
     </aside>
   );
 }

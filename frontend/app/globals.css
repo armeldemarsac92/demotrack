@@ -328,6 +328,7 @@ h3, h4 { line-height: 1.28; }
   border-radius: 12px;
 }
 .profile-sidebar h2 { font-size: 2.35rem; }
+.profile-sidebar + .profile-sidebar { margin-top: 20px; }
 .profile-sidebar > h3 { margin-block: 21px 9px; font-size: .96rem; }
 .profile-sidebar > .metadata { margin-block: 14px; }
 .profile-sidebar .empty { font-size: .88rem; }

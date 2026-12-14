@@ -130,7 +130,7 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
-    public Task AcceptedCorrectionHidesThePriorEdgeUntilItsReplacementIsProjected() =>
+    public Task AcceptedCorrectionHidesThePriorEditionUntilItsReplacementIsProjected() =>
         WithDatabase(async (dataSource, db) =>
         {
             var store = new SnapshotStore(dataSource);
@@ -139,9 +139,21 @@ public sealed class SnapshotStoreTests
             await projection.ProjectAsync(ObservationBatchAccepted.Create(first.BatchId!.Value, "directory", 1), default);
             const string visibleEdge = "SELECT edge_id FROM read_model.graph_edge e WHERE read_model.ordinary_graph_edge_is_public(e)";
             var edge = await db.QuerySingleAsync<long>(visibleEdge);
+            var person = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE kind = 'person'");
+            await using var app = await StartApiAsync(dataSource);
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var profile = $"/api/canonical/entities/{person}";
+            var roles = $"{profile}/positions";
+            var row = Assert.Single((await client.GetFromJsonAsync<JsonElement>(roles)).GetProperty("items").EnumerateArray());
+            var proof = "/api/canonical/sources/" + row.GetProperty("sourceReference").GetString();
 
             var next = await store.AcceptAsync(Edition(2, 'b'), default);
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(Edition(1, 'a'), default));
             Assert.Empty(await db.QueryAsync<long>(visibleEdge));
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(profile)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(proof)).StatusCode);
+            Assert.Empty((await client.GetFromJsonAsync<JsonElement>(roles)).GetProperty("items").EnumerateArray());
+            Assert.Empty(await db.QueryAsync<Guid>("SELECT entity_id FROM read_model.resolve_public_graph_node(@person)", new { person }));
 
             // A newer document in a separate scope does not replace the complete edition.
             await using (var transaction = await db.BeginTransactionAsync())
@@ -153,6 +165,7 @@ public sealed class SnapshotStoreTests
             await projection.ProjectAsync(ObservationBatchAccepted.Create(next.BatchId!.Value, "directory", 2), default);
             Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
             Assert.Equal(2, await db.QuerySingleAsync<long>("SELECT revision FROM read_model.graph_edge"));
+            Assert.Equal(2, (await client.GetFromJsonAsync<JsonElement>(profile)).GetProperty("revision").GetInt64());
             Assert.True(await projection.RebuildAsync("directory", default));
             Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
         });
@@ -186,7 +199,6 @@ public sealed class SnapshotStoreTests
 
             await store.WithdrawAsync("directory", "observation", "role", token);
             Assert.Empty(await db.QueryAsync<long>(visibleEdge));
-            await store.AcceptAsync(Edition(2, 'b'), token);
             using var withdrawn = await http.GetAsync(proofUrl);
             Assert.Equal(HttpStatusCode.NotFound, withdrawn.StatusCode);
 
@@ -385,6 +397,50 @@ public sealed class SnapshotStoreTests
             await store.WithdrawAsync(source, "observation", "role", default);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(path)).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(link)).StatusCode);
+        });
+
+    [PostgreSqlFact]
+    public Task ADirectoryGroupingIsNotSubordinationAndItsProofRequiresBothEndpoints() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var edition = Edition(1, 'a');
+            var office = (OrganizationObservation)edition.Observations[1];
+            var section = office with
+            {
+                Evidence = office.Evidence with { ExternalId = "section" },
+                SourceEntityId = "section",
+                DisplayName = "Collectivités",
+                OrganizationKind = "directory_group"
+            };
+            var link = new RelationshipObservation(office.Evidence with { ExternalId = "link" }, "o", "section", "DIRECTORY_GROUPING");
+            var store = new SnapshotStore(dataSource);
+            var result = await store.AcceptAsync(edition with
+            {
+                Source = "dila",
+                Observations = [office, section, link],
+                Received = 3,
+                MinimumCoverage = new Dictionary<string, int> { ["relationship"] = 1 }
+            }, default);
+            var projection = new IdentityProjection(dataSource);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "dila", result.Revision), default);
+            var id = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE source_entity_id = 'o'");
+            await using var app = await StartApiAsync(dataSource);
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string roots = "/api/canonical/directory?kind=organization&view=roots";
+            var root = (await client.GetFromJsonAsync<JsonElement>(roots)).GetProperty("items").EnumerateArray().Single();
+            Assert.Equal("Collectivités", root.GetProperty("name").GetString());
+            var path = $"/api/canonical/entities/{id}/relationships";
+            var row = (await client.GetFromJsonAsync<JsonElement>(path)).GetProperty("items").EnumerateArray().Single();
+            Assert.Equal("DIRECTORY_GROUPING", row.GetProperty("relationshipType").GetString());
+            Assert.Equal(root.GetProperty("id").GetGuid(), row.GetProperty("objectId").GetGuid());
+            var proof = "/api/canonical/sources/" + row.GetProperty("sourceReference").GetString();
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(proof)).StatusCode);
+
+            await store.WithdrawAsync("dila", "observation", "section", default);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(proof)).StatusCode);
+            Assert.True(await projection.RebuildAsync("dila", default));
+            Assert.Empty((await client.GetFromJsonAsync<JsonElement>(path)).GetProperty("items").EnumerateArray());
+            Assert.Empty(await db.QueryAsync<long>("SELECT edge_id FROM read_model.graph_relation"));
         });
 
     private static async Task<(Guid First, Guid Second, string Source)> ProjectColleaguesAsync(

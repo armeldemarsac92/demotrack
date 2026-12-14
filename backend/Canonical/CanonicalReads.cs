@@ -10,8 +10,9 @@ namespace Demotrack.Canonical;
 
 internal sealed record Hearing(string? On);
 
-internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
+internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
 {
+    private readonly NpgsqlDataSource dataSource = canonicalDataSource;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private const int MaxEncodedKeyLength = 2048;
 
@@ -24,6 +25,10 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             return next(context);
         });
         CanonicalGraph.Map(routes);
+        routes.MapGet("/directory", (string? kind, string? view, string? source, string? after, string? limit,
+            string? page, CanonicalReads reads, CancellationToken token) =>
+            CanonicalDirectoryReads.ReadAsync(reads.dataSource, kind, view, source, after, limit, page, token));
+
         routes.MapGet("/entities/{id:guid}", async (Guid id, CanonicalReads reads, CancellationToken token) =>
         {
             var entity = await reads.EntityAsync(id, token);
@@ -43,6 +48,16 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                 return Results.BadRequest();
 
             var (items, next) = await reads.PositionsAsync(id, after ?? 0, limit ?? 25, token);
+            return Results.Ok(new { items, next });
+        });
+
+        routes.MapGet("/entities/{id:guid}/relationships", async (Guid id, long? after, int? limit, CanonicalReads reads,
+            CancellationToken token) =>
+        {
+            if (after is < 0 || limit is < 1 or > 100)
+                return Results.BadRequest();
+
+            var (items, next) = await reads.RelationshipsAsync(id, after ?? 0, limit ?? 25, token);
             return Results.Ok(new { items, next });
         });
 
@@ -69,7 +84,10 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                 evidence.UpdatedAt,
                 evidence.ObservedAt,
                 evidence.Locator,
-                evidence.References,
+                filename = evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                    evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
+                recordUrl = evidence.RecordUrl,
+                references = evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
                 nature = evidence.AssertionKind switch
                 {
                     "official_record" => "administrative",
@@ -94,7 +112,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         long? edgeId = null;
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
-        else if (kind is not ("position" or "organization"))
+        else if (kind is not ("position" or "organization" or "relationship"))
             return null;
 
         try
@@ -115,6 +133,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
     private static bool PositiveNumber(string value, out long number) =>
         long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0 && value[0] != '0';
 
+    private const string VisibleOrganizationIdentityConditions = """
+        NOT EXISTS (
+            SELECT FROM ingestion.withdrawn_document AS withdrawn
+            WHERE withdrawn.id = document.id OFFSET 0
+        )
+        """;
+
     private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -126,17 +151,21 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                    document.producer, document.title AS Document, document.url AS DocumentUrl,
                    document.external_id AS DocumentKey, document.version AS DocumentVersion,
                    document.sha256 AS DocumentSha256, document.license, evidence.document_references AS OtherReferences,
-                   evidence.kind AS EvidenceKind, 'source_identity' AS IdentityState
+                   evidence.kind AS EvidenceKind, 'source_identity' AS IdentityState,
+                   detail.organization_kind AS OrganizationKind, detail.original_type AS OriginalType,
+                   coalesce(detail.published_acronym, detail.acronym) AS Acronym, detail.mission, detail.website AS WebsiteValue,
+                   detail.former_names AS FormerNames, detail.registry_identifiers AS RegistryIdentifiers
             FROM read_model.identity AS identity
             JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (identity.source, identity.revision)
             CROSS JOIN LATERAL (
                 SELECT * FROM ingestion.public_observation WHERE id = identity.observation_id LIMIT 1
             ) AS evidence
+            LEFT JOIN ingestion.organization_observation AS detail ON detail.observation_id = identity.observation_id
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = identity.observation_id
             JOIN ingestion.document AS document ON (document.source, document.id) =
                 (identity.source, coalesce(linked.document_id, identity.document_id))
-            WHERE identity.entity_id = @id
-            """, new { id }, commandTimeout: 2, cancellationToken: token));
+            WHERE identity.entity_id = @id AND (identity.kind <> 'organization' OR (
+            """ + "\n" + VisibleOrganizationIdentityConditions + "))", new { id }, commandTimeout: 2, cancellationToken: token));
     }
 
     // Bind both participants before checking visibility. An observation id alone lets the
@@ -252,38 +281,165 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         return (items.AsList(), keys.Count > size ? keys[size - 1] : null);
     }
 
+    private const string VisibleRelationship = """
+        FROM candidate
+        CROSS JOIN LATERAL (
+            SELECT * FROM read_model.relationship
+            WHERE (observation_id, subject_id, object_id) = (candidate.id, candidate.subject_id, candidate.object_id)
+              AND relationship_type IN ('DIRECTORY_GROUPING', 'PART_OF') AND subject_id <> object_id
+            LIMIT 1
+        ) AS relationship
+        JOIN knowledge.source_projection AS published
+          ON (published.source, published.revision) = (relationship.source, relationship.revision)
+        JOIN read_model.projected_identity AS subject
+          ON (subject.entity_id, subject.source, subject.revision, subject.document_id) =
+             (relationship.subject_id, relationship.source, relationship.revision, relationship.document_id)
+        JOIN read_model.projected_identity AS object
+          ON (object.entity_id, object.source, object.revision, object.document_id) =
+             (relationship.object_id, relationship.source, relationship.revision, relationship.document_id)
+        CROSS JOIN LATERAL (
+            SELECT * FROM ingestion.public_observation WHERE id = relationship.observation_id LIMIT 1
+        ) AS evidence
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = relationship.observation_id
+        JOIN ingestion.document AS document ON (document.source, document.id) =
+            (relationship.source, coalesce(linked.document_id, relationship.document_id))
+        WHERE subject.kind = 'organization' AND object.kind = 'organization'
+          AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = subject.observation_id OFFSET 0)
+          AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = object.observation_id OFFSET 0)
+          AND NOT EXISTS (
+              SELECT FROM ingestion.observation_document AS linked_proof
+              JOIN ingestion.withdrawn_document AS withdrawn ON withdrawn.id = linked_proof.document_id
+              WHERE linked_proof.observation_id IN (relationship.observation_id, subject.observation_id, object.observation_id)
+              OFFSET 0
+          )
+        """;
+
+    private async Task<(IReadOnlyList<RelationshipDetail> Items, long? Next)> RelationshipsAsync(
+        Guid id, long after, int size, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var items = new List<RelationshipDetail>(size + 1);
+        var chunk = size + 1;
+
+        // Check a bounded slice of the relationship indexes, then advance over withdrawals as needed.
+        while (items.Count <= size)
+        {
+            var rows = (await connection.QueryAsync<RelationshipDetail>(new CommandDefinition("""
+                WITH candidate AS MATERIALIZED (
+                    (SELECT observation_id AS id, subject_id, object_id FROM read_model.projected_relationship
+                     WHERE subject_id = @id AND observation_id > @after
+                     ORDER BY observation_id LIMIT @chunk)
+                    UNION
+                    (SELECT observation_id AS id, subject_id, object_id FROM read_model.projected_relationship
+                     WHERE object_id = @id AND observation_id > @after
+                     ORDER BY observation_id LIMIT @chunk)
+                    ORDER BY id LIMIT @chunk
+                ), visible AS MATERIALIZED (
+                    SELECT relationship.observation_id AS EvidenceId, relationship.subject_id AS SubjectId,
+                           subject.display_name AS SubjectName, relationship.object_id AS ObjectId,
+                           object.display_name AS ObjectName, relationship.relationship_type AS RelationshipType,
+                           evidence.observed_on::text AS ObservedOn, relationship.source, relationship.revision,
+                           evidence.assertion_kind AS AssertionKind, relationship.external_id AS ObservationKey, evidence.locator,
+                           document.producer, document.title AS Document, document.url AS DocumentUrl,
+                           document.external_id AS DocumentKey, document.version AS DocumentVersion,
+                           document.sha256 AS DocumentSha256, document.license, evidence.document_references AS OtherReferences
+                """ + "\n" + VisibleRelationship + "\n" + """
+                )
+                SELECT candidate.id AS CandidateId, visible.* FROM candidate
+                LEFT JOIN visible ON visible.EvidenceId = candidate.id
+                ORDER BY candidate.id
+                """, new { id, after, chunk }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+
+            items.AddRange(rows.Where(row => row.EvidenceId.HasValue));
+            if (rows.Count < chunk)
+                break;
+
+            after = rows[^1].CandidateId;
+            chunk = 100;
+        }
+
+        await transaction.CommitAsync(token);
+        return (items.Take(size).ToArray(), items.Count > size ? items[size - 1].EvidenceId : null);
+    }
+
+    private const string EvidenceFields = """
+        SELECT document.title, document.producer, document.external_id AS ExternalId,
+               document.url, document.version, document.license, document.collected_at AS CollectedAt,
+               document.published_on::text AS PublishedAt, document.provider_updated_at AS UpdatedAt,
+               evidence.observed_on::text AS ObservedAt, evidence.locator,
+               evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
+               CASE WHEN cardinality(evidence.document_references) = 1 AND EXISTS (
+                   SELECT FROM ingestion.organization_observation notice
+                   WHERE notice.observation_id = evidence.id AND notice.organization_kind IN ('administrative_service', 'directory_group')
+               ) THEN evidence.document_references[1] END AS RecordUrl
+        """;
+
+    private const string ObservationKey = """
+        WITH observation_key AS MATERIALIZED (
+            SELECT observation.id, batch.source, batch.revision
+            FROM ingestion.batch AS batch
+            JOIN ingestion.observation AS observation ON (observation.batch_id, observation.external_id) = (batch.id, @ObservationKey)
+            WHERE (batch.source, batch.revision) = (@Source, @Revision)
+        )
+        """;
+
+    private const string VisibleOrganizationIdentity = """
+        FROM observation_key AS key
+        JOIN read_model.projected_identity AS identity
+          ON (identity.observation_id, identity.source, identity.revision) = (key.id, key.source, key.revision)
+        JOIN knowledge.published_revision AS current
+          ON current.visible AND (current.source, current.revision) = (identity.source, identity.revision)
+        CROSS JOIN LATERAL (
+            SELECT * FROM ingestion.public_observation WHERE id = identity.observation_id LIMIT 1
+        ) AS evidence
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = identity.observation_id
+        JOIN ingestion.document AS document ON (document.source, document.id) =
+            (identity.source, coalesce(linked.document_id, identity.document_id))
+        WHERE identity.kind = 'organization' AND
+        """ + "\n" + VisibleOrganizationIdentityConditions;
+
+    private const string RelationshipObservationKey = ObservationKey + """
+        , candidate AS MATERIALIZED (
+            SELECT key.id, stored.subject_id, stored.object_id
+            FROM observation_key AS key
+            JOIN read_model.projected_relationship AS stored
+              ON (stored.observation_id, stored.source, stored.revision) = (key.id, key.source, key.revision)
+        )
+        """;
+
     private async Task<DocumentaryEvidence?> EvidenceAsync(ProofReference reference, CancellationToken token)
     {
-        const string fields = """
-            SELECT document.title, document.producer, document.external_id AS ExternalId,
-                   document.url, document.version, document.license, document.collected_at AS CollectedAt,
-                   document.published_on::text AS PublishedAt, document.provider_updated_at AS UpdatedAt,
-                   evidence.observed_on::text AS ObservedAt, evidence.locator,
-                   evidence.document_references AS References, evidence.assertion_kind AS AssertionKind
+        const string positionKey = ObservationKey + """
+            , candidate AS MATERIALIZED (
+                SELECT key.id, stored.person_id, stored.organization_id
+                FROM observation_key AS key
+                JOIN read_model.projected_position AS stored
+                  ON (stored.observation_id, stored.source, stored.revision) = (key.id, key.source, key.revision)
+            )
             """;
-        var sql = reference.EdgeId is not null ? fields + "\n" + VisibleEdge : reference.Kind == "position" ? """
-            WITH candidate AS MATERIALIZED (
-                SELECT observation.id, stored.person_id, stored.organization_id
-                FROM ingestion.batch AS batch
-                JOIN ingestion.observation AS observation ON (observation.batch_id, observation.external_id) = (batch.id, @ObservationKey)
-                JOIN read_model.projected_position AS stored ON (stored.observation_id, stored.source, stored.revision) =
-                    (observation.id, batch.source, batch.revision)
-                WHERE (batch.source, batch.revision) = (@Source, @Revision)
-            )
-            """ + "\n" + fields + "\n" + VisiblePosition : """
-            WITH candidate AS MATERIALIZED (
+        const string legalUnitKey = ObservationKey + """
+            , candidate AS MATERIALIZED (
                 SELECT entry.* FROM knowledge.organization_siren AS entry
-                WHERE entry.observation_id = (
-                    SELECT observation.id FROM ingestion.batch AS batch
-                    JOIN ingestion.observation AS observation ON observation.batch_id = batch.id
-                    WHERE (batch.source, batch.revision, observation.external_id) = (@Source, @Revision, @ObservationKey)
-                )
+                WHERE entry.observation_id = (SELECT id FROM observation_key)
             )
-            """ + "\n" + fields + "\n" + VisibleLegalUnit;
+            """;
+        var sql = (reference.EdgeId, reference.Kind) switch
+        {
+            (not null, _) => EvidenceFields + "\n" + VisibleEdge,
+            (_, "position") => positionKey + "\n" + EvidenceFields + "\n" + VisiblePosition,
+            (_, "relationship") => RelationshipObservationKey + "\n" + EvidenceFields + "\n" + VisibleRelationship,
+            _ => ObservationKey + "\n" + EvidenceFields + "\n" + VisibleOrganizationIdentity
+        };
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        return await connection.QuerySingleOrDefaultAsync<DocumentaryEvidence>(
+        var evidence = await connection.QuerySingleOrDefaultAsync<DocumentaryEvidence>(
             new CommandDefinition(sql, reference, commandTimeout: 2, cancellationToken: token));
+        if (evidence is not null || reference.Kind != "organization")
+            return evidence;
+
+        return await connection.QuerySingleOrDefaultAsync<DocumentaryEvidence>(new CommandDefinition(
+            legalUnitKey + "\n" + EvidenceFields + "\n" + VisibleLegalUnit, reference, commandTimeout: 2, cancellationToken: token));
     }
 
     private const string VisibleEdge = """
@@ -390,7 +546,31 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
     private sealed record EntityDetail(Guid Id, string Kind, string Name, string Source, string SourceId, long Revision,
         string AssertionKind, string ObservationKey, string SourceRecordId, string Locator, string? ObservedOn,
         string Producer, string Document, string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256,
-        string License, Array OtherReferences, string EvidenceKind, string IdentityState);
+        string License, Array OtherReferences, string EvidenceKind, string IdentityState,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OrganizationKind,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OriginalType,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Acronym,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mission,
+        [property: JsonIgnore] string? WebsiteValue,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? FormerNames,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? RegistryIdentifiers)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Website => Uri.TryCreate(WebsiteValue, UriKind.Absolute, out var website) &&
+            website.Scheme is ("http" or "https") && website.UserInfo.Length == 0 ? website.AbsoluteUri : null;
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? SourceReference => Kind == "organization" ? Reference("organization", Source, Revision, ObservationKey) : null;
+    }
+
+    private sealed record RelationshipDetail([property: JsonIgnore] long CandidateId, long? EvidenceId,
+        Guid SubjectId, string SubjectName, Guid ObjectId, string ObjectName, string RelationshipType, string? ObservedOn,
+        string Source, long Revision, string AssertionKind, string ObservationKey, string Locator, string Producer,
+        string Document, string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,
+        Array OtherReferences)
+    {
+        public string? SourceReference => Reference("relationship", Source, Revision, ObservationKey);
+    }
 
     private sealed record PositionDetail(long EvidenceId, Guid PersonId, Guid? OrganizationId, string Title,
         string PositionKind, string TemporalStatus, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
@@ -420,5 +600,5 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
 
     private sealed record DocumentaryEvidence(string Title, string Producer, string ExternalId, string Url, string Version,
         string License, DateTime CollectedAt, string? PublishedAt, DateTime? UpdatedAt, string? ObservedAt, string Locator,
-        Array References, string AssertionKind);
+        Array References, string AssertionKind, string? RecordUrl);
 }

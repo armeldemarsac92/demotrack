@@ -4,6 +4,7 @@ import { Indicators, latestSuccessfulImport } from "@/components/coverage";
 import { Empty, EntityRows } from "@/components/directory";
 import { SearchForm } from "@/components/search-form";
 import { type Entity, type ImportRun, type Paged, type Statistics, readApi } from "@/lib/api";
+import { readCanonicalDirectory } from "@/lib/canonical-directory";
 import { formatDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,8 @@ export default async function HomePage() {
   const [statistics, freshness, directory] = await Promise.allSettled([
     readApi<Statistics>("/api/statistics"),
     readApi<{ items: ImportRun[] }>("/api/data-freshness"),
-    readApi<Paged<Entity>>("/api/organizations?roots=true&page=1&pageSize=4"),
+    readCanonicalDirectory("organization", "roots", 4).then<{ items: Entity[] }>((result) =>
+      result ?? readApi<Paged<Entity>>("/api/organizations?roots=true&page=1&pageSize=4")),
   ]);
   const lastImport = freshness.status === "fulfilled" ? latestSuccessfulImport(freshness.value.items) : null;
 

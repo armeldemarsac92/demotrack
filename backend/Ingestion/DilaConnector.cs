@@ -16,11 +16,18 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
     private const int MaxArchiveBytes = 16 * 1024 * 1024;
     private const int MaxJsonBytes = 96 * 1024 * 1024;
 
-    public async Task<DilaSnapshot> ReadAsync(CancellationToken cancellationToken)
+    public async Task<DilaSnapshot> ReadAsync(CancellationToken cancellationToken) =>
+        (await ReadIfChangedAsync(null, cancellationToken))?.Snapshot
+        ?? throw new InvalidDataException("Le fournisseur DILA n’a pas renvoyé d’archive.");
+
+    internal async Task<(DilaSnapshot Snapshot, DateTimeOffset? LastModified)?> ReadIfChangedAsync(
+        DateTimeOffset? modifiedSince, CancellationToken cancellationToken)
     {
-        var archive = await DownloadAsync(cancellationToken);
+        if (await DownloadAsync(modifiedSince, cancellationToken) is not { } download)
+            return null;
+
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
-        using var zip = new ZipArchive(new MemoryStream(archive), ZipArchiveMode.Read);
+        using var zip = new ZipArchive(new MemoryStream(download.Archive), ZipArchiveMode.Read);
         if (zip.Entries.Count != 1)
         {
             throw new InvalidDataException("Le ZIP DILA doit contenir exactement un fichier.");
@@ -47,10 +54,11 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
             "Référentiel de l’organisation administrative de l’État",
             clock.GetUtcNow().ToString("O"), fileDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             entry.Name, "Licence ouverte Etalab 2.0", hash);
-        return Normalize(json.RootElement.GetProperty("service"), document, cancellationToken);
+        return (Normalize(json.RootElement.GetProperty("service"), document, cancellationToken), download.LastModified);
     }
 
-    private async Task<byte[]> DownloadAsync(CancellationToken cancellationToken)
+    private async Task<(byte[] Archive, DateTimeOffset? LastModified)?> DownloadAsync(
+        DateTimeOffset? modifiedSince, CancellationToken cancellationToken)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.download");
         using var client = clients.CreateClient(Source);
@@ -61,7 +69,12 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
             TimeSpan? wait = null;
             try
             {
-                using var response = await client.GetAsync(ExportUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                using var request = new HttpRequestMessage(HttpMethod.Get, ExportUrl);
+                request.Headers.IfModifiedSince = modifiedSince;
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (modifiedSince is not null && response.StatusCode == HttpStatusCode.NotModified)
+                    return null;
+
                 var transient = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
                     or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
                 if (transient && attempt < 3)
@@ -85,7 +98,7 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
                     using var output = new MemoryStream();
                     await CopyBoundedAsync(input, output, MaxArchiveBytes, timeout.Token);
                     Telemetry.DownloadBytes.Add(output.Length, new KeyValuePair<string, object?>("source", Source));
-                    return output.ToArray();
+                    return (output.ToArray(), response.Content.Headers.LastModified);
                 }
             }
             catch (HttpRequestException exception) when (attempt < 3 && exception.StatusCode is null)
