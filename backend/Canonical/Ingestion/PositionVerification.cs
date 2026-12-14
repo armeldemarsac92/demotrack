@@ -1,7 +1,8 @@
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record PositionVerification(int Index, int[] Passages, string Nature, string Title, string? Organization,
-    string? StartsOn = null, string? EndsOn = null, string? Replaces = null, string[]? Aliases = null)
+    string? StartsOn = null, string? EndsOn = null, string? Replaces = null, string[]? Aliases = null,
+    string? PositionKind = null)
 {
     internal bool Matches(string holder, string assertionKind, IReadOnlyList<NormalizedFact> facts,
         IReadOnlyList<RawFact> raw, IReadOnlyList<string> passages, bool verifiedDeclarant = false)
@@ -9,7 +10,7 @@ internal sealed record PositionVerification(int Index, int[] Passages, string Na
         var declared = assertionKind == "declaration";
         if (Index <= 0 || Index > facts.Count || Passages is not { Length: > 0 } ||
             string.IsNullOrWhiteSpace(holder) || string.IsNullOrWhiteSpace(Title) ||
-            (Organization is null ? !declared : string.IsNullOrWhiteSpace(Organization)))
+            (Organization is null ? !declared && assertionKind != "hearing_list" : string.IsNullOrWhiteSpace(Organization)))
             return false;
 
         var proposed = facts[Index - 1];
@@ -34,8 +35,10 @@ internal sealed record PositionVerification(int Index, int[] Passages, string Na
             "official_decision" => fact.Nature == "nomination" && MatchesDate(StartsOn, fact.Date) && EndsOn is null,
             "assertion" or "official_record" => fact.Nature == "exercice" && MatchesPeriod(fact),
             // The speaker label documents a cited affiliation only, never a period of employment.
-            "hearing" => fact.Nature is "exercice" or "declaration" or "autre" && StartsOn is null && EndsOn is null &&
-                fact.Debut is null && fact.Fin is null && citations.Any(c => c.Passage == 2 && c.Quote == passages[1]),
+            "hearing" or "hearing_list" => fact.Nature is "exercice" or "declaration" or "autre" &&
+                StartsOn is null && EndsOn is null && fact.Debut is null && fact.Fin is null &&
+                (assertionKind == "hearing" ? citations.Any(c => c.Passage == 2 && c.Quote == passages[1]) :
+                    PositionKind is "professional_affiliation" or "institutional_relations"),
             "declaration" => fact.Nature is "declaration" or "exercice" && MatchesPeriod(fact, partialDates: true),
             _ => false
         };

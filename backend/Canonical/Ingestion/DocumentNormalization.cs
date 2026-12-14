@@ -66,7 +66,7 @@ internal static class DocumentNormalization
         return result;
     }
 
-    private static string? Literal(RawCitation[] citations, string? text)
+    internal static string? Literal(RawCitation[] citations, string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
             return null;
