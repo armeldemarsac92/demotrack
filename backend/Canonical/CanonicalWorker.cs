@@ -74,7 +74,9 @@ internal static class CanonicalWorker
             CollectionSchedule[] schedules =
             [
                 new(DilaConnector.Source, DilaObservations.MappingVersion, TimeSpan.FromDays(1)),
-                new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12))
+                new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12)),
+                new(AssembleeConnector.ArchiveSource,
+                    AssembleeObservations.ArchiveVersion(Path.GetFileName(AssembleeConnector.ArchiveUrl)), TimeSpan.FromDays(7))
             ];
             var enabled = schedules.Where(schedule => worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}", true)).ToArray();
             foreach (var schedule in enabled)

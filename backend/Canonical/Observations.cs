@@ -27,7 +27,7 @@ internal abstract record Observation(ObservationEvidence Evidence);
 
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
-    string? CoverageKind = null) : Observation(Evidence);
+    string? CoverageKind = null, string? IdentifierAuthority = null) : Observation(Evidence);
 
 // Set only by a mapping that has verified the legal unit and the issuing register.
 internal enum SirenEvidence { Register, Attestation }

@@ -123,22 +123,15 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         FROM identity_keys
         ON CONFLICT (source, kind, source_entity_id) DO NOTHING;
 
-        -- The first full import cannot wait for autovacuum to see uncommitted identities.
-        DO $first$
-        BEGIN
-            IF (SELECT reltuples < current_setting('autovacuum_analyze_threshold')::integer FROM pg_class
-                WHERE oid = 'knowledge.identity'::regclass)
-                AND EXISTS (SELECT FROM knowledge.identity OFFSET current_setting('autovacuum_analyze_threshold')::integer)
-            THEN
-                ANALYZE knowledge.identity;
-            END IF;
-        END $first$;
-
+        -- Match each accepted key once, even when the new source is absent from table statistics.
         INSERT INTO knowledge.identity_evidence (observation_id, entity_id)
         SELECT detail.observation_id, identity.id
         FROM knowledge.identity_observation AS detail
-        JOIN knowledge.identity AS identity ON identity.source = @Source
-            AND identity.kind = detail.kind AND identity.source_entity_id = detail.source_entity_id
+        CROSS JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE (source, kind, source_entity_id) = (@Source, detail.kind, detail.source_entity_id)
+            LIMIT 1
+        ) AS identity
         WHERE detail.batch_id = @ImportId
         ON CONFLICT (observation_id) DO NOTHING;
 
@@ -146,12 +139,21 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             observation_id, person_id, organization_id, employer_person_id, employer_position_observation_id)
         SELECT position.observation_id, person.id, organization.id, employer.id, mandate.observation_id
         FROM ingestion.position_observation AS position
-        JOIN knowledge.identity AS person ON person.source = @Source
-            AND person.kind = 'person' AND person.source_entity_id = position.person_key
-        LEFT JOIN knowledge.identity AS organization ON organization.source = @Source
-            AND organization.kind = 'organization' AND organization.source_entity_id = position.organization_key
-        LEFT JOIN knowledge.identity AS employer ON (employer.source, employer.kind, employer.source_entity_id) =
-            (@Source, 'person', position.employer_person_key)
+        CROSS JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE (source, kind, source_entity_id) = (@Source, 'person', position.person_key)
+            LIMIT 1
+        ) AS person
+        LEFT JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE (source, kind, source_entity_id) = (@Source, 'organization', position.organization_key)
+            LIMIT 1
+        ) AS organization ON true
+        LEFT JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE (source, kind, source_entity_id) = (@Source, 'person', position.employer_person_key)
+            LIMIT 1
+        ) AS employer ON true
         LEFT JOIN LATERAL (
             SELECT id FROM ingestion.observation
             WHERE (batch_id, external_id) = (position.batch_id, position.employer_position_key)
@@ -165,14 +167,19 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
           AND (position.employer_position_key IS NULL OR mandate.observation_id IS NOT NULL)
         ON CONFLICT (observation_id) DO NOTHING;
 
-
         INSERT INTO knowledge.relationship (observation_id, subject_id, object_id)
         SELECT link.observation_id, child.id, parent.id
         FROM ingestion.relationship_observation link
-        JOIN knowledge.identity child ON (child.source, child.kind, child.source_entity_id) =
-            (@Source, 'organization', link.subject_key)
-        JOIN knowledge.identity parent ON (parent.source, parent.kind, parent.source_entity_id) =
-            (@Source, 'organization', link.object_key)
+        CROSS JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE (source, kind, source_entity_id) = (@Source, 'organization', link.subject_key)
+            LIMIT 1
+        ) AS child
+        CROSS JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE (source, kind, source_entity_id) = (@Source, 'organization', link.object_key)
+            LIMIT 1
+        ) AS parent
         WHERE link.batch_id = @ImportId
         ON CONFLICT (observation_id) DO NOTHING;
         """;
@@ -232,7 +239,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                document.id, document.external_id
         FROM knowledge.identity_observation AS detail
         JOIN knowledge.identity_evidence AS evidence ON evidence.observation_id = detail.observation_id
-        JOIN ingestion.public_observation AS observation ON observation.id = detail.observation_id
+        CROSS JOIN LATERAL (
+            SELECT id, external_id, source_record_id FROM ingestion.public_observation
+            WHERE id = detail.observation_id LIMIT 1
+        ) AS observation
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
         WHERE detail.batch_id = @ImportId;
@@ -247,7 +257,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         JOIN knowledge.position AS position ON position.observation_id = detail.observation_id
         JOIN read_model.projected_identity AS person ON person.entity_id = position.person_id
         LEFT JOIN read_model.projected_identity AS organization ON organization.entity_id = position.organization_id
-        JOIN ingestion.public_observation AS observation ON observation.id = detail.observation_id
+        CROSS JOIN LATERAL (
+            SELECT id, external_id, source_record_id FROM ingestion.public_observation
+            WHERE id = detail.observation_id LIMIT 1
+        ) AS observation
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
         WHERE detail.batch_id = @ImportId
@@ -284,6 +297,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             END IF;
         END $projection$;
 
+        SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
         SELECT knowledge.index_candidates(@ImportId);
 
         SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],

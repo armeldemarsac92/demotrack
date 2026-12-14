@@ -16,11 +16,12 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source] ? args[1] : null;
+        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource]
+            ? args[1] : null;
         if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -97,7 +98,8 @@ internal static class CanonicalHost
         DateTimeOffset? modifiedSince = null) => source switch
         {
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
-            AssembleeConnector.Source => await services.GetRequiredService<AssembleeObservations>().ImportAsync(token),
+            AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
+                await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
             _ => throw new ArgumentOutOfRangeException(nameof(source))
         };
 
@@ -113,8 +115,9 @@ internal static class CanonicalHost
                 services.AddSingleton<DilaObservations>();
                 break;
             case AssembleeConnector.Source:
-                services.AddSingleton<AssembleeConnector>();
-                services.AddSingleton<AssembleeObservations>();
+            case AssembleeConnector.ArchiveSource:
+                services.TryAddSingleton<AssembleeConnector>();
+                services.TryAddSingleton<AssembleeObservations>();
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(source));
