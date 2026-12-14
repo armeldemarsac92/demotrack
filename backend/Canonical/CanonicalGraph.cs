@@ -38,7 +38,7 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             long? next = links.Length > size ? links[size - 1].EdgeId : null;
             var items = await graph.SummariesAsync(links.Take(size).ToArray());
             return Results.Ok(new { requestedId = id, root, items, next, truncated = next.HasValue });
-        });
+        }, reusePlan: true);
     }
 
     private static Task<IResult> CommonAsync(Guid leftId, Guid rightId, int? maxEdges,
@@ -222,7 +222,7 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
     }
 
     private static async Task<IResult> ReadAsync(NpgsqlDataSource dataSource, CancellationToken token,
-        Func<CanonicalGraph, Task<IResult>> read)
+        Func<CanonicalGraph, Task<IResult>> read, bool reusePlan = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
@@ -231,7 +231,8 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             await using var connection = await dataSource.OpenConnectionAsync(deadline.Token);
             await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, deadline.Token);
             var graph = new CanonicalGraph(connection, transaction, deadline.Token);
-            await connection.ExecuteAsync(graph.Query("SET TRANSACTION READ ONLY; SET LOCAL jit = off"));
+            const string setup = "SET TRANSACTION READ ONLY; SET LOCAL jit = off";
+            await connection.ExecuteAsync(graph.Query(reusePlan ? setup + "; SET LOCAL plan_cache_mode = force_generic_plan" : setup));
             var result = await read(graph);
             await transaction.CommitAsync(deadline.Token);
             return result;
