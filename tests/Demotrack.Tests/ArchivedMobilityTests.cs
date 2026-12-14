@@ -256,10 +256,18 @@ public sealed class ArchivedMobilityTests
                     await reader.ReadArchivedAsync(claim, approval.DocumentSha256, token));
                 var accepted = Assert.IsType<SnapshotResult>(await reader.AcceptAsync(claim, approval, capture, bytes, token));
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, Kind, accepted.Revision), token);
-                Assert.Equal(title, await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
+                Assert.Equal(title, await db.QuerySingleAsync<string>("""
+                    SELECT edge.title FROM read_model.graph_edge AS edge
+                    WHERE read_model.ordinary_graph_edge_is_public(edge)
+                    """));
             }
 
             await Publish(1, "Directrice");
+            const string composite = "previous-composite-office";
+            await db.ExecuteAsync("""
+                INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id)
+                SELECT observation_id, 'observation', @composite FROM read_model.position
+                """, new { composite });
             var pending = await ArchiveAsync(db, 2, "Responsable", omitProject: true);
             var old = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, pending.Key));
             var late = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
@@ -278,6 +286,41 @@ public sealed class ArchivedMobilityTests
             var retry = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, pending.Key));
             Assert.Null(await reader.ReadArchivedAsync(retry, pending.Approval.DocumentSha256, token));
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
+            Assert.True(await projection.RebuildAsync(Kind, token));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM read_model.graph_edge
+                JOIN ingestion.observation_withdrawal_key USING (observation_id)
+                WHERE scope = 'observation' AND external_id = @composite
+                """, new { composite }));
+            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "observation", composite, token);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge"));
+            Assert.Null(await reader.ReadArchivedAsync(retry, pending.Approval.DocumentSha256, token));
+        });
+
+    [PostgreSqlFact]
+    public Task ASurvivingBindingKeepsItsPrivateWithdrawalKey() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var (_, _, proposal, _, _) = await ArchiveAsync(db, 1, "Directrice");
+            await db.ExecuteAsync("""
+                INSERT INTO knowledge.document_analysis_binding (
+                    attempt_id, catalogue_observation_id, kind, request_key, input_revision,
+                    documentary_generation, document_sha256, document_version, proposal_batch_id)
+                SELECT attempt_id, catalogue_observation_id, kind, request_key, input_revision,
+                       2, document_sha256, document_version, proposal_batch_id
+                FROM knowledge.document_analysis_binding;
+                UPDATE knowledge.document_analysis_binding SET withdrawn_at = now() WHERE documentary_generation = 1;
+                """);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>(
+                "SELECT count(*) FROM ingestion.observation WHERE batch_id = @proposal", new { proposal }));
+
+            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "observation", "person:qualification", CancellationToken.None);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT payload_redacted_at IS NOT NULL AND response_json IS NULL
+                    AND NOT EXISTS (SELECT FROM ingestion.observation WHERE batch_id = @proposal)
+                    AND NOT EXISTS (SELECT FROM knowledge.document_analysis_binding WHERE withdrawn_at IS NULL)
+                FROM knowledge.document_analysis_attempt
+                """, new { proposal }));
         });
 
     [PostgreSqlFact]
@@ -349,6 +392,8 @@ public sealed class ArchivedMobilityTests
             }
 
             await new SnapshotStore(dataSource).WithdrawAsync("ethics", "observation", LegacyKey, token);
+            Assert.False(await new IdentityProjection(dataSource).RebuildAsync(Kind, token));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge"));
             Assert.Null(await reader.FindAdmissionAsync(requestKey, approval, token));
             Assert.True(await db.QuerySingleAsync<bool>(erased, new { attemptId, proposalBatchId }));
         });

@@ -150,10 +150,12 @@ internal static class MobilityAdmission
             {
                 personKey,
                 orgKey,
-                post.Title,
+                Title = ObservationNames.Normalize(post.Title),
                 status,
-                post.StartsOn,
-                post.EndsOn
+                Start = post.StartsOn?.Value,
+                StartPrecision = post.StartsOn?.Precision,
+                End = post.EndsOn?.Value,
+                EndPrecision = post.EndsOn?.Precision
             }));
             var mandate = publish && kind == "ministerial_cabinet" && status == "ended" &&
                 post.StartsOn?.Precision == "day" && post.EndsOn?.Precision == "day" &&
