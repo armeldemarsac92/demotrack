@@ -38,7 +38,7 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             long? next = links.Length > size ? links[size - 1].EdgeId : null;
             var items = await graph.SummariesAsync(links.Take(size).ToArray());
             return Results.Ok(new { requestedId = id, root, items, next, truncated = next.HasValue });
-        });
+        }, reusePlan: true);
     }
 
     private static Task<IResult> CommonAsync(Guid leftId, Guid rightId, int? maxEdges,
