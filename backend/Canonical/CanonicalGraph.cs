@@ -138,7 +138,7 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             return to is null
                 ? Results.Ok(new { requestedId = fromId, root, nodes, edges, truncated })
                 : Results.Ok(new { fromId, toId, from = root, to, found = links is not null, nodes, edges, truncated });
-        });
+        }, reusePlan: toId is null);
     }
 
     private async Task<(Link[]? Links, bool Truncated)> TraverseAsync(Node root, Guid? target, Filter filter,
@@ -151,7 +151,9 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
         var used = new HashSet<long>();
         List<Link>? expansion = target is null ? [] : null;
         List<(Guid Id, string Kind)> frontier = [(root.Id, root.Kind)];
-        var batchSize = target is null && maxNodes == MaxNodes ? 64 : 8;
+        // A small expansion often fills up partway through the next level.
+        // Resolve fewer neighbors ahead of the first edge beyond its budget.
+        var batchSize = target.HasValue ? 8 : maxNodes == MaxNodes ? 64 : 2;
         for (var level = 0; level < depth && frontier.Count > 0; level++)
         {
             var next = new List<(Guid, string)>();
@@ -222,7 +224,7 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
     }
 
     private static async Task<IResult> ReadAsync(NpgsqlDataSource dataSource, CancellationToken token,
-        Func<CanonicalGraph, Task<IResult>> read)
+        Func<CanonicalGraph, Task<IResult>> read, bool reusePlan = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
@@ -231,7 +233,8 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             await using var connection = await dataSource.OpenConnectionAsync(deadline.Token);
             await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, deadline.Token);
             var graph = new CanonicalGraph(connection, transaction, deadline.Token);
-            await connection.ExecuteAsync(graph.Query("SET TRANSACTION READ ONLY; SET LOCAL jit = off"));
+            const string setup = "SET TRANSACTION READ ONLY; SET LOCAL jit = off";
+            await connection.ExecuteAsync(graph.Query(reusePlan ? setup + "; SET LOCAL plan_cache_mode = force_generic_plan" : setup));
             var result = await read(graph);
             await transaction.CommitAsync(deadline.Token);
             return result;
