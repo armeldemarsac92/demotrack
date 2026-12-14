@@ -261,7 +261,7 @@ CanonicalMaintenance Program Telemetry
 
 ## 03.03 · De la lecture d’un avis à la relation consultable
 
-**Aucune bascule.** L’écart d’extraction atteint +114 épisodes exacts sur 40 avis, dont +85 exercices. Un seul exercice supplémentaire franchit les contrôles actuels sur ces mêmes pièces. Sur les 28 avis hors développement, le gain public démontré reste nul. La section 07 détaille la comparaison du sens à candidats constants. La preuve intersources et la décision de bascule relèvent des étapes 11.01 et 11.02.
+**Résultat de 03.03.** L’écart d’extraction atteint +114 épisodes exacts sur 40 avis, dont +85 exercices. Un seul exercice supplémentaire franchit les contrôles sur ces mêmes pièces. Sur les 28 avis hors développement, le gain public démontré reste nul. La section 07 détaille la comparaison du sens à candidats constants. La décision sur le pilote figure en 11.02.
 
 Repartir des [séries de 02](https://github.com/armeldemarsac92/demotrack/pull/93#issuecomment-7682948723), des règles d’[admission de 03.01](https://github.com/armeldemarsac92/demotrack/pull/94#issuecomment-7683302995) et de la [projection de 03.02](https://github.com/armeldemarsac92/demotrack/pull/95#issuecomment-7683732987). Les mêmes PDF servent aux deux variantes. A lit les pages avec le lecteur 41 figé à `8dcd189`. B relit les extraits transférables des réponses Sol p10, schéma 9. La comparaison porte sur les épisodes étayés dans ces extraits. Les contrôles d’admission utilisent les autorisations et les citations indépendantes de la notation. Aucune annotation d’évaluation n’est fournie au lecteur.
 
@@ -479,4 +479,40 @@ Même trajet C# qu’en [10](https://github.com/armeldemarsac92/demotrack/pull/1
 | Référence historique `76a62e0` | 81 | 21 263 | 19 236 | 96 | 204 | 2 | 5 | 93 |
 | Après correction `9d485a2` et après les deux producteurs privés | 33 | 5 495 | 4 874 | 30 | 64 | 0 | 0 | 73 |
 
-Zéro nouveau branchement dans le moteur, zéro fichier de production modifié en 11.01. Les deux imports sont inscrits uniquement dans le test local. L’ancienne sélection par clé locale seule a été remplacée dans la migration 393, sans deuxième résolveur. La différence avec la branche historique ne représente pas des suppressions dans cette PR. Aucun changement de publication. La décision sur le lecteur de mobilité reste à prendre en 11.02.
+Zéro nouveau branchement dans le moteur, zéro fichier de production modifié en 11.01. Les deux imports sont inscrits uniquement dans le test local. L’ancienne sélection par clé locale seule a été remplacée dans la migration 393, sans deuxième résolveur. La différence avec la branche historique ne représente pas des suppressions dans cette PR. Aucun changement de publication.
+
+## 11.02 · Bascule du pilote de mobilité
+
+**T08 gagne une fonction exercée et une arête consultable en qualification privée.** Le périmètre reste celui des citations et des droits approuvés en [03](https://github.com/armeldemarsac92/demotrack/pull/96#issuecomment-7684010867). Aucun avis n’est choisi par son numéro dans le code. Seule une édition historique muette, sans rejet ni observation, déjà projetée, peut céder la place à cette première admission. Elle doit avoir les mêmes octets, la même adresse, le même producteur et la même licence. Une correction ultérieure passe toujours par le contrôle de version et de génération de l’admission.
+
+Sur 40 PDF, la réponse structurée retrouve 135 des 148 épisodes attendus, contre 21 pour le lecteur 41. Seul T08 fournit le gain vérifié de bout en bout. Sur ses deux épisodes, 41 reste muet. La réponse p10 identifie correctement un exercice et un projet. La relecture des huit lignes du PDF et l’autorisation indépendante permettent de montrer uniquement l’exercice. La réponse a coûté 0,030426 USD, la comparaison des quarante pièces avec ses variantes 1,6466627 USD pour ce seul gain. Aucun nouvel envoi à OpenAI. T05 reste refusé. Pas d’élargissement aux 38 autres avis, ni de gain public établi sur les 28 pièces hors développement. Les onze arêtes protégées sur huit PDF de la comparaison restent en place.
+
+Le jugement supplémentaire de [07](https://github.com/armeldemarsac92/demotrack/pull/100#issuecomment-7685416886) ne fait gagner aucune arête. Il reste écarté. La preuve intersources de [11.01](https://github.com/armeldemarsac92/demotrack/pull/104#issuecomment-7687777635) impose toujours des pièces indépendantes pour confirmer une identité. T08 n’ajoute aucune confirmation nominative. Les trois découvertes d’unités légales ne sont pas recomptées.
+
+### Projection et retrait
+
+| État contrôlé | Arêtes visibles de mobilité | Conséquence |
+|---|---:|---|
+| Base neuve, même autorisation | 0 → 1 | Un événement, une arête et son reçu dans la même transaction de projection |
+| Base avancée avant 11.02, sans édition précédente | 0 | Une fonction et un reçu, aucune arête matérialisée |
+| Copie des 165 périmètres et des 427 éditions du stock | 67 → 68 | Les 67 arêtes restent identiques. La 68ᵉ porte la citation, le titulaire, l’organisme et le PDF attendus |
+| Retour à la dernière édition muette, puis reconstruction depuis les observations admises | 68 → 67 → 68 | Une seule tentative payée, 428 événements et autant de reçus |
+| Retrait nominatif pendant l’admission ou avant le retour à l’édition admise | 67 | Aucun résultat tardif, aucune réactivation |
+
+La copie du stock reprend les entrées courantes du catalogue correspondant aux périmètres. Les trois éditions de T08 y sont muettes. La dernière porte la révision 351 et la version de règles 34. Le lecteur 41 est la référence distincte de comparaison de 03.03. La réponse du pilote est rattachée en qualification au catalogue courant après égalité du producteur, de la licence, du numéro, de la date, de la catégorie, des adresses et de l’empreinte du PDF. La révision 428 conserve la proposition privée. La 429 admet les preuves publiques. Les deux accès directs au projet renvoient 404. Zéro emploi tiré d’un projet, faux rapprochement, preuve privée exposée ou nouvelle attribution grave sur le périmètre basculé.
+
+Pour revenir en arrière, verrouiller le catalogue et la source, retrouver l’édition muette reçue de la même pièce, rétablir les deux pointeurs d’édition et recalculer les arêtes et les mandats affectés dans la transaction. Avant toute réapplication, contrôler les retraits et la liaison courante. L’identifiant d’arête reste réservé. Une autre empreinte, une observation déjà présente ou un retrait par ancienne clé de fonction bloquent la première bascule.
+
+Les anciennes clés d’observation et les alias de même nature du périmètre, y compris ceux des fonctions composites, suivent la correction avant validation. Ils servent au retrait. Ils ne justifient aucun rapprochement. Un retrait du catalogue attend la fin de la projection. Une proposition privée encore justifiée conserve ses clés. Sur deux adresses du même PDF, la première révocation supprime les cinq observations privées de l’adresse visée. L’autre garde seule sa preuve. Au dernier retrait, les deux captures, le contenu de la réponse et les deux arêtes ont disparu.
+
+### Un seul lecteur
+
+Le lecteur 41 était absent de `78147f3`. Aucune suppression de ce lecteur n’est attribuée à cette branche. Le producteur unique reste `HatvpMobilityOpinionEnrichment` et son admission contrôlée. La projection alimente désormais la table d’arêtes dans la transaction du reçu. Même comptage C# que pour 11.01, socle partagé compté une fois.
+
+| Trajet | Fichiers | Lignes | Non vides | Classes | Records | Ports | Types de règle | Regex générées |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 41 figé à `8dcd189` | 65 | 18 187 | 16 393 | 79 | 143 | 2 | 5 | 189 |
+| Départ `78147f3` | 33 | 5 495 | 4 874 | 30 | 64 | 0 | 0 | 73 |
+| 11.02 | 33 | 5 546 | 4 923 | 30 | 64 | 0 | 0 | 73 |
+
+Sur le seul lecteur, 7 fichiers et 1 895 lignes à la référence 41, 3 fichiers et 650 lignes en 11.02. La migration 394 conserve les tables et les index avancés. Ces résultats ne valent ni ouverture au public ni déploiement.

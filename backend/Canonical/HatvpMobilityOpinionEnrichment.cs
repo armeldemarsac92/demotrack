@@ -65,13 +65,42 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         if (result.Outcome != "accepted" || result.BatchId is null)
             return null;
 
-        var bound = await connection.ExecuteAsync(new CommandDefinition("""
+        var bound = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            -- Withdrawal follows the whole opinion. Old office and composite keys
+            -- are evidence restrictions, never a reason to merge two identities.
+            WITH prior AS (
+                SELECT observed.kind, keys.external_id
+                FROM ingestion.batch AS batch
+                JOIN ingestion.observation AS observed ON observed.batch_id = batch.id
+                CROSS JOIN LATERAL (
+                    VALUES (observed.external_id), (observed.source_record_id)
+                    UNION ALL
+                    SELECT alias.external_id FROM ingestion.observation_withdrawal_key AS alias
+                    WHERE alias.observation_id = observed.id AND alias.scope = 'observation'
+                ) AS keys(external_id)
+                WHERE (batch.source, batch.publication_scope) = (@Kind, @RequestKey)
+                  AND batch.id <> @BatchId
+            )
+            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id)
+            SELECT observed.id, alias.scope, alias.external_id
+            FROM ingestion.observation AS observed
+            CROSS JOIN LATERAL (
+                VALUES ('document', @Url), ('document', @DocumentKey), ('document', @RequestKey),
+                       ('observation', @RequestKey), ('observation', @DocumentKey || ':subject')
+                UNION ALL
+                SELECT 'observation', prior.external_id FROM prior WHERE prior.kind = observed.kind
+            ) AS alias(scope, external_id)
+            WHERE observed.batch_id = @BatchId AND alias.external_id <> observed.external_id
+            ON CONFLICT DO NOTHING;
+
             WITH admitted AS (
                 UPDATE knowledge.document_analysis_binding
                 SET admitted_batch_id = @BatchId, admitted_at = transaction_timestamp()
                 WHERE (attempt_id, kind, request_key, input_revision, documentary_generation, document_sha256) =
                       (@AttemptId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @DocumentSha256)
                   AND withdrawn_at IS NULL AND admitted_batch_id IS NULL
+                  AND NOT knowledge.hatvp_analysis_withdrawn(catalogue_observation_id, request_key,
+                      document_version, document_sha256, attempt_id)
                 RETURNING attempt_id
             )
             UPDATE knowledge.enrichment_request
@@ -79,9 +108,12 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                 lease_token = NULL, lease_expires_at = NULL
             WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
               AND lease_expires_at > clock_timestamp() AND continuation = (SELECT attempt_id::text FROM admitted)
+            RETURNING true
             """, new
         {
             result.BatchId,
+            current.Url,
+            DocumentKey = key,
             current.Analysis.AttemptId,
             Kind,
             claim.RequestKey,
@@ -90,7 +122,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             approval.DocumentSha256,
             claim.LeaseToken
         }, transaction, cancellationToken: token));
-        if (bound != 1)
+        if (!bound)
             return null;
 
         await transaction.CommitAsync(token);
@@ -198,6 +230,16 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                     AND active.url = document.url AND active.external_id = binding.kind || ':' || binding.request_key
                     AND ((admitted.id = binding.admitted_batch_id AND active.sha256 = document.sha256
                           AND active.version = binding.document_version || ':capture:' || admitted.revision)
+                         OR (binding.admitted_batch_id IS NULL AND active.version LIKE 'rules:%'
+                             AND (active.sha256, active.producer, active.license) =
+                                 (document.sha256, document.producer, document.license)
+                             AND admitted.received = 0 AND admitted.rejected = 0
+                             AND NOT EXISTS (SELECT FROM ingestion.observation WHERE batch_id = admitted.id)
+                             AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = active.id)
+                             AND EXISTS (
+                                 SELECT FROM events.event_journal AS event
+                                 JOIN events.consumer_receipts AS receipt USING (event_id)
+                                 WHERE event.import_id = admitted.id AND receipt.consumer_name = @Consumer))
                          OR (binding.admitted_batch_id IS NULL AND EXISTS (
                              SELECT FROM knowledge.document_analysis_binding AS prior
                              WHERE (prior.kind, prior.request_key, prior.admitted_batch_id) =
@@ -218,6 +260,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             claim.InputRevision,
             claim.DocumentaryGeneration,
             approvedSha256,
+            Consumer = Knowledge.IdentityProjection.ConsumerName,
             EthicsConnector.CatalogueUrl
         }, transaction, cancellationToken: token));
 
