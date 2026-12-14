@@ -12,6 +12,87 @@ namespace Demotrack.Tests;
 
 public sealed class ArchivedMobilityTests
 {
+    private const string Input = """
+        {"producer":"HATVP","opinion_number":"2024-9999","opinion_on":"2024-01-15",
+         "category":"Reconversion professionnelle (agent)","position_types":[{"code":"direction","label":"Direction"}],
+         "excerpts":[{"page":1,"lines":[{"id":1,"start_utf8_offset":0,"text":"Camille Exemple."}]},
+                     {"page":2,"lines":[{"id":2,"start_utf8_offset":0,"text":"Elle a exercé les fonctions de Directrice chez Alpha."}]},
+                     {"page":2,"lines":[{"id":3,"start_utf8_offset":80,"text":"Elle envisage de devenir Comptable chez Bêta."}]}]}
+        """;
+
+    private const string Output = """
+        {"issue":"findings","coverage":{"pages":[1,2],"reason":null},"observations":[
+          {"type":"person","id":"p","citations":[{"line_id":1}],"uncertainty":null,
+           "given_name":"Camille","family_name":"Exemple"},
+          {"type":"organization","id":"a","citations":[{"line_id":2}],"uncertainty":null,"name":"Alpha","original_type":null},
+          {"type":"organization","id":"b","citations":[{"line_id":3}],"uncertainty":null,"name":"Bêta","original_type":null},
+          {"type":"position","id":"job","person_ref":"p","organization_ref":"a","holder_mention":"Elle",
+           "attribution":"anaphoric","title":"Directrice","normalized_title":null,"classification":{"code":"direction"},
+           "state":"exercised","exercise_period":"ended","starts_on":null,"ends_on":null,"uncertainty":null,
+           "citations":[{"line_id":1,"supports":["holder"]},{"line_id":2,"supports":["holder","role","organization","modality","classification"]}]},
+          {"type":"position","id":"plan","person_ref":"p","organization_ref":"b","holder_mention":"Elle",
+           "attribution":"anaphoric","title":"Comptable","normalized_title":null,"classification":{"label":"Comptabilité"},
+           "state":"planned","exercise_period":null,"starts_on":null,"ends_on":null,"uncertainty":null,
+           "citations":[{"line_id":1,"supports":["holder"]},{"line_id":3,"supports":["holder","role","organization","modality","classification"]}]}]}
+        """;
+
+    private static MobilityApproval Approval(string sha) => new(sha,
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Input))),
+        "Camille Exemple", [1, 2], [new("Directrice", "Elle", "Alpha", "ended", [2], [2], [2])]);
+
+    [Theory]
+    [InlineData("Directrice", "Comptable")]
+    [InlineData("Elle", "Une autre personne")]
+    [InlineData("planned", "exercised")]
+    [InlineData("ended", "current")]
+    [InlineData("[1,2]", "[1]")]
+    [InlineData("\"uncertainty\":null", "\"uncertainty\":\"Attribution incertaine\"")]
+    [InlineData("\"role\",", "")]
+    [InlineData("\"line_id\":2", "\"line_id\":4")]
+    [InlineData("findings", "incomplete")]
+    public void ContradictionOrIncompleteProofKeepsTheWholeReadingPrivate(string original, string replacement)
+    {
+        var changed = Output.Replace(original, replacement, StringComparison.Ordinal);
+        Assert.NotEqual(Output, changed);
+        var analysis = new ArchivedDocumentAnalysis(Guid.NewGuid(), JsonElement.Parse(Input), JsonElement.Parse(changed));
+        var approval = Approval("fixture") with { PublicLines = [1, 2, 3] };
+        Assert.Null(MobilityAdmission.Read(analysis, "fixture", approval));
+    }
+
+    [Fact]
+    public void TheEmployerInAProjectCannotReplaceTheOneInTheExercisedRole()
+    {
+        var changed = Output.Replace("\"organization_ref\":\"a\"", "\"organization_ref\":\"b\"", StringComparison.Ordinal)
+            .Replace("\"line_id\":2,\"supports\":[\"holder\",\"role\",\"organization\",\"modality\",\"classification\"]",
+                "\"line_id\":2,\"supports\":[\"holder\",\"role\",\"modality\",\"classification\"]},{\"line_id\":3,\"supports\":[\"organization\"]",
+                StringComparison.Ordinal);
+        var analysis = new ArchivedDocumentAnalysis(Guid.NewGuid(), JsonElement.Parse(Input), JsonElement.Parse(changed));
+        Assert.Null(MobilityAdmission.Read(analysis, "fixture", Approval("fixture") with { PublicLines = [1, 2, 3] }));
+    }
+
+    [Fact]
+    public void AProposedLabelCannotLeakFromThePrivateProject()
+    {
+        var changed = Output.Replace("\"code\":\"direction\"", "\"label\":\"Comptable chez Bêta\"", StringComparison.Ordinal);
+        var analysis = new ArchivedDocumentAnalysis(Guid.NewGuid(), JsonElement.Parse(Input), JsonElement.Parse(changed));
+        var admitted = MobilityAdmission.Read(analysis, "fixture", Approval("fixture"));
+        var job = Assert.Single(admitted!.OfType<PositionObservation>(), p => p.Evidence.IsPublic);
+        Assert.Equal("documented_position", job.PositionKind);
+    }
+
+    [Fact]
+    public void PublicPassagesAloneCannotEstablishExerciseOrAuthorizeAChangedInput()
+    {
+        var analysis = new ArchivedDocumentAnalysis(Guid.NewGuid(), JsonElement.Parse(Input), JsonElement.Parse(Output));
+        var approval = Approval("fixture");
+        Assert.Null(MobilityAdmission.Read(analysis, "fixture", approval with { Exercises = [] }));
+        Assert.Null(MobilityAdmission.Read(analysis, "fixture", approval with { PublicLines = [1] }));
+        Assert.Null(MobilityAdmission.Read(analysis with
+        {
+            Input = JsonElement.Parse(Input.Replace("a exercé", "envisage d’exercer", StringComparison.Ordinal))
+        }, "fixture", approval));
+    }
+
     [PostgreSqlFact]
     public Task ArchivedOpinionRequiresCurrentLeaseAndCatalogueAndIsRedactedOnWithdrawal() =>
         WithDatabase(async (dataSource, db) =>
@@ -24,30 +105,14 @@ public sealed class ArchivedMobilityTests
             const string officialUrl = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf";
             const string legacyKey = "ethics:qualification:legacy";
             const string model = "qualification";
-            const string output = """
-                {"issue":"findings","coverage":{"pages":[1],"reason":null},"observations":[
-                  {"type":"person","id":"p","citations":[{"line_id":1}],"uncertainty":null,
-                   "given_name":"Camille","family_name":"Exemple"}]}
-                """;
-            var input = JsonSerializer.Serialize(new
-            {
-                producer,
-                category,
-                opinion_number = number,
-                opinion_on = opinionOn,
-                excerpts = new[] { new { page = 1, lines = new[]
-                {
-                    new { id = 1, start_utf8_offset = 0, text = "Camille Exemple exerce une fonction de recherche." }
-                } } }
-            });
-            var request = JsonSerializer.Serialize(new { model, input });
+            var request = JsonSerializer.Serialize(new { model, input = Input });
             var response = JsonSerializer.Serialize(new
             {
                 status = "completed",
                 output = new[] { new
                 {
                     type = "message", role = "assistant", status = "completed",
-                    content = new[] { new { type = "output_text", text = output } }
+                    content = new[] { new { type = "output_text", text = Output } }
                 } }
             });
             var approvedSha256 = Convert.ToHexStringLower(SHA256.HashData("Avis PDF fictif"u8));
@@ -137,8 +202,17 @@ public sealed class ArchivedMobilityTests
             var archived = Assert.IsType<ArchivedDocumentAnalysis>(await reader.ReadArchivedAsync(claim, approvedSha256, token));
             Assert.Equal(attemptId, archived.AttemptId);
             Assert.Equal("findings", archived.Result.GetProperty("issue").GetString());
-            Assert.Equal("Camille", Assert.Single(archived.Result.GetProperty("observations").EnumerateArray())
-                .GetProperty("given_name").GetString());
+            var approval = Approval(approvedSha256);
+            var admitted = Assert.IsAssignableFrom<IReadOnlyList<Observation>>(await reader.ReadAdmissibleAsync(claim, approval, token));
+            var job = Assert.Single(admitted.OfType<PositionObservation>(), p => p.Evidence.IsPublic);
+            var plan = Assert.Single(admitted.OfType<PositionObservation>(), p => !p.Evidence.IsPublic);
+            Assert.Equal("Directrice", job.Title);
+            Assert.Equal("planned", plan.TemporalStatus);
+            Assert.Equal(job.PersonKey, plan.PersonKey);
+            Assert.Contains("page 2", job.Evidence.Locator);
+            Assert.False(Assert.Single(admitted.OfType<OrganizationObservation>(), o => o.SourceEntityId == plan.OrganizationKey)
+                .Evidence.IsPublic);
+            Assert.Null(await reader.ReadAdmissibleAsync(claim, approval with { DocumentSha256 = new string('b', 64) }, token));
             Assert.Null(await reader.ReadArchivedAsync(claim with { LeaseToken = Guid.NewGuid() }, approvedSha256, token));
             Assert.Null(await reader.ReadArchivedAsync(claim with { DocumentaryGeneration = 2 }, approvedSha256, token));
             await db.ExecuteAsync("UPDATE ingestion.source SET revision = 2 WHERE key = 'ethics'");
@@ -163,7 +237,7 @@ public sealed class ArchivedMobilityTests
             }
 
             await new SnapshotStore(dataSource).WithdrawAsync("ethics", "observation", legacyKey, token);
-            Assert.Null(await reader.ReadArchivedAsync(claim, approvedSha256, token));
+            Assert.Null(await reader.ReadAdmissibleAsync(claim, approval, token));
             Assert.True(await db.QuerySingleAsync<bool>(erased, new { attemptId, proposalBatchId }));
             Assert.False(await db.QuerySingleAsync<bool>("""
                 SELECT EXISTS (SELECT FROM events.event_journal) OR EXISTS (SELECT FROM events.outbox)

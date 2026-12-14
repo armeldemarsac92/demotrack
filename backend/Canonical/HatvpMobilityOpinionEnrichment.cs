@@ -13,6 +13,13 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
 {
     public const string Kind = "hatvp-mobility-opinions";
 
+    public async Task<IReadOnlyList<Observation>?> ReadAdmissibleAsync(EnrichmentClaim claim, MobilityApproval approval,
+        CancellationToken token)
+    {
+        var archive = await ReadArchivedAsync(claim, approval.DocumentSha256, token);
+        return archive is null ? null : MobilityAdmission.Read(archive, $"{Kind}:{claim.RequestKey}", approval);
+    }
+
     public async Task<ArchivedDocumentAnalysis?> ReadArchivedAsync(EnrichmentClaim claim, string approvedSha256,
         CancellationToken token)
     {
