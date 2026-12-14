@@ -1,18 +1,13 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { cache } from "react";
 import { CanonicalFunctions } from "@/components/canonical-functions";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
-import { type Person, type Query, type VerifiedIdentity, entityPath, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment, readPositionCursor } from "@/lib/api";
+import { type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
 import { displayStatus } from "@/lib/format";
+import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
-
-const readPerson = cache((id: string) => getApi<Person & Partial<VerifiedIdentity>>(
-  `/api/persons/${encodeURIComponent(id)}`,
-  id.startsWith("canonical:person:") ? 30_000 : undefined,
-));
 
 const assemblyActorIdPattern = /^assemblee:person:PA[0-9]+$/;
 
@@ -39,39 +34,35 @@ function identitySourceLabel(id: string) {
 export async function generateMetadata({ params }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) return { title: "Personne" };
-  if (isCanonicalEntityId(id)) {
-    const person = await readCanonicalEntity(id).catch(() => null);
-    return { title: person?.kind === "person" ? person.name : "Personne" };
-  }
-  const person = await readPerson(id).catch(() => null);
-  return { title: person?.name || "Personne" };
+  const result = await readProfileEntity(id, "person").catch(() => null);
+  return { title: result?.canonical?.name ?? result?.legacy?.name ?? "Personne" };
 }
 
 export default async function PersonPage({ params, searchParams }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
-  if (isCanonicalEntityId(id)) {
-    const person = await readCanonicalEntity(id);
-    if (person?.kind !== "person") notFound();
+  const result = await readProfileEntity(id, "person");
+  if (!result) notFound();
+  if (result.canonical) {
+    const person = result.canonical;
+    const path = entityPath(person);
     return (
       <div className="frame standard-page">
         <ProfileHeader entity={person} />
         <div className="profile-columns">
           <section className="profile-section profile-primary">
             <h2>Fonctions documentées</h2>
-            <CanonicalFunctions id={person.id} path={entityPath(person)} kind="person" after={readPositionCursor(await searchParams)} />
+            <p><Link className="text-link" href={`${path}/carriere`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
+            <CanonicalFunctions entity={person} path={path} after={readPositionCursor(await searchParams)} />
           </section>
           <CanonicalProfileSource entity={person} />
         </div>
       </div>
     );
   }
-  const [person, linkedIdentity] = await Promise.all([
-    readPerson(id),
-    id.startsWith("canonical:person:") ? null :
-      getApi<VerifiedIdentity>(`/api/persons/${encodeURIComponent(id)}/verified-identity`).catch(() => null),
-  ]);
-  if (!person) notFound();
+  const person = result.legacy;
+  const linkedIdentity = id.startsWith("canonical:person:") ? null :
+    await getApi<VerifiedIdentity>(`${legacyProfileEndpoint(id, "person")}/verified-identity`).catch(() => null);
   const identity = person.identities && person.sources
     ? { id: person.id, kind: person.kind, identities: person.identities, sources: person.sources }
     : linkedIdentity;
