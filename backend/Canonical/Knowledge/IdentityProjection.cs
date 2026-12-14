@@ -53,9 +53,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         var (apply, previousImport) = await connection.QuerySingleAsync<(bool, Guid?)>(Command("""
             SELECT NOT EXISTS (
                 SELECT FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope AND revision >= @Revision
-            ) AND (@Scope = '' OR EXISTS (
+            ) AND CASE WHEN @Scope = '' THEN NOT EXISTS (
+                SELECT FROM ingestion.batch
+                WHERE source = @Source AND publication_scope = '' AND revision > @Revision
+            ) ELSE EXISTS (
                 SELECT FROM ingestion.source_scope WHERE (source, scope, revision) = (@Source, @Scope, @Revision)
-            )) AND NOT EXISTS (
+            ) END AND NOT EXISTS (
                 SELECT FROM events.consumer_receipts WHERE consumer_name = @Consumer AND event_id = @EventId
             ), (SELECT batch.id FROM knowledge.published_revision AS published
                 JOIN ingestion.batch AS batch USING (source, revision)
