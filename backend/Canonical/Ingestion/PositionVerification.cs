@@ -33,6 +33,9 @@ internal sealed record PositionVerification(int Index, int[] Passages, string Na
         {
             "official_decision" => fact.Nature == "nomination" && MatchesDate(StartsOn, fact.Date) && EndsOn is null,
             "assertion" or "official_record" => fact.Nature == "exercice" && MatchesPeriod(fact),
+            // The speaker label documents a cited affiliation only, never a period of employment.
+            "hearing" => fact.Nature is "exercice" or "declaration" or "autre" && StartsOn is null && EndsOn is null &&
+                fact.Debut is null && fact.Fin is null && citations.Any(c => c.Passage == 2 && c.Quote == passages[1]),
             "declaration" => fact.Nature is "declaration" or "exercice" && MatchesPeriod(fact, partialDates: true),
             _ => false
         };

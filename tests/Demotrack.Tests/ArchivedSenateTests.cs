@@ -19,6 +19,34 @@ public sealed class ArchivedSenateTests
         Assert.Null(SenateHearingAnalysisEnrichment.ParseHearingDate(heading, new DateOnly(2026, 3, 5)));
     }
 
+    [Fact]
+    public void SpeakerAndHearingComeFromTheSameAnchoredIntervention()
+    {
+        const string url = "https://www.senat.fr/compte-rendu-commissions/20250324/cult.html#par8";
+        const string date = "Mercredi 26 mars 2025";
+        const string label = "Mme Camille Exemple, directrice de l’Institut des Estuaires";
+        var hearing = new HearingReference(new DateOnly(2025, 3, 26), "toc1", "toc2", "par8");
+        var html = System.Text.Encoding.UTF8.GetBytes($"""
+            <!doctype html><html><head><meta charset="utf-8"><title>Culture</title></head>
+            <body><header><h1 class="page-title">COMPTES RENDUS DE LA COMMISSION</h1></header>
+            <div class="page-content"><div class="container">
+              <ul class="list-links"><li><a href="#toc1">{date}</a><ul>
+                <li><a href="#toc2">Audition commune</a></li><li><a href="#toc3">Audition publique</a></li>
+              </ul></li></ul>
+              <a name="toc1"></a><h2>{date}</h2><h3 id="toc2">Audition commune</h3>
+              <a name="par8"></a><p><strong>{label}</strong>. – Je remercie <strong>M. Autre Exemple</strong>.</p>
+              <h3 id="toc3">Audition publique</h3>
+            </div></div></body></html>
+            """);
+        var sha = Convert.ToHexStringLower(SHA256.HashData(html));
+        Assert.True(hearing.Matches(html, sha, url, [date, label], "Camille Exemple", hearing.On));
+        Assert.False(hearing.Matches(html, sha, url, [date, "M. Autre Exemple"], "Autre Exemple", hearing.On));
+        Assert.False((hearing with { Session = "toc3" }).Matches(html, sha, url, [date, label], "Camille Exemple", hearing.On));
+        Assert.False(hearing.Matches(html, sha, url, [date, label], "Autre Exemple", hearing.On));
+        Assert.False(hearing.Matches(html, sha, url, [date, label], "Camille Exemple", hearing.On.AddDays(-1)));
+        Assert.False(hearing.Matches(html[..^1], sha, url, [date, label], "Camille Exemple", hearing.On));
+    }
+
     [PostgreSqlFact]
     public Task ContradictoryHearingWaitsForCorrectionAndWithdrawalRevokesTheArchive() =>
         WithDatabase(async (dataSource, db) =>
