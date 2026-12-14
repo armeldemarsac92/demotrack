@@ -569,3 +569,20 @@ La [matrice de parité](parite-fonctionnelle.md) complète 00 à la demande du p
 Le relevé compare les arbres Git et les contrats OpenAPI des quatre exécutables en qualification locale. Sur les 50 routes métier PostgreSQL de référence, 9 sont enregistrées dans le main de départ `4ea6721`. Les 30 historiques sont encore servies par l’hôte Neo4j. Une URL existante ne suffit pas à démontrer l’accès à l’intégralité des données ni le parcours dans l’interface.
 
 Les 382 lignes de contrôle sont affectées aux reprises 18.08 après 18.02–18.07. Trois ressources supplémentaires du catalogue sont documentées séparément sans producteur identifié. Aucune parité globale, réduction de complexité à fonctionnalités équivalentes ou suppression de Neo4j n’est acquise par cet inventaire. Le contrôle 18.09 et la qualification 19 restent bloquants.
+
+## 18.02 · Mandats déclarés à la HATVP
+
+### Périmètre fixé avant le rejeu
+
+Une question pour la rubrique `mandatElectifDto` de l’export HATVP du 2 décembre 2026, sous licence ouverte Etalab. Quelles fonctions le déposant **déclare-t-il** dans une même ligne et à quelle période si elle est indiquée pour la fonction ? Une déclaration seule ne prouve ni exercice, ni emploi, ni identité intersource. Une date ou une case commune à la liste reste à cette portée. Exiger une citation littérale du champ dans la bonne édition et un organisme explicitement attribué avant de créer une relation.
+
+| Pièce conservée en privé | SHA-256 |
+|---|---|
+| XML décompressé | `81da8a3bf57bb7ef6df3d368f9bbc124bc579e2287180d991735d1e518b96f15` |
+| Annotation préalable des douze lignes | `f231d4c45fb5c2712579fa45b1e8d3bb9afe307bd886f3fab5691a83ba727224` |
+| Réponse Sol des dix lignes étudiées | `2cc7e9bcc36091b91bbcd740f36f670bd7130eb3963af964376c2ee94668af2f` |
+| Trois autres localisateurs longs, triés avec LF final | `7c6c443331b14bc3cd48a5dfbb53e5ead4b6c4f2b103fa1186767c0a242ef644` |
+
+Comparer la lecture structurée v4 et la lecture approuvée v5 de `76a62e0` après `0978999`, `129c1e4` et `98ab3a9`. Rejouer hors réseau, sans compléter les autorisations. Cibler la liste de six fonctions et conserver la liste de quatre comme témoin. Les résultats des dix lignes sont connus. Les trois autres lignes longues ont des localisateurs distincts et le même intitulé que le témoin. Les contrôler comme copies, les exclure du bénéfice hors développement. Contrôler aussi les mandats hors sélection dans le XML, y compris les titres courts absents des annotations.
+
+Comparer chaque fonction, organisme, citation et date aux annotations et au XML. Compter séparément réponse, observations admises, preuves publiques et arêtes. Exiger la conservation des témoins, le rejet d’une édition incompatible et d’un résultat incomplet, la correction concurrente, le retrait individuel puis par ancienne clé et la reconstruction après retrait. Le retour doit respecter les retraits intervenus depuis. Sans gain public exact sur des pièces indépendantes, sans simplification à capacité égale ou si une garantie échoue, conserver le lecteur existant. La reprise du comportement de V2 reste obligatoire en 18.08-16.
