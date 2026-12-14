@@ -260,6 +260,10 @@ public sealed class SnapshotStoreTests
             Assert.False(next.GetProperty("truncated").GetBoolean());
             var reverse = await http.GetFromJsonAsync<JsonElement>(path + "&direction=outgoing");
             Assert.Empty(reverse.GetProperty("items").EnumerateArray());
+            var otherKind = await http.GetFromJsonAsync<JsonElement>(path + "&neighborKind=organization");
+            Assert.Empty(otherKind.GetProperty("items").EnumerateArray());
+            var otherRelation = await http.GetFromJsonAsync<JsonElement>(path + "&relationshipType=MANAGES");
+            Assert.Empty(otherRelation.GetProperty("items").EnumerateArray());
         });
 
     [PostgreSqlFact]

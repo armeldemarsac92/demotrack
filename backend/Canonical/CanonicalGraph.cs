@@ -312,6 +312,12 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
                      JOIN ingestion.withdrawn_document AS withdrawn ON withdrawn.id = linked.document_id
                      WHERE linked.observation_id = edge.observation_id)
                 """;
+        else
+            // Aliases keep their kind. Reject mismatches before resolving the public neighbor.
+            match += $$"""
+                 AND (@NeighborKind::text IS NULL OR @NeighborKind = (
+                     SELECT kind FROM knowledge.identity WHERE id = edge.{{other}}))
+                """;
         return $$"""
             (SELECT edge.edge_id AS EdgeId, {{(outgoing ? "root.id" : "neighbor.entity_id")}} AS FromId,
                     {{(outgoing ? "neighbor.entity_id" : "root.id")}} AS ToId, neighbor.kind AS NeighborKind, {{type}} AS RelationshipType
