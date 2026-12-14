@@ -97,9 +97,9 @@ internal static class CanonicalHost
                 var region = settings["Region"];
                 var luna = !string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(project) && region is "Europe" or "Global"
                     ? new LunaResponses(http, key, project, region == "Europe") : null;
-                var outcome = await new DocumentExtraction(dataSource, luna).RunAsync(job.Approval, token);
+                var outcome = await new DocumentExtraction(dataSource, luna).RunAsync(job.Approval, token, job.RawAttemptId);
                 Console.WriteLine($"Demotrack canonical {outcome}");
-                return outcome == "documented" ? 0 : 1;
+                return outcome is "documented" or "normalized" ? 0 : 1;
             }
 
             var pilot = await JsonSerializer.DeserializeAsync<MobilityPilot>(Console.OpenStandardInput(), options, token);
@@ -118,7 +118,7 @@ internal static class CanonicalHost
         }
     }
 
-    private sealed record ReadingPilot(string Database, DocumentApproval Approval);
+    private sealed record ReadingPilot(string Database, DocumentApproval Approval, Guid? RawAttemptId = null);
 
     private sealed record MobilityPilot(string Database, string RequestKey, MobilityApproval Approval)
     {
