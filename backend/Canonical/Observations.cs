@@ -15,12 +15,12 @@ internal sealed record ObservationSnapshot(
 }
 
 internal sealed record CapturedStatement(Ingestion.DocumentApproval Approval, string[] References,
-    Ingestion.RawCitation[] Citations, string[] WithdrawalAliases);
+    Ingestion.RawCitation[] Citations);
 
 internal sealed record ObservationEvidence(
     string ExternalId, string Locator, string AssertionKind, DateOnly? ObservedOn,
     IReadOnlyList<string> References, bool IsPublic = true, string? SourceRecordId = null,
-    CapturedStatement? Capture = null);
+    CapturedStatement? Capture = null, string[]? WithdrawalAliases = null);
 
 internal abstract record Observation(ObservationEvidence Evidence);
 
@@ -48,7 +48,7 @@ internal sealed record PositionObservation(
     ObservationEvidence Evidence, string PersonKey, string? OrganizationKey, string Title,
     string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null,
     MandateEvidence? Mandate = null, string? EffectiveFromPrecision = null, string? EffectiveToPrecision = null,
-    bool AffiliationReference = false)
+    bool AffiliationReference = false, DateOnly? SourcePublishedOn = null)
     : Observation(Evidence);
 
 internal static class ObservationNames

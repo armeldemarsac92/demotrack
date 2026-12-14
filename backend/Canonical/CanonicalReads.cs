@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Dapper;
 using Microsoft.AspNetCore.WebUtilities;
@@ -234,7 +235,32 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                    evidence.kind AS EvidenceKind, read_model.directory_identity_state(identity.entity_id) AS IdentityState,
                    detail.organization_kind AS OrganizationKind, detail.original_type AS OriginalType,
                    coalesce(detail.published_acronym, detail.acronym) AS Acronym, detail.mission, detail.website AS WebsiteValue,
-                   detail.former_names AS FormerNames, detail.registry_identifiers AS RegistryIdentifiers
+                   detail.former_names AS FormerNames, detail.registry_identifiers AS RegistryIdentifiers,
+                   CASE WHEN identity.kind = 'person' THEN (
+                       SELECT json_agg(json_build_object(
+                           'Label', p.title, 'Source', p.source, 'Revision', p.revision, 'ObservationKey', p.external_id,
+                           'PersonId', p.person_id, 'SourceId', actor.source_entity_id, 'ChamberId', p.organization_id)
+                           ORDER BY p.observation_id)::text
+                       FROM read_model.graph_incidence(identity.entity_id, identity.kind, 0) AS links
+                       CROSS JOIN LATERAL (
+                           SELECT member.* FROM read_model.projected_identity AS member
+                           JOIN read_model.directory_current_revision USING (source, revision)
+                           WHERE member.entity_id = ANY(links.members)
+                           OFFSET 0
+                       ) AS actor
+                       CROSS JOIN LATERAL (
+                           SELECT p.* FROM read_model.position AS p
+                           WHERE (p.person_id, p.source, p.revision) = (actor.entity_id, actor.source, actor.revision)
+                             AND ((p.position_kind = 'declared_profession' AND p.assertion_kind = 'declaration'
+                                   AND p.organization_id IS NULL)
+                               OR (p.position_kind = 'parliamentary_mandate' AND EXISTS (
+                                   SELECT FROM read_model.projected_identity AS org
+                                   JOIN ingestion.organization_observation AS detail USING (observation_id)
+                                   WHERE org.entity_id = p.organization_id AND detail.organization_kind = 'parliamentary_chamber'
+                               )))
+                           OFFSET 0
+                       ) AS p
+                   ) END AS ParliamentaryData
             FROM read_model.identity AS identity
             CROSS JOIN LATERAL (
                 SELECT * FROM ingestion.public_observation WHERE id = identity.observation_id LIMIT 1
@@ -384,7 +410,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                    coalesce(detail.effective_from_precision, CASE WHEN detail.effective_from IS NOT NULL THEN 'day' END) AS EffectiveFromPrecision,
                    coalesce(detail.effective_to_precision, CASE WHEN detail.effective_to IS NOT NULL THEN 'day' END) AS EffectiveToPrecision,
                    timing.temporal_conflict AS TemporalConflict, detail.declared_retained AS DeclaredRetained,
-                   coalesce(detail.source_published_on, document.published_on)::text AS PublishedOn, office.sector,
+                   CASE WHEN detail.position_kind = 'parliamentary_mandate' THEN detail.source_published_on
+                        ELSE coalesce(detail.source_published_on, document.published_on) END::text AS PublishedOn, office.sector,
                    position.source, position.revision, evidence.assertion_kind AS AssertionKind,
                    position.external_id AS ObservationKey, evidence.locator,
                    document.producer, document.title AS Document, document.url AS DocumentUrl,
@@ -505,7 +532,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
     private const string EvidenceQuery = """
         SELECT document.title, document.producer, document.external_id AS ExternalId,
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
-               coalesce(position.source_published_on, detail.published_on, document.published_on)::text AS PublishedAt,
+               CASE WHEN position.position_kind = 'parliamentary_mandate' THEN position.source_published_on
+                    ELSE coalesce(position.source_published_on, detail.published_on, document.published_on) END::text AS PublishedAt,
                document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt, evidence.locator,
                evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
                CASE WHEN cardinality(evidence.document_references) = 1 AND EXISTS (
@@ -727,6 +755,12 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
 
     private sealed record ProofReference(string Kind, string Source, long Revision, string ObservationKey, long? EdgeId);
 
+    private sealed record ParliamentaryFact(string Label, string Source, long Revision,
+        string ObservationKey, Guid PersonId, string SourceId, Guid? ChamberId)
+    {
+        public string? SourceReference => Reference("position", Source, Revision, ObservationKey);
+    }
+
     private sealed record EntityDetail(Guid Id, string Kind, string Name, string Source, string SourceId, long Revision,
         string AssertionKind, string ObservationKey, string SourceRecordId, string Locator, string? ObservedOn,
         string Producer, string Document, string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256,
@@ -737,8 +771,15 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mission,
         [property: JsonIgnore] string? WebsiteValue,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? FormerNames,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? RegistryIdentifiers)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? RegistryIdentifiers,
+        [property: JsonIgnore] string? ParliamentaryData)
     {
+        private ParliamentaryFact[] Facts { get; } = ParliamentaryData is null
+            ? [] : JsonSerializer.Deserialize<ParliamentaryFact[]>(ParliamentaryData) ?? [];
+
+        public IEnumerable<ParliamentaryFact> DeclaredProfessions => Facts.Where(f => f.ChamberId is null);
+        public IEnumerable<ParliamentaryFact> ParliamentaryMandates => Facts.Where(f => f.ChamberId is not null);
+
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Website => Uri.TryCreate(WebsiteValue, UriKind.Absolute, out var website) &&
             website.Scheme is ("http" or "https") && website.UserInfo.Length == 0 ? website.AbsoluteUri : null;

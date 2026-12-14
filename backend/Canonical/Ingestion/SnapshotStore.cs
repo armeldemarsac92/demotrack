@@ -85,6 +85,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 throw new InvalidDataException("La même clé d’observation apparaît plusieurs fois dans l’édition.");
             var kind = Kind(observation);
             counts[kind] = counts.GetValueOrDefault(kind) + 1;
+            if (observation is PositionObservation position && position.PositionKind != kind &&
+                snapshot.MinimumCoverage.ContainsKey(position.PositionKind))
+                counts[position.PositionKind] = counts.GetValueOrDefault(position.PositionKind) + 1;
         }
         if (EditionError(snapshot, previous, counts, correctedRevision) is { } error)
         {
@@ -278,7 +281,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 observed_on = evidence.ObservedOn,
                 document_references = evidence.References,
                 proof_id = evidence.Capture?.Approval.DocumentId,
-                withdrawal_aliases = evidence.Capture?.WithdrawalAliases,
+                withdrawal_aliases = evidence.WithdrawalAliases,
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
@@ -309,6 +312,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 effective_to = position?.EffectiveTo,
                 effective_from_precision = position?.EffectiveFromPrecision,
                 effective_to_precision = position?.EffectiveToPrecision,
+                source_published_on = position?.SourcePublishedOn,
                 mandate_basis = position?.Mandate?.Basis.ToString(),
                 mandate_role = position?.Mandate?.Role,
                 mandate_authorities = position?.Mandate?.Authorities
@@ -335,7 +339,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
                 published_acronym text, mission text, website text, subject_key text, object_key text, relationship_type text,
                 position_kind text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
-                effective_from_precision text, effective_to_precision text,
+                effective_from_precision text, effective_to_precision text, source_published_on date,
                 mandate_basis text, mandate_role text, mandate_authorities text[])
         ), withdrawn AS (
             SELECT external_id, kind, source_entity_id
@@ -395,10 +399,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         ), positions AS (
             INSERT INTO ingestion.position_observation (
                 observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind,
-                temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision,
+                temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
                 mandate_basis, mandate_role, mandate_authorities, affiliation_identity_role)
             SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind,
-                   temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision,
+                   temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
                    mandate_basis, mandate_role, mandate_authorities, affiliation_role
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'position'

@@ -37,10 +37,11 @@ internal static partial class CabinetMandates
             if (article.ContextExcerpt is { } heading)
                 citations.Add(new(act.HeadingSegment + 1, heading));
             proof = new(capture, ["document:" + article.ArticleId, "document:" + article.TextId],
-                citations.ToArray(), ["jorf:decision:" + decisionId, "jorf:person:" + decisionId]);
+                citations.ToArray());
         }
         ObservationEvidence Evidence(string name, string locator) =>
-            new(name, locator, "official_decision", article.PublishedOn, [key], SourceRecordId: article.ArticleId, Capture: proof);
+            new(name, locator, "official_decision", article.PublishedOn, [key], SourceRecordId: article.ArticleId, Capture: proof,
+                WithdrawalAliases: proof is null ? null : ["jorf:decision:" + decisionId, "jorf:person:" + decisionId]);
 
         return [
             new PersonObservation(Evidence(holder, statement), holder, "", article.SubjectName),

@@ -85,7 +85,17 @@ export type Organization = Entity & {
   positions: Position[];
 };
 
+type ParliamentaryFact = {
+  label: string;
+  source: string;
+  personId: string;
+  sourceId: string;
+  sourceReference: string | null;
+};
+
 export type CanonicalEntity = Entity & {
+  declaredProfessions?: ParliamentaryFact[];
+  parliamentaryMandates?: (ParliamentaryFact & { chamberId: string })[];
   producer: string;
   document: string;
   documentUrl: string;
@@ -122,6 +132,7 @@ export type CanonicalRelationship = {
 export type Hearing = { on: string | null };
 
 type CanonicalPosition = {
+  positionKind: string;
   evidenceId: number;
   personId?: string | null;
   personName: string;
