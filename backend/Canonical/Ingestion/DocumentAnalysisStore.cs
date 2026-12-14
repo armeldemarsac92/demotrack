@@ -54,6 +54,15 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
             return new(DocumentAnalysisStartKind.Superseded);
 
+        // bind_document_reading also locks an existing binding on conflict. Take it before
+        // the shared attempt, in the same order as reconversion and withdrawal.
+        if (input.Approval is { } edition)
+            await connection.ExecuteAsync(Command("""
+                SELECT 1 FROM knowledge.document_analysis_binding
+                WHERE input_document_id = @DocumentId AND request_key = 'reading:' || @RequestKey
+                ORDER BY attempt_id FOR UPDATE
+                """, new { edition.DocumentId, claim.RequestKey }));
+
         // A refusal only applies to the exact paid request. A compatible response survives a change of envelope.
         var requestSha256 = request?.ComputeSha256();
         var attempt = await connection.QuerySingleOrDefaultAsync<DocumentAnalysisAttempt>(Command("""
