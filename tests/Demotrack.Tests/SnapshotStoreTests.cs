@@ -168,8 +168,7 @@ public sealed class SnapshotStoreTests
             Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
             Assert.Equal(2, await db.QuerySingleAsync<long>("SELECT revision FROM read_model.graph_edge"));
             Assert.Equal(2, (await client.GetFromJsonAsync<JsonElement>(profile)).GetProperty("revision").GetInt64());
-            Assert.True(await projection.RebuildAsync("directory", default));
-            Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
+            await AssertReplayAsync(db, projection, "directory");
         });
 
     [PostgreSqlFact]
@@ -536,6 +535,7 @@ public sealed class SnapshotStoreTests
             }, default);
             var projection = new IdentityProjection(dataSource);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "dila", result.Revision), default);
+            await AssertReplayAsync(db, projection, "dila");
             var id = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE source_entity_id = 'o'");
             await using var app = await StartApiAsync(dataSource);
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -661,8 +661,9 @@ public sealed class SnapshotStoreTests
             var store = new SnapshotStore(dataSource);
             var result = await store.AcceptAsync(edition, default);
             Assert.Equal("accepted", result.Outcome);
-            await new IdentityProjection(dataSource).ProjectAsync(
-                ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+            var projection = new IdentityProjection(dataSource);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+            await AssertReplayAsync(db, projection, edition.Source);
             var person = await db.QuerySingleAsync<Guid>(
                 "SELECT entity_id FROM read_model.identity WHERE source_entity_id = @key", new { key = $"assemblee:person:{actorId}" });
             var employer = await db.QuerySingleAsync<Guid>("SELECT employer_person_id FROM ingestion.public_parliamentary_collaboration");
@@ -736,6 +737,21 @@ public sealed class SnapshotStoreTests
             using var remainingProof = await http.GetAsync(ProofUrl(remaining));
             Assert.Equal(HttpStatusCode.OK, remainingProof.StatusCode);
         });
+
+    private static async Task AssertReplayAsync(NpgsqlConnection db, IdentityProjection projection, string source)
+    {
+        const string rows = """
+            SELECT i::text FROM read_model.projected_identity i WHERE source = @source
+            UNION ALL SELECT p::text FROM read_model.projected_position p WHERE source = @source
+            UNION ALL SELECT r::text FROM read_model.projected_relationship r WHERE source = @source
+            UNION ALL SELECT e::text FROM read_model.graph_edge e WHERE source = @source
+            ORDER BY 1
+            """;
+        var before = await db.QueryAsync<string>(rows, new { source });
+        Assert.NotEmpty(before);
+        Assert.True(await projection.RebuildAsync(source, default));
+        Assert.Equal(before, await db.QueryAsync<string>(rows, new { source }));
+    }
 
     private static async Task<(Guid First, Guid Second, string Source)> ProjectColleaguesAsync(
         SnapshotStore store, NpgsqlDataSource dataSource, NpgsqlConnection db)
