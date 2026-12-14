@@ -161,15 +161,19 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING;
 
-            SELECT knowledge.reconcile_mandates(ARRAY(
-                SELECT batch.id FROM knowledge.published_revision AS current
-                JOIN ingestion.batch AS batch USING (source, revision)
-                WHERE current.source = @source AND current.visible), @scope, @key);
+            WITH affected AS (
+                SELECT ARRAY(
+                    SELECT id FROM knowledge.maintained_batch WHERE source = @source
+                ) AS batches
+            )
+            SELECT knowledge.refresh_legal_units(batches, NULL, @scope, @key),
+                   knowledge.reconcile_mandates(batches, @scope, @key)
+            FROM affected;
             """, new { source, scope, key }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 
-    private static Task<long> LockSourceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    internal static Task<long> LockSourceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string source, CancellationToken token) =>
         connection.QuerySingleAsync<long>(new CommandDefinition("""
             INSERT INTO ingestion.source (key) VALUES (@source) ON CONFLICT DO NOTHING;

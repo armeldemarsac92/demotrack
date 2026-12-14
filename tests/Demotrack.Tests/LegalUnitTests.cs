@@ -82,18 +82,7 @@ public sealed class LegalUnitTests
             Assert.Equal(unit, registered.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
             Assert.Equal(service, registered.GetProperty("identifierProof").GetProperty("organizationId").GetGuid());
             Assert.Equal("registration", registered.GetProperty("identifierProof").GetProperty("relation").GetString());
-            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(alias))).StatusCode);
-
-            // Replay a previously confirmed decision bound to the two exact observations.
-            await db.ExecuteAsync("""
-                INSERT INTO knowledge.identity_candidate (
-                    claim_observation_id, decision_observation_id, claimant_id, subject_id, reference_id,
-                    rule_version, state, method)
-                SELECT anchor.observation_id, member.observation_id, anchor.entity_id, member.entity_id, @siren,
-                       1, 'confirmed', 'exact_legal_unit_siren'
-                FROM read_model.projected_identity AS anchor, read_model.projected_identity AS member
-                WHERE anchor.entity_id = @unit AND member.entity_id = @alias
-                """, new { unit, alias, siren });
+            // The same registry event also re-examines the declarant's identity.
             var confirmed = await http.GetFromJsonAsync<JsonElement>(Path(alias));
             Assert.Equal("identity", confirmed.GetProperty("identifierProof").GetProperty("relation").GetString());
 
