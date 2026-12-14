@@ -84,10 +84,14 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
     private static ProofReference? ParseReference(string id)
     {
         if (id.Length > 2200 || id.Split(':') is not ["pg1", var kind, var source, var version, var key]
-            || kind is not ("position" or "organization")
-            || !IsSourceKey(source)
-            || !long.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out var revision) || revision <= 0 || version[0] == '0'
+            || !IsSourceKey(source) || !PositiveNumber(version, out var revision)
             || key.Length is < 1 or > MaxEncodedKeyLength || key.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-')))
+            return null;
+
+        long? edgeId = null;
+        if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
+            edgeId = edge;
+        else if (kind is not ("position" or "organization"))
             return null;
 
         try
@@ -97,13 +101,16 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                 return null;
 
             var observationKey = StrictUtf8.GetString(bytes);
-            return observationKey.Contains('\0') ? null : new ProofReference(kind, source, revision, observationKey);
+            return observationKey.Contains('\0') ? null : new ProofReference(kind, source, revision, observationKey, edgeId);
         }
         catch (Exception error) when (error is FormatException or DecoderFallbackException)
         {
             return null;
         }
     }
+
+    private static bool PositiveNumber(string value, out long number) =>
+        long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0 && value[0] != '0';
 
     private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken token)
     {
@@ -239,7 +246,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                    evidence.observed_on::text AS ObservedAt, evidence.locator,
                    evidence.document_references AS References, evidence.assertion_kind AS AssertionKind
             """;
-        var sql = reference.Kind == "position" ? """
+        var sql = reference.EdgeId is not null ? fields + "\n" + VisibleEdge : reference.Kind == "position" ? """
             WITH candidate AS MATERIALIZED (
                 SELECT observation.id, stored.person_id, stored.organization_id
                 FROM ingestion.batch AS batch
@@ -263,6 +270,16 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         return await connection.QuerySingleOrDefaultAsync<DocumentaryEvidence>(
             new CommandDefinition(sql, reference, commandTimeout: 2, cancellationToken: token));
     }
+
+    private const string VisibleEdge = """
+        FROM read_model.graph_proof_key(@EdgeId) AS edge
+        CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.from_id) AS origin
+        CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.to_id) AS destination
+        JOIN read_model.graph_proof_document AS evidence ON evidence.id IN (edge.observation_id, edge.unit_id)
+        JOIN ingestion.document AS document ON (document.source, document.id) = (evidence.source, evidence.document_id)
+        WHERE (evidence.source, evidence.revision, evidence.external_id) = (@Source, @Revision, @ObservationKey)
+          AND origin.entity_id <> destination.entity_id
+        """;
 
     private const string VisibleLegalUnit = """
         FROM candidate AS entry
@@ -353,7 +370,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         public string? SourceReference => Reference("organization", Source, Revision, ObservationKey);
     }
 
-    private sealed record ProofReference(string Kind, string Source, long Revision, string ObservationKey);
+    private sealed record ProofReference(string Kind, string Source, long Revision, string ObservationKey, long? EdgeId);
 
     private sealed record EntityDetail(Guid Id, string Kind, string Name, string Source, string SourceId, long Revision,
         string AssertionKind, string ObservationKey, string SourceRecordId, string Locator, string? ObservedOn,

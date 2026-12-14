@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, Network } from "lucide-react";
-import { entityPath, graphPath, type Decision, type Entity, type Position, type Related } from "@/lib/api";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Network } from "lucide-react";
+import { entityPath, externalLink, graphPath, isCanonicalEntityId, type CanonicalEntity, type Decision, type Entity, type Position, type Related } from "@/lib/api";
 import { displayStatus, formatDate } from "@/lib/format";
 import { Empty, EntityIcon, kindLabels } from "./directory";
 import { EvidenceList } from "./evidence";
@@ -20,7 +20,7 @@ const statusLabels = {
 
 const sectorLabels = { public: "Secteur public", private: "Secteur privé" };
 
-export function ProfileHeader({ entity, showGraph = true }: { entity: Entity; showGraph?: boolean }) {
+export function ProfileHeader({ entity }: { entity: Entity }) {
   return (
     <>
       <Link className="back-link" href={entity.kind === "person" ? "/personnes" : "/annuaire"}><ArrowLeft size={17} aria-hidden="true" /> {entity.kind === "person" ? "Les personnes" : "L’annuaire"}</Link>
@@ -30,9 +30,27 @@ export function ProfileHeader({ entity, showGraph = true }: { entity: Entity; sh
           <h1>{entity.name}</h1>
           {entity.subtitle && <p>{entity.subtitle}</p>}
         </div>
-        {showGraph && <Link className="button button-outline" href={graphPath(entity)}><Network size={18} aria-hidden="true" /> Explorer les liens</Link>}
+        <Link className="button button-outline" href={graphPath(entity)} prefetch={isCanonicalEntityId(entity.id) ? false : undefined}><Network size={18} aria-hidden="true" /> Explorer les liens</Link>
       </header>
     </>
+  );
+}
+
+export function CanonicalProfileSource({ entity }: { entity: CanonicalEntity }) {
+  const documentUrl = externalLink(entity.documentUrl);
+
+  return (
+    <aside className="profile-sidebar">
+      <h2>Source de la fiche</h2>
+      <h3>{documentUrl ? <a className="text-link" href={documentUrl}>{entity.document} <ArrowUpRight size={16} aria-hidden="true" /></a> : entity.document}</h3>
+      <dl className="metadata">
+        <div><dt>Producteur</dt><dd>{entity.producer}</dd></div>
+        {entity.observedOn && <div><dt>Observation</dt><dd>{formatDate(entity.observedOn)}</dd></div>}
+        {entity.documentVersion && <div><dt>Version</dt><dd>{entity.documentVersion}</dd></div>}
+        {entity.license && <div><dt>Licence</dt><dd>{entity.license}</dd></div>}
+        {entity.locator && <div className="metadata-full"><dt>Localisation dans le document</dt><dd>{entity.locator}</dd></div>}
+      </dl>
+    </aside>
   );
 }
 

@@ -7,10 +7,10 @@ export async function proxy(request: NextRequest) {
   if (!endpoint) return NextResponse.next();
 
   // Return the HTTP status before the shared loading boundary starts streaming.
-  const response = await fetchApi(endpoint);
-  await response.body?.cancel();
+  const response = await fetchApi(endpoint).catch(() => undefined);
+  await response?.body?.cancel().catch(() => undefined);
   const headers = { "Cache-Control": "no-store" };
-  if (response.status === 404) {
+  if (response?.status === 404) {
     return NextResponse.rewrite(new URL("/404", request.url), { status: 404, headers });
   }
   return NextResponse.next({ headers });

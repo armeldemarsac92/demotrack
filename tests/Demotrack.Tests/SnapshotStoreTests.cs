@@ -342,6 +342,35 @@ public sealed class SnapshotStoreTests
             Assert.False(remaining.GetProperty("truncated").GetBoolean());
         });
 
+    [PostgreSqlFact]
+    public Task EdgeProofAndItsExactSourceLinkDisappearWithThePosition() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var (first, second, source) = await ProjectColleaguesAsync(store, dataSource, db);
+            var edge = await db.QuerySingleAsync<long>("SELECT edge_id FROM read_model.graph_edge WHERE from_id = @first", new { first });
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var path = $"/api/canonical/graph/edges/{edge}/evidence";
+            var page = await http.GetFromJsonAsync<JsonElement>($"{path}?rootId={first}");
+            var proof = page.GetProperty("proof");
+            Assert.Equal("role", proof.GetProperty("observationKey").GetString());
+            Assert.Equal("page 1", proof.GetProperty("locator").GetString());
+            Assert.Equal(new string('a', 64), proof.GetProperty("documentSha256").GetString());
+            Assert.Empty(page.GetProperty("corroboratingProofs").EnumerateArray());
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"{path}?rootId={second}")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync(path + "?after=notice:-1")).StatusCode);
+
+            var link = $"/api/canonical/sources/pg1:edge-{edge}:{source}:1:cm9sZQ";
+            var piece = await http.GetFromJsonAsync<JsonElement>(link);
+            Assert.Equal(proof.GetProperty("documentVersion").GetString(), piece.GetProperty("version").GetString());
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(link.Replace("cm9sZQ", "c2Vjb25k"))).StatusCode);
+
+            await store.WithdrawAsync(source, "observation", "role", default);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(path)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(link)).StatusCode);
+        });
+
     private static async Task<(Guid First, Guid Second, string Source)> ProjectColleaguesAsync(
         SnapshotStore store, NpgsqlDataSource dataSource, NpgsqlConnection db)
     {

@@ -64,16 +64,16 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <ul>{evidence.references.map((reference) => <li key={reference}><SourceLink value={reference} /></li>)}</ul>
       </div>}
       {permalink && evidence.publicReference !== false && (
-        <Link className="text-link" href={sourcePath(evidence.id)}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>
+        <Link className="text-link" href={sourcePath(evidence.id)} prefetch={evidence.id.startsWith("pg1:edge-") ? false : undefined}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>
       )}
     </>
   );
 }
 
-export function EvidenceList({ sources, label }: { sources: Evidence[]; label?: string }) {
+export function EvidenceList({ sources, label, open }: { sources: Evidence[]; label?: string; open?: boolean }) {
   if (sources.length === 0) return <p className="muted note">Aucune référence associée.</p>;
   return (
-    <details className="evidence">
+    <details className="evidence" open={open}>
       <summary>
         <FileText size={17} aria-hidden="true" />
         {label || (sources.length === 1 ? "Voir la preuve" : `Voir les ${formatNumber(sources.length)} preuves`)}
