@@ -318,6 +318,30 @@ public sealed class SnapshotStoreTests
             Assert.Empty(missing.GetProperty("edges").EnumerateArray());
         });
 
+    [PostgreSqlFact]
+    public Task CommonOfficeNeedsBothColleaguesToHaveAVisiblePosition() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var (first, second, source) = await ProjectColleaguesAsync(store, dataSource, db);
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var path = $"/api/canonical/graph/common?leftId={first}&rightId={second}&maxEdges=2";
+            var page = await http.GetFromJsonAsync<JsonElement>(path + "&direction=outgoing");
+            var item = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.False(page.GetProperty("truncated").GetBoolean());
+            Assert.Equal("Service", item.GetProperty("node").GetProperty("name").GetString());
+            Assert.Equal(first, Assert.Single(item.GetProperty("leftEdges").EnumerateArray()).GetProperty("from").GetProperty("id").GetGuid());
+            Assert.Equal(second, Assert.Single(item.GetProperty("rightEdges").EnumerateArray()).GetProperty("from").GetProperty("id").GetGuid());
+
+            var reverse = await http.GetFromJsonAsync<JsonElement>(path + "&direction=incoming");
+            Assert.Empty(reverse.GetProperty("items").EnumerateArray());
+            await store.WithdrawAsync(source, "observation", "second", default);
+            var remaining = await http.GetFromJsonAsync<JsonElement>(path);
+            Assert.Empty(remaining.GetProperty("items").EnumerateArray());
+            Assert.False(remaining.GetProperty("truncated").GetBoolean());
+        });
+
     private static async Task<(Guid First, Guid Second, string Source)> ProjectColleaguesAsync(
         SnapshotStore store, NpgsqlDataSource dataSource, NpgsqlConnection db)
     {
