@@ -14,7 +14,7 @@ internal sealed record PositionVerification(int Index, int[] Passages, string Na
         if (proposed.N <= 0 || proposed.N > raw.Count || proposed.Nature != Nature || proposed.Modalite != "affirme")
             return false;
 
-        var citations = raw[proposed.N - 1].Citations;
+        var citations = proposed.Citations(raw);
         var approvedPassages = Passages.ToHashSet();
         if (approvedPassages.Count != Passages.Length || citations is not { Length: > 0 } ||
             citations.Any(c => c is null || c.Passage <= 0 || c.Passage > passages.Count ||

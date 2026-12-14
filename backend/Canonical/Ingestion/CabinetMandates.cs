@@ -7,9 +7,11 @@ namespace Demotrack.Canonical.Ingestion;
 internal static partial class CabinetMandates
 {
     // One decoding of the archived article. Retain the wording behind the matching keys.
-    public static Observation[] Appointment(JorfCabinetArticle article)
+    public static Observation[] Appointment(JorfCabinetArticle article, DocumentApproval? capture = null,
+        string? decisionId = null)
     {
-        if (article.Read() is not { } act)
+        if ((capture is null) != (decisionId is null) || decisionId is not null && string.IsNullOrWhiteSpace(decisionId) ||
+            article.Read() is not { } act)
             return [];
 
         var office = act.AuthorityRole[3..];
@@ -27,8 +29,18 @@ internal static partial class CabinetMandates
             .Where(s => s is not null));
         var authority = string.Join('\n', article.Title, article.AuthorityLocator, article.AuthorityExcerpt,
             article.SignatureLocator, article.SignatureExcerpt);
+        CapturedStatement? proof = null;
+        if (capture is not null)
+        {
+            // The archive supplies the visa and signature. Match the article to its own numbered passages.
+            List<RawCitation> citations = [new(1, article.Title), new(act.Segment + 1, article.Excerpt)];
+            if (article.ContextExcerpt is { } heading)
+                citations.Add(new(act.HeadingSegment + 1, heading));
+            proof = new(capture, ["document:" + article.ArticleId, "document:" + article.TextId],
+                citations.ToArray(), ["jorf:decision:" + decisionId, "jorf:person:" + decisionId]);
+        }
         ObservationEvidence Evidence(string name, string locator) =>
-            new(name, locator, "official_decision", article.PublishedOn, [key], SourceRecordId: article.ArticleId);
+            new(name, locator, "official_decision", article.PublishedOn, [key], SourceRecordId: article.ArticleId, Capture: proof);
 
         return [
             new PersonObservation(Evidence(holder, statement), holder, "", article.SubjectName),

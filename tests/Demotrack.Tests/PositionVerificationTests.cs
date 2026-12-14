@@ -26,6 +26,29 @@ public sealed class PositionVerificationTests
     }
 
     [Fact]
+    public void ASharedHeadingCanDocumentTheOrganizationAndDateButCannotSupplyAnotherHolder()
+    {
+        string[] lines = [$"Nominations au {Organization} à compter du 14 mars 2024.", $"{Holder}, {Title}.",
+            "Camille Témoin, secrétaire."];
+        RawFact[] raw = lines.Select((line, i) => new RawFact(line, [new(i + 1, line)])).ToArray();
+        var proposal = new NormalizedFact(2, "nomination", "affirme", Holder, Title, Organization,
+            new("14 mars 2024", "2024-03-14"), Appuis: [1]);
+        var approval = new PositionVerification(1, [1, 2], "nomination", Title, Organization, "2024-03-14");
+        var facts = DocumentNormalization.Check([proposal, proposal with { Appuis = [1, 1, 2] }], raw);
+
+        Assert.Single(facts);
+        Assert.True(approval.Matches(Holder, "official_decision", facts, raw, lines));
+        Assert.False((approval with { Passages = [2] }).Matches(Holder, "official_decision", facts, raw, lines));
+        var unrelated = proposal with { Appuis = [1, 3], Titulaire = "Camille Témoin", Fonction = "secrétaire", Debut = proposal.Date, Fin = proposal.Date };
+        var checkedFact = Assert.Single(DocumentNormalization.Check([unrelated], raw));
+        Assert.Null(checkedFact.Titulaire);
+        Assert.Null(checkedFact.Fonction);
+        Assert.Null(checkedFact.Debut);
+        Assert.Null(checkedFact.Fin);
+        Assert.Empty(DocumentNormalization.Check([proposal with { Appuis = [4] }], raw));
+    }
+
+    [Fact]
     public void ApprovedDatesMustUseTheBoundsOfTheAssertionAndMatchADayInTheQuote()
     {
         var quote = $"{Holder}, {Title} du {Organization}. Effet le 14 mars 2024. Exercice du 15 mars 2024 au 30 avril 2024.";

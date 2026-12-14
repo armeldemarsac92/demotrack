@@ -28,7 +28,7 @@ public sealed class JorfCabinetAppointmentTests
         }
 
         Assert.Equal(new JorfCabinetAppointment("conseillère sociale", $"La {Office}",
-            "ministre déléguée chargée de la formation", "Alix Blanc", 2), article.Read());
+            "ministre déléguée chargée de la formation", "Alix Blanc", 2, collective ? 1 : 0), article.Read());
     }
 
     [Fact]

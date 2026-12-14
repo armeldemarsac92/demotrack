@@ -14,9 +14,13 @@ internal sealed record ObservationSnapshot(
     public const int ContractVersion = 1;
 }
 
+internal sealed record CapturedStatement(Ingestion.DocumentApproval Approval, string[] References,
+    Ingestion.RawCitation[] Citations, string[] WithdrawalAliases);
+
 internal sealed record ObservationEvidence(
     string ExternalId, string Locator, string AssertionKind, DateOnly? ObservedOn,
-    IReadOnlyList<string> References, bool IsPublic = true, string? SourceRecordId = null);
+    IReadOnlyList<string> References, bool IsPublic = true, string? SourceRecordId = null,
+    CapturedStatement? Capture = null);
 
 internal abstract record Observation(ObservationEvidence Evidence);
 

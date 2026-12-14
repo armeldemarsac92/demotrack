@@ -12,7 +12,8 @@ internal sealed record JorfCabinetArticle(
     internal JorfCabinetAppointment? Read() => JorfConnector.ReadCabinetAppointment(this);
 }
 
-internal sealed record JorfCabinetAppointment(string Role, string AuthorityRole, string Portfolio, string Signatory, int Segment);
+internal sealed record JorfCabinetAppointment(string Role, string AuthorityRole, string Portfolio, string Signatory, int Segment,
+    int HeadingSegment);
 
 internal sealed partial class JorfConnector
 {
@@ -39,7 +40,7 @@ internal sealed partial class JorfConnector
             || article.Excerpt is not { Length: > 0 and <= 700 } || article.ContextExcerpt is { Length: > 700 }
             || article.AuthorityExcerpt is not { Length: > 0 and <= 700 }
             || article.SignatureExcerpt is not { Length: > 0 and <= 300 }
-            || string.IsNullOrWhiteSpace(article.SubjectName) || !CabinetLocatorsMatch(article, out var segment))
+            || string.IsNullOrWhiteSpace(article.SubjectName) || !CabinetLocatorsMatch(article, out var segment, out var headingSegment))
             return null;
 
         var title = CabinetTitle().Match(CabinetLine(article.Title));
@@ -107,12 +108,12 @@ internal sealed partial class JorfConnector
             && CabinetDateMention().Count(statement) <= 1 && !CabinetDateMention().IsMatch(role)
             && !OtherCabinetSubject().IsMatch(role) && !CabinetAssignment().IsMatch(role)
             && !CabinetCompetingJob().IsMatch(role) && !CabinetCondition().IsMatch(statement)
-            ? new JorfCabinetAppointment(role, authorityRole, portfolio, signatory.Value, segment) : null;
+            ? new JorfCabinetAppointment(role, authorityRole, portfolio, signatory.Value, segment, headingSegment) : null;
     }
 
-    private static bool CabinetLocatorsMatch(JorfCabinetArticle article, out int lineSegment)
+    private static bool CabinetLocatorsMatch(JorfCabinetArticle article, out int lineSegment, out int headingSegment)
     {
-        lineSegment = 0;
+        lineSegment = headingSegment = 0;
         var line = CabinetArticleLocator().Match(article.Locator ?? "");
         var visa = CabinetVisaLocator().Match(article.AuthorityLocator ?? "");
         if (!line.Success || !visa.Success || line.Groups["fileId"].Value != article.ArticleId
@@ -128,7 +129,7 @@ internal sealed partial class JorfConnector
         var context = CabinetArticleLocator().Match(article.ContextLocator ?? "");
         return context.Success && context.Groups["path"].Value == line.Groups["path"].Value
             && context.Groups["articleId"].Value == article.ArticleId
-            && int.TryParse(context.Groups["segment"].ValueSpan, out var headingSegment) && headingSegment < lineSegment;
+            && int.TryParse(context.Groups["segment"].ValueSpan, out headingSegment) && headingSegment < lineSegment;
     }
 
     private static string? ReadCabinetPortfolio(string office, bool feminine)
