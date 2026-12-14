@@ -30,7 +30,8 @@ internal static class CanonicalOutputCache
         if (host is null || host.Contains(','))
             return;
 
-        app.UseWhen(context => context.Request.Path.StartsWithSegments("/api/canonical/entities") &&
+        app.UseWhen(context => (context.Request.Path.StartsWithSegments("/api/canonical/entities") ||
+            context.Request.Path.StartsWithSegments("/api/canonical/graph")) &&
             HttpMethods.IsGet(context.Request.Method) && context.Request.Query.All(entry => entry.Value.Count <= 1), branch =>
         {
             branch.Use(async (context, next) =>

@@ -1,0 +1,250 @@
+using System.Data;
+using System.Globalization;
+using Dapper;
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken deadline)
+{
+    internal static void Map(RouteGroupBuilder routes) =>
+        routes.MapGet("/graph/{id:guid}/neighbors", NeighborsAsync);
+
+    private static Task<IResult> NeighborsAsync(Guid id, long? after, int? limit, string? view,
+        [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        var filter = filters.Parse();
+        if (filter is null || after is < 0 || limit is < 1 or > 100 || view is not (null or "summary"))
+            return Task.FromResult(Results.BadRequest());
+
+        return ReadAsync(dataSource, token, async graph =>
+        {
+            var root = await graph.ResolveAsync(id);
+            if (root is null)
+                return Results.NotFound();
+
+            var size = limit ?? 25;
+            var links = await graph.LinksAsync(root, filter, after ?? 0, size + 1);
+            long? next = links.Count > size ? links[size - 1].EdgeId : null;
+            var items = await graph.SummariesAsync(links.Take(size).ToArray());
+            return Results.Ok(new { requestedId = id, root, items, next, truncated = next.HasValue });
+        });
+    }
+
+    private static async Task<IResult> ReadAsync(NpgsqlDataSource dataSource, CancellationToken token,
+        Func<CanonicalGraph, Task<IResult>> read)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            await using var connection = await dataSource.OpenConnectionAsync(deadline.Token);
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, deadline.Token);
+            var graph = new CanonicalGraph(connection, transaction, deadline.Token);
+            await connection.ExecuteAsync(graph.Query("SET TRANSACTION READ ONLY; SET LOCAL jit = off"));
+            var result = await read(graph);
+            await transaction.CommitAsync(deadline.Token);
+            return result;
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (NpgsqlException error) when (!token.IsCancellationRequested &&
+            (error.InnerException is TimeoutException || error is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled }))
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private CommandDefinition Query(string sql, object? parameters = null) =>
+        new(sql, parameters, transaction, commandTimeout: 2, cancellationToken: deadline);
+
+    private Task<Node?> ResolveAsync(Guid id) =>
+        connection.QuerySingleOrDefaultAsync<Node>(Query("""
+            SELECT entity_id AS Id, kind, display_name AS Name FROM read_model.resolve_public_graph_node(@id)
+            """, new { id }));
+
+    private async Task<List<Link>> LinksAsync(Node root, Filter filter, long after, int limit)
+    {
+        var query = filter.Direction switch
+        {
+            "outgoing" => Outgoing,
+            "incoming" => Incoming,
+            _ => Both
+        };
+        return (await connection.QueryAsync<Link>(Query(query, new
+        {
+            root.Id,
+            root.Kind,
+            after,
+            limit,
+            filter.RelationshipType,
+            filter.NeighborKind,
+            FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+        }))).AsList();
+    }
+
+    // Keep the index ordered by edge id on each side. Apply the same
+    // eligibility and period checks before each limit, including the witness.
+    private static string SelectLinks(string branches) => $$"""
+        SELECT DISTINCT ON (candidate.EdgeId) candidate.*
+        FROM read_model.graph_incidence(@Id, @Kind, @after) AS scope
+        CROSS JOIN LATERAL unnest(scope.members) AS member(id)
+        CROSS JOIN LATERAL (
+            {{branches}}
+        ) AS candidate
+        ORDER BY candidate.EdgeId, candidate.ToId, candidate.FromId
+        LIMIT @limit
+        """;
+
+    private static string Incident(bool outgoing, bool related = false, bool additional = false)
+    {
+        var local = outgoing ? "from_id" : "to_id";
+        var other = outgoing ? "to_id" : "from_id";
+        var source = related
+            ? $"read_model.graph_related_edges(member.id, {(outgoing ? "true" : "false")}, @after, coalesce(@RelationshipType, ''))"
+            : "read_model.graph_relation";
+        var type = related ? "edge.relationship_type" : "edge.public_type";
+        var match = additional ? "member.id = @Id AND edge.edge_id = ANY(scope.additional)" : $"edge.{local} = member.id";
+        if (related)
+            match += """
+                 AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = edge.observation_id)
+                 AND NOT EXISTS (
+                     SELECT FROM ingestion.observation_document AS linked
+                     JOIN ingestion.withdrawn_document AS withdrawn ON withdrawn.id = linked.document_id
+                     WHERE linked.observation_id = edge.observation_id)
+                """;
+        return $$"""
+            (SELECT edge.edge_id AS EdgeId, {{(outgoing ? "@Id" : "neighbor.entity_id")}} AS FromId,
+                    {{(outgoing ? "neighbor.entity_id" : "@Id")}} AS ToId, {{type}} AS RelationshipType
+             FROM {{source}} AS edge
+             CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.{{other}}) AS neighbor
+             WHERE {{match}} AND edge.edge_id > @after
+               {{(related ? "" : "AND (edge.edge_id <> ALL(scope.hidden) OR NOT edge.corroborates)")}}
+               AND neighbor.entity_id <> @Id
+               AND (@RelationshipType::text IS NULL OR {{type}} = @RelationshipType)
+               AND (@NeighborKind::text IS NULL OR neighbor.kind = @NeighborKind)
+               AND ((@FromDate::date IS NULL AND @ToDate::date IS NULL)
+                    OR (coalesce(edge.effective_from, edge.effective_to, edge.observed_on) IS NOT NULL
+                        AND NOT EXISTS (
+                            SELECT FROM read_model.graph_position_time AS dates
+                            WHERE edge.fact_kind = 'position' AND dates.observation_id = edge.observation_id
+                              AND dates.temporal_conflict
+                        )))
+               AND (@ToDate::date IS NULL OR coalesce(edge.effective_from,
+                    CASE WHEN edge.effective_to IS NULL THEN edge.observed_on END, '-infinity'::date) <= @ToDate::date)
+               AND (@FromDate::date IS NULL OR coalesce(
+                    CASE edge.effective_to_precision
+                        WHEN 'year' THEN (date_trunc('year', edge.effective_to) + interval '1 year - 1 day')::date
+                        WHEN 'month' THEN (date_trunc('month', edge.effective_to) + interval '1 month - 1 day')::date
+                        ELSE edge.effective_to
+                    END, CASE WHEN edge.effective_from IS NULL THEN edge.observed_on END, 'infinity'::date) >= @FromDate::date)
+             ORDER BY edge.edge_id LIMIT @limit)
+            """;
+    }
+
+    private static readonly string FromEdges = Incident(true) + "\nUNION ALL\n" + Incident(true, related: true);
+    private static readonly string ToEdges = Incident(false) + "\nUNION ALL\n" + Incident(false, related: true)
+        + "\nUNION ALL\n" + Incident(false, additional: true);
+    private static readonly string Outgoing = SelectLinks(FromEdges);
+    private static readonly string Incoming = SelectLinks(ToEdges);
+    private static readonly string Both = SelectLinks(FromEdges + "\nUNION ALL\n" + ToEdges);
+
+    private async Task<Edge[]> SummariesAsync(Link[] links)
+    {
+        if (links.Length == 0)
+            return [];
+
+        var rows = await connection.QueryAsync<Description>(Query("""
+            SELECT edge.edge_id AS EdgeId,
+                   origin.kind AS FromKind, origin.display_name AS FromName,
+                   target.kind AS ToKind, target.display_name AS ToName,
+                   edge.title, edge.observed_on::text AS ObservedOn,
+                   CASE edge.effective_from_precision
+                       WHEN 'year' THEN to_char(edge.effective_from, 'YYYY')
+                       WHEN 'month' THEN to_char(edge.effective_from, 'YYYY-MM')
+                       WHEN 'second' THEN edge.effective_from::text || 'T' || right(detail.effective_from_raw, 8)
+                       ELSE edge.effective_from::text END AS EffectiveFrom,
+                   CASE edge.effective_to_precision
+                       WHEN 'year' THEN to_char(edge.effective_to, 'YYYY')
+                       WHEN 'month' THEN to_char(edge.effective_to, 'YYYY-MM')
+                       WHEN 'second' THEN edge.effective_to::text || 'T' || right(detail.effective_to_raw, 8)
+                       ELSE edge.effective_to::text END AS EffectiveTo,
+                   edge.effective_from_precision AS EffectiveFromPrecision, edge.effective_to_precision AS EffectiveToPrecision,
+                   coalesce(detail.temporal_conflict, false) AS TemporalConflict
+            FROM unnest(@ids::bigint[], @origins::uuid[], @targets::uuid[]) AS link(id, origin, target)
+            JOIN read_model.graph_descriptions(@ids) AS edge ON edge.edge_id = link.id
+            JOIN read_model.projected_identity AS origin ON origin.entity_id = link.origin
+            JOIN read_model.projected_identity AS target ON target.entity_id = link.target
+            LEFT JOIN read_model.graph_position_time AS detail
+                ON edge.fact_kind = 'position' AND detail.observation_id = edge.observation_id
+            """, new
+        {
+            ids = links.Select(link => link.EdgeId).ToArray(),
+            origins = links.Select(link => link.FromId).ToArray(),
+            targets = links.Select(link => link.ToId).ToArray()
+        }));
+        var byId = rows.ToDictionary(row => row.EdgeId);
+        return links.Select(link =>
+        {
+            var row = byId[link.EdgeId];
+            return new Edge(link.EdgeId, new(link.FromId, row.FromKind, row.FromName), new(link.ToId, row.ToKind, row.ToName),
+                link.RelationshipType, new(row.Title, row.ObservedOn, row.EffectiveFrom, row.EffectiveTo,
+                    row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict));
+        }).ToArray();
+    }
+
+    private sealed record Description(long EdgeId, string FromKind, string FromName, string ToKind, string ToName,
+        string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
+        string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
+
+    private sealed record Node(Guid Id, string Kind, string Name);
+    private sealed record Link(long EdgeId, Guid FromId, Guid ToId, string RelationshipType);
+    private sealed record Edge(long EdgeId, Node From, Node To, string RelationshipType, Dates Summary);
+    private sealed record Dates(string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
+        string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
+    private sealed record Filter(string Direction, string? RelationshipType, string? NeighborKind, DateOnly? From, DateOnly? To);
+
+    private sealed class GraphFilters
+    {
+        [FromQuery(Name = "direction")]
+        public string? Direction { get; init; }
+        [FromQuery(Name = "relationshipType")]
+        public string? RelationshipType { get; init; }
+        [FromQuery(Name = "neighborKind")]
+        public string? NeighborKind { get; init; }
+        [FromQuery(Name = "from")]
+        public string? From { get; init; }
+        [FromQuery(Name = "to")]
+        public string? To { get; init; }
+
+        public Filter? Parse()
+        {
+            if (Direction is not (null or "both" or "incoming" or "outgoing") ||
+                NeighborKind is not (null or "person" or "organization") ||
+                (RelationshipType is { } type && (type.Length is < 1 or > 80 ||
+                    type.Any(value => !char.IsAsciiLetterOrDigit(value) && value is not ('_' or '-')))))
+                return null;
+
+            if (!TryParseDate(From, out var from) || !TryParseDate(To, out var to) || from > to)
+                return null;
+
+            return new(Direction ?? "both", RelationshipType, NeighborKind, from, to);
+        }
+
+        private static bool TryParseDate(string? value, out DateOnly? date)
+        {
+            date = null;
+            if (value is null)
+                return true;
+            if (!DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                return false;
+
+            date = parsed;
+            return true;
+        }
+    }
+}
