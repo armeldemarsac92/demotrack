@@ -1,9 +1,10 @@
-import { getApi, type Entity, type Evidence, type Kind, withQuery } from "@/lib/api";
+import { getApi, type Entity, type Evidence, type Hearing, type Kind, withQuery } from "@/lib/api";
 import { normalizeStatus } from "@/lib/format";
 
 export type CanonicalGraphSummary = {
   title: string | null;
   assertionKind?: string;
+  hearing?: Hearing;
   observedOn: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
