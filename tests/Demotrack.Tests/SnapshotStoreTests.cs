@@ -93,6 +93,12 @@ public sealed class SnapshotStoreTests
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
             await db.ExecuteAsync("ALTER TABLE events.consumer_receipts DROP CONSTRAINT refuse_receipt");
 
+            // The newer edition has been accepted but its failed delivery has not published it yet.
+            await projection.ProjectAsync(late, token, 0);
+            Assert.Empty(await db.QueryAsync<long>("SELECT revision FROM read_model.position"));
+            Assert.Null(await db.QuerySingleAsync<long?>(
+                "SELECT applied_projection_generation FROM events.consumer_receipts WHERE event_id = @EventId", new { late.EventId }));
+
             await using var services = new ServiceCollection()
                 .AddSingleton(projection)
                 .AddMassTransitTestHarness(bus => bus.AddConsumer<ObservationBatchConsumer>())
@@ -121,8 +127,6 @@ public sealed class SnapshotStoreTests
                 JOIN read_model.graph_edge e ON e.xmin = r.xmin AND e.observation_id = p.observation_id
                 WHERE r.event_id = @EventId AND r.consumer_name = @ConsumerName AND o.status = 'published'
                 """, new { message.EventId, IdentityProjection.ConsumerName }));
-            Assert.Null(await db.QuerySingleAsync<long?>(
-                "SELECT applied_projection_generation FROM events.consumer_receipts WHERE event_id = @EventId", new { late.EventId }));
         });
 
     [PostgreSqlFact]
@@ -138,6 +142,14 @@ public sealed class SnapshotStoreTests
 
             var next = await store.AcceptAsync(Edition(2, 'b'), default);
             Assert.Empty(await db.QueryAsync<long>(visibleEdge));
+
+            // A newer document in a separate scope does not replace the complete edition.
+            await using (var transaction = await db.BeginTransactionAsync())
+            {
+                var document = await SnapshotStore.AcceptAsync(db, transaction, Edition(3, 'c'), "appendix", null, default);
+                Assert.Equal("accepted", document.Outcome);
+                await transaction.CommitAsync();
+            }
             await projection.ProjectAsync(ObservationBatchAccepted.Create(next.BatchId!.Value, "directory", 2), default);
             Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
             Assert.Equal(2, await db.QuerySingleAsync<long>("SELECT revision FROM read_model.graph_edge"));
