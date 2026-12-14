@@ -87,13 +87,15 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             SELECT id AS "ImportId", source AS "Source", revision AS "Revision", scope AS "Scope"
             FROM knowledge.maintained_batch WHERE source = @source
             """, new { source }, transaction, cancellationToken: token))).AsList();
-        if (editions.Count == 0)
-            return false;
+        if (editions.Count != 0)
+            await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + PublishSnapshot, editions,
+                transaction, cancellationToken: token));
 
-        await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + PublishSnapshot, editions,
-            transaction, cancellationToken: token));
+        // A citation can join two scopes. Validate it once against the final projection, under the same lock.
+        var citations = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT knowledge.rebuild_document_citations(@source)", new { source }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
-        return true;
+        return editions.Count != 0 || citations;
     }
 
     private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope)
