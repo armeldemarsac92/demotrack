@@ -16,7 +16,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         {
             var outcome = await ProcessNextAsync(stoppingToken);
             if (outcome is null or "provider-error")
-                await Task.Delay(TimeSpan.FromSeconds(5), clock, stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(outcome is null ? 1 : 5), clock, stoppingToken);
         }
     }
 
