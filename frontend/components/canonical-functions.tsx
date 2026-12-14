@@ -34,11 +34,12 @@ export async function CanonicalFunctions({ id, path, kind = "organization", afte
           {page.items.map((position) => {
             const documentUrl = externalLink(position.documentUrl);
             const declared = position.assertionKind === "declaration";
+            const hearing = position.hearing;
             const organizationPath = position.organizationId && entityPath({ kind: "organization", id: position.organizationId });
             return (
               <li key={position.evidenceId}>
                 <div className="position-tags">
-                  <span className="tag">{declared ? "Fonction déclarée" : displayStatus(position.temporalStatus, temporalStatusLabels)}</span>
+                  <span className="tag">{hearing ? "Affiliation citée en audition" : declared ? "Fonction déclarée" : displayStatus(position.temporalStatus, temporalStatusLabels)}</span>
                 </div>
                 <h3>{position.title}</h3>
                 {kind === "organization" && <p>{position.personName}</p>}
@@ -46,9 +47,15 @@ export async function CanonicalFunctions({ id, path, kind = "organization", afte
                   <p>{organizationPath ? <Link className="text-link" href={organizationPath} prefetch={false}>{position.organizationName}</Link> : position.organizationName}</p>
                 )}
                 <dl className="position-dates">
-                  <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd>{formatDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd></div>
-                  <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd>{formatDate(position.effectiveTo, position.effectiveToPrecision)}</dd></div>
-                  <div><dt>Observation</dt><dd>{formatDate(position.observedOn)}</dd></div>
+                  {hearing ? (
+                    <div><dt>Date de l’audition</dt><dd>{formatDate(hearing.on)}</dd></div>
+                  ) : (
+                    <>
+                      <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd>{formatDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd></div>
+                      <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd>{formatDate(position.effectiveTo, position.effectiveToPrecision)}</dd></div>
+                      <div><dt>Observation</dt><dd>{formatDate(position.observedOn)}</dd></div>
+                    </>
+                  )}
                 </dl>
                 {position.sourceReference ? (
                   <p><Link className="text-link" href={sourcePath(position.sourceReference)} prefetch={false}>{position.document}</Link></p>

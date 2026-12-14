@@ -1,11 +1,14 @@
 using System.Data;
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Serialization;
 using Dapper;
 using Microsoft.AspNetCore.WebUtilities;
 using Npgsql;
 
 namespace Demotrack.Canonical;
+
+internal sealed record Hearing(string? On);
 
 internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
 {
@@ -229,9 +232,11 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                    document.sha256 AS DocumentSha256, document.license, evidence.document_references AS OtherReferences,
                    person.display_name AS PersonName, organization.display_name AS OrganizationName,
                    support.source AS SupportingSource, support.revision AS SupportingRevision,
-                   support.external_id AS SupportingObservationKey
+                   support.external_id AS SupportingObservationKey,
+                   hearing.observation_id IS NOT NULL AS IsHearing, hearing.hearing_on::text AS HearingOn
             FROM read_model.projected_position AS position
             JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
+            LEFT JOIN read_model.hearing ON hearing.observation_id = position.observation_id
             """ + "\n" + PositionEvidence + "\n" + """
             LEFT JOIN LATERAL (
                 SELECT witness.source, witness.revision, witness.external_id
@@ -393,8 +398,11 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
         string Source, long Revision, string AssertionKind, string ObservationKey, string Locator, string Producer, string Document,
         string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,
         Array OtherReferences, string PersonName, string? OrganizationName, string? SupportingSource,
-        long? SupportingRevision, string? SupportingObservationKey)
+        long? SupportingRevision, string? SupportingObservationKey,
+        [property: JsonIgnore] bool IsHearing, [property: JsonIgnore] string? HearingOn)
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Hearing? Hearing => IsHearing ? new(HearingOn) : null;
         public string? SourceReference => Reference("position", Source, Revision, ObservationKey);
         public string? SupportingSourceReference =>
             SupportingSource is not null && SupportingRevision is { } revision && SupportingObservationKey is not null

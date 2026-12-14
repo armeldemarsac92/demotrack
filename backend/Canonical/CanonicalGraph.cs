@@ -383,13 +383,15 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
                    origin.kind AS FromKind, origin.display_name AS FromName,
                    target.kind AS ToKind, target.display_name AS ToName,
                    edge.title, edge.observed_on::text AS ObservedOn,
-                   proof.assertion_kind AS AssertionKind, {{DateBounds}}
+                   proof.assertion_kind AS AssertionKind, {{DateBounds}},
+                   hearing.observation_id IS NOT NULL AS IsHearing, hearing.hearing_on::text AS HearingOn
             FROM unnest(@ids::bigint[], @origins::uuid[], @targets::uuid[]) AS link(id, origin, target)
             JOIN read_model.graph_descriptions(@ids) AS edge ON edge.edge_id = link.id
             JOIN read_model.projected_identity AS origin ON origin.entity_id = link.origin
             JOIN read_model.projected_identity AS target ON target.entity_id = link.target
             LEFT JOIN ingestion.observation AS proof
                 ON edge.fact_kind = 'position' AND proof.id = edge.observation_id AND proof.assertion_kind = 'declaration'
+            LEFT JOIN read_model.hearing ON edge.fact_kind = 'position' AND hearing.observation_id = edge.observation_id
             LEFT JOIN read_model.graph_position_time AS detail
                 ON edge.fact_kind = 'position' AND detail.observation_id = edge.observation_id
             """, new
@@ -404,13 +406,14 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             var row = byId[link.EdgeId];
             return new Edge(link.EdgeId, new(link.FromId, row.FromKind, row.FromName), new(link.ToId, row.ToKind, row.ToName),
                 link.RelationshipType, new(row.Title, row.ObservedOn, row.EffectiveFrom, row.EffectiveTo,
-                    row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict, row.AssertionKind));
+                    row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict, row.AssertionKind,
+                    row.IsHearing ? new Hearing(row.HearingOn) : null));
         }).ToArray();
     }
 
     private sealed record Description(long EdgeId, string FromKind, string FromName, string ToKind, string ToName,
         string? Title, string? ObservedOn, string? AssertionKind, string? EffectiveFrom, string? EffectiveTo,
-        string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
+        string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict, bool IsHearing, string? HearingOn);
 
     private sealed record Node(Guid Id, string Kind, string Name);
     private sealed record Link(Guid RootId, long EdgeId, Guid FromId, Guid ToId, string NeighborKind, string RelationshipType)
@@ -426,7 +429,8 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
 
     private sealed record Dates(string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AssertionKind);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AssertionKind,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Hearing? Hearing);
     private sealed record Filter(string Direction, string? RelationshipType, string? NeighborKind, DateOnly? From, DateOnly? To);
 
     private sealed class GraphFilters

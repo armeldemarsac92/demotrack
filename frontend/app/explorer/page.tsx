@@ -57,9 +57,10 @@ async function canonicalNeighborhood(id: string, type?: Kind, from?: string, to?
 
   const neighbors = graph.items.map(({ edgeId, from, to, relationshipType, summary }): Neighbor => {
     const outgoing = from.id === graph.root.id;
-    const label = summary.assertionKind === "declaration" && (relationshipType === "HOLDS_OFFICE_AT" || relationshipType === "HOLDS_POSITION_AT")
-      ? "Fonction déclarée"
-      : canonicalRelationLabels[relationshipType] ?? "Lien documenté";
+    const declared = summary.assertionKind === "declaration" && (relationshipType === "HOLDS_OFFICE_AT" || relationshipType === "HOLDS_POSITION_AT");
+    const label = summary.hearing
+      ? "Affiliation citée en audition"
+      : declared ? "Fonction déclarée" : canonicalRelationLabels[relationshipType] ?? "Lien documenté";
     return { edgeId, entity: outgoing ? to : from, outgoing, label, summary };
   });
   return { root: graph.root, neighbors, next: graph.next };
@@ -89,7 +90,8 @@ async function legacyNeighborhood(kind: Kind, id: string, type?: Kind, from?: st
 }
 
 function RelationSummary({ summary }: { summary: CanonicalGraphSummary }) {
-  const dates = [
+  const hearing = summary.hearing;
+  const dates = hearing ? `Date de l’audition · ${formatDate(hearing.on)}` : [
     summary.effectiveFrom && `Début ${formatDate(summary.effectiveFrom, summary.effectiveFromPrecision)}`,
     summary.effectiveTo && `Fin ${formatDate(summary.effectiveTo, summary.effectiveToPrecision)}`,
     summary.observedOn && `Observé le ${formatDate(summary.observedOn)}`,
@@ -98,7 +100,7 @@ function RelationSummary({ summary }: { summary: CanonicalGraphSummary }) {
   return <>
     {summary.title && <p className="graph-note">{summary.title}</p>}
     {dates && <p className="graph-note">{dates}</p>}
-    {summary.temporalConflict && <p className="graph-note">Les dates déclarées sont contradictoires.</p>}
+    {!hearing && summary.temporalConflict && <p className="graph-note">Les dates déclarées sont contradictoires.</p>}
   </>;
 }
 
@@ -211,7 +213,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
                         Les sources de cette relation sont temporairement indisponibles. <a className="text-link" href={relationPath(neighbor.edgeId, evidenceAfter)}>Réessayer</a>
                       </p>
                     ) : <p className="graph-note">
-                      <Link className="text-link" prefetch={false} href={relationPath(neighbor.edgeId)}><FileText size={17} aria-hidden="true" /> Voir les sources</Link>
+                      <Link className="text-link" prefetch={false} href={relationPath(neighbor.edgeId)}><FileText size={17} aria-hidden="true" /> {neighbor.summary.hearing ? "Voir la source de l’audition" : "Voir les sources"}</Link>
                     </p>}
                     {selectedEdge === neighbor.edgeId && <p className="graph-note">
                       <Link className="text-link" prefetch={false} href={`${pagePath}#relation-${neighbor.edgeId}`}>Fermer les sources</Link>

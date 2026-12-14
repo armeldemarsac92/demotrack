@@ -93,6 +93,8 @@ export type CanonicalEntity = Entity & {
   observedOn: string | null;
 };
 
+export type Hearing = { on: string | null };
+
 type CanonicalPosition = {
   evidenceId: number;
   personName: string;
@@ -101,6 +103,7 @@ type CanonicalPosition = {
   title: string;
   assertionKind: string;
   temporalStatus: string;
+  hearing?: Hearing;
   effectiveFrom: string | null;
   effectiveTo: string | null;
   effectiveFromPrecision: "year" | "month" | "day" | null;

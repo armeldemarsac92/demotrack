@@ -181,6 +181,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             SELECT revision FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope
         );
 
+        -- Delete the previous projection first. Scoped proof checks need the incoming
+        -- revision while inserting its rows, in the same transaction as the receipt.
+        INSERT INTO knowledge.scope_projection (source, scope, revision)
+        SELECT @Source, @Scope, @Revision WHERE @Scope <> ''
+        ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
+
         INSERT INTO read_model.projected_identity (
             entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
             source, source_entity_id, revision, document_id, document_key)
@@ -211,10 +217,6 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         INSERT INTO knowledge.source_projection (source, revision)
         SELECT @Source, @Revision WHERE @Scope = ''
         ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision;
-
-        INSERT INTO knowledge.scope_projection (source, scope, revision)
-        SELECT @Source, @Scope, @Revision WHERE @Scope <> ''
-        ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
 
         SELECT knowledge.index_candidates(@ImportId);
 
