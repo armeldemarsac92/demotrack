@@ -9,12 +9,14 @@ namespace Demotrack.Canonical;
 internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken deadline)
 {
     private const int MaxNodes = 256;
+    private const int MaxEdges = 1000;
 
     internal static void Map(RouteGroupBuilder routes)
     {
         routes.MapGet("/graph/{id:guid}/neighbors", NeighborsAsync);
         routes.MapGet("/graph/{id:guid}/expand", ExpandAsync);
         routes.MapGet("/graph/path", PathAsync);
+        routes.MapGet("/graph/common", CommonAsync);
     }
 
     private static Task<IResult> NeighborsAsync(Guid id, long? after, int? limit, string? view,
@@ -38,6 +40,66 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         });
     }
 
+    private static Task<IResult> CommonAsync(Guid leftId, Guid rightId, int? maxEdges,
+        [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        var filter = filters.Parse();
+        if (filter is null || maxEdges is < 2 or > MaxEdges)
+            return Task.FromResult(Results.BadRequest());
+
+        return ReadAsync(dataSource, token, async graph =>
+        {
+            var left = await graph.ResolveAsync(leftId);
+            if (left is null)
+                return Results.NotFound();
+
+            var right = leftId == rightId ? left : await graph.ResolveAsync(rightId);
+            if (right is null)
+                return Results.NotFound();
+
+            var (items, truncated) = await graph.CommonNeighborsAsync(left, right, filter, maxEdges ?? MaxEdges);
+            return Results.Ok(new { leftId, rightId, left, right, items, truncated });
+        });
+    }
+
+    private async Task<(CommonNeighbor[] Items, bool Truncated)> CommonNeighborsAsync(
+        Node left, Node right, Filter filter, int maxEdges)
+    {
+        var sameRoot = left.Id == right.Id;
+        var budget = Math.Min(maxEdges, MaxNodes - (sameRoot ? 1 : 2));
+        var leftSize = budget / 2;
+        var leftPage = await LinksAsync([(left.Id, left.Kind)], filter, 0, leftSize + 1, []);
+        if (leftPage.Length == 0)
+            return ([], false);
+
+        // Each side can use the other's unspent budget. For a shared root
+        // the left witness also covers the extra edge of an odd budget.
+        var rightSize = budget - Math.Min(leftPage.Length, leftSize);
+        var rightPage = sameRoot ? leftPage : await LinksAsync([(right.Id, right.Kind)], filter, 0, rightSize + 1, []);
+        if (rightPage.Length == 0)
+            return ([], false);
+
+        if (leftPage.Length > leftSize && rightPage.Length < rightSize)
+        {
+            leftSize = budget - rightPage.Length;
+            var tail = await LinksAsync([(left.Id, left.Kind)], filter, leftPage[^1].EdgeId, leftSize + 1 - leftPage.Length, []);
+            leftPage = [.. leftPage, .. tail];
+        }
+
+        var truncated = leftPage.Length > leftSize || rightPage.Length > rightSize;
+        var shared = leftPage.Take(leftSize).Select(link => link.NeighborId)
+            .Intersect(rightPage.Take(rightSize).Select(link => link.NeighborId)).ToHashSet();
+        var leftLinks = leftPage.Take(leftSize).Where(link => shared.Contains(link.NeighborId)).ToArray();
+        var rightLinks = rightPage.Take(rightSize).Where(link => shared.Contains(link.NeighborId)).ToArray();
+
+        var rightEdges = await SummariesAsync(rightLinks);
+        var leftEdges = sameRoot ? rightEdges[..leftLinks.Length] : await SummariesAsync(leftLinks);
+        var byNeighbor = rightEdges.ToLookup(edge => edge.Other(right.Id).Id);
+        var items = leftEdges.GroupBy(edge => edge.Other(left.Id))
+            .Select(group => new CommonNeighbor(group.Key, group.ToArray(), byNeighbor[group.Key.Id].ToArray()));
+        return (items.ToArray(), truncated);
+    }
+
     private static Task<IResult> ExpandAsync(Guid id, int? maxDepth, int? maxNodes, int? maxEdges, string? view,
         [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token) =>
         ReadTraversalAsync(id, null, maxDepth ?? 2, maxNodes, maxEdges, view, filters, dataSource, token);
@@ -50,7 +112,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         string? view, GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token)
     {
         var filter = filters.Parse();
-        if (filter is null || depth is < 1 or > 4 || maxNodes is < 1 or > MaxNodes || maxEdges is < 1 or > 1000 ||
+        if (filter is null || depth is < 1 or > 4 || maxNodes is < 1 or > MaxNodes || maxEdges is < 1 or > MaxEdges ||
             view is not (null or "summary"))
             return Task.FromResult(Results.BadRequest());
 
@@ -68,7 +130,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
                     return Results.NotFound();
             }
 
-            var (links, truncated) = await graph.TraverseAsync(root, to?.Id, filter, depth, maxNodes ?? MaxNodes, maxEdges ?? 1000);
+            var (links, truncated) = await graph.TraverseAsync(root, to?.Id, filter, depth, maxNodes ?? MaxNodes, maxEdges ?? MaxEdges);
             var edges = await graph.SummariesAsync(links ?? []);
             IEnumerable<Node> nodes = links is null ? [] :
                 edges.SelectMany(edge => new[] { edge.From, edge.To }).Prepend(root).DistinctBy(node => node.Id);
@@ -339,7 +401,12 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
         public Guid NeighborId => FromId == RootId ? ToId : FromId;
     }
 
-    private sealed record Edge(long EdgeId, Node From, Node To, string RelationshipType, Dates Summary);
+    private sealed record CommonNeighbor(Node Node, Edge[] LeftEdges, Edge[] RightEdges);
+    private sealed record Edge(long EdgeId, Node From, Node To, string RelationshipType, Dates Summary)
+    {
+        public Node Other(Guid root) => From.Id == root ? To : From;
+    }
+
     private sealed record Dates(string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
     private sealed record Filter(string Direction, string? RelationshipType, string? NeighborKind, DateOnly? From, DateOnly? To);
