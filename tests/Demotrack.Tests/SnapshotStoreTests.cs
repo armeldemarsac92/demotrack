@@ -738,6 +738,91 @@ public sealed class SnapshotStoreTests
             Assert.Equal(HttpStatusCode.OK, remainingProof.StatusCode);
         });
 
+    [PostgreSqlFact]
+    public Task AssembleeActorIdLinksArchiveMandatesUntilTheirActorProofIsWithdrawn() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string actorId = "PA999991";
+            const string homonymId = "PA999992";
+            const string currentTitle = "Députée";
+            const string archiveTitle = "Mandat antérieur";
+            const string current = AssembleeConnector.Source;
+            const string archive = AssembleeConnector.ArchiveSource;
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var actor = new AssembleeActor(actorId, "Camille", "Exemple", "acteur/PA999991.json", null, null);
+            var homonym = actor with { ExternalId = homonymId, Locator = "acteur/PA999992.json" };
+            var chamber = new AssembleeBody("PO999991", "Assemblée nationale", "ASSEMBLEE", "organe/PO999991.json");
+            var seat = new AssembleeMandate("PM999991", actorId, chamber.ExternalId, chamber.Type, currentTitle,
+                new DateOnly(2024, 7, 8), null, null, actor.Locator + "#mandat");
+            var previousSeat = seat with
+            {
+                ExternalId = "PM999992",
+                Title = archiveTitle,
+                StartsAt = new DateOnly(2017, 6, 21),
+                EndsAt = new DateOnly(2022, 6, 21)
+            };
+
+            async Task PublishAsync(string source, char digest, AssembleeActor[] actors, AssembleeMandate mandate)
+            {
+                var filename = $"{source}.json.zip";
+                var document = new SourceDocument(source, "Assemblée nationale", "Mandats et organes", filename,
+                    $"https://example.test/{filename}", "Mandats et organes", "2026-03-03T08:00:00Z", null, filename,
+                    "Licence ouverte Etalab", new string(digest, 64));
+                var snapshot = new AssembleeSnapshot(document, actors, [chamber], [mandate], [],
+                    Received: 1, Excluded: 0, Rejected: 0, VersionUpdatedAt: "2026-03-02T08:00:00Z");
+                var edition = AssembleeObservations.Map(snapshot, source) with
+                {
+                    MinimumCoverage = new Dictionary<string, int> { ["person"] = 1, ["position"] = 1 }
+                };
+                var result = await store.AcceptAsync(edition, default);
+                Assert.Equal("accepted", result.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision), default);
+            }
+
+            await PublishAsync(archive, 'a', [actor with { GivenName = "Camille Anne" }, homonym], previousSeat);
+            await PublishAsync(current, 'b', [actor], seat);
+            Task<Guid> PersonIdAsync(string source, string pa) => db.QuerySingleAsync<Guid>("""
+                SELECT id FROM knowledge.identity WHERE source = @source AND kind = 'person' AND source_entity_id = @key
+                """, new { source, key = $"assemblee:person:{pa}" });
+            var canonical = await PersonIdAsync(current, actorId);
+            var alias = await PersonIdAsync(archive, actorId);
+            var other = await PersonIdAsync(archive, homonymId);
+            Task<(Guid Claimant, Guid Subject, string Reference, string State)> DecisionAsync() =>
+                db.QuerySingleAsync<(Guid, Guid, string, string)>("""
+                    SELECT claimant_id, subject_id, reference_id, state FROM knowledge.identity_candidate
+                    WHERE method = 'exact_provider_id' AND rule_version = 1
+                    """);
+            Assert.Equal((canonical, alias, $"assemblee:person:{actorId}", "confirmed"), await DecisionAsync());
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string entities = "/api/canonical/entities";
+            var profileUrl = $"{entities}/{canonical}";
+            async Task<JsonElement[]> PositionsAsync() =>
+                (await http.GetFromJsonAsync<JsonElement>($"{profileUrl}/positions")).GetProperty("items").EnumerateArray().ToArray();
+            static string ProofUrl(JsonElement item) => $"/api/canonical/sources/{item.GetProperty("sourceReference").GetString()}";
+
+            Assert.Equal(canonical, (await http.GetFromJsonAsync<JsonElement>($"{entities}/{alias}")).GetProperty("id").GetGuid());
+            Assert.Equal(other, (await http.GetFromJsonAsync<JsonElement>($"{entities}/{other}")).GetProperty("id").GetGuid());
+            var positions = await PositionsAsync();
+            Assert.Equal(2, positions.Length);
+            var currentProof = ProofUrl(Assert.Single(positions, item => item.GetProperty("title").GetString() == currentTitle));
+            var archiveProof = ProofUrl(Assert.Single(positions, item => item.GetProperty("title").GetString() == archiveTitle));
+
+            await store.WithdrawAsync(archive, "observation", actorId, default);
+            Assert.Equal((canonical, alias, $"assemblee:person:{actorId}", "superseded"), await DecisionAsync());
+            var resolved = await http.GetFromJsonAsync<JsonElement>($"{entities}/resolve?kind=person&sourceId=assemblee:person:{actorId}");
+            Assert.Equal(canonical, resolved.GetProperty("id").GetGuid());
+            Assert.Equal(currentProof, ProofUrl(Assert.Single(await PositionsAsync())));
+            using var withdrawnAlias = await http.GetAsync($"{entities}/{alias}");
+            Assert.Equal(HttpStatusCode.NotFound, withdrawnAlias.StatusCode);
+            using var removed = await http.GetAsync(archiveProof);
+            Assert.Equal(HttpStatusCode.NotFound, removed.StatusCode);
+            using var retained = await http.GetAsync(currentProof);
+            Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
+        });
+
     private static async Task AssertReplayAsync(NpgsqlConnection db, IdentityProjection projection, string source)
     {
         const string rows = """

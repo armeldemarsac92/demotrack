@@ -19,10 +19,24 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
         ["parliamentary_collaboration"] = 1_600
     };
 
-    internal async Task<SnapshotResult> ImportAsync(CancellationToken token) =>
-        await store.AcceptAsync(Map(await connector.ReadAsync(token)), token);
+    private static readonly IReadOnlyDictionary<string, int> ArchiveMinimumCoverage = new Dictionary<string, int>
+    {
+        ["person"] = 1_500,
+        ["organization"] = 5,
+        ["position"] = 2_500
+    };
 
-    internal static ObservationSnapshot Map(AssembleeSnapshot snapshot)
+    internal static string ArchiveVersion(string filename) => $"{filename}:mandates-v2";
+
+    internal async Task<SnapshotResult> ImportAsync(string source, CancellationToken token)
+    {
+        var snapshot = source == AssembleeConnector.ArchiveSource
+            ? await connector.ReadArchiveAsync(token)
+            : await connector.ReadAsync(token);
+        return await store.AcceptAsync(Map(snapshot, source), token);
+    }
+
+    internal static ObservationSnapshot Map(AssembleeSnapshot snapshot, string source = AssembleeConnector.Source)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.normalize");
         var document = snapshot.Document;
@@ -35,17 +49,19 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
         updated = updated.ToUniversalTime();
         var edition = DateOnly.FromDateTime(updated.UtcDateTime);
         var collected = DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture);
+        var current = source == AssembleeConnector.Source;
         var observations = new List<Observation>(snapshot.Actors.Count + snapshot.Bodies.Count + snapshot.Mandates.Count +
-            snapshot.Collaborations.Count * 2);
+            (current ? snapshot.Collaborations.Count * 2 : 0));
 
         foreach (var actor in snapshot.Actors)
         {
             var key = PersonKey(actor.ExternalId);
             observations.Add(new PersonObservation(
                 new ObservationEvidence(key, actor.Locator, "official_record", edition, [], SourceRecordId: actor.ExternalId),
-                key, actor.GivenName, actor.FamilyName, CoverageKind: "parliamentary_actor"));
+                key, actor.GivenName, actor.FamilyName, CoverageKind: "parliamentary_actor",
+                IdentifierAuthority: AssembleeConnector.Source));
 
-            if (!string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
+            if (current && !string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {
                 var evidence = new ObservationEvidence($"{key}:profession", actor.ProfessionLocator, "declaration", edition, [],
                     SourceRecordId: actor.ExternalId);
@@ -84,12 +100,22 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
                 SourcePublishedOn: mandate.PublishedAt));
         }
 
-        var editionTimestamp = updated.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
-        AppendCollaborations(snapshot, edition, editionTimestamp, observations);
-        return new ObservationSnapshot(AssembleeConnector.Source,
-            new ObservationDocument(document.ExternalId, $"{MappingVersion}{document.Filename}:{editionTimestamp}",
+        string version;
+        if (current)
+        {
+            var editionTimestamp = updated.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+            AppendCollaborations(snapshot, edition, editionTimestamp, observations);
+            version = $"{MappingVersion}{document.Filename}:{editionTimestamp}";
+        }
+        else
+        {
+            version = ArchiveVersion(document.Filename);
+        }
+
+        return new ObservationSnapshot(source,
+            new ObservationDocument(document.ExternalId, version,
                 document.Producer, document.Title, document.Url, document.License, collected, edition, document.Sha256, updated),
-            observations, snapshot.Received, snapshot.Rejected, MinimumCoverage);
+            observations, snapshot.Received, snapshot.Rejected, current ? MinimumCoverage : ArchiveMinimumCoverage);
     }
 
     private static void AppendCollaborations(AssembleeSnapshot snapshot, DateOnly edition, string editionTimestamp,

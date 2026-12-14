@@ -284,6 +284,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             END IF;
         END $projection$;
 
+        SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
         SELECT knowledge.index_candidates(@ImportId);
 
         SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],
