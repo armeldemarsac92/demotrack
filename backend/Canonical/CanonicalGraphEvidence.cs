@@ -34,7 +34,7 @@ internal sealed partial class CanonicalGraph
             }
 
             return Results.NotFound();
-        });
+        }, reusePlan: true);
     }
 
     private Task<ProofKey?> ProofKeyAsync(long edgeId) =>
