@@ -198,10 +198,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 
         SELECT knowledge.reconcile_mandates(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)]);
 
-        SELECT read_model.refresh_scoped_graph_edges(@Source, @Revision,
-            (SELECT revision FROM ingestion.batch WHERE id = @PreviousImport))
-        WHERE @Scope <> '' AND EXISTS (
-            SELECT FROM knowledge.published_revision
-            WHERE (source, scope, revision) = (@Source, @Scope, @Revision) AND visible);
+        SELECT CASE WHEN @Scope = '' THEN read_model.refresh_source_graph_edges(@Source)
+                    ELSE read_model.refresh_scoped_graph_edges(@Source, @Revision,
+                        (SELECT revision FROM ingestion.batch WHERE id = @PreviousImport))
+               END
+        FROM knowledge.published_revision
+        WHERE (source, scope, revision) = (@Source, @Scope, @Revision) AND visible;
         """;
 }

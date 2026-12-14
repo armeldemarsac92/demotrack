@@ -89,6 +89,7 @@ public sealed class SnapshotStoreTests
             Assert.Equal("refuse_receipt", failure.ConstraintName);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.source_projection"));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge"));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
             await db.ExecuteAsync("ALTER TABLE events.consumer_receipts DROP CONSTRAINT refuse_receipt");
 
@@ -117,10 +118,31 @@ public sealed class SnapshotStoreTests
                 SELECT r.applied_projection_generation FROM events.consumer_receipts r
                 JOIN events.outbox o USING (event_id)
                 JOIN read_model.projected_position p ON p.xmin = r.xmin
+                JOIN read_model.graph_edge e ON e.xmin = r.xmin AND e.observation_id = p.observation_id
                 WHERE r.event_id = @EventId AND r.consumer_name = @ConsumerName AND o.status = 'published'
                 """, new { message.EventId, IdentityProjection.ConsumerName }));
             Assert.Null(await db.QuerySingleAsync<long?>(
                 "SELECT applied_projection_generation FROM events.consumer_receipts WHERE event_id = @EventId", new { late.EventId }));
+        });
+
+    [PostgreSqlFact]
+    public Task AcceptedCorrectionHidesThePriorEdgeUntilItsReplacementIsProjected() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var first = await store.AcceptAsync(Edition(1, 'a'), default);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(first.BatchId!.Value, "directory", 1), default);
+            const string visibleEdge = "SELECT edge_id FROM read_model.graph_edge e WHERE read_model.ordinary_graph_edge_is_public(e)";
+            var edge = await db.QuerySingleAsync<long>(visibleEdge);
+
+            var next = await store.AcceptAsync(Edition(2, 'b'), default);
+            Assert.Empty(await db.QueryAsync<long>(visibleEdge));
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(next.BatchId!.Value, "directory", 2), default);
+            Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
+            Assert.Equal(2, await db.QuerySingleAsync<long>("SELECT revision FROM read_model.graph_edge"));
+            Assert.True(await projection.RebuildAsync("directory", default));
+            Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
         });
 
     [PostgreSqlFact]
@@ -133,6 +155,7 @@ public sealed class SnapshotStoreTests
             var first = await store.AcceptAsync(Edition(1, 'a'), token);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(first.BatchId!.Value, "directory", 1), token, 0);
             var person = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE kind = 'person'");
+            const string visibleEdge = "SELECT edge_id FROM read_model.graph_edge e WHERE read_model.ordinary_graph_edge_is_public(e)";
 
             await using var app = await StartApiAsync(dataSource);
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -149,8 +172,9 @@ public sealed class SnapshotStoreTests
             Assert.Equal("edition-1", document.GetProperty("version").GetString());
             Assert.Equal("page 1", document.GetProperty("locator").GetString());
 
-            await store.AcceptAsync(Edition(2, 'b'), token);
             await store.WithdrawAsync("directory", "observation", "role", token);
+            Assert.Empty(await db.QueryAsync<long>(visibleEdge));
+            await store.AcceptAsync(Edition(2, 'b'), token);
             using var withdrawn = await http.GetAsync(proofUrl);
             Assert.Equal(HttpStatusCode.NotFound, withdrawn.StatusCode);
 
@@ -160,6 +184,7 @@ public sealed class SnapshotStoreTests
             Assert.Equal(1, restored.GetProperty("revision").GetInt64());
             var remaining = await http.GetFromJsonAsync<JsonElement>($"{profileUrl}/positions");
             Assert.Empty(remaining.GetProperty("items").EnumerateArray());
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge"));
             using var rebuilt = await http.GetAsync(proofUrl);
             Assert.Equal(HttpStatusCode.NotFound, rebuilt.StatusCode);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
