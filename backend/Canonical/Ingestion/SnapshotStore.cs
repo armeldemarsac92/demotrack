@@ -247,6 +247,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 original_type = organization?.OriginalType,
                 former_names = organization?.FormerNames,
                 registry_identifiers = organization?.RegistryIdentifiers,
+                siren_evidence = organization?.SirenEvidence?.ToString(),
                 invalid_siret = organization?.InvalidSiret,
                 person_key = position?.PersonKey,
                 organization_key = position?.OrganizationKey,
@@ -268,7 +269,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 visibility text, observed_on date, document_references text[], source_entity_id text,
                 given_name text, family_name text, display_name text, title text, normalized_label text,
                 organization_kind text, sector text, original_type text, former_names text[],
-                registry_identifiers text[], invalid_siret boolean, person_key text, organization_key text,
+                registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
                 position_kind text, temporal_status text, effective_from date, effective_to date)
         ), withdrawn AS (
             SELECT external_id, kind, source_entity_id
@@ -306,9 +307,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         ), organizations AS (
             INSERT INTO ingestion.organization_observation (
                 observation_id, batch_id, source_entity_id, display_name, normalized_name, organization_kind,
-                sector, original_type, former_names, registry_identifiers, invalid_siret)
+                sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret)
             SELECT observed.id, @BatchId, source_entity_id, display_name, normalized_label, organization_kind,
-                   sector, original_type, former_names, registry_identifiers, invalid_siret
+                   sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'organization'
         ), positions AS (
