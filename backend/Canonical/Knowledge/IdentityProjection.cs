@@ -226,9 +226,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         WHERE detail.batch_id = @ImportId;
 
         INSERT INTO read_model.projected_position (
-            observation_id, person_id, organization_id, source, revision, document_id, document_key, external_id, source_record_id)
+            observation_id, person_id, organization_id, source, revision, document_id, document_key, external_id, source_record_id,
+            employer_person_id, employer_position_observation_id)
         SELECT position.observation_id, position.person_id, position.organization_id,
-               @Source, @Revision, document.id, document.external_id, observation.external_id, observation.source_record_id
+               @Source, @Revision, document.id, document.external_id, observation.external_id, observation.source_record_id,
+               position.employer_person_id, position.employer_position_observation_id
         FROM ingestion.position_observation AS detail
         JOIN knowledge.position AS position ON position.observation_id = detail.observation_id
         JOIN read_model.projected_identity AS person ON person.entity_id = position.person_id
