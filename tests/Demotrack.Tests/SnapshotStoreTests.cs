@@ -267,15 +267,7 @@ public sealed class SnapshotStoreTests
         WithDatabase(async (dataSource, db) =>
         {
             var store = new SnapshotStore(dataSource);
-            var edition = Edition(1, 'a');
-            var person = edition.Observations.OfType<PersonObservation>().Single();
-            var role = edition.Observations.OfType<PositionObservation>().Single();
-            var colleague = person with { Evidence = person.Evidence with { ExternalId = "colleague" }, SourceEntityId = "c", GivenName = "Noa" };
-            var other = role with { Evidence = role.Evidence with { ExternalId = "second" }, PersonKey = "c", Title = "Conseil" };
-            var result = await store.AcceptAsync(edition with { Observations = [.. edition.Observations, colleague, other], Received = 2 }, default);
-            await new IdentityProjection(dataSource).ProjectAsync(
-                ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
-            var id = await db.QuerySingleAsync<Guid>("SELECT from_id FROM read_model.graph_edge WHERE title = 'Direction'");
+            var (id, _, source) = await ProjectColleaguesAsync(store, dataSource, db);
 
             await using var app = await StartApiAsync(dataSource);
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -290,12 +282,57 @@ public sealed class SnapshotStoreTests
             Assert.Single(limited.GetProperty("edges").EnumerateArray());
             Assert.True(limited.GetProperty("truncated").GetBoolean());
 
-            await store.WithdrawAsync(edition.Source, "observation", "second", default);
+            await store.WithdrawAsync(source, "observation", "second", default);
             var remaining = await http.GetFromJsonAsync<JsonElement>(path);
             Assert.Equal(2, remaining.GetProperty("nodes").GetArrayLength());
             Assert.Single(remaining.GetProperty("edges").EnumerateArray());
             Assert.False(remaining.GetProperty("truncated").GetBoolean());
         });
+
+    [PostgreSqlFact]
+    public Task PathBetweenColleaguesDistinguishesSearchLimitFromLossOfTheSupportingPosition() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var (first, second, source) = await ProjectColleaguesAsync(store, dataSource, db);
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var path = $"/api/canonical/graph/path?fromId={first}&toId={second}";
+            var limited = await http.GetFromJsonAsync<JsonElement>(path + "&maxDepth=1");
+            Assert.False(limited.GetProperty("found").GetBoolean());
+            Assert.True(limited.GetProperty("truncated").GetBoolean());
+            Assert.Empty(limited.GetProperty("edges").EnumerateArray());
+
+            var full = await http.GetFromJsonAsync<JsonElement>(path);
+            Assert.True(full.GetProperty("found").GetBoolean());
+            Assert.False(full.GetProperty("truncated").GetBoolean());
+            Assert.Equal(3, full.GetProperty("nodes").GetArrayLength());
+            Assert.Equal([first, second], full.GetProperty("edges").EnumerateArray()
+                .Select(edge => edge.GetProperty("from").GetProperty("id").GetGuid()));
+
+            await store.WithdrawAsync(source, "observation", "second", default);
+            var missing = await http.GetFromJsonAsync<JsonElement>(path);
+            Assert.False(missing.GetProperty("found").GetBoolean());
+            Assert.False(missing.GetProperty("truncated").GetBoolean());
+            Assert.Empty(missing.GetProperty("nodes").EnumerateArray());
+            Assert.Empty(missing.GetProperty("edges").EnumerateArray());
+        });
+
+    private static async Task<(Guid First, Guid Second, string Source)> ProjectColleaguesAsync(
+        SnapshotStore store, NpgsqlDataSource dataSource, NpgsqlConnection db)
+    {
+        var edition = Edition(1, 'a');
+        var person = edition.Observations.OfType<PersonObservation>().Single();
+        var role = edition.Observations.OfType<PositionObservation>().Single();
+        var colleague = person with { Evidence = person.Evidence with { ExternalId = "colleague" }, SourceEntityId = "c", GivenName = "Noa" };
+        var other = role with { Evidence = role.Evidence with { ExternalId = "second" }, PersonKey = "c", Title = "Conseil" };
+        var result = await store.AcceptAsync(edition with { Observations = [.. edition.Observations, colleague, other], Received = 2 }, default);
+        await new IdentityProjection(dataSource).ProjectAsync(
+            ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+        var people = (await db.QueryAsync<(string Title, Guid Person)>("SELECT title, from_id FROM read_model.graph_edge"))
+            .ToDictionary(item => item.Title, item => item.Person);
+        return (people["Direction"], people["Conseil"], edition.Source);
+    }
 
     private static async Task<WebApplication> StartApiAsync(NpgsqlDataSource dataSource)
     {

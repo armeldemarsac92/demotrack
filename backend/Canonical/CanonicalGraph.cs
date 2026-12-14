@@ -14,6 +14,7 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
     {
         routes.MapGet("/graph/{id:guid}/neighbors", NeighborsAsync);
         routes.MapGet("/graph/{id:guid}/expand", ExpandAsync);
+        routes.MapGet("/graph/path", PathAsync);
     }
 
     private static Task<IResult> NeighborsAsync(Guid id, long? after, int? limit, string? view,
@@ -38,39 +39,65 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
     }
 
     private static Task<IResult> ExpandAsync(Guid id, int? maxDepth, int? maxNodes, int? maxEdges, string? view,
-        [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token)
+        [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token) =>
+        ReadTraversalAsync(id, null, maxDepth ?? 2, maxNodes, maxEdges, view, filters, dataSource, token);
+
+    private static Task<IResult> PathAsync(Guid fromId, Guid toId, int? maxDepth, int? maxNodes, int? maxEdges, string? view,
+        [AsParameters] GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token) =>
+        ReadTraversalAsync(fromId, toId, maxDepth ?? 4, maxNodes, maxEdges, view, filters, dataSource, token);
+
+    private static Task<IResult> ReadTraversalAsync(Guid fromId, Guid? toId, int depth, int? maxNodes, int? maxEdges,
+        string? view, GraphFilters filters, NpgsqlDataSource dataSource, CancellationToken token)
     {
         var filter = filters.Parse();
-        if (filter is null || maxDepth is < 1 or > 4 || maxNodes is < 1 or > MaxNodes || maxEdges is < 1 or > 1000 ||
+        if (filter is null || depth is < 1 or > 4 || maxNodes is < 1 or > MaxNodes || maxEdges is < 1 or > 1000 ||
             view is not (null or "summary"))
             return Task.FromResult(Results.BadRequest());
 
         return ReadAsync(dataSource, token, async graph =>
         {
-            var root = await graph.ResolveAsync(id);
+            var root = await graph.ResolveAsync(fromId);
             if (root is null)
                 return Results.NotFound();
 
-            var (links, truncated) = await graph.TraverseAsync(root, filter, maxDepth ?? 2, maxNodes ?? MaxNodes, maxEdges ?? 1000);
-            var edges = await graph.SummariesAsync(links);
-            var nodes = edges.SelectMany(edge => new[] { edge.From, edge.To }).Prepend(root).DistinctBy(node => node.Id);
-            return Results.Ok(new { requestedId = id, root, nodes, edges, truncated });
+            Node? to = null;
+            if (toId is { } target)
+            {
+                to = target == fromId ? root : await graph.ResolveAsync(target);
+                if (to is null)
+                    return Results.NotFound();
+            }
+
+            var (links, truncated) = await graph.TraverseAsync(root, to?.Id, filter, depth, maxNodes ?? MaxNodes, maxEdges ?? 1000);
+            var edges = await graph.SummariesAsync(links ?? []);
+            IEnumerable<Node> nodes = links is null ? [] :
+                edges.SelectMany(edge => new[] { edge.From, edge.To }).Prepend(root).DistinctBy(node => node.Id);
+            return to is null
+                ? Results.Ok(new { requestedId = fromId, root, nodes, edges, truncated })
+                : Results.Ok(new { fromId, toId, from = root, to, found = links is not null, nodes, edges, truncated });
         });
     }
 
-    private async Task<(Link[] Links, bool Truncated)> TraverseAsync(Node root, Filter filter, int depth, int maxNodes, int maxEdges)
+    private async Task<(Link[]? Links, bool Truncated)> TraverseAsync(Node root, Guid? target, Filter filter,
+        int depth, int maxNodes, int maxEdges)
     {
-        var discovered = new HashSet<Guid> { root.Id };
+        if (target == root.Id)
+            return ([], false);
+
+        var discovered = new Dictionary<Guid, Link?> { [root.Id] = null };
         var used = new HashSet<long>();
-        var links = new List<Link>();
+        List<Link>? expansion = target is null ? [] : null;
         List<(Guid Id, string Kind)> frontier = [(root.Id, root.Kind)];
+        var batchSize = target is null && maxNodes == MaxNodes ? 64 : 8;
         for (var level = 0; level < depth && frontier.Count > 0; level++)
         {
             var next = new List<(Guid, string)>();
-            foreach (var batch in frontier.Chunk(maxNodes == MaxNodes ? 64 : 8))
+            foreach (var batch in frontier.Chunk(batchSize))
             {
-                var size = maxEdges - links.Count + 1;
-                if (maxNodes < MaxNodes)
+                var size = maxEdges - used.Count + 1;
+                if (target.HasValue)
+                    size = Math.Min(size, 32);
+                else if (maxNodes < MaxNodes)
                     size = Math.Min(size, maxNodes - discovered.Count + 1);
 
                 await foreach (var link in BatchAsync(batch, filter, size, used, maxEdges))
@@ -78,20 +105,30 @@ internal sealed class CanonicalGraph(NpgsqlConnection connection, NpgsqlTransact
                     if (!used.Add(link.EdgeId))
                         continue;
 
-                    var isNew = discovered.Add(link.NeighborId);
-                    if (links.Count == maxEdges || discovered.Count > maxNodes)
-                        return ([.. links], true);
+                    var isNew = discovered.TryAdd(link.NeighborId, link);
+                    if (used.Count > maxEdges || discovered.Count > maxNodes)
+                        return (expansion?.ToArray(), true);
 
-                    links.Add(link);
-                    if (isNew)
-                        next.Add((link.NeighborId, link.NeighborKind));
+                    expansion?.Add(link);
+                    if (!isNew)
+                        continue;
+
+                    if (link.NeighborId == target)
+                    {
+                        var path = new Stack<Link>();
+                        for (Link? step = link; step is not null; step = discovered[step.RootId])
+                            path.Push(step);
+                        return (path.ToArray(), false);
+                    }
+
+                    next.Add((link.NeighborId, link.NeighborKind));
                 }
             }
 
             frontier = next;
         }
 
-        return ([.. links], frontier.Count > 0);
+        return (expansion?.ToArray(), frontier.Count > 0);
     }
 
     // Read one breadth-first batch in discovery order. Parallel relationships
