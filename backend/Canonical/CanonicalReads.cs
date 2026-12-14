@@ -20,6 +20,12 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
             return entity is null ? Results.NotFound() : Results.Ok(entity);
         });
 
+        routes.MapGet("/entities/{id:guid}/legal-unit", async (Guid id, CanonicalReads reads, CancellationToken token) =>
+        {
+            var match = await reads.LegalUnitAsync(id, token);
+            return match is null ? Results.NotFound() : Results.Ok(match);
+        });
+
         routes.MapGet("/entities/{id:guid}/positions", async (Guid id, long? after, int? limit, CanonicalReads reads,
             CancellationToken token) =>
         {
@@ -175,6 +181,86 @@ internal sealed class CanonicalReads(NpgsqlDataSource dataSource)
                    evidence.document_references AS References, evidence.assertion_kind AS AssertionKind
             """ + "\n" + VisiblePosition, reference, commandTimeout: 2, cancellationToken: token));
     }
+
+    private async Task<OrganizationLegalUnit?> LegalUnitAsync(Guid id, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        var matches = await connection.QueryAsync<LegalUnitRow, OrganizationIdentifierProof, OrganizationLegalUnit>(
+            new CommandDefinition("""
+                WITH candidate AS MATERIALIZED (
+                    SELECT reference.* FROM knowledge.organization_siren AS reference
+                    WHERE reference.entity_id = @id
+                )
+                SELECT unit.entity_id AS EntityId, unit.siren, unit.display_name AS Name,
+                       unit.legal_form AS LegalForm, unit.activity_code AS ActivityCode,
+                       unit.administrative_state AS AdministrativeState, unit.created_on::text AS CreatedOn, unit.closed_on::text AS ClosedOn,
+                       unit.headquarters_siret AS HeadquartersSiret, unit.observation_id AS EvidenceId,
+                       unit.source, unit.revision, unit.external_id AS ObservationKey, unit.locator,
+                       unit.producer, unit.document_key AS DocumentKey, unit.document_version AS DocumentVersion,
+                       unit.document_url AS DocumentUrl, unit.document_sha256 AS DocumentSha256, unit.collected_at AS CollectedAt,
+                       entry.entity_id AS OrganizationId, detail.organization_kind AS OrganizationKind,
+                       detail.registry_identifiers AS RegistryIdentifiers, proof.id AS EvidenceId, entry.source,
+                       entry.revision, proof.external_id AS ObservationKey, proof.locator, document.producer,
+                       document.external_id AS DocumentKey, document.version AS DocumentVersion, document.url AS DocumentUrl,
+                       document.sha256 AS DocumentSha256, document.collected_at AS CollectedAt,
+                       proof.document_references AS OtherReferences, detail.usage_name AS UsageName, entry.purpose AS Relation
+                FROM candidate AS entry
+                CROSS JOIN LATERAL (
+                    SELECT * FROM knowledge.verified_unit AS unit
+                    WHERE unit.siren = entry.siren
+                    LIMIT 2
+                ) AS unit
+                JOIN ingestion.observation AS proof ON proof.id = entry.observation_id
+                JOIN ingestion.organization_observation AS detail ON detail.observation_id = proof.id
+                LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+                JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, entry.document_id)
+                WHERE CASE entry.purpose
+                    WHEN 'registration' THEN EXISTS (
+                        SELECT FROM knowledge.organization_registration AS edge
+                        WHERE (edge.organization_id, edge.organization_observation_id, edge.siren,
+                               edge.legal_unit_id, edge.legal_unit_observation_id) =
+                              (entry.entity_id, entry.observation_id, entry.siren, unit.entity_id, unit.observation_id)
+                    )
+                    WHEN 'identity' THEN EXISTS (
+                        SELECT FROM knowledge.identity_candidate AS decision
+                        WHERE (decision.method, decision.rule_version, decision.state) = ('exact_legal_unit_siren', 1, 'confirmed')
+                          AND (decision.claim_observation_id, decision.decision_observation_id, decision.claimant_id,
+                               decision.subject_id, decision.reference_id) =
+                              (unit.observation_id, entry.observation_id, unit.entity_id, entry.entity_id, entry.siren)
+                    )
+                    WHEN 'register' THEN entry.observation_id = unit.observation_id
+                END
+                LIMIT 2
+                """, new { id }, commandTimeout: 2, cancellationToken: token),
+            (unit, proof) => new OrganizationLegalUnit(unit.ToEntry(), proof), splitOn: "OrganizationId");
+        var rows = matches.AsList();
+        return rows.Count == 1 ? rows[0] : null;
+    }
+
+    private sealed record LegalUnitRow(Guid EntityId, string Siren, string Name, string LegalForm, string? ActivityCode,
+        string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret,
+        long EvidenceId, string Source, long Revision, string ObservationKey, string Locator, string Producer, string DocumentKey,
+        string DocumentVersion, string DocumentUrl, string DocumentSha256, DateTime CollectedAt)
+    {
+        public LegalUnitEntry ToEntry() => new(EntityId, Siren, Name, LegalForm, ActivityCode, AdministrativeState,
+            CreatedOn, ClosedOn, HeadquartersSiret, new RegistrationProof(EvidenceId, Source, Revision, ObservationKey,
+                Locator, Producer, DocumentKey, DocumentVersion, DocumentUrl, DocumentSha256, CollectedAt));
+    }
+
+    private sealed record LegalUnitEntry(Guid EntityId, string Siren, string Name, string LegalForm, string? ActivityCode,
+        string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret,
+        RegistrationProof Proof);
+
+    private sealed record RegistrationProof(long EvidenceId, string Source, long Revision, string ObservationKey,
+        string Locator, string Producer, string DocumentKey, string DocumentVersion, string DocumentUrl, string DocumentSha256,
+        DateTime CollectedAt);
+
+    private sealed record OrganizationLegalUnit(LegalUnitEntry LegalUnit, OrganizationIdentifierProof IdentifierProof);
+
+    private sealed record OrganizationIdentifierProof(Guid OrganizationId, string OrganizationKind, Array RegistryIdentifiers,
+        long EvidenceId, string Source, long Revision, string ObservationKey, string Locator, string Producer, string DocumentKey,
+        string DocumentVersion, string DocumentUrl, string DocumentSha256, DateTime CollectedAt, Array OtherReferences,
+        string? UsageName, string Relation);
 
     private sealed record PositionReference(string Source, long Revision, string ObservationKey);
 

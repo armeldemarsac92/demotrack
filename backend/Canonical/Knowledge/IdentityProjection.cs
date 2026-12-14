@@ -188,5 +188,29 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
 
         SELECT knowledge.index_candidates(@ImportId);
+
+        -- Serialize services and register entries on the existing identity lock.
+        -- The following statement must see the other projection after it commits.
+        SELECT pg_advisory_xact_lock(501794120947239668)
+        WHERE EXISTS (SELECT FROM ingestion.legal_unit_observation WHERE batch_id = @ImportId)
+           OR EXISTS (SELECT FROM ingestion.organization_observation
+                      WHERE batch_id = @ImportId AND organization_kind = 'administrative_service');
+
+        -- A service can change identifiers or disappear. Include its former edge
+        -- even when the new edition has no corresponding registry entry.
+        WITH affected AS (
+            SELECT reference.siren FROM knowledge.organization_siren AS reference
+            WHERE reference.batch_id = @ImportId AND reference.purpose = 'registration'
+              AND EXISTS (SELECT FROM ingestion.legal_unit_observation WHERE siren = reference.siren)
+            UNION
+            SELECT siren FROM ingestion.legal_unit_observation WHERE batch_id = @ImportId
+            UNION
+            SELECT edge.siren FROM knowledge.organization_registration AS edge
+            JOIN ingestion.organization_observation AS endpoint
+              ON endpoint.observation_id IN (edge.organization_observation_id, edge.legal_unit_observation_id)
+            JOIN ingestion.batch AS prior ON prior.id = endpoint.batch_id
+            WHERE (prior.source, prior.publication_scope) = (@Source, @Scope)
+        )
+        SELECT knowledge.refresh_organization_registrations(siren) FROM affected ORDER BY siren;
         """;
 }
