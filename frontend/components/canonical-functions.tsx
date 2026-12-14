@@ -46,6 +46,7 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
         <ol className="timeline">
           {page.items.map((position) => {
             const documentUrl = externalLink(position.documentUrl);
+            const profession = position.positionKind === "declared_profession";
             const declared = position.assertionKind === "declaration";
             const hearingOn = position.hearing?.on ?? position.affiliationHearingOn;
             const hearing = position.hearing != null || hearingOn != null;
@@ -55,7 +56,7 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
             return (
               <li key={position.evidenceId}>
                 <div className="position-tags">
-                  <span className="tag">{hearing ? "Affiliation citée en audition" : declared ? "Fonction déclarée" : displayStatus(position.temporalStatus, temporalStatusLabels)}</span>
+                  <span className="tag">{hearing ? "Affiliation citée en audition" : profession ? "Profession déclarée" : declared ? "Fonction déclarée" : displayStatus(position.temporalStatus, temporalStatusLabels)}</span>
                   {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}
                 </div>
                 <h3>{position.title}</h3>
@@ -64,8 +65,8 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
                 )}
                 <dl className="position-dates">
                   {hearing && <div><dt>Date de l’audition</dt><dd>{formatCivilDate(hearingOn)}</dd></div>}
-                  {(!hearing || position.effectiveFrom) && <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd>{formatCivilDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd></div>}
-                  {(!hearing || position.effectiveTo) && <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd>{formatCivilDate(position.effectiveTo, position.effectiveToPrecision)}</dd></div>}
+                  {!profession && (!hearing || position.effectiveFrom) && <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd>{formatCivilDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd></div>}
+                  {!profession && (!hearing || position.effectiveTo) && <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd>{formatCivilDate(position.effectiveTo, position.effectiveToPrecision)}</dd></div>}
                   <div><dt>Observation</dt><dd>{formatCivilDate(position.observedOn)}</dd></div>
                   {position.publishedOn && <div><dt>Publication</dt><dd>{formatCivilDate(position.publishedOn)}</dd></div>}
                 </dl>

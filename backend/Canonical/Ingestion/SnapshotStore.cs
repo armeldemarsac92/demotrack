@@ -38,9 +38,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         Task<bool> DocumentWithdrawnAsync() => connection.QuerySingleAsync<bool>(Command("""
             SELECT EXISTS (
                 SELECT FROM ingestion.withdrawal
-                WHERE source = @Source AND scope = 'document' AND external_id = @ExternalId
+                WHERE source = @Source AND scope = 'document'
+                  AND external_id = ANY(ingestion.edition_keys(@Source, @ExternalId, @Version, @Sha256, @Url))
             )
-            """, new { snapshot.Source, document.ExternalId }));
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, document.Url }));
 
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
@@ -85,6 +86,14 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 throw new InvalidDataException("La même clé d’observation apparaît plusieurs fois dans l’édition.");
             var kind = Kind(observation);
             counts[kind] = counts.GetValueOrDefault(kind) + 1;
+            var category = observation switch
+            {
+                PersonObservation person => person.CoverageKind,
+                PositionObservation position => position.PositionKind,
+                _ => null
+            };
+            if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
+                counts[category] = counts.GetValueOrDefault(category) + 1;
         }
         if (EditionError(snapshot, previous, counts, correctedRevision) is { } error)
         {
@@ -172,8 +181,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             Counts = counts.Values.ToArray()
         }));
 
-        var count = await connection.QuerySingleAsync<int>(Command(WriteObservations,
-            new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(snapshot.Observations) }));
+        var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(snapshot.Observations) };
+        if (snapshot.Observations.Any(item => item.Evidence.WithdrawalGroup is not null))
+            await connection.ExecuteAsync(Command("""
+                SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
+                WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
+                """, rows));
+        var count = await connection.QuerySingleAsync<int>(Command(WriteObservations, rows));
 
         if ((scope.Length != 0 && count != snapshot.Observations.Count) || await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
@@ -198,6 +212,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING;
+            SELECT ingestion.restrict_members(@source, @key, NULL) WHERE @scope = 'observation';
             """, new { source, scope, key }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
@@ -278,7 +293,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 observed_on = evidence.ObservedOn,
                 document_references = evidence.References,
                 proof_id = evidence.Capture?.Approval.DocumentId,
-                withdrawal_aliases = evidence.Capture?.WithdrawalAliases,
+                withdrawal_aliases = evidence.WithdrawalAliases,
+                group_key = evidence.WithdrawalGroup,
+                member_key = evidence.WithdrawalMember,
+                member_aliases = evidence.MemberAliases,
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
@@ -301,6 +319,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 object_key = link?.ObjectKey,
                 relationship_type = link?.RelationshipType,
                 person_key = position?.PersonKey,
+                employer_person_key = position?.EmployerPersonKey,
+                employer_position_key = position?.EmployerPositionKey,
                 organization_key = position?.OrganizationKey,
                 position_kind = position?.PositionKind,
                 affiliation_role = position?.AffiliationReference == true ? "reference" : null,
@@ -309,6 +329,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 effective_to = position?.EffectiveTo,
                 effective_from_precision = position?.EffectiveFromPrecision,
                 effective_to_precision = position?.EffectiveToPrecision,
+                source_published_on = position?.SourcePublishedOn,
                 mandate_basis = position?.Mandate?.Basis.ToString(),
                 mandate_role = position?.Mandate?.Role,
                 mandate_authorities = position?.Mandate?.Authorities
@@ -329,22 +350,28 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             FROM jsonb_to_recordset(CAST(@Rows AS jsonb)) AS observation(
                 external_id text, source_record_id text, kind text, locator text, assertion_kind text,
                 visibility text, observed_on date, document_references text[], source_entity_id text,
-                proof_id bigint, withdrawal_aliases text[],
+                proof_id bigint, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
+                employer_person_key text, employer_position_key text,
                 given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
                 published_acronym text, mission text, website text, subject_key text, object_key text, relationship_type text,
                 position_kind text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
-                effective_from_precision text, effective_to_precision text,
+                effective_from_precision text, effective_to_precision text, source_published_on date,
                 mandate_basis text, mandate_role text, mandate_authorities text[])
         ), withdrawn AS (
             SELECT external_id, kind, source_entity_id
             FROM supplied
             WHERE EXISTS (
-                SELECT FROM ingestion.withdrawal
-                WHERE source = @Source AND scope = 'observation'
-                  AND (ingestion.withdrawal.external_id IN (supplied.external_id, supplied.source_record_id)
-                       OR ingestion.withdrawal.external_id = ANY(supplied.withdrawal_aliases))
+                SELECT FROM ingestion.withdrawal AS w
+                WHERE w.source = @Source AND w.scope = 'observation'
+                  AND (w.external_id IN (supplied.external_id, supplied.source_record_id, supplied.member_key)
+                       OR w.external_id = ANY(supplied.withdrawal_aliases)
+                       OR w.external_id = ANY(supplied.member_aliases))
+            ) OR EXISTS (
+                SELECT FROM ingestion.withdrawal_group AS guard
+                WHERE (guard.source, guard.group_key) = (@Source, supplied.group_key)
+                  AND NOT supplied.member_key = ANY(guard.retained_keys)
             )
         ), retained AS (
             SELECT *
@@ -369,9 +396,15 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT observed.id, proof_id FROM observed JOIN retained USING (external_id)
             WHERE proof_id IS NOT NULL
         ), former_keys AS (
-            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id)
-            SELECT observed.id, 'observation', unnest(withdrawal_aliases)
-            FROM observed JOIN retained USING (external_id) WHERE withdrawal_aliases IS NOT NULL
+            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id, carry_forward)
+            SELECT observed.id, 'observation', alias.key, kind = 'position' AND alias.key IS NOT DISTINCT FROM member_key
+            FROM observed JOIN retained USING (external_id)
+            CROSS JOIN LATERAL unnest(withdrawal_aliases || member_aliases || ARRAY[member_key]) AS alias(key)
+            WHERE alias.key IS NOT NULL
+        ), memberships AS (
+            INSERT INTO ingestion.observation_exclusion_group (observation_id, group_key, member_key, member_aliases)
+            SELECT observed.id, group_key, member_key, member_aliases
+            FROM observed JOIN retained USING (external_id) WHERE group_key IS NOT NULL
         ), people AS (
             INSERT INTO ingestion.person_observation (
                 observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name, normalized_name_parts)
@@ -395,11 +428,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         ), positions AS (
             INSERT INTO ingestion.position_observation (
                 observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind,
-                temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision,
-                mandate_basis, mandate_role, mandate_authorities, affiliation_identity_role)
+                temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
+                mandate_basis, mandate_role, mandate_authorities, affiliation_identity_role, employer_person_key, employer_position_key)
             SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind,
-                   temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision,
-                   mandate_basis, mandate_role, mandate_authorities, affiliation_role
+                   temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
+                   mandate_basis, mandate_role, mandate_authorities, affiliation_role, employer_person_key, employer_position_key
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'position'
         )

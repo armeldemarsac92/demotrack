@@ -47,6 +47,22 @@ export function CanonicalProfileSource({ entity }: { entity: CanonicalEntity }) 
       <h3>{documentUrl ? <a className="text-link" href={documentUrl}>{entity.document} <ArrowUpRight size={16} aria-hidden="true" /></a> : entity.document}</h3>
       <dl className="metadata">
         {identity && <div><dt>État du rapprochement</dt><dd>{identity}</dd></div>}
+        {entity.declaredProfessions?.map((profession) => (
+          <div className="metadata-full" key={profession.sourceReference}>
+            <dt>Profession déclarée</dt>
+            <dd>{profession.label}{profession.sourceReference && <>{" "}
+              <Link className="text-link" href={sourcePath(profession.sourceReference)} prefetch={false}>Source de la profession déclarée</Link>
+            </>}</dd>
+          </div>
+        ))}
+        {entity.parliamentaryMandates?.map((mandate) => (
+          <div className="metadata-full" key={mandate.sourceReference}>
+            <dt>Mandat parlementaire</dt>
+            <dd><Link className="text-link" href={entityPath({ kind: "organization", id: mandate.chamberId })} prefetch={false}>{mandate.label}</Link>
+              {mandate.sourceReference && <> · <Link className="text-link" href={sourcePath(mandate.sourceReference)} prefetch={false}>Source du mandat</Link></>}
+            </dd>
+          </div>
+        ))}
         <div><dt>Producteur</dt><dd>{entity.producer}</dd></div>
         {entity.observedOn && <div><dt>Observation</dt><dd>{formatDate(entity.observedOn)}</dd></div>}
         {entity.documentVersion && <div><dt>Version</dt><dd>{entity.documentVersion}</dd></div>}

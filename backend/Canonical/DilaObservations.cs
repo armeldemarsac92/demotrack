@@ -1,7 +1,6 @@
 using System.Globalization;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Demotrack.Canonical;
 
@@ -15,18 +14,6 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
         ["position"] = 1,
         ["relationship"] = 1
     };
-
-    internal static void Register(IServiceCollection services)
-    {
-        services.TryAddSingleton(TimeProvider.System);
-        services.AddHttpClient(DilaConnector.Source, client =>
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)"))
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
-            .RemoveAllLoggers();
-        services.AddSingleton<DilaConnector>();
-        services.TryAddSingleton<SnapshotStore>();
-        services.AddSingleton<DilaObservations>();
-    }
 
     internal async Task<SnapshotResult?> ImportAsync(CancellationToken token, DateTimeOffset? modifiedSince = null)
     {

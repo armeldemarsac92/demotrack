@@ -65,17 +65,25 @@ internal static class CanonicalWorker
         if (syncEnabled && worker.Configuration.GetValue("Sync:Sources:entreprises", true))
         {
             worker.Services.AddSingleton(TimeProvider.System);
-            worker.Services.AddHttpClient(EntrepriseConnector.Source, client =>
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)"))
-                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
-                .RemoveAllLoggers();
+            CanonicalHost.RegisterSourceClient(worker.Services, EntrepriseConnector.Source);
             worker.Services.AddSingleton<EntrepriseConnector>();
             worker.Services.AddHostedService<LegalUnitEnrichment>();
         }
-        if (syncEnabled && worker.Configuration.GetValue($"Sync:Sources:{DilaConnector.Source}", true))
+        if (syncEnabled)
         {
-            DilaObservations.Register(worker.Services);
-            worker.Services.AddHostedService<DilaCollection>();
+            CollectionSchedule[] schedules =
+            [
+                new(DilaConnector.Source, DilaObservations.MappingVersion, TimeSpan.FromDays(1)),
+                new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12))
+            ];
+            var enabled = schedules.Where(schedule => worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}", true)).ToArray();
+            foreach (var schedule in enabled)
+                CanonicalHost.RegisterImport(worker.Services, schedule.Source);
+            if (enabled.Length > 0)
+            {
+                worker.Services.AddSingleton(enabled);
+                worker.Services.AddHostedService<SnapshotCollection>();
+            }
         }
 
         using var host = worker.Build();
@@ -84,52 +92,56 @@ internal static class CanonicalWorker
         return 0;
     }
 
-    private sealed class DilaCollection(NpgsqlDataSource dataSource, DilaObservations observations,
-        TimeProvider clock, ILogger<DilaCollection> logger) : BackgroundService
+    private sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval);
+
+    private sealed class SnapshotCollection(CollectionSchedule[] schedules, IServiceProvider services, NpgsqlDataSource dataSource,
+        TimeProvider clock, ILogger<SnapshotCollection> logger) : BackgroundService
     {
-        private static readonly TimeSpan Interval = TimeSpan.FromDays(1);
         private static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(15);
 
-        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+            Task.WhenAll(schedules.Select(schedule => RunAsync(schedule, stoppingToken)));
+
+        private async Task RunAsync(CollectionSchedule schedule, CancellationToken stoppingToken)
         {
             while (!stoppingToken.IsCancellationRequested)
             {
                 var delay = RetryInterval;
                 try
                 {
-                    delay = await CollectAsync(stoppingToken);
+                    delay = await CollectAsync(schedule, stoppingToken);
                 }
                 catch (Exception error) when (!stoppingToken.IsCancellationRequested)
                 {
-                    logger.LogWarning("Collecte DILA interrompue ({ExceptionType})", error.GetType().Name);
+                    logger.LogWarning("Collecte {Source} interrompue ({ExceptionType})", schedule.Source, error.GetType().Name);
                 }
                 await Task.Delay(delay, clock, stoppingToken);
             }
         }
 
-        private async Task<TimeSpan> CollectAsync(CancellationToken token)
+        private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
-            var current = await LatestEditionAsync(token);
+            var current = await LatestEditionAsync(schedule.Source, token);
             DateTimeOffset? modifiedSince = null;
-            if (current is { Withdrawn: false } && current.Version.StartsWith(DilaObservations.MappingVersion, StringComparison.Ordinal))
+            if (current is { Withdrawn: false } && current.Version.StartsWith(schedule.MappingVersion, StringComparison.Ordinal))
             {
-                var untilDue = current.AcceptedAt + Interval - clock.GetUtcNow().UtcDateTime;
+                var untilDue = current.AcceptedAt + schedule.Interval - clock.GetUtcNow().UtcDateTime;
                 if (untilDue > TimeSpan.Zero)
                     return untilDue;
 
-                if (current.ProviderUpdatedAt is { } updatedAt)
+                if (schedule.Source == DilaConnector.Source && current.ProviderUpdatedAt is { } updatedAt)
                     modifiedSince = new DateTimeOffset(updatedAt, TimeSpan.Zero);
             }
 
-            var result = await observations.ImportAsync(token, modifiedSince);
-            logger.LogInformation("Collecte DILA {Outcome}", result?.Outcome ?? "unchanged");
-            return Interval;
+            var result = await CanonicalHost.ImportAsync(services, schedule.Source, token, modifiedSince);
+            logger.LogInformation("Collecte {Source} {Outcome}", schedule.Source, result?.Outcome ?? "unchanged");
+            return schedule.Interval;
         }
 
-        private async Task<DilaEdition?> LatestEditionAsync(CancellationToken token)
+        private async Task<Edition?> LatestEditionAsync(string source, CancellationToken token)
         {
             await using var connection = await dataSource.OpenConnectionAsync(token);
-            return await connection.QuerySingleOrDefaultAsync<DilaEdition>(new CommandDefinition("""
+            return await connection.QuerySingleOrDefaultAsync<Edition>(new CommandDefinition("""
                 SELECT document.version AS "Version", batch.accepted_at AS "AcceptedAt",
                        document.provider_updated_at AS "ProviderUpdatedAt",
                        EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id) AS "Withdrawn"
@@ -137,9 +149,9 @@ internal static class CanonicalWorker
                 JOIN ingestion.document AS document ON document.id = batch.document_id
                 WHERE batch.source = @Source AND batch.publication_scope = ''
                 ORDER BY batch.revision DESC LIMIT 1
-                """, new { DilaConnector.Source }, cancellationToken: token));
+                """, new { Source = source }, cancellationToken: token));
         }
 
-        private sealed record DilaEdition(string Version, DateTime AcceptedAt, DateTime? ProviderUpdatedAt, bool Withdrawn);
+        private sealed record Edition(string Version, DateTime AcceptedAt, DateTime? ProviderUpdatedAt, bool Withdrawn);
     }
 }

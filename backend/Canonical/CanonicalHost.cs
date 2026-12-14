@@ -3,6 +3,7 @@ using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -15,18 +16,18 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        var importDila = args is ["import", DilaConnector.Source];
-        if (!runApi && !importDila && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
+        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source] ? args[1] : null;
+        if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
         var builder = WebApplication.CreateBuilder();
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
-        if (importDila)
-            DilaObservations.Register(builder.Services);
+        if (importSource is not null)
+            RegisterImport(builder.Services, importSource);
 
         var redis = builder.Configuration.GetConnectionString("Redis");
         if (runApi)
@@ -44,15 +45,8 @@ internal static class CanonicalHost
                 args[0] == "qualify-document", token);
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
-        if (importDila)
-        {
-            var result = await app.Services.GetRequiredService<DilaObservations>().ImportAsync(token);
-            if (result is null)
-                return 1;
-
-            Console.WriteLine($"Demotrack canonical dila {result.Outcome}, revision {result.Revision}");
-            return result.Outcome is "accepted" or "unchanged" ? 0 : 1;
-        }
+        if (importSource is not null)
+            return await RunImportAsync(app.Services, importSource, token);
         if (!runApi)
             return await RunCommandAsync(args, app.Services.GetRequiredService<NpgsqlDataSource>(), token);
 
@@ -80,6 +74,58 @@ internal static class CanonicalHost
         await app.RunAsync();
         return 0;
     }
+
+    private static async Task<int> RunImportAsync(IServiceProvider services, string source, CancellationToken token)
+    {
+        try
+        {
+            var result = await ImportAsync(services, source, token);
+            if (result is null)
+                return 1;
+
+            Console.WriteLine($"Demotrack canonical {source} {result.Outcome}, revision {result.Revision}");
+            return result.Outcome is "accepted" or "unchanged" ? 0 : 1;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"Demotrack canonical {source} interrompu ({error.GetType().Name})");
+            return 1;
+        }
+    }
+
+    internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
+        DateTimeOffset? modifiedSince = null) => source switch
+        {
+            DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
+            AssembleeConnector.Source => await services.GetRequiredService<AssembleeObservations>().ImportAsync(token),
+            _ => throw new ArgumentOutOfRangeException(nameof(source))
+        };
+
+    internal static void RegisterImport(IServiceCollection services, string source)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<SnapshotStore>();
+        RegisterSourceClient(services, source);
+        switch (source)
+        {
+            case DilaConnector.Source:
+                services.AddSingleton<DilaConnector>();
+                services.AddSingleton<DilaObservations>();
+                break;
+            case AssembleeConnector.Source:
+                services.AddSingleton<AssembleeConnector>();
+                services.AddSingleton<AssembleeObservations>();
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(source));
+        }
+    }
+
+    internal static void RegisterSourceClient(IServiceCollection services, string source) =>
+        services.AddHttpClient(source, client =>
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)"))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
 
     private static async Task<int> QualifyAsync(NpgsqlDataSource dataSource, IConfiguration configuration, bool raw,
         CancellationToken token)

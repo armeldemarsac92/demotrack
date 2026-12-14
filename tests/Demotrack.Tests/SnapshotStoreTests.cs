@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -6,6 +7,7 @@ using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
 using MassTransit;
 using MassTransit.Testing;
 using Microsoft.AspNetCore.Builder;
@@ -166,8 +168,7 @@ public sealed class SnapshotStoreTests
             Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
             Assert.Equal(2, await db.QuerySingleAsync<long>("SELECT revision FROM read_model.graph_edge"));
             Assert.Equal(2, (await client.GetFromJsonAsync<JsonElement>(profile)).GetProperty("revision").GetInt64());
-            Assert.True(await projection.RebuildAsync("directory", default));
-            Assert.Equal(edge, await db.QuerySingleAsync<long>(visibleEdge));
+            await AssertReplayAsync(db, projection, "directory");
         });
 
     [PostgreSqlFact]
@@ -534,6 +535,7 @@ public sealed class SnapshotStoreTests
             }, default);
             var projection = new IdentityProjection(dataSource);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "dila", result.Revision), default);
+            await AssertReplayAsync(db, projection, "dila");
             var id = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE source_entity_id = 'o'");
             await using var app = await StartApiAsync(dataSource);
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -616,6 +618,140 @@ public sealed class SnapshotStoreTests
             using var withdrawnOrganization = await http.GetAsync(resolution);
             Assert.Equal(HttpStatusCode.NotFound, withdrawnOrganization.StatusCode);
         });
+
+    [PostgreSqlFact]
+    public Task AssembleeEditionPublishesMandatesAndDeclaredProfessionWithIndependentlyWithdrawableProof() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string actorId = "PA999999";
+            const string profession = "Relieuse d’art";
+            const string actorLocator = "json/acteur/PA999999.json#$.acteur";
+            const string professionLocator = actorLocator + ".profession.libelleCourant";
+            const string filename = "AMO20_dep_sen_min_tous_mandats_et_organes.json.zip";
+            const string editionDate = "2026-03-02";
+            var digest = new string('a', 64);
+            var document = new SourceDocument($"assemblee:{digest}", "Assemblée nationale", "Mandats et organes", filename,
+                AssembleeConnector.ExportUrl, "Mandats et organes", "2026-03-03T08:00:00Z", null, filename,
+                "Licence ouverte Etalab", digest);
+            var actor = new AssembleeActor(actorId, "Camille", "Exemple", actorLocator + ".etatCivil.ident", profession,
+                professionLocator);
+            var assembly = new AssembleeBody("PO999991", "Assemblée nationale", "ASSEMBLEE", "json/organe/PO999991.json#$.organe");
+            var group = new AssembleeBody("PO999992", "Groupe des constellations", "GP", "json/organe/PO999992.json#$.organe");
+            var seat = new AssembleeMandate("PM999991", actorId, assembly.ExternalId, assembly.Type, "Députée",
+                new DateOnly(2024, 7, 8), new DateOnly(2025, 10, 4), new DateOnly(2024, 7, 10),
+                actorLocator + ".mandats.mandat[0]");
+            var membership = new AssembleeMandate("PM999992", actorId, group.ExternalId, group.Type, "Membre",
+                new DateOnly(2024, 7, 15), new DateOnly(2025, 10, 3), new DateOnly(2024, 7, 16),
+                actorLocator + ".mandats.mandat[1]");
+            var mention = new ParliamentaryCollaboration(actorId, seat.ExternalId, assembly.ExternalId, "Ari", "Exemple",
+                null, null, seat.Locator + ".collaborateurs.collaborateur");
+            var snapshot = new AssembleeSnapshot(document, [actor], [assembly, group], [seat, membership], [mention],
+                Received: 2, Excluded: 0, Rejected: 0, VersionUpdatedAt: editionDate + "T08:00:00Z");
+            var edition = AssembleeObservations.Map(snapshot) with
+            {
+                MinimumCoverage = new Dictionary<string, int>
+                {
+                    ["parliamentary_actor"] = 1,
+                    ["organization"] = 2,
+                    ["parliamentary_mandate"] = 2,
+                    ["parliamentary_collaboration"] = 1
+                }
+            };
+
+            var store = new SnapshotStore(dataSource);
+            var result = await store.AcceptAsync(edition, default);
+            Assert.Equal("accepted", result.Outcome);
+            var projection = new IdentityProjection(dataSource);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source, result.Revision), default);
+            await AssertReplayAsync(db, projection, edition.Source);
+            var person = await db.QuerySingleAsync<Guid>(
+                "SELECT entity_id FROM read_model.identity WHERE source_entity_id = @key", new { key = $"assemblee:person:{actorId}" });
+            var employer = await db.QuerySingleAsync<Guid>("SELECT employer_person_id FROM ingestion.public_parliamentary_collaboration");
+            Assert.Equal(person, employer);
+            Assert.Equal("provisional", await db.QuerySingleAsync<string>(
+                "SELECT read_model.directory_identity_state(person_id) FROM ingestion.public_parliamentary_collaboration"));
+
+            var correction = edition.Document with { Sha256 = new string('b', 64), ProviderUpdatedAt = edition.Document.ProviderUpdatedAt!.Value.AddHours(1) };
+            await store.WithdrawAsync(edition.Source, "document", $"assemblee:{correction.Sha256}:mandates-v5", default);
+            Assert.Equal("withdrawn", (await store.AcceptAsync(edition with { Document = correction }, default)).Outcome);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var profileUrl = $"/api/canonical/entities/{person}";
+            async Task<JsonElement[]> PositionsAsync() =>
+                (await http.GetFromJsonAsync<JsonElement>($"{profileUrl}/positions")).GetProperty("items").EnumerateArray().ToArray();
+            static string ProofUrl(JsonElement item) => $"/api/canonical/sources/{item.GetProperty("sourceReference").GetString()}";
+
+            var positions = await PositionsAsync();
+            Assert.Equal(3, positions.Length);
+            foreach (var (mandate, body) in new[] { (seat, assembly), (membership, group) })
+            {
+                var position = Assert.Single(positions, item => item.GetProperty("title").GetString() == mandate.Title);
+                Assert.Equal(body.Name, position.GetProperty("organizationName").GetString());
+                Assert.Equal(mandate.StartsAt?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    position.GetProperty("effectiveFrom").GetString());
+                Assert.Equal(mandate.EndsAt?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    position.GetProperty("effectiveTo").GetString());
+                var publishedOn = mandate.PublishedAt?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                Assert.Equal(publishedOn, position.GetProperty("publishedOn").GetString());
+                var proof = await http.GetFromJsonAsync<JsonElement>(ProofUrl(position));
+                Assert.Equal(mandate.Locator, proof.GetProperty("locator").GetString());
+                Assert.Equal(publishedOn, proof.GetProperty("publishedAt").GetString());
+            }
+
+            var declared = Assert.Single(positions, item => item.GetProperty("positionKind").GetString() == "declared_profession");
+            Assert.Equal(profession, declared.GetProperty("title").GetString());
+            Assert.Equal(JsonValueKind.Null, declared.GetProperty("organizationId").ValueKind);
+            Assert.Equal(JsonValueKind.Null, declared.GetProperty("effectiveFrom").ValueKind);
+            Assert.Equal(JsonValueKind.Null, declared.GetProperty("effectiveTo").ValueKind);
+            var profile = await http.GetFromJsonAsync<JsonElement>(profileUrl);
+            var mandateEntry = Assert.Single(profile.GetProperty("parliamentaryMandates").EnumerateArray());
+            Assert.Equal($"assemblee:person:{actorId}", mandateEntry.GetProperty("sourceId").GetString());
+            var professionEntry = Assert.Single(profile.GetProperty("declaredProfessions").EnumerateArray());
+            Assert.Equal(profession, professionEntry.GetProperty("label").GetString());
+            Assert.Equal(ProofUrl(declared), ProofUrl(professionEntry));
+            var professionProof = await http.GetFromJsonAsync<JsonElement>(ProofUrl(professionEntry));
+            Assert.Equal(professionLocator, professionProof.GetProperty("locator").GetString());
+            Assert.Equal(document.Url, professionProof.GetProperty("url").GetString());
+            Assert.Equal(editionDate, professionProof.GetProperty("publishedAt").GetString());
+
+            var seatPosition = Assert.Single(positions, item => item.GetProperty("title").GetString() == seat.Title);
+            await store.WithdrawAsync(edition.Source, "observation", seat.ExternalId, default);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.public_parliamentary_collaboration"));
+            using var withdrawnMandate = await http.GetAsync(ProofUrl(seatPosition));
+            Assert.Equal(HttpStatusCode.NotFound, withdrawnMandate.StatusCode);
+            Assert.Empty((await http.GetFromJsonAsync<JsonElement>(profileUrl)).GetProperty("parliamentaryMandates").EnumerateArray());
+            var afterSeat = await PositionsAsync();
+            Assert.Equal(2, afterSeat.Length);
+            Assert.Contains(afterSeat, item => item.GetProperty("title").GetString() == membership.Title);
+            Assert.Contains(afterSeat, item => ProofUrl(item) == ProofUrl(declared));
+
+            await store.WithdrawAsync(edition.Source, "observation", declared.GetProperty("observationKey").GetString()!, default);
+            using var withdrawnProfession = await http.GetAsync(ProofUrl(declared));
+            Assert.Equal(HttpStatusCode.NotFound, withdrawnProfession.StatusCode);
+            var updatedProfile = await http.GetFromJsonAsync<JsonElement>(profileUrl);
+            Assert.Empty(updatedProfile.GetProperty("declaredProfessions").EnumerateArray());
+            var remaining = Assert.Single(await PositionsAsync());
+            Assert.Equal(membership.Title, remaining.GetProperty("title").GetString());
+            using var remainingProof = await http.GetAsync(ProofUrl(remaining));
+            Assert.Equal(HttpStatusCode.OK, remainingProof.StatusCode);
+        });
+
+    private static async Task AssertReplayAsync(NpgsqlConnection db, IdentityProjection projection, string source)
+    {
+        const string rows = """
+            SELECT i::text FROM read_model.projected_identity i WHERE source = @source
+            UNION ALL SELECT p::text FROM read_model.projected_position p WHERE source = @source
+            UNION ALL SELECT r::text FROM read_model.projected_relationship r WHERE source = @source
+            UNION ALL SELECT e::text FROM read_model.graph_edge e WHERE source = @source
+            ORDER BY 1
+            """;
+        var before = await db.QueryAsync<string>(rows, new { source });
+        Assert.NotEmpty(before);
+        Assert.True(await projection.RebuildAsync(source, default));
+        Assert.Equal(before, await db.QueryAsync<string>(rows, new { source }));
+    }
 
     private static async Task<(Guid First, Guid Second, string Source)> ProjectColleaguesAsync(
         SnapshotStore store, NpgsqlDataSource dataSource, NpgsqlConnection db)
