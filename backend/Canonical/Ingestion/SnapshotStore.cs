@@ -14,14 +14,14 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        var result = await AcceptAsync(connection, transaction, snapshot, "", cancellationToken);
+        var result = await AcceptAsync(connection, transaction, snapshot, "", null, cancellationToken);
         if (result.Outcome == "accepted")
             await transaction.CommitAsync(cancellationToken);
         return result;
     }
 
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationSnapshot snapshot, string scope, CancellationToken cancellationToken)
+        ObservationSnapshot snapshot, string scope, long? correctedRevision, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         using var activity = Telemetry.Activities.StartActivity("canonical.import");
@@ -57,7 +57,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             return existing;
 
         var previous = (await connection.QueryAsync<PreviousCoverage>(Command("""
-            SELECT document.external_id AS "ExternalId", document.version AS "Version", document.sha256 AS "Sha256",
+            SELECT batch.revision AS "Revision", document.external_id AS "ExternalId",
+                   document.version AS "Version", document.sha256 AS "Sha256",
                    document.published_on::timestamp AS "PublishedOn",
                    document.provider_updated_at AT TIME ZONE 'UTC' AS "ProviderUpdatedAt",
                    coverage.kind AS "Kind", coalesce(coverage.observed, 0) AS "Observed"
@@ -78,7 +79,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var kind = Kind(observation);
             counts[kind] = counts.GetValueOrDefault(kind) + 1;
         }
-        ValidateEdition(snapshot, previous, counts);
+        if (EditionError(snapshot, previous, counts, correctedRevision) is { } error)
+        {
+            if (correctedRevision is null)
+                throw new InvalidDataException(error);
+            return new SnapshotResult(null, revision, "rejected", 0);
+        }
 
         var documentId = await connection.QuerySingleAsync<long>(Command("""
             INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
@@ -165,18 +171,18 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT revision FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE
             """, new { source }, transaction, cancellationToken: token));
 
-    private static void ValidateEdition(ObservationSnapshot snapshot, IReadOnlyList<PreviousCoverage> previous,
-        IReadOnlyDictionary<string, int> counts)
+    private static string? EditionError(ObservationSnapshot snapshot, IReadOnlyList<PreviousCoverage> previous,
+        IReadOnlyDictionary<string, int> counts, long? correctedRevision)
     {
         if (counts.Count == 0)
-            throw new InvalidDataException("Une édition vide ne peut pas remplacer les observations courantes.");
+            return "Une édition vide ne peut pas remplacer les observations courantes.";
 
         if (previous.FirstOrDefault() is { } current)
         {
             var incoming = snapshot.Document;
             var publication = incoming.PublishedOn?.ToDateTime(TimeOnly.MinValue);
             if (current.PublishedOn is { } publishedOn && (publication is null || publication < publishedOn))
-                throw new InvalidDataException("La photographie est antérieure à la dernière version validée.");
+                return "La photographie est antérieure à la dernière version validée.";
 
             var providerUpdate = incoming.ProviderUpdatedAt?.UtcDateTime;
             var providerAdvanced = providerUpdate is { } updated &&
@@ -184,16 +190,18 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var remapsSameEdition = current.ExternalId == incoming.ExternalId && current.Sha256 == incoming.Sha256 &&
                 current.Version != incoming.Version &&
                 (current.ProviderUpdatedAt is null || providerUpdate >= current.ProviderUpdatedAt);
-            if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition)
-                throw new InvalidDataException("Deux photographies de la même édition ne peuvent pas être ordonnées.");
+            var correctsEdition = current.Revision == correctedRevision && current.ExternalId == incoming.ExternalId;
+            if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition && !correctsEdition)
+                return "Deux photographies de la même édition ne peuvent pas être ordonnées.";
         }
 
         var previousCounts = previous.Where(row => row.Kind is not null).ToDictionary(row => row.Kind!, row => row.Observed);
         foreach (var (kind, minimum) in snapshot.MinimumCoverage)
         {
             if (counts.GetValueOrDefault(kind) < Math.Max(minimum, previousCounts.GetValueOrDefault(kind) * 0.8))
-                throw new InvalidDataException($"La couverture de la photographie est anormalement réduite ({kind}).");
+                return $"La couverture de la photographie est anormalement réduite ({kind}).";
         }
+        return null;
     }
 
     private static string Kind(Observation observation) => observation switch
@@ -249,7 +257,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             };
         }));
 
-    private sealed record PreviousCoverage(string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
+    private sealed record PreviousCoverage(long Revision, string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
         DateTime? ProviderUpdatedAt, string? Kind, int Observed);
 
     private const string WriteObservations = """
