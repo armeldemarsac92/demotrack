@@ -1,0 +1,150 @@
+using Dapper;
+using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
+using Npgsql;
+using Xunit;
+using static Demotrack.Tests.PostgreSqlTest;
+
+namespace Demotrack.Tests;
+
+public sealed class ReconciliationCandidateTests
+{
+    [PostgreSqlFact]
+    public Task LeRegistreResoutMilleAttestationsSansPaireEtUnConflitSuspendLeGroupe() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            OrganizationObservation Unit(string id, SirenEvidence? proof) => new(
+                Evidence(id), id, "Atelier", "legal_unit", "private", null, [], ["siren:123456782"], null, proof);
+
+            await Publish(dataSource, "registry", [Unit("anchor", SirenEvidence.Register) with
+            {
+                DisplayName = "Nouvel atelier", FormerNames = ["Atelier"]
+            }]);
+            await Publish(dataSource, "statements",
+            [
+                .. Enumerable.Range(1, 1000).Select(n => Unit($"unit-{n}", SirenEvidence.Attestation)),
+                Unit("mention", null) with { RegistryIdentifiers = [] },
+                Unit("proposed", null)
+            ]);
+            Assert.Equal(1000, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM ingestion.observation AS observed
+                CROSS JOIN LATERAL knowledge.select_candidates(observed.id, 'organization') AS choice
+                JOIN ingestion.observation AS proof ON proof.id = choice.observation_id
+                WHERE observed.external_id LIKE 'unit-%' AND choice.outcome = 'official' AND proof.external_id = 'anchor'
+                """));
+            var aliases = await Select(db, "mention", "organization");
+            Assert.Equal(2, aliases.Length);
+            Assert.All(aliases, match => Assert.Equal("candidate", match.Outcome));
+            Assert.Contains(aliases, match => match.Member == "siren:123456782");
+
+            await Publish(dataSource, "contradiction", [Unit("other", SirenEvidence.Register)]);
+            foreach (var id in new[] { "unit-1", "mention" })
+                Assert.Equal(new Match("conflict", null), Assert.Single(await Select(db, id, "organization")));
+
+            await new SnapshotStore(dataSource).WithdrawAsync("contradiction", "observation", "other", default);
+            Assert.Equal("official", Assert.Single(await Select(db, "unit-1", "organization")).Outcome);
+            Assert.Equal(2, (await Select(db, "mention", "organization")).Length);
+
+            await Publish(dataSource, "peers", Enumerable.Range(1, 19).Select(n => Unit($"peer-{n}", null) with
+            {
+                DisplayName = "ATELIER",
+                OrganizationKind = "establishment",
+                RegistryIdentifiers = [$"siret:123456782{n:D5}"]
+            }).ToArray());
+            Assert.Equal(new Match("overflow", null), Assert.Single(await Select(db, "mention", "organization")));
+            await new SnapshotStore(dataSource).WithdrawAsync("peers", "observation", "peer-19", default);
+            Assert.Equal(20, (await Select(db, "mention", "organization")).Length);
+        });
+
+    [PostgreSqlFact]
+    public Task LemployeurAttesteOuvreUneCandidatureEntreTitulairesSansDeciderLeurIdentite() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            OrganizationObservation Employer(string id, SirenEvidence? proof) => new(
+                Evidence(id), "o", "Atelier", "legal_unit", "private", null, [], ["siren:123456782"], null, proof);
+
+            foreach (var source in new[] { "first", "second" })
+                await Publish(dataSource, source,
+                [
+                    Employer($"employer-{source}", SirenEvidence.Attestation),
+                    new PersonObservation(Evidence($"holder-{source}"), "p", "Camille", "Exemple"),
+                    new PositionObservation(Evidence($"role-{source}"), "p", "o", "Direction", "mandate", "ended", Day)
+                ]);
+
+            await Publish(dataSource, "third", [Employer("without-proof", null)]);
+            Assert.Equal(new Match("waiting", null), Assert.Single(await Select(db, "without-proof", "organization")));
+            Assert.Equal(new Match("waiting", null), Assert.Single(await Select(db, "role-first", "person")));
+
+            await Publish(dataSource, "register", [Employer("register", SirenEvidence.Register)]);
+            Assert.Equal("candidate", Assert.Single(await Select(db, "role-first", "person")).Outcome);
+            await Publish(dataSource, "conflict", [Employer("conflict", SirenEvidence.Register)]);
+            Assert.Equal(new Match("conflict", null), Assert.Single(await Select(db, "role-first", "person")));
+            await new SnapshotStore(dataSource).WithdrawAsync("register", "document", "register", default);
+            Assert.Equal("candidate", Assert.Single(await Select(db, "role-first", "person")).Outcome);
+        });
+
+    [PostgreSqlFact]
+    public Task LeDepassementPorteSurLUnionEtLeRetraitRouvreVingtEpisodesDuMemeTitulaire() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            PositionObservation Role(int n) => new(
+                Evidence($"role-{n}") with { References = n <= 10 ? ["act"] : [] },
+                "p", "o", $"Mission {n}", "mandate", "ended", n == 0 || n >= 10 ? Day : null);
+
+            await Publish(dataSource, "acts",
+            [
+                new PersonObservation(Evidence("person"), "p", "Camille", "Exemple"),
+                new OrganizationObservation(Evidence("office"), "o", "Service", "administrative_service", "public", null, [], []),
+                .. Enumerable.Range(0, 22).Select(Role),
+                Role(22) with { TemporalStatus = "planned" }
+            ]);
+            var questions = new[] { "episode", "concept" };
+            foreach (var question in questions)
+                Assert.Equal(new Match("overflow", null), Assert.Single(await Select(db, "role-0", question)));
+
+            var store = new SnapshotStore(dataSource);
+            await store.WithdrawAsync("acts", "observation", "role-21", default);
+            Assert.Equal("role-10", await db.QuerySingleAsync<string>("""
+                SELECT proof.external_id FROM knowledge.select_candidates(
+                    (SELECT id FROM ingestion.observation WHERE external_id = 'role-0'), 'episode'
+                ) WITH ORDINALITY AS choice JOIN ingestion.observation AS proof ON proof.id = choice.observation_id
+                WHERE choice.ordinality = 1
+                """));
+            foreach (var question in questions)
+            {
+                var bounded = await Select(db, "role-0", question);
+                Assert.Equal(20, bounded.Select(hit => hit.Member).Distinct().Count());
+                Assert.All(bounded, match => Assert.Equal("candidate", match.Outcome));
+            }
+
+            await store.WithdrawAsync("acts", "observation", "person", default);
+            Assert.Empty(await Select(db, "role-0", "episode"));
+            await new IdentityProjection(dataSource).RebuildAsync("acts", default);
+            Assert.Empty(await Select(db, "role-0", "episode"));
+        });
+
+    private static readonly DateOnly Day = new(2026, 1, 1);
+    private static ObservationEvidence Evidence(string id) => new(id, "page 1", "official_record", Day, []);
+
+    private static async Task Publish(NpgsqlDataSource dataSource, string source, Observation[] observations)
+    {
+        var document = new ObservationDocument(source, "1", "Test", "Registre", $"https://example.test/{source}",
+            "Test", DateTimeOffset.UtcNow, Day, new string('a', 64));
+        var accepted = await new SnapshotStore(dataSource).AcceptAsync(
+            new(source, document, observations, observations.Length, 0, new Dictionary<string, int>()), default);
+        await new IdentityProjection(dataSource).ProjectAsync(
+            ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+    }
+
+    private sealed record Match(string Outcome, string? Member);
+
+    private static async Task<Match[]> Select(NpgsqlConnection db, string id, string target) =>
+        (await db.QueryAsync<Match>("""
+            SELECT choice.outcome AS "Outcome", choice.representative AS "Member"
+            FROM ingestion.observation AS observed
+            CROSS JOIN LATERAL knowledge.select_candidates(observed.id, @target) AS choice
+            WHERE observed.external_id = @id
+            """, new { id, target })).ToArray();
+}

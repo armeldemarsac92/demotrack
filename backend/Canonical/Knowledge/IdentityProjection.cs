@@ -134,6 +134,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         """;
 
     private const string PublishSnapshot = """
+        DELETE FROM knowledge.reconciliation_candidate_evidence AS entry
+        USING ingestion.observation AS observed, ingestion.batch AS batch
+        WHERE entry.observation_id = observed.id AND observed.batch_id = batch.id
+          AND entry.target_kind IN ('person', 'organization', 'concept', 'episode')
+          AND entry.visibility_scope = 'public'
+          AND (batch.source, batch.publication_scope) = (@Source, @Scope)
+          AND batch.revision = (
+              SELECT revision FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope
+          );
+
         DELETE FROM read_model.projected_position
         WHERE source = @Source AND revision = (
             SELECT revision FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope
@@ -176,5 +186,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         INSERT INTO knowledge.scope_projection (source, scope, revision)
         SELECT @Source, @Scope, @Revision WHERE @Scope <> ''
         ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
+
+        SELECT knowledge.index_candidates(@ImportId);
         """;
 }
