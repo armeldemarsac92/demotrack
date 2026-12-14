@@ -150,7 +150,8 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             {
                 id = p.Key,
                 starts = p.Value.EffectiveFrom,
-                ends = p.Value.EffectiveTo
+                ends = p.Value.EffectiveTo,
+                mandate = p.Value.Mandate is not null
             })),
             DocumentKey = key,
             current.Analysis.AttemptId,
@@ -197,16 +198,19 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
 
             if (retained.TryGetValue(old.Key, out var same) && same is PositionObservation position &&
                 (!old.Visible || (old.Start is null || position.EffectiveFrom is not null) &&
-                 (old.End is null || position.EffectiveTo is not null)))
+                 (old.End is null || position.EffectiveTo is not null) && (!old.Mandate || position.Mandate is not null)))
                 continue;
             if (!samePdf)
                 return null;
 
             var start = old.Start is { } from ? DateOnly.FromDateTime(from) : (DateOnly?)null;
             var end = old.End is { } to ? DateOnly.FromDateTime(to) : (DateOnly?)null;
+            var kind = old.Kind;
+            var mandate = old.Mandate ? CabinetMandates.Exercise(old.Title, old.Organization) : null;
             // An omitted bound cannot split the same independently identified exercise in two.
             var matches = incoming.OfType<PositionObservation>().Where(p => old.Visible && p.Evidence.IsPublic &&
-                (p.Evidence.SourceRecordId == old.Anchor || old.Anchor == old.Key && p.Evidence.Locator == old.Locator &&
+                (p.Evidence.ExternalId == old.Key || p.Evidence.SourceRecordId == old.Anchor ||
+                 old.Anchor == old.Key && p.Evidence.Locator == old.Locator &&
                  p.OrganizationKey == old.OrganizationKey && p.Title == old.Title && p.TemporalStatus == old.Status)).ToArray();
             if (matches is [var match])
             {
@@ -218,6 +222,11 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                 verified.Add(old.Key, match);
                 start ??= match.EffectiveFrom;
                 end ??= match.EffectiveTo;
+                if (match.Mandate is not null)
+                {
+                    mandate = match.Mandate;
+                    kind = match.PositionKind;
+                }
                 if (start > end)
                     return null;
             }
@@ -227,8 +236,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                 retained[old.OrganizationKey] = new OrganizationObservation(Evidence(old.OrganizationKey, old.OrganizationLocator),
                     old.OrganizationKey, old.Organization, "documented_organization", "unknown", null, [], []);
             retained.Add(old.Key, new PositionObservation(Evidence(old.Key, old.Locator) with { SourceRecordId = old.Anchor },
-                person.SourceEntityId, old.OrganizationKey, old.Title, old.Kind, old.Status, start, end,
-                old.Mandate ? CabinetMandates.Exercise(old.Title, old.Organization) : null));
+                person.SourceEntityId, old.OrganizationKey, old.Title, kind, old.Status, start, end, mandate));
         }
         return retained.Values.ToArray();
     }

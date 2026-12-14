@@ -196,19 +196,30 @@ public sealed class ArchivedMobilityTests
         const string opinionOn = "2024-01-15";
         const string officialUrl = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf";
         const string model = "qualification";
-        var input = Input.Replace("Directrice", title, StringComparison.Ordinal);
-        if (dated)
-            input = input.Replace("chez Alpha.", "chez Alpha depuis 2020.", StringComparison.Ordinal);
+        const string cabinet = "Cabinet du ministre du travail";
+        string ForOpinion(string template)
+        {
+            var text = template.Replace("Directrice", title, StringComparison.Ordinal);
+            return dated ? text.Replace("direction", "ministerial_cabinet", StringComparison.Ordinal)
+                .Replace("Alpha.", "Alpha du 1er mars 2020 au 1er juin 2021.", StringComparison.Ordinal)
+                .Replace("Alpha", cabinet, StringComparison.Ordinal) : text;
+        }
+        var input = ForOpinion(Input);
         if (twoJobs)
             input = input.Replace("envisage de devenir", "a exerce le poste de", StringComparison.Ordinal);
         var request = JsonSerializer.Serialize(new { model, input, generation });
-        var output = JsonNode.Parse(Output.Replace("Directrice", title, StringComparison.Ordinal))!;
+        var output = JsonNode.Parse(ForOpinion(Output))!;
         var observations = output["observations"]!.AsArray();
-        if (dated && generation == 1)
+        if (dated && generation is 2 or 4)
         {
             var first = observations.Single(item => item!["id"]!.GetValue<string>() == "job")!;
-            first["starts_on"] = JsonNode.Parse("""{"raw":"2020","value":"2020-01-01","precision":"year"}""");
-            first["citations"]![1]!["supports"]!.AsArray().Add("start");
+            var precision = generation == 2 ? "day" : "month";
+            var prefix = generation == 2 ? "1er " : "";
+            first["starts_on"] = JsonSerializer.SerializeToNode(new { raw = prefix + "mars 2020", value = "2020-03-01", precision });
+            first["ends_on"] = JsonSerializer.SerializeToNode(new { raw = prefix + "juin 2021", value = "2021-06-01", precision });
+            var supports = first["citations"]![1]!["supports"]!.AsArray();
+            supports.Add("start");
+            supports.Add("end");
         }
         if (omitProject)
             observations.Remove(observations.Single(item => item!["id"]!.GetValue<string>() == "plan"));
@@ -340,6 +351,8 @@ public sealed class ArchivedMobilityTests
             EthicsConnector.TermsUrl
         });
         var approval = Approval(approvedSha256, input, title);
+        if (dated)
+            approval = approval with { Exercises = [approval.Exercises[0] with { Organization = cabinet }] };
         if (twoJobs)
             approval = approval with
             {
@@ -398,17 +411,20 @@ public sealed class ArchivedMobilityTests
         });
 
     [PostgreSqlFact]
-    public Task OmittingAPreviouslyCitedDateDoesNotCreateAnotherExercise() =>
+    public Task AnExerciseGainsAndLosesDatedMandateEvidenceWithTheReadingThatProvesIt() =>
         WithDatabase(async (dataSource, db) =>
         {
             var token = CancellationToken.None;
             var reader = new HatvpMobilityOpinionEnrichment(dataSource);
-            string? firstProof = null;
+            string? datedProof = null, monthProof = null;
             byte[]? original = null;
-            for (var generation = 1; generation <= 2; generation++)
+            for (var generation = 1; generation <= 4; generation++)
             {
                 var (key, attempt, _, bytes, approval) = await ArchiveAsync(db, generation, "Directrice", originalPdf: original, dated: true);
-                firstProof ??= $"{key}:responses:{attempt:N}";
+                if (generation == 2)
+                    datedProof = $"{key}:responses:{attempt:N}";
+                if (generation == 4)
+                    monthProof = $"{key}:responses:{attempt:N}";
                 original = bytes;
                 var claim = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync(Kind, token, key));
                 var capture = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
@@ -416,12 +432,19 @@ public sealed class ArchivedMobilityTests
                 var accepted = Assert.IsType<SnapshotResult>(await reader.AcceptAsync(claim, approval, capture, bytes, token));
                 await new IdentityProjection(dataSource).ProjectAsync(
                     ObservationBatchAccepted.Create(accepted.BatchId!.Value, Kind, accepted.Revision), token);
-                Assert.Equal("2020-01-01", Assert.Single(await db.QueryAsync<string>(
+                Assert.Equal(generation == 1 ? null : "2020-03-01", Assert.Single(await db.QueryAsync<string?>(
                     "SELECT effective_from::text FROM read_model.position")));
+                Assert.Equal(generation == 1 ? 0 : 1, await db.ExecuteScalarAsync<int>(
+                    "SELECT count(*) FROM knowledge.mandate_input WHERE basis = 'Exercise'"));
             }
-            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "document", firstProof!, token);
+            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "document", datedProof!, token);
             Assert.True(await new IdentityProjection(dataSource).RebuildAsync(Kind, token));
-            Assert.True(Assert.Single(await db.QueryAsync<bool>("SELECT effective_from IS NULL FROM read_model.position")));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.mandate_input"));
+            Assert.Equal("2020-03-01", Assert.Single(await db.QueryAsync<string>(
+                "SELECT effective_from::text FROM read_model.position")));
+            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "document", monthProof!, token);
+            Assert.True(Assert.Single(await db.QueryAsync<bool>(
+                "SELECT effective_from IS NULL AND effective_to IS NULL FROM read_model.position")));
             Assert.True(Assert.Single(await db.QueryAsync<bool>("""
                 SELECT effective_from IS NULL FROM read_model.graph_edge e WHERE read_model.ordinary_graph_edge_is_public(e)
                 """)));
