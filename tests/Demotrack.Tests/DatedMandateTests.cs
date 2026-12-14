@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -15,6 +16,68 @@ public sealed class DatedMandateTests
 {
     private static readonly DateOnly Start = new(2025, 1, 8);
     private static readonly DateOnly End = new(2025, 3, 5);
+
+    [PostgreSqlFact]
+    public Task LaNominationSigneeSansLectureIaDisparaitAuRetraitDeSonArticle() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var article = JorfCabinetAppointmentTests.Appointment();
+            var input = JsonSerializer.Serialize(new
+            {
+                Contract = "document-v1",
+                Authorization = "qualification",
+                Destination = "qualification",
+                article.TextId,
+                article.ArticleId,
+                article.PublishedOn,
+                ArchiveSha256 = new string('b', 64),
+                Passages = new[] { article.Title, "Article premier", article.Excerpt },
+                Groups = Array.Empty<string>(),
+                Aliases = new[] { $"document:{article.ArticleId}", $"document:{article.TextId}" }
+            });
+            await db.ExecuteAsync("""
+                INSERT INTO ingestion.source (key) VALUES ('jorf');
+                INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
+                    sha256, analysis_input)
+                VALUES ('jorf', 'capture', '1', 'JORF', @Title, 'https://example.test/acte', 'Test', now(),
+                    repeat('a', 64), CAST(@input AS jsonb))
+                """, new { article.Title, input });
+            var capture = await db.QuerySingleAsync<DocumentApproval>("""
+                SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256"
+                FROM ingestion.available_document_reading WHERE source = 'jorf'
+                """);
+            var appointment = CabinetMandates.Appointment(article, capture, "decision-1");
+            const string proofs = """
+                SELECT locator FROM read_model.supported_position WHERE source = 'jorf' AND assertion_kind = 'official_decision'
+                """;
+
+            var store = new SnapshotStore(dataSource);
+            var document = new ObservationDocument("stock", "1", "JORF", "Stock", "https://example.test/stock",
+                "Test", DateTimeOffset.UtcNow, End, new string('b', 64));
+            ObservationSnapshot Snapshot(Observation[] items, string version = "2") =>
+                new("jorf", document with { Version = version }, items, items.Length, 0, new Dictionary<string, int>());
+            var first = await store.AcceptAsync(Snapshot(appointment, "1"), default);
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(first.BatchId!.Value, "jorf", first.Revision), default);
+            Assert.Contains(article.SignatureExcerpt, await db.QuerySingleAsync<string>(proofs));
+            Assert.Equal(capture.DocumentId, await db.QuerySingleAsync<long>("""
+                SELECT link.document_id FROM read_model.supported_position AS p
+                JOIN ingestion.observation_document AS link USING (observation_id) WHERE p.source = 'jorf'
+                """));
+
+            var changed = article with { SubjectName = "Camille Robert", Excerpt = article.Excerpt.Replace("ROBIN", "ROBERT") };
+            var wrongHolder = CabinetMandates.Appointment(changed, capture, "decision-1");
+            var stale = CabinetMandates.Appointment(article, capture with { InputSha256 = new string('0', 64) }, "decision-1");
+            Assert.Equal("rejected", (await store.AcceptAsync(Snapshot(wrongHolder), default)).Outcome);
+            Assert.Equal("rejected", (await store.AcceptAsync(Snapshot(stale), default)).Outcome);
+            Assert.Contains(article.Excerpt, await db.QuerySingleAsync<string>(proofs));
+
+            await store.WithdrawAsync("jorf", "document", article.ArticleId, default);
+            Assert.Empty(await db.QueryAsync<string>(proofs));
+
+            Assert.Null((await store.AcceptAsync(Snapshot(appointment), default)).BatchId);
+            Assert.Empty(await db.QueryAsync<string>(proofs));
+        });
 
     [PostgreSqlFact]
     public Task LaCorrectionDuTitulairePuisLeRetraitDeLaSignatureRetirentLeSoutien() =>

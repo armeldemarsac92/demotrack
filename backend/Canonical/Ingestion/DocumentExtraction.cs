@@ -91,7 +91,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
 
         var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
-        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, "1", "1", approval, rawAttemptId, rawFactsSha256);
+        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, raw is null ? "1" : "3", "1", approval, rawAttemptId, rawFactsSha256);
         var request = luna?.Destination == scope.Destination
             ? luna.Prepare(instructions, raw is null
                 ? JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte }))

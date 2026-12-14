@@ -86,6 +86,37 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             return new SnapshotResult(null, revision, "rejected", 0);
         }
 
+        // A stale or inconsistent attachment invalidates the proposed edition, never the previous one.
+        var captures = snapshot.Observations.Select(o => o.Evidence.Capture).OfType<CapturedStatement>().Distinct().ToArray();
+        if (captures.Length > 0 && !await connection.QuerySingleAsync<bool>(Command("""
+            WITH locked AS MATERIALIZED (
+                SELECT d.id FROM ingestion.document AS d
+                WHERE d.id = ANY(@Ids) AND d.source = @Source AND d.analysis_input IS NOT NULL
+                ORDER BY d.id FOR SHARE
+            )
+            SELECT NOT EXISTS (
+                SELECT FROM jsonb_array_elements(@Proofs::jsonb) AS p(proof)
+                WHERE NOT EXISTS (
+                    SELECT FROM locked JOIN ingestion.available_document_reading AS doc USING (id)
+                    WHERE doc.id = (proof #>> '{Approval,DocumentId}')::bigint
+                      AND doc.sha256 = proof #>> '{Approval,Sha256}'
+                      AND doc.input_sha256 = proof #>> '{Approval,InputSha256}'
+                      AND doc.analysis_input ->> 'ArchiveSha256' = @Sha256
+                      AND doc.analysis_input -> 'Aliases' @> (proof -> 'References')
+                      AND NOT EXISTS (
+                          SELECT FROM jsonb_array_elements(proof -> 'Citations') AS c(line)
+                          WHERE doc.analysis_input -> 'Passages' ->> ((line ->> 'passage')::int - 1)
+                              IS DISTINCT FROM line ->> 'citation')
+                ))
+            """, new
+        {
+            snapshot.Source,
+            document.Sha256,
+            Ids = captures.Select(p => p.Approval.DocumentId).Distinct().ToArray(),
+            Proofs = JsonSerializer.Serialize(captures)
+        })))
+            return new SnapshotResult(null, revision, "rejected", 0);
+
         var documentId = await connection.QuerySingleAsync<long>(Command("""
             INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
                                             published_on, sha256, provider_updated_at)
@@ -236,6 +267,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 visibility = evidence.IsPublic && position?.TemporalStatus != "planned" ? "public" : "restricted",
                 observed_on = evidence.ObservedOn,
                 document_references = evidence.References,
+                proof_id = evidence.Capture?.Approval.DocumentId,
+                withdrawal_aliases = evidence.Capture?.WithdrawalAliases,
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
@@ -272,6 +305,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             FROM jsonb_to_recordset(CAST(@Rows AS jsonb)) AS observation(
                 external_id text, source_record_id text, kind text, locator text, assertion_kind text,
                 visibility text, observed_on date, document_references text[], source_entity_id text,
+                proof_id bigint, withdrawal_aliases text[],
                 given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
@@ -283,7 +317,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             WHERE EXISTS (
                 SELECT FROM ingestion.withdrawal
                 WHERE source = @Source AND scope = 'observation'
-                  AND ingestion.withdrawal.external_id IN (supplied.external_id, supplied.source_record_id)
+                  AND (ingestion.withdrawal.external_id IN (supplied.external_id, supplied.source_record_id)
+                       OR ingestion.withdrawal.external_id = ANY(supplied.withdrawal_aliases))
             )
         ), retained AS (
             SELECT *
@@ -304,6 +339,14 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                    observed_on, document_references
             FROM retained
             RETURNING id, external_id
+        ), linked AS (
+            INSERT INTO ingestion.observation_document (observation_id, document_id)
+            SELECT observed.id, proof_id FROM observed JOIN retained USING (external_id)
+            WHERE proof_id IS NOT NULL
+        ), former_keys AS (
+            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id)
+            SELECT observed.id, 'observation', unnest(withdrawal_aliases)
+            FROM observed JOIN retained USING (external_id) WHERE withdrawal_aliases IS NOT NULL
         ), people AS (
             INSERT INTO ingestion.person_observation (
                 observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name, normalized_name_parts)
