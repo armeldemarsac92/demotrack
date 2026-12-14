@@ -50,17 +50,20 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             throw new InvalidOperationException("Aucun lot accepté ne correspond à l’événement du journal.");
 
         var edition = new { message.ImportId, message.Source, message.Revision, Scope = scope, Consumer = ConsumerName, message.EventId };
-        var apply = await connection.QuerySingleAsync<bool>(Command("""
+        var (apply, previousImport) = await connection.QuerySingleAsync<(bool, Guid?)>(Command("""
             SELECT NOT EXISTS (
                 SELECT FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope AND revision >= @Revision
             ) AND (@Scope = '' OR EXISTS (
                 SELECT FROM ingestion.source_scope WHERE (source, scope, revision) = (@Source, @Scope, @Revision)
             )) AND NOT EXISTS (
                 SELECT FROM events.consumer_receipts WHERE consumer_name = @Consumer AND event_id = @EventId
-            )
+            ), (SELECT batch.id FROM knowledge.published_revision AS published
+                JOIN ingestion.batch AS batch USING (source, revision)
+                WHERE published.source = @Source AND published.scope = @Scope)
             """, edition));
         if (apply)
-            await connection.ExecuteAsync(Command(WriteKnowledge + PublishSnapshot, edition));
+            await connection.ExecuteAsync(Command(WriteKnowledge + PublishSnapshot,
+                new { edition.ImportId, edition.Source, edition.Revision, edition.Scope, PreviousImport = previousImport }));
 
         await connection.ExecuteAsync(Command("""
             INSERT INTO events.consumer_receipts (consumer_name, event_id, applied_projection_generation)
@@ -95,7 +98,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         return true;
     }
 
-    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope);
+    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope)
+    {
+        public Guid PreviousImport => ImportId;
+    }
 
     private const string WriteKnowledge = """
         WITH identity_keys AS (
@@ -212,5 +218,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             WHERE (prior.source, prior.publication_scope) = (@Source, @Scope)
         )
         SELECT knowledge.refresh_organization_registrations(siren) FROM affected ORDER BY siren;
+
+        SELECT knowledge.reconcile_mandates(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)]);
         """;
 }

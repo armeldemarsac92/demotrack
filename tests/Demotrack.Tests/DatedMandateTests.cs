@@ -1,0 +1,118 @@
+using System.Security.Cryptography;
+using System.Text;
+using Dapper;
+using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
+using Npgsql;
+using Xunit;
+using static Demotrack.Tests.PostgreSqlTest;
+
+namespace Demotrack.Tests;
+
+public sealed class DatedMandateTests
+{
+    private static readonly DateOnly Start = new(2025, 1, 8);
+    private static readonly DateOnly End = new(2025, 3, 5);
+
+    [PostgreSqlFact]
+    public Task LaCorrectionDuTitulairePuisLeRetraitDeLaSignatureRetirentLeSoutien() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var article = JorfCabinetAppointmentTests.Appointment();
+            var act = CabinetMandates.Appointment(article);
+            const string cabinet = "Cabinet de Madame Alix Blanc, alors ministre déléguée chargée de la formation";
+            var exercise = CabinetMandates.Exercise("conseillère sociale", cabinet);
+            await Publish(dataSource, "act", act);
+            await Publish(dataSource, "opinion", Record(Assert.IsType<MandateEvidence>(exercise), cabinet, End));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT same_episode AND claimant_id <> subject_id
+                  AND c.xmin = (SELECT events.consumer_receipts.xmin FROM events.consumer_receipts JOIN events.event_journal USING (event_id)
+                                WHERE source = 'opinion')
+                FROM read_model.mandate_identity JOIN knowledge.identity_candidate AS c
+                USING (claim_observation_id, decision_observation_id, claimant_id, subject_id)
+                """));
+
+            var corrected = article with
+            {
+                SubjectName = "Camille Robert",
+                Excerpt = article.Excerpt.Replace("ROBIN", "ROBERT", StringComparison.Ordinal)
+            };
+            await Publish(dataSource, "act", CabinetMandates.Appointment(corrected), 2);
+            Assert.Empty(await db.QueryAsync("SELECT * FROM read_model.mandate_identity"));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+
+            await Publish(dataSource, "act", act, 3);
+            Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
+            var signer = Assert.Single(act.OfType<OrganizationObservation>());
+            await new SnapshotStore(dataSource).WithdrawAsync("act", "observation", signer.Evidence.ExternalId, default);
+            var repackaged = article with
+            {
+                Locator = article.Locator["20250102-000000/".Length..],
+                AuthorityLocator = article.AuthorityLocator["20250102-000000/".Length..],
+                SignatureLocator = article.SignatureLocator["20250102-000000/".Length..]
+            };
+            await Publish(dataSource, "act", CabinetMandates.Appointment(repackaged), 4);
+            await new IdentityProjection(dataSource).RebuildAsync("act", default);
+            Assert.Empty(await db.QueryAsync("SELECT * FROM read_model.mandate_identity"));
+            Assert.Equal("opinion", await db.QuerySingleAsync<string>("SELECT source FROM read_model.position"));
+        });
+
+    [PostgreSqlFact]
+    public Task UneFinContrediteLaisseLIdentiteMaisUnHomonymeSuspendLaDecision() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var seat = new MandateEvidence(MandateBasis.Register, "regional councillor", ["district-1"]);
+            var mention = seat with { Basis = MandateBasis.Exercise };
+            await Publish(dataSource, "register", Record(seat, "Conseil", null));
+            await Publish(dataSource, "directory", Record(mention, "Assemblée", End));
+            Assert.False(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
+
+            await Publish(dataSource, "directory", Record(mention, "Assemblée", null), 2);
+            Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
+            await Publish(dataSource, "another", Record(seat, "Conseil", null));
+            Assert.Empty(await db.QueryAsync("SELECT * FROM read_model.mandate_identity"));
+            await new SnapshotStore(dataSource).WithdrawAsync("another", "document", "another", default);
+            Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
+        });
+
+    [Fact]
+    public void LaCiviliteDuSignataireDoitConcorderAvecLeVisa()
+    {
+        const string office = "ministre du travail";
+        var sample = JorfCabinetAppointmentTests.Appointment();
+        var act = sample with
+        {
+            Title = $"Arrêté du 1er janvier 2025 portant nomination au cabinet de la {office}",
+            AuthorityExcerpt = $"La {office},",
+            Excerpt = $"Mme Camille ROBIN est nommée conseillère sociale au cabinet de la {office}, à compter du 8 janvier 2025."
+        };
+        var mandate = Assert.Single(CabinetMandates.Appointment(act).OfType<PositionObservation>()).Mandate!;
+        var contested = CabinetMandates.Exercise("conseillère sociale", $"Cabinet de Monsieur Alix Blanc, alors {office}");
+        Assert.Empty(mandate.Authorities.Intersect(Assert.IsType<MandateEvidence>(contested).Authorities));
+    }
+
+    private static Observation[] Record(MandateEvidence evidence, string office, DateOnly? end)
+    {
+        ObservationEvidence Proof(string key) => new(key, "page 1", "official_record", End, []);
+        var cabinet = office.StartsWith("Cabinet", StringComparison.Ordinal);
+        return [
+            new PersonObservation(Proof("holder"), "p", "Camille", "Robin"),
+            new OrganizationObservation(Proof("office"), "o", office, "documented_organization", "public", null, [], []),
+            new PositionObservation(Proof("role"), "p", "o", cabinet ? "conseillère sociale" : "Conseillère régionale",
+                cabinet ? "ministerial_cabinet" : "elected", end is null ? "observed_current" : "ended", Start, end, evidence)
+        ];
+    }
+
+    private static async Task Publish(NpgsqlDataSource dataSource, string source, Observation[] observations, int edition = 1)
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(source + edition)));
+        var document = new ObservationDocument(source, edition.ToString(), source, source, $"https://example.test/{source}",
+            "Test", DateTimeOffset.UtcNow, End.AddDays(edition), hash);
+        var accepted = await new SnapshotStore(dataSource).AcceptAsync(
+            new(source, document, observations, observations.Length, 0, new Dictionary<string, int>()), default);
+        await new IdentityProjection(dataSource).ProjectAsync(
+            ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+    }
+}

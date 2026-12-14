@@ -32,9 +32,15 @@ internal sealed record OrganizationObservation(
     SirenEvidence? SirenEvidence = null)
     : Observation(Evidence);
 
+// Only an independently verified, day-precise mandate carries these matching keys.
+internal enum MandateBasis { Appointment, Register, Exercise }
+
+internal sealed record MandateEvidence(MandateBasis Basis, string Role, string[] Authorities);
+
 internal sealed record PositionObservation(
     ObservationEvidence Evidence, string PersonKey, string OrganizationKey, string Title,
-    string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null)
+    string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null,
+    MandateEvidence? Mandate = null)
     : Observation(Evidence);
 
 internal static class ObservationNames
