@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
@@ -382,11 +383,13 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
                    origin.kind AS FromKind, origin.display_name AS FromName,
                    target.kind AS ToKind, target.display_name AS ToName,
                    edge.title, edge.observed_on::text AS ObservedOn,
-                   {{DateBounds}}
+                   proof.assertion_kind AS AssertionKind, {{DateBounds}}
             FROM unnest(@ids::bigint[], @origins::uuid[], @targets::uuid[]) AS link(id, origin, target)
             JOIN read_model.graph_descriptions(@ids) AS edge ON edge.edge_id = link.id
             JOIN read_model.projected_identity AS origin ON origin.entity_id = link.origin
             JOIN read_model.projected_identity AS target ON target.entity_id = link.target
+            LEFT JOIN ingestion.observation AS proof
+                ON edge.fact_kind = 'position' AND proof.id = edge.observation_id AND proof.assertion_kind = 'declaration'
             LEFT JOIN read_model.graph_position_time AS detail
                 ON edge.fact_kind = 'position' AND detail.observation_id = edge.observation_id
             """, new
@@ -401,12 +404,12 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             var row = byId[link.EdgeId];
             return new Edge(link.EdgeId, new(link.FromId, row.FromKind, row.FromName), new(link.ToId, row.ToKind, row.ToName),
                 link.RelationshipType, new(row.Title, row.ObservedOn, row.EffectiveFrom, row.EffectiveTo,
-                    row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict));
+                    row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict, row.AssertionKind));
         }).ToArray();
     }
 
     private sealed record Description(long EdgeId, string FromKind, string FromName, string ToKind, string ToName,
-        string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
+        string? Title, string? ObservedOn, string? AssertionKind, string? EffectiveFrom, string? EffectiveTo,
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
 
     private sealed record Node(Guid Id, string Kind, string Name);
@@ -422,7 +425,8 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
     }
 
     private sealed record Dates(string? Title, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
-        string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict);
+        string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AssertionKind);
     private sealed record Filter(string Direction, string? RelationshipType, string? NeighborKind, DateOnly? From, DateOnly? To);
 
     private sealed class GraphFilters

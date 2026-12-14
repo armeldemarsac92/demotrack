@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Dapper;
+using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
@@ -219,7 +220,94 @@ public sealed class DocumentExtractionTests
             Assert.Equal(4, reply.Calls);
         });
 
-    private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key, string[]? passages = null)
+    [PostgreSqlFact]
+    public Task ADeclaredRoleUsesTheVerifiedRowAuthorWithoutInventingAnEmployerOrADay() =>
+        WithDatabase(async (source, db) =>
+        {
+            var token = CancellationToken.None;
+            var reply = new Reply();
+            using var http = new HttpClient(reply);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var reader = new DocumentExtraction(source, luna);
+            var admission = new DocumentAdmission(source);
+            var projection = new IdentityProjection(source);
+            var store = new SnapshotStore(source);
+            const string line = "Présidente depuis mars 2024";
+            async Task<(DocumentApproval, DocumentPublication)> Read(string row, string text, string normalized, PositionVerification fact)
+            {
+                var field = await Capture(db, luna, row + "/role", [text], ["observation:" + row, "observation:person"]);
+                reply.Text = JsonSerializer.Serialize(new { fait = text, preuves = new[] { new { passage = 1, citation = text } } });
+                Assert.Equal("documented", await reader.RunAsync(field, token));
+                var raw = await db.ExecuteScalarAsync<Guid>(
+                    "SELECT id FROM knowledge.document_raw_facts WHERE input_document_id = @DocumentId", field);
+                reply.Text = normalized;
+                Assert.Equal("normalized", await reader.RunAsync(field, token, raw));
+                var (id, hash) = await db.QuerySingleAsync<(Guid, string)>("""
+                    SELECT attempt_id, encode(sha256(convert_to(facts::text,'UTF8')), 'hex')
+                    FROM knowledge.document_normalized_facts WHERE document_id = @DocumentId
+                    """, field);
+                return (field, new(id, hash, "person", "Alix", "Fictivel", "declaration", [fact], true));
+            }
+
+            var check = new PositionVerification(1, [1], "exercice", "Présidente", null, "2024-03");
+            var (doc, approval) = await Read("row", line, """
+                {"n":1,"nature":"exercice","modalite":"affirme","fonction":"Présidente","debut":{"texte":"mars 2024","valeur":"2024-03"}}
+                """, check);
+            var document = new ObservationDocument("export", "1", "council", "session", "https://example.org/",
+                "test", DateTimeOffset.UtcNow, new DateOnly(2024, 5, 1), doc.Sha256);
+            var snapshot = new ObservationSnapshot("minutes", document, [
+                new PersonObservation(new("person", "header", "declaration", null, []), "person", "Alix", "Fictivel"),
+                new PositionObservation(new("row", "row", "declaration", null, []), "person", null, line,
+                    "elected_mandate", "unknown"),
+                new PositionObservation(new("row2", "row2", "declaration", null, []), "person", null, "Membre",
+                    "elected_mandate", "unknown")
+            ], 3, 0, new Dictionary<string, int>());
+            var original = await store.AcceptAsync(snapshot, token);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(original.BatchId!.Value, "minutes", original.Revision), token);
+
+            Assert.Null(await admission.AcceptAsync(doc, approval with { GivenName = "Autre" }, token));
+            Assert.Null(await admission.AcceptAsync(doc, approval with { Facts = [check with { StartsOn = "2024-03-01" }] }, token));
+            var result = Assert.IsType<SnapshotResult>(await admission.AcceptAsync(doc, approval, token));
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "minutes", result.Revision), token);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.identity"));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT p.assertion_kind = 'declaration' AND p.organization_id IS NULL AND detail.effective_from_precision = 'month'
+                FROM read_model.position p JOIN ingestion.position_observation detail USING (observation_id)
+                WHERE p.title = 'Présidente'
+                """));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge"));
+            var earlier = document with { PublishedOn = new DateOnly(2024, 4, 1), Version = "0" };
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(snapshot with { Document = earlier }, token));
+
+            var (next, second) = await Read("row2", "Membre",
+                """{"n":1,"nature":"exercice","modalite":"affirme","fonction":"Membre"}""",
+                new(1, [1], "exercice", "Membre", null));
+            result = Assert.IsType<SnapshotResult>(await admission.AcceptAsync(next, second, token));
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "minutes", result.Revision), token);
+            Task<IEnumerable<string>> Titles() => db.QueryAsync<string>("SELECT title FROM read_model.position ORDER BY observation_id");
+            Assert.Equal([line, "Membre", "Présidente"], await Titles());
+            var key = await db.ExecuteScalarAsync<string>("SELECT external_id FROM knowledge.document_support WHERE document_id = @DocumentId", next);
+            await store.WithdrawAsync("minutes", "observation", key!, token);
+            Assert.Equal([line, "Présidente"], await Titles());
+            await store.WithdrawAsync("minutes", "observation", "row2", token);
+            Assert.Equal([line, "Présidente"], await Titles());
+
+            var corrected = snapshot with
+            {
+                Document = document with { Version = "2", PublishedOn = new DateOnly(2024, 6, 1), Sha256 = new string('b', 64) },
+                Observations = [new PersonObservation(new("person", "header", "declaration", null, []), "person", "Autre", "Fictivel")],
+                Received = 1
+            };
+            result = await store.AcceptAsync(corrected, token);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "minutes", result.Revision), token);
+            Assert.Empty(await Titles());
+            await projection.RebuildAsync("minutes", token);
+            Assert.Empty(await Titles());
+            Assert.Null(await admission.AcceptAsync(doc, approval, token));
+        });
+
+    private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key,
+        string[]? passages = null, string[]? aliases = null)
     {
         var input = JsonSerializer.Serialize(new
         {
@@ -228,7 +316,7 @@ public sealed class DocumentExtractionTests
             luna.Destination,
             Passages = passages ?? (key == "corrected" ? [.. Passages, "Rectificatif."] : Passages),
             Groups = Array.Empty<string>(),
-            Aliases = new[] { "observation:" + key }
+            Aliases = aliases ?? ["observation:" + key]
         });
         await db.ExecuteAsync("""
             INSERT INTO ingestion.source (key) VALUES ('minutes') ON CONFLICT DO NOTHING;

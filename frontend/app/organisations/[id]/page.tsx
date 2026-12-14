@@ -1,7 +1,7 @@
 import { ArrowUpRight } from "lucide-react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { CanonicalOrganizationFunctions } from "@/components/canonical-organization-functions";
+import { CanonicalFunctions } from "@/components/canonical-functions";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
 import { type CanonicalEntity, entityPath, externalLink, getApi, isCanonicalEntityId, readCanonicalEntity, readEntitySegment, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
@@ -110,7 +110,7 @@ function CanonicalOrganizationProfile({ organization, after }: { organization: C
         <section className="profile-section profile-primary">
           <h2>Fonctions documentées</h2>
           <p><Link className="text-link" href={`${path}/fonctions`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
-          <CanonicalOrganizationFunctions id={organization.id} path={path} after={after} />
+          <CanonicalFunctions id={organization.id} path={path} after={after} />
         </section>
         <CanonicalProfileSource entity={organization} />
       </div>

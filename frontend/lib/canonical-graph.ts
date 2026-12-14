@@ -3,6 +3,7 @@ import { normalizeStatus } from "@/lib/format";
 
 export type CanonicalGraphSummary = {
   title: string | null;
+  assertionKind?: string;
   observedOn: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;

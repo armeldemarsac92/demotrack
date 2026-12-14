@@ -585,7 +585,7 @@ Une question pour la rubrique `mandatElectifDto` de l’export HATVP du 2 décem
 
 Comparer la lecture structurée v4 et la lecture approuvée v5 de `76a62e0` après `0978999`, `129c1e4` et `98ab3a9`. Rejouer hors réseau, sans compléter les autorisations. Cibler la liste de six fonctions et conserver la liste de quatre comme témoin. Les résultats des dix lignes sont connus. Les trois autres lignes longues ont des localisateurs distincts et le même intitulé que le témoin. Les contrôler comme copies, les exclure du bénéfice hors développement. Contrôler aussi les mandats hors sélection dans le XML, y compris les titres courts absents des annotations.
 
-Comparer chaque fonction, organisme, citation et date aux annotations et au XML. Compter séparément réponse, observations admises, preuves publiques et arêtes. Exiger la conservation des témoins, le rejet d’une édition incompatible et d’un résultat incomplet, la correction concurrente, le retrait individuel puis par ancienne clé et la reconstruction après retrait. Le retour doit respecter les retraits intervenus depuis. Sans gain public exact sur des pièces indépendantes, sans simplification à capacité égale ou si une garantie échoue, conserver le lecteur existant. La reprise du comportement de V2 reste obligatoire en 18.08-16.
+Comparer chaque fonction, organisme, citation et date aux annotations et au XML. Compter séparément réponse, observations admises, preuves publiques et arêtes. Contrôler les témoins, l’édition incompatible, la liste incomplète, la correction concurrente, le retrait individuel puis par ancienne clé et la reconstruction après retrait. Le retour doit respecter les retraits intervenus depuis. Le rejet global pour incomplétude prévu dans cet essai historique est abandonné en 18.04-d05-02. La reprise du comportement de V2 reste obligatoire en 18.08-16.
 
 ### Résultat de 18.02
 
@@ -610,7 +610,7 @@ La mauvaise empreinte, une ligne entière manquante et une ligne vide non autori
 
 Le retrait individuel laisse cinq fonctions sur six, efface capture, requête et réponse en conservant le coût. Le retrait par clé historique de la ligne laisse zéro fonction sur six et quatre sur quatre après reconstruction. Les six preuves de position et les six preuves d’arête retirées répondent 404. Les voisinages des deux titulaires passent de six et trois arêtes liées à ces listes à zéro et trois. Les quatre preuves de position et les trois arêtes du témoin restent consultables. Retour à froid vérifié sur la copie v4 avec les deux retraits reportés avant reconstruction. La preuve historique visée répond 404 et celle de l’autre liste 200.
 
-**Décision.** Pas de bascule. Retirer seulement la sixième fonction de la réponse archivée laisse toutes les lignes présentes. Le décodeur v5 accepte alors cinq fonctions. Le contrôle de couverture de la ligne ne garantit donc pas la conservation de chaque fait. L’essai ne démontre aucun gain sur une formulation indépendante. Conserver les producteurs actuels. La reprise [18.08-16](parite-fonctionnelle.md) doit aussi protéger l’édition licite en cas de réponse partielle.
+**Décision révisée en 18.04-d05-02.** Retirer seulement la sixième fonction de la réponse archivée laisse toutes les lignes présentes. Le décodeur v5 accepte alors cinq fonctions. Cinq faits vérifiés sont admissibles et le sixième reste acquis s’il a encore une preuve valable. Le remplacement de la liste complète par le seul résultat de ce décodeur ferait perdre cette garantie. Les dix faits rejoignent le chemin commun en qualification. La reprise [18.08-16](parite-fonctionnelle.md) doit aussi couvrir l’export entier et les formulations indépendantes.
 
 Du parent de `0978999` à `76a62e0`, le périmètre C# du connecteur, du mapping, des observations, de l’analyse et du client Responses passe de 1 069 à 1 598 lignes. Avec l’ingestion partagée, la projection et la lecture, 17 783 à 18 474 lignes, 86 à 88 classes, 146 à 157 enregistrements, deux interfaces et cinq types suffixés `Rule`. Ces références ont des capacités différentes. Le diff produit de cette expérience est nul et aucune économie à parité n’est créditée.
 
@@ -972,3 +972,54 @@ Les deux séries de 40 requêtes Luna ont toutes abouti. Aucun plafond applicati
 Le lecteur C# passe de 650 à 845 lignes dans trois fichiers. Sur le chemin partagé mesuré, 40 fichiers, 7 194 puis 7 407 lignes dont 6 413 puis 6 612 non vides, 36 classes, 89 puis 91 enregistrements, aucune interface ou classe de règle et 73 expressions régulières générées. La migration 415 ajoute 164 lignes SQL dont la liaison entre poste et lecture admise. La 416 remplace les deux fonctions de liaison et de retrait avec le contrôle de la preuve du mandat par lecture (87 lignes SQL). La 414 est réservée à un essai local. Les références 41 et V2 totalisent respectivement 18 187 et 21 263 lignes sur ce découpage avec leurs fonctions propres. La hausse sur la base de cette branche finance la conservation des faits et la révocation par preuve. Aucune réduction nette à périmètre équivalent n’est démontrée ici.
 
 Remplacer le rejet global et la consigne brute précédente. Garder la lecture des réponses historiques autorisées et les connaissances qu’elles étayent. La même vérification de champ sert aux avis et au JORF. Les lacunes d’attribution et d’organisme restent à traiter dans le chemin commun. Réexaminer le coût de maintien sur l’ensemble des familles en d06 et vérifier la parité avant tout retrait de capacité.
+
+## 18.04-d05-02 · Mandats électifs déclarés
+
+### Protocole avant nouvel appel
+
+Sur `e7d1eb9`, reprendre les deux champs `descriptionMandat` de 18.02 (six et quatre fonctions). Conserver le même XML, les mêmes annotations et les dix extraits de référence contrôlés. Le déposant et la nature déclarative viennent de la ligne du XML vérifié. Une date ou une case commune à la liste ne vaut pas pour chacune des fonctions. Une organisation absente doit le rester. Une déclaration n’établit aucun emploi, exercice ou rapprochement de personnes.
+
+Les deux extractions de d01 comportent dix citations littérales couvrant les dix ancres. Les réutiliser. La normalisation de d02 a raccourci les intitulés et qualifié les dix cas d’exercices. Essayer la consigne commune de d04 sur les mêmes citations numérotées. Ne transmettre ni nom du déposant, ni identifiant ou catégorie de dépôt, ni autre champ XML. Conserver le même projet autorisé, le registre commun et les réponses. Aucun appel à un modèle plus coûteux.
+
+Comparer séparément les ancres citées, les titres et organismes complets, les dates individuelles et leur précision, les inférences indûment ajoutées et les recherches du moteur. Donner la précision et le rappel après contrôle local des admissions, y compris les faits sans organisme. Décrire les connaissances tirées des attributs natifs, celles de Luna et celles de la réponse historique déjà vérifiée. Aucune formulation nouvelle dans cet échantillon de régression.
+
+Éprouver le passage à cinq puis six fonctions, l’omission de la sixième, une correction incompatible et les retraits successifs par poste et par ancienne clé de ligne. Conserver les quatre fonctions de l’autre dépôt. Vérifier la lisibilité et la preuve de chaque fait, les neuf relations justifiées, le rejeu, la reconstruction et le retour arrière sur schéma court et copie protégée. Ne pas remplacer un export entier avec une réponse partielle. L’import complet de S12 à S15 et les autres rubriques restent dans leurs étapes de parité.
+
+### Résultats des mandats déclarés
+
+Le protocole `82044bf` réemploie le XML de 6 180 dépôts de 18.02 et les deux réponses brutes de d01. Les dix ancrages restent valides, un par fonction attendue. La comparaison stricte du titre et de l’organisme ignore la casse, les espaces multiples et la forme de l’apostrophe. Le titre court validé en 18.02 sert de référence, l’ancre longue de contrôle de la citation.
+
+| Contrôle indépendant | d02, consigne 1 | Consigne 3 commune |
+| --- | ---: | ---: |
+| Fonctions dont la citation brute contient l’ancre | 10/10 | 10/10 |
+| Titre court identique | 9/10 | 8/10 |
+| Organisme nommé identique | 3/9 | 9/9 |
+| Organisme absent laissé inconnu | 1/1 | 1/1 |
+| Début individuel exact au mois | 2/2 | 2/2 |
+| Début et fin inconnus respectés | 8/8 et 10/10 | 8/8 et 10/10 |
+| Nom absent laissé inconnu | 10/10 | 10/10 |
+| Nature déclarative établie par le modèle seul | 0/10 | 0/10 |
+
+Les deux titres plus longs de la consigne 3 reprennent le titre court et une précision présente dans la citation. Le contrôle individuel vérifie l’expression contre les deux extraits archivés et le XML. La qualification d’« exercice » proposée dix fois est impropre pour servir ces faits. La source établit uniquement que la personne a déclaré la fonction. Chaque ligne vérifiée apporte le titulaire et la nature déclarative, séparément des extraits transmis. Aucun rapprochement de personnes, employeur ou exercice supplémentaire n’est déduit. Les deux dates publiées sont juillet 2017 et juillet 2021, sans jour supposé.
+
+Deux réponses Luna supplémentaires, 692 jetons en entrée et 1 625 en sortie dont 1 046 de raisonnement, coûtent 0,0008817 USD. Les lectures brutes coûtent 0,0004685 USD et la première normalisation 0,0006204 USD. Le total de ces trois séries est de 0,0019706 USD. Le coût des deux étapes retenues est de 0,0013502 USD. Les 0,018322 USD de 18.02 portent sur une autre sélection de champs. Le registre journalier des essais communs au 14 décembre contient 312 lectures brutes et 585 normalisations, 0,3822843 USD réglés, aucun nouvel envoi au rejeu. Les réponses et l’état accepté ont été archivés séparément.
+
+Sur le stock protégé, deux recherches d’organisme rapportent trois candidats, sept restent en attente. Huit recherches de concept dépassent la limite, deux restent en attente. Aucune confirmation automatique. Le rappel des candidats est indéterminé sans registre indépendant d’équivalences. La preuve d’auteur est directe, avec exactement une ligne par extrait, 14 et 8 ms d’exécution SQL hors planification. Une référence de titulaire intervertie, un SHA différent ou un titre sans appui sont refusés.
+
+### Vérification jusqu’aux fiches et aux preuves
+
+Avec deux lignes natives sur le schéma court et 1 000 dépôts du témoin v4 sur le schéma historique, accepter cinq puis six fonctions pour le premier titulaire et quatre pour le second. Une approbation ramenée à cinq conserve la sixième. Une deuxième édition de qualification simule séparément une interruption du fournisseur après cinq lignes complètes et le début d’une sixième à chaque étape. Sur chaque schéma, elle ajoute cinq soutiens, conserve les mêmes dix conclusions avec quinze soutiens et se rejoue sans nouvel appel. Aucun envoi réel pour cette simulation.
+
+Les empreintes des 5 643 observations, 2 087 identités, 2 077 fonctions et 1 109 arêtes initiales du témoin restent identiques après admission. L’ajout net est de dix fonctions et neuf arêtes. Les déclarations d’origine restent accessibles avec leur précision propre. Un titre natif identique sans précision ajoutée reste unique. La précision des admissions vaut 10/10, le rappel sur ces deux listes 10/10. Neuf organismes sont étayés, une fonction reste sans organisme. Aucun exemple indépendant nouveau ne permet d’étendre ce résultat aux autres formulations.
+
+Sur chaque schéma, 100 réponses sur deux instances et 41 pages vérifient les fiches, le voisinage, les libellés, les deux extrémités, les références XML et les permaliens. La clé individuelle de V2 retire une fonction et rend inaccessible le titre brut qui pouvait la divulguer. Cinq fonctions restent sur six. L’ancienne clé de ligne retire les cinq autres. Les contrôles portent sur toutes les fonctions du titulaire et deux fois 48 accès aux preuves par schéma. Les listes du premier titulaire passent de 16 entrées à 14 puis 9 sur le témoin v4 et de 7 à 5 puis 0 sur schéma court. Les autres entrées demeurent identiques. Les quatre fonctions et trois liens du second titulaire restent consultables après reconstruction, 36 réponses et 15 pages par schéma.
+
+Le binaire `e7d1eb9` sait reconstruire les postes avec organisme et ignore les postes sans organisme. En qualification, suspendre les admissions pendant le retour arrière, conserver le registre et les migrations, puis reconstruire avec la version courante avant de rouvrir les admissions. Sur les deux schémas, les trois relations témoins restent visibles, le retour à la version courante restitue les fonctions sans organisme et ne réactive aucun poste retiré. Le contrôle sur l’export antérieur à une lecture s’appuie désormais sur la dernière édition complète. Une ligne corrigée qui change explicitement de titulaire ne transmet aucun ancien mandat à son remplaçant.
+
+Les contrôles sur le stock de référence conservent les agrégats, les 148 réponses de voisinage à l’ajout de modalité près et la pagination des dix plus grandes organisations. Ce contrôle séquentiel ne mesure pas la charge finale.
+
+### Décision sur les déclarations
+
+Admettre les faits vérifiés dans la voie commune de qualification. Ne pas importer le décodeur de listes v5 de V2. Conserver les clés natives et la collecte structurée. Les lectures partagées remplacent l’exigence d’un organisme pour toute fonction et le rendu réservé aux organisations. Les rubriques et les autres parcours de l’export restent à couvrir en 18.08.
+
+Sur le périmètre C# commun de d05 élargi aux fichiers HATVP et documentaires, 53 fichiers, 10 225 puis 10 307 lignes, 9 201 puis 9 279 non vides, 47 classes, 112 puis 113 enregistrements, aucune interface ou classe de règle et 78 expressions régulières générées. Les références 41 et V2 totalisent 19 865 et 23 446 lignes sur cette sélection. Les migrations 417, 419 et 420 ajoutent 85 lignes pour la précision, les soutiens et l’unicité de l’auteur public. La 418 était un essai isolé. Aucun gain net de complexité n’est crédité avant la parité complète.

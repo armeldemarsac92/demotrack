@@ -96,10 +96,15 @@ export type CanonicalEntity = Entity & {
 type CanonicalPosition = {
   evidenceId: number;
   personName: string;
+  organizationId: string | null;
+  organizationName: string | null;
   title: string;
+  assertionKind: string;
   temporalStatus: string;
   effectiveFrom: string | null;
   effectiveTo: string | null;
+  effectiveFromPrecision: "year" | "month" | "day" | null;
+  effectiveToPrecision: "year" | "month" | "day" | null;
   observedOn: string | null;
   document: string;
   documentUrl: string;

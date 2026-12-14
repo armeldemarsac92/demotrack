@@ -209,7 +209,7 @@ internal static class MobilityAdmission
         {
             new PersonObservation(Evidence(person, personKey, true), personKey, person.GivenName, person.FamilyName)
         };
-        foreach (var group in uniquePositions.GroupBy(p => p.Position.OrganizationKey))
+        foreach (var group in uniquePositions.GroupBy(p => p.Position.OrganizationKey!))
         {
             var first = group.OrderByDescending(p => p.Position.Evidence.IsPublic).First();
             var org = first.Organization;
