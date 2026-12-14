@@ -1204,3 +1204,27 @@ Contrôler l’incompatibilité de la normalisation à deux intertitres avec les
 **Retrait.** Une clé individuelle laisse 21 fonctions et 20 arêtes. Le retrait du HTML laisse 8 fonctions. Une admission en attente derrière le verrou est refusée. Le retrait du PDF d’un autre rapport en laisse deux, y compris après reconstruction avec les deux binaires. L’ancien identifiant d’observation du dernier rapport purge aussi ses passages. Les huit requêtes et réponses sont alors expurgées. Le rejeu tardif échoue.
 
 **Coût et portée.** Trois extractions à 0,0013485 USD au total, trois normalisations initiales à 0,0016047 et deux reprises à 0,0017524, soit 0,0047056 USD. Le 14 décembre, 929 tentatives réglées, 0,3921910 USD, aucune réservation restante. Ces essais ne remplacent ni la collecte S33 ni la qualification des autres annexes. Conserver la séparation des phases et le contrôle de provenance. Aucune bascule générale ni suppression de fonctionnalité.
+
+## 18.07 · Attributions dans les actualités d’un employeur
+
+### Droits et lecture locale
+
+Les [mentions du Groupe SOS](https://www.groupe-sos.org/mentions-legales/) consultées le 14 décembre 2026 réservent la reproduction à une autorisation écrite. Le dossier de qualification ne contient pas d’accord de transfert. La vérification locale se limite aux faits, à leurs repères et aux empreintes. Aucun texte envoyé au modèle, aucun appel facturé. Le rappel brut et la normalisation de Luna sont donc non mesurés. Conserver le lecteur local de `76a62e0` pour ce périmètre. La collecte récurrente et la recherche liée à un dossier d’employeur relèvent de S57 et S58 en 18.08-49.
+
+Le stock contient 38 lots pour 24 URL, dont deux articles avec attributions sur deux versions du lecteur. Sur les entrées des révisions 23 et 24, les pages relues auprès de l’éditeur par `GroupeSosNewsConnector.ReadArticleAsync` ont les deux empreintes éditoriales de référence. Les trois titulaires, intitulés, organismes et repères concordent avec les observations enregistrées. Les révisions 13 et 14 ne doivent pas les doubler. Un contrôle distinct sans rôle, révision 28, reste sans attribution, mais son empreinte a changé. Il ne valide pas un rejeu à édition constante. Les deux pièces positives avaient déjà servi aux essais précédents.
+
+| Passage fictif dans le même gabarit | Attributions admises par le lecteur local |
+|---|---:|
+| Annonce d’une prise de fonction, présentation comme future directrice | 0 sur 2 |
+| Fonction explicitement associée à la personne qui s’exprime et à son organisme | 1 sur 1 |
+| Départ explicite, présentation comme ancienne directrice | 0 sur 2 |
+
+Ces contrôles distinguent une fonction attribuée à une personne qui s’exprime d’une annonce ou d’un départ. Ils ne mesurent pas la couverture générale de l’extraction des transitions. La date de publication atteste la mention. Début, fin et statut actuel de l’emploi restent inconnus. La réconciliation antérieure n’est ni recréée par le texte ni comptée comme un résultat nouveau.
+
+### Preuve et retrait
+
+Sur `778e20b8`, les trois arêtes restaient lisibles. Les six fiches et les références de position répondaient 404. La reconstruction rendait le code 1. La vue `knowledge.published_revision` ne rendait aucune des 24 éditions consultables par ces chemins. La migration 429 marque les lots natifs du stock après vérification de l’article daté, de son URL, de sa version et des clés de retrait par observation. Pour les deux versions, les neuf observations se correspondent, chacune avec sa clé de retrait par URL. Une seule règle commune exige alors la concordance entre l’édition acceptée et la révision projetée. Le prototype 428, limité aux bases d’essai, a été écarté car il sélectionnait le producteur dans la vue de lecture. Les retraits sont contrôlés par les mêmes observations publiques qu’auparavant.
+
+Pour reproduire, isoler les lots, articles et projections de `groupe-sos-news` sur la copie de qualification, avec les liens des observations aux quatre pièces des deux versions et leurs clés de retrait. Charger ces données avant la migration 429. Sur les schémas historique et compact, rechercher les révisions 23 et 24, parcourir les trois arêtes et leurs preuves puis les fiches des deux extrémités. Contrôler la source de chaque position et l’URL depuis l’interface. Une projection décalée de l’édition acceptée ne doit pas être reconnue. Le passage par la version 1 reste possible sur une copie cohérente.
+
+Retirer par `canonical withdraw groupe-sos-news document` l’URL de la révision 23. Il reste deux fonctions, y compris après `canonical rebuild groupe-sos-news` avec le nouveau binaire et le précédent. Retirer ensuite celle de la révision 24. Aucune fonction ne subsiste après reconstruction. Les fiches retirées et les anciennes preuves renvoient 404. Par schéma, 48 réponses API et 12 pages initiales, puis 96 réponses et 24 pages pour les deux fonctions conservées, 99 contrôles de disparition sur les deux API et l’interface. Les textes et les identités restent en dehors de ce relevé.
