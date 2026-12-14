@@ -16,10 +16,12 @@ export type Evidence = {
   producer: string;
   dataset: string;
   externalId: string;
+  observationKey?: string | null;
   url: string;
   title: string;
   collectedAt: string;
   publishedAt?: string | null;
+  observedAt?: string | null;
   updatedAt?: string | null;
   filename?: string | null;
   license: string;

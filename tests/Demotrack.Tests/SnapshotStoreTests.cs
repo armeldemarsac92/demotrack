@@ -482,6 +482,35 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task HistoricalDocumentAndEntityPermalinksFollowTheSameWithdrawal() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var first = await store.AcceptAsync(Edition(1, 'a') with { Source = "dila" }, default);
+            var projection = new IdentityProjection(dataSource);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(first.BatchId!.Value, "dila", 1), default);
+            await using var app = await StartApiAsync(dataSource);
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string catalogue = "/api/sources?page=1&pageSize=1";
+            var id = "dila:" + new string('a', 64) + ":v2";
+            var person = await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.identity WHERE kind = 'person'");
+            var document = "/api/sources/" + id;
+            const string entity = "/api/canonical/sources/pg1:entity:dila:1:cGVyc29u";
+            var listed = Assert.Single((await client.GetFromJsonAsync<JsonElement>(catalogue)).GetProperty("items").EnumerateArray());
+            Assert.Equal(id, listed.GetProperty("id").GetString());
+            Assert.Equal("directory", (await client.GetFromJsonAsync<JsonElement>(document)).GetProperty("externalId").GetString());
+            Assert.Equal("person", (await client.GetFromJsonAsync<JsonElement>(entity)).GetProperty("observationKey").GetString());
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(entity.Replace("entity", "decision"))).StatusCode);
+
+            await store.WithdrawAsync("dila", "document", id, default);
+            Assert.Empty((await client.GetFromJsonAsync<JsonElement>(catalogue)).GetProperty("items").EnumerateArray());
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(document)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(entity)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/canonical/entities/{person}")).StatusCode);
+            Assert.Empty(await db.QueryAsync<long>("SELECT edge_id FROM read_model.graph_edge e WHERE read_model.ordinary_graph_edge_is_public(e)"));
+        });
+
+    [PostgreSqlFact]
     public Task ADirectoryGroupingIsNotSubordinationAndItsProofRequiresBothEndpoints() =>
         WithDatabase(async (dataSource, db) =>
         {

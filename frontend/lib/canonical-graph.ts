@@ -30,11 +30,13 @@ type CanonicalGraphProof = {
   revision: number;
   assertionKind: string;
   document: string;
+  documentKey: string;
   documentUrl: string;
   documentVersion: string;
   license: string;
   locator: string;
   observationKey: string;
+  observedOn: string | null;
   otherReferences: string[];
   producer: string;
 };
@@ -114,7 +116,9 @@ function graphEvidence(edgeId: number, proof: CanonicalGraphProof): Evidence {
     title: proof.document,
     producer: proof.producer,
     dataset: proof.source,
-    externalId: proof.observationKey,
+    externalId: proof.documentKey,
+    observationKey: proof.observationKey,
+    observedAt: proof.observedOn,
     locator: proof.locator,
     url: proof.documentUrl,
     references: proof.otherReferences,
