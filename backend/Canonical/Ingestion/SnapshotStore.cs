@@ -10,6 +10,8 @@ internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outco
 
 internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 {
+    private const int LobbyingWriteBatchSize = 2_048;
+
     public async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken,
         IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
         string scope = "")
@@ -36,6 +38,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
         var nextRevision = revision + 1;
         var document = snapshot.Document;
+        var lobbying = snapshot.Source == LobbyingConnector.Source;
         var isCapture = scope.Length != 0 && amendments is null;
         if (isCapture)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
@@ -59,12 +62,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
               AND document.sha256 = @Sha256 AND (document.version = @Version
                   OR (@ReviewOnly AND starts_with(document.version, @Version || ':review:')))
               AND batch.contract_version = @ContractVersion AND batch.publication_scope = @scope
-              AND NOT EXISTS (
+              AND (@lobbying OR NOT EXISTS (
                   SELECT FROM ingestion.batch newer
                   WHERE newer.source = batch.source AND newer.publication_scope = batch.publication_scope
                     AND newer.revision > batch.revision
-              )
-            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, ObservationSnapshot.ContractVersion, scope }));
+              ))
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, ObservationSnapshot.ContractVersion, scope, lobbying }));
         if (existing is not null)
             return existing;
 
@@ -146,6 +149,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             reviewed == document.PublishedOn?.ToDateTime(TimeOnly.MinValue))
             document = document with { Version = FormattableString.Invariant($"{document.Version}:review:{nextRevision}") };
 
+        if (lobbying && previous.FirstOrDefault() is { } former && RemapsSameEdition(document, former)
+            && former.ProviderUpdatedAt is { } knownUpdate
+            && (document.ProviderUpdatedAt is null || document.ProviderUpdatedAt.Value.UtcDateTime < knownUpdate))
+        {
+            document = document with { ProviderUpdatedAt = new DateTimeOffset(knownUpdate, TimeSpan.Zero) };
+        }
+
         var documentId = await connection.QuerySingleAsync<long>(Command("""
             INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
                                             published_on, sha256, provider_updated_at)
@@ -217,29 +227,43 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         }
         else
         {
-            var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(snapshot.Observations) };
-            if (snapshot.Observations.Any(item => item.Evidence.CarryWithdrawal is not null))
-                await connection.ExecuteAsync(Command("""
-                    INSERT INTO ingestion.withdrawal (source, scope, external_id)
-                    SELECT @Source, CASE WHEN item.carry_withdrawal = ANY(item.document_aliases)
-                        THEN 'document' ELSE 'observation' END, item.carry_withdrawal
-                    FROM ingestion.withdrawal AS w
-                    JOIN jsonb_to_recordset(CAST(@Rows AS jsonb)) AS item(external_id text, carry_withdrawal text, document_aliases text[])
-                      ON item.external_id = w.external_id
-                    WHERE w.source = @Source AND w.scope = 'observation' AND item.carry_withdrawal IS NOT NULL
-                    ON CONFLICT DO NOTHING
-                    """, rows));
-            if (snapshot.Observations.Any(item => item.Evidence.WithdrawalGroup is not null))
-                await connection.ExecuteAsync(Command("""
-                    SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
-                    WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
-                    """, rows));
-            count = await connection.QuerySingleAsync<int>(Command(WriteObservations, rows));
-            // Keep the withdrawal keys atomic with the accepted observations, with their own command deadline.
-            if (snapshot.Observations.Any(item => item.Evidence is { WithdrawalAliases.Length: > 0 } or
-                { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
-                { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
-                await connection.ExecuteAsync(Command(WriteWithdrawalKeys, rows));
+            if (lobbying)
+            {
+                // Carry a withdrawal to every equivalent role before writing any group.
+                foreach (var group in snapshot.Observations.Where(item => item.Evidence.CarryWithdrawal is not null)
+                    .Chunk(LobbyingWriteBatchSize))
+                {
+                    var rows = JsonSerializer.Serialize(group.Select(item => new
+                    {
+                        external_id = item.Evidence.ExternalId,
+                        carry_withdrawal = item.Evidence.CarryWithdrawal
+                    }));
+                    await connection.ExecuteAsync(Command(CarryWithdrawalKeys, new { snapshot.Source, Rows = rows }));
+                }
+            }
+
+            count = 0;
+            // The register groups precede their facts, and each exercise precedes its activities.
+            // Each write has a bounded input, while the edition still commits as one transaction.
+            IEnumerable<IReadOnlyList<Observation>> groups = lobbying
+                ? snapshot.Observations.Chunk(LobbyingWriteBatchSize)
+                : [snapshot.Observations];
+            foreach (var group in groups)
+            {
+                var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(group) };
+                if (!lobbying && group.Any(item => item.Evidence.CarryWithdrawal is not null))
+                    await connection.ExecuteAsync(Command(CarryWithdrawalKeys, rows));
+                if (group.Any(item => item.Evidence.WithdrawalGroup is not null))
+                    await connection.ExecuteAsync(Command("""
+                        SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
+                        WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
+                        """, rows));
+                count += await connection.QuerySingleAsync<int>(Command(lobbying ? WriteLobbyingObservations : WriteObservations, rows));
+                if (group.Any(item => item.Evidence is { WithdrawalAliases.Length: > 0 } or
+                    { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
+                    { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
+                    await connection.ExecuteAsync(Command(WriteWithdrawalKeys, rows));
+            }
         }
 
         if ((isCapture && count != snapshot.Observations.Count) || await DocumentWithdrawnAsync())
@@ -304,9 +328,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var providerUpdate = incoming.ProviderUpdatedAt?.UtcDateTime;
             var providerAdvanced = providerUpdate is { } updated &&
                 (current.ProviderUpdatedAt is null || updated > current.ProviderUpdatedAt);
-            var remapsSameEdition = current.ExternalId == incoming.ExternalId && current.Sha256 == incoming.Sha256 &&
-                current.Version != incoming.Version &&
-                (current.ProviderUpdatedAt is null || providerUpdate >= current.ProviderUpdatedAt);
+            var lobbying = snapshot.Source == LobbyingConnector.Source;
+            if (lobbying &&
+                LobbyingPeopleObservations.MappingRevision(incoming.Version) < LobbyingPeopleObservations.MappingRevision(current.Version))
+                return "La dernière édition a été collectée par une version plus récente du lecteur.";
+            var remapsSameEdition = RemapsSameEdition(incoming, current) &&
+                (lobbying || current.ProviderUpdatedAt is null || providerUpdate >= current.ProviderUpdatedAt);
             var correctsEdition = current.Revision == correctedRevision && current.ExternalId == incoming.ExternalId;
             var laterReview = snapshot.ReviewOnly && incoming.CollectedAt.UtcDateTime > current.CollectedAt;
             if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition && !correctsEdition && !laterReview)
@@ -325,6 +352,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         return null;
     }
 
+    private static bool RemapsSameEdition(ObservationDocument incoming, PreviousCoverage current) =>
+        current.ExternalId == incoming.ExternalId && current.Sha256 == incoming.Sha256 && current.Version != incoming.Version;
+
     private static string Kind(Observation observation) => observation switch
     {
         PersonObservation => "person",
@@ -333,6 +363,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         RelationshipObservation => "relationship",
         DeclarationObservation => "declaration",
         InterestObservation => "interest",
+        LobbyingExerciseObservation => "lobbying_exercise",
+        LobbyingActivityObservation => "lobbying_activity",
+        LobbyingClientObservation => "lobbying_client",
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -346,12 +379,17 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var link = observation as RelationshipObservation;
             var declaration = observation as DeclarationObservation;
             var interest = observation as InterestObservation;
+            var exercise = observation as LobbyingExerciseObservation;
+            var lobbyingActivity = observation as LobbyingActivityObservation;
+            var client = observation as LobbyingClientObservation;
             var label = observation switch
             {
                 PersonObservation holder => $"{holder.GivenName} {holder.FamilyName}",
                 OrganizationObservation entity => entity.DisplayName,
                 PositionObservation office => office.Title,
-                RelationshipObservation or DeclarationObservation or InterestObservation => "",
+                LobbyingActivityObservation activity => $"{activity.Subject} {string.Join(' ', activity.Domains)}",
+                LobbyingClientObservation mention => $"{mention.Name} {mention.Identifier}",
+                RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
@@ -393,6 +431,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 published_acronym = organization?.Acronym,
                 mission = organization?.Mission,
                 website = organization?.Website,
+                usage_name = organization?.UsageName,
+                lobbying_sectors = organization?.LobbyingSectors,
+                lobbying_categories = organization?.LobbyingCategories,
+                lobbying_locators = organization?.LobbyingLocators,
                 subject_key = link?.SubjectKey,
                 object_key = link?.ObjectKey,
                 relationship_type = link?.RelationshipType,
@@ -408,12 +450,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 filed_precision = declaration?.FiledPrecision,
                 employer_person_key = position?.EmployerPersonKey,
                 employer_position_key = position?.EmployerPositionKey,
-                organization_key = position?.OrganizationKey,
+                organization_key = position?.OrganizationKey ?? exercise?.OrganizationKey ?? lobbyingActivity?.OrganizationKey ?? client?.OrganizationKey,
                 position_kind = position?.PositionKind,
                 affiliation_role = position?.AffiliationReference == true ? "reference" : null,
                 temporal_status = position?.TemporalStatus,
-                effective_from = position?.EffectiveFrom,
-                effective_to = position?.EffectiveTo,
+                effective_from = position?.EffectiveFrom ?? exercise?.StartsOn,
+                effective_to = position?.EffectiveTo ?? exercise?.EndsOn,
                 effective_from_precision = position?.EffectiveFromPrecision,
                 effective_to_precision = position?.EffectiveToPrecision,
                 source_published_on = position?.SourcePublishedOn,
@@ -427,7 +469,19 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 source_status = position?.SourceStatus,
                 mandate_basis = position?.Mandate?.Basis.ToString(),
                 mandate_role = position?.Mandate?.Role,
-                mandate_authorities = position?.Mandate?.Authorities
+                mandate_authorities = position?.Mandate?.Authorities,
+                lobbying_exercise_id = exercise?.ExerciseId ?? lobbyingActivity?.ExerciseId,
+                lobbying_activity_id = lobbyingActivity?.ActivityId,
+                lobbying_subject = lobbyingActivity?.Subject,
+                lobbying_domains = lobbyingActivity?.Domains,
+                lobbying_published_at = exercise?.PublishedAt ?? lobbyingActivity?.PublishedAt,
+                lobbying_publication_value = exercise?.PublicationValue ?? lobbyingActivity?.PublicationValue,
+                lobbying_expense_band_euro = exercise?.ExpenseBandEuro,
+                lobbying_actions = lobbyingActivity?.Actions,
+                lobbying_client_identifier_type = client?.IdentifierType,
+                lobbying_client_identifier = client?.Identifier,
+                lobbying_client_name = client?.Name,
+                lobbying_former_client = client?.IsFormer
             };
         }), CompactRows);
 
@@ -438,6 +492,17 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
     private sealed record PreviousCoverage(long Revision, string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
         DateTime? ProviderUpdatedAt, DateTime CollectedAt, string? Kind, int Observed);
+
+    private const string CarryWithdrawalKeys = """
+        INSERT INTO ingestion.withdrawal (source, scope, external_id)
+        SELECT @Source, CASE WHEN item.carry_withdrawal = ANY(item.document_aliases)
+            THEN 'document' ELSE 'observation' END, item.carry_withdrawal
+        FROM ingestion.withdrawal AS w
+        JOIN jsonb_to_recordset(CAST(@Rows AS jsonb)) AS item(external_id text, carry_withdrawal text, document_aliases text[])
+          ON item.external_id = w.external_id
+        WHERE w.source = @Source AND w.scope = 'observation' AND item.carry_withdrawal IS NOT NULL
+        ON CONFLICT DO NOTHING
+        """;
 
     private const string WriteWithdrawalKeys = """
         WITH bound AS (
@@ -464,7 +529,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         FROM bound WHERE group_key IS NOT NULL
         """;
 
-    private const string WriteObservations = """
+    private const string WriteObservationRows = """
         WITH supplied AS (
             SELECT *
             FROM jsonb_to_recordset(CAST(@Rows AS jsonb)) AS observation(
@@ -480,10 +545,16 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
-                published_acronym text, mission text, website text, subject_key text, object_key text, relationship_type text,
+                published_acronym text, mission text, website text, usage_name text,
+                lobbying_sectors text[], lobbying_categories text[], lobbying_locators text[],
+                subject_key text, object_key text, relationship_type text,
                 position_kind text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
                 effective_from_precision text, effective_to_precision text, source_published_on date,
-                temporal_conflict boolean, elected_at date, source_status text, mandate_basis text, mandate_role text, mandate_authorities text[])
+                temporal_conflict boolean, elected_at date, source_status text, mandate_basis text, mandate_role text, mandate_authorities text[],
+                lobbying_exercise_id bigint, lobbying_activity_id text, lobbying_subject text, lobbying_domains text[],
+                lobbying_published_at timestamp, lobbying_publication_value text, lobbying_expense_band_euro text,
+                lobbying_actions jsonb, lobbying_client_identifier_type text, lobbying_client_identifier text,
+                lobbying_client_name text, lobbying_former_client boolean)
         ), withdrawn AS (
             SELECT external_id, kind, source_entity_id
             FROM supplied
@@ -532,9 +603,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         ), organizations AS (
             INSERT INTO ingestion.organization_observation (
                 observation_id, batch_id, source_entity_id, display_name, normalized_name, organization_kind,
-                sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym, mission, website)
+                sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym,
+                mission, website, usage_name, lobbying_sectors, lobbying_categories, lobbying_locators)
             SELECT observed.id, @BatchId, source_entity_id, display_name, normalized_label, organization_kind,
-                   sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym, mission, website
+                   sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym,
+                   mission, website, usage_name, lobbying_sectors, lobbying_categories, lobbying_locators
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'organization'
         ), declarations AS (
@@ -573,6 +646,46 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'position'
         )
-        SELECT count(*)::integer FROM observed
         """;
+
+    private const string CountObserved = "\nSELECT count(*)::integer FROM observed";
+    private const string WriteObservations = WriteObservationRows + CountObserved;
+
+    private const string WriteLobbyingObservations = WriteObservationRows + """
+        , exercises AS (
+            INSERT INTO ingestion.lobbying_exercise_observation (
+                observation_id, batch_id, organization_key, exercise_id, starts_on, ends_on, published_at, publication_value,
+                expense_band_euro)
+            SELECT observed.id, @BatchId, organization_key, lobbying_exercise_id, effective_from, effective_to,
+                   lobbying_published_at, lobbying_publication_value, lobbying_expense_band_euro
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'lobbying_exercise'
+        ), activities AS (
+            INSERT INTO ingestion.lobbying_activity_observation (
+                observation_id, batch_id, organization_key, exercise_id, activity_id, subject, domains,
+                published_at, publication_value, search_text)
+            SELECT observed.id, @BatchId, organization_key, lobbying_exercise_id, lobbying_activity_id, lobbying_subject,
+                   lobbying_domains, lobbying_published_at, lobbying_publication_value, normalized_label
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'lobbying_activity'
+        ), actions AS (
+            INSERT INTO ingestion.lobbying_action_detail (
+                activity_observation_id, ordinal, locator, types, decision_types, public_official_categories, beneficiaries)
+            SELECT observed.id, action.ordinal, detail."Locator", detail."Types", detail."DecisionTypes",
+                   detail."PublicOfficialCategories", detail."Beneficiaries"
+            FROM observed JOIN retained USING (external_id)
+            CROSS JOIN LATERAL jsonb_array_elements(lobbying_actions) WITH ORDINALITY AS action(value, ordinal)
+            CROSS JOIN LATERAL jsonb_to_record(action.value) AS detail(
+                "Locator" text, "Types" text[], "DecisionTypes" text[],
+                "PublicOfficialCategories" text[], "Beneficiaries" text[])
+            WHERE kind = 'lobbying_activity'
+        ), clients AS (
+            INSERT INTO ingestion.lobbying_client_observation (
+                observation_id, batch_id, organization_key, identifier_type, identifier, client_name, is_former, search_text)
+            SELECT observed.id, @BatchId, organization_key, lobbying_client_identifier_type, lobbying_client_identifier,
+                   lobbying_client_name, lobbying_former_client, normalized_label
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'lobbying_client'
+        )
+        """ + CountObserved;
 }

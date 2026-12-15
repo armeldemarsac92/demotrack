@@ -46,8 +46,24 @@ internal enum SirenEvidence { Register, Attestation }
 internal sealed record OrganizationObservation(
     ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
     string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null,
-    SirenEvidence? SirenEvidence = null, string? Acronym = null, string? Mission = null, string? Website = null)
+    SirenEvidence? SirenEvidence = null, string? Acronym = null, string? Mission = null, string? Website = null,
+    string? UsageName = null, string[]? LobbyingSectors = null, string[]? LobbyingCategories = null, string[]? LobbyingLocators = null)
     : Observation(Evidence);
+
+internal sealed record LobbyingExerciseObservation(
+    ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, DateOnly StartsOn, DateOnly EndsOn,
+    DateTime? PublishedAt, string? PublicationValue, string? ExpenseBandEuro) : Observation(Evidence);
+
+internal sealed record LobbyingActivityObservation(
+    ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, string ActivityId, string Subject,
+    string[] Domains, DateTime? PublishedAt, string? PublicationValue, LobbyingActionDetails[] Actions) : Observation(Evidence);
+
+internal sealed record LobbyingActionDetails(
+    string[] Types, string[] PublicOfficialCategories, string[] DecisionTypes, string[] Beneficiaries, string Locator);
+
+internal sealed record LobbyingClientObservation(
+    ObservationEvidence Evidence, string OrganizationKey, string IdentifierType, string Identifier,
+    string Name, bool? IsFormer) : Observation(Evidence);
 
 internal sealed record RelationshipObservation(
     ObservationEvidence Evidence, string SubjectKey, string ObjectKey, string RelationshipType) : Observation(Evidence);

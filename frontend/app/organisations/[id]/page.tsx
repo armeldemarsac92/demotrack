@@ -9,7 +9,7 @@ import { LegalIdentitySection, LegalUnitIdentity, OrganizationLegalRegistration 
 import { CanonicalProfileSource, Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
 import { type CanonicalEntity, entityPath, externalLink, readEntitySegment, readParam, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
 import { canonicalCursor } from "@/lib/canonical-graph";
-import { organizationSiren, readLegalUnitProfile, readOrganizationLegalUnit } from "@/lib/canonical-legal-units";
+import { hasLegalUnitLobbyingRegistrant, organizationSiren, readLegalUnitProfile, readOrganizationLegalUnit } from "@/lib/canonical-legal-units";
 import { readProfileEntity } from "@/lib/profile-reads";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
@@ -33,6 +33,7 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
   if (siren) {
     const result = await readLegalUnitProfile(siren);
     if (!result) notFound();
+    const hasLobbying = await hasLegalUnitLobbyingRegistrant(result.legalUnit).catch(() => false);
     return (
       <div className="frame standard-page narrow">
         <Link className="back-link" href="/annuaire">L’annuaire</Link>
@@ -41,6 +42,7 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
           <h1>{result.legalUnit.name}</h1>
         </header>
         <LegalUnitIdentity {...result} />
+        {hasLobbying && <LobbyingLink path={entityPath({ kind: "organization", id })} />}
       </div>
     );
   }
@@ -90,27 +92,32 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
   );
 }
 
-type Presentation = Pick<Organization, "mission" | "acronym" | "siren" | "siret" | "municipalityCode" | "website" | "formerNames">;
+type Presentation = Pick<Organization, "mission" | "acronym" | "siren" | "siret" | "municipalityCode" | "website" | "formerNames" | "lobbyingCategories" | "sectors">
+  & Pick<CanonicalEntity, "usageName">;
 
 function OrganizationPresentation({ organization, typeLabel, children }: {
   organization: Presentation;
   typeLabel?: string | null;
   children?: ReactNode;
 }) {
-  const { mission, acronym, siren, siret, municipalityCode, formerNames } = organization;
+  const { mission, acronym, siren, siret, municipalityCode, formerNames, usageName, lobbyingCategories, sectors } = organization;
   const website = externalLink(organization.website);
 
   return (
     <section className="profile-section">
       <h2>Présentation</h2>
       <p>{mission || "Missions non renseignées dans les données disponibles."}</p>
-      {(typeLabel || acronym || siren || siret || municipalityCode || website || Boolean(formerNames?.length)) && (
+      {(typeLabel || acronym || siren || siret || municipalityCode || website || usageName
+        || !!formerNames?.length || !!lobbyingCategories?.length || !!sectors?.length) && (
         <dl className="metadata">
           {typeLabel && <div><dt>Type d’organisme</dt><dd>{typeLabel}</dd></div>}
           {acronym && <div><dt>Sigle</dt><dd>{acronym}</dd></div>}
           {siren && <div><dt>SIREN</dt><dd>{siren}</dd></div>}
           {siret && <div><dt>SIRET</dt><dd>{siret}</dd></div>}
           {municipalityCode && <div><dt>Code commune dans la déclaration HATVP</dt><dd>{municipalityCode}</dd></div>}
+          {usageName && <div className="metadata-full"><dt>Nom d’usage au registre HATVP</dt><dd style={{ whiteSpace: "pre-wrap" }}>{usageName}</dd></div>}
+          {!!lobbyingCategories?.length && <div className="metadata-full"><dt>Catégories déclarées à la HATVP</dt><dd>{lobbyingCategories.join(" · ")}</dd></div>}
+          {!!sectors?.length && <div className="metadata-full"><dt>Secteurs déclarés à la HATVP</dt><dd>{sectors.join(" · ")}</dd></div>}
           {website && <div className="metadata-full"><dt>Site officiel</dt><dd><a className="text-link" href={website}>{website} <ArrowUpRight size={16} aria-hidden="true" /></a></dd></div>}
           {Boolean(formerNames?.length) && <div className="metadata-full"><dt>Anciennes dénominations</dt><dd>{formerNames?.join(" · ")}</dd></div>}
         </dl>
@@ -132,22 +139,33 @@ async function HistoricalLegalUnitLink({ id }: { id: string }) {
   </Link></p>;
 }
 
+function LobbyingLink({ path }: { path: string }) {
+  return <nav className="filters" aria-label="Activités documentées">
+    <Link className="filter" href={`${path}/lobbying`} prefetch={false}>Représentation d’intérêts</Link>
+  </nav>;
+}
+
 async function CanonicalOrganizationProfile({ organization, after, hierarchyAfter }: { organization: CanonicalEntity; after?: string; hierarchyAfter?: number }) {
   const path = entityPath(organization);
   const registration = await readOrganizationLegalUnit(organization).catch(() => null);
+  const hasLobbying = organization.source === "lobbying" || (registration?.identifierProof.relation === "register"
+    && await hasLegalUnitLobbyingRegistrant(registration.legalUnit).catch(() => false));
   const identifiers = organization.registryIdentifiers ?? [];
   const acronym = registration?.identifierProof.relation === "register" && registration.legalUnit.acronym
     ? null : organization.acronym;
   const siren = !registration ? identifiers.filter((value) => value.startsWith("siren:")).map((value) => value.slice(6)).join(" · ") : null;
   const siret = !registration ? identifiers.filter((value) => value.startsWith("siret:")).map((value) => value.slice(6)).join(" · ") : null;
   const typeLabel = organization.organizationKind === "directory_group" ? "Rubrique de l’annuaire" : organization.originalType;
+  const usageName = organization.usageName ?? (registration?.identifierProof.relation === "identity" ? registration.identifierProof.usageName : null);
 
   return (
     <div className="frame standard-page">
       <ProfileHeader entity={organization} />
       <div className="profile-columns">
         <div className="profile-primary">
-          <OrganizationPresentation organization={{ ...organization, acronym, siren, siret }} typeLabel={typeLabel} />
+          <OrganizationPresentation organization={{ ...organization, acronym, siren, siret, usageName }} typeLabel={typeLabel}>
+            {hasLobbying && <LobbyingLink path={path} />}
+          </OrganizationPresentation>
           {registration && <OrganizationLegalRegistration registration={registration} />}
           <section className="profile-section">
             <h2>Fonctions documentées</h2>

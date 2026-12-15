@@ -74,6 +74,7 @@ internal static class CanonicalWorker
             [
                 new(HatvpConnector.Source, HatvpObservations.MappingVersion, TimeSpan.FromDays(1)),
                 new(HatvpParliamentChecks.Source, "", TimeSpan.FromHours(1)),
+                new(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion, TimeSpan.FromDays(1)),
                 new(DilaConnector.Source, DilaObservations.MappingVersion, TimeSpan.FromDays(1)),
                 new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12)),
                 new(AssembleeConnector.ArchiveSource,

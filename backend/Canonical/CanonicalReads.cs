@@ -31,6 +31,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         CanonicalParliamentReads.Map(app, routes);
         CanonicalAssemblyCollaborations.Map(app, routes);
         CanonicalGraph.Map(routes);
+        CanonicalLobbyingReads.Map(app, routes);
         CanonicalSearch.Map(app, routes);
         routes.MapGet("/search/organization", async (string? identity, CanonicalReads reads, CancellationToken token) =>
         {
@@ -172,8 +173,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                 evidence.UpdatedAt,
                 evidence.ObservedAt,
                 evidence.Locator,
-                locators = evidence.ContextLocator is { Length: > 0 } contextLocator && contextLocator != evidence.Locator
-                    ? new[] { contextLocator, evidence.Locator } : null,
+                locators = evidence.Locators ?? (evidence.ContextLocator is { Length: > 0 } contextLocator && contextLocator != evidence.Locator
+                    ? new[] { contextLocator, evidence.Locator } : null),
                 evidence.Excerpt,
                 evidence.FiledAt,
                 evidence.DeclarationId,
@@ -229,7 +230,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
         else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or
-            "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author" or CanonicalDeclaredCollaborations.ProofKind))
+            "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author" or
+            "lobbying_exercise" or "lobbying_activity" or CanonicalDeclaredCollaborations.ProofKind))
             return null;
 
         try
@@ -292,7 +294,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                    document.sha256 AS DocumentSha256, document.license, evidence.document_references AS OtherReferences,
                    evidence.kind AS EvidenceKind, read_model.directory_identity_state(identity.entity_id) AS IdentityState,
                    detail.organization_kind AS OrganizationKind, detail.original_type AS OriginalType,
-                   coalesce(detail.published_acronym, detail.acronym) AS Acronym, detail.mission, detail.website AS WebsiteValue,
+                   coalesce(detail.published_acronym, detail.acronym) AS Acronym, detail.mission,
+                   CASE WHEN identity.source = 'lobbying' THEN evidence.document_references[1] ELSE detail.website END AS WebsiteValue,
+                   detail.usage_name AS UsageName, detail.lobbying_sectors AS Sectors, detail.lobbying_categories AS LobbyingCategories,
                    detail.former_names AS FormerNames, detail.registry_identifiers AS RegistryIdentifiers,
                    CASE WHEN identity.kind = 'person' THEN (
                        SELECT json_agg(json_build_object(
@@ -716,6 +720,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         SELECT document.title, document.producer, document.external_id AS ExternalId,
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
                CASE WHEN position.position_kind = 'parliamentary_mandate' THEN position.source_published_on
+                    WHEN @Kind IN ('lobbying_activity', 'lobbying_exercise') THEN evidence.observed_on
                     ELSE coalesce(position.source_published_on, detail.published_on, document.published_on) END::text AS PublishedAt,
                document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt,
                coalesce(allowed.detail_locator, evidence.locator) AS Locator,
@@ -758,7 +763,14 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                evidence.kind = 'position' AND evidence.assertion_kind = 'declaration' AS IsDeclaredPosition,
                coalesce(declared.is_reading, false) AS IsDeclarationReading,
                declared.revision AS DeclarationRevision, declared.declaration_key AS DeclarationKey,
-               declared.original_position_key AS OriginalPositionKey
+               declared.original_position_key AS OriginalPositionKey,
+               CASE WHEN @Source = 'lobbying' AND @Kind = 'lobbying_activity' THEN
+                   ARRAY[evidence.locator] || ARRAY(
+                       SELECT locator FROM ingestion.lobbying_action_detail
+                       WHERE activity_observation_id = evidence.id ORDER BY ordinal)
+                   WHEN @Source = 'lobbying' AND evidence.kind = 'organization' THEN
+                       (SELECT lobbying_locators FROM ingestion.organization_observation WHERE observation_id = evidence.id)
+               END AS Locators
         FROM allowed
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
@@ -906,6 +918,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             (not null, _) => selectProof + VisibleEdge,
             (_, "ballot" or "vote") => ballotProof,
             (_, "amendment" or "amendment-author") => amendmentProof,
+            (_, "lobbying_exercise" or "lobbying_activity") => ObservationKey + "\n" + VisibleObservation +
+                "\nAND read_model.source_document_typed_proof_is_public(key.id, @Kind)",
             (_, CanonicalDeclaredCollaborations.ProofKind) => DeclaredEmploymentProof,
             (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,
             (_, "relationship") => RelationshipObservationKey + "\n" + selectProof + VisibleRelationship,
@@ -1063,6 +1077,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Acronym,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mission,
         [property: JsonIgnore] string? WebsiteValue,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? UsageName,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? Sectors,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? LobbyingCategories,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? FormerNames,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Array? RegistryIdentifiers,
         [property: JsonIgnore] string? ParliamentaryData)
@@ -1148,5 +1165,6 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         string? DeclarationId, string? DeclarationVersion, bool? DeclaredRetained, string? DeclaredStartDate, string? DeclaredEndDate,
         string? ElectedAt, string? SourceStatus, string? DeclaredStartDateRaw, string? DeclaredEndDateRaw,
         string? DeclaredStartDatePrecision, string? DeclaredEndDatePrecision, bool? DeclaredDateConflict, string? FiledPrecision,
-        bool IsDeclaredPosition, bool IsDeclarationReading, long? DeclarationRevision, string? DeclarationKey, string? OriginalPositionKey);
+        bool IsDeclaredPosition, bool IsDeclarationReading, long? DeclarationRevision, string? DeclarationKey, string? OriginalPositionKey,
+        Array? Locators);
 }

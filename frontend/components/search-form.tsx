@@ -1,5 +1,6 @@
 import { ArrowRight, Search } from "lucide-react";
 import { MAX_SEARCH_LENGTH, type Career, type CareerFilters, type Kind } from "@/lib/api";
+import { type OrganizationSearchMode } from "@/lib/canonical-search";
 
 const textSources = [
   ["dila", "Annuaire de l’État"], ["hatvp", "Déclarations d’intérêts et d’activités (HATVP)"],
@@ -29,8 +30,9 @@ const careerChoices = [
   ] },
 ] as const;
 
-export function SearchForm({ q = "", kind, career, organizationId, careerFilters, hero = false, scope, collaborationMode, textSource }: {
+export function SearchForm({ q = "", kind, career, mode, organizationId, careerFilters, hero = false, scope, collaborationMode, textSource }: {
   q?: string; kind?: Kind; career?: Career; organizationId?: string; careerFilters?: CareerFilters; hero?: boolean;
+  mode?: OrganizationSearchMode;
   scope?: "collaborations" | "shared-employers";
   collaborationMode?: "declared";
   textSource?: string;
@@ -40,9 +42,11 @@ export function SearchForm({ q = "", kind, career, organizationId, careerFilters
   const action = collaborations ? "/recherche/collaborations" : sharedEmployers ? "/recherche/employeurs-communs" : "/recherche";
   const label = collaborations ? "Rechercher un nom dans les collaborations"
     : sharedEmployers ? "Rechercher par nom d’employeur, SIREN ou nom de responsable public"
+    : mode ? "Rechercher un objet ou un domaine de représentation d’intérêts"
     : career ? "Rechercher une personne" : "Rechercher une personne ou une organisation";
   const placeholder = collaborations ? (collaborationMode ? "Un nom de collaborateur ou de parlementaire…" : "Un nom de collaborateur ou de député…")
     : sharedEmployers ? "Un employeur, un SIREN, un responsable public…"
+    : mode ? "Un objet ou un domaine déclaré…"
     : career ? "Un nom de personne…" : hero ? "Un nom, une administration, un sigle…" : "Un nom, un sigle, un SIREN, un SIRET…";
 
   return (
@@ -57,7 +61,7 @@ export function SearchForm({ q = "", kind, career, organizationId, careerFilters
       {kind && <input type="hidden" name="kind" value={kind} />}
       {career && <input type="hidden" name="career" value={career} />}
       {organizationId && <input type="hidden" name="organizationId" value={organizationId} />}
-      {collaborations && collaborationMode && <input type="hidden" name="mode" value={collaborationMode} />}
+      {(mode || collaborationMode) && <input type="hidden" name="mode" value={mode ?? collaborationMode} />}
       <button className="button button-primary" type="submit">Rechercher <ArrowRight size={17} aria-hidden="true" /></button>
       {textSource !== undefined && (
         <div className="career-filters">
