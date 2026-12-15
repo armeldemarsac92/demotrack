@@ -373,6 +373,7 @@ export function readPage(query: Query) {
 
 export function isEntityId(value: string) {
   return /^[a-z0-9:_ -]{1,128}$/i.test(value) ||
+    (value.length <= 128 && /^decp:organization:(?:hors-ue|ridet|tva):[-a-zA-Z0-9_: ./#]+$/.test(value)) ||
     /^(?:canonical:organization:)?reading:[a-f0-9]{64}:organization:[a-f0-9]{64}$/.test(value);
 }
 

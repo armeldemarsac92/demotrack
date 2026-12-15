@@ -37,10 +37,9 @@ internal static class CanonicalHost
         }
         var importContracts = args is ["import", DecpConnector.Source] or ["import", DecpConnector.Source, _];
         var contractPeriod = importContracts && args.Length == 3 ? args[2] : null;
-        if (contractPeriod is not null && !DateOnly.TryParseExact(contractPeriod + "-01", "yyyy-MM-dd",
-                CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        if (contractPeriod is not null && !DecpConnector.IsPeriod(contractPeriod))
         {
-            Console.Error.WriteLine("Indiquer un mois DECP au format AAAA-MM.");
+            Console.Error.WriteLine("Indiquer une période DECP au format AAAA ou AAAA-MM.");
             return 2;
         }
         var importSource = verifyAgas || importProofs || importContracts || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
@@ -64,7 +63,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA-MM]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -246,7 +245,7 @@ internal static class CanonicalHost
             HatvpConnector.Source => await HatvpDeclarationFields.ImportAsync(services, token),
             LobbyingConnector.Source => await services.GetRequiredService<SnapshotStore>().AcceptAsync(
                 await services.GetRequiredService<LobbyingPeopleObservations>().ReadAsync(token), token),
-            DecpConnector.Source => await PublicContracts.ImportAsync(services.GetRequiredService<SnapshotStore>(),
+            DecpConnector.Source => await PublicContracts.ImportAsync(services.GetRequiredService<NpgsqlDataSource>(),
                 services.GetRequiredService<DecpConnector>(), services.GetRequiredService<TimeProvider>(), contractPeriod, token),
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>

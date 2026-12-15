@@ -38,12 +38,12 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         Func<Resource, CancellationToken, Task<bool>>? skipUnchangedArchive = null,
         Action<int, int>? reportCounts = null)
     {
-        var annual = period is { Length: 4 } && TryEditionDate(period + "-01", out _);
-        if (!annual && (period is not { Length: 7 } || !TryEditionDate(period, out _)))
+        if (!IsPeriod(period))
         {
             throw new ArgumentException("La période DECP doit être au format AAAA ou AAAA-MM.", nameof(period));
         }
 
+        var annual = period.Length == 4;
         var spoolOptions = new FileStreamOptions
         {
             Mode = FileMode.CreateNew,
@@ -192,6 +192,13 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
 
         return resources.Clone();
     }
+
+    internal static bool IsPeriod(string period) => period switch
+    {
+        { Length: 4 } => TryEditionDate(period + "-01", out _),
+        { Length: 7 } => TryEditionDate(period, out _),
+        _ => false
+    };
 
     private static bool TryEditionDate(string month, out DateOnly date) =>
         DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
@@ -492,6 +499,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         private byte[] buffer = new byte[BufferBytes];
         private int start;
         private int end;
+        private int arrayDepth = 2;
         private bool eof;
         private bool hasMarches;
         private bool inMarches;
@@ -499,8 +507,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         private bool inMarketArray;
         private JsonReaderState state;
 
-        private int ArrayDepth => annual ? 1 : 2;
-        public string MarketPath => annual ? "$.marches" : "$.marches.marche";
+        public string MarketPath => arrayDepth == 1 ? "$.marches" : "$.marches.marche";
         public string? RecordHash { get; private set; }
 
         public async ValueTask<JsonDocument?> ReadAsync(Stream stream, CancellationToken token)
@@ -554,7 +561,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
                     return null;
                 }
 
-                if (inMarketArray && reader.CurrentDepth == ArrayDepth + 1 && reader.TokenType != JsonTokenType.EndArray)
+                if (inMarketArray && reader.CurrentDepth == arrayDepth + 1 && reader.TokenType != JsonTokenType.EndArray)
                 {
                     var itemStart = (int)reader.TokenStartIndex;
                     if (!JsonDocument.TryParseValue(ref reader, out var item))
@@ -583,15 +590,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
                         throw new InvalidDataException("Le conteneur DECP $.marches est dupliqué.");
                     }
 
-                    hasMarches = true;
-                    if (annual)
-                    {
-                        hasMarketArray = inMarketArray = true;
-                    }
-                    else
-                    {
-                        inMarches = true;
-                    }
+                    hasMarches = inMarches = true;
                 }
                 else if (inMarches && reader.CurrentDepth == 2 && reader.ValueTextEquals("marche"u8))
                 {
@@ -609,9 +608,14 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
             if (inMarches && reader.CurrentDepth == 1)
             {
                 inMarches = reader.TokenType == JsonTokenType.StartObject;
+                if (annual && reader.TokenType == JsonTokenType.StartArray)
+                {
+                    arrayDepth = 1;
+                    hasMarketArray = inMarketArray = true;
+                }
             }
 
-            if (inMarketArray && reader.CurrentDepth == ArrayDepth)
+            if (inMarketArray && reader.CurrentDepth == arrayDepth)
             {
                 if (reader.TokenType is not (JsonTokenType.StartArray or JsonTokenType.EndArray))
                 {

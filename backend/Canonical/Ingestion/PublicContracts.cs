@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Dapper;
+using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
 using NpgsqlTypes;
@@ -14,7 +15,7 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
     private const int ContractsPerWrite = 2_000;
     private static readonly JsonSerializerOptions NestedRows = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
-    public static async Task<SnapshotResult> ImportAsync(SnapshotStore store, DecpConnector connector, TimeProvider clock,
+    public static async Task<SnapshotResult> ImportAsync(NpgsqlDataSource dataSource, DecpConnector connector, TimeProvider clock,
         string? period, CancellationToken token)
     {
         if (period is null)
@@ -23,25 +24,79 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
             period = (await connector.ReadEditionsAsync(today, [], token)).Single().Month;
         }
         (int Received, int Rejected) totals = default;
-        await using var cursor = connector.ReadAsync(period, token, reportCounts: (n, rejected) => totals = (n, rejected))
+        DecpConnector.Resource? archive = null;
+        SnapshotResult? prior = null;
+        await using var cursor = connector.ReadAsync(period, token, CheckArchiveAsync, (n, rejected) => totals = (n, rejected))
             .GetAsyncEnumerator(token);
         if (!await cursor.MoveNextAsync())
-            throw new InvalidDataException("Aucun marché DECP muni d’un identifiant acheteur exploitable.");
+            return prior ?? throw new InvalidDataException("Aucun marché DECP muni d’un identifiant acheteur exploitable.");
 
         var snapshot = new ObservationSnapshot(DecpConnector.Source, ReadDocument(period, cursor.Current.Document),
             [], 0, 0, new Dictionary<string, int>());
-        return await store.AcceptAsync(snapshot, token, scope: period, contracts: new PublicContracts(cursor, () => totals));
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        var result = await SnapshotStore.AcceptAsync(connection, transaction, snapshot, period, null, token,
+            contracts: new PublicContracts(cursor, () => totals));
+        if (result.Outcome is "accepted" or "unchanged")
+        {
+            // Earlier archives can predate the journal. Recover the same event without changing the edition.
+            if (period.Length == 4 && result is { Outcome: "unchanged", BatchId: { } id })
+                await PostgreSqlOutbox.RecordAsync(connection, transaction,
+                    ObservationBatchAccepted.Create(id, DecpConnector.Source, result.Revision), token);
+            if (archive is { CatalogSha1: not null })
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    UPDATE ingestion.document AS doc SET catalog_sha1 = lower(@CatalogSha1), byte_length = @Size
+                    FROM ingestion.batch AS batch
+                    WHERE batch.id = @BatchId AND batch.document_id = doc.id AND doc.catalog_sha1 IS NULL
+                    """, new { archive.CatalogSha1, archive.Size, result.BatchId }, transaction, cancellationToken: token));
+            await transaction.CommitAsync(token);
+        }
+        return result;
+
+        async Task<bool> CheckArchiveAsync(DecpConnector.Resource resource, CancellationToken checkToken)
+        {
+            if (resource.CatalogSha1 is null)
+                return false;
+            archive = resource;
+            var version = $"{resource.Id:D}:{PublishedAt(resource.PublishedAt):O}:";
+            await using var db = await dataSource.OpenConnectionAsync(checkToken);
+            prior = await db.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition("""
+                SELECT batch.id AS "BatchId", batch.revision AS "Revision",
+                       CASE WHEN EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = doc.id)
+                            THEN 'withdrawn' ELSE 'unchanged' END AS "Outcome", 0 AS "Observations"
+                FROM ingestion.source_scope AS current
+                JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                    = (current.source, current.scope, current.revision)
+                JOIN ingestion.document AS doc ON doc.id = batch.document_id
+                JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id AND coverage.kind = 'contract_occurrence'
+                WHERE current.source = 'decp' AND current.scope = @period AND batch.contract_version = @ContractVersion
+                  AND EXISTS (SELECT FROM events.event_journal WHERE import_id = batch.id)
+                  AND coverage.observed > 0 AND coverage.observed = batch.received - batch.rejected
+                  AND doc.source = 'decp' AND doc.external_id = 'archive:decp:' || @period AND doc.url = @url
+                  AND doc.version = @version || doc.sha256 AND doc.byte_length = @Size AND doc.catalog_sha1 = lower(@CatalogSha1)
+                """, new
+            {
+                period,
+                ObservationSnapshot.ContractVersion,
+                url = resource.DownloadUrl.AbsoluteUri,
+                version,
+                resource.Size,
+                resource.CatalogSha1
+            }, cancellationToken: checkToken));
+            return prior is not null;
+        }
     }
+
+    private const DateTimeStyles DateStyles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
+
+    private static DateTimeOffset PublishedAt(string? value) =>
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateStyles, out var date) ? date
+            : throw new InvalidDataException("La date de dernière modification de l’archive DECP est absente ou invalide.");
 
     private static ObservationDocument ReadDocument(string period, SourceDocument source)
     {
-        const DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
-        if (!DateTimeOffset.TryParse(source.PublishedAt, CultureInfo.InvariantCulture, styles, out var updatedAt))
-        {
-            throw new InvalidDataException("La date de dernière modification de l’archive DECP est absente ou invalide.");
-        }
-
-        var collectedAt = DateTimeOffset.Parse(source.CollectedAt, CultureInfo.InvariantCulture, styles);
+        var updatedAt = PublishedAt(source.PublishedAt);
+        var collectedAt = DateTimeOffset.Parse(source.CollectedAt, CultureInfo.InvariantCulture, DateStyles);
         var edition = updatedAt.ToString("O", CultureInfo.InvariantCulture);
         return new ObservationDocument($"archive:decp:{period}", $"{source.ExternalId}:{edition}:{source.Sha256}",
             source.Producer, source.Title, source.Url, source.License, collectedAt, PublishedOn: null, source.Sha256,
