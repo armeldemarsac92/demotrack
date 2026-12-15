@@ -1550,3 +1550,53 @@ S20, K14, C07 et C13 pour les carrières du répertoire. Au [départ de la branc
 5. Les maxima HTTP isolés sur cette copie atteignent 1,85 s pour la fiche, 2,28 s pour les fonctions et 1,84 s pour la chronologie, sans expiration SQL. La charge et les p95 de 19 restent à qualifier. Les collectes complémentaires de 48 à 50 et la recherche de transitions de 57 restent séparées.
 
 **Bilan.** Même sélection bornée du moteur, même décision de mandat, mêmes transitions et mêmes écrans. Les deux formats de pièces partagent l’arbitrage. Le suivi du registre réutilise la sélection des emplois pour son contrôle et ses demandes. Le diff applicatif passe de 1 459 à 1 562 lignes C#, mêmes trois classes et 17 enregistrements, de 590 à 618 lignes d’interface et ajoute 554 lignes SQL. Sur la collecte nominative, la projection et la lecture d’identité, dix fichiers V dont sept migrations comptent 1 388 lignes C# et 1 611 SQL, six fichiers actuels dont 402, 454 et 458 en comptent 560 et 931. Les trois fichiers N de collecte et graphe du répertoire comptent 642 lignes C#. Ces sous-totaux ne suffisent pas à établir le bilan de 18.09. Retour par binaires `101e95b`, sans effacer observations, preuves ni retraits. Aucun déploiement.
+
+## 18.08-23-c01 · Autorisation de chaque preuve
+
+Le [signalement sur #169](https://github.com/armeldemarsac92/demotrack/pull/169#issuecomment-7730968697) suspend 18.08-24 avant ouverture de PR. Sur le SHA `04a092c`, la vue des carrières ajoutait 13 éditions absentes des publications courantes. Sur la copie restaurée, une personne extérieure aux rapprochements d'une audition était accessible par la fiche, la fonction, les deux permaliens et le graphe. Ce constat est local.
+
+La migration 459 supprime cette vue. La lecture exige la pièce publique de la bonne édition et vérifie son autorisation courante. Sur le schéma historique, une preuve individuelle publiée pour un lien courant ne vaut que pour la pièce désignée. L'historique des confirmations ne donne aucun droit. La fiche, l'identité, les fonctions, les références et le graphe partagent le contrôle. Aucun droit modifié.
+
+**Rejeu négatif sur la copie V.** Conserver les portées acceptées et projetées et leurs droits. En transaction annulée, les 15 dernières transitions passent de `confirmed` à `superseded`. Pour les deux auditions de l'Assemblée, aucune des 133 autres observations de personne ou de fonction n'est publiée. Les deux emplois et témoins sans autorisation autonome ne sont plus accessibles. Les emplois attestés par une publication propre du Sénat et du Groupe SOS restent visibles.
+
+```sql
+BEGIN;
+CREATE TEMP TABLE temoins ON COMMIT DROP AS
+SELECT DISTINCT b.source, b.id AS lot, p.employment, p.witness
+FROM knowledge.career_piece p JOIN ingestion.observation o ON o.id = p.employment
+JOIN ingestion.batch b ON b.id = o.batch_id;
+SAVEPOINT liens;
+SELECT count(*) FROM knowledge.record_career_changes('documented_lobbying_career', ARRAY(
+    SELECT ROW(claimant_id, claim_observation_id, subject_id, decision_observation_id,
+               reference_id, NULL, competition_scope, false)::knowledge.career_pair
+    FROM knowledge.identity_candidate WHERE method = 'documented_lobbying_career' AND state = 'confirmed'
+), 'deferred_recheck');
+SELECT count(*), count(*) FILTER (WHERE g.entity_id = l.alias_id)
+FROM knowledge.identity_publication_link l
+JOIN read_model.projected_identity a ON a.entity_id = l.alias_id AND a.source = 'jorf'
+JOIN read_model.projected_identity h ON h.entity_id = l.canonical_id AND h.source = 'hatvp-mobility-opinions'
+LEFT JOIN LATERAL read_model.resolve_public_graph_node(l.alias_id) g ON true
+WHERE l.method = 'nominal_document' AND NOT read_model.observation_is_published(h.observation_id);
+ROLLBACK TO liens;
+SELECT count(*) FROM knowledge.record_career_changes(
+    'documented_lobbying_career', ARRAY[]::knowledge.career_pair[], 'deferred_recheck');
+SELECT t.source, count(DISTINCT o.id),
+       count(DISTINCT o.id) FILTER (WHERE read_model.observation_is_published(o.id))
+FROM temoins t JOIN ingestion.observation o ON o.batch_id = t.lot
+WHERE t.source = 'assemblee-hearings' AND o.kind IN ('position', 'person')
+  AND NOT EXISTS (SELECT FROM temoins p WHERE o.id IN (p.employment, p.witness))
+GROUP BY t.source;
+SELECT source, read_model.observation_is_published(employment), read_model.observation_is_published(witness)
+FROM temoins WHERE source IN ('assemblee-hearings', 'groupe-sos-news', 'senat-hearings') ORDER BY 1;
+ROLLBACK;
+```
+
+Sur V, le contrôle du graphe a porté sur 68 arêtes et 65 personnes étrangères aux preuves de ces auditions. Aucune visible après la perte des liens. Sur 32 renvois du JORF, le résolveur initial ouvrait toujours la cible. Le contrôle de l'identité demandée **et** de la cible conserve huit renvois permis et revient à la mention publique du JORF pour les 24 autres. Si les 15 décisions de carrière deviennent ambiguës, les 32 mentions du JORF restent consultables sur leur propre source.
+
+**Base neuve.** Retrait de l'acte après publication de deux liens. Aucun lien restant. Sur les deux instances, la fonction attestée indépendamment, sa fiche et ses preuves directe et graphique restent consultables. Le retrait de sa propre pièce ferme les deux références.
+
+**HTTP et requêtes.** Deux instances et interface sur copie migrée deux fois. La fiche de la personne tierce, ses deux lectures d'identité, ses permaliens et son graphe renvoient 404. La liste de ses fonctions est vide. La pièce utilisée comme preuve reste accessible. Les 15 liens, les 79 pièces ouvertes depuis 23 identités et dix empreintes de contrôle sont conservés.
+
+Deux requêtes HTTP d'essai ont dépassé le délai SQL de 2 s. Arrêt manuel du diagnostic de la première. La sélection des fonctions répétait le contrôle de l'identité déjà résolue. La fiche chargeait les membres du graphe même sans donnée parlementaire. Après suppression de la jointure et vérification des alias candidats seulement lorsqu'ils contribuent, le plan de la fiche témoin passe de 165 935 à 85 810 accès aux tampons. Les données parlementaires restent identiques sur les trois profils comparés, y compris les archives et les deux chambres. Rejeu sans expiration SQL. Maximum HTTP isolé de 2,37 s pour les fonctions en plusieurs requêtes. La charge de 19 reste à qualifier.
+
+**Bilan.** Les lectures passent de 1 479 à 1 457 lignes C#, mêmes deux classes et 16 enregistrements. La migration ajoute 87 lignes SQL. Pour revenir aux binaires `04a092c`, réappliquer le contrôle de publication avant toute réouverture des parcours concernés. La vue de 458 doit rester supprimée. Aucune suppression de donnée ni de fonctionnalité et aucun déploiement. Suite 18.08-17-c01 sur le [conflit de dépôt et de dossier](https://github.com/armeldemarsac92/demotrack/pull/163#issuecomment-7726620763).

@@ -260,17 +260,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             SELECT (array_agg(DISTINCT target.entity_id))[1]
             FROM knowledge.identity AS registered
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(registered.id) AS target
-            CROSS JOIN LATERAL (
-                SELECT source, revision, observation_id, source_entity_id
-                FROM read_model.identity WHERE entity_id = target.entity_id LIMIT 1
-            ) AS proof
             WHERE registered.source_entity_id = @key AND registered.kind = @kind AND target.kind = @kind
-              AND CASE WHEN proof.source = 'entreprises'
-                  THEN read_model.search_registration(proof.observation_id, proof.source_entity_id)
-                  ELSE EXISTS (
-                      SELECT FROM read_model.career_revision AS current
-                      WHERE (current.source, current.revision) = (proof.source, proof.revision)
-                  ) END
             HAVING count(DISTINCT target.entity_id) = 1
             """, new { key, kind }, token)).SingleOrDefault();
     }
@@ -303,13 +293,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                            'Label', p.title, 'Source', p.source, 'Revision', p.revision, 'ObservationKey', p.external_id,
                            'PersonId', p.person_id, 'SourceId', actor.source_entity_id, 'ChamberId', p.organization_id)
                            ORDER BY p.observation_id)::text
-                       FROM read_model.graph_incidence(identity.entity_id, identity.kind, 0) AS links
-                       CROSS JOIN LATERAL (
-                           SELECT member.* FROM read_model.projected_identity AS member
-                           JOIN read_model.directory_current_revision USING (source, revision)
-                           WHERE member.entity_id = ANY(links.members)
-                           OFFSET 0
-                       ) AS actor
+                       -- Confirm membership only for an alias with parliamentary data.
+                       FROM (
+                           SELECT identity.entity_id
+                           UNION SELECT alias_id FROM read_model.search_alias WHERE canonical_id = identity.entity_id
+                       ) AS candidate
+                       JOIN read_model.projected_identity AS actor USING (entity_id)
+                       JOIN read_model.directory_current_revision USING (source, revision)
                        CROSS JOIN LATERAL (
                            SELECT p.* FROM read_model.position AS p
                            WHERE (p.person_id, p.source, p.revision) = (actor.entity_id, actor.source, actor.revision)
@@ -322,8 +312,12 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                                )))
                            OFFSET 0
                        ) AS p
+                       WHERE p.person_id = identity.entity_id OR EXISTS (
+                           SELECT FROM read_model.graph_incidence(identity.entity_id, identity.kind, 0) AS links
+                           WHERE p.person_id = ANY(links.members)
+                       )
                    ) END AS ParliamentaryData
-            FROM read_model.identity AS identity
+            FROM read_model.published_identity AS identity
             CROSS JOIN LATERAL (
                 SELECT * FROM ingestion.public_observation WHERE id = identity.observation_id LIMIT 1
             ) AS evidence
@@ -335,13 +329,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                 (identity.source, coalesce(linked.document_id, identity.document_id))
             WHERE identity.entity_id = (
                 SELECT CASE WHEN @observed AND kind = 'person' THEN @id ELSE entity_id END
-                FROM read_model.resolve_public_graph_node(@id))
-              AND CASE WHEN identity.source = 'entreprises'
-                  THEN read_model.search_registration(identity.observation_id, identity.source_entity_id)
-                  ELSE EXISTS (
-                      SELECT FROM read_model.career_revision AS current
-                      WHERE (current.source, current.revision) = (identity.source, identity.revision)
-                  ) END AND
+                FROM read_model.resolve_public_graph_node(@id)) AND
             """ + "\n" + VisibleIdentityConditions, new { id, observed }, token)).SingleOrDefault();
     }
 
@@ -378,8 +366,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
               AND organization_id IS NOT DISTINCT FROM candidate.organization_id
             LIMIT 1
         ) AS position
-        JOIN read_model.career_revision AS current ON (current.source, current.revision) = (position.source, position.revision)
-        """ + "\n" + PositionEvidence;
+        """ + "\n" + PositionEvidence + "\nWHERE read_model.observation_is_published(position.observation_id)";
 
     // A verified reading cites the exact XML row and edition, even in a later cumulative batch.
     // The declaration link still requires the filing to be independently public.
@@ -431,8 +418,6 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         var members = (await connection.QueryAsync<Guid>(new CommandDefinition("""
             SELECT unnest(links.members)
             FROM read_model.resolve_public_graph_node(@id) AS root
-            JOIN read_model.projected_identity AS profile ON profile.entity_id = root.entity_id
-            JOIN read_model.career_revision AS current USING (source, revision)
             CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, root.kind, 0) AS links
             """, new { id }, transaction, commandTimeout: 2, cancellationToken: token))).ToArray();
         if (members.Length == 0 && chronological)
@@ -567,8 +552,6 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
               AND relationship_type IN ('DIRECTORY_GROUPING', 'PART_OF') AND subject_id <> object_id
             LIMIT 1
         ) AS relationship
-        JOIN read_model.career_revision AS published
-          ON (published.source, published.revision) = (relationship.source, relationship.revision)
         JOIN read_model.projected_identity AS subject
           ON (subject.entity_id, subject.source, subject.revision, subject.document_id) =
              (relationship.subject_id, relationship.source, relationship.revision, relationship.document_id)
@@ -582,6 +565,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         JOIN ingestion.document AS document ON (document.source, document.id) =
             (relationship.source, coalesce(linked.document_id, relationship.document_id))
         WHERE subject.kind = 'organization' AND object.kind = 'organization'
+          AND read_model.observation_is_published(relationship.observation_id)
           AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = subject.observation_id OFFSET 0)
           AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = object.observation_id OFFSET 0)
           AND NOT EXISTS (
@@ -807,13 +791,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         SELECT key.id, coalesce(linked.document_id, key.document_id) AS document_id
         FROM observation_key AS key
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = key.id
-        WHERE (EXISTS (
-            SELECT FROM read_model.directory_current_revision AS current
-            WHERE (current.source, current.revision) = (key.source, key.revision)
-        ) OR (@Kind IN ('person', 'organization') AND key.publication_scope <> '' AND EXISTS (
-            SELECT FROM read_model.career_revision AS current
-            WHERE (current.source, current.revision) = (key.source, key.revision)
-        )) OR (@Kind = 'entity' AND key.publication_scope <> ''
+        WHERE (read_model.observation_is_published(key.id) OR (@Kind = 'entity' AND key.publication_scope <> ''
             AND read_model.source_document_scoped_proof_is_public(key.id, 'organization')))
         """;
 

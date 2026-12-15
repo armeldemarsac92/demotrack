@@ -204,8 +204,16 @@ public sealed class DatedMandateTests
                  ("opinion", "lobbying", "lobbying_documented_cabinet", 2)],
                 (await db.QueryAsync<(string, string, string, int)>(career)).ToArray());
 
-            await store.WithdrawAsync("employment", "document", "employment", default);
+            const string publishedEmployment = """
+                SELECT title FROM read_model.position
+                WHERE source = 'employment' AND read_model.observation_is_published(observation_id)
+                """;
+            await store.WithdrawAsync("act", "document", "act", default);
             Assert.Empty(await db.QueryAsync(career));
+            Assert.Equal(title, await db.QuerySingleAsync<string>(publishedEmployment));
+
+            await store.WithdrawAsync("employment", "document", "employment", default);
+            Assert.Empty(await db.QueryAsync<string>(publishedEmployment));
             Assert.Equal(title, await db.QuerySingleAsync<string>("""
                 SELECT title FROM read_model.position
                 WHERE source = 'lobbying' AND position_kind = 'lobbying_representative'
