@@ -348,7 +348,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                                OR (p.position_kind = 'parliamentary_mandate' AND EXISTS (
                                    SELECT FROM read_model.projected_identity AS org
                                    JOIN ingestion.organization_observation AS detail USING (observation_id)
-                                   WHERE org.entity_id = p.organization_id AND organization.organization_kind = 'parliamentary_chamber'
+                                   WHERE org.entity_id = p.organization_id AND detail.organization_kind = 'parliamentary_chamber'
                                )))
                            OFFSET 0
                        ) AS p
