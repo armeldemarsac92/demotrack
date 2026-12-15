@@ -12,13 +12,13 @@ internal sealed partial class GraphStore
         var rows = snapshot.Rows.Where(row => row.EmployerCandidate is not null).Select(row =>
         {
             var employer = row.EmployerCandidate!;
-            var name = row.CollaboratorDisplayName[(row.CollaboratorDisplayName.IndexOf(' ') + 1)..];
+            var mention = SenatAgasSnapshot.Mention(document.Id, row);
             return new Dictionary<string, object?>
             {
-                ["id"] = $"{source}:collaboration:{CollaborationHash(document.Id, row.Locator)}",
-                ["withdrawalId"] = $"{source}:collaboration-withdrawal:{CollaborationHash(employer.SenatId, NormalizeCollaboratorName(name.Replace('’', '\'')))}",
+                ["id"] = mention.Id,
+                ["withdrawalId"] = mention.WithdrawalKey,
                 ["senatorId"] = $"{SenatConnector.Source}:person:{employer.SenatId}",
-                ["displayName"] = name,
+                ["displayName"] = mention.Name,
                 ["locator"] = row.Locator,
                 ["directoryLocator"] = employer.DirectoryLocator,
                 ["actorLocator"] = employer.ActorLocator,
@@ -31,7 +31,8 @@ internal sealed partial class GraphStore
             token, records: snapshot.Rows.Count, parliamentaryActors: (SenatConnector.Source, actors),
             agas: new Dictionary<string, object?>
             {
-                ["rows"] = rows, ["directorySha256"] = snapshot.DirectorySha256,
+                ["rows"] = rows,
+                ["directorySha256"] = snapshot.DirectorySha256,
                 ["directoryUrl"] = SenatAgasConnector.DirectoryUrl,
                 ["alphabeticalSha256"] = snapshot.AlphabeticalSha256,
                 ["alphabeticalUrl"] = SenatAgasConnector.AlphabeticalPdfUrl

@@ -827,6 +827,81 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task SenateAgasWaitsForItsProjectedReferenceAndKeepsOnlyInternalWithdrawableMentions() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = SenatAgasConnector.Source;
+            const string actorId = "99999F";
+            const string filename = "export_sens.sql";
+            var senateDigest = new string('a', 64);
+            var document = new SourceDocument($"senat:{senateDigest}", "Sénat", "Sénateurs et mandats", "export_sens.zip",
+                SenatConnector.ExportUrl, "Sénateurs et mandats", "2026-03-03T08:00:00Z", "2026-03-02T08:00:00Z",
+                filename, SenatConnector.License, senateDigest);
+            var actor = new SenatActor(actorId, "Ari", "Témoin-Exemple", filename + "#L10 (sen:99999F)", null, null);
+            var chamber = new SenatBody("senat", "Sénat", "SENAT", filename + "#elusen");
+            var mandate = new SenatMandate("elusen:999991", actorId, chamber.ExternalId, chamber.Type, "Mandat de sénateur",
+                new DateOnly(2023, 10, 2), null, new DateOnly(2023, 9, 24), "ACTIF", filename + "#L20 (elusen:999991)");
+            var senate = SenatObservations.Map(new SenatSnapshot(document, [actor], [chamber], [mandate], [],
+                Received: 1, Excluded: 0, Rejected: 0)) with
+            {
+                MinimumCoverage = new Dictionary<string, int> { ["parliamentary_mandate"] = 1 }
+            };
+
+            var employer = new SenatAgasEmployerCandidate(actorId,
+                $"{SenatAgasConnector.DirectoryUrl}#select[name=senateurs]>option[value=_{actorId}]",
+                actor.Locator, [mandate.Locator]);
+            const string employerLabel = "M. TÉMOIN-EXEMPLE Ari";
+            const string withdrawnName = "RIVAGE-TEST Noée";
+            const string remainingName = "VERGER-TEST Léone";
+            var agas = new SenatAgasSnapshot(new DateOnly(2026, 3, 6), new DateTimeOffset(2026, 3, 7, 8, 0, 0, TimeSpan.Zero),
+                1, new string('b', 64), new string('c', 64), new string('d', 64), senateDigest,
+                [
+                    new SenatAgasRow(employerLabel, $"Mme {withdrawnName}", 1, 1) { EmployerCandidate = employer },
+                    new SenatAgasRow(employerLabel, $"Mme {remainingName}", 1, 2) { EmployerCandidate = employer },
+                    new SenatAgasRow("M. ABSENT-EXEMPLE Lou", "Mme PRAIRIE-TEST Alba", 1, 3)
+                ]);
+
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var senateResult = await store.AcceptAsync(senate, default);
+            var waiting = await SenatAgasReview.AcceptAsync(dataSource, agas, default);
+            Assert.Equal("waiting", waiting.Outcome);
+            Assert.Null(waiting.BatchId);
+            Assert.False(await db.QuerySingleAsync<bool>("SELECT EXISTS (SELECT FROM ingestion.batch WHERE source = @source)", new { source }));
+
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(senateResult.BatchId!.Value, senate.Source, senateResult.Revision), default);
+            var accepted = await SenatAgasReview.AcceptAsync(dataSource, agas, default);
+            Assert.Equal("accepted", accepted.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+
+            var candidates = (await db.QueryAsync<(string OccurrenceId, string DisplayName)>("""
+                SELECT occurrence_id, display_name FROM ingestion.current_senat_agas_candidate ORDER BY pdf_locator
+                """)).AsList();
+            Assert.Equal(new[] { withdrawnName, remainingName }, candidates.Select(candidate => candidate.DisplayName));
+            Assert.Empty(await db.QueryAsync<long>("SELECT id FROM ingestion.observation WHERE batch_id = @BatchId", new { accepted.BatchId }));
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            using var publicDocument = await http.GetAsync($"/api/sources/{agas.DocumentId}");
+            Assert.Equal(HttpStatusCode.NotFound, publicDocument.StatusCode);
+
+            var occurrence = candidates[0].OccurrenceId;
+            await store.WithdrawAsync(source, "observation", occurrence, default);
+            Assert.Null(await db.QuerySingleAsync<string?>("""
+                SELECT display_name FROM ingestion.senat_agas_candidate WHERE occurrence_id = @occurrence
+                """, new { occurrence }));
+            Assert.Equal(remainingName, await db.QuerySingleAsync<string>("SELECT display_name FROM ingestion.current_senat_agas_candidate"));
+
+            var partial = agas with { PdfSha256 = new string('e', 64), Rows = [agas.Rows[0]], AcquiredAt = agas.AcquiredAt.AddMinutes(1) };
+            await SenatAgasReview.AcceptAsync(dataSource, partial, default);
+            var original = agas with { AcquiredAt = agas.AcquiredAt.AddMinutes(2) };
+            var restored = await SenatAgasReview.AcceptAsync(dataSource, original, default);
+            Assert.Equal(3, restored.Revision);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(restored.BatchId!.Value, source, restored.Revision), default);
+            Assert.Equal(remainingName, await db.QuerySingleAsync<string>("SELECT display_name FROM ingestion.current_senat_agas_candidate"));
+            Assert.Equal("unchanged", (await SenatAgasReview.AcceptAsync(dataSource, original, default)).Outcome);
+        });
+
+    [PostgreSqlFact]
     public Task AssembleeActorIdLinksArchiveMandatesUntilTheirActorProofIsWithdrawn() =>
         WithDatabase(async (dataSource, db) =>
         {

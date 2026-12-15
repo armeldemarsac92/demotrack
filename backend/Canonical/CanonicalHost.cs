@@ -10,15 +10,18 @@ namespace Demotrack.Canonical;
 
 internal static class CanonicalHost
 {
+    internal const string SenatAgasActivationRequired = "Configurer SenatAgas__Enabled=true sur une instance de qualification interne.";
+
     public static async Task<int> RunAsync(string[] args)
     {
         if (args is ["worker"])
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
-            or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source or AmendmentsConnector.AssembleeSource
-            or AmendmentsConnector.SenatSource]
+        var verifyAgas = args is ["verify", SenatAgasConnector.Source];
+        var importSource = verifyAgas || args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
+            or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
+            or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
             or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
             ? args[1] : null;
         int? amendmentYear = null;
@@ -35,11 +38,16 @@ internal static class CanonicalHost
         if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|verify senat-agas|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
         var builder = WebApplication.CreateBuilder();
+        if (importSource == SenatAgasConnector.Source && !builder.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey))
+        {
+            Console.Error.WriteLine(SenatAgasActivationRequired);
+            return 2;
+        }
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
         if (importSource is not null)
             RegisterImports(builder.Services, [importSource]);
@@ -54,6 +62,8 @@ internal static class CanonicalHost
         }
 
         await using var app = builder.Build();
+        if (verifyAgas)
+            return await VerifySenatAgasAsync(app, requireUniqueMandate: true);
         var token = app.Lifetime.ApplicationStopping;
         if (args is ["qualify-mobility" or "qualify-document"])
             return await QualifyAsync(app.Services.GetRequiredService<NpgsqlDataSource>(), app.Configuration,
@@ -90,6 +100,41 @@ internal static class CanonicalHost
         return 0;
     }
 
+    internal static async Task<int> VerifySenatAgasAsync(WebApplication app, bool requireUniqueMandate)
+    {
+        try
+        {
+            var snapshot = await app.Services.GetRequiredService<SenatAgasConnector>()
+                .ReadAsync(app.Lifetime.ApplicationStopping);
+            var corroborated = snapshot.Rows.Count(row => row.EmployerCandidate is { } candidate &&
+                (!requireUniqueMandate || candidate.MandateLocators.Count == 1));
+            var collaborators = snapshot.Rows.ToLookup(row => row.CollaboratorDisplayName, StringComparer.Ordinal);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                snapshot.Edition,
+                snapshot.AcquiredAt,
+                snapshot.Pages,
+                Rows = snapshot.Rows.Count,
+                EmployerLabels = snapshot.Rows.Select(row => row.EmployerLabel).Distinct(StringComparer.Ordinal).Count(),
+                CollaboratorLabels = collaborators.Count,
+                LabelsSharedAcrossEmployers = collaborators.Count(group =>
+                    group.Select(row => row.EmployerLabel).Distinct(StringComparer.Ordinal).Skip(1).Any()),
+                CorroboratedRows = corroborated,
+                UnresolvedRows = snapshot.Rows.Count - corroborated,
+                snapshot.PdfSha256,
+                snapshot.AlphabeticalSha256,
+                snapshot.DirectorySha256,
+                snapshot.SenateExportSha256
+            }));
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"Échec de la qualification AGAS ({exception.GetType().Name}).");
+            return 1;
+        }
+    }
+
     private static async Task<int> RunImportAsync(IServiceProvider services, string source, int? amendmentYear,
         CancellationToken token)
     {
@@ -121,6 +166,8 @@ internal static class CanonicalHost
                 services.GetRequiredService<SnapshotStore>(), services.GetRequiredService<AmendmentsConnector>(), source,
                 amendmentYear ?? services.GetRequiredService<TimeProvider>().GetUtcNow().Year, token),
             SenatConnector.Source => await services.GetRequiredService<SenatObservations>().ImportAsync(token),
+            SenatAgasConnector.Source => await SenatAgasReview.AcceptAsync(services.GetRequiredService<NpgsqlDataSource>(),
+                await services.GetRequiredService<SenatAgasConnector>().ReadAsync(token), token),
             SenatVotes.Source => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
                 source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token),
             _ => throw new ArgumentOutOfRangeException(nameof(source))
@@ -136,7 +183,7 @@ internal static class CanonicalHost
             var client = source switch
             {
                 AssembleeVotes.Source => AssembleeConnector.Source,
-                SenatVotes.Source => SenatConnector.Source,
+                SenatVotes.Source or SenatAgasConnector.Source => SenatConnector.Source,
                 _ => source
             };
             if (clients.Add(client))
@@ -151,6 +198,10 @@ internal static class CanonicalHost
                 case SenatConnector.Source:
                     services.TryAddSingleton<SenatConnector>();
                     services.AddSingleton<SenatObservations>();
+                    break;
+                case SenatAgasConnector.Source:
+                    services.TryAddSingleton<SenatConnector>();
+                    services.AddSingleton<SenatAgasConnector>();
                     break;
                 case SenatVotes.Source:
                     services.TryAddSingleton<SenatConnector>();

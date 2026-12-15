@@ -6,7 +6,26 @@ Le rattachement demeure une candidature interne. Le libellé de l’employeur, h
 
 Une ligne atteste une mention à la date d’édition. Les dates contractuelles et l’identité individuelle du collaborateur restent indéterminées. Les occurrences d’un même nom gardent chacune leur localisateur. La réutilisation publique du PDF AGAS demande une vérification juridique propre à ce document. [Licence des données de data.senat.fr](https://data.senat.fr/licence/)
 
-## Qualification interne
+## Revue interne sur PostgreSQL
+
+Activer `SenatAgas__Enabled=true` uniquement sur l’instance de revue. La planification peut être coupée avec `Sync__Sources__senat-agas=false`. L’activation de cette seule échéance ne suffit pas pour autoriser l’import. La vérification lit les quatre fichiers en mémoire et donne les effectifs et empreintes sans connexion à une base.
+
+```sh
+rtk env SenatAgas__Enabled=true dotnet run --project backend/Demotrack.csproj -- canonical verify senat-agas
+rtk dotnet run --project backend/Demotrack.csproj -- canonical import senat
+```
+
+Attendre le reçu du travailleur pour le référentiel. Le travailleur activé effectue le contrôle chaque jour et après projection d’un nouveau référentiel. Pendant l’attente, il interroge PostgreSQL toutes les quinze secondes. En cas d’erreur de collecte, une nouvelle tentative a lieu après quinze minutes. Pour lancer le contrôle manuellement après le reçu, utiliser la commande suivante.
+
+```sh
+rtk env SenatAgas__Enabled=true dotnet run --project backend/Demotrack.csproj -- canonical import senat-agas
+```
+
+`waiting` signale un référentiel absent, retiré, en attente de projection ou différent de l’archive téléchargée. Aucun lot AGAS n’est accepté dans ce cas. Vérifier l’export et son reçu. Une livraison identique ne crée aucun événement. À réception de l’édition, `ingestion.current_senat_agas_candidate` donne les seules candidatures internes dont les trois appuis sont encore valides. Les PDF et les libellés sans mandat unique ne sont pas enregistrés.
+
+Pour retirer une mention, fournir sa clé d’occurrence ou sa clé de retrait sur l’entrée standard de `canonical withdraw senat-agas observation`. Utiliser `canonical withdraw senat-agas document` pour l’édition. Le retrait efface le libellé et conserve les repères nécessaires au traitement des corrections. Contrôler le résultat dans la vue interne, puis après `canonical rebuild senat-agas`. Les documents et les candidatures restent absents de l’API publique.
+
+## Qualification interne sur Neo4j
 
 Sur une instance isolée disposant d’un worker RabbitMQ et de Neo4j, activer `SenatAgas__Enabled=true` pour les commandes AGAS et le worker. Importer d’abord le référentiel des mandats du Sénat et attendre sa projection, puis lancer l’import AGAS. L’export SQL téléchargé pendant l’import AGAS doit correspondre à celui projeté dans Neo4j. Une mise à jour de cet export exige une nouvelle projection du référentiel.
 

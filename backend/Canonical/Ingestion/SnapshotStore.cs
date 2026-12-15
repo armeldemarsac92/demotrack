@@ -56,14 +56,15 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             FROM ingestion.document AS document
             JOIN ingestion.batch AS batch ON batch.document_id = document.id
             WHERE document.source = @Source AND document.external_id = @ExternalId
-              AND document.version = @Version AND document.sha256 = @Sha256
+              AND document.sha256 = @Sha256 AND (document.version = @Version
+                  OR (@ReviewOnly AND starts_with(document.version, @Version || ':review:')))
               AND batch.contract_version = @ContractVersion AND batch.publication_scope = @scope
               AND NOT EXISTS (
                   SELECT FROM ingestion.batch newer
                   WHERE newer.source = batch.source AND newer.publication_scope = batch.publication_scope
                     AND newer.revision > batch.revision
               )
-            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, ObservationSnapshot.ContractVersion, scope }));
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, ObservationSnapshot.ContractVersion, scope }));
         if (existing is not null)
             return existing;
 
@@ -71,7 +72,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT batch.revision AS "Revision", document.external_id AS "ExternalId",
                    document.version AS "Version", document.sha256 AS "Sha256",
                    document.published_on::timestamp AS "PublishedOn",
-                   document.provider_updated_at AT TIME ZONE 'UTC' AS "ProviderUpdatedAt",
+                   document.provider_updated_at AT TIME ZONE 'UTC' AS "ProviderUpdatedAt", document.collected_at AS "CollectedAt",
                    coverage.kind AS "Kind", coalesce(coverage.observed, 0) AS "Observed"
             FROM ingestion.batch AS batch
             JOIN ingestion.document AS document ON document.id = batch.document_id
@@ -138,6 +139,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             Proofs = JsonSerializer.Serialize(captures)
         })))
             return new SnapshotResult(null, revision, "rejected", 0);
+
+        // A corrected list may return to earlier bytes on the same day. Preserve
+        // the document key used for withdrawals and the distinct review receipts.
+        if (snapshot.ReviewOnly && previous.FirstOrDefault()?.PublishedOn is { } reviewed &&
+            reviewed == document.PublishedOn?.ToDateTime(TimeOnly.MinValue))
+            document = document with { Version = FormattableString.Invariant($"{document.Version}:review:{nextRevision}") };
 
         var documentId = await connection.QuerySingleAsync<long>(Command("""
             INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
@@ -258,7 +265,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     private static string? EditionError(ObservationSnapshot snapshot, IReadOnlyList<PreviousCoverage> previous,
         IReadOnlyDictionary<string, int> counts, long? correctedRevision)
     {
-        if (counts.Count == 0)
+        if (snapshot.ReviewOnly && (snapshot.Received <= 0 || counts.Count != 0))
+            return "Une revue interne exige des lignes reçues et aucune observation à publier.";
+        if (counts.Count == 0 && !snapshot.ReviewOnly)
             return "Une édition vide ne peut pas remplacer les observations courantes.";
 
         if (previous.FirstOrDefault() is { } current)
@@ -275,7 +284,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 current.Version != incoming.Version &&
                 (current.ProviderUpdatedAt is null || providerUpdate >= current.ProviderUpdatedAt);
             var correctsEdition = current.Revision == correctedRevision && current.ExternalId == incoming.ExternalId;
-            if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition && !correctsEdition)
+            var laterReview = snapshot.ReviewOnly && incoming.CollectedAt.UtcDateTime > current.CollectedAt;
+            if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition && !correctsEdition && !laterReview)
                 return "Deux photographies de la même édition ne peuvent pas être ordonnées.";
         }
 
@@ -378,7 +388,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     };
 
     private sealed record PreviousCoverage(long Revision, string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
-        DateTime? ProviderUpdatedAt, string? Kind, int Observed);
+        DateTime? ProviderUpdatedAt, DateTime CollectedAt, string? Kind, int Observed);
 
     private const string WriteObservations = """
         WITH supplied AS (

@@ -82,9 +82,12 @@ internal static class CanonicalWorker
                 new(AmendmentsConnector.AssembleeSource, Path.GetFileName(AmendmentsConnector.AssembleeUrl) + ":", TimeSpan.FromHours(12)),
                 new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12)),
                 new(SenatVotes.Source, "dosleg.sql:", TimeSpan.FromHours(12)),
-                new(AmendmentsConnector.SenatSource, Path.GetFileName(AmendmentsConnector.SenatUrl) + ":", TimeSpan.FromHours(12))
+                new(AmendmentsConnector.SenatSource, Path.GetFileName(AmendmentsConnector.SenatUrl) + ":", TimeSpan.FromHours(12)),
+                new(SenatAgasConnector.Source, "", TimeSpan.FromDays(1))
             ];
-            var enabled = schedules.Where(schedule => worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}", true)).ToArray();
+            var enabled = schedules.Where(schedule =>
+                (schedule.Source != SenatAgasConnector.Source || worker.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey)) &&
+                worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}", true)).ToArray();
             if (enabled.Length > 0)
             {
                 CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
@@ -105,6 +108,9 @@ internal static class CanonicalWorker
         TimeProvider clock, ILogger<SnapshotCollection> logger) : BackgroundService
     {
         private static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(15);
+
+        private long checkedSenate;
+        private DateTimeOffset nextReview;
 
         protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
             Task.WhenAll(schedules.Select(schedule => RunAsync(schedule, stoppingToken)));
@@ -128,6 +134,9 @@ internal static class CanonicalWorker
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
+            if (schedule.Source == SenatAgasConnector.Source)
+                return await ReviewAsync(schedule, token);
+
             int? year = schedule.Source is AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource
                 ? clock.GetUtcNow().Year : null;
             var scope = year is { } amendmentYear ? ParliamentAmendments.Scope(amendmentYear) : "";
@@ -148,6 +157,36 @@ internal static class CanonicalWorker
             var result = await CanonicalHost.ImportAsync(services, schedule.Source, token, modifiedSince, amendmentYear: year);
             logger.LogInformation("Collecte {Source} {Outcome}", schedule.Source, result?.Outcome ?? "unchanged");
             return schedule.Interval;
+        }
+
+        private async Task<TimeSpan> ReviewAsync(CollectionSchedule schedule, CancellationToken token)
+        {
+            // Poll the local receipt, never the PDFs, while the reference is being renewed.
+            var poll = TimeSpan.FromSeconds(15);
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            var (revision, accepted) = await connection.QuerySingleOrDefaultAsync<(long, DateTime?)>(new CommandDefinition("""
+                SELECT senate.revision, (
+                    SELECT max(review.accepted_at)
+                    FROM ingestion.senat_agas_edition AS edition
+                    JOIN ingestion.batch AS review ON review.id = edition.batch_id
+                    WHERE edition.senate_batch_id = senate.id)
+                FROM ingestion.source AS active
+                JOIN knowledge.source_projection AS projected ON (projected.source, projected.revision) = (active.key, active.revision)
+                JOIN ingestion.batch AS senate ON (senate.source, senate.revision) = (active.key, active.revision)
+                WHERE active.key = 'senat' AND NOT EXISTS (
+                    SELECT FROM ingestion.withdrawn_document WHERE id = senate.document_id)
+                """, cancellationToken: token));
+            await connection.CloseAsync();
+
+            var now = clock.GetUtcNow();
+            if (revision == 0 || (checkedSenate == revision ? nextReview > now : accepted + schedule.Interval > now.UtcDateTime))
+                return poll;
+
+            var result = await CanonicalHost.ImportAsync(services, schedule.Source, token);
+            checkedSenate = revision;
+            nextReview = clock.GetUtcNow() + (result?.Outcome == "waiting" ? RetryInterval : schedule.Interval);
+            logger.LogInformation("Collecte {Source} {Outcome}", schedule.Source, result?.Outcome);
+            return poll;
         }
 
         private async Task<Edition?> LatestEditionAsync(string source, string scope, CancellationToken token)
