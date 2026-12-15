@@ -130,8 +130,9 @@ WITH activities AS MATERIALIZED (
                AND detail.effective_to_precision = 'second' AND detail.effective_from_raw > detail.effective_to_raw)
       AND NOT EXISTS (
           -- A pending edition could introduce a homonym in the other chamber.
-          SELECT FROM ingestion.source s LEFT JOIN knowledge.source_projection p ON p.source = s.key
-          WHERE s.key IN ('hatvp', 'assemblee', 'assemblee-archives', 'senat') AND s.revision <> coalesce(p.revision, 0)
+          SELECT FROM ingestion.batch b LEFT JOIN knowledge.source_projection p USING (source)
+          WHERE b.source IN ('hatvp', 'assemblee', 'assemblee-archives', 'senat')
+            AND b.publication_scope = '' AND b.revision > coalesce(p.revision, 0)
       )
 ), employments AS MATERIALIZED (
     SELECT activity.*, declarant.observation_id AS declarant_proof, filing.id AS filing_proof,

@@ -27,9 +27,9 @@ public sealed class DeclaredParliamentaryEmploymentTests
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
 
-            async Task PublishAsync(ObservationSnapshot edition)
+            async Task PublishAsync(ObservationSnapshot edition, string scope = "")
             {
-                var accepted = await store.AcceptAsync(edition with { MinimumCoverage = new Dictionary<string, int>() }, default);
+                var accepted = await store.AcceptAsync(edition with { MinimumCoverage = new Dictionary<string, int>() }, default, scope: scope);
                 Assert.Equal("accepted", accepted.Outcome);
                 await projection.ProjectAsync(
                     ObservationBatchAccepted.Create(accepted.BatchId!.Value, edition.Source, accepted.Revision), default);
@@ -47,6 +47,10 @@ public sealed class DeclaredParliamentaryEmploymentTests
 
             await PublishAsync(Assembly());
             Assert.Equal(("assemblee", $"{DeputyMandateKey}:{DeputyId}", "day", "day"), Assert.Single(await ReadEmploymentAsync()));
+
+            // A scoped reading does not replace the export that supports this employment.
+            await PublishAsync(Declaration() with { Observations = [], ReviewOnly = true }, "reading:independent-field");
+            Assert.Single(await ReadEmploymentAsync());
 
             await PublishAsync(Senate());
             Assert.Empty(await ReadEmploymentAsync());
