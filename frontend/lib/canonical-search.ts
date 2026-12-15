@@ -3,11 +3,13 @@ import { legacyProfileEndpoint } from "@/lib/profile-reads";
 import { type CanonicalFact } from "@/lib/source-evidence";
 
 type CanonicalSearchResult = {
-  items: (Entity & { positions: []; matchedFacts: CanonicalFact[] })[];
+  items: (Entity & { positions: []; matchedFacts: (CanonicalFact & { label: string; domains?: string[] | null })[] })[];
   next: string | null;
 };
 
-export function readCanonicalSearch(criteria: { q: string; kind?: Kind; source?: string }, after?: string, page?: number) {
+export type OrganizationSearchMode = "lobbying-topic";
+
+export function readCanonicalSearch(criteria: { q: string; kind?: Kind; source?: string; mode?: OrganizationSearchMode }, after?: string, page?: number) {
   return getApi<CanonicalSearchResult>(withQuery("/api/canonical/search", { ...criteria, limit: 24, after, page }));
 }
 

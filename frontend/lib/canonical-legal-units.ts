@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { getApi, type CanonicalEntity, type Evidence, type OrganizationSector } from "@/lib/api";
+import { readProfileEntity } from "@/lib/profile-reads";
 import { readSourceSegment } from "@/lib/source-evidence";
 
 type Observation = Pick<CanonicalEntity, "source" | "revision" | "observationKey" | "sourceReference">;
@@ -104,4 +105,11 @@ export async function readOrganizationLegalUnit(organization: CanonicalEntity) {
 
   const identifierEvidence = relation === "register" ? registration.evidence : independentIdentifierEvidence;
   return identifierEvidence ? { ...registration, identifierProof, identifierEvidence } : null;
+}
+
+export async function hasLegalUnitLobbyingRegistrant(legalUnit: LegalUnit) {
+  const profile = await readProfileEntity(`lobbying:org:SIREN:${legalUnit.siren}`, "organization", "canonical");
+  if (profile?.canonical?.source !== "lobbying") return false;
+  const registration = await readOrganizationLegalUnit(profile.canonical);
+  return registration?.identifierProof.relation === "identity" && registration.legalUnit.entityId === legalUnit.entityId;
 }

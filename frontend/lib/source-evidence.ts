@@ -1,6 +1,6 @@
 import { isEntityId, sourcePath, type Evidence } from "@/lib/api";
 
-const canonicalId = /^pg1:(?:person|organization|relationship|entity|position|decision|declaration|interest|ballot|vote|amendment|amendment-author|declared-employment|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
+const canonicalId = /^pg1:(?:person|organization|relationship|entity|position|decision|declaration|interest|ballot|vote|amendment|amendment-author|declared-employment|lobbying_activity|lobbying_exercise|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
 
 export function readSourceSegment(segment: string) {
   try {
@@ -16,7 +16,11 @@ export function readSourceSegment(segment: string) {
   }
 }
 
-export function sourcePermalink({ id, publicReference }: Pick<Evidence, "id" | "publicReference">) {
+export function sourcePermalink({ id, publicReference, sourceReference }: Pick<Evidence, "id" | "publicReference" | "sourceReference">) {
+  if (publicReference !== false && sourceReference?.startsWith("pg1:")) {
+    const reference = readSourceSegment(sourceReference);
+    if (reference) return sourcePath(reference.id);
+  }
   const allowed = id.startsWith("pg1:") ? publicReference === true : publicReference !== false;
   return allowed ? sourcePath(id) : null;
 }

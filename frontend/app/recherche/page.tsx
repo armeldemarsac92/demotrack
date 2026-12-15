@@ -9,7 +9,7 @@ import {
   INSTITUTIONAL_SEARCH_TIMEOUT_MS, entityPath, getApi, readCareerFilters, readPage, readParam, readSearch,
   type Career, type Entity, type Kind, type Paged, type Position, type Query, withQuery,
 } from "@/lib/api";
-import { invalidSelection, readCanonicalSearch, readSearchOrganization } from "@/lib/canonical-search";
+import { invalidSelection, readCanonicalSearch, readSearchOrganization, type OrganizationSearchMode } from "@/lib/canonical-search";
 import { canonicalEvidence } from "@/lib/source-evidence";
 
 export const metadata = { title: "Recherche" };
@@ -42,31 +42,33 @@ const path = "/recherche";
 
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
-  const { q, kind, career } = readSearch(query);
+  const { q, kind: selectedKind, career } = readSearch(query);
+  const mode: OrganizationSearchMode | undefined = !career && readParam(query, "mode") === "lobbying-topic" ? "lobbying-topic" : undefined;
+  const kind = mode ? "organization" : selectedKind;
   const organizationId = query.organizationId === undefined ? undefined : readParam(query, "organizationId");
   const after = query.after === undefined ? undefined : readParam(query, "after");
   if (invalidSelection(after ?? null, organizationId ?? null, career)) notFound();
-  const page = !after && readParam(query, "page") ? readPage(query) : undefined;
+  const page = !mode && !after && readParam(query, "page") ? readPage(query) : undefined;
 
   const careerFilters = career ? readCareerFilters(query) : undefined;
   const { fromYear, toYear } = careerFilters ?? {};
   const invalidYear = [fromYear, toYear].some((year) => year !== undefined && !/^[1-9][0-9]{3}$/.test(year));
   const reversedPeriod = fromYear !== undefined && toYear !== undefined && Number(fromYear) > Number(toYear);
-  const source = career ? undefined : readParam(query, "source") || undefined;
+  const source = career || mode ? undefined : readParam(query, "source") || undefined;
   const invalidSource = source && !/^[a-z0-9_-]{1,80}$/i.test(source);
-  const searchError = !career && q && !/[\p{L}\p{Nd}]/u.test(q) ? "Saisissez un nom ou un mot à rechercher."
+  const searchError = !career && q && !/[\p{L}\p{Nd}]/u.test(q) ? (mode ? "Saisissez un mot à rechercher." : "Saisissez un nom ou un mot à rechercher.")
     : invalidSource ? "Choisissez une source dans la liste."
     : invalidYear ? "Indiquez des années entre 1000 et 9999."
     : reversedPeriod ? "L’année de fin doit être égale ou postérieure à l’année de début." : null;
-  const names = { q, kind, source };
+  const names = { q, kind, source, mode };
   const search = { ...names, career, organizationId, ...careerFilters };
-  const shouldSearch = !searchError && Boolean(q || career || source);
+  const shouldSearch = !searchError && Boolean(q || career || source || mode);
   const [organization, canonical] = await Promise.all([
     organizationId ? readSearchOrganization(organizationId) : null,
     shouldSearch && !career ? readCanonicalSearch(names, after, page).catch(() => undefined) : null,
   ]);
   if (organizationId && !organization) notFound();
-  const legacy = shouldSearch && canonical === null && !source && !after
+  const legacy = shouldSearch && canonical === null && !mode && !source && !after
     ? await getApi<Paged<SearchMatch>>(withQuery("/api/search", {
       ...search, kind: career ? "person" : kind, page: page ?? 1, pageSize: 24,
     }), career === "institutional" ? INSTITUTIONAL_SEARCH_TIMEOUT_MS : undefined).catch(() => null) : null;
@@ -76,13 +78,14 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     <div className="frame standard-page">
       <header className="page-heading">
         <div className="overline"><Search size={18} aria-hidden="true" /> Recherche</div>
-        <h1>{career ? "Trouver un parcours professionnel" : "Trouver une fiche"}</h1>
+        <h1>{career ? "Trouver un parcours professionnel" : mode ? "Sujets de représentation d’intérêts" : "Trouver une fiche"}</h1>
         {organization
           ? <p>Organisation étudiée · <Link className="text-link" href={entityPath(organization)}>{organization.name}</Link></p>
+          : mode ? <p>Retrouvez les organisations qui ont déclaré une activité sur un sujet ou dans un domaine.</p>
           : !career && <p>Recherchez une personne ou une organisation par nom, sigle, SIREN ou SIRET.</p>}
       </header>
       <SearchForm key={JSON.stringify(search)} {...search} careerFilters={careerFilters}
-        textSource={career ? undefined : (invalidSource ? "" : source ?? "")} />
+        textSource={career || mode ? undefined : (invalidSource ? "" : source ?? "")} />
       <p className="directory-shortcut"><Link className="text-link" href="/recherche/collaborations">
         Rechercher une collaboration parlementaire
       </Link></p>
@@ -90,8 +93,10 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
         Employeurs communs
       </Link></p>
       {searchError && <p className="note" role="alert">{searchError}</p>}
-      <nav className="filters" aria-label="Parcours professionnels">
-        <Link className="filter" href={withQuery(path, names)} aria-current={!career ? "page" : undefined}>Noms</Link>
+      <nav className="filters" aria-label="Type de recherche">
+        <Link className="filter" href={withQuery(path, mode ? { q } : names)} aria-current={!career && !mode ? "page" : undefined}>Noms</Link>
+        <Link className="filter" href={withQuery(path, { q, mode: "lobbying-topic" })}
+          aria-current={mode ? "page" : undefined}>Sujets de lobbying</Link>
         {careers.map(({ label, value }) => (
           <Link className="filter" key={value} href={withQuery(path, { q, career: value, organizationId, ...careerFilters })}
             aria-current={career === value ? "page" : undefined}>{label}</Link>
@@ -101,7 +106,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       {result ? (
         <section className="search-results">
           <div className="section-lead">
-            <h2>{q ? <>Résultats pour «&nbsp;{q}&nbsp;»</> : career ? "Parcours documentés" : "Fiches trouvées"}</h2>
+            <h2>{q ? <>Résultats pour «&nbsp;{q}&nbsp;»</> : career ? "Parcours documentés" : mode ? "Organisations trouvées" : "Fiches trouvées"}</h2>
             {legacy && <div className="actions">
               <a className="button button-outline" href={withQuery("/api/search/export", { ...search, format: "csv" })}>
                 <Download size={17} aria-hidden="true" /> Exporter en CSV
@@ -111,7 +116,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
               </a>
             </div>}
           </div>
-          {!career && <nav className="filters" aria-label="Filtrer par type de fiche">
+          {!career && !mode && <nav className="filters" aria-label="Filtrer par type de fiche">
             {filters.map((filter) => (
               <Link key={filter.title} className="filter" href={withQuery(path, { ...names, kind: filter.kind })} aria-current={kind === filter.kind ? "page" : undefined}>
                 {filter.title}
@@ -127,9 +132,16 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
                 </li>
               ))}
             </ul>
-            : canonical ? <EntityRows entities={canonical.items} details={(entity) => entity.matchedFacts.length > 0 && (
-              <EvidenceList sources={entity.matchedFacts.map(canonicalEvidence)} />
-            )} /> : <EntityRows entities={result.items} />}
+            : canonical ? <EntityRows entities={canonical.items} details={(entity) => mode
+              ? entity.matchedFacts.map((fact) => (
+                <div className="search-match" key={fact.evidenceId}>
+                  <p><strong>{fact.label}</strong></p>
+                  {!!fact.domains?.length && <p>{fact.domains.join(" · ")}</p>}
+                  <EvidenceList sources={[canonicalEvidence(fact)]} label="Voir la preuve de l’activité déclarée" />
+                </div>
+              ))
+              : entity.matchedFacts.length > 0 && <EvidenceList sources={entity.matchedFacts.map(canonicalEvidence)} />
+            } /> : <EntityRows entities={result.items} />}
           {numbered ? <Pagination result={numbered} path={path} query={search} />
             : canonical && <CursorPagination path={path} query={names} after={after} next={canonical.next} />}
         </section>

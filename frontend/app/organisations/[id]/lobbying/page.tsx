@@ -1,18 +1,23 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Empty, Pagination } from "@/components/directory";
+import { CursorPagination, Empty, Pagination } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
-import { entityPath, getApi, readEntitySegment, readPage, readParam, type LobbyingActivity, type LobbyingClient, type LobbyingExercise, type Organization, type Paged, type Query, withQuery } from "@/lib/api";
+import { entityPath, getApi, readEntitySegment, readPage, readParam, type LobbyingActivity, type LobbyingClient, type LobbyingExercise, type Paged, type Query, withQuery } from "@/lib/api";
+import { organizationSiren, readLegalUnitProfile } from "@/lib/canonical-legal-units";
+import { lobbyingCursor, readCanonicalLobbying } from "@/lib/canonical-lobbying";
 import { formatDate } from "@/lib/format";
+import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
 
-function Exercise({ exercise }: { exercise: LobbyingExercise }) {
+function Exercise({ exercise, nested = false }: { exercise: LobbyingExercise; nested?: boolean }) {
+  const period = <>Exercice du {formatDate(exercise.startsAt)} au {formatDate(exercise.endsAt)}</>;
   return (
     <>
-      <p>Exercice du {formatDate(exercise.startsAt)} au {formatDate(exercise.endsAt)}</p>
+      {nested ? <p>{period}</p> : <h2>{period}</h2>}
+      {exercise.publishedAt && <p>Publication le {formatDate(exercise.publishedAt)}</p>}
       {exercise.expenseBandEuro && <p>Tranche de dépenses déclarée · {exercise.expenseBandEuro}</p>}
-      <EvidenceList sources={exercise.sources} />
+      {exercise.sources.length > 0 && <EvidenceList sources={exercise.sources} label="Voir la preuve de l’exercice déclaré" />}
     </>
   );
 }
@@ -22,8 +27,8 @@ function Activity({ activity }: { activity: LobbyingActivity }) {
     <>
       <h2>{activity.subject}</h2>
       {activity.domains.length > 0 && <p>{activity.domains.join(" · ")}</p>}
-      <p>Publication le {formatDate(activity.publishedAt)}</p>
-      <Exercise exercise={activity.exercise} />
+      {activity.publishedAt && <p>Publication le {formatDate(activity.publishedAt)}</p>}
+      <Exercise exercise={activity.exercise} nested />
       {activity.actions.map((action, index) => (
         <div key={index}>
           <dl className="metadata">
@@ -32,7 +37,7 @@ function Activity({ activity }: { activity: LobbyingActivity }) {
             {action.decisionTypes.length > 0 && <div><dt>Types de décisions</dt><dd>{action.decisionTypes.join(" · ")}</dd></div>}
             {action.beneficiaries.length > 0 && <div><dt>Bénéficiaires déclarés</dt><dd>{action.beneficiaries.join(" · ")}</dd></div>}
           </dl>
-          <EvidenceList sources={action.sources} />
+          {action.sources.length > 0 && <EvidenceList sources={action.sources} />}
         </div>
       ))}
       <EvidenceList sources={activity.sources} label="Preuve de l’activité déclarée" />
@@ -47,32 +52,45 @@ export default async function LobbyingPage({ params, searchParams }: Props) {
   if (!id) notFound();
   const query = await searchParams;
   const page = readPage(query);
+  const after = lobbyingCursor(readParam(query, "after"));
+  const numbered = !after && !!readParam(query, "page");
   const selected = readParam(query, "vue");
   const view = selected === "exercices" || selected === "clients" ? selected : undefined;
-  const endpoint = `/api/organizations/${encodeURIComponent(id)}`;
+  const siren = organizationSiren(id);
+  const legalUnit = siren ? (await readLegalUnitProfile(siren))?.legalUnit : null;
+  const endpointId = legalUnit?.entityId ?? id;
+  const canonical = view === "clients" || numbered ? null
+    : await readCanonicalLobbying(endpointId, view === "exercices" ? "exercises" : "activities", after);
+  const endpoint = legacyProfileEndpoint(endpointId, "organization");
   const suffix = view === "exercices" ? "/exercises" : view === "clients" ? "/clients" : "";
-  const [organization, result] = await Promise.all([
-    getApi<Organization>(endpoint),
+  const [profile, legacy] = canonical ? [null, null] as const : await Promise.all([
+    legalUnit ? null : readProfileEntity(id, "organization"),
     getApi<Paged<LobbyingActivity | LobbyingExercise | LobbyingClient>>(
       withQuery(`${endpoint}/lobbying${suffix}`, { page, pageSize: 15 })),
   ]);
-  if (!organization || !result) notFound();
-  const path = `${entityPath(organization)}/lobbying`;
+  const organization = legalUnit ?? canonical?.organization ?? profile?.canonical ?? profile?.legacy;
+  const items = canonical?.items ?? legacy?.items;
+  if (!organization || !items) notFound();
+  const profilePath = entityPath({ kind: "organization", id });
+  const path = `${profilePath}/lobbying`;
   return (
     <div className="frame standard-page narrow">
-      <Link className="back-link" href={entityPath(organization)}>{organization.name}</Link>
+      <Link className="back-link" href={profilePath}>{organization.name}</Link>
       <header className="page-heading">
         <h1>Représentation d’intérêts</h1>
-        <p>Les activités et les périodes sont déclarées par l’organisation à la HATVP.</p>
+        <p>{view === "clients"
+          ? "L’organisation déclare ces clients dans le répertoire de la HATVP."
+          : "Les activités et les périodes sont déclarées dans le répertoire de la HATVP."}</p>
       </header>
       <nav className="filters" aria-label="Répertoire HATVP">
         <Link className="filter" href={path} aria-current={!view ? "page" : undefined}>Activités</Link>
         <Link className="filter" href={withQuery(path, { vue: "exercices" })} aria-current={view === "exercices" ? "page" : undefined}>Exercices</Link>
-        <Link className="filter" href={withQuery(path, { vue: "clients" })} aria-current={view === "clients" ? "page" : undefined}>Clients déclarés</Link>
+        {(profile?.legacy || view === "clients") && <Link className="filter" href={withQuery(path, { vue: "clients" })}
+          aria-current={view === "clients" ? "page" : undefined}>Clients déclarés</Link>}
       </nav>
-      {!result.items.length ? <Empty>Aucun élément déclaré sur cette page.</Empty> : (
+      {!items.length ? <Empty>Aucun élément déclaré sur cette page.</Empty> : (
         <ol className="timeline">
-          {result.items.map((item) => (
+          {items.map((item) => (
             <li key={item.id}>
               {"subject" in item ? <Activity activity={item} />
                 : "name" in item ? <>
@@ -84,7 +102,8 @@ export default async function LobbyingPage({ params, searchParams }: Props) {
           ))}
         </ol>
       )}
-      <Pagination result={result} path={path} query={{ vue: view }} />
+      {canonical ? <CursorPagination path={path} query={{ vue: view }} after={after} next={canonical.next} />
+        : legacy && <Pagination result={legacy} path={path} query={{ vue: view }} />}
     </div>
   );
 }

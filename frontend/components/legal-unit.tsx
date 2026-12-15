@@ -75,9 +75,6 @@ export function OrganizationLegalRegistration({ registration }: { registration: 
       <dl className="metadata">
         <div><dt>SIREN</dt><dd>{legalUnit.siren}</dd></div>
         {serviceSiret && <div><dt>SIRET du service</dt><dd>{serviceSiret}</dd></div>}
-        {!isService && identifierProof.usageName && <div className="metadata-full">
-          <dt>Nom d’usage au registre HATVP</dt><dd style={{ whiteSpace: "pre-wrap" }}>{identifierProof.usageName}</dd>
-        </div>}
       </dl>
       <EvidenceList sources={[identifierEvidence]} label={isService ? "Identifiant attesté par la DILA" : "Identifiant déclaré à la HATVP"} />
       <EvidenceList sources={[evidence]} label="Vérification dans l’Annuaire des entreprises" />

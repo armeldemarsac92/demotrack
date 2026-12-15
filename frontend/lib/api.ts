@@ -15,6 +15,7 @@ export type Entity = {
 export type Evidence = {
   id: string;
   publicReference?: boolean;
+  sourceReference?: string | null;
   producer: string;
   dataset: string;
   externalId: string;
@@ -131,6 +132,9 @@ export type CanonicalEntity = Entity & {
   mission?: string | null;
   website?: string | null;
   formerNames?: string[] | null;
+  usageName?: string | null;
+  lobbyingCategories?: string[] | null;
+  sectors?: string[] | null;
   registryIdentifiers?: string[] | null;
   sourceReference?: string | null;
 };
@@ -247,6 +251,7 @@ export type LobbyingExercise = {
   id: string;
   startsAt?: string | null;
   endsAt?: string | null;
+  publishedAt?: string | null;
   expenseBandEuro?: string | null;
   sources: Evidence[];
 };

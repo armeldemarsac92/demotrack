@@ -310,6 +310,8 @@ h3, h4 { line-height: 1.28; }
 .pagination > :last-child { justify-self: end; }
 .search-results { margin-top: 42px; }
 .search-results .entity-list .evidence { margin: 0 18px 14px; }
+.search-match { margin: 0 18px 14px; }
+.search-results .search-match .evidence { margin: 0; }
 .career-results { list-style: none; padding: 0; }
 .career-results > li + li { margin-top: 28px; }
 .directory-shortcut { margin-top: 20px; color: var(--muted); }
