@@ -61,17 +61,18 @@ public sealed class DocumentNormalizationTests
         RawFact[] raw =
         [
             new("Dates citées",
-                [new(1, "à compter du 1er mai 2024, depuis février 2024, 2025, 29/02/2024, 2024-06-30, 31 avril 2024.")])
+                [new(1, "à compter du 1er mai 2024, depuis février 2024, 2025, de janvier 2019 à septembre 2020, 29/02/2024, 2024-06-30, 31 avril 2024.")])
         ];
         var french = new NormalizedFact(1, Date: new("à compter du 1er mai 2024", "2024-05-01"),
             Debut: new("depuis février 2024", "2024-02"), Fin: new("2025", "2025"));
+        var range = new NormalizedFact(1, Debut: new("de janvier 2019", "2019-01"), Fin: new("à septembre 2020", "2020-09"));
         var numeric = new NormalizedFact(1, Date: new("29/02/2024", "2024-02-29"),
             Debut: new("2024-06-30", "2024-06-30"), Fin: new("31 avril 2024", "2024-04-30"));
         var invalid = new NormalizedFact(1, Date: new("février 2024", "2024-02-01"),
             Debut: new("1er mai 2024", "2024-05-02"), Fin: new("2024-06-30", "2024-06"));
 
-        var facts = DocumentNormalization.Check([french, numeric, invalid], raw);
+        var facts = DocumentNormalization.Check([french, range, numeric, invalid], raw);
 
-        Assert.Equal([french, numeric with { Fin = null }, new(1)], facts);
+        Assert.Equal([french, range, numeric with { Fin = null }, new(1)], facts);
     }
 }

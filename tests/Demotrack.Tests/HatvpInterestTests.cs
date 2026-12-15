@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text;
 using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace Demotrack.Tests;
@@ -99,6 +101,57 @@ public sealed class HatvpInterestTests
     }
 
     [Fact]
+    public async Task SelectAppliesAnExplicitSectionApprovalToSuccessiveEditions()
+    {
+        const string prefix = HatvpDeclarationFields.Authorizations + ":0";
+        const string activities = """
+            <participationDirigeantDto><items><items>
+              <nomSociete>Atelier A</nomSociete><activite>Direction technique</activite>
+            </items></items></participationDirigeantDto>
+            <activConsultantDto><items><items>
+              <nomEmployeur>Atelier B</nomEmployeur><description>Conseil</description>
+            </items></items></activConsultantDto>
+            """;
+        var first = await ReadAsync(Declaration(1, "DI", "<neant>true</neant>", activities));
+        var second = await ReadAsync(Declaration(2, "DI", "<neant>true</neant>", activities));
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [prefix + ":Reference"] = "test-section-approval",
+            [prefix + ":Destination"] = new string('a', 64),
+            [prefix + ":AllEditions"] = "true",
+            [prefix + ":Sections:0:Section"] = "participationDirigeantDto",
+            [prefix + ":Sections:0:IncludeOrganization"] = "false"
+        }).Build();
+
+        Assert.NotEqual(first.Document.Sha256, second.Document.Sha256);
+        foreach (var snapshot in new[] { first, second })
+        {
+            var approval = HatvpDeclarationFields.Find(configuration, snapshot.Document.Sha256);
+            Assert.NotNull(approval);
+            Assert.False(approval.MayPublish);
+            Assert.Equal(snapshot.Document.Sha256, approval.Sha256);
+            var input = Assert.Single(HatvpDeclarationFields.Select(snapshot, approval)!);
+            Assert.Equal(ManagementRows + "/items[1]", input.Locator);
+            Assert.Equal("Direction technique", Assert.Single(input.Passages));
+            Assert.Null(input.Declaration.Employer);
+        }
+
+        configuration[prefix + ":MayPublish"] = "true";
+        Assert.True(HatvpDeclarationFields.Find(configuration, second.Document.Sha256)?.MayPublish);
+        configuration[prefix + ":Destination"] = null;
+        Assert.Null(HatvpDeclarationFields.Find(configuration, second.Document.Sha256));
+        configuration[prefix + ":Destination"] = new string('a', 64);
+        configuration[prefix + ":AllEditions"] = "false";
+        Assert.Null(HatvpDeclarationFields.Find(configuration, second.Document.Sha256));
+        configuration[prefix + ":AllEditions"] = "true";
+        configuration[prefix + ":Sections:0:Section"] = "participationFinanciereDto";
+        Assert.Null(HatvpDeclarationFields.Find(configuration, second.Document.Sha256));
+        configuration[prefix + ":Sections:0:Section"] = "participationDirigeantDto";
+        configuration[prefix + ":Sections:1:Section"] = "participationDirigeantDto";
+        Assert.Null(HatvpDeclarationFields.Find(configuration, second.Document.Sha256));
+    }
+
+    [Fact]
     public async Task SelectKeepsDuplicateIdentitiesAndAcceptsARowWithoutCompany()
     {
         var snapshot = await ReadManagementRowsAsync();
@@ -124,19 +177,83 @@ public sealed class HatvpInterestTests
         Assert.Equal(filing.Id, noCompany.Declaration.Origin);
         Assert.Equal(noCompanyLocator, noCompany.Declaration.Identity);
         Assert.Null(noCompany.Declaration.Employer);
+        Assert.Equal("12/2024", noCompany.Declaration.Start?.Texte);
+        Assert.Equal("2024-12", noCompany.Declaration.Start?.Valeur);
+        Assert.Equal("après la mission", noCompany.Declaration.End?.Texte);
+        Assert.Null(noCompany.Declaration.End?.Valeur);
+        Assert.False(noCompany.Declaration.Retained);
+        Assert.Contains("document:" + noCompanyLocator + "/dateDebut", noCompany.Aliases);
+        Assert.Contains("document:" + noCompanyLocator + "/dateFin", noCompany.Aliases);
+        Assert.Contains("document:" + noCompanyLocator + "/conservee", noCompany.Aliases);
         Assert.Equal("Direction de projet", Assert.Single(noCompany.Passages));
+    }
+
+    [Fact]
+    public async Task AShorterAnswerDoesNotGiveTheLastRoleThePeriodAndEmployerOfTheWholeLine()
+    {
+        const string text = "Direction technique puis direction commerciale";
+        const string title = "Direction technique";
+        var snapshot = await ReadManagementRowsAsync();
+        var input = Assert.Single(HatvpDeclarationFields.Select(snapshot, Approval(snapshot, (ManagementRows + "/items[1]", true)))!);
+        input = input with { Passages = [text, "Atelier A"] };
+        RawFact[] raw = [new(title, [new(1, text)])];
+        var fact = new NormalizedFact(1, "exercice", "affirme", Fonction: title);
+        var review = new PositionReview(title, null, null, null, true, false, [new(1, text)]);
+
+        var role = Assert.IsType<PositionVerification>(input.Declaration.Verify(1, fact, raw, input, review, Guid.NewGuid(), true));
+
+        Assert.Null(role.StartsOn);
+        Assert.Null(role.Organization);
+        Assert.DoesNotContain("document:" + input.Locator + "/dateDebut", role.Aliases!);
+        var wrongCitation = review with { Preuves = [new(1, "Direction technique et commerciale")] };
+        Assert.Null(input.Declaration.Verify(1, fact, raw, input, wrongCitation, Guid.NewGuid(), true));
+    }
+
+    [Fact]
+    public async Task AConfirmedSingleRoleUsesCompatibleDatesAndExposesConflictsWithoutInventingADay()
+    {
+        const string title = "Direction technique";
+        var snapshot = await ReadManagementRowsAsync();
+        var input = Assert.Single(HatvpDeclarationFields.Select(snapshot, Approval(snapshot, (ManagementRows + "/items[1]", true)))!);
+        RawFact[] raw = [new(title, [new(1, title)])];
+        var fact = new NormalizedFact(1, "exercice", "affirme", Fonction: title);
+        var review = new PositionReview(title, null, null, null, true, true, [new(1, title)]);
+        var role = Assert.IsType<PositionVerification>(input.Declaration.Verify(1, fact, raw, input, review, Guid.NewGuid(), true));
+
+        Assert.Equal("2024", role.StartsOn);
+        Assert.Equal("Atelier A", role.Organization);
+        Assert.True(role.Matches("Alix Exemple", "declaration", [fact], raw, input.Passages, true));
+        Assert.False(role.Matches("Alix Exemple", "declaration", [fact], raw, input.Passages, false));
+
+        // A substring of a separate employer field is not sufficient, even in two answers.
+        var shorter = fact with { Organisme = "Atelier" };
+        var quoted = new RawFact(title, [new(1, title), new(2, "Atelier A")]);
+        var partial = review with { Organisme = "Atelier", Preuves = quoted.Citations };
+        Assert.Null(input.Declaration.Verify(1, shorter, [quoted], input, partial, Guid.NewGuid(), true));
+
+        const string text = "Direction technique depuis mars 2023";
+        var date = new CitedDate("mars 2023", "2023-03");
+        input = input with { Passages = [text, "Atelier A"] };
+        review = review with { Debut = date, Preuves = [new(1, text)] };
+        var conflict = input.Declaration.Verify(1, fact with { Debut = date }, [new(title, [new(1, text)])],
+            input, review, Guid.NewGuid(), true);
+
+        Assert.NotNull(conflict);
+        Assert.True(conflict.Conflict);
+        Assert.Null(conflict.StartsOn);
     }
 
     private static HatvpDeclarationFields.Transfer Approval(HatvpSnapshot snapshot,
         params (string Locator, bool IncludeOrganization)[] rows) =>
         new(snapshot.Document.Sha256, "test-approval", new string('a', 64), rows.ToDictionary(
-            row => row.Locator, row => new HatvpDeclarationFields.Row(row.IncludeOrganization, false, null, [])));
+            row => row.Locator, row => new HatvpDeclarationFields.Row(row.IncludeOrganization, false)), []);
 
-    private static Task<HatvpSnapshot> ReadManagementRowsAsync() => ReadAsync(Declaration(1, "DI", "<neant>true</neant>", """
+    private static Task<HatvpSnapshot> ReadManagementRowsAsync() => ReadAsync(Declaration(1, "DIA", "<neant>true</neant>", """
         <participationDirigeantDto><items>
           <items><nomSociete>Atelier A</nomSociete><activite>Direction technique</activite><dateDebut>2024</dateDebut></items>
           <items><nomSociete>Atelier A</nomSociete><activite>Direction technique</activite><dateDebut>2024</dateDebut></items>
-          <items><activite>Direction de projet</activite></items>
+          <items><activite>Direction de projet</activite><dateDebut>12/2024</dateDebut>
+            <dateFin>après la mission</dateFin><conservee>false</conservee></items>
         </items></participationDirigeantDto>
         """));
 

@@ -86,6 +86,17 @@ public sealed class PositionVerificationTests
     }
 
     [Fact]
+    public void AnElidedArticleMustReferToTheSameLiteralSpan()
+    {
+        var quote = new RawCitation(1, "Présidente de l’Atelier");
+        var review = new PositionReview("Présidente", "l’Atelier", null, null, true, true, [quote]);
+
+        Assert.True(review.Confirms("Atelier", [quote]));
+        Assert.False(review.Confirms("Atelier", [new(2, quote.Quote)]));
+        Assert.False(review.Confirms("Atelier public", [quote]));
+    }
+
+    [Fact]
     public void HearingListKeepsTheProfessionWithoutInventingAnEmployerOrAStartDate()
     {
         const string quote = $"{Holder}, économiste.";

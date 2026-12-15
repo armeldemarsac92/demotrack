@@ -76,7 +76,7 @@ internal static class CanonicalHost
             {
                 var outcome = await HatvpDeclarationFields.EnrichAsync(app.Services, token);
                 Console.WriteLine($"Demotrack canonical hatvp {outcome}");
-                return outcome is "accepted" or "unchanged" or "awaiting-verification" ? 0 : 1;
+                return outcome is "accepted" or "unchanged" or "read-only" ? 0 : 1;
             }
             catch (Exception error) when (!token.IsCancellationRequested)
             {

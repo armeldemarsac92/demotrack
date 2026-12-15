@@ -7,10 +7,7 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
-internal sealed record DocumentApproval(long DocumentId, string Sha256, string InputSha256)
-{
-    internal (string Facts, int Index, string Label)? VerifiedEmployer { get; init; }
-}
+internal sealed record DocumentApproval(long DocumentId, string Sha256, string InputSha256);
 
 internal sealed record RawCitation([property: JsonPropertyName("passage")] int Passage,
     [property: JsonPropertyName("citation")] string Quote);
@@ -57,8 +54,30 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         return await RunStageAsync(approval, token, raw, permitted);
     }
 
+    // Ask a separate question against the original passages, without the proposed employer,
+    // attribution, dates, conclusions of the first reading or any identity from the stock.
+    internal async Task<(string Outcome, Guid? Attempt, PositionReview[] Witnesses)> VerifyAsync(
+        DocumentApproval approval, string question, bool repeated, Func<bool> permitted, CancellationToken token)
+    {
+        if (!permitted())
+            return ("transfer-pending", null, []);
+        var (outcome, key) = await RunStageAsync(approval, token, null, permitted, question, repeated);
+        if (outcome != "verified")
+            return (outcome, null, []);
+
+        await using var db = dataSource.CreateConnection();
+        var answer = await db.QuerySingleOrDefaultAsync<(Guid Id, string Facts)>(new CommandDefinition("""
+            SELECT a.id, a.anchored_facts::text FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+            WHERE (b.input_document_id, b.request_key) = (@DocumentId, @key) AND b.withdrawn_at IS NULL
+              AND a.contract_version = 'verified-positions-v1' AND a.payload_redacted_at IS NULL
+            """, new { approval.DocumentId, key }, cancellationToken: token));
+        return answer.Facts is null ? ("withdrawn", null, []) :
+            (outcome, answer.Id, JsonSerializer.Deserialize<PositionReview[]>(answer.Facts, Fields)!);
+    }
+
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
-        Guid? rawAttemptId, Func<bool>? permitted = null)
+        Guid? rawAttemptId, Func<bool>? permitted = null, string? verification = null, bool repeated = false)
     {
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -98,7 +117,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
 
         // A reviewed edition may already have literal, independently checked citations from
         // the first prompt. Reuse its exact question offline. Never submit that older prompt.
-        if (raw is null && permitted is not null && scope.Notice is null)
+        if (verification is not null)
+        {
+            contract = "verified-positions-v1";
+            instructions = PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
+            version = ":" + Digest(verification);
+        }
+        else if (raw is null && permitted is not null && scope.Notice is null)
         {
             instructions = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
                 SELECT a.request_json::jsonb->>'instructions'
@@ -118,7 +143,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         if (scope.Notice is not null)
             operation += ":" + Digest(JsonSerializer.Serialize(scope.Notice));
         var key = Digest($"{operation}:{approval.DocumentId}:{approval.Sha256}:{approval.InputSha256}{version}");
-        var generation = raw is null ? 0 : DocumentNormalization.Generation;
+        var generation = raw is null && verification is null ? 0 : DocumentNormalization.Generation;
         var parameters = new { Kind, key, approval.DocumentId, generation };
         await db.ExecuteAsync(new CommandDefinition("""
             INSERT INTO knowledge.enrichment_request AS job (kind, request_key, input_revision, priority, documentary_generation)
@@ -126,7 +151,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             ON CONFLICT (kind, request_key) DO UPDATE SET documentary_generation = EXCLUDED.documentary_generation,
                 attempts = 0, next_attempt_at = statement_timestamp(), outcome = NULL
             WHERE job.documentary_generation < EXCLUDED.documentary_generation AND job.lease_token IS NULL
-              AND job.outcome IN ('normalized', 'no-anchored-fact')
+              AND job.outcome IN ('normalized', 'verified', 'no-anchored-fact')
             """, parameters, cancellationToken: token));
         var queue = new EnrichmentQueue(dataSource);
         var claim = await queue.ClaimAsync(Kind, token, key, archivedOnly: false);
@@ -136,14 +161,16 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
                 SELECT outcome FROM knowledge.enrichment_request
                 WHERE (kind, request_key, input_revision) = (@Kind, @key, @DocumentId)
                 """, parameters, cancellationToken: token)) ?? "pending";
-            return (previous == "normalized" ? await ReconcileAsync(db, approval, key, token) : previous, "reading:" + key);
+            return (previous == "normalized" && permitted is null ? await ReconcileAsync(db, approval, "reading:" + key, token) : previous, "reading:" + key);
         }
 
         var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
-        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, raw is null ? "2" : "3", "1", approval, rawAttemptId, rawFactsSha256);
-        var request = luna?.Destination == scope.Destination && (raw is not null || instructions == Instructions)
+        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, verification is not null ? (repeated ? "2" : "1") : raw is null ? "2" : "3", "1", approval, rawAttemptId, rawFactsSha256);
+        var request = luna?.Destination == scope.Destination && (raw is not null || verification is not null || instructions == Instructions)
             && permitted?.Invoke() is not false
-            ? luna.Prepare(instructions, raw is null
+            ? luna.Prepare(instructions, verification is not null
+                ? JsonSerializer.Serialize(new { passages = scope.Passages, fonctions = JsonElement.Parse(verification) })
+                : raw is null
                 ? JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte }))
                 : JsonSerializer.Serialize(raw.Select((f, i) => new { n = i + 1, citations = f.Citations.Select(c => c.Quote) })),
                 scope.Notice)
@@ -189,10 +216,12 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             """, new { attempt.Id, approval.DocumentId }, cancellationToken: token));
         if (body is null)
             return ("withdrawn", null);
-        var facts = raw is null
-            ? JsonSerializer.Serialize(Read(body, scope.Passages))
+        var facts = verification is not null
+            ? JsonSerializer.Serialize(ReadLines<PositionReview>(body, Fields).Where(v => v.Anchored(scope.Passages))
+                .Select(v => v with { Debut = DocumentNormalization.CheckDate(v.Preuves, v.Debut), Fin = DocumentNormalization.CheckDate(v.Preuves, v.Fin) }), Fields)
+            : raw is null ? JsonSerializer.Serialize(Read(body, scope.Passages))
             : JsonSerializer.Serialize(DocumentNormalization.Check(ReadLines<NormalizedFact>(body, Fields), raw), Fields);
-        var outcome = facts == "[]" ? "no-anchored-fact" : raw is null ? "documented" : "normalized";
+        var outcome = facts == "[]" ? "no-anchored-fact" : verification is not null ? "verified" : raw is null ? "documented" : "normalized";
         await db.OpenAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
         if (!await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, null, false, token))
@@ -226,15 +255,14 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         if (changed != 1)
             return ("superseded", null);
         await transaction.CommitAsync(token);
-        return (outcome == "normalized" ? await ReconcileAsync(db, approval, key, token) : outcome, "reading:" + key);
+        return (outcome == "normalized" && permitted is null ? await ReconcileAsync(db, approval, "reading:" + key, token) : outcome, "reading:" + key);
     }
 
     // Only the cited, typed fields of this edition are available to candidate selection.
     // Re-evaluate the stock even on an offline replay. These are never identity decisions.
-    private static async Task<string> ReconcileAsync(NpgsqlConnection db, DocumentApproval document,
-        string key, CancellationToken token)
+    internal static async Task<string> ReconcileAsync(NpgsqlConnection db, DocumentApproval document,
+        string request, CancellationToken token, PositionVerification[]? verified = null, string? fingerprint = null)
     {
-        var request = "reading:" + key;
         if (db.State != System.Data.ConnectionState.Open)
             await db.OpenAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
@@ -245,26 +273,28 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             WHERE (n.document_id, n.sha256, n.input_sha256, n.request_key) = (@DocumentId, @Sha256, @InputSha256, @request)
               AND b.withdrawn_at IS NULL FOR UPDATE OF b
             """, new { document.DocumentId, document.Sha256, document.InputSha256, request }, tx, cancellationToken: token));
-        if (facts is null)
+        if (facts is null || fingerprint is not null && fingerprint != Digest(facts))
             return "withdrawn";
 
         var mentions = JsonSerializer.Deserialize<NormalizedFact[]>(facts, Fields)!;
-        if (document.VerifiedEmployer is { } employer && employer.Facts == Digest(facts) &&
-            employer.Index > 0 && employer.Index <= mentions.Length &&
-            mentions[employer.Index - 1] is { Organisme: null, Fonction: not null, Modalite: "affirme" } role)
-            mentions[employer.Index - 1] = role with { Organisme = employer.Label };
-
-        var terms = JsonSerializer.Serialize(mentions.Select((fact, i) => new
-        {
-            i = i + 1,
-            holder = fact.Titulaire is { } name ? ObservationNames.Normalize(name) : null,
-            organization = fact.Organisme is { } label ? ObservationNames.Normalize(label) : null,
-            label = fact.Organisme,
-            role = fact.Fonction,
-            started = fact.Modalite == "affirme" && (fact.Nature switch
+        var selected = verified is null
+            ? mentions.Select((f, index) => (index, fact: f))
+            : verified.Select(check => (index: check.Index - 1, fact: mentions[check.Index - 1] with
             {
-                "nomination" => fact.Date,
-                "exercice" => fact.Debut,
+                Organisme = check.Organization,
+                Debut = check.StartsOn is null ? null : new CitedDate(Valeur: check.StartsOn)
+            }));
+        var terms = JsonSerializer.Serialize(selected.Select(item => new
+        {
+            i = item.index + 1,
+            holder = item.fact.Titulaire is { } name ? ObservationNames.Normalize(name) : null,
+            organization = item.fact.Organisme is { } label ? ObservationNames.Normalize(label) : null,
+            label = item.fact.Organisme,
+            role = item.fact.Fonction,
+            started = item.fact.Modalite == "affirme" && (item.fact.Nature switch
+            {
+                "nomination" => item.fact.Date,
+                "exercice" => item.fact.Debut,
                 _ => null
             }) is { Valeur.Length: 10 } day ? day.Valeur : null
         }));

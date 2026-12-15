@@ -102,6 +102,17 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         if (publication.AssertionKind == "declaration" && source == "hatvp" && declarant is null)
             return null;
 
+        // Recheck the independent review under the same withdrawal lock as the normalized answer.
+        var reviews = publication.Facts.Select(f => f.Review).OfType<Guid>().Distinct().ToArray();
+        if (reviews.Length > 0 && (await db.QueryAsync<Guid>(Command("""
+            SELECT a.id FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+            WHERE b.input_document_id = @DocumentId AND b.withdrawn_at IS NULL AND a.id = ANY(@reviews)
+              AND a.contract_version = 'verified-positions-v1' AND a.anchored_facts IS NOT NULL
+              AND a.payload_redacted_at IS NULL FOR SHARE OF b, a
+            """, new { document.DocumentId, reviews }))).Distinct().Count() != reviews.Length)
+            return null;
+
         var facts = JsonSerializer.Deserialize<NormalizedFact[]>(capture.Facts, Fields)!;
         var raw = JsonSerializer.Deserialize<RawFact[]>(capture.Raw)!;
         var passages = JsonSerializer.Deserialize<string[]>(capture.Passages)!;
@@ -136,6 +147,8 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             if (page is not null && !page.Identifies(publication.SubjectReference, raw[facts[check.Index - 1].N - 1], holder, check.Title))
                 continue;
 
+            if (releaseDeclaration is not null && check.Review is null)
+                continue;
             var organization = check.Organization is null ? null : scope + ":organization:" + Digest(check.Organization);
             var fact = PositionKey(scope, check.Title, check.Organization, check.StartsOn, check.EndsOn);
             var version = releaseDeclaration is null ? capture.Version : "reviewed";
@@ -146,8 +159,9 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 check.StartsOn, check.EndsOn,
                 page is not null ? check.PositionKind : hearing is null ? declarant?.Kind : "professional_affiliation",
                 declarant is null ? page?.HtmlUrl : capture.ExternalId, declarant?.Record,
-                check.StartsOn is null ? null : normalized.Debut?.Texte,
-                check.EndsOn is null ? null : normalized.Fin?.Texte, check.AdditionalField);
+                RawDate(check.StartsOn, check.FieldStart, normalized.Debut),
+                RawDate(check.EndsOn, check.FieldEnd, normalized.Fin), check.AdditionalField, check.Retained,
+                check.FieldStart is not null, check.FieldEnd is not null, check.Conflict, check.Review);
             var decision = await db.QuerySingleOrDefaultAsync<string>(Command("""
                 WITH review AS (
                     SELECT EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @source AND scope = 'observation'
@@ -270,12 +284,23 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         {
             var evidence = Evidence(item.Key, item.Locator, item.Record ?? item.Fact);
             if (item.Field is not null)
-                evidence = evidence with { References = item.AdditionalField is null ? [item.Field] : [item.Field, item.AdditionalField] };
+            {
+                var links = new List<string> { item.Field };
+                if (item.AdditionalField is not null)
+                    links.Add(item.AdditionalField);
+                if (item.HasStart)
+                    links.Add(item.Locator + "/dateDebut");
+                if (item.HasEnd)
+                    links.Add(item.Locator + "/dateFin");
+                if (item.Retained is not null)
+                    links.Add(item.Locator + "/conservee");
+                evidence = evidence with { References = links };
+            }
             observations.Add(new PositionObservation(evidence, personKey, item.OrganizationKey, item.Title,
                 item.Kind ?? "documented_position", item.EndsOn is null ? "unknown" : "ended",
                 Day(item.StartsOn), Day(item.EndsOn), EffectiveFromPrecision: Precision(item.StartsOn),
                 EffectiveToPrecision: Precision(item.EndsOn), EffectiveFromRaw: item.StartText, EffectiveToRaw: item.EndText,
-                DeclaredRetained: item.Retained));
+                DeclaredRetained: item.Retained, TemporalConflict: item.Conflict));
         }
 
         var digest = Digest(JsonSerializer.Serialize(retained));
@@ -290,10 +315,13 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         return result;
     }
 
-    private static DateOnly? Day(string? date) => date is null ? null :
-        DateOnly.ParseExact(date, ["yyyy", "yyyy-MM", "yyyy-MM-dd"], CultureInfo.InvariantCulture);
+    private static string? RawDate(string? value, CitedDate? field, CitedDate? text) =>
+        value is null ? null : value == field?.Valeur ? field.Texte : text?.Texte;
 
-    private static string? Precision(string? date) => date?.Length switch { 4 => "year", 7 => "month", _ => null };
+    private static DateOnly? Day(string? date) => date is null ? null :
+        DateOnly.ParseExact(date.Length == 19 ? date[..10] : date, ["yyyy", "yyyy-MM", "yyyy-MM-dd"], CultureInfo.InvariantCulture);
+
+    private static string? Precision(string? date) => date?.Length switch { 4 => "year", 7 => "month", 10 => "day", 19 => "second", _ => null };
 
     private sealed record Declaration(string Kind, string Locator, string HolderLocator, string Record, string HolderRecord, long Origin, long Document);
 
@@ -301,5 +329,6 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         string License, string Url, string? Hearing, string? Page, string KnownBy);
     internal sealed record Support(string Key, string Fact, string? OrganizationKey, string Title, string? Organization,
         string Locator, string? StartsOn, string? EndsOn, string? Kind = null, string? Field = null, string? Record = null,
-        string? StartText = null, string? EndText = null, string? AdditionalField = null, bool? Retained = null);
+        string? StartText = null, string? EndText = null, string? AdditionalField = null, bool? Retained = null,
+        bool HasStart = false, bool HasEnd = false, bool Conflict = false, Guid? Review = null);
 }
