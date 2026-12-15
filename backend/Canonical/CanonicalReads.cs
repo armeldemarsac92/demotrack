@@ -381,12 +381,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             LEFT JOIN knowledge.document_support AS reviewed ON reviewed.external_id = evidence.external_id
                 AND (reviewed.source, reviewed.scope, reviewed.document_id) = (batch.source, batch.publication_scope, document.id)
                 AND reviewed.withdrawn_at IS NULL
-            LEFT JOIN LATERAL (
-                SELECT id, batch_id, external_id, source_record_id
-                FROM ingestion.public_observation
-                WHERE id = reviewed.original_observation_id AND assertion_kind = 'declaration'
-                LIMIT 1
-            ) AS origin ON true
+            -- A hidden collective title still locates its filing. Each public link is checked separately above.
+            LEFT JOIN ingestion.observation origin ON origin.id = reviewed.original_observation_id
+                AND origin.assertion_kind = 'declaration'
             LEFT JOIN ingestion.batch AS original_batch ON original_batch.source = batch.source
                 AND original_batch.id = CASE WHEN starts_with(batch.publication_scope, 'reading:') THEN origin.batch_id ELSE batch.id END
             LEFT JOIN LATERAL (

@@ -16,7 +16,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
     private static readonly JsonSerializerOptions Fields = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     internal async Task<SnapshotResult?> AcceptAsync(DocumentApproval document, DocumentPublication publication,
-        CancellationToken token, Func<bool>? releaseDeclaration = null)
+        CancellationToken token, Func<string, bool>? releaseDeclaration = null)
     {
         if (!publication.MayPublish || publication.Facts is not { Length: > 0 } ||
             string.IsNullOrWhiteSpace(publication.SubjectReference) || string.IsNullOrWhiteSpace(publication.GivenName) ||
@@ -26,14 +26,14 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
         CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
-        var source = await db.QuerySingleOrDefaultAsync<string>(Command("""
-            SELECT d.source FROM ingestion.document d JOIN ingestion.source s ON s.key = d.source
-            WHERE d.id = @DocumentId AND (starts_with(current_database(), 'demotrack_qualification_')
-                OR (@release AND d.source = 'hatvp' AND d.analysis_input ? 'Declaration'))
+        var (source, structured) = await db.QuerySingleOrDefaultAsync<(string?, bool)>(Command("""
+            SELECT d.source, coalesce(d.analysis_input ? 'Declaration', false)
+            FROM ingestion.document d JOIN ingestion.source s ON s.key = d.source
+            WHERE d.id = @DocumentId AND (@release OR starts_with(current_database(), 'demotrack_qualification_'))
             FOR NO KEY UPDATE OF s
             """, new { document.DocumentId, release = releaseDeclaration is not null }));
         if (source is null || releaseDeclaration is not null &&
-            (source != "hatvp" || publication.AssertionKind != "declaration" || !releaseDeclaration()))
+            (!structured || publication.AssertionKind != "declaration" || !releaseDeclaration(source)))
             return null;
 
         var capture = await db.QuerySingleOrDefaultAsync<Capture>(Command("""
@@ -81,11 +81,15 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 JOIN ingestion.document original ON original.id = b.document_id AND original.sha256 = field.sha256
                 JOIN ingestion.person_observation name ON (name.batch_id, name.source_entity_id) = (b.id, @SubjectReference)
                 JOIN ingestion.public_observation holder ON holder.id = name.observation_id
-                JOIN ingestion.public_observation claim ON claim.batch_id = b.id
+                CROSS JOIN LATERAL (
+                    SELECT DISTINCT substr(alias, length('observation:') + 1) AS external_id
+                    FROM jsonb_array_elements_text(field.analysis_input->'Aliases') alias
+                    WHERE starts_with(alias, 'observation:')
+                ) cited
+                JOIN ingestion.public_observation claim ON (claim.batch_id, claim.external_id) = (b.id, cited.external_id)
                 LEFT JOIN ingestion.position_observation item ON item.observation_id = claim.id
                 WHERE field.id = @DocumentId AND claim.assertion_kind = 'declaration'
                   AND (name.given_name, name.family_name) = (@GivenName, @FamilyName)
-                  AND (field.analysis_input -> 'Aliases') ? ('observation:' || claim.external_id)
                   AND (field.analysis_input -> 'Aliases') ? ('observation:' || holder.external_id)
                   AND CASE WHEN field.analysis_input ? 'Declaration' THEN
                       claim.source_record_id = holder.source_record_id
@@ -99,7 +103,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                     WHERE (newer.source, newer.revision) = (b.source, b.revision))
                 """, new { document.DocumentId, publication.SubjectReference, publication.GivenName, publication.FamilyName }));
 
-        if (publication.AssertionKind == "declaration" && source == "hatvp" && declarant is null)
+        if (structured && declarant is null)
             return null;
 
         // Recheck the independent review under the same withdrawal lock as the normalized answer.
@@ -225,7 +229,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         }
         var result = await PublishAsync(db, tx, source, scope, publication, capture.Producer, capture.License,
             declarant?.HolderLocator, declarant?.HolderRecord, changed, token);
-        if (result is null || releaseDeclaration?.Invoke() is false)
+        if (result is null || releaseDeclaration?.Invoke(source) is false)
             return null;
         await tx.CommitAsync(token);
         return result;

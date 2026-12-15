@@ -66,7 +66,7 @@ internal static class CanonicalHost
             return await VerifySenatAgasAsync(app, requireUniqueMandate: true);
         var token = app.Lifetime.ApplicationStopping;
         if (args is ["qualify-mobility" or "qualify-document"])
-            return await QualifyAsync(app.Services.GetRequiredService<NpgsqlDataSource>(), app.Configuration,
+            return await QualifyAsync(app.Services,
                 args[0] == "qualify-document", token);
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
@@ -250,9 +250,9 @@ internal static class CanonicalHost
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
 
-    private static async Task<int> QualifyAsync(NpgsqlDataSource dataSource, IConfiguration configuration, bool raw,
-        CancellationToken token)
+    private static async Task<int> QualifyAsync(IServiceProvider services, bool raw, CancellationToken token)
     {
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
         var database = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database;
         if (database is null || !database.StartsWith("demotrack_qualification_", StringComparison.Ordinal))
             return 2;
@@ -280,12 +280,7 @@ internal static class CanonicalHost
                     Console.WriteLine($"Demotrack canonical {admission.Outcome}, revision {admission.Revision}");
                     return 0;
                 }
-                using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-                {
-                    Timeout = Timeout.InfiniteTimeSpan
-                };
-                var luna = LunaResponses.Create(http, configuration);
-                var outcome = await new DocumentExtraction(dataSource, luna).RunAsync(job.Approval, token, job.RawAttemptId);
+                var outcome = await services.GetRequiredService<DocumentExtraction>().RunAsync(job.Approval, token, job.RawAttemptId);
                 Console.WriteLine($"Demotrack canonical {outcome}");
                 return outcome is "documented" or "normalized" ? 0 : 1;
             }
@@ -338,6 +333,11 @@ internal static class CanonicalHost
     {
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(ConnectionString(builder.Configuration, maxPoolSize, prepareReads)));
         builder.Services.AddSingleton<PostgreSqlMigrator>();
+        builder.Services.AddHttpClient(nameof(LunaResponses), http => http.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers()
+            .AddTypedClient((http, services) => new DocumentExtraction(services.GetRequiredService<NpgsqlDataSource>(),
+                LunaResponses.Create(http, services.GetRequiredService<IConfiguration>())));
         Telemetry.Configure(builder, service);
     }
 

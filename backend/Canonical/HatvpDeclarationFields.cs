@@ -333,8 +333,7 @@ internal static class HatvpDeclarationFields
             ORDER BY d.id
             """, new { sha, transfer.Reference, transfer.Destination }, cancellationToken: token));
 
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
-        var extraction = new DocumentExtraction(dataSource, LunaResponses.Create(http, configuration));
+        var extraction = services.GetRequiredService<DocumentExtraction>();
         var admission = new DocumentAdmission(dataSource);
         var outcomes = new List<string>();
         foreach (var pending in captures)
@@ -409,7 +408,7 @@ internal static class HatvpDeclarationFields
                 return "superseded";
             var publication = new DocumentPublication(normalized.Attempt, fingerprint, input.Declaration.Subject,
                 pending.GivenName, pending.FamilyName, "declaration", checks, transfer.MayPublish);
-            var result = await admission.AcceptAsync(approval, publication, token, Permitted);
+            var result = await admission.AcceptAsync(approval, publication, token, source => source == HatvpConnector.Source && Permitted());
             outcomes.Add(result?.Outcome ?? "unverified");
         }
 

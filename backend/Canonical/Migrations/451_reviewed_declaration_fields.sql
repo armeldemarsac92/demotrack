@@ -193,28 +193,14 @@ LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
         SELECT external_id FROM ingestion.observation_withdrawal_key
         WHERE observation_id = origin.id AND scope = 'observation' AND starts_with(external_id, 'hatvp:position:')
     ) keys
-    JOIN ingestion.observation collective ON (collective.batch_id, collective.external_id) = (b.id, keys.external_id)
+    CROSS JOIN LATERAL (
+        SELECT id FROM ingestion.observation
+        WHERE (batch_id, external_id) = (b.id, keys.external_id)
+        LIMIT 1
+    ) collective
     JOIN ingestion.position_observation item ON item.observation_id = collective.id
         AND (item.title = former.title OR keys.external_id <> origin.external_id)
-    WHERE s.source = 'hatvp' AND s.withdrawn_at IS NOT NULL
-    UNION ALL
-    SELECT reviewed.id
-    FROM knowledge.document_support s
-    JOIN ingestion.observation origin ON origin.id = s.original_observation_id
-    JOIN ingestion.position_observation native ON native.observation_id = origin.id
-    JOIN ingestion.batch b ON b.id = origin.batch_id
-    JOIN knowledge.source_projection current ON (current.source, current.revision) = (b.source, b.revision)
-    LEFT JOIN ingestion.organization_observation employer ON (employer.batch_id, employer.source_entity_id)
-        = (native.batch_id, native.organization_key)
-    JOIN ingestion.batch r ON (r.source, r.publication_scope) = (s.source, s.scope)
-    JOIN ingestion.observation reviewed ON (reviewed.batch_id, reviewed.external_id) = (r.id, s.external_id)
-    JOIN ingestion.position_observation detail ON detail.observation_id = reviewed.id
-    WHERE s.reviewed_field_id IS NOT NULL AND s.withdrawn_at IS NULL
-      AND native.title = detail.title AND origin.visibility = 'public'
-      AND employer.display_name IS NOT DISTINCT FROM s.approved ->> 'Organization'
-      AND (native.effective_from, native.effective_from_precision, native.effective_to, native.effective_to_precision)
-          IS NOT DISTINCT FROM
-          (detail.effective_from, detail.effective_from_precision, detail.effective_to, detail.effective_to_precision);
+    WHERE s.source = 'hatvp' AND s.withdrawn_at IS NOT NULL;
 $$;
 
 DO $migration$
@@ -228,3 +214,36 @@ BEGIN
     $view$, rtrim(pg_get_viewdef('ingestion.public_observation'::regclass), E'; \n'));
 END
 $migration$;
+
+-- Keep each surviving proof addressable, including in the graph writer.
+-- Only a still public, equivalent native role can represent a reviewed declaration.
+CREATE OR REPLACE VIEW read_model.secondary_document_position AS
+SELECT observation_id, primary_observation_id
+FROM (
+    SELECT reviewed.id AS observation_id,
+           first_value(coalesce(native.observation_id, reviewed.id)) OVER (
+               PARTITION BY s.source, s.scope, s.fact_key
+               ORDER BY native.observation_id NULLS LAST, s.admitted_at, s.external_id
+           ) AS primary_observation_id
+    FROM knowledge.document_support s
+    JOIN knowledge.scope_projection p ON (p.source, p.scope) = (s.source, s.scope)
+    JOIN ingestion.batch b ON (b.source, b.revision) = (p.source, p.revision)
+    JOIN ingestion.public_observation reviewed ON (reviewed.batch_id, reviewed.external_id) = (b.id, s.external_id)
+    JOIN ingestion.position_observation detail ON detail.observation_id = reviewed.id
+    LEFT JOIN LATERAL (
+        SELECT origin.observation_id
+        FROM read_model.supported_position origin
+        JOIN ingestion.position_observation item USING (observation_id)
+        LEFT JOIN ingestion.organization_observation employer ON (employer.batch_id, employer.source_entity_id)
+            = (item.batch_id, item.organization_key)
+        WHERE s.reviewed_field_id IS NOT NULL AND origin.observation_id = s.original_observation_id
+          AND origin.title = detail.title
+          AND employer.display_name IS NOT DISTINCT FROM s.approved ->> 'Organization'
+          AND (item.effective_from, item.effective_from_precision, item.effective_to, item.effective_to_precision)
+              IS NOT DISTINCT FROM
+              (detail.effective_from, detail.effective_from_precision, detail.effective_to, detail.effective_to_precision)
+        LIMIT 1
+    ) native ON true
+    WHERE s.withdrawn_at IS NULL
+) ranked
+WHERE observation_id <> primary_observation_id;
