@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
@@ -19,7 +20,16 @@ internal static class CanonicalHost
 
         var runApi = args is [] or ["api"];
         var verifyAgas = args is ["verify", SenatAgasConnector.Source];
-        var importSource = verifyAgas || args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
+        var importProofs = args is ["import", HatvpParliamentChecks.Source] or ["import", HatvpParliamentChecks.Source, _];
+        var proofLimit = HatvpParliamentChecks.DefaultBatchSize;
+        if (args is ["import", HatvpParliamentChecks.Source, var size] &&
+            (!int.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out proofLimit) ||
+                proofLimit is < 1 or > HatvpParliamentChecks.BatchLimit))
+        {
+            Console.Error.WriteLine($"Indiquer un nombre de vérifications compris entre 1 et {HatvpParliamentChecks.BatchLimit}.");
+            return 2;
+        }
+        var importSource = verifyAgas || importProofs || args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
             or HatvpConnector.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
             or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
             or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
@@ -38,7 +48,7 @@ internal static class CanonicalHost
         if (!runApi && importSource is null && (args is not (["migrate"] or ["enrich", HatvpConnector.Source] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|verify senat-agas|enrich hatvp|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import hatvp-parliament-proofs [1..96]|verify senat-agas|enrich hatvp|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -84,6 +94,8 @@ internal static class CanonicalHost
                 return 1;
             }
         }
+        if (importProofs)
+            return await RunHatvpProofImportAsync(app.Services.GetRequiredService<HatvpParliamentChecks>(), proofLimit, token);
         if (importSource is not null)
             return await RunImportAsync(app.Services, importSource, amendmentYear, token);
         if (!runApi)
@@ -149,6 +161,26 @@ internal static class CanonicalHost
         }
     }
 
+    private static async Task<int> RunHatvpProofImportAsync(HatvpParliamentChecks checks, int limit, CancellationToken token)
+    {
+        try
+        {
+            var count = await checks.CollectAsync(limit, token);
+            Console.WriteLine($"Demotrack canonical {HatvpParliamentChecks.Source} checked, {count} XML vérifiés");
+            return 0;
+        }
+        catch (HatvpRateLimitedException error) when (!token.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"Collecte HATVP différée de {Math.Ceiling(error.RetryAfter.TotalSeconds)} secondes.");
+            return 1;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"Demotrack canonical {HatvpParliamentChecks.Source} interrompu ({error.GetType().Name})");
+            return 1;
+        }
+    }
+
     private static async Task<int> RunImportAsync(IServiceProvider services, string source, int? amendmentYear,
         CancellationToken token)
     {
@@ -198,6 +230,7 @@ internal static class CanonicalHost
             var client = source switch
             {
                 AssembleeVotes.Source => AssembleeConnector.Source,
+                HatvpParliamentChecks.Source => HatvpParliamentReferences.ClientName,
                 SenatVotes.Source or SenatAgasConnector.Source => SenatConnector.Source,
                 _ => source
             };
@@ -208,6 +241,10 @@ internal static class CanonicalHost
             {
                 case HatvpConnector.Source:
                     services.AddSingleton<HatvpConnector>();
+                    break;
+                case HatvpParliamentChecks.Source:
+                    services.TryAddSingleton<HatvpParliamentReferences>();
+                    services.TryAddSingleton<HatvpParliamentChecks>();
                     break;
                 case DilaConnector.Source:
                     services.AddSingleton<DilaConnector>();
@@ -311,6 +348,12 @@ internal static class CanonicalHost
 
     private static async Task<int> RunCommandAsync(string[] args, NpgsqlDataSource dataSource, CancellationToken token)
     {
+        if (args is ["rebuild", HatvpParliamentChecks.Source])
+        {
+            await HatvpParliamentChecks.RecheckAsync(dataSource, "rebuild_repair", token);
+            return 0;
+        }
+
         if (args is ["rebuild", var source])
             return await new IdentityProjection(dataSource).RebuildAsync(source, token) ? 0 : 1;
 

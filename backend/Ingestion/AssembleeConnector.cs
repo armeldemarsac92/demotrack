@@ -134,7 +134,9 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             {
                 actors.Add(new AssembleeActor(actorId, RequiredText(identity, "prenom"), RequiredText(identity, "nom"),
                     $"{actorLocator}.etatCivil.ident", occupation,
-                    occupation is null ? null : $"{actorLocator}.profession.libelleCourant"));
+                    occupation is null ? null : $"{actorLocator}.profession.libelleCourant",
+                    !historical && actor.TryGetProperty("uri_hatvp", out var uri) && uri.ValueKind == JsonValueKind.String
+                        ? Text(actor, "uri_hatvp") : null));
             }
         }
 
@@ -427,7 +429,7 @@ internal sealed record AssembleeSnapshot(SourceDocument Document, IReadOnlyList<
     IReadOnlyList<AssembleeBody> Bodies, IReadOnlyList<AssembleeMandate> Mandates,
     IReadOnlyList<ParliamentaryCollaboration> Collaborations, int Received, int Excluded, int Rejected, string? VersionUpdatedAt);
 internal sealed record AssembleeActor(string ExternalId, string GivenName, string FamilyName, string Locator,
-    string? DeclaredProfession, string? ProfessionLocator);
+    string? DeclaredProfession, string? ProfessionLocator, string? HatvpDossier = null);
 internal sealed record AssembleeBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record AssembleeMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
     DateOnly? StartsAt, DateOnly? EndsAt, DateOnly? PublishedAt, string Locator);

@@ -37,7 +37,7 @@ export function ProfileHeader({ entity }: { entity: Entity }) {
   );
 }
 
-export function CanonicalProfileSource({ entity }: { entity: CanonicalEntity }) {
+export function CanonicalProfileSource({ entity, showIdentityStatus = true }: { entity: CanonicalEntity; showIdentityStatus?: boolean }) {
   const documentUrl = externalLink(entity.documentUrl);
   const identity = entity.identityState === "corroborated" || entity.identityState === "provisional" ? canonicalIdentityLabels[entity.identityState] : null;
 
@@ -46,7 +46,7 @@ export function CanonicalProfileSource({ entity }: { entity: CanonicalEntity }) 
       <h2>Source de la fiche</h2>
       <h3>{documentUrl ? <a className="text-link" href={documentUrl}>{entity.document} <ArrowUpRight size={16} aria-hidden="true" /></a> : entity.document}</h3>
       <dl className="metadata">
-        {identity && <div><dt>État du rapprochement</dt><dd>{identity}</dd></div>}
+        {showIdentityStatus && identity && <div><dt>État du rapprochement</dt><dd>{identity}</dd></div>}
         {entity.declaredProfessions?.map((profession) => (
           <div className="metadata-full" key={profession.sourceReference}>
             <dt>Profession déclarée</dt>

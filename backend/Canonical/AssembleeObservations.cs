@@ -9,7 +9,7 @@ namespace Demotrack.Canonical;
 
 internal sealed class AssembleeObservations(AssembleeConnector connector, SnapshotStore store)
 {
-    internal const string MappingVersion = "mandates-v5:";
+    internal const string MappingVersion = "mandates-v6:";
 
     private static readonly IReadOnlyDictionary<string, int> MinimumCoverage = new Dictionary<string, int>
     {
@@ -59,7 +59,7 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
             observations.Add(new PersonObservation(
                 new ObservationEvidence(key, actor.Locator, "official_record", edition, [], SourceRecordId: actor.ExternalId),
                 key, actor.GivenName, actor.FamilyName, CoverageKind: "parliamentary_actor",
-                IdentifierAuthority: AssembleeConnector.Source));
+                IdentifierAuthority: AssembleeConnector.Source, ProfileUrl: HatvpDossier(actor.HatvpDossier)));
 
             if (current && !string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {
@@ -178,6 +178,16 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
 
     private static string CollaborationHash(params string[] values) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(values)));
+
+    private static string? HatvpDossier(string? url)
+    {
+        const string prefix = "https://www.hatvp.fr/pages_nominatives/";
+        if (url is null || !url.StartsWith(prefix, StringComparison.Ordinal))
+            return null;
+
+        var slug = Uri.UnescapeDataString(url[prefix.Length..].TrimEnd('/'));
+        return slug.Length == 0 ? null : prefix + Uri.EscapeDataString(slug);
+    }
 
     private static string PersonKey(string externalId) => $"assemblee:person:{externalId}";
 

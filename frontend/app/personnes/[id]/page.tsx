@@ -6,7 +6,7 @@ import { CanonicalInterestsPreview, declaredInterestsTitle } from "@/components/
 import { readCanonicalInterests } from "@/lib/canonical-interests";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
-import { type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
+import { type Entity, type Evidence, type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
 import { displayStatus } from "@/lib/format";
 import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 
@@ -24,6 +24,90 @@ const resolutionLabels = {
   ambiguous: "Identité ambiguë",
   unknown: "État inconnu",
 };
+
+const canonicalIdentityStates = {
+  corroborated: "Identité corroborée",
+  ambiguous: "Identité ambiguë",
+  source_identity: "Identité propre à la source",
+  provisional: "Identité provisoire",
+  unresolved: "Identité non résolue",
+  unknown: "État inconnu",
+};
+
+type CanonicalIdentity = {
+  id: string;
+  canonicalId: string;
+  state: keyof typeof canonicalIdentityStates;
+  identities: (Entity & { source: string })[];
+  links: {
+    aliasId: string;
+    canonicalId: string;
+    method: string;
+    ruleVersion: number;
+    referenceId: string | null;
+    sources: Evidence[];
+  }[];
+};
+
+const canonicalIdentitySourceLabels: Record<string, string> = {
+  assemblee: "Fiche de l’Assemblée nationale",
+  "assemblee-archives": "Fiche des archives de l’Assemblée nationale",
+  hatvp: "Fiche de la déclaration HATVP",
+  senat: "Fiche du Sénat",
+};
+
+function identityProofLabel(method: string) {
+  switch (method) {
+    case "exact_hatvp_parliament_declaration": return "Voir le rapprochement avec la déclaration HATVP";
+    case "exact_provider_id": return "Voir la preuve du même identifiant parlementaire";
+    default: return "Voir les pièces du rapprochement";
+  }
+}
+
+function CanonicalPersonIdentity({ identity }: { identity: CanonicalIdentity | null }) {
+  const confirmed = identity?.state === "corroborated" ? identity : null;
+  const consolidated = confirmed?.identities.find((item) => item.id === confirmed.canonicalId);
+  const sourceProfiles = confirmed && confirmed.id === confirmed.canonicalId
+    ? confirmed.identities.filter((item) => item.id !== confirmed.id)
+    : [];
+
+  return (
+    <aside className="profile-sidebar" aria-labelledby="identite-professionnelle">
+      <h2 id="identite-professionnelle">Identité professionnelle</h2>
+      {identity ? <dl className="metadata">
+        <div className="metadata-full"><dt>État du rapprochement</dt><dd>{canonicalIdentityStates[identity.state]}</dd></div>
+      </dl> : <p className="muted note">Pièces du rapprochement indisponibles.</p>}
+      {consolidated && confirmed && confirmed.id !== consolidated.id && (
+        <p className="note"><Link className="text-link" href={entityPath(consolidated)} prefetch={false}>Voir le parcours consolidé</Link></p>
+      )}
+      {sourceProfiles.length > 0 && <>
+        <h3 id="fiches-sources">Fiches sources</h3>
+        <nav aria-labelledby="fiches-sources">
+          <ul className="hierarchy">
+            {sourceProfiles.map((item) => <li key={item.id}>
+              <Link className="text-link" href={entityPath(item)} prefetch={false}>
+                {canonicalIdentitySourceLabels[item.source] ?? "Fiche source"} · {item.name}
+              </Link>
+            </li>)}
+          </ul>
+        </nav>
+      </>}
+      {confirmed && confirmed.links.length > 0 && <>
+        <h3>Pièces du rapprochement</h3>
+        <ul className="evidence-list">
+          {confirmed.links.map((link) => <li key={`${link.aliasId}:${link.canonicalId}:${link.method}:${link.ruleVersion}:${link.referenceId}`}>
+            <dl className="metadata note">
+              <div><dt>Version de la règle</dt><dd>{link.ruleVersion}</dd></div>
+              {link.referenceId && <div><dt>Identifiant de référence</dt><dd>{link.referenceId}</dd></div>}
+            </dl>
+            <EvidenceList sources={link.sources} label={identityProofLabel(link.method)} />
+          </li>)}
+        </ul>
+      </>}
+      <p className="note"><Link className="text-link" href="/methode#identites">Règles de rapprochement</Link></p>
+    </aside>
+  );
+}
 
 function identitySourceLabel(id: string) {
   if (id.startsWith("dila:")) return "Affectation dans l’annuaire de l’État";
@@ -49,8 +133,11 @@ export default async function PersonPage({ params, searchParams }: Props) {
   if (result.canonical) {
     const person = result.canonical;
     const path = entityPath(person);
-    const query = await searchParams;
-    const interests = await readCanonicalInterests(person.id, undefined, 3).catch(() => null);
+    const [query, identity, interests] = await Promise.all([
+      searchParams,
+      getApi<CanonicalIdentity>(`/api/canonical/entities/${encodeURIComponent(person.id)}/identity`).catch(() => null),
+      readCanonicalInterests(person.id, undefined, 3).catch(() => null),
+    ]);
     const positionsAfter = readPositionCursor(query);
     const declarationsAfter = readPositionCursor({ after: query.declarationsAfter });
     return (
@@ -72,7 +159,10 @@ export default async function PersonPage({ params, searchParams }: Props) {
             <CanonicalDeclarations id={person.id} path={path} after={declarationsAfter} positionsAfter={positionsAfter} />
             {!!interests?.items.length && <CanonicalInterestsPreview items={interests.items} path={path} />}
           </div>
-          <CanonicalProfileSource entity={person} />
+          <div>
+            <CanonicalPersonIdentity identity={identity} />
+            <CanonicalProfileSource entity={person} showIdentityStatus={false} />
+          </div>
         </div>
       </div>
     );

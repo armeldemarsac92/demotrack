@@ -274,6 +274,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             ON CONFLICT DO NOTHING;
             SELECT ingestion.restrict_members(@source, @key, NULL) WHERE @scope = 'observation';
             SELECT knowledge.reconcile_provider_people(@source, CASE WHEN @scope = 'observation' THEN @key END);
+            SELECT knowledge.recheck_provider_links('withdrawal');
             """, new { source, scope, key }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
@@ -374,6 +375,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 member_aliases = evidence.MemberAliases,
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
                 identifier_authority = person?.IdentifierAuthority,
+                profile_url = person?.ProfileUrl,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
                 normalized_name_parts = person is null || string.IsNullOrWhiteSpace(person.GivenName) ? null
@@ -475,7 +477,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 municipality_code text, municipality_code_locator text,
                 proof_id bigint, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
                 employer_person_key text, employer_position_key text,
-                identifier_authority text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
+                identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
                 published_acronym text, mission text, website text, subject_key text, object_key text, relationship_type text,
@@ -523,8 +525,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             WHERE proof_id IS NOT NULL
         ), people AS (
             INSERT INTO ingestion.person_observation (
-                observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name, normalized_name_parts, identifier_authority)
-            SELECT observed.id, @BatchId, source_entity_id, given_name, family_name, normalized_label, normalized_name_parts, identifier_authority
+                observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name, normalized_name_parts, identifier_authority, profile_url)
+            SELECT observed.id, @BatchId, source_entity_id, given_name, family_name, normalized_label, normalized_name_parts, identifier_authority, profile_url
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'person'
         ), organizations AS (

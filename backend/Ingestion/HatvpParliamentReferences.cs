@@ -70,7 +70,7 @@ internal sealed class HatvpParliamentReferences(IHttpClientFactory clients, Time
     }
 
     public async Task<HatvpParliamentDeclarationProof?> ReadProofAsync(HatvpParliamentReference reference,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool signalWithdrawal = false)
     {
         if (!IsXmlFilename(reference.XmlFilename))
         {
@@ -84,7 +84,7 @@ internal sealed class HatvpParliamentReferences(IHttpClientFactory clients, Time
         try
         {
             using var response = await ReadResponseAsync(client, url, token);
-            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            if (response.StatusCode == HttpStatusCode.NotFound || (!signalWithdrawal && response.StatusCode == HttpStatusCode.Gone))
             {
                 return null;
             }

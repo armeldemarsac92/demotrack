@@ -26,6 +26,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             return next(context);
         });
         CanonicalSourceDocuments.Map(app);
+        CanonicalIdentityReads.Map(app, routes);
         CanonicalParliamentReads.Map(app, routes);
         CanonicalAssemblyCollaborations.Map(app, routes);
         CanonicalGraph.Map(routes);
@@ -58,9 +59,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             return id is null ? Results.NotFound() : Results.Ok(new { id });
         });
 
-        routes.MapGet("/entities/{id:guid}", async (Guid id, CanonicalReads reads, CancellationToken token) =>
+        routes.MapGet("/entities/{id:guid}", async (Guid id, bool? observed, CanonicalReads reads, CancellationToken token) =>
         {
-            var entity = await reads.EntityAsync(id, token);
+            var entity = await reads.EntityAsync(id, token, observed == true);
             return entity is null ? Results.NotFound() : Results.Ok(entity);
         });
 
@@ -236,7 +237,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
     private static bool PositiveNumber(string value, out long number) =>
         long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0 && value[0] != '0';
 
-    private async Task<Guid?> ResolveAsync(string kind, string sourceId, CancellationToken token)
+    internal async Task<Guid?> ResolveAsync(string kind, string sourceId, CancellationToken token)
     {
         var prefix = $"canonical:{kind}:";
         var key = sourceId.StartsWith(prefix, StringComparison.Ordinal) ? sourceId[prefix.Length..] : sourceId;
@@ -266,7 +267,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         )
         """;
 
-    private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken token)
+    private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken token, bool observed = false)
     {
         return (await CanonicalDirectoryReads.ReadRowsAsync<EntityDetail>(dataSource, """
             SELECT identity.entity_id AS Id, identity.kind, identity.display_name AS Name, identity.source,
@@ -315,14 +316,16 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = identity.observation_id
             JOIN ingestion.document AS document ON (document.source, document.id) =
                 (identity.source, coalesce(linked.document_id, identity.document_id))
-            WHERE identity.entity_id = (SELECT entity_id FROM read_model.resolve_public_graph_node(@id))
+            WHERE identity.entity_id = (
+                SELECT CASE WHEN @observed AND kind = 'person' THEN @id ELSE entity_id END
+                FROM read_model.resolve_public_graph_node(@id))
               AND CASE WHEN identity.source = 'entreprises'
                   THEN read_model.search_registration(identity.observation_id, identity.source_entity_id)
                   ELSE EXISTS (
                       SELECT FROM read_model.directory_current_revision AS current
                       WHERE (current.source, current.revision) = (identity.source, identity.revision)
                   ) END AND
-            """ + "\n" + VisibleIdentityConditions, new { id }, token)).SingleOrDefault();
+            """ + "\n" + VisibleIdentityConditions, new { id, observed }, token)).SingleOrDefault();
     }
 
     // Bind both participants before checking visibility. An observation id alone lets the

@@ -30,7 +30,7 @@ internal abstract record Observation(ObservationEvidence Evidence);
 
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
-    string? CoverageKind = null, string? IdentifierAuthority = null) : Observation(Evidence);
+    string? CoverageKind = null, string? IdentifierAuthority = null, string? ProfileUrl = null) : Observation(Evidence);
 
 internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,

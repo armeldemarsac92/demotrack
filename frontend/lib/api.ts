@@ -446,8 +446,8 @@ export function readChronologyCursor(query: Query) {
   return validDates && BigInt(evidenceId) <= 9223372036854775807n ? after : undefined;
 }
 
-export const readCanonicalEntity = cache((id: string) =>
-  getApi<CanonicalEntity>(`/api/canonical/entities/${encodeURIComponent(id)}`),
+export const readCanonicalEntity = cache((id: string, observed = false) =>
+  getApi<CanonicalEntity>(`/api/canonical/entities/${encodeURIComponent(id)}${observed ? "?observed=true" : ""}`),
 );
 
 export function readCanonicalPositions(id: string, after?: string) {
