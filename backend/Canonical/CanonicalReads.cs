@@ -123,6 +123,21 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             return Results.Ok(new { items = rows.Take(size), next = rows.Count > size ? rows[size - 1].EvidenceId : (long?)null });
         });
 
+        routes.MapGet("/entities/{id:guid}/interests", async (Guid id, long? after, int? limit, CanonicalReads reads,
+            CancellationToken token) =>
+        {
+            if (after is < 0 || limit is < 1 or > 100)
+                return Results.BadRequest();
+
+            var size = limit ?? 25;
+            var rows = await reads.InterestsAsync(id, after ?? 0, size + 1, token);
+            if (rows.Count == 0)
+                return Results.NotFound();
+
+            var items = rows[0].EvidenceId.HasValue ? rows.Take(size) : [];
+            return Results.Ok(new { items, next = rows.Count > size ? rows[size - 1].EvidenceId : null });
+        });
+
         routes.MapGet("/sources/{id}", async (string id, CanonicalReads reads, CancellationToken token) =>
         {
             var reference = ParseReference(id);
@@ -583,6 +598,44 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             ORDER BY item.EvidenceId LIMIT @limit
             """, new { id, after, limit }, token);
 
+    private Task<List<InterestDetail>> InterestsAsync(Guid id, long after, int limit, CancellationToken token) =>
+        CanonicalDirectoryReads.ReadRowsAsync<InterestDetail>(dataSource, """
+            WITH root AS MATERIALIZED (
+                SELECT entity_id FROM read_model.resolve_public_graph_node(@id) WHERE kind = 'person'
+            ), holdings AS MATERIALIZED (
+                SELECT item.*
+                FROM root
+                CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, 'person', 0) AS incidence
+                CROSS JOIN LATERAL (SELECT DISTINCT unnest(incidence.members) AS entity_id) AS member
+                CROSS JOIN LATERAL (
+                    SELECT visible.*
+                    FROM knowledge.declaration AS filing
+                    JOIN knowledge.interest AS link ON link.declaration_observation_id = filing.observation_id
+                    CROSS JOIN LATERAL (
+                        SELECT * FROM read_model.interest
+                        WHERE (observation_id, person_id) = (link.observation_id, filing.person_id) LIMIT 1
+                    ) AS visible
+                    WHERE filing.person_id = member.entity_id AND link.observation_id > @after
+                    ORDER BY link.observation_id LIMIT @limit
+                ) AS item
+                ORDER BY item.observation_id LIMIT @limit
+            )
+            SELECT i.observation_id AS EvidenceId, i.issuer_name AS Title, i.interest_kind AS InterestKind,
+                   i.source, i.revision, proof.external_id AS ObservationKey, proof.source_record_id AS DeclarationKey,
+                   proof.locator, proof.assertion_kind AS AssertionKind, document.title AS Document,
+                   document.url AS DocumentUrl, document.version AS DocumentVersion, document.external_id AS DocumentKey,
+                   document.collected_at AS CollectedAt, document.producer, document.license,
+                   proof.document_references AS OtherReferences, i.filed_value AS FiledValue, i.filed_precision AS FiledPrecision,
+                   i.provider_id AS DeclarationId, i.provider_version AS DeclarationVersion,
+                   i.capital_percentage::text AS CapitalPercentage, i.share_count::text AS ShareCount,
+                   i.valuation_euro::text AS ValuationEuro, read_model.declaration_url(i.provider_id, i.provider_version) AS DeclarationUrl
+            FROM root
+            LEFT JOIN holdings AS i ON true
+            LEFT JOIN ingestion.observation AS proof ON proof.id = i.observation_id
+            LEFT JOIN ingestion.document AS document ON document.id = i.document_id
+            ORDER BY i.observation_id
+            """, new { id, after, limit }, token);
+
     private const string EvidenceQuery = """
         SELECT document.title, document.producer, document.external_id AS ExternalId,
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
@@ -591,7 +644,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt,
                coalesce(allowed.detail_locator, evidence.locator) AS Locator,
                evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
-               CASE WHEN @Kind IN ('amendment', 'amendment-author') THEN (
+               CASE WHEN @Kind = 'interest' THEN read_model.declaration_url(filing.provider_id, filing.provider_version)
+                    WHEN @Kind IN ('amendment', 'amendment-author') THEN (
                    SELECT record_url FROM read_model.parliament_amendment WHERE observation_id = evidence.id
                ) WHEN cardinality(evidence.document_references) = 1 AND EXISTS (
                    SELECT FROM ingestion.organization_observation notice
@@ -630,7 +684,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             LIMIT 1
         ) AS detail ON true
         LEFT JOIN ingestion.declaration_observation AS filing
-          ON detail.kind = 'declaration' AND filing.observation_id = detail.observation_id
+          ON filing.observation_id = CASE WHEN detail.kind = 'declaration' THEN detail.observation_id
+              WHEN detail.kind = 'interest' THEN declaration.id END
         WHERE (@Kind NOT IN ('decision', 'interest', 'declaration') OR detail.observation_id IS NOT NULL)
           AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id OFFSET 0)
         """;
@@ -906,6 +961,16 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         Array OtherReferences)
     {
         public string? SourceReference => Reference("relationship", Source, Revision, ObservationKey);
+    }
+
+    private sealed record InterestDetail(long? EvidenceId, string Title, string InterestKind, string Source, long? Revision,
+        string ObservationKey, string DeclarationKey, string Locator, string AssertionKind, string Document, string DocumentUrl,
+        string DocumentVersion, string DocumentKey, DateTime? CollectedAt, string Producer, string License, Array? OtherReferences,
+        string? FiledValue, string? FiledPrecision, string DeclarationId, string DeclarationVersion,
+        string? CapitalPercentage, string? ShareCount, string? ValuationEuro, string? DeclarationUrl)
+    {
+        public string? SourceReference => Revision is { } revision ? Reference("interest", Source, revision, ObservationKey) : null;
+        public string? DeclarationReference => Revision is { } revision ? Reference("declaration", Source, revision, DeclarationKey) : null;
     }
 
     private sealed record DeclarationDetail(long EvidenceId, Guid PersonId, string Source, string ProviderId,

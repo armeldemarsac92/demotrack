@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { fetchApi, readCareer, readEntitySegment } from "@/lib/api";
+import { fetchApi, isCanonicalEntityId, readCareer, readEntitySegment } from "@/lib/api";
 import { ballotEndpoint, isVoteSource } from "@/lib/canonical-parliament";
 import { invalidSelection, readSearchOrganization } from "@/lib/canonical-search";
 import { readProfileEntity } from "@/lib/profile-reads";
@@ -24,8 +24,9 @@ export async function proxy(request: NextRequest) {
     missing = !endpoint || response?.status === 404;
   } else {
     const id = readEntitySegment(segment);
-    if (subpage === "votes" || subpage === "amendements") {
-      missing = !id || (await readProfileEntity(id, "person", "canonical").catch(() => undefined)) === null;
+    if (subpage === "votes" || subpage === "amendements" || subpage === "interets") {
+      missing = !id || (subpage === "interets" && !isCanonicalEntityId(id)) ||
+        (await readProfileEntity(id, "person", "canonical").catch(() => undefined)) === null;
     } else {
       if (!id) return NextResponse.next();
       const kind = section === "personnes" ? "person" : "organization";
@@ -39,4 +40,4 @@ export async function proxy(request: NextRequest) {
     : NextResponse.next({ headers });
 }
 
-export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/personnes/:id", "/personnes/:id/carriere", "/personnes/:id/votes", "/personnes/:id/amendements", "/organisations/:id", "/organisations/:id/fonctions"] };
+export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/personnes/:id", "/personnes/:id/carriere", "/personnes/:id/votes", "/personnes/:id/amendements", "/personnes/:id/interets", "/organisations/:id", "/organisations/:id/fonctions"] };

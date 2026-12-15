@@ -221,9 +221,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (snapshot.Observations.Any(item => item.Evidence.CarryWithdrawal is not null))
                 await connection.ExecuteAsync(Command("""
                     INSERT INTO ingestion.withdrawal (source, scope, external_id)
-                    SELECT @Source, 'document', item.carry_withdrawal
+                    SELECT @Source, CASE WHEN item.carry_withdrawal = ANY(item.document_aliases)
+                        THEN 'document' ELSE 'observation' END, item.carry_withdrawal
                     FROM ingestion.withdrawal AS w
-                    JOIN jsonb_to_recordset(CAST(@Rows AS jsonb)) AS item(external_id text, carry_withdrawal text)
+                    JOIN jsonb_to_recordset(CAST(@Rows AS jsonb)) AS item(external_id text, carry_withdrawal text, document_aliases text[])
                       ON item.external_id = w.external_id
                     WHERE w.source = @Source AND w.scope = 'observation' AND item.carry_withdrawal IS NOT NULL
                     ON CONFLICT DO NOTHING
@@ -322,6 +323,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         PositionObservation => "position",
         RelationshipObservation => "relationship",
         DeclarationObservation => "declaration",
+        InterestObservation => "interest",
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -334,12 +336,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var position = observation as PositionObservation;
             var link = observation as RelationshipObservation;
             var declaration = observation as DeclarationObservation;
+            var interest = observation as InterestObservation;
             var label = observation switch
             {
                 PersonObservation holder => $"{holder.GivenName} {holder.FamilyName}",
                 OrganizationObservation entity => entity.DisplayName,
                 PositionObservation office => office.Title,
-                RelationshipObservation or DeclarationObservation => "",
+                RelationshipObservation or DeclarationObservation or InterestObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
@@ -383,7 +386,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 subject_key = link?.SubjectKey,
                 object_key = link?.ObjectKey,
                 relationship_type = link?.RelationshipType,
-                person_key = position?.PersonKey ?? declaration?.PersonKey,
+                person_key = position?.PersonKey ?? declaration?.PersonKey ?? interest?.PersonKey,
+                issuer_name = interest?.IssuerName,
+                capital_percentage = interest?.CapitalPercentage,
+                share_count = interest?.ShareCount,
+                valuation_euro = interest?.ValuationEuro,
                 provider_id = declaration?.ProviderId,
                 provider_version = declaration?.ProviderVersion,
                 declaration_kind = declaration?.DeclarationKind,
@@ -429,6 +436,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 external_id text, source_record_id text, kind text, locator text, assertion_kind text,
                 visibility text, observed_on date, document_references text[], source_entity_id text,
                 document_aliases text[], carry_withdrawal text,
+                issuer_name text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
                 provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
                 municipality_code text, municipality_code_locator text,
@@ -482,7 +490,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             WHERE proof_id IS NOT NULL
         ), former_keys AS (
             INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id, carry_forward)
-            SELECT observed.id, 'observation', alias.key, kind = 'position' AND alias.key IS NOT DISTINCT FROM member_key
+            SELECT observed.id, 'observation', alias.key,
+                   alias.key IS NOT DISTINCT FROM carry_withdrawal OR (kind = 'position' AND alias.key = member_key) IS TRUE
             FROM observed JOIN retained USING (external_id)
             CROSS JOIN LATERAL unnest(withdrawal_aliases || member_aliases || ARRAY[member_key]) AS alias(key)
             WHERE alias.key IS NOT NULL AND (member_key IS NULL OR alias.key <> observed.external_id)
@@ -514,6 +523,15 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT observed.id, @BatchId, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'declaration'
+        ), interests AS (
+            INSERT INTO ingestion.interest_observation (
+                observation_id, batch_id, person_key, declaration_observation_id, interest_kind,
+                issuer_name, capital_percentage, share_count, valuation_euro)
+            SELECT observed.id, @BatchId, person_key, filing.id, 'direct_financial_participation',
+                   issuer_name, capital_percentage, share_count, valuation_euro
+            FROM observed JOIN retained USING (external_id)
+            JOIN observed AS filing ON filing.external_id = retained.source_record_id
+            WHERE kind = 'interest'
         ), relationships AS (
             INSERT INTO ingestion.relationship_observation (
                 observation_id, batch_id, subject_key, object_key, relationship_type)

@@ -9,7 +9,8 @@ import {
   INSTITUTIONAL_SEARCH_TIMEOUT_MS, entityPath, getApi, readCareerFilters, readPage, readParam, readSearch,
   type Career, type Entity, type Kind, type Paged, type Position, type Query, withQuery,
 } from "@/lib/api";
-import { invalidSelection, readCanonicalSearch, readSearchOrganization, searchEvidence } from "@/lib/canonical-search";
+import { invalidSelection, readCanonicalSearch, readSearchOrganization } from "@/lib/canonical-search";
+import { canonicalEvidence } from "@/lib/source-evidence";
 
 export const metadata = { title: "Recherche" };
 
@@ -127,7 +128,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
               ))}
             </ul>
             : canonical ? <EntityRows entities={canonical.items} details={(entity) => entity.matchedFacts.length > 0 && (
-              <EvidenceList sources={entity.matchedFacts.map(searchEvidence)} />
+              <EvidenceList sources={entity.matchedFacts.map(canonicalEvidence)} />
             )} /> : <EntityRows entities={result.items} />}
           {numbered ? <Pagination result={numbered} path={path} query={search} />
             : canonical && <CursorPagination path={path} query={names} after={after} next={canonical.next} />}

@@ -202,7 +202,7 @@ internal sealed partial record MappedDeclaration(
         return end > 1 ? lead[..end].TrimEnd().ToString() + "…" : "Mandat déclaré";
     }
 
-    private static string? ProfessionalLabel(HatvpField? field, int limit = LabelLimit)
+    internal static string? ProfessionalLabel(HatvpField? field, int limit = LabelLimit)
     {
         var label = field?.Value.Trim();
         return label is { Length: > 1 } && label.Length <= limit && label.Any(char.IsLetter) &&
@@ -210,7 +210,7 @@ internal sealed partial record MappedDeclaration(
             !MissingLabel().IsMatch(label) ? label : null;
     }
 
-    private static string Key(params string?[] values) =>
+    internal static string Key(params string?[] values) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(values)));
 
     [GeneratedRegex(@"\A(?:[0-9]{5}|2[AB][0-9]{3})\z", RegexOptions.CultureInvariant)]

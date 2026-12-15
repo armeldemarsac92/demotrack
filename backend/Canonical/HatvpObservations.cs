@@ -1,11 +1,13 @@
 using System.Globalization;
+using System.Text;
+using static Demotrack.Ingestion.MappedDeclaration;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
 internal static class HatvpObservations
 {
-    internal const string MappingVersion = "declarations.xml:v6";
+    internal const string MappingVersion = "declarations.xml:v7";
 
     internal static ObservationSnapshot BuildSnapshot(HatvpSnapshot snapshot, CancellationToken token)
     {
@@ -25,7 +27,6 @@ internal static class HatvpObservations
                 document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
                 null, document.Sha256, snapshot.ExportLastModified?.ToUniversalTime()),
             observations, snapshot.Received, snapshot.Rejected,
-            // A richer edition cannot be replaced by a reader missing its holdings.
             new Dictionary<string, int> { ["declaration"] = 1_000, ["position"] = 0, ["organization"] = 0, ["interest"] = 0 });
     }
 
@@ -42,6 +43,24 @@ internal static class HatvpObservations
             filing.PersonId, filing.GivenName, filing.FamilyName));
         observations.Add(new DeclarationObservation(Evidence(filing.Id, filing.Locator, true), filing.PersonId,
             filing.ExternalId, filing.Version, declaration.Type.Value, filing.FiledAt, declaration.FiledAt?.Precision));
+
+        var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var holding in declaration.FinancialParticipations)
+        {
+            if (ProfessionalLabel(holding.Issuer) is not { } issuer)
+                continue;
+
+            // Changing the quantities must not revive a withdrawn issuer in the same filing.
+            var issuerKey = Key(filing.ExternalId, issuer.Normalize(NormalizationForm.FormC).ToUpperInvariant());
+            var fingerprint = Key(issuerKey, Quantity(holding.CapitalPercentage),
+                Quantity(holding.ShareCount), Quantity(holding.ValuationEuro));
+            var occurrence = occurrences[fingerprint] = occurrences.GetValueOrDefault(fingerprint) + 1;
+            var id = FormattableString.Invariant($"hatvp:interest:{Key(filing.Version, fingerprint)}:{occurrence}");
+            var alias = $"hatvp:interest-issuer:{issuerKey}";
+            var proof = Evidence(id, holding.Locator) with { WithdrawalAliases = [filing.PersonId, alias], CarryWithdrawal = alias };
+            observations.Add(new InterestObservation(proof, filing.PersonId, issuer, holding.CapitalPercentage,
+                holding.ShareCount, holding.ValuationEuro));
+        }
 
         // The entire structured filing belongs to one edition, including its existing roles and their prior keys.
         var organizations = new HashSet<string>(StringComparer.Ordinal);
@@ -72,6 +91,8 @@ internal static class HatvpObservations
             }
         }
     }
+
+    private static string? Quantity(decimal? value) => value?.ToString("G29", CultureInfo.InvariantCulture);
 
     private static DateOnly? LowerDate(HatvpDate? date) =>
         date?.Earliest is { } earliest ? DateOnly.FromDateTime(earliest) : null;
