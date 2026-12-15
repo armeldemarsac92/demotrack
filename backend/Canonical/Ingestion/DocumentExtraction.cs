@@ -31,7 +31,31 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
 
     private static readonly JsonSerializerOptions Fields = new(Strict) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    internal async Task<string> RunAsync(DocumentApproval approval, CancellationToken token, Guid? rawAttemptId = null)
+    internal async Task<string> RunAsync(DocumentApproval approval, CancellationToken token, Guid? rawAttemptId = null) =>
+        (await RunStageAsync(approval, token, rawAttemptId)).Outcome;
+
+    // Always follow the binding of this exact question, including an offline replay.
+    internal async Task<(string Outcome, string? Request)> ReadAsync(DocumentApproval approval, Func<bool> permitted,
+        CancellationToken token)
+    {
+        if (!permitted())
+            return ("transfer-pending", null);
+        var extraction = await RunStageAsync(approval, token, null, permitted);
+        if (extraction.Outcome != "documented")
+            return extraction;
+
+        await using var db = dataSource.CreateConnection();
+        var raw = await db.ExecuteScalarAsync<Guid?>(new CommandDefinition("""
+            SELECT attempt_id FROM knowledge.document_analysis_binding
+            WHERE (input_document_id, request_key) = (@DocumentId, @Request) AND withdrawn_at IS NULL
+            """, new { approval.DocumentId, extraction.Request }, cancellationToken: token));
+        if (raw is null || !permitted())
+            return ("withdrawn", null);
+        return await RunStageAsync(approval, token, raw, permitted);
+    }
+
+    private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
+        Guid? rawAttemptId, Func<bool>? permitted = null)
     {
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -40,14 +64,14 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             WHERE (id, sha256, input_sha256) = (@DocumentId, @Sha256, @InputSha256)
             """, approval, cancellationToken: token));
         if (capture is null)
-            return "withdrawn";
+            return ("withdrawn", null);
 
         var scope = JsonSerializer.Deserialize<Capture>(capture, Strict);
         if (scope is null || string.IsNullOrWhiteSpace(scope.Authorization) || scope.Passages.Length == 0 ||
             scope.Passages.Any(string.IsNullOrWhiteSpace) || string.IsNullOrWhiteSpace(scope.Destination) ||
             scope.Notice is { } notice && (string.IsNullOrWhiteSpace(notice.Source) ||
                 string.IsNullOrWhiteSpace(notice.Reproduction)))
-            return "transfer-pending";
+            return ("transfer-pending", null);
 
         RawFact[]? raw = null;
         string? rawFactsSha256 = null;
@@ -61,7 +85,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
                 WHERE (input_document_id, id) = (@DocumentId, @id)
                 """, new { approval.DocumentId, id }, cancellationToken: token));
             if (json is null)
-                return "missing-extraction";
+                return ("missing-extraction", null);
             raw = JsonSerializer.Deserialize<RawFact[]>(json, Strict)!;
             rawFactsSha256 = Digest(json);
             contract = "normalized-facts-v1";
@@ -69,6 +93,24 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             version = $":{id}:{rawFactsSha256}";
         }
 
+        // A reviewed edition may already have literal, independently checked citations from
+        // the first prompt. Reuse its exact question offline. Never submit that older prompt.
+        if (raw is null && permitted is not null && scope.Notice is null)
+        {
+            instructions = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
+                SELECT a.request_json::jsonb->>'instructions'
+                FROM ingestion.document current
+                JOIN ingestion.document prior ON (prior.source, prior.external_id, prior.sha256) =
+                    (current.source, current.external_id, current.sha256)
+                JOIN ingestion.available_document_reading field ON field.id = prior.id
+                JOIN knowledge.document_raw_facts facts ON facts.input_document_id = field.id
+                JOIN knowledge.document_analysis_attempt a ON a.id = facts.id
+                WHERE current.id = @DocumentId AND a.model = @Model AND a.prompt_version IN ('1','2')
+                  AND ingestion.reading_content_key(field.source, field.analysis_input) = @ContentKey
+                  AND NOT field.analysis_input ? 'Notice'
+                ORDER BY a.prompt_version DESC, a.id LIMIT 1
+                """, new { approval.DocumentId, LunaResponses.Model, scope.ContentKey }, cancellationToken: token)) ?? Instructions;
+        }
         var operation = $"{contract}:{LunaResponses.Model}:{instructions}";
         if (scope.Notice is not null)
             operation += ":" + Digest(JsonSerializer.Serialize(scope.Notice));
@@ -91,12 +133,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
                 SELECT outcome FROM knowledge.enrichment_request
                 WHERE (kind, request_key, input_revision) = (@Kind, @key, @DocumentId)
                 """, parameters, cancellationToken: token)) ?? "pending";
-            return previous == "normalized" ? await ReconcileAsync(db, approval, key, token) : previous;
+            return (previous == "normalized" ? await ReconcileAsync(db, approval, key, token) : previous, "reading:" + key);
         }
 
         var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
         var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, raw is null ? "2" : "3", "1", approval, rawAttemptId, rawFactsSha256);
-        var request = luna?.Destination == scope.Destination
+        var request = luna?.Destination == scope.Destination && (raw is not null || instructions == Instructions)
+            && permitted?.Invoke() is not false
             ? luna.Prepare(instructions, raw is null
                 ? JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte }))
                 : JsonSerializer.Serialize(raw.Select((f, i) => new { n = i + 1, citations = f.Citations.Select(c => c.Quote) })),
@@ -107,17 +150,31 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         if (started.Kind == DocumentAnalysisStartKind.NoProviderAccess)
         {
             await EnrichmentQueue.FinishAsync(db, null, claim, "transfer-pending", DateTimeOffset.UtcNow, false, token);
-            return "transfer-pending";
+            return ("transfer-pending", null);
         }
         if (started is not { Kind: DocumentAnalysisStartKind.Reuse or DocumentAnalysisStartKind.Submit, Attempt: { } attempt })
-            return started.Kind.ToString();
+            return (started.Kind.ToString(), null);
+        if (started.Kind == DocumentAnalysisStartKind.Submit && permitted is not null &&
+            (!permitted() || !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.available_document_reading field
+                    JOIN knowledge.source_projection current USING (source)
+                    JOIN ingestion.batch b ON (b.source, b.revision) = (current.source, current.revision)
+                    JOIN ingestion.document doc ON doc.id = b.document_id AND doc.sha256 = field.sha256
+                    WHERE (field.id, field.sha256, field.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
+                      AND NOT EXISTS (SELECT FROM knowledge.superseded_edition n WHERE n.source = field.source))
+                """, approval, cancellationToken: token))))
+        {
+            await store.RejectAsync(claim, attempt.Id, "transfer-pending", DateTimeOffset.UtcNow, token);
+            return ("transfer-pending", null);
+        }
         if (started.Kind == DocumentAnalysisStartKind.Submit &&
             await luna!.SubmitAsync(claim, attempt, store, token) is { } refusal)
-            return refusal;
+            return (refusal, null);
         if (attempt.FailureOutcome is { } outcomeOfFailure)
         {
             await queue.FinishAsync(claim, outcomeOfFailure, token);
-            return outcomeOfFailure;
+            return (outcomeOfFailure, null);
         }
 
         // Always convert the persisted response. A concurrent withdrawal can already have redacted it.
@@ -128,7 +185,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
               AND a.status = 'response_received'
             """, new { attempt.Id, approval.DocumentId }, cancellationToken: token));
         if (body is null)
-            return "withdrawn";
+            return ("withdrawn", null);
         var facts = raw is null
             ? JsonSerializer.Serialize(Read(body, scope.Passages))
             : JsonSerializer.Serialize(DocumentNormalization.Check(ReadLines<NormalizedFact>(body, Fields), raw), Fields);
@@ -136,7 +193,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         await db.OpenAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
         if (!await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, null, false, token))
-            return "superseded";
+            return ("superseded", null);
         // A conversion may invalidate candidates shared by several editions. Lock bindings before
         // their attempt, in the same order as a withdrawal, before changing that shared list.
         await db.ExecuteAsync(new CommandDefinition("""
@@ -164,9 +221,9 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             approval.InputSha256
         }, transaction, cancellationToken: token));
         if (changed != 1)
-            return "superseded";
+            return ("superseded", null);
         await transaction.CommitAsync(token);
-        return outcome == "normalized" ? await ReconcileAsync(db, approval, key, token) : outcome;
+        return (outcome == "normalized" ? await ReconcileAsync(db, approval, key, token) : outcome, "reading:" + key);
     }
 
     // Only the cited, typed fields of this edition are available to candidate selection.

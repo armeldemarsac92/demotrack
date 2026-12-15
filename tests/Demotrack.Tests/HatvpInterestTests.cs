@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Demotrack.Canonical;
 using Demotrack.Ingestion;
 using Xunit;
 
@@ -7,6 +8,8 @@ namespace Demotrack.Tests;
 
 public sealed class HatvpInterestTests
 {
+    private const string ManagementRows = "/declarations/declaration[1]/participationDirigeantDto/items[1]";
+
     [Fact]
     public async Task ReadsPublishedDirectHoldingsAndKeepsTheFilingDate()
     {
@@ -68,10 +71,80 @@ public sealed class HatvpInterestTests
         Assert.Contains(expectedMessage, exception.Message);
     }
 
-    private static string Declaration(int version, string type, string section) => $"""
+    [Fact]
+    public async Task SelectSendsOnlyApprovedRowsAndFields()
+    {
+        var snapshot = await ReadManagementRowsAsync();
+        const string locator = ManagementRows + "/items[1]";
+
+        var input = Assert.Single(HatvpDeclarationFields.Select(snapshot, Approval(snapshot, (locator, false)))!);
+
+        Assert.Equal(locator, input.Locator);
+        Assert.Equal(locator + "/activite", input.Declaration.Field);
+        Assert.Equal("Direction technique", Assert.Single(input.Passages));
+        Assert.Null(input.Declaration.Employer);
+        Assert.DoesNotContain(input.Aliases, alias => alias.StartsWith("observation:hatvp:org:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SelectRefusesAnUnapprovedSnapshotOrAnAbsentRow()
+    {
+        var snapshot = await ReadManagementRowsAsync();
+        const string locator = ManagementRows + "/items[1]";
+        var approval = Approval(snapshot, (locator, false));
+
+        Assert.Null(HatvpDeclarationFields.Select(snapshot, approval with { Sha256 = new string('0', 64) }));
+        Assert.Null(HatvpDeclarationFields.Select(snapshot,
+            Approval(snapshot, (locator, false), (ManagementRows + "/items[4]", false))));
+    }
+
+    [Fact]
+    public async Task SelectKeepsDuplicateIdentitiesAndAcceptsARowWithoutCompany()
+    {
+        var snapshot = await ReadManagementRowsAsync();
+        const string firstLocator = ManagementRows + "/items[1]";
+        const string secondLocator = ManagementRows + "/items[2]";
+        const string noCompanyLocator = ManagementRows + "/items[3]";
+        var approval = Approval(snapshot, (firstLocator, true), (secondLocator, true), (noCompanyLocator, true));
+        var filing = MappedDeclaration.Map(Assert.Single(snapshot.Declarations));
+        var sharedOrigin = Assert.Single(filing.Positions).Id;
+
+        var inputs = HatvpDeclarationFields.Select(snapshot, approval)!;
+        var first = Assert.Single(inputs, input => input.Locator == firstLocator);
+        var second = Assert.Single(inputs, input => input.Locator == secondLocator);
+        var noCompany = Assert.Single(inputs, input => input.Locator == noCompanyLocator);
+
+        Assert.Equal(sharedOrigin, first.Declaration.Origin);
+        Assert.Equal(sharedOrigin, second.Declaration.Origin);
+        Assert.NotEqual(first.Declaration.Identity, second.Declaration.Identity);
+        Assert.Contains("observation:" + sharedOrigin, first.Aliases);
+        Assert.Contains("observation:" + sharedOrigin, second.Aliases);
+        Assert.Equal(firstLocator + "/nomSociete", first.Declaration.Employer);
+        Assert.Equal(new[] { "Direction technique", "Atelier A" }, first.Passages);
+        Assert.Equal(filing.Id, noCompany.Declaration.Origin);
+        Assert.Equal(noCompanyLocator, noCompany.Declaration.Identity);
+        Assert.Null(noCompany.Declaration.Employer);
+        Assert.Equal("Direction de projet", Assert.Single(noCompany.Passages));
+    }
+
+    private static HatvpDeclarationFields.Transfer Approval(HatvpSnapshot snapshot,
+        params (string Locator, bool IncludeOrganization)[] rows) =>
+        new(snapshot.Document.Sha256, "test-approval", new string('a', 64), rows.ToDictionary(
+            row => row.Locator, row => new HatvpDeclarationFields.Row(row.IncludeOrganization, false, null, [])));
+
+    private static Task<HatvpSnapshot> ReadManagementRowsAsync() => ReadAsync(Declaration(1, "DI", "<neant>true</neant>", """
+        <participationDirigeantDto><items>
+          <items><nomSociete>Atelier A</nomSociete><activite>Direction technique</activite><dateDebut>2024</dateDebut></items>
+          <items><nomSociete>Atelier A</nomSociete><activite>Direction technique</activite><dateDebut>2024</dateDebut></items>
+          <items><activite>Direction de projet</activite></items>
+        </items></participationDirigeantDto>
+        """));
+
+    private static string Declaration(int version, string type, string section, string activities = "") => $"""
         <declaration>
           <uuid>0517ea1f-23bc-4ac7-a46a-92e961b54d93</uuid><declarationVersion>{version}</declarationVersion>
           <dateDepot>01/02/2025</dateDepot>
+          {activities}
           <participationFinanciereDto>{section}</participationFinanciereDto>
           <biensImmobiliersDto><participationFinanciereDto><items><items><nomSociete>Hors périmètre</nomSociete>
           </items></items></participationFinanciereDto></biensImmobiliersDto>

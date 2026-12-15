@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Empty, Pagination } from "@/components/directory";
+import { DeclaredDate, DeclaredRetention } from "@/components/evidence";
 import { entityPath, externalLink, readCanonicalChronology, readCanonicalPositions, sourcePath, withQuery, type Entity } from "@/lib/api";
 import { displayStatus, formatCivilDate } from "@/lib/format";
 
@@ -10,6 +11,13 @@ const temporalStatusLabels = {
   unknown: "Statut inconnu",
 };
 const sectorLabels = { public: "Secteur public", private: "Secteur privé" };
+const declaredPositionLabels: Record<string, string> = {
+  declared_profession: "Profession déclarée",
+  professional: "Activité professionnelle déclarée",
+  parliamentary_collaboration: "Collaboration parlementaire déclarée",
+  elected_mandate: "Mandat déclaré",
+  public_mandate: "Mandat déclaré",
+};
 
 export async function CanonicalFunctions({ entity, path, chronology = false, after, numberedPage, query = {} }: {
   entity: Entity;
@@ -50,13 +58,19 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
             const declared = position.assertionKind === "declaration";
             const hearingOn = position.hearing?.on ?? position.affiliationHearingOn;
             const hearing = position.hearing != null || hearingOn != null;
+            const from = position.effectiveFrom || position.effectiveFromRaw;
+            const to = position.effectiveTo || position.effectiveToRaw;
+            let label = displayStatus(position.temporalStatus, temporalStatusLabels);
+            if (hearing) label = "Affiliation citée en audition";
+            else if (declared && position.temporalStatus === "planned") label = "Projet déclaré";
+            else if (declared || profession) label = declaredPositionLabels[position.positionKind] ?? "Fonction déclarée";
             const kind = entity.kind === "person" ? "organization" : "person";
             const counterpartId = kind === "person" ? position.personId : position.organizationId;
             const counterpartName = kind === "person" ? position.personName : position.organizationName;
             return (
               <li key={position.evidenceId}>
                 <div className="position-tags">
-                  <span className="tag">{hearing ? "Affiliation citée en audition" : profession ? "Profession déclarée" : declared ? "Fonction déclarée" : displayStatus(position.temporalStatus, temporalStatusLabels)}</span>
+                  <span className="tag">{label}</span>
                   {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}
                 </div>
                 <h3>{position.title}</h3>
@@ -65,12 +79,26 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
                 )}
                 <dl className="position-dates">
                   {hearing && <div><dt>Date de l’audition</dt><dd>{formatCivilDate(hearingOn)}</dd></div>}
-                  {!profession && (!hearing || position.effectiveFrom) && <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd>{formatCivilDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd></div>}
-                  {!profession && (!hearing || position.effectiveTo) && <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd>{formatCivilDate(position.effectiveTo, position.effectiveToPrecision)}</dd></div>}
+                  {((!profession && !hearing) || from) && <div>
+                    <dt>{declared ? "Début déclaré" : "Début"}</dt>
+                    <dd>{declared
+                      ? <DeclaredDate value={position.effectiveFrom} raw={position.effectiveFromRaw} precision={position.effectiveFromPrecision} />
+                      : formatCivilDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd>
+                  </div>}
+                  {((!profession && !hearing) || to) && <div>
+                    <dt>{declared ? "Fin déclarée" : "Fin"}</dt>
+                    <dd>{declared
+                      ? <DeclaredDate value={position.effectiveTo} raw={position.effectiveToRaw} precision={position.effectiveToPrecision} />
+                      : formatCivilDate(position.effectiveTo, position.effectiveToPrecision)}</dd>
+                  </div>}
+                  {declared && !position.isDeclarationReading && <DeclaredRetention value={position.declaredRetained} />}
+                  {position.filedOn && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(position.filedOn, position.filedPrecision)}</dd></div>}
                   <div><dt>Observation</dt><dd>{formatCivilDate(position.observedOn)}</dd></div>
                   {position.publishedOn && <div><dt>Publication</dt><dd>{formatCivilDate(position.publishedOn)}</dd></div>}
                 </dl>
-                {position.temporalConflict && <p className="note">Les dates documentées sont contradictoires.</p>}
+                {position.temporalConflict && (
+                  <p className="note">{declared ? "Les dates déclarées sont contradictoires." : "Les dates documentées sont contradictoires."}</p>
+                )}
                 {position.sourceReference ? (
                   <p><Link className="text-link" href={sourcePath(position.sourceReference)} prefetch={false}>{position.document}</Link></p>
                 ) : documentUrl && (
@@ -78,6 +106,12 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
                 )}
                 {position.supportingSourceReference && (
                   <p><Link className="text-link" href={sourcePath(position.supportingSourceReference)} prefetch={false}>Pièce complémentaire</Link></p>
+                )}
+                {position.originalSourceReference && (
+                  <p><Link className="text-link" href={sourcePath(position.originalSourceReference)} prefetch={false}>Ligne d’origine de la déclaration</Link></p>
+                )}
+                {position.declarationReference && (
+                  <p><Link className="text-link" href={sourcePath(position.declarationReference)} prefetch={false}>Preuve du dépôt de la déclaration</Link></p>
                 )}
               </li>
             );

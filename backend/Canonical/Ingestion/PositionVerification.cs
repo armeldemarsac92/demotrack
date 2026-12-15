@@ -4,6 +4,8 @@ internal sealed record PositionVerification(int Index, int[] Passages, string Na
     string? StartsOn = null, string? EndsOn = null, string? Replaces = null, string[]? Aliases = null,
     string? PositionKind = null)
 {
+    internal string? AdditionalField { get; init; }
+
     internal bool Matches(string holder, string assertionKind, IReadOnlyList<NormalizedFact> facts,
         IReadOnlyList<RawFact> raw, IReadOnlyList<string> passages, bool verifiedDeclarant = false)
     {
@@ -26,7 +28,9 @@ internal sealed record PositionVerification(int Index, int[] Passages, string Na
             return false;
 
         var fact = DocumentNormalization.Check([proposed], raw).Single();
-        if (fact.Fonction != Title || fact.Organisme != Organization ||
+        var attachedEmployer = declared && verifiedDeclarant && AdditionalField is not null &&
+            fact.Organisme is null && passages.Count == 2 && Organization == passages[1];
+        if (fact.Fonction != Title || fact.Organisme != Organization && !attachedEmployer ||
             fact.Titulaire != holder && !(declared && verifiedDeclarant && fact.Titulaire is null))
             return false;
 

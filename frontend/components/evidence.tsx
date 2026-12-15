@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { externalLink, type Evidence } from "@/lib/api";
+import { externalLink, sourcePath, type Evidence } from "@/lib/api";
 import { displayStatus, formatCivilDate, formatDate, formatNumber } from "@/lib/format";
 import { sourcePermalink } from "@/lib/source-evidence";
 
@@ -23,6 +23,30 @@ const natureLabels = {
   "ethics-opinion": "Référence d’un avis déontologique",
   recusal: "Mesure officielle de prévention",
 };
+
+const datePrecisionLabels = {
+  year: "à l’année près",
+  month: "au mois près",
+  day: "au jour près",
+  second: "à la seconde près",
+};
+
+export function DeclaredDate({ value, raw, precision }: {
+  value?: string | null;
+  raw?: string | null;
+  precision?: Evidence["declaredStartDatePrecision"];
+}) {
+  return <>{raw || formatCivilDate(value, precision)}{(raw || value) && precision && (
+    <span className="muted"> · {datePrecisionLabels[precision]}</span>
+  )}</>;
+}
+
+export function DeclaredRetention({ value }: { value?: boolean | null }) {
+  return <div>
+    <dt>Poursuite envisagée pendant le mandat</dt>
+    <dd>{value == null ? "Case absente" : value ? "Case cochée" : "Case non cochée"}</dd>
+  </div>;
+}
 
 function SourceLink({ value }: { value: string }) {
   if (!value?.trim()) return "Indisponible";
@@ -48,13 +72,18 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         {evidence.updatedAt && <div><dt>Mise à jour de la source</dt><dd>{formatDate(evidence.updatedAt)}</dd></div>}
         {evidence.declarationId && <div className="metadata-full"><dt>Identifiant HATVP</dt><dd>{evidence.declarationId}</dd></div>}
         {evidence.declarationVersion && <div><dt>Version HATVP</dt><dd>{evidence.declarationVersion}</dd></div>}
-        {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(evidence.filedAt)}</dd></div>}
-        {typeof evidence.declaredRetained === "boolean" && <div>
-          <dt>Poursuite envisagée pendant le mandat</dt>
-          <dd>{evidence.declaredRetained ? "Case cochée" : "Case non cochée"}</dd>
+        {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(evidence.filedAt, evidence.filedPrecision)}</dd></div>}
+        {!evidence.isDeclarationReading && (evidence.isDeclaredPosition || typeof evidence.declaredRetained === "boolean") && (
+          <DeclaredRetention value={evidence.declaredRetained} />
+        )}
+        {(evidence.declaredStartDate || evidence.declaredStartDateRaw) && <div>
+          <dt>Début déclaré</dt>
+          <dd><DeclaredDate value={evidence.declaredStartDate} raw={evidence.declaredStartDateRaw} precision={evidence.declaredStartDatePrecision} /></dd>
         </div>}
-        {evidence.declaredStartDate && <div><dt>Début déclaré</dt><dd>{formatCivilDate(evidence.declaredStartDate)}</dd></div>}
-        {evidence.declaredEndDate && <div><dt>Fin déclarée</dt><dd>{formatCivilDate(evidence.declaredEndDate)}</dd></div>}
+        {(evidence.declaredEndDate || evidence.declaredEndDateRaw) && <div>
+          <dt>Fin déclarée</dt>
+          <dd><DeclaredDate value={evidence.declaredEndDate} raw={evidence.declaredEndDateRaw} precision={evidence.declaredEndDatePrecision} /></dd>
+        </div>}
         {evidence.version && <div><dt>{evidence.declarationVersion ? "Version du document" : "Version"}</dt><dd>{evidence.version}</dd></div>}
         {evidence.revision != null && <div><dt>Révision</dt><dd>{evidence.revision}</dd></div>}
         <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
@@ -68,6 +97,13 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
           <dt>URL de la notice</dt><dd><SourceLink value={evidence.recordUrl} /></dd>
         </div>}
       </dl>
+      {evidence.declaredDateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
+      {evidence.originalSourceReference && (
+        <p><Link className="text-link" href={sourcePath(evidence.originalSourceReference)} prefetch={false}>Ligne d’origine de la déclaration</Link></p>
+      )}
+      {evidence.declarationReference && (
+        <p><Link className="text-link" href={sourcePath(evidence.declarationReference)} prefetch={false}>Preuve du dépôt de la déclaration</Link></p>
+      )}
       {evidence.excerpt && <blockquote>{evidence.excerpt}</blockquote>}
       {!!evidence.references?.length && <div className="metadata-full">
         <p>Textes cités par la source</p>

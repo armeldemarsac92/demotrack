@@ -73,6 +73,19 @@ public sealed class PositionVerificationTests
     }
 
     [Fact]
+    public void AnEmployerInASeparateFieldNeedsTheApprovedLinkAndTheExactLabel()
+    {
+        RawFact[] raw = [new(Title, [new(1, Title)])];
+        var fact = new NormalizedFact(1, "exercice", "affirme", Fonction: Title);
+        var approval = new PositionVerification(1, [1], "exercice", Title, Organization);
+
+        Assert.False(approval.Matches(Holder, "declaration", [fact], raw, [Title, Organization], true));
+        var linked = approval with { AdditionalField = "/ligne/employeur" };
+        Assert.True(linked.Matches(Holder, "declaration", [fact], raw, [Title, Organization], true));
+        Assert.False(linked.Matches(Holder, "declaration", [fact], raw, [Title, "Autre organisme"], true));
+    }
+
+    [Fact]
     public void HearingListKeepsTheProfessionWithoutInventingAnEmployerOrAStartDate()
     {
         const string quote = $"{Holder}, économiste.";

@@ -61,10 +61,10 @@ public sealed class DocumentNormalizationTests
         RawFact[] raw =
         [
             new("Dates citées",
-                [new(1, "à compter du 1er mai 2024, février 2024, 2025, 29/02/2024, 2024-06-30, 31 avril 2024.")])
+                [new(1, "à compter du 1er mai 2024, depuis février 2024, 2025, 29/02/2024, 2024-06-30, 31 avril 2024.")])
         ];
         var french = new NormalizedFact(1, Date: new("à compter du 1er mai 2024", "2024-05-01"),
-            Debut: new("février 2024", "2024-02"), Fin: new("2025", "2025"));
+            Debut: new("depuis février 2024", "2024-02"), Fin: new("2025", "2025"));
         var numeric = new NormalizedFact(1, Date: new("29/02/2024", "2024-02-29"),
             Debut: new("2024-06-30", "2024-06-30"), Fin: new("31 avril 2024", "2024-04-30"));
         var invalid = new NormalizedFact(1, Date: new("février 2024", "2024-02-01"),

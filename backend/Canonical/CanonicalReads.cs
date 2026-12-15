@@ -170,6 +170,18 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                 evidence.DeclaredRetained,
                 evidence.DeclaredStartDate,
                 evidence.DeclaredEndDate,
+                evidence.DeclaredStartDateRaw,
+                evidence.DeclaredEndDateRaw,
+                evidence.DeclaredStartDatePrecision,
+                evidence.DeclaredEndDatePrecision,
+                evidence.DeclaredDateConflict,
+                evidence.FiledPrecision,
+                evidence.IsDeclaredPosition,
+                evidence.IsDeclarationReading,
+                declarationReference = DeclarationProofReference("declaration", reference.Source,
+                    evidence.DeclarationRevision, evidence.DeclarationKey),
+                originalSourceReference = DeclarationProofReference("position", reference.Source,
+                    evidence.DeclarationRevision, evidence.OriginalPositionKey),
                 evidence.ElectedAt,
                 evidence.SourceStatus,
                 publicReference = true,
@@ -349,6 +361,50 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (position.source, position.revision)
         """ + "\n" + PositionEvidence;
 
+    // A verified reading cites the exact XML row and edition, even in a later cumulative batch.
+    // The declaration link still requires the filing to be independently public.
+    private const string PositionDeclarationEvidence = """
+        LEFT JOIN LATERAL (
+            SELECT filing.filed_value, filing.filed_precision, filing.provider_id, filing.provider_version,
+                   original_batch.revision, starts_with(batch.publication_scope, 'reading:') AS is_reading,
+                   CASE WHEN EXISTS (
+                       SELECT FROM read_model.declaration AS visible
+                       JOIN read_model.directory_current_revision USING (source, revision)
+                       WHERE visible.observation_id = filing.observation_id
+                   ) THEN filing.external_id END AS declaration_key,
+                   CASE WHEN EXISTS (
+                       SELECT FROM read_model.position AS visible
+                       JOIN knowledge.published_revision AS published USING (source, revision)
+                       WHERE visible.observation_id = origin.id AND published.visible
+                   ) THEN origin.external_id END AS original_position_key
+            FROM ingestion.batch AS batch
+            LEFT JOIN knowledge.document_support AS reviewed ON reviewed.external_id = evidence.external_id
+                AND (reviewed.source, reviewed.scope, reviewed.document_id) = (batch.source, batch.publication_scope, document.id)
+                AND reviewed.withdrawn_at IS NULL
+            LEFT JOIN LATERAL (
+                SELECT id, batch_id, external_id, source_record_id
+                FROM ingestion.public_observation
+                WHERE id = reviewed.original_observation_id AND assertion_kind = 'declaration'
+                LIMIT 1
+            ) AS origin ON true
+            LEFT JOIN ingestion.batch AS original_batch ON original_batch.source = batch.source
+                AND original_batch.id = CASE WHEN starts_with(batch.publication_scope, 'reading:') THEN origin.batch_id ELSE batch.id END
+            LEFT JOIN LATERAL (
+                SELECT detail.*, proof.external_id
+                FROM ingestion.observation AS stored
+                CROSS JOIN LATERAL (
+                    SELECT id, external_id FROM ingestion.public_observation WHERE id = stored.id LIMIT 1
+                ) AS proof
+                JOIN ingestion.declaration_observation AS detail ON detail.observation_id = proof.id
+                WHERE (stored.batch_id, stored.external_id) = (original_batch.id,
+                    CASE WHEN starts_with(batch.publication_scope, 'reading:') THEN origin.source_record_id ELSE evidence.source_record_id END)
+                LIMIT 1
+            ) AS filing ON true
+            WHERE batch.id = evidence.batch_id AND evidence.kind = 'position' AND evidence.assertion_kind = 'declaration'
+            LIMIT 1
+        ) AS declared ON true
+        """;
+
     private async Task<IResult> PositionsAsync(Guid id, long after, int size, CancellationToken token,
         bool chronological = false, string? start = null, string? observed = null, int skip = 0)
     {
@@ -441,7 +497,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                        ELSE detail.effective_to::text END AS EffectiveTo,
                    coalesce(detail.effective_from_precision, CASE WHEN detail.effective_from IS NOT NULL THEN 'day' END) AS EffectiveFromPrecision,
                    coalesce(detail.effective_to_precision, CASE WHEN detail.effective_to IS NOT NULL THEN 'day' END) AS EffectiveToPrecision,
-                   timing.temporal_conflict AS TemporalConflict, detail.declared_retained AS DeclaredRetained,
+                   timing.temporal_conflict AS TemporalConflict,
+                   CASE WHEN declared.is_reading IS NOT TRUE THEN detail.declared_retained END AS DeclaredRetained,
                    CASE WHEN detail.position_kind = 'parliamentary_mandate' THEN detail.source_published_on
                         ELSE coalesce(detail.source_published_on, document.published_on) END::text AS PublishedOn, office.sector,
                    position.source, position.revision, evidence.assertion_kind AS AssertionKind,
@@ -452,12 +509,18 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                    person.display_name AS PersonName, organization.display_name AS OrganizationName,
                    support.source AS SupportingSource, support.revision AS SupportingRevision,
                    support.external_id AS SupportingObservationKey,
-                   hearing.observation_id IS NOT NULL AS IsHearing, hearing.hearing_on::text AS HearingOn
+                   hearing.observation_id IS NOT NULL AS IsHearing, hearing.hearing_on::text AS HearingOn,
+                   CASE WHEN evidence.assertion_kind = 'declaration' THEN timing.effective_from_raw END AS EffectiveFromRaw,
+                   CASE WHEN evidence.assertion_kind = 'declaration' THEN timing.effective_to_raw END AS EffectiveToRaw,
+                   declared.filed_value AS FiledOn, declared.filed_precision AS FiledPrecision,
+                   coalesce(declared.is_reading, false) AS IsDeclarationReading,
+                   declared.revision AS DeclarationRevision, declared.declaration_key AS DeclarationKey,
+                   declared.original_position_key AS OriginalPositionKey
             FROM read_model.projected_position AS position
             JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
             JOIN read_model.graph_position_time AS timing ON timing.observation_id = position.observation_id
             LEFT JOIN read_model.hearing ON hearing.observation_id = position.observation_id
-            """ + "\n" + PositionEvidence + "\n" + """
+            """ + "\n" + PositionEvidence + "\n" + PositionDeclarationEvidence + "\n" + """
             LEFT JOIN ingestion.organization_observation AS office ON office.observation_id = organization.observation_id
             LEFT JOIN LATERAL (
                 SELECT witness.source, witness.revision, witness.external_id
@@ -652,9 +715,11 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                    WHERE notice.observation_id = evidence.id AND notice.organization_kind IN ('administrative_service', 'directory_group')
                ) THEN evidence.document_references[1] END AS RecordUrl,
                CASE WHEN allowed.detail_locator IS NOT NULL THEN evidence.locator ELSE detail.context_locator END AS ContextLocator,
-               detail.excerpt, detail.filed_at AS FiledAt,
-               filing.provider_id AS DeclarationId, filing.provider_version AS DeclarationVersion,
-               CASE WHEN evidence.assertion_kind = 'declaration' THEN position.declared_retained END AS DeclaredRetained,
+               detail.excerpt, coalesce(declared.filed_value, detail.filed_at) AS FiledAt,
+               coalesce(declared.provider_id, filing.provider_id) AS DeclarationId,
+               coalesce(declared.provider_version, filing.provider_version) AS DeclarationVersion,
+               CASE WHEN evidence.assertion_kind = 'declaration' AND declared.is_reading IS NOT TRUE
+                    THEN position.declared_retained END AS DeclaredRetained,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN
                    CASE position.effective_from_precision
                        WHEN 'year' THEN to_char(position.effective_from, 'YYYY')
@@ -667,13 +732,28 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                        WHEN 'month' THEN to_char(position.effective_to, 'YYYY-MM')
                        WHEN 'second' THEN position.effective_to::text || 'T' || right(position.effective_to_raw, 8)
                        ELSE position.effective_to::text END END AS DeclaredEndDate,
-               position.elected_at::text AS ElectedAt, position.source_status AS SourceStatus
+               position.elected_at::text AS ElectedAt, position.source_status AS SourceStatus,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN position.effective_from_raw END AS DeclaredStartDateRaw,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN position.effective_to_raw END AS DeclaredEndDateRaw,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN
+                   coalesce(position.effective_from_precision, CASE WHEN position.effective_from IS NOT NULL THEN 'day' END)
+               END AS DeclaredStartDatePrecision,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN
+                   coalesce(position.effective_to_precision, CASE WHEN position.effective_to IS NOT NULL THEN 'day' END)
+               END AS DeclaredEndDatePrecision,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN position.temporal_conflict END AS DeclaredDateConflict,
+               declared.filed_precision AS FiledPrecision,
+               evidence.kind = 'position' AND evidence.assertion_kind = 'declaration' AS IsDeclaredPosition,
+               coalesce(declared.is_reading, false) AS IsDeclarationReading,
+               declared.revision AS DeclarationRevision, declared.declaration_key AS DeclarationKey,
+               declared.original_position_key AS OriginalPositionKey
         FROM allowed
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
         ) AS evidence
         JOIN ingestion.document AS document ON (document.source, document.id) = (@Source, allowed.document_id)
         LEFT JOIN ingestion.position_observation AS position ON position.observation_id = evidence.id
+        """ + "\n" + PositionDeclarationEvidence + "\n" + """
         LEFT JOIN ingestion.observation AS declaration
           ON evidence.assertion_kind = 'declaration' AND declaration.kind = 'declaration'
          AND (declaration.batch_id, declaration.external_id) = (evidence.batch_id, evidence.source_record_id)
@@ -988,15 +1068,23 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,
         Array OtherReferences, string PersonName, string? OrganizationName, string? SupportingSource,
         long? SupportingRevision, string? SupportingObservationKey,
-        [property: JsonIgnore] bool IsHearing, [property: JsonIgnore] string? HearingOn)
+        [property: JsonIgnore] bool IsHearing, [property: JsonIgnore] string? HearingOn,
+        string? EffectiveFromRaw, string? EffectiveToRaw, string? FiledOn, string? FiledPrecision, bool IsDeclarationReading,
+        [property: JsonIgnore] long? DeclarationRevision, [property: JsonIgnore] string? DeclarationKey,
+        [property: JsonIgnore] string? OriginalPositionKey)
     {
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public Hearing? Hearing => IsHearing ? new(HearingOn) : null;
         public string? SourceReference => Reference("position", Source, Revision, ObservationKey);
+        public string? DeclarationReference => DeclarationProofReference("declaration", Source, DeclarationRevision, DeclarationKey);
+        public string? OriginalSourceReference => DeclarationProofReference("position", Source, DeclarationRevision, OriginalPositionKey);
         public string? SupportingSourceReference =>
             SupportingSource is not null && SupportingRevision is { } revision && SupportingObservationKey is not null
                 ? Reference("position", SupportingSource, revision, SupportingObservationKey) : null;
     }
+
+    private static string? DeclarationProofReference(string kind, string source, long? revision, string? observationKey) =>
+        revision is { } value && observationKey is not null ? Reference(kind, source, value, observationKey) : null;
 
     internal static string? Reference(string kind, string source, long revision, string observationKey)
     {
@@ -1011,5 +1099,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         string License, DateTime CollectedAt, string? PublishedAt, DateTime? UpdatedAt, string? ObservedAt, string Locator,
         Array References, string AssertionKind, string? RecordUrl, string? ContextLocator, string? Excerpt, string? FiledAt,
         string? DeclarationId, string? DeclarationVersion, bool? DeclaredRetained, string? DeclaredStartDate, string? DeclaredEndDate,
-        string? ElectedAt, string? SourceStatus);
+        string? ElectedAt, string? SourceStatus, string? DeclaredStartDateRaw, string? DeclaredEndDateRaw,
+        string? DeclaredStartDatePrecision, string? DeclaredEndDatePrecision, bool? DeclaredDateConflict, string? FiledPrecision,
+        bool IsDeclaredPosition, bool IsDeclarationReading, long? DeclarationRevision, string? DeclarationKey, string? OriginalPositionKey);
 }
