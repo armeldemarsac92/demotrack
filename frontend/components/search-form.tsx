@@ -41,7 +41,7 @@ export function SearchForm({ q = "", kind, career, organizationId, careerFilters
   const label = collaborations ? "Rechercher un nom dans les collaborations"
     : sharedEmployers ? "Rechercher par nom d’employeur, SIREN ou nom de responsable public"
     : career ? "Rechercher une personne" : "Rechercher une personne ou une organisation";
-  const placeholder = collaborations ? "Un nom de collaborateur ou de député…"
+  const placeholder = collaborations ? (collaborationMode ? "Un nom de collaborateur ou de parlementaire…" : "Un nom de collaborateur ou de député…")
     : sharedEmployers ? "Un employeur, un SIREN, un responsable public…"
     : career ? "Un nom de personne…" : hero ? "Un nom, une administration, un sigle…" : "Un nom, un sigle, un SIREN, un SIRET…";
 

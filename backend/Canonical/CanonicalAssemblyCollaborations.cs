@@ -33,8 +33,7 @@ internal static class CanonicalAssemblyCollaborations
         legacy.MapGet("/persons/{id}/collaborations", async (string id, int? page, int? pageSize,
             NpgsqlDataSource dataSource, CancellationToken token) =>
         {
-            if (id.Length is < 1 or > 128 ||
-                id.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not (':' or '-' or '_' or ' ')))
+            if (!ValidPersonId(id))
                 return Results.BadRequest(new { message = "Identifiant invalide." });
 
             var number = page ?? 1;
@@ -50,6 +49,7 @@ internal static class CanonicalAssemblyCollaborations
             return exists ? Page(rows, number, size, legacy: true) : Results.NotFound();
         });
         MapSearch(legacy, legacy: true);
+        CanonicalDeclaredCollaborations.Map(canonical, legacy);
     }
 
     private static void MapSearch(RouteGroupBuilder routes, bool legacy)
@@ -58,13 +58,16 @@ internal static class CanonicalAssemblyCollaborations
             NpgsqlDataSource dataSource, CancellationToken token) =>
         {
             var query = SearchTerm(q);
-            if (InvalidSearch(query, mode) is { } invalid)
+            if (InvalidSearch(query, mode, legacy) is { } invalid)
                 return invalid;
 
             var number = page ?? 1;
             var size = pageSize ?? 25;
             if (!ValidPage(number, size))
                 return InvalidPage();
+
+            if (mode == "declared")
+                return await CanonicalDeclaredCollaborations.LegacyPageAsync(dataSource, null, query, number, size, token);
 
             var (_, rows) = await ReadAsync(dataSource, null, null, query, 0, (number - 1) * size, size + 1, false, token);
             return Page(rows, number, size, legacy);
@@ -73,10 +76,13 @@ internal static class CanonicalAssemblyCollaborations
             NpgsqlDataSource dataSource, CancellationToken token) =>
         {
             var query = SearchTerm(q);
-            if (InvalidSearch(query, mode) is { } invalid)
+            if (InvalidSearch(query, mode, legacy) is { } invalid)
                 return invalid;
             if (format is not (null or "json" or "csv"))
                 return Results.BadRequest(new { message = "Format d’export invalide." });
+
+            if (mode == "declared")
+                return await CanonicalDeclaredCollaborations.LegacyExportAsync(dataSource, query, format, token);
 
             const int resultLimit = 100;
             const string scope = "assemblee-collaboration-search";
@@ -93,16 +99,20 @@ internal static class CanonicalAssemblyCollaborations
 
     private static string SearchTerm(string? query) => query?.Trim().ToLowerInvariant() ?? "";
 
-    private static IResult? InvalidSearch(string query, string? mode)
+    private static IResult? InvalidSearch(string query, string? mode, bool legacy)
     {
         if (query.Length is < 2 or > 120 || query.Contains('\0'))
             return Results.BadRequest(new { message = "Indiquez un nom de 2 à 120 caractères." });
 
-        return mode is null ? null : Results.BadRequest(new { message = "Mode de recherche invalide." });
+        return mode is null || (legacy && mode == "declared") ? null
+            : Results.BadRequest(new { message = "Mode de recherche invalide." });
     }
 
-    private static bool ValidPage(int page, int size) => page is >= 1 and <= 2000 && size is >= 1 and <= 100;
-    private static IResult InvalidPage() => Results.BadRequest(new { message = "Pagination invalide." });
+    private static bool ValidPersonId(string id) => id.Length is >= 1 and <= 128 &&
+        id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-' or '_' or ' ');
+
+    internal static bool ValidPage(int page, int size) => page is >= 1 and <= 2000 && size is >= 1 and <= 100;
+    internal static IResult InvalidPage() => Results.BadRequest(new { message = "Pagination invalide." });
 
     private static IResult Page(Collaboration[] rows, int page, int pageSize, bool legacy) => Results.Ok(new
     {
