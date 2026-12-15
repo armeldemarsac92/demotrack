@@ -10,19 +10,62 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
 {
     private readonly EnrichmentQueue queue = new(dataSource);
 
+    private const string ActiveSupport = """
+        FROM knowledge.directory_sponsor
+        WHERE registry_identifiers @> ARRAY['siren:' || @siren] AND siren = @siren
+        """;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
             var outcome = await ProcessNextAsync(stoppingToken);
-            if (outcome is null or "provider-error" or "rate-limited")
+            if (outcome is null or "provider-error" or "rate-limited" or "inconclusive")
                 await Task.Delay(TimeSpan.FromSeconds(outcome is null ? 1 : 5), clock, stoppingToken);
         }
     }
 
-    internal async Task<string?> ProcessNextAsync(CancellationToken token)
+    internal async Task<string> ImportAsync(string siren, CancellationToken token)
     {
-        var claim = await queue.ClaimAsync(EntrepriseConnector.Source, token, requireAdmission: true);
+        if (!EntrepriseConnector.IsSiren(siren))
+            throw new ArgumentException("Un SIREN valide de neuf chiffres est requis.", nameof(siren));
+
+        await AdmitAsync(siren, token);
+        var outcome = await ProcessNextAsync(token, siren);
+        if (outcome is not null)
+            return outcome;
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.QuerySingleAsync<string>(new CommandDefinition($"""
+            SELECT CASE WHEN NOT EXISTS (SELECT {ActiveSupport}) THEN 'unattested'
+                        WHEN stock.outcome IS NOT NULL THEN stock.outcome
+                        WHEN request.outcome = 'withdrawn' THEN 'withdrawn'
+                        WHEN request.outcome = 'no-result' AND request.next_attempt_at > statement_timestamp() THEN 'no-result'
+                        WHEN EXISTS (SELECT FROM knowledge.enrichment_provider_cooldown
+                            WHERE provider = @kind AND blocked_until > statement_timestamp()) THEN 'rate-limited'
+                        ELSE 'deferred' END
+            FROM (SELECT 1) AS target
+            LEFT JOIN knowledge.legal_unit_stock(@siren) AS stock ON true
+            LEFT JOIN knowledge.enrichment_request AS request ON (request.kind, request.request_key) = (@kind, @siren)
+            """, new { kind = EntrepriseConnector.Source, siren }, cancellationToken: token));
+    }
+
+    private async Task AdmitAsync(string siren, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        if ((await LockSponsorsAsync(connection, transaction, siren, token)).Length != 0)
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SELECT knowledge.request_legal_units(NULL, @siren)", new { siren }, transaction, cancellationToken: token));
+        await transaction.CommitAsync(token);
+    }
+
+    internal Task<string?> ProcessNextAsync(CancellationToken token) => ProcessNextAsync(token, null);
+
+    private async Task<string?> ProcessNextAsync(CancellationToken token, string? siren)
+    {
+        var claim = await queue.ClaimAsync(EntrepriseConnector.Source, token, requestKey: siren,
+            requireAdmission: true, archivedOnly: false);
         if (claim is null)
             return null;
 
@@ -31,11 +74,10 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
             return local;
 
         var started = clock.GetUtcNow();
-        EntrepriseObservation result;
+        EntrepriseObservation? result;
         try
         {
-            result = await connector.ObserveAsync(claim.RequestKey, token)
-                ?? new EntrepriseObservation(claim.RequestKey, "inconclusive");
+            result = await connector.ObserveAsync(claim.RequestKey, token);
         }
         catch (EntrepriseRetryAfterException limited)
         {
@@ -46,8 +88,16 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         {
             return await RetryAsync(claim, "provider-error", TimeSpan.FromMinutes(1), token);
         }
+        if (result is null)
+            return await RetryAsync(claim, "inconclusive", TimeSpan.FromMinutes(1), token);
+
         return await ApplyAsync(claim, result, token, started);
     }
+
+    private static async Task<string[]> LockSponsorsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string siren, CancellationToken token) => (await connection.QueryAsync<string>(new CommandDefinition($"""
+            SELECT key FROM ingestion.source WHERE key IN (SELECT source {ActiveSupport}) ORDER BY key FOR SHARE
+            """, new { siren }, transaction, cancellationToken: token))).ToArray();
 
     private async Task<string> RetryAsync(EnrichmentClaim claim, string outcome, TimeSpan delay, CancellationToken token)
     {
@@ -64,14 +114,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
         var siren = claim.RequestKey;
-        const string support = """
-            SELECT source FROM knowledge.organization_siren
-            WHERE registry_identifiers @> ARRAY['siren:' || @siren]
-              AND siren = @siren AND purpose IN ('registration', 'identity')
-            """;
-        var locked = (await connection.QueryAsync<string>(new CommandDefinition($"""
-            SELECT key FROM ingestion.source WHERE key IN ({support}) ORDER BY key FOR SHARE
-            """, new { siren }, transaction, cancellationToken: token))).ToArray();
+        var locked = await LockSponsorsAsync(connection, transaction, siren, token);
         if (result?.Document is not null)
             await SnapshotStore.LockSourceAsync(connection, transaction, EntrepriseConnector.Source, token);
         var current = await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token);
@@ -92,7 +135,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
 
         var stock = await connection.QuerySingleAsync<(bool Attested, string? Outcome, DateTimeOffset? Until)>(
             new CommandDefinition($"""
-                SELECT EXISTS ({support} AND source = ANY(@locked)), outcome, valid_until
+                SELECT EXISTS (SELECT {ActiveSupport} AND source = ANY(@locked)), outcome, valid_until
                 FROM (SELECT 1) AS request LEFT JOIN knowledge.legal_unit_stock(@siren) ON true
                 """, new { siren, locked }, transaction, cancellationToken: token));
         var outcome = stock.Outcome;
@@ -103,7 +146,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
             // A new sponsor may have committed between our source scan and the
             // queue lock. Reacquire its lock on a fresh claim before any I/O.
             next = await connection.QuerySingleAsync<bool>(new CommandDefinition(
-                $"SELECT EXISTS ({support})", new { siren }, transaction, cancellationToken: token)) &&
+                $"SELECT EXISTS (SELECT {ActiveSupport})", new { siren }, transaction, cancellationToken: token)) &&
                 EntrepriseConnector.IsSiren(siren) ? clock.GetUtcNow() : null;
         }
         else if (outcome is null || (restrict && outcome != "withdrawn"))
@@ -115,7 +158,13 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
             {
                 var accepted = await LegalUnitObservation.AcceptAsync(connection, transaction, result, token);
                 if (accepted.Outcome is not ("accepted" or "unchanged"))
+                {
+                    // Acceptance can have staged a partial edition before detecting a withdrawal.
+                    await transaction.RollbackAsync(token);
+                    if (current && !await EnrichmentQueue.FinishAsync(connection, null, claim, accepted.Outcome, null, false, token))
+                        return "superseded";
                     return accepted.Outcome;
+                }
             }
             next = clock.GetUtcNow().AddDays(outcome == EntrepriseObservation.NoResult ? 90 : 30);
         }

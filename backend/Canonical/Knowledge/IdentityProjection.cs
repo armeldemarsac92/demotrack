@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical.Knowledge;
@@ -83,7 +84,17 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         activity?.SetTag("demotrack.projection.applied", apply);
     }
 
-    public async Task<bool> RebuildAsync(string source, CancellationToken token)
+    public Task<bool> RebuildAsync(string source, CancellationToken token) => RebuildAsync(source, null, token);
+
+    internal Task<bool> RebuildLegalUnitAsync(string siren, CancellationToken token)
+    {
+        if (!EntrepriseConnector.IsSiren(siren))
+            throw new ArgumentException("Un SIREN valide de neuf chiffres est requis.", nameof(siren));
+
+        return RebuildAsync(EntrepriseConnector.Source, siren, token);
+    }
+
+    private async Task<bool> RebuildAsync(string source, string? scope, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
@@ -94,13 +105,15 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             new { source }, transaction, cancellationToken: token));
         var editions = (await connection.QueryAsync<PublishedEdition>(new CommandDefinition("""
             SELECT id AS "ImportId", source AS "Source", revision AS "Revision", scope AS "Scope", id AS "PreviousImport"
-            FROM knowledge.maintained_batch WHERE source = @source ORDER BY scope
-            """, new { source }, transaction, cancellationToken: token))).AsList();
+            FROM knowledge.maintained_batch
+            WHERE source = @source AND (CAST(@scope AS text) IS NULL OR scope = @scope)
+            ORDER BY scope
+            """, new { source, scope }, transaction, cancellationToken: token))).AsList();
         foreach (var edition in editions)
             await PublishAsync(connection, transaction, edition, token);
 
         // Cross-scope proofs must see all editions, including the last one.
-        var (careers, citations) = await connection.QuerySingleAsync<(bool, bool)>(new CommandDefinition("""
+        var (careers, citations) = scope is not null ? (false, false) : await connection.QuerySingleAsync<(bool, bool)>(new CommandDefinition("""
             SELECT knowledge.rebuild_lobbying_proofs(@source), knowledge.rebuild_document_citations(@source)
             """, new { source }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
@@ -333,7 +346,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],
             NULLIF(@ImportId, CAST(@PreviousImport AS uuid)));
 
-        SELECT knowledge.reconcile_mandates(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)]);
+        SELECT knowledge.reconcile_mandates(ARRAY[CASE WHEN NOT EXISTS (
+            SELECT FROM knowledge.registry_followup job
+            JOIN events.event_journal event USING (event_id)
+            WHERE job.kind = 'careers' AND event.import_id = @ImportId AND @ImportId IS DISTINCT FROM @PreviousImport
+        ) THEN @ImportId END, CAST(@PreviousImport AS uuid)]);
         """,
         """
         SELECT CASE WHEN @Scope = '' THEN read_model.refresh_source_graph_edges(@Source)

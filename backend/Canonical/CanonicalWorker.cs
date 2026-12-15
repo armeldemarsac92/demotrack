@@ -65,10 +65,8 @@ internal static class CanonicalWorker
         var syncEnabled = worker.Configuration.GetValue("Sync:Enabled", true);
         if (syncEnabled && worker.Configuration.GetValue("Sync:Sources:entreprises", true))
         {
-            worker.Services.AddSingleton(TimeProvider.System);
-            CanonicalHost.RegisterSourceClient(worker.Services, EntrepriseConnector.Source);
-            worker.Services.AddSingleton<EntrepriseConnector>();
-            worker.Services.AddHostedService<LegalUnitEnrichment>();
+            CanonicalHost.RegisterLegalUnits(worker.Services);
+            worker.Services.AddHostedService(provider => provider.GetRequiredService<LegalUnitEnrichment>());
         }
         if (syncEnabled)
         {

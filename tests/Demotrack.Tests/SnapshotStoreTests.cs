@@ -115,7 +115,7 @@ public sealed class SnapshotStoreTests
             var harness = services.GetTestHarness();
             await harness.Start();
             var consumer = harness.GetConsumerHarness<ObservationBatchConsumer>();
-            using var relay = new ObservationOutboxRelay(outbox, harness.Bus, NullLogger<ObservationOutboxRelay>.Instance);
+            using var relay = new ObservationOutboxRelay(outbox, harness.Bus, dataSource, NullLogger<ObservationOutboxRelay>.Instance);
             await relay.StartAsync(token);
             Assert.True(await consumer.Consumed.Any<ObservationBatchAccepted>(x => x.Context.Message == message));
             await relay.StopAsync(token);
