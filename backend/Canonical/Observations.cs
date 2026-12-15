@@ -63,7 +63,7 @@ internal sealed record LobbyingActionDetails(
 
 internal sealed record LobbyingClientObservation(
     ObservationEvidence Evidence, string OrganizationKey, string IdentifierType, string Identifier,
-    string Name, bool? IsFormer) : Observation(Evidence);
+    string Name, bool? IsFormer, DateTime? AddedAt, DateTime? DeactivatedAt, DateOnly? CeasedOn) : Observation(Evidence);
 
 internal sealed record RelationshipObservation(
     ObservationEvidence Evidence, string SubjectKey, string ObjectKey, string RelationshipType) : Observation(Evidence);

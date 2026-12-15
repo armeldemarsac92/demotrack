@@ -5,7 +5,7 @@ namespace Demotrack.Canonical;
 
 internal sealed class LobbyingPeopleObservations(LobbyingConnector connector)
 {
-    internal const string MappingVersion = "agora_repertoire_opendata.json:lobbying-facts-v5";
+    internal const string MappingVersion = "agora_repertoire_opendata.json:lobbying-facts-v6";
     private const string MappingRevisionMarker = ":lobbying-facts-v";
 
     internal static int MappingRevision(string version)
@@ -25,7 +25,7 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector)
         var rejected = 0;
 
         foreach (var declarations in snapshot.Organizations.GroupBy(
-            organization => OrganizationId(organization.IdentifierType, organization.Identifier), StringComparer.Ordinal))
+            organization => LobbyingConnector.OrganizationId(organization.IdentifierType, organization.Identifier), StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var first = declarations.First();
@@ -44,7 +44,7 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector)
         foreach (var organization in snapshot.Organizations)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var organizationId = OrganizationId(organization.IdentifierType, organization.Identifier);
+            var organizationId = LobbyingConnector.OrganizationId(organization.IdentifierType, organization.Identifier);
             foreach (var exercise in organization.Exercises)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -81,14 +81,14 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector)
             foreach (var client in organization.Clients)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var clientKey = OrganizationId(client.IdentifierType, client.Identifier);
+                var clientKey = LobbyingConnector.OrganizationId(client.IdentifierType, client.Identifier);
                 var mentionId = $"{organizationId}:client:{Uri.EscapeDataString(client.IdentifierType)}:{Uri.EscapeDataString(client.Identifier)}";
                 var clientEvidence = Evidence(mentionId, client.Locator, mentionId) with
                 {
                     WithdrawalAliases = organizationId == clientKey ? [organizationId] : [organizationId, clientKey]
                 };
                 observations.Add(new LobbyingClientObservation(clientEvidence, organizationId, client.IdentifierType,
-                    client.Identifier, client.Name, client.IsFormer));
+                    client.Identifier, client.Name, client.IsFormer, client.AddedAt, client.DeactivatedAt, client.CeasedOn));
                 received++;
             }
 
@@ -160,9 +160,6 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector)
             out var parsed) ? parsed : null;
 
     private static DateOnly? ToDate(DateTime? value) => value is { } time ? DateOnly.FromDateTime(time) : null;
-
-    private static string OrganizationId(string type, string identifier) =>
-        $"lobbying:org:{Uri.EscapeDataString(type)}:{Uri.EscapeDataString(identifier)}";
 
     private static string[] RegistryIdentifiers(LobbyingOrganization organization) => organization.IdentifierType switch
     {

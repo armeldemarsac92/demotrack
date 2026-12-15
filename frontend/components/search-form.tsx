@@ -30,6 +30,17 @@ const careerChoices = [
   ] },
 ] as const;
 
+const modeTerms: Record<OrganizationSearchMode, { label: string; placeholder: string }> = {
+  "lobbying-topic": {
+    label: "Rechercher un objet ou un domaine de représentation d’intérêts",
+    placeholder: "Un objet ou un domaine déclaré…",
+  },
+  "lobbying-client": {
+    label: "Rechercher un client déclaré par son nom",
+    placeholder: "Un nom de client déclaré…",
+  },
+};
+
 export function SearchForm({ q = "", kind, career, mode, organizationId, careerFilters, hero = false, scope, collaborationMode, textSource }: {
   q?: string; kind?: Kind; career?: Career; organizationId?: string; careerFilters?: CareerFilters; hero?: boolean;
   mode?: OrganizationSearchMode;
@@ -42,11 +53,11 @@ export function SearchForm({ q = "", kind, career, mode, organizationId, careerF
   const action = collaborations ? "/recherche/collaborations" : sharedEmployers ? "/recherche/employeurs-communs" : "/recherche";
   const label = collaborations ? "Rechercher un nom dans les collaborations"
     : sharedEmployers ? "Rechercher par nom d’employeur, SIREN ou nom de responsable public"
-    : mode ? "Rechercher un objet ou un domaine de représentation d’intérêts"
+    : mode ? modeTerms[mode].label
     : career ? "Rechercher une personne" : "Rechercher une personne ou une organisation";
   const placeholder = collaborations ? (collaborationMode ? "Un nom de collaborateur ou de parlementaire…" : "Un nom de collaborateur ou de député…")
     : sharedEmployers ? "Un employeur, un SIREN, un responsable public…"
-    : mode ? "Un objet ou un domaine déclaré…"
+    : mode ? modeTerms[mode].placeholder
     : career ? "Un nom de personne…" : hero ? "Un nom, une administration, un sigle…" : "Un nom, un sigle, un SIREN, un SIRET…";
 
   return (

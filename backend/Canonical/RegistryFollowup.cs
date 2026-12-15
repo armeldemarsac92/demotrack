@@ -39,7 +39,10 @@ internal static class RegistryFollowup
         try
         {
             if (job.Kind == "directory")
+            {
                 await connection.ExecuteAsync(Command("SELECT knowledge.request_legal_units(@Batch, NULL)", job));
+                await connection.ExecuteAsync(Command("SELECT knowledge.refresh_lobbying_client_relations(NULL)", job));
+            }
             else if (!await connection.ExecuteScalarAsync<bool>(Command(
                 "SELECT knowledge.recheck_registry_careers(@Batch)", job)) ||
                 !await connection.ExecuteScalarAsync<bool>(Command(

@@ -15,6 +15,12 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
     private const int MaxPublicationBytes = 8 * 1024 * 1024;
     private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
 
+    internal static string OrganizationId(string type, string identifier) =>
+        $"lobbying:org:{Uri.EscapeDataString(type)}:{Uri.EscapeDataString(identifier)}";
+
+    internal static string? VerifiedSiren(string type, string identifier) =>
+        type == "SIREN" && EntrepriseConnector.IsSiren(identifier) ? identifier : null;
+
     public async Task<LobbyingSnapshot> ReadAsync(CancellationToken cancellationToken, bool includeNamedRoles = false)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.download");
@@ -209,7 +215,17 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
 
     private static LobbyingClient ReadClient(JsonElement item, string locator) => new(
         RequireText(item, "typeIdentifiantNational"), RequireText(item, "identifiantNational"),
-        RequireText(item, "denomination"), ReadBoolean(item, "ancienClient"), locator);
+        RequireText(item, "denomination"), ReadBoolean(item, "ancienClient"), locator,
+        ReadClientTimestamp(item, "dateAjout"), ReadClientTimestamp(item, "dateDesactivation"),
+        DateOnly.TryParseExact(ReadClientDateText(item, "dateCessation"), "dd/MM/yyyy",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var ceasedOn) ? ceasedOn : null);
+
+    private static DateTime? ReadClientTimestamp(JsonElement item, string name) =>
+        DateTime.TryParseExact(ReadClientDateText(item, name), "dd-MM-yyyy HH:mm",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp) ? timestamp : null;
+
+    private static string? ReadClientDateText(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private static LobbyingExercise ReadExercise(JsonElement wrapper, string locator)
     {
@@ -279,7 +295,8 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
         ReadText(parent, name) ?? throw new InvalidDataException($"Le champ {name} du répertoire HATVP est manquant.");
 
     private static bool? ReadBoolean(JsonElement parent, string name) =>
-        parent.TryGetProperty(name, out var item) && item.ValueKind != JsonValueKind.Null ? item.GetBoolean() : null;
+        parent.TryGetProperty(name, out var item) && item.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? item.GetBoolean() : null;
 
     private static DateOnly ReadDate(JsonElement item, string name)
     {
@@ -308,7 +325,9 @@ internal enum LobbyingRoleKind { Management, Representation }
 internal sealed record LobbyingNamedRole(
     LobbyingRoleKind Kind, string? GivenName, string? FamilyName, string? Function, string? Honorific, string Locator);
 
-internal sealed record LobbyingClient(string IdentifierType, string Identifier, string Name, bool? IsFormer, string Locator);
+internal sealed record LobbyingClient(
+    string IdentifierType, string Identifier, string Name, bool? IsFormer, string Locator,
+    DateTime? AddedAt, DateTime? DeactivatedAt, DateOnly? CeasedOn);
 
 internal sealed record LobbyingExercise(
     long Identifier, DateOnly StartsAt, DateOnly EndsAt, string? PublishedAt, string? ExpenseBandEuro,

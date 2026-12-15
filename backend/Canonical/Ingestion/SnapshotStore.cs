@@ -481,7 +481,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 lobbying_client_identifier_type = client?.IdentifierType,
                 lobbying_client_identifier = client?.Identifier,
                 lobbying_client_name = client?.Name,
-                lobbying_former_client = client?.IsFormer
+                lobbying_former_client = client?.IsFormer,
+                lobbying_client_added_at = client?.AddedAt,
+                lobbying_client_deactivated_at = client?.DeactivatedAt,
+                lobbying_client_ceased_on = client?.CeasedOn
             };
         }), CompactRows);
 
@@ -554,7 +557,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 lobbying_exercise_id bigint, lobbying_activity_id text, lobbying_subject text, lobbying_domains text[],
                 lobbying_published_at timestamp, lobbying_publication_value text, lobbying_expense_band_euro text,
                 lobbying_actions jsonb, lobbying_client_identifier_type text, lobbying_client_identifier text,
-                lobbying_client_name text, lobbying_former_client boolean)
+                lobbying_client_name text, lobbying_former_client boolean, lobbying_client_added_at timestamp,
+                lobbying_client_deactivated_at timestamp, lobbying_client_ceased_on date)
         ), withdrawn AS (
             SELECT external_id, kind, source_entity_id
             FROM supplied
@@ -681,9 +685,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             WHERE kind = 'lobbying_activity'
         ), clients AS (
             INSERT INTO ingestion.lobbying_client_observation (
-                observation_id, batch_id, organization_key, identifier_type, identifier, client_name, is_former, search_text)
+                observation_id, batch_id, organization_key, identifier_type, identifier, client_name, is_former,
+                search_text, added_at, deactivated_at, ceased_on)
             SELECT observed.id, @BatchId, organization_key, lobbying_client_identifier_type, lobbying_client_identifier,
-                   lobbying_client_name, lobbying_former_client, normalized_label
+                   lobbying_client_name, lobbying_former_client, normalized_label, lobbying_client_added_at,
+                   lobbying_client_deactivated_at, lobbying_client_ceased_on
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'lobbying_client'
         )

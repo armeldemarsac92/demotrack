@@ -12,7 +12,7 @@ internal sealed partial class GraphStore
     {
         await WriteDocumentAsync(LobbyingSource, runId, document, token);
 
-        var declarants = organizations.GroupBy(entry => LobbyingImport.OrganizationId(entry.IdentifierType, entry.Identifier));
+        var declarants = organizations.GroupBy(entry => LobbyingConnector.OrganizationId(entry.IdentifierType, entry.Identifier));
         await WriteLobbyingRowsAsync(runId, document.Id,
             """
             MATCH (document:SourceDocument {id: $documentId})
@@ -28,11 +28,14 @@ internal sealed partial class GraphStore
 
         var clients = organizations.SelectMany(organization => organization.Clients.Select(client => new Dictionary<string, object?>
         {
-            ["declarantId"] = LobbyingImport.OrganizationId(organization.IdentifierType, organization.Identifier),
-            ["clientId"] = LobbyingImport.OrganizationId(client.IdentifierType, client.Identifier),
-            ["identifierType"] = client.IdentifierType, ["externalId"] = client.Identifier, ["name"] = client.Name,
-            ["siren"] = LobbyingImport.VerifiedSiren(client.IdentifierType, client.Identifier),
-            ["isFormer"] = client.IsFormer, ["locator"] = client.Locator
+            ["declarantId"] = LobbyingConnector.OrganizationId(organization.IdentifierType, organization.Identifier),
+            ["clientId"] = LobbyingConnector.OrganizationId(client.IdentifierType, client.Identifier),
+            ["identifierType"] = client.IdentifierType,
+            ["externalId"] = client.Identifier,
+            ["name"] = client.Name,
+            ["siren"] = LobbyingConnector.VerifiedSiren(client.IdentifierType, client.Identifier),
+            ["isFormer"] = client.IsFormer,
+            ["locator"] = client.Locator
         }));
         await WriteLobbyingRowsAsync(runId, document.Id,
             """
@@ -46,7 +49,7 @@ internal sealed partial class GraphStore
 
         var exercises = organizations.SelectMany(organization =>
         {
-            var organizationId = LobbyingImport.OrganizationId(organization.IdentifierType, organization.Identifier);
+            var organizationId = LobbyingConnector.OrganizationId(organization.IdentifierType, organization.Identifier);
             return organization.Exercises.Select(exercise => (OrganizationId: organizationId, Exercise: exercise));
         });
         await WriteLobbyingRowsAsync(runId, document.Id,
@@ -63,24 +66,32 @@ internal sealed partial class GraphStore
             """, exercises.Select(entry => new Dictionary<string, object?>
             {
                 ["id"] = ExerciseId(entry.OrganizationId, entry.Exercise.Identifier),
-                ["organizationId"] = entry.OrganizationId, ["externalId"] = entry.Exercise.Identifier,
+                ["organizationId"] = entry.OrganizationId,
+                ["externalId"] = entry.Exercise.Identifier,
                 ["startsAt"] = entry.Exercise.StartsAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 ["endsAt"] = entry.Exercise.EndsAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 ["publishedAt"] = PublicationDate(entry.Exercise.PublishedAt),
-                ["expenseBandEuro"] = entry.Exercise.ExpenseBandEuro, ["locator"] = entry.Exercise.Locator
+                ["expenseBandEuro"] = entry.Exercise.ExpenseBandEuro,
+                ["locator"] = entry.Exercise.Locator
             }), token);
 
         var activities = exercises.SelectMany(entry => entry.Exercise.Activities.Select(activity => new Dictionary<string, object?>
         {
             ["id"] = $"{entry.OrganizationId}:activity:{Uri.EscapeDataString(activity.Identifier)}",
-            ["externalId"] = activity.Identifier, ["organizationId"] = entry.OrganizationId,
+            ["externalId"] = activity.Identifier,
+            ["organizationId"] = entry.OrganizationId,
             ["exerciseId"] = ExerciseId(entry.OrganizationId, entry.Exercise.Identifier),
-            ["subject"] = activity.Subject, ["publishedAt"] = PublicationDate(activity.PublishedAt),
-            ["domains"] = activity.Domains, ["locator"] = activity.Locator,
+            ["subject"] = activity.Subject,
+            ["publishedAt"] = PublicationDate(activity.PublishedAt),
+            ["domains"] = activity.Domains,
+            ["locator"] = activity.Locator,
             ["actions"] = activity.Actions.Select(action => new Dictionary<string, object?>
             {
-                ["types"] = action.Types, ["publicOfficialCategories"] = action.PublicOfficialCategories,
-                ["decisionTypes"] = action.DecisionTypes, ["beneficiaries"] = action.Beneficiaries, ["locator"] = action.Locator
+                ["types"] = action.Types,
+                ["publicOfficialCategories"] = action.PublicOfficialCategories,
+                ["decisionTypes"] = action.DecisionTypes,
+                ["beneficiaries"] = action.Beneficiaries,
+                ["locator"] = action.Locator
             }).ToArray()
         }));
         await WriteLobbyingRowsAsync(runId, document.Id,
@@ -117,8 +128,11 @@ internal sealed partial class GraphStore
                 document.clients = clients, document.lobbyingLastModified = $lastModified
             """, new Dictionary<string, object?>
             {
-                ["declarants"] = coverage.Declarants, ["exercises"] = coverage.Exercises, ["activities"] = coverage.Activities,
-                ["clients"] = coverage.Clients, ["lastModified"] = coverage.LastModified
+                ["declarants"] = coverage.Declarants,
+                ["exercises"] = coverage.Exercises,
+                ["activities"] = coverage.Activities,
+                ["clients"] = coverage.Clients,
+                ["lastModified"] = coverage.LastModified
             }, token, LobbyingSource);
     }
 
@@ -140,8 +154,13 @@ internal sealed partial class GraphStore
         AcceptSnapshotAsync(LobbyingSource, runId, document, unchanged, now, document.PublishedAt, positions: 0,
             new Dictionary<string, object?>
             {
-                ["received"] = received, ["valid"] = coverage.Declarants, ["rejected"] = 0, ["duplicates"] = duplicates,
-                ["exercises"] = coverage.Exercises, ["activities"] = coverage.Activities, ["clients"] = coverage.Clients
+                ["received"] = received,
+                ["valid"] = coverage.Declarants,
+                ["rejected"] = 0,
+                ["duplicates"] = duplicates,
+                ["exercises"] = coverage.Exercises,
+                ["activities"] = coverage.Activities,
+                ["clients"] = coverage.Clients
             }, token, records: coverage.Declarants, exportLastModified: coverage.LastModified);
 
     public Task<Dictionary<string, object?>[]> LobbyingActivitiesAsync(string organizationId, int skip, int limit, CancellationToken token) =>
@@ -217,16 +236,20 @@ internal sealed partial class GraphStore
     private static Dictionary<string, object?> DeclarantRow(IGrouping<string, LobbyingOrganization> rows)
     {
         var first = rows.First();
-        var siren = LobbyingImport.VerifiedSiren(first.IdentifierType, first.Identifier);
+        var siren = LobbyingConnector.VerifiedSiren(first.IdentifierType, first.Identifier);
         var names = rows.Select(row => row.Name).Distinct(StringComparer.Ordinal).ToArray();
         var categories = rows.Select(row => row.Category).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
         return new Dictionary<string, object?>
         {
-            ["id"] = rows.Key, ["name"] = first.Name,
+            ["id"] = rows.Key,
+            ["name"] = first.Name,
             ["type"] = categories.Length == 1 ? categories[0] : "Représentant d’intérêts",
-            ["identifierType"] = first.IdentifierType, ["externalId"] = first.Identifier,
-            ["siren"] = siren, ["sectors"] = rows.SelectMany(row => row.Sectors).Distinct(StringComparer.Ordinal).ToArray(),
-            ["lobbyingCategories"] = categories, ["locators"] = rows.Select(row => row.Locator).ToArray(),
+            ["identifierType"] = first.IdentifierType,
+            ["externalId"] = first.Identifier,
+            ["siren"] = siren,
+            ["sectors"] = rows.SelectMany(row => row.Sectors).Distinct(StringComparer.Ordinal).ToArray(),
+            ["lobbyingCategories"] = categories,
+            ["locators"] = rows.Select(row => row.Locator).ToArray(),
             ["searchName"] = $"{string.Join(' ', names)} {siren}"
         };
     }

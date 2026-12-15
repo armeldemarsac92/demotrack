@@ -24,21 +24,21 @@ internal static class CanonicalSearch
         var page = query.Page ?? 1;
         var text = query.Q?.Trim() ?? "";
         var needle = ObservationNames.Normalize(text);
-        var lobbyingTopic = !legacy && query.Mode == "lobbying-topic";
+        var lobbyingMode = !legacy && query.Mode is ("lobbying-topic" or "lobbying-client");
         if (query.Q?.Length > 120 || text.Length > 0 && needle.Length == 0 ||
             query.Kind is not (null or "person" or "organization") ||
             query.Source is { } source && (source.Length is < 1 or > 80 ||
                 source.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-'))) ||
             size is < 1 or > 100 || page is < 1 or > 2000 ||
             query.After is not null && (legacy || query.Page is not null) ||
-            context.Request.Query.ContainsKey("mode") && !lobbyingTopic ||
-            lobbyingTopic && (query.Kind == "person" || query.Source is not null || query.Page is not null || query.PageSize is not null) ||
+            context.Request.Query.ContainsKey("mode") && !lobbyingMode ||
+            lobbyingMode && (query.Kind == "person" || query.Source is not null || query.Page is not null || query.PageSize is not null) ||
             context.Request.Query.Keys.Any(key => UnsupportedFilters.Contains(key, StringComparer.OrdinalIgnoreCase)))
             return Results.BadRequest(new { message = "Recherche ou type invalide." });
 
         var terms = needle.Length == 0 ? null :
             string.Join(" & ", needle.Split(' ').Distinct(StringComparer.Ordinal).Select(word => word + ":*"));
-        if (lobbyingTopic)
+        if (lobbyingMode)
             return await SearchLobbyingAsync(dataSource, query, terms, size, token);
 
         var number = text.Length is 9 or 14 && text.All(char.IsAsciiDigit) ? text : null;
@@ -88,7 +88,8 @@ internal static class CanonicalSearch
     private static async Task<IResult> SearchLobbyingAsync(NpgsqlDataSource dataSource, Query query, string? terms,
         int size, CancellationToken token)
     {
-        var rows = await CanonicalDirectoryReads.ReadRowsAsync<Match>(dataSource, TopicSql(terms is not null),
+        var rows = await CanonicalDirectoryReads.ReadRowsAsync<Match>(dataSource,
+            LobbyingSql(terms is not null, query.Mode == "lobbying-client"),
             new { terms, query.After, limit = size + 1 }, token);
         return SearchResults(rows.Take(size), rows.Count > size ? rows[size - 1].Id : null);
     }
@@ -114,7 +115,8 @@ internal static class CanonicalSearch
         string ProofKind, long EvidenceId, string AssertionKind, string ObservationKey, string Locator, string? ObservedOn,
         Array OtherReferences, string Producer, string Document, string DocumentUrl, string DocumentKey,
         string DocumentVersion, string DocumentSha256, string License, string? PublishedOn, DateTime CollectedAt,
-        string? Subtitle, string? RecordUrl, Array? Domains)
+        string? Subtitle, string? RecordUrl, Array? Domains, string? ClientIdentifierType,
+        string? ClientIdentifier, bool? FormerClient)
     {
         private string? Reference => CanonicalReads.Reference(ProofKind, Source, Revision, ObservationKey);
         public object Fact => new
@@ -139,6 +141,9 @@ internal static class CanonicalSearch
             CollectedAt,
             RecordUrl,
             Domains,
+            ClientIdentifierType,
+            ClientIdentifier,
+            FormerClient,
             sourceReference = Reference
         };
 
@@ -164,14 +169,21 @@ internal static class CanonicalSearch
         };
     }
 
-    private static string TopicSql(bool hasTerms)
+    private static string LobbyingSql(bool hasTerms, bool clients)
     {
+        var kind = clients ? CanonicalLobbyingReads.ClientKind : CanonicalLobbyingReads.ActivityKind;
+        var label = clients ? "client_name" : "subject";
+        var hitFields = clients
+            ? "NULL::text[] AS Domains, NULL::text AS PublishedOn, detail.identifier_type AS ClientIdentifierType, " +
+              "detail.identifier AS ClientIdentifier, detail.is_former AS FormerClient"
+            : "detail.domains, detail.published_at::date::text AS PublishedOn, NULL::text AS ClientIdentifierType, " +
+              "NULL::text AS ClientIdentifier, NULL::boolean AS FormerClient";
+        var observedOn = clients ? "proof.observed_on::text" : "NULL::text";
         // The text index narrows the registrant keys before we check visibility.
-        // Check the activity and its parent exercise before limiting the page.
-        var candidates = hasTerms ? """
+        var candidates = hasTerms ? $$"""
             candidates AS MATERIALIZED (
                 SELECT DISTINCT detail.batch_id, detail.organization_key
-                FROM ingestion.lobbying_activity_observation AS detail
+                FROM ingestion.{{kind}}_observation AS detail
                 WHERE detail.search_vector @@ to_tsquery('simple', @terms)
                   AND detail.batch_id = (
                       SELECT batch.id
@@ -182,7 +194,7 @@ internal static class CanonicalSearch
             ),
             """ : "";
         var onlyMatching = hasTerms ? "JOIN candidates USING (batch_id, organization_key)" : "";
-        var matchingActivity = hasTerms ? "AND activity.search_vector @@ to_tsquery('simple', @terms)" : "";
+        var matchingDetail = hasTerms ? "AND detail.search_vector @@ to_tsquery('simple', @terms)" : "";
         return $$"""
             WITH {{candidates}} page AS MATERIALIZED (
                 SELECT registrant.organization_id AS id, registrant.source, registrant.revision, registrant.document_id,
@@ -190,25 +202,26 @@ internal static class CanonicalSearch
                 FROM read_model.lobbying_registrant AS registrant
                 {{onlyMatching}}
                 CROSS JOIN LATERAL (
-                    SELECT activity.observation_id, activity.external_id, activity.locator, activity.assertion_kind,
-                           activity.subject, activity.domains, activity.published_at
-                    FROM read_model.lobbying_activity AS activity
-                    WHERE activity.organization_id = registrant.organization_id
-                      AND (activity.batch_id, activity.organization_key) = (registrant.batch_id, registrant.organization_key)
-                      {{matchingActivity}}
-                    ORDER BY activity.observation_id LIMIT 1
+                    SELECT detail.observation_id, detail.external_id, detail.locator, detail.assertion_kind,
+                           detail.{{label}} AS Label, {{hitFields}}
+                    FROM read_model.{{kind}} AS detail
+                    WHERE detail.organization_id = registrant.organization_id
+                      AND (detail.batch_id, detail.organization_key) = (registrant.batch_id, registrant.organization_key)
+                      {{matchingDetail}}
+                    ORDER BY detail.observation_id LIMIT 1
                 ) AS hit
                 WHERE @after::uuid IS NULL OR registrant.organization_id > @after
                 ORDER BY registrant.organization_id LIMIT @limit
             )
-            SELECT page.id, identity.kind, identity.display_name AS Name, page.subject AS Label, page.source, page.revision,
-                   '{{CanonicalLobbyingReads.ActivityKind}}' AS ProofKind, page.observation_id AS EvidenceId,
+            SELECT page.id, identity.kind, identity.display_name AS Name, page.Label, page.source, page.revision,
+                   '{{kind}}' AS ProofKind, page.observation_id AS EvidenceId,
                    page.assertion_kind AS AssertionKind, page.external_id AS ObservationKey,
-                   page.locator, NULL::text AS ObservedOn, proof.document_references AS OtherReferences,
+                   page.locator, {{observedOn}} AS ObservedOn, proof.document_references AS OtherReferences,
                    document.producer, document.title AS Document, document.url AS DocumentUrl,
                    document.external_id AS DocumentKey, document.version AS DocumentVersion, document.sha256 AS DocumentSha256,
-                   document.license, page.published_at::date::text AS PublishedOn, document.collected_at AS CollectedAt,
-                   NULL::text AS Subtitle, NULL::text AS RecordUrl, page.domains
+                   document.license, page.PublishedOn, document.collected_at AS CollectedAt,
+                   NULL::text AS Subtitle, NULL::text AS RecordUrl, page.domains,
+                   page.ClientIdentifierType, page.ClientIdentifier, page.FormerClient
             FROM page
             JOIN read_model.projected_identity AS identity ON identity.entity_id = page.id
             JOIN ingestion.observation AS proof ON proof.id = page.observation_id
@@ -322,7 +335,8 @@ internal static class CanonicalSearch
                     WHEN @legacy THEN coalesce(role.title, read_model.directory_decision_subtitle(page.matched)) END AS Subtitle,
                CASE WHEN organization.organization_kind IN ('administrative_service', 'directory_group')
                     AND cardinality(proof.document_references) = 1 THEN proof.document_references[1] END AS RecordUrl,
-               NULL::text[] AS Domains
+               NULL::text[] AS Domains, NULL::text AS ClientIdentifierType, NULL::text AS ClientIdentifier,
+               NULL::boolean AS FormerClient
         FROM page
         JOIN read_model.projected_identity AS entry ON entry.entity_id = page.matched
         LEFT JOIN LATERAL (

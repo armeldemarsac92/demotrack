@@ -30,13 +30,13 @@ public sealed class LegalUnitTests
                 new("service", "ligne 1", "official_record", null, []), "service", "Bureau",
                 "administrative_service", "public", null, [], references);
 
-            async Task<Guid> Publish(string source, int day, string url, OrganizationObservation entry, string scope = "")
+            async Task<Guid> Publish(string source, int day, string url, OrganizationObservation entry, string scope = "", params Observation[] additional)
             {
                 var document = new ObservationDocument(source, $"v{day}", "Test", "Annuaire", url, "Test",
                     DateTimeOffset.UtcNow, new DateOnly(2026, 1, day), new string((char)('a' + day), 64));
                 await using var tx = await db.BeginTransactionAsync();
                 var edition = await SnapshotStore.AcceptAsync(db, tx,
-                    new(source, document, [entry], 1, 0, new Dictionary<string, int>()),
+                    new(source, document, [entry, .. additional], 1 + additional.Length, 0, new Dictionary<string, int>()),
                     scope, null, default);
                 var batch = edition.BatchId!.Value;
                 if (scope.Length > 0)
@@ -62,9 +62,12 @@ public sealed class LegalUnitTests
             }
 
             var service = await Directory(1, $"siren:{siren}");
+            const string client = registrant + ":client:SIREN:" + other;
             var alias = await Publish("lobbying", 1, "https://www.hatvp.fr/agora/opendata/agora_repertoire_opendata.json",
-                new(new(registrant, "$.publications[0]", "declaration", null, []), registrant,
-                    "Atelier déclaré", "registered_interest_organization", "unknown", null, [], [$"siren:{siren}"]));
+                new(new(registrant, "$.publications[0]", "declaration", null, [], SourceRecordId: registrant), registrant,
+                    "Atelier déclaré", "registered_interest_organization", "unknown", null, [], [$"siren:{siren}"]), "",
+                new LobbyingClientObservation(new(client, "$.publications[0].clients[0]", "declaration", null, [],
+                    SourceRecordId: client), registrant, "SIREN", other, "Mandant", null, null, null, null));
             async Task<int> ActiveRegisters(string key) => await db.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM knowledge.reconciliation_candidates('public', 'organization',
                     ARRAY[ROW('register', 'siren:' || @key)::knowledge.reconciliation_block_key])
@@ -125,10 +128,15 @@ public sealed class LegalUnitTests
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(direct + other)).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.organization_registration"));
+            var clients = $"/api/canonical/entities/{alias}/lobbying?view=clients";
+            async Task<JsonElement> Client() =>
+                Assert.Single((await http.GetFromJsonAsync<JsonElement>(clients)).GetProperty("items").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, (await Client()).GetProperty("clientOrganizationId").ValueKind);
             var conflict = await http.GetFromJsonAsync<JsonElement>(neighbors);
             Assert.Empty(conflict.GetProperty("items").EnumerateArray());
             await store.WithdrawAsync("contested", "observation", "other", default);
             Assert.Equal(1, await ActiveRegisters(other));
+            Assert.Equal(nextUnit, (await Client()).GetProperty("clientOrganizationId").GetGuid());
             var corrected = await http.GetFromJsonAsync<JsonElement>(Path(service));
             Assert.Equal(nextUnit, corrected.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
             var updated = await http.GetFromJsonAsync<JsonElement>(neighbors);
