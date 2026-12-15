@@ -40,6 +40,12 @@ internal static class HatvpDeclarationFields
         if (result.Outcome is not ("accepted" or "unchanged"))
             return result;
 
+        // Identical bytes confirm the acquisition without changing acceptance or emitting another batch.
+        await db.ExecuteAsync(new CommandDefinition("""
+            UPDATE ingestion.batch SET last_confirmed_at = @CollectedAt
+            WHERE id = @BatchId AND greatest(accepted_at, last_confirmed_at) < @CollectedAt
+            """, new { result.BatchId, snapshot.Document.CollectedAt }, tx, cancellationToken: token));
+
         if (approval is not null)
         {
             var fields = Select(xml, approval);

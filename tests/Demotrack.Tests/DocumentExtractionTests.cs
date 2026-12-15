@@ -328,48 +328,14 @@ public sealed class DocumentExtractionTests
             var title = parliamentary ? "Collaboratrice parlementaire" : "Direction technique";
             var employer = parliamentary ? "Alix Sureau-Exemple" : "Atelier fictif";
             var section = parliamentary ? "activProfCinqDerniereDto" : "participationDirigeantDto";
-            const string givenName = "Alix";
-            const string familyName = "Fictivel";
             var token = CancellationToken.None;
             var dates = start is null ? "" : $"<dateDebut>{start}</dateDebut><dateFin>{end}</dateFin>";
             var row = parliamentary
                 ? $"<items><employeur>{employer}</employeur><description>{title}</description>{dates}</items>"
                 : $"<items><nomSociete>{employer}</nomSociete><activite>{title}</activite>{dates}</items>";
-            string Filing(int id) => $"""
-                <declaration><uuid>00000000-0000-4000-8000-{id:D12}</uuid><declarationVersion>1</declarationVersion>
-                  <dateDepot>01/02/2025</dateDepot>
-                  <general><typeDeclaration><id>DIA</id></typeDeclaration>
-                    <declarant><prenom>{givenName}</prenom><nom>{familyName}</nom></declarant></general>
-                  {(id == 1 ? $"<{section}><items>{row}{row}</items></{section}>" : "")}
-                </declaration>
-                """;
-            var reply = new Reply
-            {
-                Xml = $"<declarations>{string.Concat(Enumerable.Range(1, 1001).Select(Filing))}</declarations>"
-            };
-            var raw = new RawFact(title, [new(1, title)]);
-            reply.Answers.Enqueue(JsonSerializer.Serialize(raw));
-            reply.Answers.Enqueue(JsonSerializer.Serialize(new NormalizedFact(1, "exercice", "affirme", Fonction: title), JsonSerializerOptions.Web));
-            reply.Answers.Enqueue(JsonSerializer.Serialize(new PositionReview(title, null, null, null, true, true, raw.Citations),
-                JsonSerializerOptions.Web));
+            var reply = new Reply { Xml = DeclarationXml(section, row + row) };
             using var provider = new HttpClient(reply, disposeHandler: false);
-            var luna = new LunaResponses(provider, "test", "qualification", false);
-            var builder = WebApplication.CreateSlimBuilder();
-            builder.Logging.SetMinimumLevel(LogLevel.Error);
-            builder.Services.AddSingleton(dataSource);
-            builder.Services.AddSingleton<CanonicalReads>();
-            builder.Services.AddHttpClient(source).ConfigurePrimaryHttpMessageHandler(() => reply);
-            builder.Services.AddSingleton(TimeProvider.System);
-            builder.Services.AddSingleton<HatvpConnector>();
-            builder.Services.AddSingleton(new DocumentExtraction(dataSource, luna));
-            const string grant = HatvpDeclarationFields.Authorizations + ":0:";
-            builder.Configuration[grant + "AllEditions"] = "true";
-            builder.Configuration[grant + "Reference"] = "qualification";
-            builder.Configuration[grant + "Destination"] = luna.Destination;
-            builder.Configuration[grant + "MayPublish"] = "true";
-            builder.Configuration[grant + "Sections:0:Section"] = section;
-            builder.Configuration[grant + "Sections:0:IncludeOrganization"] = "true";
-            await using var app = builder.Build();
+            await using var app = DeclarationReader(dataSource, provider, reply, title, section, TimeProvider.System);
             CanonicalReads.MapCanonicalReads(app);
             app.Urls.Add("http://127.0.0.1:0");
 
@@ -477,7 +443,7 @@ public sealed class DocumentExtractionTests
             if (parliamentary)
             {
                 // The next export changes only a neighbouring filing. The XML proof remains the original one.
-                reply.Xml = reply.Xml!.Replace(Filing(2), Filing(1002), StringComparison.Ordinal);
+                reply.Xml = DeclarationXml(section, row + row, 1002);
                 reply.Modified = DateTimeOffset.UtcNow;
                 var refreshed = await HatvpDeclarationFields.ImportAsync(app.Services, token);
                 Assert.Equal("accepted", refreshed.Outcome);
@@ -489,6 +455,116 @@ public sealed class DocumentExtractionTests
                 Assert.Empty(await db.QueryAsync<long>("SELECT edge_id FROM read_model.declared_employment_graph_edge"));
             }
         });
+
+    private sealed class CollectionClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [PostgreSqlFact]
+    public Task LocalPollsAndRestartsKeepTheLastSuccessfulXmlCheck() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string title = "Direction technique";
+            const string section = "participationDirigeantDto";
+            const string row = "<items><nomSociete>Atelier fictif</nomSociete><activite>" + title + "</activite></items>";
+            var reply = new Reply { Xml = DeclarationXml(section, row) };
+            var clock = new CollectionClock();
+            using var provider = new HttpClient(reply, disposeHandler: false);
+            await using var app = DeclarationReader(dataSource, provider, reply, title, section, clock);
+            var schedule = new CanonicalWorker.CollectionSchedule(HatvpConnector.Source, HatvpObservations.MappingVersion, TimeSpan.FromDays(1));
+            async Task<TimeSpan> PollAsync()
+            {
+                // Restart the worker between polls. Only PostgreSQL carries the acquisition deadline.
+                using var worker = new CanonicalWorker.SnapshotCollection([schedule], app.Services, dataSource, clock,
+                    app.Services.GetRequiredService<ILogger<CanonicalWorker.SnapshotCollection>>());
+                return await worker.RunOnceAsync(schedule, default);
+            }
+
+            Assert.Equal(TimeSpan.FromSeconds(15), await PollAsync());
+            var (batch, accepted) = await db.QuerySingleAsync<(Guid, DateTime)>("SELECT id, accepted_at FROM ingestion.batch");
+            var first = new DateTimeOffset(accepted, TimeSpan.Zero);
+            clock.Now = first.AddDays(1);
+            Assert.Equal(TimeSpan.FromSeconds(15), await PollAsync());
+            clock.Now = clock.Now.AddSeconds(15);
+            Assert.Equal(TimeSpan.FromSeconds(15), await PollAsync());
+            Assert.Equal(2, reply.Downloads);
+
+            await new IdentityProjection(dataSource).ProjectAsync(ObservationBatchAccepted.Create(batch, schedule.Source, 1), default);
+            await db.ExecuteAsync("""
+                INSERT INTO knowledge.document_analysis_daily_budget (budget_day, reserved_usd)
+                VALUES ((now() AT TIME ZONE 'Europe/Paris')::date, @limit)
+                """, new { limit = OpenAiBudget.DailyLimitUsd });
+            Assert.Equal(TimeSpan.FromMinutes(15), await PollAsync());
+            Assert.Equal(0, reply.Calls);
+            await db.ExecuteAsync("UPDATE knowledge.document_analysis_daily_budget SET reserved_usd = 0");
+            clock.Now = clock.Now.AddMinutes(15);
+            Assert.Equal(TimeSpan.FromMinutes(15), await PollAsync());
+            Assert.Equal(3, reply.Calls);
+            Assert.Equal(2, reply.Downloads);
+
+            clock.Now = first.AddDays(2);
+            await PollAsync();
+            clock.Now = clock.Now.AddMinutes(15);
+            await PollAsync();
+            Assert.Equal(3, reply.Downloads);
+            Assert.Equal(3, reply.Calls);
+            Assert.Equal(accepted, await db.QuerySingleAsync<DateTime>("SELECT accepted_at FROM ingestion.batch WHERE publication_scope = ''"));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support"));
+
+            clock.Now = first.AddDays(3);
+            reply.Xml = "<declarations/>";
+            await Assert.ThrowsAsync<InvalidDataException>(PollAsync);
+            clock.Now = clock.Now.AddMinutes(15);
+            reply.Xml = DeclarationXml(section, row, 1002);
+            reply.Modified = clock.Now;
+            Assert.Equal(TimeSpan.FromSeconds(15), await PollAsync());
+            clock.Now = clock.Now.AddSeconds(15);
+            await PollAsync();
+            Assert.Equal(5, reply.Downloads);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch WHERE publication_scope = ''"));
+        });
+
+    private static string DeclarationXml(string section, string rows, int secondId = 2)
+    {
+        string Filing(int id) => $"""
+            <declaration><uuid>00000000-0000-4000-8000-{(id == 2 ? secondId : id):D12}</uuid><declarationVersion>1</declarationVersion>
+              <dateDepot>01/02/2025</dateDepot>
+              <general><typeDeclaration><id>DIA</id></typeDeclaration>
+                <declarant><prenom>Alix</prenom><nom>Fictivel</nom></declarant></general>
+              {(id == 1 ? $"<{section}><items>{rows}</items></{section}>" : "")}
+            </declaration>
+            """;
+        return $"<declarations>{string.Concat(Enumerable.Range(1, 1001).Select(Filing))}</declarations>";
+    }
+
+    private static WebApplication DeclarationReader(Npgsql.NpgsqlDataSource dataSource, HttpClient provider, Reply reply,
+        string title, string section, TimeProvider clock)
+    {
+        var raw = new RawFact(title, [new(1, title)]);
+        reply.Answers.Enqueue(JsonSerializer.Serialize(raw));
+        reply.Answers.Enqueue(JsonSerializer.Serialize(new NormalizedFact(1, "exercice", "affirme", Fonction: title), JsonSerializerOptions.Web));
+        reply.Answers.Enqueue(JsonSerializer.Serialize(new PositionReview(title, null, null, null, true, true, raw.Citations),
+            JsonSerializerOptions.Web));
+        var luna = new LunaResponses(provider, "test", "qualification", false);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.Services.AddSingleton(dataSource);
+        builder.Services.AddSingleton<CanonicalReads>();
+        builder.Services.AddHttpClient(HatvpConnector.Source).ConfigurePrimaryHttpMessageHandler(() => reply);
+        builder.Services.AddSingleton(clock);
+        builder.Services.AddSingleton<HatvpConnector>();
+        builder.Services.AddSingleton(new DocumentExtraction(dataSource, luna));
+        const string grant = HatvpDeclarationFields.Authorizations + ":0:";
+        builder.Configuration[grant + "AllEditions"] = "true";
+        builder.Configuration[grant + "Reference"] = "qualification";
+        builder.Configuration[grant + "Destination"] = luna.Destination;
+        builder.Configuration[grant + "MayPublish"] = "true";
+        builder.Configuration[grant + "Sections:0:Section"] = section;
+        builder.Configuration[grant + "Sections:0:IncludeOrganization"] = "true";
+        return builder.Build();
+    }
 
     private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key,
         string[]? passages = null, string[]? aliases = null)
@@ -531,11 +607,15 @@ public sealed class DocumentExtractionTests
         public Queue<string> Answers { get; } = new();
         public bool Limited { get; init; }
         public int Calls { get; private set; }
+        public int Downloads { get; private set; }
         public Func<Task>? BeforeReply { get; set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (Xml is not null && request.Method == HttpMethod.Get)
+            {
+                Downloads++;
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Xml) { Headers = { LastModified = Modified } } };
+            }
             Calls++;
             if (Limited)
                 return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(5)) } };

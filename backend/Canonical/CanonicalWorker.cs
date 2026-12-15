@@ -106,9 +106,9 @@ internal static class CanonicalWorker
         return 0;
     }
 
-    private sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval);
+    internal sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval);
 
-    private sealed class SnapshotCollection(CollectionSchedule[] schedules, IServiceProvider services, NpgsqlDataSource dataSource,
+    internal sealed class SnapshotCollection(CollectionSchedule[] schedules, IServiceProvider services, NpgsqlDataSource dataSource,
         TimeProvider clock, ILogger<SnapshotCollection> logger) : BackgroundService
     {
         private static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(15);
@@ -126,17 +126,7 @@ internal static class CanonicalWorker
                 var delay = RetryInterval;
                 try
                 {
-                    delay = await CollectAsync(schedule, stoppingToken);
-                    if (schedule.Source == HatvpConnector.Source &&
-                        services.GetRequiredService<IConfiguration>().GetSection(HatvpDeclarationFields.Authorizations).Exists())
-                    {
-                        var outcome = await HatvpDeclarationFields.EnrichAsync(services, stoppingToken);
-                        logger.LogInformation("Lecture HATVP {Outcome}", outcome);
-                        // Poll the local receipt and deferred work without fetching the XML again.
-                        var next = outcome == "waiting" ? TimeSpan.FromSeconds(15) : RetryInterval;
-                        if (next < delay)
-                            delay = next;
-                    }
+                    delay = await RunOnceAsync(schedule, stoppingToken);
                 }
                 catch (HatvpRateLimitedException error) when (!stoppingToken.IsCancellationRequested)
                 {
@@ -149,6 +139,19 @@ internal static class CanonicalWorker
                 }
                 await Task.Delay(delay, clock, stoppingToken);
             }
+        }
+
+        internal async Task<TimeSpan> RunOnceAsync(CollectionSchedule schedule, CancellationToken token)
+        {
+            var delay = await CollectAsync(schedule, token);
+            if (schedule.Source != HatvpConnector.Source ||
+                !services.GetRequiredService<IConfiguration>().GetSection(HatvpDeclarationFields.Authorizations).Exists())
+                return delay;
+
+            var outcome = await HatvpDeclarationFields.EnrichAsync(services, token);
+            logger.LogInformation("Lecture HATVP {Outcome}", outcome);
+            var poll = outcome == "waiting" ? TimeSpan.FromSeconds(15) : RetryInterval;
+            return poll < delay ? poll : delay;
         }
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
@@ -175,7 +178,7 @@ internal static class CanonicalWorker
                 (schedule.Source != AmendmentsConnector.SenatSource ||
                  current.Version.EndsWith(ParliamentAmendments.SenatVersionSuffix, StringComparison.Ordinal)))
             {
-                var untilDue = current.AcceptedAt + schedule.Interval - clock.GetUtcNow().UtcDateTime;
+                var untilDue = current.LastAcquisition + schedule.Interval - clock.GetUtcNow().UtcDateTime;
                 if (untilDue > TimeSpan.Zero)
                     return untilDue;
 
@@ -222,7 +225,7 @@ internal static class CanonicalWorker
         {
             await using var connection = await dataSource.OpenConnectionAsync(token);
             return await connection.QuerySingleOrDefaultAsync<Edition>(new CommandDefinition("""
-                SELECT document.version AS "Version", batch.accepted_at AS "AcceptedAt",
+                SELECT document.version AS "Version", greatest(batch.accepted_at, batch.last_confirmed_at) AS "LastAcquisition",
                        document.provider_updated_at AS "ProviderUpdatedAt",
                        EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id) AS "Withdrawn"
                 FROM ingestion.batch AS batch
@@ -232,6 +235,6 @@ internal static class CanonicalWorker
                 """, new { source, scope }, cancellationToken: token));
         }
 
-        private sealed record Edition(string Version, DateTime AcceptedAt, DateTime? ProviderUpdatedAt, bool Withdrawn);
+        private sealed record Edition(string Version, DateTime LastAcquisition, DateTime? ProviderUpdatedAt, bool Withdrawn);
     }
 }
