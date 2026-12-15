@@ -358,6 +358,7 @@ h3, h4 { line-height: 1.28; }
   content: "";
 }
 .timeline h3 { margin-block: 7px; font-size: 1.17rem; }
+.timeline .interest-title { margin-block: 7px; font: 700 1.17rem/1.28 var(--sans); white-space: pre-wrap; }
 .position-tags { display: flex; gap: 5px; flex-wrap: wrap; }
 .tag { display: inline-block; padding: 2px 8px; border-radius: 14px; color: #234b36; background: var(--soft); font-size: .77rem; font-weight: 650; }
 .position-dates { display: flex; flex-wrap: wrap; gap: 9px 25px; padding-block: 11px; }

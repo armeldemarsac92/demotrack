@@ -2,6 +2,8 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { CanonicalDeclarations } from "@/components/canonical-declarations";
 import { CanonicalFunctions } from "@/components/canonical-functions";
+import { CanonicalInterestsPreview, declaredInterestsTitle } from "@/components/canonical-interests";
+import { readCanonicalInterests } from "@/lib/canonical-interests";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
 import { type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
@@ -48,13 +50,15 @@ export default async function PersonPage({ params, searchParams }: Props) {
     const person = result.canonical;
     const path = entityPath(person);
     const query = await searchParams;
+    const interests = await readCanonicalInterests(person.id, undefined, 3).catch(() => null);
     const positionsAfter = readPositionCursor(query);
     const declarationsAfter = readPositionCursor({ after: query.declarationsAfter });
     return (
       <div className="frame standard-page">
         <ProfileHeader entity={person} />
-        <nav className="filters" aria-label="Activité parlementaire">
+        <nav className="filters" aria-label="Données de la fiche">
           <Link className="filter" href={`${path}/collaborations`} prefetch={false}>Collaborations parlementaires</Link>
+          {!!interests?.items.length && <Link className="filter" href={`${path}/interets`} prefetch={false}>{declaredInterestsTitle}</Link>}
           <Link className="filter" href={`${path}/votes`} prefetch={false}>Votes nominatifs</Link>
           <Link className="filter" href={`${path}/amendements`} prefetch={false}>Amendements signés</Link>
         </nav>
@@ -66,6 +70,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
               <CanonicalFunctions entity={person} path={path} after={positionsAfter} query={{ declarationsAfter }} />
             </section>
             <CanonicalDeclarations id={person.id} path={path} after={declarationsAfter} positionsAfter={positionsAfter} />
+            {!!interests?.items.length && <CanonicalInterestsPreview items={interests.items} path={path} />}
           </div>
           <CanonicalProfileSource entity={person} />
         </div>

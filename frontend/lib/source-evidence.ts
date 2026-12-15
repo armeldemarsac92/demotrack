@@ -20,3 +20,51 @@ export function sourcePermalink({ id, publicReference }: Pick<Evidence, "id" | "
   const allowed = id.startsWith("pg1:") ? publicReference === true : publicReference !== false;
   return allowed ? sourcePath(id) : null;
 }
+
+export type CanonicalFact = {
+  evidenceId: number;
+  source: string;
+  revision: number;
+  assertionKind: string;
+  observationKey: string;
+  locator: string | null;
+  observedOn?: string | null;
+  otherReferences: string[] | null;
+  producer: string;
+  document: string;
+  documentUrl: string;
+  documentKey: string;
+  documentVersion: string;
+  license: string;
+  publishedOn?: string | null;
+  collectedAt: string;
+  recordUrl?: string | null;
+  sourceReference?: string | null;
+};
+
+const assertionNatures: Record<string, string> = {
+  official_record: "administrative", official_decision: "official-act", assertion: "observation",
+};
+
+export function canonicalEvidence(fact: CanonicalFact): Evidence {
+  const reference = fact.sourceReference?.startsWith("pg1:") ? readSourceSegment(fact.sourceReference)?.id : undefined;
+  return {
+    id: reference ?? String(fact.evidenceId),
+    publicReference: !!reference,
+    title: fact.document,
+    producer: fact.producer,
+    dataset: fact.source,
+    externalId: fact.documentKey,
+    observationKey: fact.observationKey,
+    locator: fact.locator,
+    observedAt: fact.observedOn,
+    publishedAt: fact.publishedOn,
+    recordUrl: fact.recordUrl,
+    references: fact.recordUrl ? [] : fact.otherReferences,
+    url: fact.documentUrl,
+    version: fact.documentVersion,
+    license: fact.license,
+    nature: assertionNatures[fact.assertionKind] ?? fact.assertionKind,
+    collectedAt: fact.collectedAt,
+  };
+}

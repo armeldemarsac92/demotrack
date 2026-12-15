@@ -1,16 +1,20 @@
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 
 namespace Demotrack.Ingestion;
 
-internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider clock)
+internal sealed partial class HatvpConnector(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "hatvp";
     public const string ExportUrl = "https://www.hatvp.fr/livraison/merge/declarations.xml";
     private const int MaxAttempts = 3;
     private const int MaxExportBytes = 256 * 1024 * 1024;
+    private const string IntegerFormat = @"(?:[0-9]+|[0-9]{1,3}(?:[ \u00A0\u202F][0-9]{3})+)";
+    private const string QuantityFormat = IntegerFormat + @"(?:[.,][0-9]+)?";
     private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
 
     public async Task<HatvpSnapshot> ReadAsync(CancellationToken cancellationToken)
@@ -172,7 +176,9 @@ internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider cl
 
     private static bool SameDeclaration(HatvpDeclaration first, HatvpDeclaration second) =>
         DeclarationValues(first).SequenceEqual(DeclarationValues(second))
-        && first.Activities.Select(ActivityValues).SequenceEqual(second.Activities.Select(ActivityValues));
+        && first.Activities.Select(ActivityValues).SequenceEqual(second.Activities.Select(ActivityValues))
+        && first.FinancialParticipations.Select(ParticipationValues)
+            .SequenceEqual(second.FinancialParticipations.Select(ParticipationValues));
 
     private static string?[] DeclarationValues(HatvpDeclaration declaration) =>
     [
@@ -189,12 +195,18 @@ internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider cl
         (activity.Kind, activity.Title?.Value, activity.Organization?.Value,
             activity.StartsAt?.SourceText, activity.EndsAt?.SourceText, activity.Retained?.Value);
 
+    private static (string Issuer, decimal? CapitalPercentage, decimal? ShareCount, decimal? ValuationEuro)
+        ParticipationValues(HatvpFinancialParticipation participation) =>
+        (participation.Issuer.Value, participation.CapitalPercentage, participation.ShareCount, participation.ValuationEuro);
+
     private static async Task<(string? Type, HatvpDeclaration? Declaration)> ReadDeclarationAsync(
         XmlReader declaration, int index)
     {
         var locator = $"/declarations/declaration[{index}]";
         var fields = new Dictionary<string, HatvpField>(StringComparer.Ordinal);
         var activities = new List<HatvpActivity>();
+        IReadOnlyList<HatvpFinancialParticipation>? financialParticipations = null;
+        string? financialError = null;
         await foreach (var child in ChildrenAsync(declaration))
         {
             if (child.NamespaceURI.Length != 0)
@@ -220,6 +232,18 @@ internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider cl
                 case "participationDirigeantDto":
                     await ReadActivitiesAsync(child, activities, locator, "management", "nomSociete", "activite");
                     break;
+                case "participationFinanciereDto" when fields.GetValueOrDefault("typeDeclaration/id")?.Value
+                    is null or "DI" or "DIA":
+                    if (financialParticipations is null)
+                    {
+                        (financialParticipations, financialError) = await ReadFinancialParticipationsAsync(
+                            child, $"{locator}/participationFinanciereDto");
+                    }
+                    else
+                    {
+                        financialError = "L’export HATVP contient une rubrique de participations financières en double.";
+                    }
+                    break;
                 case "mandatElectifDto":
                     await ReadActivitiesAsync(child, activities, locator, "elected_mandate", null, "descriptionMandat");
                     break;
@@ -236,6 +260,12 @@ internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider cl
             return (type?.Value, null);
         }
 
+        // The declaration type may follow its financial section in the export.
+        if (financialError is not null)
+        {
+            throw new InvalidDataException(financialError);
+        }
+
         return (type.Value, new HatvpDeclaration(
             uuid, version, type, fields.GetValueOrDefault("typeDeclaration/label"),
             ParseDate(fields.GetValueOrDefault("dateDepot")), givenName, familyName,
@@ -244,7 +274,10 @@ internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider cl
             fields.GetValueOrDefault("organe/labelOrgane"), fields.GetValueOrDefault("organe/codeOrgane"),
             fields.GetValueOrDefault("qualiteMandat/labelOrgane"),
             ParseDate(fields.GetValueOrDefault("dateDebutMandat")),
-            ParseDate(fields.GetValueOrDefault("dateFinMandat")), locator, activities));
+            ParseDate(fields.GetValueOrDefault("dateFinMandat")), locator, activities)
+        {
+            FinancialParticipations = financialParticipations ?? []
+        });
     }
 
     private static async Task ReadGeneralAsync(
@@ -332,6 +365,168 @@ internal sealed class HatvpConnector(IHttpClientFactory clients, TimeProvider cl
             }
         }
     }
+
+    private static async Task<(IReadOnlyList<HatvpFinancialParticipation> Rows, string? Error)>
+        ReadFinancialParticipationsAsync(XmlReader section, string sectionLocator)
+    {
+        const string unexpectedStructure = "La structure de la rubrique des participations financières HATVP a changé.";
+        var participations = new List<HatvpFinancialParticipation>();
+        string? empty = null;
+        var invalidEmpty = false;
+        string? error = null;
+        var groupIndex = 0;
+        await foreach (var group in ChildrenAsync(section))
+        {
+            if (IsElement(group, "neant"))
+            {
+                var value = await ReadLeafTextAsync(group);
+                invalidEmpty |= empty is not null || value is not ("" or "false" or "0" or "true" or "1");
+                empty = value;
+                continue;
+            }
+
+            if (error is not null || empty is "true" or "1")
+            {
+                continue;
+            }
+
+            if (!IsElement(group, "items"))
+            {
+                error = unexpectedStructure;
+                continue;
+            }
+
+            var groupLocator = $"{sectionLocator}/items[{++groupIndex}]";
+            var itemIndex = 0;
+            await foreach (var item in ChildrenAsync(group))
+            {
+                if (error is not null)
+                {
+                    continue;
+                }
+
+                if (!IsElement(item, "items"))
+                {
+                    error = unexpectedStructure;
+                    continue;
+                }
+
+                var locator = $"{groupLocator}/items[{++itemIndex}]";
+                var fields = new Dictionary<string, HatvpField>(StringComparer.Ordinal);
+                await foreach (var field in ChildrenAsync(item))
+                {
+                    var name = field.LocalName;
+                    if (error is null && field.NamespaceURI.Length == 0
+                        && name is ("nomSociete" or "capitalDetenu" or "nombreParts" or "evaluation")
+                        && await ReadLeafTextAsync(field) is { Length: > 0 } value
+                        && !fields.TryAdd(name, new HatvpField(value, $"{locator}/{name}")))
+                    {
+                        error = "L’export HATVP contient un champ de déclaration en double.";
+                    }
+                }
+
+                if (error is not null || !fields.TryGetValue("nomSociete", out var issuer)
+                    || UnavailableIssuerPattern().IsMatch(issuer.Value))
+                {
+                    continue;
+                }
+
+                var percentText = fields.GetValueOrDefault("capitalDetenu")?.Value;
+                if (percentText is not null && percentText.EndsWith('%'))
+                {
+                    percentText = percentText[..^1].TrimEnd();
+                }
+
+                var percentage = ParseExactQuantity(percentText);
+                participations.Add(new HatvpFinancialParticipation(issuer, percentage is <= 100 ? percentage : null,
+                    ParseExactQuantity(fields.GetValueOrDefault("nombreParts")?.Value, integral: true),
+                    ParseEuroValuation(fields.GetValueOrDefault("evaluation")?.Value), locator));
+            }
+        }
+
+        // An explicit empty section takes precedence over any rows, even when the flag comes last.
+        if (invalidEmpty)
+        {
+            return ([], "L’export HATVP contient un indicateur néant inattendu pour les participations financières.");
+        }
+
+        if (empty is "true" or "1")
+        {
+            return ([], null);
+        }
+
+        return (participations, error);
+    }
+
+    private static async Task<string?> ReadLeafTextAsync(XmlReader element)
+    {
+        using var subtree = element.ReadSubtree();
+        await subtree.ReadAsync();
+        var text = new StringBuilder();
+        var leaf = true;
+        while (await subtree.ReadAsync())
+        {
+            if (subtree.NodeType == XmlNodeType.Element)
+            {
+                leaf = false;
+            }
+            else if (leaf && subtree.HasValue)
+            {
+                text.Append(await subtree.GetValueAsync());
+            }
+        }
+
+        return leaf ? text.ToString().Trim() : null;
+    }
+
+    private static decimal? ParseEuroValuation(string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        var match = EuroValuationPattern().Match(value);
+        return match.Success ? ParseExactQuantity(match.Groups["amount"].Value) : null;
+    }
+
+    private static decimal? ParseExactQuantity(string? value, bool integral = false)
+    {
+        if (value is null || !(integral ? IntegerPattern() : QuantityPattern()).IsMatch(value))
+        {
+            return null;
+        }
+
+        var normalized = value.Replace(" ", "").Replace("\u00A0", "").Replace("\u202F", "").Replace(',', '.');
+        var separator = normalized.IndexOf('.');
+        var whole = (separator < 0 ? normalized : normalized[..separator]).TrimStart('0');
+        var fraction = separator < 0 ? "" : normalized[(separator + 1)..].TrimEnd('0');
+        var canonical = whole.Length == 0 ? "0" : whole;
+        if (fraction.Length > 0)
+        {
+            canonical += "." + fraction;
+        }
+
+        // Decimal.TryParse may round input with more precision than decimal can represent.
+        return decimal.TryParse(canonical, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var quantity)
+            && quantity.ToString("0.############################", CultureInfo.InvariantCulture) == canonical
+            ? quantity : null;
+    }
+
+    [GeneratedRegex(@"\A" + QuantityFormat + @"\z", RegexOptions.CultureInvariant)]
+    private static partial Regex QuantityPattern();
+
+    [GeneratedRegex(@"\A" + IntegerFormat + @"\z", RegexOptions.CultureInvariant)]
+    private static partial Regex IntegerPattern();
+
+    [GeneratedRegex(@"\A(?:(?:€|EUR)\s*(?<amount>" + QuantityFormat + @")|(?<amount>" + QuantityFormat + @")\s*(?:€|EUR|euros?))\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EuroValuationPattern();
+
+    // The publication marker may follow a visible legal form.
+    [GeneratedRegex(@"\[\s*donn[ée]es?\s+non\s+publi[ée]es?\s*\]|\A(?:n[ée]ant|aucune?|n/?a|sans objet|non\s+(?:renseign[ée]|communiqu[ée])e?s?|(?:donn[ée]es?\s+)?non\s+publi[ée]e?s?|occult[ée]e?s?)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UnavailableIssuerPattern();
 
     private static bool IsElement(XmlReader reader, string name) =>
         reader.LocalName == name && reader.NamespaceURI.Length == 0;
@@ -457,7 +652,13 @@ internal sealed record HatvpDeclaration(
     HatvpField? PublishedPublicTitle, HatvpField? MandateType, HatvpField? MandateOrganizationValue,
     HatvpField? MandateOrganizationCode, HatvpField? MandateOrganizationFieldLabel,
     HatvpDate? MandateStart, HatvpDate? MandateEnd, string Locator,
-    IReadOnlyList<HatvpActivity> Activities);
+    IReadOnlyList<HatvpActivity> Activities)
+{
+    public IReadOnlyList<HatvpFinancialParticipation> FinancialParticipations { get; init; } = [];
+}
+
+internal sealed record HatvpFinancialParticipation(
+    HatvpField Issuer, decimal? CapitalPercentage, decimal? ShareCount, decimal? ValuationEuro, string Locator);
 
 internal sealed record HatvpActivity(
     string Kind, HatvpField? Title, HatvpField? Organization, HatvpDate? StartsAt, HatvpDate? EndsAt,

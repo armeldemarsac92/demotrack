@@ -35,6 +35,10 @@ internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,
     string? FiledValue, string? FiledPrecision) : Observation(Evidence);
 
+internal sealed record InterestObservation(
+    ObservationEvidence Evidence, string PersonKey, string IssuerName, decimal? CapitalPercentage,
+    decimal? ShareCount, decimal? ValuationEuro) : Observation(Evidence);
+
 // Set only by a mapping that has verified the legal unit and the issuing register.
 internal enum SirenEvidence { Register, Attestation }
 
