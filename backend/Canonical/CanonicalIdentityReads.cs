@@ -33,7 +33,7 @@ internal static class CanonicalIdentityReads
                                AND (person.entity_id = d.claimant_id OR person.entity_id = d.subject_id))
                        OR EXISTS (SELECT FROM read_model.disputed_filing AS disputed
                                   WHERE disputed.entity_id = person.entity_id) AS ambiguous
-                FROM read_model.identity AS person WHERE person.entity_id = @id AND person.kind = 'person'
+                FROM read_model.published_identity AS person WHERE person.entity_id = @id AND person.kind = 'person'
             ), root AS MATERIALIZED (
                 SELECT requested.*, coalesce(anchor.unique_id, requested.entity_id) AS canonical_id, anchor.conflict
                 FROM requested CROSS JOIN LATERAL (
