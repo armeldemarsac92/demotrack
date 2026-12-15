@@ -1664,3 +1664,32 @@ Sur [`ba8e0f4`](https://github.com/armeldemarsac92/demotrack/pull/175#issuecomme
 - Dans Chrome à 1 280 et 390 px, suivre l’annuaire et une ancienne adresse vers la carrière. Depuis la chambre, passer de l’aperçu à la deuxième page puis à une preuve et ouvrir un titulaire après la centième fonction. Contrôler les adresses invalides et les six empreintes des projections, retraits, événements et reçus.
 
 Sont encore à qualifier les actes et clés JORF en 29, les sources documentaires aux étapes correspondantes et le contrat direct de chronologie N13 en 55. La fiche de personne résolue conserve la navigation canonique. Le retour aux binaires `ba8e0f4` conserve les données et rétablit les cinq 404. Aucun déploiement.
+
+## 18.08-24-c03 · Lire uniquement les clés nécessaires à la page
+
+La [revue différée de #176](https://github.com/armeldemarsac92/demotrack/pull/176#issuecomment-7737496143) signale une perte de borne SQL dans `974d3b6`. Sur le stock restauré, demander une fonction à la chambre de 2 782 en transférait 2 782, contre deux sur `ba8e0f4`. Le curseur PostgreSQL reste dans le même instantané que les contrôles de visibilité et les pièces. Il avance de 200 candidats au plus pour décompter les pages antérieures, puis de la quantité restant à servir, avec au plus une clé de plus pour la suite. Un retrait ne consomme aucune place dans la page. PostgreSQL peut encore trier les candidats.
+
+Tester aussi une copie distincte avec 2 794 fonctions et 11 retraits intercalés, dont des mandats qui justifiaient des collaborations. Comparer les identifiants, les ordres et les preuves sur les premières pages de 1, 25 et 100 éléments, les 28 pages de 100 et la page numérotée 116 de 24 éléments. Les 2 770 fonctions restantes apparaissent une fois par parcours. L’aperçu conserve ses 100 identifiants et leurs preuves. Le document complet est identique à celui de #176. Vérifier également l’absence de doublon et de saut ainsi que les 10 derniers éléments de chaque lecture numérotée.
+
+Mesurer les clés par différence de lignes dans `pg_stat_statements`, préparation automatique désactivée pour compter chaque `FETCH` car les commandes utilitaires préparées ne sont pas toutes comptabilisées ici. Mesurer séparément la variation de `GC.GetTotalAllocatedBytes` du processus de test ASP.NET et le temps HTTP local avec les réglages de préparation de l’API (32 requêtes, dès le deuxième appel). Médiane de trois lectures après amorçage sur les premières pages, une mesure après amorçage sur la dernière. Pour le parcours complet, cumuler toutes les requêtes. Les triplets suivent l’ordre `ba8e0f4`, `974d3b6`, correction. N06 commence au deuxième SHA.
+
+| Lecture | Clés reçues | Allocations en Kio | Temps HTTP en ms |
+| --- | ---: | ---: | ---: |
+| C07 · 1 | 102 / 2 794 / 3 | 120 / 606 / 91 | 456 / 38 / 47 |
+| C07 · 25 | 126 / 2 794 / 28 | 204 / 680 / 173 | 360 / 50 / 49 |
+| C07 · 100 | 201 / 2 794 / 104 | 428 / 927 / 422 | 288 / 73 / 65 |
+| C08 · 1 | 102 / 2 794 / 3 | 111 / 853 / 73 | 310 / 73 / 56 |
+| C08 · 25 | 126 / 2 794 / 28 | 201 / 818 / 173 | 221 / 56 / 70 |
+| C08 · 100 | 201 / 2 794 / 104 | 432 / 1 034 / 403 | 310 / 84 / 82 |
+| N06 · 1 | — / 2 794 / 3 | — / 257 / 109 | — / 78 / 98 |
+| N06 · 25 | — / 2 794 / 27 | — / 366 / 223 | — / 81 / 86 |
+| N06 · 100 | — / 2 794 / 102 | — / 709 / 574 | — / 108 / 99 |
+| Aperçu de 100 | 100 / 2 794 / 102 | 631 / 804 / 660 | 158 / 107 / 118 |
+| C07 · parcours entier | 3 698 / 40 101 / 2 821 | 14 573 / 20 580 / 14 558 | 8 133 / 3 319 / 3 102 |
+| C08 · parcours entier | 3 873 / 40 073 / 2 821 | 12 306 / 20 841 / 12 049 | 7 013 / 2 422 / 2 270 |
+| C08 · page 116 | 2 794 / 2 794 / 2 794 | 1 141 / 1 230 / 1 223 | 3 911 / 867 / 879 |
+| N06 · page 116 | — / 2 794 / 2 794 | — / 667 / 878 | — / 892 / 923 |
+
+Sur le stock restauré sans retrait aux premiers rangs, contrôler séparément les tailles 1, 25 et 100. C07, C08 et N06 transfèrent 2, 26 et 101 clés, et l’aperçu en reçoit 100. Sur la copie avec retraits, chaque parcours complet lit les 2 794 clés et 27 témoins de page suivante. La dernière page numérotée impose toujours de compter les lignes antérieures. Les allocations augmentent sur N06 en fin de liste et certaines pages isolées sont plus lentes. Aucun délai modifié, aucune expiration observée. Ces mesures locales ne qualifient pas les p95 de 19.
+
+Réutiliser les binaires de `974d3b6` rétablirait le transfert de tout le suffixe. Aucun changement de données ou de schéma. Reprendre 18.08-24 après vérification de la correction intégrée.

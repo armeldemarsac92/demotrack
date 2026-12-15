@@ -498,37 +498,41 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             WHERE (person_id = ANY(@members) OR organization_id = ANY(@members)) AND observation_id > @after
             ORDER BY id
             """;
-        var ordered = (await connection.QueryAsync<(long Id, string? Start, string? Observed)>(
-            new CommandDefinition(chronological ? dated : byId, new { members, after, start, observed },
-                transaction, commandTimeout: 2, cancellationToken: token))).AsList();
-        var keys = await VisibleKeysAsync(connection, transaction, ordered.Select(k => k.Id).ToArray(), skip, size + 1, token);
-        var selected = keys.Take(size).ToArray();
+        var keys = await VisibleKeysAsync(connection, transaction, chronological ? dated : byId,
+            new { members, after, start, observed }, skip, size + 1, token);
+        var selected = keys.Take(size).Select(k => k.Id).ToArray();
         var items = selected.Length == 0 ? [] : await PositionDetailsAsync(connection, transaction, selected, token);
         await transaction.CommitAsync(token);
         object? next = null;
         if (keys.Count > size)
         {
-            var last = ordered.First(k => k.Id == keys[size - 1]);
+            var last = keys[size - 1];
             next = chronological ? FormattableString.Invariant($"{last.Start}/{last.Observed}/{last.Id}") : last.Id;
         }
         return Results.Ok(new { items, next });
     }
 
-    private static async Task<List<long>> VisibleKeysAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        long[] ordered, int skip, int take, CancellationToken token)
+    private static async Task<List<(long Id, string? Start, string? Observed)>> VisibleKeysAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, string order, object parameters,
+        int skip, int take, CancellationToken token)
     {
-        if (ordered.Length <= skip)
-            return [];
-
-        var selected = new List<long>(take);
-        for (var index = 0; index < ordered.Length && selected.Count < take;)
+        // Keep the remaining candidates in PostgreSQL. The transaction closes the cursor.
+        await connection.ExecuteAsync(new CommandDefinition("DECLARE position_keys NO SCROLL CURSOR FOR " + order,
+            parameters, transaction, commandTimeout: 2, cancellationToken: token));
+        var selected = new List<(long Id, string? Start, string? Observed)>(take);
+        while (selected.Count < take)
         {
             // Only count earlier pages. The public collaboration already checks the employee,
             // employer, chamber, mandate and role. Reopen every delivered position as for its permalink.
             var counting = skip > 0;
-            var count = counting ? Math.Min(skip, 200) : Math.Min(take - selected.Count, 100);
-            var chunk = ordered[index..Math.Min(index + count, ordered.Length)];
-            index += chunk.Length;
+            var count = counting ? Math.Min(skip, 200) : Math.Min(take - selected.Count, 101);
+            var candidates = (await connection.QueryAsync<(long Id, string? Start, string? Observed)>(new CommandDefinition(
+                FormattableString.Invariant($"FETCH FORWARD {count} FROM position_keys"),
+                transaction: transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+            if (candidates.Count == 0)
+                break;
+
+            var chunk = candidates.Select(k => k.Id).ToArray();
             const string page = """
                 WITH requested AS MATERIALIZED (
                     SELECT observation_id AS id, person_id, organization_id, employer_position_observation_id
@@ -550,7 +554,9 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             if (counting)
                 skip -= visible.Count;
             else
-                selected.AddRange(chunk.Where(visible.Contains));
+                selected.AddRange(candidates.Where(k => visible.Contains(k.Id)));
+            if (candidates.Count < count)
+                break;
         }
         return selected;
     }

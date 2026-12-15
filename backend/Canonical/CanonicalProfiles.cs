@@ -417,13 +417,16 @@ internal sealed partial class CanonicalReads
         NpgsqlTransaction transaction, Guid[] members, bool person, int first, int take, CancellationToken token,
         EntityDetail? preview = null, bool consolidated = false)
     {
+        const string observed = """
+            coalesce(proof.observed_on, detail.source_published_on,
+                     CASE WHEN detail.position_kind <> 'parliamentary_mandate' THEN doc.published_on END)
+            """;
         var order = preview is not null ? "actor.display_name, role.external_id" :
-            person && !consolidated ? "(detail.position_kind = 'declared_profession') DESC, observed DESC NULLS LAST, role.external_id" :
-            "(detail.position_kind = 'declared_profession') DESC, detail.effective_from DESC NULLS LAST, observed DESC NULLS LAST, actor.source_entity_id, role.external_id";
+            person && !consolidated ? $"(detail.position_kind = 'declared_profession') DESC, {observed} DESC NULLS LAST, role.external_id" :
+            $"(detail.position_kind = 'declared_profession') DESC, detail.effective_from DESC NULLS LAST, {observed} DESC NULLS LAST, actor.source_entity_id, role.external_id";
         var predicate = person ? "role.person_id" : "role.organization_id";
-        var candidates = (await connection.QueryAsync<long>(new CommandDefinition($"""
-            SELECT role.observation_id, coalesce(proof.observed_on, detail.source_published_on,
-                   CASE WHEN detail.position_kind <> 'parliamentary_mandate' THEN doc.published_on END) AS observed
+        var selected = await VisibleKeysAsync(connection, transaction, $"""
+            SELECT role.observation_id, NULL::text, NULL::text
             FROM read_model.projected_position AS role
             JOIN read_model.projected_identity AS actor ON actor.entity_id = role.person_id
             JOIN ingestion.position_observation AS detail ON detail.observation_id = role.observation_id
@@ -433,9 +436,9 @@ internal sealed partial class CanonicalReads
             WHERE {predicate} = ANY(@members)
               AND (@documentId::bigint IS NULL OR (doc.id, role.source, role.revision) = (@documentId, @source, @revision))
             ORDER BY {order}, role.observation_id
-            """, new { members, documentId = members.Length == 1 ? preview?.DocumentId : null, source = preview?.Source, revision = preview?.Revision }, transaction,
-            commandTimeout: 2, cancellationToken: token))).ToArray();
-        var selected = await VisibleKeysAsync(connection, transaction, candidates, first, take, token);
-        return selected.Count == 0 ? [] : (await PositionDetailsAsync(connection, transaction, selected.ToArray(), token)).AsList();
+            """, new { members, documentId = members.Length == 1 ? preview?.DocumentId : null, source = preview?.Source, revision = preview?.Revision },
+            first, take, token);
+        return selected.Count == 0 ? [] :
+            (await PositionDetailsAsync(connection, transaction, selected.Select(k => k.Id).ToArray(), token)).AsList();
     }
 }
