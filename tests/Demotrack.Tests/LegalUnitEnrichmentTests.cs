@@ -25,16 +25,9 @@ public sealed class LegalUnitEnrichmentTests
             using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
                 TimeProvider.System);
 
-            async Task Publish(ObservationSnapshot edition)
-            {
-                var result = await store.AcceptAsync(edition, default);
-                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source,
-                    result.Revision), default);
-            }
-
             Assert.Equal("unattested", await worker.ImportAsync(Siren, default));
-            await Publish(Attestation("dila"));
-            await Publish(Attestation("lobbying"));
+            await Publish(store, projection, Attestation("dila"));
+            await Publish(store, projection, Attestation("lobbying"));
             Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
             Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
             Assert.False(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
@@ -70,6 +63,97 @@ public sealed class LegalUnitEnrichmentTests
             Assert.Equal("superseded", await db.QuerySingleAsync<string>("SELECT state FROM knowledge.identity_candidate"));
             Assert.True(await projection.RebuildAsync("entreprises", default));
             Assert.Null(await worker.ProcessNextAsync(default));
+        });
+
+    [PostgreSqlFact]
+    public Task LeNomExactDansLeRegistreResteUnePisteSansNouvelleRelation() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            using var provider = new Register();
+            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                TimeProvider.System);
+
+            await Publish(store, projection, EmployerMention());
+            await Publish(store, projection, Attestation("lobbying"));
+            Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            Assert.False(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            Assert.Equal("checked", await worker.ProcessNextAsync(default));
+            var registration = await db.QuerySingleAsync<ObservationBatchAccepted>("""
+                SELECT event_id AS "EventId", import_id AS "ImportId", source AS "Source", revision AS "Revision",
+                       contract_version AS "ContractVersion"
+                FROM events.event_journal WHERE source = 'entreprises'
+                """);
+            await projection.ProjectAsync(registration, default);
+
+            var mention = await db.QuerySingleAsync<Guid>("""
+                SELECT entity_id FROM read_model.identity WHERE source = 'hatvp' AND kind = 'organization'
+                """);
+            var identities = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity");
+            var relations = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_relation");
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Equal("awaiting-evidence", await worker.ProcessNextAsync(default));
+            Assert.Equal(1, provider.Calls);
+            Assert.Equal(identities, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity"));
+            Assert.Equal(relations, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_relation"));
+            Assert.Empty(await db.QueryAsync("""
+                SELECT FROM knowledge.identity_candidate
+                WHERE state = 'confirmed' AND (claimant_id = @mention OR subject_id = @mention)
+                """, new { mention }));
+            Assert.Equal(mention, await db.QuerySingleAsync<Guid>("""
+                SELECT organization_id FROM read_model.position WHERE source = 'hatvp' AND position_kind = 'professional'
+                """));
+        });
+
+    [PostgreSqlFact]
+    public Task DeuxEmployeursHomonymesNeDeclenchentAucuneImportation() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            using var provider = new Register(nameSearchResponse: """
+                {"total_results":2,"results":[
+                    {"siren":"123456782","statut_diffusion":"O","nom_raison_sociale":"Atelier","nature_juridique":"5710"},
+                    {"siren":"123456790","statut_diffusion":"O","nom_raison_sociale":"Atelier","nature_juridique":"5710"}
+                ]}
+                """);
+            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                TimeProvider.System);
+            await Publish(new SnapshotStore(dataSource), new IdentityProjection(dataSource), EmployerMention());
+
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Equal("ambiguous", await worker.ProcessNextAsync(default));
+            Assert.Equal(0, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Null(await worker.ProcessNextAsync(default));
+            Assert.Equal(1, provider.Calls);
+            Assert.Empty(await db.QueryAsync("SELECT FROM events.event_journal WHERE source = 'entreprises'"));
+            Assert.Empty(await db.QueryAsync("SELECT FROM knowledge.identity_candidate WHERE state = 'confirmed'"));
+        });
+
+    [PostgreSqlFact]
+    public Task LeRetraitPendantLaRechercheConserveUniquementLaFonctionEncorePublique() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var input = EmployerMention();
+            var role = input.Observations.OfType<PositionObservation>().Single();
+            var second = role with { Evidence = role.Evidence with { ExternalId = "second" }, Title = "Directrice" };
+            await Publish(store, new IdentityProjection(dataSource),
+                input with { Observations = [.. input.Observations, second] });
+
+            using var provider = new Register(() => store.WithdrawAsync("hatvp", "observation", "role", default),
+                """{"total_results":0,"results":[]}""");
+            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Equal("superseded", await worker.ProcessNextAsync(default));
+            Assert.Empty(await db.QueryAsync("SELECT FROM knowledge.employer_search"));
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Equal("no-match", await worker.ProcessNextAsync(default));
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT positions = ARRAY(SELECT observation_id FROM read_model.position WHERE title = 'Directrice')
+                    AND cardinality(positions) = 1 FROM knowledge.employer_search
+                """));
         });
 
     [PostgreSqlFact]
@@ -168,6 +252,34 @@ public sealed class LegalUnitEnrichmentTests
             Assert.Equal("second", second.RequestKey);
         });
 
+    private static async Task Publish(SnapshotStore store, IdentityProjection projection, ObservationSnapshot edition)
+    {
+        var result = await store.AcceptAsync(edition, default);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, edition.Source,
+            result.Revision), default);
+    }
+
+    private static ObservationSnapshot EmployerMention()
+    {
+        const string filing = "hatvp:filing:example";
+        const string person = "hatvp:person:example";
+        const string employer = "hatvp:organization:example";
+        var doc = new ObservationDocument(filing, "1", "HATVP", "Déclaration",
+            "https://example.test/hatvp/filing", "Test", DateTimeOffset.UtcNow, null, new string('c', 64));
+        ObservationEvidence Evidence(string id, string locator) => new(id, locator, "declaration", null, [],
+            SourceRecordId: filing);
+        Observation[] observations =
+        [
+            new PersonObservation(Evidence(person, "/declaration/general/declarant"), person, "Camille", "Exemple"),
+            new DeclarationObservation(Evidence(filing, "/declaration"), person, filing, "1", "DIA", null, null),
+            new OrganizationObservation(Evidence(employer, "/declaration/activite/employeur"), employer, "Atelier",
+                "declared_organization", "unknown", null, [], []),
+            new PositionObservation(Evidence("role", "/declaration/activite/description"), person, employer,
+                "Chargée de projet", "professional", "unknown")
+        ];
+        return new("hatvp", doc, observations, 1, 0, new Dictionary<string, int>());
+    }
+
     private static ObservationSnapshot Attestation(string source)
     {
         var service = source == "dila";
@@ -181,7 +293,8 @@ public sealed class LegalUnitEnrichmentTests
         return new(source, doc, [entry], 1, 0, new Dictionary<string, int>());
     }
 
-    private sealed class Register(Func<Task>? beforeResponse = null) : HttpMessageHandler, IHttpClientFactory
+    private sealed class Register(Func<Task>? beforeResponse = null, string? nameSearchResponse = null)
+        : HttpMessageHandler, IHttpClientFactory
     {
         public int Calls { get; private set; }
 
@@ -189,13 +302,14 @@ public sealed class LegalUnitEnrichmentTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Assert.Equal("https://recherche-entreprises.api.gouv.fr/search?q=" + Siren, request.RequestUri?.AbsoluteUri);
+            var query = nameSearchResponse is null ? Siren : "Atelier&per_page=5";
+            Assert.Equal("https://recherche-entreprises.api.gouv.fr/search?q=" + query, request.RequestUri?.AbsoluteUri);
             Calls++;
             if (beforeResponse is not null)
                 await beforeResponse();
             return new(HttpStatusCode.OK)
             {
-                Content = new StringContent("""
+                Content = new StringContent(nameSearchResponse ?? """
                     {"total_results":1,"results":[{"siren":"123456782","statut_diffusion":"O","nom_raison_sociale":"Atelier",
                      "nature_juridique":"5710","etat_administratif":"A"}]}
                     """)
