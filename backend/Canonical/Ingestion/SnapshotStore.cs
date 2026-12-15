@@ -235,6 +235,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                     WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
                     """, rows));
             count = await connection.QuerySingleAsync<int>(Command(WriteObservations, rows));
+            // Keep the withdrawal keys atomic with the accepted observations, with their own command deadline.
+            if (snapshot.Observations.Any(item => item.Evidence is { WithdrawalAliases.Length: > 0 } or
+                { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
+                { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
+                await connection.ExecuteAsync(Command(WriteWithdrawalKeys, rows));
         }
 
         if ((isCapture && count != snapshot.Observations.Count) || await DocumentWithdrawnAsync())
@@ -429,6 +434,31 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     private sealed record PreviousCoverage(long Revision, string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
         DateTime? ProviderUpdatedAt, DateTime CollectedAt, string? Kind, int Observed);
 
+    private const string WriteWithdrawalKeys = """
+        WITH bound AS (
+            SELECT o.id, o.kind, input.*
+            FROM json_to_recordset(CAST(@Rows AS json)) AS input(
+                external_id text, document_aliases text[], withdrawal_aliases text[], carry_withdrawal text,
+                group_key text, member_key text, member_aliases text[])
+            JOIN ingestion.observation AS o USING (external_id)
+            WHERE o.batch_id = @BatchId
+        ), former_keys AS (
+            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id, carry_forward)
+            SELECT bound.id, 'observation', alias.key,
+                   alias.key IS NOT DISTINCT FROM carry_withdrawal OR (kind = 'position' AND alias.key = member_key) IS TRUE
+            FROM bound
+            CROSS JOIN LATERAL unnest(withdrawal_aliases || member_aliases || ARRAY[member_key]) AS alias(key)
+            WHERE alias.key IS NOT NULL AND (member_key IS NULL OR alias.key <> bound.external_id)
+            UNION ALL
+            SELECT bound.id, 'document', alias.key, alias.key IS NOT DISTINCT FROM carry_withdrawal
+            FROM bound
+            CROSS JOIN LATERAL unnest(document_aliases) AS alias(key)
+        )
+        INSERT INTO ingestion.observation_exclusion_group (observation_id, group_key, member_key, member_aliases)
+        SELECT bound.id, group_key, member_key, member_aliases
+        FROM bound WHERE group_key IS NOT NULL
+        """;
+
     private const string WriteObservations = """
         WITH supplied AS (
             SELECT *
@@ -488,21 +518,6 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.observation_document (observation_id, document_id)
             SELECT observed.id, proof_id FROM observed JOIN retained USING (external_id)
             WHERE proof_id IS NOT NULL
-        ), former_keys AS (
-            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id, carry_forward)
-            SELECT observed.id, 'observation', alias.key,
-                   alias.key IS NOT DISTINCT FROM carry_withdrawal OR (kind = 'position' AND alias.key = member_key) IS TRUE
-            FROM observed JOIN retained USING (external_id)
-            CROSS JOIN LATERAL unnest(withdrawal_aliases || member_aliases || ARRAY[member_key]) AS alias(key)
-            WHERE alias.key IS NOT NULL AND (member_key IS NULL OR alias.key <> observed.external_id)
-            UNION ALL
-            SELECT observed.id, 'document', alias.key, alias.key IS NOT DISTINCT FROM carry_withdrawal
-            FROM observed JOIN retained USING (external_id)
-            CROSS JOIN LATERAL unnest(document_aliases) AS alias(key)
-        ), memberships AS (
-            INSERT INTO ingestion.observation_exclusion_group (observation_id, group_key, member_key, member_aliases)
-            SELECT observed.id, group_key, member_key, member_aliases
-            FROM observed JOIN retained USING (external_id) WHERE group_key IS NOT NULL
         ), people AS (
             INSERT INTO ingestion.person_observation (
                 observation_id, batch_id, source_entity_id, given_name, family_name, normalized_name, normalized_name_parts, identifier_authority)
