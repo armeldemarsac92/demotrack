@@ -278,7 +278,12 @@ export type LobbyingClient = {
   id: string;
   name: string;
   externalId: string;
+  identifierType?: string | null;
   isFormer?: boolean | null;
+  clientOrganizationId?: string | null;
+  addedAt?: string | null;
+  deactivatedAt?: string | null;
+  ceasedOn?: string | null;
   sources: Evidence[];
 };
 

@@ -9,6 +9,7 @@ import {
   INSTITUTIONAL_SEARCH_TIMEOUT_MS, entityPath, getApi, readCareerFilters, readPage, readParam, readSearch,
   type Career, type Entity, type Kind, type Paged, type Position, type Query, withQuery,
 } from "@/lib/api";
+import { lobbyingClientStatus } from "@/lib/canonical-lobbying";
 import { invalidSelection, readCanonicalSearch, readSearchOrganization, type OrganizationSearchMode } from "@/lib/canonical-search";
 import { canonicalEvidence } from "@/lib/source-evidence";
 
@@ -43,7 +44,10 @@ const path = "/recherche";
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
   const { q, kind: selectedKind, career } = readSearch(query);
-  const mode: OrganizationSearchMode | undefined = !career && readParam(query, "mode") === "lobbying-topic" ? "lobbying-topic" : undefined;
+  const selectedMode = readParam(query, "mode");
+  const mode: OrganizationSearchMode | undefined = !career && (selectedMode === "lobbying-topic" || selectedMode === "lobbying-client")
+    ? selectedMode : undefined;
+  const clientSearch = mode === "lobbying-client";
   const kind = mode ? "organization" : selectedKind;
   const organizationId = query.organizationId === undefined ? undefined : readParam(query, "organizationId");
   const after = query.after === undefined ? undefined : readParam(query, "after");
@@ -78,9 +82,10 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     <div className="frame standard-page">
       <header className="page-heading">
         <div className="overline"><Search size={18} aria-hidden="true" /> Recherche</div>
-        <h1>{career ? "Trouver un parcours professionnel" : mode ? "Sujets de représentation d’intérêts" : "Trouver une fiche"}</h1>
+        <h1>{career ? "Trouver un parcours professionnel" : clientSearch ? "Clients déclarés" : mode ? "Sujets de représentation d’intérêts" : "Trouver une fiche"}</h1>
         {organization
           ? <p>Organisation étudiée · <Link className="text-link" href={entityPath(organization)}>{organization.name}</Link></p>
+          : clientSearch ? <p>Recherchez les organisations qui ont déclaré ce client à la HATVP.</p>
           : mode ? <p>Retrouvez les organisations qui ont déclaré une activité sur un sujet ou dans un domaine.</p>
           : !career && <p>Recherchez une personne ou une organisation par nom, sigle, SIREN ou SIRET.</p>}
       </header>
@@ -96,7 +101,9 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       <nav className="filters" aria-label="Type de recherche">
         <Link className="filter" href={withQuery(path, mode ? { q } : names)} aria-current={!career && !mode ? "page" : undefined}>Noms</Link>
         <Link className="filter" href={withQuery(path, { q, mode: "lobbying-topic" })}
-          aria-current={mode ? "page" : undefined}>Sujets de lobbying</Link>
+          aria-current={mode === "lobbying-topic" ? "page" : undefined}>Sujets de lobbying</Link>
+        <Link className="filter" href={withQuery(path, { q, mode: "lobbying-client" })}
+          aria-current={clientSearch ? "page" : undefined}>Clients déclarés</Link>
         {careers.map(({ label, value }) => (
           <Link className="filter" key={value} href={withQuery(path, { q, career: value, organizationId, ...careerFilters })}
             aria-current={career === value ? "page" : undefined}>{label}</Link>
@@ -135,9 +142,13 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
             : canonical ? <EntityRows entities={canonical.items} details={(entity) => mode
               ? entity.matchedFacts.map((fact) => (
                 <div className="search-match" key={fact.evidenceId}>
-                  <p><strong>{fact.label}</strong></p>
-                  {!!fact.domains?.length && <p>{fact.domains.join(" · ")}</p>}
-                  <EvidenceList sources={[canonicalEvidence(fact)]} label="Voir la preuve de l’activité déclarée" />
+                  <p>{clientSearch && "Mandant déclaré · "}<strong>{fact.label}</strong></p>
+                  {clientSearch ? <>
+                    <p>{lobbyingClientStatus(fact.formerClient)}</p>
+                    {fact.clientIdentifier && <p>{fact.clientIdentifierType || "Identifiant déclaré"} · {fact.clientIdentifier}</p>}
+                  </> : !!fact.domains?.length && <p>{fact.domains.join(" · ")}</p>}
+                  <EvidenceList sources={[canonicalEvidence(fact)]}
+                    label={clientSearch ? "Voir la preuve du client déclaré" : "Voir la preuve de l’activité déclarée"} />
                 </div>
               ))
               : entity.matchedFacts.length > 0 && <EvidenceList sources={entity.matchedFacts.map(canonicalEvidence)} />

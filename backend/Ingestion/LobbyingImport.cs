@@ -56,11 +56,11 @@ internal sealed class LobbyingImport(
         foreach (var declarant in snapshot.Organizations)
         {
             token.ThrowIfCancellationRequested();
-            var declarantId = OrganizationId(declarant.IdentifierType, declarant.Identifier);
+            var declarantId = LobbyingConnector.OrganizationId(declarant.IdentifierType, declarant.Identifier);
             declarants.Add(declarantId);
             foreach (var client in declarant.Clients)
             {
-                if (!clients.Add((declarantId, OrganizationId(client.IdentifierType, client.Identifier))))
+                if (!clients.Add((declarantId, LobbyingConnector.OrganizationId(client.IdentifierType, client.Identifier))))
                 {
                     throw new InvalidDataException("Le répertoire HATVP déclare plusieurs mentions pour un même client.");
                 }
@@ -90,25 +90,5 @@ internal sealed class LobbyingImport(
 
         return new LobbyingCoverage(declarants.Count, exercises.Count, activities.Count, clients.Count,
             lastModified ?? previousLastModified);
-    }
-
-    internal static string OrganizationId(string type, string identifier) =>
-        $"lobbying:org:{Uri.EscapeDataString(type)}:{Uri.EscapeDataString(identifier)}";
-
-    internal static string? VerifiedSiren(string type, string identifier)
-    {
-        if (type != "SIREN" || identifier.Length != 9 || identifier == "000000000" || !identifier.All(char.IsAsciiDigit))
-        {
-            return null;
-        }
-
-        var checksum = 0;
-        for (var index = 0; index < identifier.Length; index++)
-        {
-            var digit = (identifier[index] - '0') * (index % 2 == 0 ? 1 : 2);
-            checksum += digit > 9 ? digit - 9 : digit;
-        }
-
-        return checksum % 10 == 0 ? identifier : null;
     }
 }

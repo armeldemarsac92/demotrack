@@ -26,7 +26,7 @@ public sealed class LobbyingPeopleObservationsTests
 
         var snapshot = await ReadAsync(export);
 
-        Assert.EndsWith(":lobbying-facts-v5", snapshot.Document.Version);
+        Assert.EndsWith(":lobbying-facts-v6", snapshot.Document.Version);
         var organization = Assert.IsType<OrganizationObservation>(Assert.Single(snapshot.Observations));
         Assert.Equal(expected, organization.UsageName);
         Assert.Equal("Organisation Démo", organization.DisplayName);
@@ -50,7 +50,14 @@ public sealed class LobbyingPeopleObservationsTests
                 "collaborateurs": [{"prenom": "Prénom", "nom": "Exemple"}],
                 "clients": [{
                     "typeIdentifiantNational": "HATVP", "identifiantNational": "CLIENT",
-                    "denomination": "Client Démo", "ancienClient": true
+                    "denomination": "Client Démo", "ancienClient": true,
+                    "dateAjout": "01-03-2024 10:15", "dateDesactivation": "02-04-2025 16:20",
+                    "dateCessation": "31/03/2025"
+                }, {
+                    "typeIdentifiantNational": "HATVP", "identifiantNational": "AUTRE",
+                    "denomination": "Autre client Démo",
+                    "dateAjout": "31-02-2024 10:15", "dateDesactivation": 2025,
+                    "dateCessation": "03/06/2025"
                 }],
                 "exercices": [{"publicationCourante": {
                     "exerciceId": 10, "dateDebut": "01-01-2024", "dateFin": "31-12-2024",
@@ -100,9 +107,22 @@ public sealed class LobbyingPeopleObservationsTests
         Assert.Equal("Pour le compte d'un tiers", Assert.Single(action.Beneficiaries));
         Assert.Equal($"{activity.Evidence.Locator}.actionsRepresentationInteret[0]", action.Locator);
 
-        var client = Assert.Single(snapshot.Observations.OfType<LobbyingClientObservation>());
+        var clients = snapshot.Observations.OfType<LobbyingClientObservation>().ToArray();
+        var client = Assert.Single(clients, row => row.Identifier == "CLIENT");
         Assert.True(client.IsFormer);
+        Assert.Equal(new DateTime(2024, 3, 1, 10, 15, 0), client.AddedAt);
+        Assert.Equal(new DateTime(2025, 4, 2, 16, 20, 0), client.DeactivatedAt);
+        Assert.Equal(DateTimeKind.Unspecified, client.AddedAt!.Value.Kind);
+        Assert.Equal(DateTimeKind.Unspecified, client.DeactivatedAt!.Value.Kind);
+        Assert.Equal(new DateOnly(2025, 3, 31), client.CeasedOn);
+        Assert.Null(client.Evidence.ObservedOn);
         Assert.Contains("lobbying:org:HATVP:CLIENT", client.Evidence.WithdrawalAliases!);
+
+        var otherClient = Assert.Single(clients, row => row.Identifier == "AUTRE");
+        Assert.Null(otherClient.IsFormer);
+        Assert.Null(otherClient.AddedAt);
+        Assert.Null(otherClient.DeactivatedAt);
+        Assert.Equal(new DateOnly(2025, 6, 3), otherClient.CeasedOn);
 
         var management = Assert.Single(snapshot.Observations.OfType<PositionObservation>(),
             role => role.PositionKind == "registered_management");
@@ -115,9 +135,55 @@ public sealed class LobbyingPeopleObservationsTests
         Assert.Equal(management.Evidence.CarryWithdrawal, person.Evidence.CarryWithdrawal);
         Assert.Contains(organization.SourceEntityId, management.Evidence.WithdrawalAliases!);
         Assert.StartsWith($"{organization.SourceEntityId}:name:", management.Evidence.CarryWithdrawal);
-        Assert.Equal(7, snapshot.Received);
+        Assert.Equal(8, snapshot.Received);
         Assert.Equal(0, snapshot.Rejected);
     }
+
+    [PostgreSqlTest.PostgreSqlFact]
+    public Task ReplayingTheSameClientEditionAddsDatesAndPreservesWithdrawals() =>
+        PostgreSqlTest.WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var current = (await ReadAsync("""
+                {"publications":[{
+                    "typeIdentifiantNational":"HATVP","identifiantNational":"ORG","denomination":"Organisation Démo",
+                    "clients":[{
+                        "typeIdentifiantNational":"HATVP","identifiantNational":"CLIENT","denomination":"Client Démo",
+                        "dateAjout":"01-03-2024 10:15","dateDesactivation":"02-04-2025 16:20","dateCessation":"31/03/2025"
+                    },{
+                        "typeIdentifiantNational":"HATVP","identifiantNational":"RETRAIT","denomination":"Client retiré"
+                    }]
+                }]}
+                """)) with { MinimumCoverage = new Dictionary<string, int> { ["lobbying_client"] = 1 } };
+            var previous = current with
+            {
+                Document = current.Document with { Version = "agora_repertoire_opendata.json:lobbying-facts-v5" },
+                Observations = current.Observations.Select(StripClientDates).ToArray()
+            };
+            static Observation StripClientDates(Observation observation) => observation is LobbyingClientObservation client
+                ? client with { AddedAt = null, DeactivatedAt = null, CeasedOn = null } : observation;
+
+            Assert.Equal("accepted", (await store.AcceptAsync(previous, default)).Outcome);
+            await store.WithdrawAsync("lobbying", "observation", "lobbying:org:HATVP:RETRAIT", default);
+
+            var replay = await store.AcceptAsync(current, default);
+            Assert.Equal("accepted", replay.Outcome);
+            Assert.Equal(2L, replay.Revision);
+            Assert.Equal("unchanged", (await store.AcceptAsync(current, default)).Outcome);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM ingestion.lobbying_client_observation
+                WHERE batch_id = @BatchId
+                """, new { replay.BatchId }));
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.lobbying_client_observation
+                    WHERE batch_id = @BatchId AND identifier = 'CLIENT' AND is_former IS NULL
+                      AND added_at = timestamp '2024-03-01 10:15'
+                      AND deactivated_at = timestamp '2025-04-02 16:20'
+                      AND ceased_on = date '2025-03-31'
+                )
+                """, new { replay.BatchId }));
+        });
 
     [PostgreSqlTest.PostgreSqlFact]
     public Task ReplayingAPreviousExportPreservesTheCorrection() =>

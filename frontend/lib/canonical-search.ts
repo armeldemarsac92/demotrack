@@ -2,12 +2,20 @@ import { getApi, isCanonicalEntityId, isEntityId, withQuery, type Entity, type K
 import { legacyProfileEndpoint } from "@/lib/profile-reads";
 import { type CanonicalFact } from "@/lib/source-evidence";
 
+type MatchedFact = CanonicalFact & {
+  label: string;
+  domains?: string[] | null;
+  clientIdentifierType?: string | null;
+  clientIdentifier?: string | null;
+  formerClient?: boolean | null;
+};
+
 type CanonicalSearchResult = {
-  items: (Entity & { positions: []; matchedFacts: (CanonicalFact & { label: string; domains?: string[] | null })[] })[];
+  items: (Entity & { positions: []; matchedFacts: MatchedFact[] })[];
   next: string | null;
 };
 
-export type OrganizationSearchMode = "lobbying-topic";
+export type OrganizationSearchMode = "lobbying-topic" | "lobbying-client";
 
 export function readCanonicalSearch(criteria: { q: string; kind?: Kind; source?: string; mode?: OrganizationSearchMode }, after?: string, page?: number) {
   return getApi<CanonicalSearchResult>(withQuery("/api/canonical/search", { ...criteria, limit: 24, after, page }));

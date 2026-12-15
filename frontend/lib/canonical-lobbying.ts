@@ -1,4 +1,4 @@
-import { getApi, withQuery, type Entity, type LobbyingAction, type LobbyingActivity, type LobbyingExercise } from "@/lib/api";
+import { getApi, withQuery, type Entity, type LobbyingAction, type LobbyingActivity, type LobbyingClient, type LobbyingExercise } from "@/lib/api";
 import { canonicalEvidence, type CanonicalFact } from "@/lib/source-evidence";
 
 type LobbyingPeriod = {
@@ -19,13 +19,26 @@ type Activity = LobbyingPeriod & {
   exercisePublishedAt: string | null;
 };
 
-type LobbyingItem = LobbyingPeriod | Activity;
+type Client = {
+  observationId: string;
+  name: string;
+  identifierType: string;
+  identifier: string;
+  isFormer: boolean | null;
+  clientOrganizationId: string | null;
+  addedAt: string | null;
+  deactivatedAt: string | null;
+  ceasedOn: string | null;
+  proof: LobbyingPeriod["proof"];
+};
+
+type LobbyingItem = LobbyingPeriod | Activity | Client;
 
 export function lobbyingCursor(value: string) {
   if (/^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n) return value;
 }
 
-export async function readCanonicalLobbying(id: string, view: "activities" | "exercises", after?: string) {
+export async function readCanonicalLobbying(id: string, view: "activities" | "exercises" | "clients", after?: string) {
   const result = await getApi<{ organization: Pick<Entity, "id" | "name">; items: LobbyingItem[]; next: string | null }>(withQuery(
     `/api/canonical/entities/${encodeURIComponent(id)}/lobbying`,
     { view, after },
@@ -41,7 +54,16 @@ function evidence(proof: LobbyingPeriod["proof"], publishedAt: string | null) {
   };
 }
 
-function lobbyingEntry(item: LobbyingItem): LobbyingActivity | LobbyingExercise {
+export function lobbyingClientStatus(isFormer?: boolean | null) {
+  if (isFormer == null) return "Statut du client non précisé";
+  return isFormer ? "Ancien client déclaré" : "Client actuel déclaré";
+}
+
+function lobbyingEntry(item: LobbyingItem): LobbyingActivity | LobbyingExercise | LobbyingClient {
+  if ("name" in item) {
+    const { observationId, identifier, proof, ...client } = item;
+    return { ...client, id: observationId, externalId: identifier, sources: [evidence(proof, null)] };
+  }
   const { observationId, proof, publishedAt, expenseBandEuro } = item;
   const period = { startsAt: item.startsOn, endsAt: item.endsOn, expenseBandEuro };
   const source = evidence(proof, publishedAt);

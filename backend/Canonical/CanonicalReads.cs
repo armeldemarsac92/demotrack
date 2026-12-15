@@ -231,7 +231,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             edgeId = edge;
         else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or
             "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author" or
-            "lobbying_exercise" or "lobbying_activity" or CanonicalDeclaredCollaborations.ProofKind))
+            "lobbying_exercise" or "lobbying_activity" or "lobbying_client" or CanonicalDeclaredCollaborations.ProofKind))
             return null;
 
         try
@@ -720,7 +720,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         SELECT document.title, document.producer, document.external_id AS ExternalId,
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
                CASE WHEN position.position_kind = 'parliamentary_mandate' THEN position.source_published_on
-                    WHEN @Kind IN ('lobbying_activity', 'lobbying_exercise') THEN evidence.observed_on
+                    WHEN @Kind IN ('lobbying_activity', 'lobbying_exercise', 'lobbying_client') THEN evidence.observed_on
                     ELSE coalesce(position.source_published_on, detail.published_on, document.published_on) END::text AS PublishedAt,
                document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt,
                coalesce(allowed.detail_locator, evidence.locator) AS Locator,
@@ -918,7 +918,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             (not null, _) => selectProof + VisibleEdge,
             (_, "ballot" or "vote") => ballotProof,
             (_, "amendment" or "amendment-author") => amendmentProof,
-            (_, "lobbying_exercise" or "lobbying_activity") => ObservationKey + "\n" + VisibleObservation +
+            (_, "lobbying_exercise" or "lobbying_activity" or "lobbying_client") => ObservationKey + "\n" + VisibleObservation +
                 "\nAND read_model.source_document_typed_proof_is_public(key.id, @Kind)",
             (_, CanonicalDeclaredCollaborations.ProofKind) => DeclaredEmploymentProof,
             (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,

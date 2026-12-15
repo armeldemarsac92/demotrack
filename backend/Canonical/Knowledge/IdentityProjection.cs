@@ -346,6 +346,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],
             NULLIF(@ImportId, CAST(@PreviousImport AS uuid)));
 
+        SELECT knowledge.refresh_lobbying_client_relations(unit.siren)
+        FROM ingestion.legal_unit_observation AS unit
+        WHERE unit.batch_id = @ImportId AND EXISTS (
+            SELECT FROM ingestion.lobbying_client_observation AS client
+            WHERE client.identifier_type = 'SIREN' AND client.identifier = unit.siren);
+
         SELECT knowledge.reconcile_mandates(ARRAY[CASE WHEN NOT EXISTS (
             SELECT FROM knowledge.registry_followup job
             JOIN events.event_journal event USING (event_id)
