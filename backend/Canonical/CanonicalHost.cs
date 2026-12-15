@@ -198,17 +198,12 @@ internal static class CanonicalHost
     {
         try
         {
-            if (args is ["import", EntrepriseConnector.Source, var siren])
-            {
-                var result = await enrichment.ImportAsync(siren, token);
-                Console.WriteLine($"Demotrack canonical {EntrepriseConnector.Source} {result}");
-                return result is EntrepriseObservation.Found or EntrepriseObservation.Restricted or EntrepriseObservation.OutsideScope
-                    or EntrepriseObservation.NoResult or "withdrawn" or "superseded" ? 0 : 1;
-            }
-
-            var outcome = await enrichment.ProcessNextAsync(token);
+            var outcome = args is ["import", EntrepriseConnector.Source, var siren]
+                ? await enrichment.ImportAsync(siren, token)
+                : await enrichment.ProcessNextAsync(token);
             Console.WriteLine($"Demotrack canonical {EntrepriseConnector.Source} {outcome ?? "empty"}");
-            return 0;
+            return outcome is null or EntrepriseObservation.Found or EntrepriseObservation.Restricted or EntrepriseObservation.OutsideScope
+                or EntrepriseObservation.NoResult or "withdrawn" or "superseded" ? 0 : 1;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
