@@ -190,7 +190,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                     evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
                 recordUrl = evidence.RecordUrl,
                 references = evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
-                nature = reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author" ? "parliamentary-record" : EvidenceNature(evidence.AssertionKind)
+                nature = reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author"
+                    || (reference.Kind == CanonicalDeclaredCollaborations.ProofKind && evidence.AssertionKind == "official_record")
+                    ? "parliamentary-record" : EvidenceNature(evidence.AssertionKind)
             });
         });
     }
@@ -216,7 +218,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         long? edgeId = null;
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
-        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author"))
+        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or
+            "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author" or CanonicalDeclaredCollaborations.ProofKind))
             return null;
 
         try
@@ -819,6 +822,21 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         )
         """;
 
+    // The actor and mandate may come from an archive edition even when the displayed person is consolidated.
+    private const string DeclaredEmploymentProof = ObservationKey + """
+
+        SELECT key.id, key.document_id
+        FROM observation_key AS key
+        WHERE EXISTS (
+            SELECT FROM read_model.declared_parliamentary_employment AS employment
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node(employment.person_id) AS worker
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node(employment.employer_person_id) AS elected
+            WHERE key.id IN (employment.observation_id, employment.employer_observation_id,
+                            employment.employer_position_observation_id)
+              AND worker.kind = 'person' AND elected.kind = 'person' AND worker.entity_id <> elected.entity_id
+        )
+        """;
+
     private async Task<DocumentaryEvidence?> EvidenceAsync(ProofReference reference, CancellationToken token)
     {
         const string positionKey = ObservationKey + """
@@ -878,6 +896,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             (not null, _) => selectProof + VisibleEdge,
             (_, "ballot" or "vote") => ballotProof,
             (_, "amendment" or "amendment-author") => amendmentProof,
+            (_, CanonicalDeclaredCollaborations.ProofKind) => DeclaredEmploymentProof,
             (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,
             (_, "relationship") => RelationshipObservationKey + "\n" + selectProof + VisibleRelationship,
             (_, "decision" or "interest" or "declaration") => ObservationKey + "\n" + VisibleObservation,

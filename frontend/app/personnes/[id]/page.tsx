@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { CanonicalDeclarations } from "@/components/canonical-declarations";
+import { declaredCollaborationsTitle } from "@/components/declared-collaborations";
 import { CanonicalFunctions } from "@/components/canonical-functions";
 import { CanonicalInterestsPreview, declaredInterestsTitle } from "@/components/canonical-interests";
 import { readCanonicalInterests } from "@/lib/canonical-interests";
@@ -11,8 +12,6 @@ import { displayStatus } from "@/lib/format";
 import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
-
-const assemblyActorIdPattern = /^assemblee:person:PA[0-9]+$/;
 
 const resolutionLabels = {
   resolved: "Identité résolue",
@@ -145,6 +144,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
         <ProfileHeader entity={person} />
         <nav className="filters" aria-label="Données de la fiche">
           <Link className="filter" href={`${path}/collaborations`} prefetch={false}>Collaborations parlementaires</Link>
+          <Link className="filter" href={`${path}/collaborations-declarees`} prefetch={false}>{declaredCollaborationsTitle}</Link>
           {!!interests?.items.length && <Link className="filter" href={`${path}/interets`} prefetch={false}>{declaredInterestsTitle}</Link>}
           <Link className="filter" href={`${path}/votes`} prefetch={false}>Votes nominatifs</Link>
           <Link className="filter" href={`${path}/amendements`} prefetch={false}>Amendements signés</Link>
@@ -194,9 +194,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
               {assemblyId && <Link className="filter" href={`/personnes/${encodeURIComponent(assemblyId)}/collaborations`}>Collaborations parlementaires</Link>}
               <Link className="filter" href={`/personnes/${encodeURIComponent(parliamentaryId)}/votes`}>Votes nominatifs</Link>
               <Link className="filter" href={`/personnes/${encodeURIComponent(parliamentaryId)}/amendements`}>Amendements signés</Link>
-              {assemblyId && assemblyActorIdPattern.test(assemblyId) && (
-                <Link className="filter" href={`/personnes/${encodeURIComponent(assemblyId)}/collaborations-declarees`}>Collaborations déclarées</Link>
-              )}
+              <Link className="filter" href={`${entityPath({ id: parliamentaryId, kind: "person" })}/collaborations-declarees`} prefetch={false}>{declaredCollaborationsTitle}</Link>
             </nav>
           )}
           {!!person.decisions?.length && <>

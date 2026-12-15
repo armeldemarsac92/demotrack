@@ -32,6 +32,7 @@ internal static class CanonicalOutputCache
 
         app.UseWhen(context => (context.Request.Path.StartsWithSegments("/api/canonical/entities") ||
             context.Request.Path.StartsWithSegments("/api/canonical/graph")) &&
+            !context.Request.Path.Value!.TrimEnd('/').EndsWith("/declared-collaborations", StringComparison.OrdinalIgnoreCase) &&
             HttpMethods.IsGet(context.Request.Method) && context.Request.Query.All(entry => entry.Value.Count <= 1), branch =>
         {
             branch.Use(async (context, next) =>
