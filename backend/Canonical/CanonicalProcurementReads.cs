@@ -76,7 +76,7 @@ internal static class CanonicalProcurementReads
             NpgsqlDataSource dataSource, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
-            return ReadLegacyAsync(dataSource, id, page ?? 1, pageSize ?? 25, token);
+            return ReadLegacyAsync(dataSource, CanonicalReads.DecodeProfileId(id), page ?? 1, pageSize ?? 25, token);
         });
     }
 
@@ -219,8 +219,7 @@ internal static class CanonicalProcurementReads
 
     private static async Task<IResult> ReadLegacyAsync(NpgsqlDataSource dataSource, string id, int page, int size, CancellationToken token)
     {
-        if (id.Length is < 1 or > 128 ||
-            !id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-' or '_' or ' '))
+        if (!CanonicalReads.ValidProfileId(id))
             return Results.BadRequest(new { message = "Identifiant invalide." });
         if (page is < 1 or > 2000 || size is < 1 or > 100)
             return Results.BadRequest(new { message = "Pagination invalide." });

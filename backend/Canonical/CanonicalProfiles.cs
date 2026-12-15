@@ -12,23 +12,28 @@ internal sealed partial class CanonicalReads
         app.MapGet("/api/persons/{id}", (string id, CanonicalReads reads, HttpResponse response, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
-            return reads.PersonProfileAsync(id.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase), token);
+            return reads.PersonProfileAsync(DecodeProfileId(id), token);
         });
         app.MapGet("/api/organizations/{id}/career", (string id, int? page, int? pageSize, CanonicalReads reads,
             HttpResponse response, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
-            return reads.OrganizationCareerAsync(id, page ?? 1, pageSize ?? 25, token);
+            return reads.OrganizationCareerAsync(DecodeProfileId(id), page ?? 1, pageSize ?? 25, token);
         });
         app.MapGet("/api/organizations/{id}", (string id, CanonicalReads reads, HttpResponse response, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
-            return reads.OrganizationProfileAsync(id, token);
+            return reads.OrganizationProfileAsync(DecodeProfileId(id), token);
         });
     }
 
-    private static bool ValidProfileId(string id) =>
+    // ASP.NET leaves encoded slashes intact inside route segments.
+    internal static string DecodeProfileId(string id) => id.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool ValidProfileId(string id) =>
         id.Length is > 0 and <= 128 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '-' or '_' or ' ') ||
+        id.Length <= 128 && System.Text.RegularExpressions.Regex.IsMatch(id,
+            @"\Adecp:organization:(?:hors-ue|ridet|tva):[-a-zA-Z0-9_: ./#]+\z") ||
         id.Length is 150 or 173 && System.Text.RegularExpressions.Regex.IsMatch(id,
             @"\A(?:canonical:organization:)?reading:[a-f0-9]{64}:organization:[a-f0-9]{64}\z");
 

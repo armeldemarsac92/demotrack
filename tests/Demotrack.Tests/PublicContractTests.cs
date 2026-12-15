@@ -18,45 +18,70 @@ public sealed class PublicContractTests
     private static readonly DateTimeOffset JanuaryRelease = new(2026, 2, 1, 0, 0, 0, TimeSpan.Zero);
 
     [PostgreSqlFact]
-    public Task MonthlyCorrectionKeepsEvidenceFromOtherMonthsAndWithdrawalRemovesOnlyTheTargetedModification() =>
+    public Task MonthlyCorrectionAndWithdrawalKeepEvidenceFromTheYearAndOtherMonths() =>
         WithDatabase(async (dataSource, db) =>
         {
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
             var original = ("market-1", 'a', 100m);
-            var january = await AcceptEditionAsync(store, "2026-01", JanuaryRelease, 'a', original);
+            var januaryRelease = new DateTimeOffset(2022, 2, 1, 0, 0, 0, TimeSpan.Zero);
+            var annual = await AcceptEditionAsync(store, "2022", januaryRelease.AddYears(1), 'd', original);
             Assert.Empty(await ReadEvidenceAsync());
+            await ProjectAsync(projection, annual);
+            var annualBatch = annual.BatchId!.Value;
+
+            var january = await AcceptEditionAsync(store, "2022-01", januaryRelease, 'a', original);
             await ProjectAsync(projection, january);
 
-            var february = await AcceptEditionAsync(store, "2026-02", JanuaryRelease.AddMonths(1), 'b', original);
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string contracts = "/api/canonical/contracts";
+            var market = Assert.Single((await http.GetFromJsonAsync<JsonElement>(contracts)).GetProperty("items").EnumerateArray());
+            var marketUrl = $"{contracts}/{market.GetProperty("contractKey").GetString()}";
+            var version = Assert.Single((await http.GetFromJsonAsync<JsonElement>(marketUrl)).GetProperty("items").EnumerateArray());
+            var evidenceUrl = $"{marketUrl}/versions/{version.GetProperty("versionKey").GetString()}/evidence";
+            var evidence = await http.GetFromJsonAsync<JsonElement>(evidenceUrl);
+            Assert.Equal([("2022", "$.marches[0]"), ("2022-01", "$.marches.marche[0]")],
+                evidence.GetProperty("items").EnumerateArray().Select(item =>
+                    (item.GetProperty("publicationScope").GetString(), item.GetProperty("locator").GetString())));
+
+            var february = await AcceptEditionAsync(store, "2022-02", januaryRelease.AddMonths(1), 'b', original);
             await ProjectAsync(projection, february);
             var februaryBatch = february.BatchId!.Value;
-            Assert.Equal([(january.BatchId!.Value, 100m), (februaryBatch, 100m)], await ReadEvidenceAsync());
+            Assert.Equal([(annualBatch, 100m), (january.BatchId!.Value, 100m), (februaryBatch, 100m)], await ReadEvidenceAsync());
 
-            var corrected = await AcceptEditionAsync(store, "2026-01", JanuaryRelease.AddMonths(1).AddDays(1), 'c',
+            var corrected = await AcceptEditionAsync(store, "2022-01", januaryRelease.AddMonths(1).AddDays(1), 'c',
                 ("market-1", 'b', 120m));
             await ProjectAsync(projection, corrected);
             var correctedBatch = corrected.BatchId!.Value;
-            (Guid, decimal)[] expected = [(februaryBatch, 100m), (correctedBatch, 120m)];
+            (Guid, decimal)[] expected = [(annualBatch, 100m), (februaryBatch, 100m), (correctedBatch, 120m)];
             Assert.Equal(expected, await ReadEvidenceAsync());
 
             var modificationKey = await db.QuerySingleAsync<string>("""
                 SELECT modification.modification_key
                 FROM read_model.public_contract_modification AS modification
                 JOIN read_model.public_contract_evidence AS evidence USING (observation_id)
-                WHERE evidence.batch_id = @februaryBatch
-                """, new { februaryBatch });
+                WHERE evidence.batch_id = @correctedBatch
+                """, new { correctedBatch });
             await store.WithdrawAsync(DecpConnector.Source, "observation", modificationKey, default);
 
             Assert.Equal(expected, await ReadEvidenceAsync());
-            Assert.Equal(correctedBatch, await db.QuerySingleAsync<Guid>("""
+            Assert.Equal([annualBatch, februaryBatch], await db.QueryAsync<Guid>("""
                 SELECT evidence.batch_id
                 FROM read_model.public_contract_modification
                 JOIN read_model.public_contract_evidence AS evidence USING (observation_id)
+                ORDER BY evidence.revision
                 """));
-            Assert.Equal(correctedBatch, await db.QuerySingleAsync<Guid>("""
-                SELECT batch_id FROM read_model.public_contract_party WHERE modification_key IS NOT NULL
+            Assert.Equal([annualBatch, februaryBatch], await db.QueryAsync<Guid>("""
+                SELECT evidence.batch_id
+                FROM read_model.public_contract_party AS party
+                JOIN read_model.public_contract_evidence AS evidence USING (observation_id)
+                WHERE party.modification_key IS NOT NULL
+                ORDER BY evidence.revision
                 """));
+
+            await store.WithdrawAsync(DecpConnector.Source, "document", "archive:decp:2022-02", default);
+            Assert.Equal([(annualBatch, 100m), (correctedBatch, 120m)], await ReadEvidenceAsync());
 
             Task<IEnumerable<(Guid, decimal)>> ReadEvidenceAsync() => db.QueryAsync<(Guid, decimal)>("""
                 SELECT batch_id, amount FROM read_model.public_contract_evidence ORDER BY revision
@@ -211,7 +236,7 @@ public sealed class PublicContractTests
             source.Url, source.License, releasedAt, null, sha256, releasedAt);
         var records = markets.Select((market, index) =>
         {
-            var locator = $"$.marches.marche[{index}]";
+            var locator = period == "2022" ? $"$.marches[{index}]" : $"$.marches.marche[{index}]";
             var modification = $"{locator}.modifications[0].modification";
             return new DecpRecord(source, locator, market.MarketId, "73282932000074", true, new string(market.Version, 64),
                 null, null, null, null, null, null, null, market.Amount, null, [],

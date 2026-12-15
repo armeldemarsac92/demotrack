@@ -5,7 +5,7 @@ import { Empty, Pagination } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
 import {
   type CanonicalEntity, type Contract, type ContractChange, type Organization, type Paged, type ProcurementParty, type Query,
-  entityPath, getApi, isCanonicalEntityId, readEntitySegment, readPage, withQuery,
+  entityPath, getApi, isCanonicalEntityId, isEntityId, readEntitySegment, readPage, withQuery,
 } from "@/lib/api";
 import { readLegalUnitProfile } from "@/lib/canonical-legal-units";
 import {
@@ -89,6 +89,7 @@ function partyAnchor(party: CanonicalProcurementParty) {
 }
 
 async function PublishedParty({ party, modificationNumber }: { party: CanonicalProcurementParty; modificationNumber?: number }) {
+  const declared = party.identifierType !== "SIRET" && party.identifierType !== "SIREN";
   const registration = party.identifierValid && party.siren ? await readLegalUnitProfile(party.siren).catch(() => null) : null;
   const legalUnit = registration?.legalUnit;
   const modificationLabel = modificationNumber != null ? ` · Modification ${modificationNumber}`
@@ -96,9 +97,9 @@ async function PublishedParty({ party, modificationNumber }: { party: CanonicalP
   return (
     <li id={partyAnchor(party)}>
       <h3>{roleLabels[party.role]}{modificationLabel}</h3>
-      <p>{party.identifierType} {party.identifierValid ? (
+      <p>{party.identifierType} {(declared || party.identifierValid) && isEntityId(party.identifierKey) ? (
         <Link className="text-link" href={entityPath({ id: party.identifierKey, kind: "organization" })} prefetch={false}>{party.identifier}</Link>
-      ) : <>{party.identifier} (identifiant invalide)</>}</p>
+      ) : party.identifier}{declared ? " (identifiant déclaré)" : !party.identifierValid && " (identifiant invalide)"}</p>
       {legalUnit && <p>Unité légale · <Link className="text-link" href={entityPath({ id: legalUnit.entityId, kind: "organization" })} prefetch={false}>
         {legalUnit.name}
       </Link></p>}
@@ -245,7 +246,7 @@ async function CanonicalContracts({ organization, selection }: { organization: C
 
 function LegacyParty({ party }: { party: ProcurementParty }) {
   const identifier = `${party.identifierType} ${party.identifier}`;
-  return party.sources.length > 0
+  return party.sources.length > 0 && isEntityId(party.id)
     ? <Link className="text-link" href={entityPath({ id: party.id, kind: "organization" })}>{identifier}</Link>
     : identifier;
 }
