@@ -112,6 +112,17 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             return Results.Ok(new { items, next });
         });
 
+        routes.MapGet("/entities/{id:guid}/declarations", async (Guid id, long? after, int? limit, CanonicalReads reads,
+            CancellationToken token) =>
+        {
+            if (after is < 0 || limit is < 1 or > 100)
+                return Results.BadRequest();
+
+            var size = limit ?? 25;
+            var rows = await reads.DeclarationsAsync(id, after ?? 0, size + 1, token);
+            return Results.Ok(new { items = rows.Take(size), next = rows.Count > size ? rows[size - 1].EvidenceId : (long?)null });
+        });
+
         routes.MapGet("/sources/{id}", async (string id, CanonicalReads reads, CancellationToken token) =>
         {
             var reference = ParseReference(id);
@@ -139,6 +150,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                     ? new[] { contextLocator, evidence.Locator } : null,
                 evidence.Excerpt,
                 evidence.FiledAt,
+                evidence.DeclarationId,
+                evidence.DeclarationVersion,
                 evidence.DeclaredRetained,
                 evidence.DeclaredStartDate,
                 evidence.DeclaredEndDate,
@@ -175,7 +188,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         long? edgeId = null;
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
-        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author"))
+        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author"))
             return null;
 
         try
@@ -533,6 +546,43 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         return (items.Take(size).ToArray(), items.Count > size ? items[size - 1].EvidenceId : null);
     }
 
+    private Task<List<DeclarationDetail>> DeclarationsAsync(Guid id, long after, int limit, CancellationToken token) =>
+        CanonicalDirectoryReads.ReadRowsAsync<DeclarationDetail>(dataSource, """
+            WITH root AS MATERIALIZED (
+                SELECT entity_id FROM read_model.resolve_public_graph_node(@id) WHERE kind = 'person'
+            )
+            SELECT item.*
+            FROM root
+            CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, 'person', 0) AS incidence
+            CROSS JOIN LATERAL (SELECT DISTINCT unnest(incidence.members) AS entity_id) AS member
+            CROSS JOIN LATERAL (
+                SELECT declaration.observation_id AS EvidenceId, declaration.person_id AS PersonId,
+                       declaration.source, declaration.provider_id AS ProviderId, declaration.provider_version AS ProviderVersion,
+                       declaration.declaration_kind AS DeclarationKind, declaration.filed_value AS FiledOn,
+                       declaration.filed_precision AS FiledPrecision, declaration.external_id AS ObservationKey,
+                       declaration.locator, document.url AS DocumentUrl, document.version AS DocumentVersion,
+                       document.sha256 AS DocumentSha256, document.license, declaration.revision
+                FROM (
+                    SELECT observation_id AS id, person_id
+                    FROM knowledge.declaration
+                    WHERE person_id = member.entity_id AND observation_id > @after
+                ) AS candidate
+                CROSS JOIN LATERAL (
+                    SELECT * FROM read_model.declaration
+                    WHERE (observation_id, person_id) = (candidate.id, candidate.person_id)
+                    LIMIT 1
+                ) AS declaration
+                JOIN knowledge.published_revision AS published
+                  ON (published.source, published.revision) = (declaration.source, declaration.revision) AND published.visible
+                LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = declaration.observation_id
+                JOIN ingestion.document AS document ON (document.source, document.id) =
+                    (declaration.source, coalesce(linked.document_id, declaration.document_id))
+                WHERE NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id OFFSET 0)
+                ORDER BY candidate.id LIMIT @limit
+            ) AS item
+            ORDER BY item.EvidenceId LIMIT @limit
+            """, new { id, after, limit }, token);
+
     private const string EvidenceQuery = """
         SELECT document.title, document.producer, document.external_id AS ExternalId,
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
@@ -549,13 +599,20 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                ) THEN evidence.document_references[1] END AS RecordUrl,
                CASE WHEN allowed.detail_locator IS NOT NULL THEN evidence.locator ELSE detail.context_locator END AS ContextLocator,
                detail.excerpt, detail.filed_at AS FiledAt,
+               filing.provider_id AS DeclarationId, filing.provider_version AS DeclarationVersion,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN position.declared_retained END AS DeclaredRetained,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN
-                   left(position.effective_from::text, CASE position.effective_from_precision
-                       WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) END AS DeclaredStartDate,
+                   CASE position.effective_from_precision
+                       WHEN 'year' THEN to_char(position.effective_from, 'YYYY')
+                       WHEN 'month' THEN to_char(position.effective_from, 'YYYY-MM')
+                       WHEN 'second' THEN position.effective_from::text || 'T' || right(position.effective_from_raw, 8)
+                       ELSE position.effective_from::text END END AS DeclaredStartDate,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN
-                   left(position.effective_to::text, CASE position.effective_to_precision
-                       WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) END AS DeclaredEndDate,
+                   CASE position.effective_to_precision
+                       WHEN 'year' THEN to_char(position.effective_to, 'YYYY')
+                       WHEN 'month' THEN to_char(position.effective_to, 'YYYY-MM')
+                       WHEN 'second' THEN position.effective_to::text || 'T' || right(position.effective_to_raw, 8)
+                       ELSE position.effective_to::text END END AS DeclaredEndDate,
                position.elected_at::text AS ElectedAt, position.source_status AS SourceStatus
         FROM allowed
         CROSS JOIN LATERAL (
@@ -568,11 +625,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
          AND (declaration.batch_id, declaration.external_id) = (evidence.batch_id, evidence.source_record_id)
         LEFT JOIN LATERAL (
             SELECT * FROM read_model.source_excerpt
-            WHERE observation_id = CASE WHEN @Kind IN ('decision', 'interest') THEN evidence.id ELSE declaration.id END
-              AND kind = CASE WHEN @Kind IN ('decision', 'interest') THEN @Kind ELSE 'declaration' END
+            WHERE observation_id = CASE WHEN @Kind IN ('decision', 'interest', 'declaration') THEN evidence.id ELSE declaration.id END
+              AND kind = CASE WHEN @Kind IN ('decision', 'interest', 'declaration') THEN @Kind ELSE 'declaration' END
             LIMIT 1
         ) AS detail ON true
-        WHERE (@Kind NOT IN ('decision', 'interest') OR detail.observation_id IS NOT NULL)
+        LEFT JOIN ingestion.declaration_observation AS filing
+          ON detail.kind = 'declaration' AND filing.observation_id = detail.observation_id
+        WHERE (@Kind NOT IN ('decision', 'interest', 'declaration') OR detail.observation_id IS NOT NULL)
           AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id OFFSET 0)
         """;
 
@@ -687,7 +746,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             (_, "amendment" or "amendment-author") => amendmentProof,
             (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,
             (_, "relationship") => RelationshipObservationKey + "\n" + selectProof + VisibleRelationship,
-            (_, "decision" or "interest") => ObservationKey + "\n" + VisibleObservation,
+            (_, "decision" or "interest" or "declaration") => ObservationKey + "\n" + VisibleObservation,
             _ => ObservationKey + "\n" + VisibleIdentity
         };
 
@@ -849,6 +908,13 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         public string? SourceReference => Reference("relationship", Source, Revision, ObservationKey);
     }
 
+    private sealed record DeclarationDetail(long EvidenceId, Guid PersonId, string Source, string ProviderId,
+        string ProviderVersion, string DeclarationKind, string? FiledOn, string? FiledPrecision, string ObservationKey,
+        string Locator, string DocumentUrl, string DocumentVersion, string DocumentSha256, string License, long Revision)
+    {
+        public string? SourceReference => Reference("declaration", Source, Revision, ObservationKey);
+    }
+
     private sealed record PositionDetail(long EvidenceId, Guid PersonId, Guid? OrganizationId, string Title,
         string PositionKind, string TemporalStatus, string? ObservedOn, string? EffectiveFrom, string? EffectiveTo,
         string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict, bool? DeclaredRetained,
@@ -879,6 +945,6 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
     private sealed record DocumentaryEvidence(string Title, string Producer, string ExternalId, string Url, string Version,
         string License, DateTime CollectedAt, string? PublishedAt, DateTime? UpdatedAt, string? ObservedAt, string Locator,
         Array References, string AssertionKind, string? RecordUrl, string? ContextLocator, string? Excerpt, string? FiledAt,
-        bool? DeclaredRetained, string? DeclaredStartDate, string? DeclaredEndDate,
+        string? DeclarationId, string? DeclarationVersion, bool? DeclaredRetained, string? DeclaredStartDate, string? DeclaredEndDate,
         string? ElectedAt, string? SourceStatus);
 }

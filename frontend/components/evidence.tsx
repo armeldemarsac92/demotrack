@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
 import { externalLink, type Evidence } from "@/lib/api";
-import { displayStatus, formatDate, formatNumber } from "@/lib/format";
+import { displayStatus, formatCivilDate, formatDate, formatNumber } from "@/lib/format";
 import { sourcePermalink } from "@/lib/source-evidence";
 
 const natureLabels = {
@@ -46,14 +46,16 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         {evidence.electedAt && <div><dt>Date d’élection</dt><dd>{formatDate(evidence.electedAt)}</dd></div>}
         {evidence.sourceStatus && <div><dt>Statut dans la source</dt><dd>{evidence.sourceStatus}</dd></div>}
         {evidence.updatedAt && <div><dt>Mise à jour de la source</dt><dd>{formatDate(evidence.updatedAt)}</dd></div>}
-        {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatDate(evidence.filedAt)}</dd></div>}
+        {evidence.declarationId && <div className="metadata-full"><dt>Identifiant HATVP</dt><dd>{evidence.declarationId}</dd></div>}
+        {evidence.declarationVersion && <div><dt>Version HATVP</dt><dd>{evidence.declarationVersion}</dd></div>}
+        {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(evidence.filedAt)}</dd></div>}
         {typeof evidence.declaredRetained === "boolean" && <div>
           <dt>Poursuite envisagée pendant le mandat</dt>
           <dd>{evidence.declaredRetained ? "Case cochée" : "Case non cochée"}</dd>
         </div>}
-        {evidence.declaredStartDate && <div><dt>Début déclaré</dt><dd>{formatDate(evidence.declaredStartDate)}</dd></div>}
-        {evidence.declaredEndDate && <div><dt>Fin déclarée</dt><dd>{formatDate(evidence.declaredEndDate)}</dd></div>}
-        {evidence.version && <div><dt>Version</dt><dd>{evidence.version}</dd></div>}
+        {evidence.declaredStartDate && <div><dt>Début déclaré</dt><dd>{formatCivilDate(evidence.declaredStartDate)}</dd></div>}
+        {evidence.declaredEndDate && <div><dt>Fin déclarée</dt><dd>{formatCivilDate(evidence.declaredEndDate)}</dd></div>}
+        {evidence.version && <div><dt>{evidence.declarationVersion ? "Version du document" : "Version"}</dt><dd>{evidence.version}</dd></div>}
         {evidence.revision != null && <div><dt>Révision</dt><dd>{evidence.revision}</dd></div>}
         <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
         <div><dt>Licence</dt><dd>{evidence.license || "Non précisée"}</dd></div>

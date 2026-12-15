@@ -65,12 +65,18 @@ internal sealed partial class GraphStore
                 {
                     ["rows"] = batch.Select(declaration => new Dictionary<string, object?>
                     {
-                        ["id"] = declaration.Id, ["personId"] = declaration.PersonId, ["name"] = declaration.Name,
-                        ["givenName"] = declaration.GivenName, ["familyName"] = declaration.FamilyName,
+                        ["id"] = declaration.Id,
+                        ["personId"] = declaration.PersonId,
+                        ["name"] = declaration.Name,
+                        ["givenName"] = declaration.GivenName,
+                        ["familyName"] = declaration.FamilyName,
                         ["mandateNameKey"] = declaration.MandateNameKey,
-                        ["externalId"] = declaration.ExternalId, ["version"] = declaration.Version,
-                        ["filedAt"] = declaration.FiledAt, ["locator"] = declaration.Locator,
-                        ["publicTitle"] = declaration.PublicTitle, ["publicTitleLocator"] = declaration.PublicTitleLocator
+                        ["externalId"] = declaration.ExternalId,
+                        ["version"] = declaration.Version,
+                        ["filedAt"] = declaration.FiledAt,
+                        ["locator"] = declaration.Locator,
+                        ["publicTitle"] = declaration.PublicTitle,
+                        ["publicTitleLocator"] = declaration.PublicTitleLocator
                     }).ToArray()
                 }, token, source, allowEmpty: true);
         }
@@ -78,17 +84,29 @@ internal sealed partial class GraphStore
         var records = declarations.SelectMany(declaration => declaration.Positions.Select(position =>
             new Dictionary<string, object?>
             {
-                ["id"] = position.Id, ["legacyId"] = position.LegacyId, ["personId"] = declaration.PersonId,
-                ["previousId"] = position.PreviousId, ["declarationId"] = declaration.Id,
+                ["id"] = position.Id,
+                ["legacyId"] = position.LegacyId,
+                ["personId"] = declaration.PersonId,
+                ["previousId"] = position.PreviousId,
+                ["declarationId"] = declaration.Id,
                 ["mandateGroupId"] = position.MandateGroupId,
-                ["externalId"] = declaration.ExternalId, ["version"] = declaration.Version, ["filedAt"] = declaration.FiledAt,
-                ["organizationId"] = position.OrganizationId, ["name"] = position.OrganizationName,
-                ["municipalityCode"] = position.MunicipalityCode, ["municipalityCodeLocator"] = position.MunicipalityCodeLocator,
+                ["externalId"] = declaration.ExternalId,
+                ["version"] = declaration.Version,
+                ["filedAt"] = declaration.FiledAt,
+                ["organizationId"] = position.OrganizationId,
+                ["name"] = position.OrganizationName,
+                ["municipalityCode"] = position.MunicipalityCode,
+                ["municipalityCodeLocator"] = position.MunicipalityCodeLocator,
                 ["municipalRoleLocator"] = position.MunicipalRoleLocator,
-                ["title"] = position.Title, ["sector"] = position.Sector, ["kind"] = position.Kind,
-                ["startDate"] = position.StartDate, ["startPrecision"] = position.StartPrecision,
-                ["endDate"] = position.EndDate, ["endPrecision"] = position.EndPrecision,
-                ["dateConflict"] = position.DateConflict, ["locator"] = position.Locator,
+                ["title"] = position.Title,
+                ["sector"] = position.Sector,
+                ["kind"] = position.Kind,
+                ["startDate"] = position.StartsAt?.Value,
+                ["startPrecision"] = position.StartsAt?.Precision,
+                ["endDate"] = position.EndsAt?.Value,
+                ["endPrecision"] = position.EndsAt?.Precision,
+                ["dateConflict"] = position.DateConflict,
+                ["locator"] = position.Locator,
                 ["declaredRetained"] = position.DeclaredRetained
             }));
         foreach (var batch in records.Chunk(250))
@@ -144,9 +162,12 @@ internal sealed partial class GraphStore
             snapshot.ExportLastModified?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), positions,
             new Dictionary<string, object?>
             {
-                ["received"] = snapshot.Received, ["valid"] = snapshot.Declarations.Count,
-                ["rejected"] = snapshot.Rejected, ["excluded"] = snapshot.Excluded,
-                ["unresolved"] = snapshot.Declarations.Count, ["duplicates"] = snapshot.Duplicates,
+                ["received"] = snapshot.Received,
+                ["valid"] = snapshot.Declarations.Count,
+                ["rejected"] = snapshot.Rejected,
+                ["excluded"] = snapshot.Excluded,
+                ["unresolved"] = snapshot.Declarations.Count,
+                ["duplicates"] = snapshot.Duplicates,
                 ["contradictions"] = contradictions
             }, token, records: snapshot.Declarations.Count,
             exportLastModified: snapshot.ExportLastModified?.ToString("O", CultureInfo.InvariantCulture),

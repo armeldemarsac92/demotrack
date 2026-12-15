@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { CanonicalDeclarations } from "@/components/canonical-declarations";
 import { CanonicalFunctions } from "@/components/canonical-functions";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
@@ -46,6 +47,9 @@ export default async function PersonPage({ params, searchParams }: Props) {
   if (result.canonical) {
     const person = result.canonical;
     const path = entityPath(person);
+    const query = await searchParams;
+    const positionsAfter = readPositionCursor(query);
+    const declarationsAfter = readPositionCursor({ after: query.declarationsAfter });
     return (
       <div className="frame standard-page">
         <ProfileHeader entity={person} />
@@ -55,11 +59,14 @@ export default async function PersonPage({ params, searchParams }: Props) {
           <Link className="filter" href={`${path}/amendements`} prefetch={false}>Amendements signés</Link>
         </nav>
         <div className="profile-columns">
-          <section className="profile-section profile-primary">
-            <h2>Fonctions documentées</h2>
-            <p><Link className="text-link" href={`${path}/carriere`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
-            <CanonicalFunctions entity={person} path={path} after={readPositionCursor(await searchParams)} />
-          </section>
+          <div className="profile-primary">
+            <section className="profile-section">
+              <h2>Fonctions documentées</h2>
+              <p><Link className="text-link" href={`${path}/carriere`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
+              <CanonicalFunctions entity={person} path={path} after={positionsAfter} query={{ declarationsAfter }} />
+            </section>
+            <CanonicalDeclarations id={person.id} path={path} after={declarationsAfter} positionsAfter={positionsAfter} />
+          </div>
           <CanonicalProfileSource entity={person} />
         </div>
       </div>
