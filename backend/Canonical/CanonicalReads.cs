@@ -498,7 +498,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                    coalesce(detail.effective_from_precision, CASE WHEN detail.effective_from IS NOT NULL THEN 'day' END) AS EffectiveFromPrecision,
                    coalesce(detail.effective_to_precision, CASE WHEN detail.effective_to IS NOT NULL THEN 'day' END) AS EffectiveToPrecision,
                    timing.temporal_conflict AS TemporalConflict,
-                   CASE WHEN declared.is_reading IS NOT TRUE THEN detail.declared_retained END AS DeclaredRetained,
+                   detail.declared_retained AS DeclaredRetained,
                    CASE WHEN detail.position_kind = 'parliamentary_mandate' THEN detail.source_published_on
                         ELSE coalesce(detail.source_published_on, document.published_on) END::text AS PublishedOn, office.sector,
                    position.source, position.revision, evidence.assertion_kind AS AssertionKind,
@@ -718,8 +718,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                detail.excerpt, coalesce(declared.filed_value, detail.filed_at) AS FiledAt,
                coalesce(declared.provider_id, filing.provider_id) AS DeclarationId,
                coalesce(declared.provider_version, filing.provider_version) AS DeclarationVersion,
-               CASE WHEN evidence.assertion_kind = 'declaration' AND declared.is_reading IS NOT TRUE
-                    THEN position.declared_retained END AS DeclaredRetained,
+               CASE WHEN evidence.assertion_kind = 'declaration' THEN position.declared_retained END AS DeclaredRetained,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN
                    CASE position.effective_from_precision
                        WHEN 'year' THEN to_char(position.effective_from, 'YYYY')

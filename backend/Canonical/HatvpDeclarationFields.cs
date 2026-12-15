@@ -30,8 +30,14 @@ internal static class HatvpDeclarationFields
                           AND starts_with(d.version, 'declarations.xml:v5:'))
               AND document_id NOT IN (SELECT id FROM ingestion.withdrawn_document)
             """, transaction: tx, cancellationToken: token));
-        var result = previous ?? await SnapshotStore.AcceptAsync(db, tx, snapshot, "", null, token);
-        if (result.Outcome is not ("accepted" or "unchanged" or "preserved-current-edition"))
+        if (previous?.BatchId is { } batch)
+        {
+            if (await PreserveAsync(db, tx, batch, snapshot, token) is not { } retained)
+                return previous;
+            snapshot = snapshot with { RetainedCoverage = retained };
+        }
+        var result = await SnapshotStore.AcceptAsync(db, tx, snapshot, "", null, token);
+        if (result.Outcome is not ("accepted" or "unchanged"))
             return result;
 
         if (approval is not null)
@@ -70,6 +76,96 @@ internal static class HatvpDeclarationFields
         await tx.CommitAsync(token);
         return result;
     }
+
+    // Only the previous mapping embedded reviewed fields in the snapshot. Transfer those
+    // proofs once, under the source lock, before letting a native import supersede them.
+    private static async Task<Dictionary<string, int>?> PreserveAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+        Guid batch, ObservationSnapshot snapshot, CancellationToken token)
+    {
+        var roles = await db.QueryAsync<Historical>(new CommandDefinition("""
+            SELECT o.id AS Origin, o.external_id AS Key, o.source_record_id AS Record, o.locator,
+                   o.document_references[1] AS Field, o.document_references[2] AS Employer,
+                   name.given_name AS GivenName, name.family_name AS FamilyName, holder.locator AS HolderLocator,
+                   role.person_key AS Subject, role.position_kind AS Kind, role.title, org.display_name AS Organization, role.organization_key AS OrganizationKey,
+                   left(role.effective_from::text, CASE role.effective_from_precision WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) AS StartsOn,
+                   left(role.effective_to::text, CASE role.effective_to_precision WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END) AS EndsOn,
+                   role.effective_from_raw AS StartText, role.effective_to_raw AS EndText, role.declared_retained AS Retained,
+                   doc.id AS Document, doc.producer, doc.license, split_part(doc.version, ':', 3) AS Fingerprint,
+                   binding.attempt_id AS Attempt, binding.input_document_id AS Input,
+                   to_jsonb(array_remove(ARRAY[o.external_id, role.organization_key, role.person_key, o.source_record_id,
+                       'document:' || doc.sha256, 'document:' || doc.url], NULL) ||
+                       ARRAY(SELECT scope || ':' || external_id FROM ingestion.observation_withdrawal_key WHERE observation_id = o.id) ||
+                       ARRAY(SELECT 'document:' || ref FROM unnest(o.document_references) ref))::text AS Aliases
+            FROM ingestion.batch b
+            JOIN ingestion.document doc ON doc.id = b.document_id
+            JOIN ingestion.public_observation o ON o.batch_id = b.id
+            JOIN ingestion.position_observation role ON role.observation_id = o.id
+            JOIN ingestion.person_observation name ON (name.batch_id, name.source_entity_id) = (b.id, role.person_key)
+            JOIN ingestion.public_observation holder ON holder.id = name.observation_id
+            LEFT JOIN ingestion.organization_observation org ON (org.batch_id, org.source_entity_id) = (b.id, role.organization_key)
+            LEFT JOIN knowledge.document_analysis_binding binding ON binding.admitted_batch_id = b.id
+                AND binding.document_version = 'hatvp-declaration-roles-v1'
+            WHERE b.id = @batch AND cardinality(o.document_references) > 0
+            ORDER BY o.id
+            """, new { batch }, tx, cancellationToken: token));
+
+        var keys = snapshot.Observations.Select(o => o.Evidence.ExternalId).ToHashSet(StringComparer.Ordinal);
+        var retained = new Dictionary<string, int> { ["position"] = 0, ["organization"] = 0 };
+        foreach (var group in roles.GroupBy(r => r.Subject))
+        {
+            var first = group.First();
+            if (first.Attempt is null || first.Input is null)
+                return null;
+            var publication = new DocumentPublication(first.Attempt.Value, first.Fingerprint, first.Subject,
+                first.GivenName, first.FamilyName, "declaration", [], true);
+            var scope = DocumentAdmission.Scope(HatvpConnector.Source, publication, true);
+            var ordinal = 0;
+            foreach (var role in group)
+            {
+                if (keys.Contains(role.Subject))
+                {
+                    if (keys.Add(role.Key))
+                        retained["position"]++;
+                    if (role.OrganizationKey is { } former && keys.Add(former))
+                        retained["organization"]++;
+                }
+                var fact = DocumentAdmission.PositionKey(scope, role.Title, role.Organization, role.StartsOn, role.EndsOn);
+                var key = "support:" + DocumentExtraction.Digest(role.Fingerprint + role.Key);
+                var organization = role.Organization is null ? null : scope + ":organization:" + DocumentExtraction.Digest(role.Organization);
+                var support = new DocumentAdmission.Support(key, fact, organization, role.Title, role.Organization, role.Locator,
+                    role.StartsOn, role.EndsOn, role.Kind, role.Field, role.Record, role.StartText, role.EndText, role.Employer, role.Retained);
+                await db.ExecuteAsync(new CommandDefinition("""
+                    INSERT INTO knowledge.document_support (external_id, source, scope, fact_key, person_key, organization_key,
+                        document_id, attempt_id, facts_sha256, ordinal, aliases, approved, original_observation_id, reviewed_field_id)
+                    VALUES (@key, 'hatvp', @scope, @fact, @scope || ':person', @organization, @Document, @Attempt, @Fingerprint,
+                        @number, ARRAY(SELECT jsonb_array_elements_text(@Aliases::jsonb)), @payload::jsonb, @Origin, @Input)
+                    """, new
+                {
+                    key,
+                    scope,
+                    fact,
+                    organization,
+                    role.Document,
+                    role.Attempt,
+                    role.Fingerprint,
+                    number = ++ordinal,
+                    role.Aliases,
+                    payload = JsonSerializer.Serialize(support),
+                    role.Origin,
+                    role.Input
+                }, tx, cancellationToken: token));
+            }
+            if (await DocumentAdmission.PublishAsync(db, tx, HatvpConnector.Source, scope, publication,
+                    first.Producer, first.License, first.HolderLocator, first.Record, true, token) is null)
+                return null;
+        }
+        return retained;
+    }
+
+    private sealed record Historical(long Origin, string Key, string Record, string Locator, string Field, string? Employer,
+        string GivenName, string FamilyName, string HolderLocator, string Subject, string Kind, string Title,
+        string? Organization, string? OrganizationKey, string? StartsOn, string? EndsOn, string? StartText, string? EndText, bool? Retained,
+        long Document, string Producer, string License, string Fingerprint, Guid? Attempt, long? Input, string Aliases);
 
     private static Transfer? Find(IConfiguration configuration, string sha)
     {
@@ -135,6 +231,8 @@ internal static class HatvpDeclarationFields
                 var aliases = new[]
                 {
                     "document:" + xml.Document.ExternalId, "document:" + filing.ExternalId,
+                    "document:" + xml.Document.Sha256, "document:" + xml.Document.Url,
+                    organization is null ? null : "document:" + organization.Locator,
                     $"document:hatvp:parliament-tuple:{filing.ExternalId}:{filing.Version}",
                     "observation:" + filing.Id, "observation:" + filing.PersonId, "observation:" + origin,
                     original?.PreviousId is { } prior ? "observation:" + prior : null,
@@ -179,6 +277,7 @@ internal static class HatvpDeclarationFields
             JOIN ingestion.person_observation person ON (person.batch_id, person.source_entity_id) =
                 (b.id, d.analysis_input->'Declaration'->>'Subject')
             WHERE d.source = 'hatvp' AND d.sha256 = @sha AND d.analysis_input ? 'Declaration'
+              AND d.analysis_input->'Aliases' ? ('document:' || d.sha256)
               AND d.analysis_input->>'Authorization' = @Reference AND d.analysis_input->>'Destination' = @Destination
             ORDER BY d.id
             """, new { sha, transfer.Reference, transfer.Destination }, cancellationToken: token));
@@ -194,11 +293,16 @@ internal static class HatvpDeclarationFields
                 continue;
 
             var approval = new DocumentApproval(pending.DocumentId, sha, pending.InputSha256);
+            // The XML employer is not automatically the employer of every role in a compound title.
+            if (row.FactsSha256 is { } fingerprint && row.EmployerFor is { } index && row.Verified.Contains(index) &&
+                input is { Declaration.Employer: { } path, Passages.Length: 2 } &&
+                ProfessionalLabel(new HatvpField(input.Passages[1], path)) is { } label)
+                approval = approval with { VerifiedEmployer = (fingerprint, index, label) };
             bool Permitted() => Matches(configuration, transfer);
             var (outcome, request) = await extraction.ReadAsync(approval, Permitted, token);
             if (outcome != "normalized")
             {
-                outcomes.Add(outcome == "no-anchored-fact" && row.AllowEmpty ? "verified-empty" : outcome);
+                outcomes.Add(outcome == "no-anchored-fact" && row.AllowEmpty ? "empty-permitted" : outcome);
                 continue;
             }
 
@@ -212,25 +316,22 @@ internal static class HatvpDeclarationFields
                 """, new { approval.DocumentId, request, row.FactsSha256 }, cancellationToken: token));
             if (reviewed.Facts is null || row.Verified.Length == 0)
             {
-                outcomes.Add("awaiting-verification");
+                outcomes.Add(reviewed.Facts is not null && row.AllowEmpty ? "verified-empty" : "awaiting-verification");
                 continue;
             }
 
             var facts = JsonSerializer.Deserialize<NormalizedFact[]>(reviewed.Facts, JsonSerializerOptions.Web)!;
             var raw = JsonSerializer.Deserialize<RawFact[]>(reviewed.Raw)!;
-            // The XML employer is not automatically the employer of every role in a compound title.
-            var employer = input is { Declaration.Employer: { } path, Passages.Length: 2 }
-                ? ProfessionalLabel(new HatvpField(input.Passages[1], path)) : null;
             var checks = row.Verified.Distinct().Where(i => i > 0 && i <= facts.Length && facts[i - 1].Fonction is not null)
                 .Select(i => input.Declaration.Verify(i, facts[i - 1], raw, input.Aliases,
-                    row.EmployerFor == i ? employer : null)).ToArray();
+                    approval.VerifiedEmployer is { } employer && employer.Index == i ? employer.Label : null)).ToArray();
             var publication = new DocumentPublication(reviewed.Attempt, row.FactsSha256!, input.Declaration.Subject,
                 pending.GivenName, pending.FamilyName, "declaration", checks, true);
             var result = await admission.AcceptAsync(approval, publication, token, Permitted);
             outcomes.Add(result?.Outcome ?? "unverified");
         }
 
-        return outcomes.FirstOrDefault(x => x is not ("accepted" or "unchanged" or "verified-empty"))
+        return outcomes.FirstOrDefault(x => x is not ("accepted" or "unchanged" or "verified-empty" or "empty-permitted"))
             ?? (outcomes.Count == 0 ? "not-available" : outcomes.Contains("accepted") ? "accepted" : "unchanged");
     }
 
@@ -252,10 +353,15 @@ internal static class HatvpDeclarationFields
             var organization = company is null ? null : Key(declaration, company);
             var role = PositionId(declaration, Kind, fact.Fonction!, organization, fact.Debut?.Valeur, fact.Fin?.Valeur);
             var legacy = "hatvp:position:" + Key(role, Identity);
+            var usesEmployer = passages.Contains(2) || fact.Organisme is null && verifiedEmployer is not null;
+            var keys = aliases.Where(a => usesEmployer || a != "document:" + Employer &&
+                !a.StartsWith("observation:hatvp:org:", StringComparison.Ordinal)).ToList();
+            if (organization is not null)
+                keys.Add("hatvp:org:" + organization);
             return new PositionVerification(index, passages, fact.Nature ?? "", fact.Fonction!, company,
-                fact.Debut?.Valeur, fact.Fin?.Valeur, Aliases: [legacy, Origin, Subject, "document:" + Field, .. aliases])
+                fact.Debut?.Valeur, fact.Fin?.Valeur, Aliases: [legacy, Origin, Subject, "document:" + Field, .. keys])
             {
-                AdditionalField = passages.Contains(2) || fact.Organisme is null && verifiedEmployer is not null ? Employer : null
+                AdditionalField = usesEmployer ? Employer : null
             };
         }
     }

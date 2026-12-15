@@ -315,7 +315,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         var previousCounts = previous.Where(row => row.Kind is not null).ToDictionary(row => row.Kind!, row => row.Observed);
         foreach (var (kind, minimum) in snapshot.MinimumCoverage)
         {
-            if (counts.GetValueOrDefault(kind) < Math.Max(minimum, previousCounts.GetValueOrDefault(kind) * 0.8))
+            // Count a proof moved to its own scope in this transaction only for the historical comparison.
+            var observed = counts.GetValueOrDefault(kind);
+            var retained = snapshot.RetainedCoverage?.GetValueOrDefault(kind) ?? 0;
+            if (observed < minimum || observed + retained < previousCounts.GetValueOrDefault(kind) * 0.8)
                 return $"La couverture de la photographie est anormalement réduite ({kind}).";
         }
         return null;

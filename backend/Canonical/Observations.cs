@@ -13,6 +13,7 @@ internal sealed record ObservationSnapshot(
 {
     public const int ContractVersion = 1;
     public bool ReviewOnly { get; init; }
+    public IReadOnlyDictionary<string, int>? RetainedCoverage { get; init; }
 }
 
 internal sealed record CapturedStatement(Ingestion.DocumentApproval Approval, string[] References,

@@ -7,7 +7,10 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
-internal sealed record DocumentApproval(long DocumentId, string Sha256, string InputSha256);
+internal sealed record DocumentApproval(long DocumentId, string Sha256, string InputSha256)
+{
+    internal (string Facts, int Index, string Label)? VerifiedEmployer { get; init; }
+}
 
 internal sealed record RawCitation([property: JsonPropertyName("passage")] int Passage,
     [property: JsonPropertyName("citation")] string Quote);
@@ -246,6 +249,11 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             return "withdrawn";
 
         var mentions = JsonSerializer.Deserialize<NormalizedFact[]>(facts, Fields)!;
+        if (document.VerifiedEmployer is { } employer && employer.Facts == Digest(facts) &&
+            employer.Index > 0 && employer.Index <= mentions.Length &&
+            mentions[employer.Index - 1] is { Organisme: null, Fonction: not null, Modalite: "affirme" } role)
+            mentions[employer.Index - 1] = role with { Organisme = employer.Label };
+
         var terms = JsonSerializer.Serialize(mentions.Select((fact, i) => new
         {
             i = i + 1,

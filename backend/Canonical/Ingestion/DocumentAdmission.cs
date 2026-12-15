@@ -123,17 +123,8 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 publication.OriginalDocument is not { } pdf || !page.Matches(pdf, document.Sha256, capture.Url, passages))
                 return null;
         }
-        var scope = "reading:" + Digest((releaseDeclaration is null ? "" : "released:") + JsonSerializer.Serialize(new
-        {
-            source,
-            // The same name at one hearing does not identify a speaker across different labels.
-            SubjectReference = hearing is null ? publication.SubjectReference : publication.SubjectReference + ":" + passages[1],
-            publication.GivenName,
-            publication.FamilyName,
-            publication.AssertionKind
-        }));
+        var scope = Scope(source, publication, releaseDeclaration is not null, hearing is null ? null : passages[1]);
         var person = scope + ":person";
-        var personKey = declarant is null ? person : publication.SubjectReference;
         var changed = false;
         var verified = false;
 
@@ -146,13 +137,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 continue;
 
             var organization = check.Organization is null ? null : scope + ":organization:" + Digest(check.Organization);
-            var fact = scope + ":position:" + Digest((releaseDeclaration is null ? "" : capture.ExternalId) + JsonSerializer.Serialize(new
-            {
-                check.Title,
-                check.Organization,
-                check.StartsOn,
-                check.EndsOn
-            }));
+            var fact = PositionKey(scope, check.Title, check.Organization, check.StartsOn, check.EndsOn);
             var version = releaseDeclaration is null ? capture.Version : "reviewed";
             var key = "support:" + Digest(JsonSerializer.Serialize(new { capture.ExternalId, Version = version, document.Sha256, fact }));
             var normalized = facts[check.Index - 1];
@@ -224,14 +209,46 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             await tx.CommitAsync(token);
             return null;
         }
+        var result = await PublishAsync(db, tx, source, scope, publication, capture.Producer, capture.License,
+            declarant?.HolderLocator, declarant?.HolderRecord, changed, token);
+        if (result is null || releaseDeclaration?.Invoke() is false)
+            return null;
+        await tx.CommitAsync(token);
+        return result;
+    }
+
+    internal static string Scope(string source, DocumentPublication publication, bool released, string? label = null) =>
+        "reading:" + Digest((released ? "released:" : "") + JsonSerializer.Serialize(new
+        {
+            source,
+            // A name alone does not identify a speaker across different labels.
+            SubjectReference = label is null ? publication.SubjectReference : publication.SubjectReference + ":" + label,
+            publication.GivenName,
+            publication.FamilyName,
+            publication.AssertionKind
+        }));
+
+    internal static string PositionKey(string scope, string title, string? organization, string? startsOn, string? endsOn) =>
+        scope + ":position:" + Digest(JsonSerializer.Serialize(new
+        {
+            Title = title,
+            Organization = organization,
+            StartsOn = startsOn,
+            EndsOn = endsOn
+        }));
+
+    internal static async Task<SnapshotResult?> PublishAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source,
+        string scope, DocumentPublication publication, string producer, string license, string? holderLocator,
+        string? holderRecord, bool changed, CancellationToken token)
+    {
+        CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
+        var person = scope + ":person";
+        var personKey = holderLocator is null ? person : publication.SubjectReference;
         var previous = await db.QuerySingleOrDefaultAsync<long?>(Command("""
             SELECT revision FROM ingestion.source_scope WHERE (source, scope) = (@source, @scope)
             """, new { source, scope }));
         if (!changed)
-        {
-            await tx.CommitAsync(token);
             return new SnapshotResult(null, previous!.Value, "unchanged", 0);
-        }
 
         // A short answer is never a replacement snapshot. Rebuild from every still-supported fact.
         var retained = (await db.QueryAsync<string>(Command("""
@@ -239,10 +256,10 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             WHERE (source, scope) = (@source, @scope) AND withdrawn_at IS NULL ORDER BY external_id
             """, new { source, scope }))).Select(json => JsonSerializer.Deserialize<Support>(json)!).ToArray();
         ObservationEvidence Evidence(string key, string locator, string? record) =>
-            new(key, locator, hearing is null && page is null ? publication.AssertionKind : "official_record", null, [], SourceRecordId: record);
+            new(key, locator, publication.AssertionKind is "hearing" or "hearing_list" ? "official_record" : publication.AssertionKind, null, [], SourceRecordId: record);
         var observations = new List<Observation>
         {
-            new PersonObservation(Evidence(person, declarant?.HolderLocator ?? holder, declarant?.HolderRecord), personKey,
+            new PersonObservation(Evidence(person, holderLocator ?? $"{publication.GivenName} {publication.FamilyName}", holderRecord), personKey,
                 publication.GivenName, publication.FamilyName)
         };
         foreach (var item in retained.DistinctBy(s => s.OrganizationKey))
@@ -257,21 +274,19 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             observations.Add(new PositionObservation(evidence, personKey, item.OrganizationKey, item.Title,
                 item.Kind ?? "documented_position", item.EndsOn is null ? "unknown" : "ended",
                 Day(item.StartsOn), Day(item.EndsOn), EffectiveFromPrecision: Precision(item.StartsOn),
-                EffectiveToPrecision: Precision(item.EndsOn), EffectiveFromRaw: item.StartText, EffectiveToRaw: item.EndText));
+                EffectiveToPrecision: Precision(item.EndsOn), EffectiveFromRaw: item.StartText, EffectiveToRaw: item.EndText,
+                DeclaredRetained: item.Retained));
         }
 
         var digest = Digest(JsonSerializer.Serialize(retained));
-        var manifest = new ObservationDocument(scope, digest, capture.Producer, "Pièces vérifiées", "urn:demotrack:" + scope,
-            capture.License, DateTimeOffset.UtcNow, null, digest);
+        var manifest = new ObservationDocument(scope, digest, producer, "Pièces vérifiées", "urn:demotrack:" + scope,
+            license, DateTimeOffset.UtcNow, null, digest);
         var snapshot = new ObservationSnapshot(source, manifest, observations, observations.Count, 0, new Dictionary<string, int>());
         var result = await SnapshotStore.AcceptAsync(db, tx, snapshot, scope, previous, token);
         if (result.Outcome != "accepted" || result.BatchId is null || result.Observations != observations.Count)
             return null;
 
         await db.ExecuteAsync(Command("SELECT knowledge.link_document_proofs(@BatchId)", new { result.BatchId }));
-        if (releaseDeclaration?.Invoke() is false)
-            return null;
-        await tx.CommitAsync(token);
         return result;
     }
 
@@ -284,7 +299,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
 
     private sealed record Capture(string Facts, string Raw, string Passages, string Producer, string ExternalId, string Version,
         string License, string Url, string? Hearing, string? Page, string KnownBy);
-    private sealed record Support(string Key, string Fact, string? OrganizationKey, string Title, string? Organization,
+    internal sealed record Support(string Key, string Fact, string? OrganizationKey, string Title, string? Organization,
         string Locator, string? StartsOn, string? EndsOn, string? Kind = null, string? Field = null, string? Record = null,
-        string? StartText = null, string? EndText = null, string? AdditionalField = null);
+        string? StartText = null, string? EndText = null, string? AdditionalField = null, bool? Retained = null);
 }

@@ -106,6 +106,25 @@ CREATE TRIGGER redact_reviewed_field AFTER INSERT OR UPDATE OF withdrawn_at ON k
     FOR EACH ROW WHEN (NEW.reviewed_field_id IS NOT NULL AND NEW.withdrawn_at IS NOT NULL)
     EXECUTE FUNCTION knowledge.withdraw_document_reading();
 
+-- V5 can also be withdrawn through its newly assigned proof key.
+CREATE FUNCTION knowledge.redact_legacy_role() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    former_key text;
+BEGIN
+    SELECT o.external_id INTO former_key FROM ingestion.observation o
+    JOIN ingestion.document d ON d.id = NEW.reviewed_field_id
+    WHERE o.id = NEW.original_observation_id AND d.version = 'analysis-input:hatvp-declaration-roles-v1';
+    IF FOUND THEN
+        PERFORM knowledge.redact_hatvp_declaration_analysis('observation', former_key);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER redact_legacy_role AFTER UPDATE OF withdrawn_at ON knowledge.document_support
+    FOR EACH ROW WHEN (NEW.reviewed_field_id IS NOT NULL AND OLD.withdrawn_at IS NULL AND NEW.withdrawn_at IS NOT NULL)
+    EXECUTE FUNCTION knowledge.redact_legacy_role();
+
 -- Even after the private input has been erased, a later withdrawal of the original
 -- filing, mandate group, or field must still reach all its public citations.
 CREATE FUNCTION knowledge.retire_reviewed_fields() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -117,8 +136,13 @@ BEGIN
     END IF;
     UPDATE knowledge.document_support AS s SET withdrawn_at = transaction_timestamp(), approved = NULL
     WHERE s.source = NEW.source AND s.reviewed_field_id IS NOT NULL AND s.withdrawn_at IS NULL
-      AND (requested = ANY(s.aliases) OR NOT EXISTS (
-          SELECT FROM ingestion.public_observation WHERE id = s.original_observation_id));
+      AND (requested = ANY(s.aliases)
+           OR s.document_id IN (SELECT id FROM ingestion.withdrawn_document)
+           OR EXISTS (
+               SELECT FROM ingestion.observation_exclusion_group member
+               JOIN ingestion.withdrawal_group guard ON (guard.source, guard.group_key) = (s.source, member.group_key)
+               WHERE member.observation_id = s.original_observation_id
+                 AND NOT member.member_key = ANY(guard.retained_keys)));
     RETURN NEW;
 END;
 $$;
@@ -145,5 +169,62 @@ BEGIN
             ELSE false END AS visible
         FROM (%s) p
     $view$, rtrim(pg_get_viewdef('knowledge.published_revision'::regclass), E'; \n'));
+END
+$migration$;
+
+-- Each XML locator remains an independent proof of a shared conclusion.
+ALTER TABLE knowledge.document_support DROP CONSTRAINT document_support_document_id_fact_key_key;
+CREATE UNIQUE INDEX document_support_unreviewed_key ON knowledge.document_support(document_id, fact_key)
+    WHERE reviewed_field_id IS NULL;
+
+-- Apply the same exclusions to direct evidence and graph edges on both schemas.
+-- A surviving fragment keeps its own verified text after a sibling is retired.
+-- Keep this set out of the plan of every lookup of a public person or document.
+CREATE FUNCTION knowledge.hidden_declaration_positions() RETURNS SETOF bigint
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+    SELECT collective.id
+    FROM knowledge.document_support s
+    JOIN ingestion.observation origin ON origin.id = s.original_observation_id
+    JOIN ingestion.position_observation former ON former.observation_id = origin.id
+    JOIN ingestion.batch b ON b.source = s.source AND b.publication_scope = ''
+    CROSS JOIN LATERAL (
+        SELECT origin.external_id
+        UNION ALL
+        SELECT external_id FROM ingestion.observation_withdrawal_key
+        WHERE observation_id = origin.id AND scope = 'observation' AND starts_with(external_id, 'hatvp:position:')
+    ) keys
+    JOIN ingestion.observation collective ON (collective.batch_id, collective.external_id) = (b.id, keys.external_id)
+    JOIN ingestion.position_observation item ON item.observation_id = collective.id
+        AND (item.title = former.title OR keys.external_id <> origin.external_id)
+    WHERE s.source = 'hatvp' AND s.withdrawn_at IS NOT NULL
+    UNION ALL
+    SELECT reviewed.id
+    FROM knowledge.document_support s
+    JOIN ingestion.observation origin ON origin.id = s.original_observation_id
+    JOIN ingestion.position_observation native ON native.observation_id = origin.id
+    JOIN ingestion.batch b ON b.id = origin.batch_id
+    JOIN knowledge.source_projection current ON (current.source, current.revision) = (b.source, b.revision)
+    LEFT JOIN ingestion.organization_observation employer ON (employer.batch_id, employer.source_entity_id)
+        = (native.batch_id, native.organization_key)
+    JOIN ingestion.batch r ON (r.source, r.publication_scope) = (s.source, s.scope)
+    JOIN ingestion.observation reviewed ON (reviewed.batch_id, reviewed.external_id) = (r.id, s.external_id)
+    JOIN ingestion.position_observation detail ON detail.observation_id = reviewed.id
+    WHERE s.reviewed_field_id IS NOT NULL AND s.withdrawn_at IS NULL
+      AND native.title = detail.title AND origin.visibility = 'public'
+      AND employer.display_name IS NOT DISTINCT FROM s.approved ->> 'Organization'
+      AND (native.effective_from, native.effective_from_precision, native.effective_to, native.effective_to_precision)
+          IS NOT DISTINCT FROM
+          (detail.effective_from, detail.effective_from_precision, detail.effective_to, detail.effective_to_precision);
+$$;
+
+DO $migration$
+BEGIN
+    EXECUTE format($view$
+        CREATE OR REPLACE VIEW ingestion.public_observation AS
+        SELECT evidence.* FROM (%s) evidence
+        WHERE evidence.kind <> 'position' OR evidence.id NOT IN (
+            SELECT * FROM knowledge.hidden_declaration_positions()
+        )
+    $view$, rtrim(pg_get_viewdef('ingestion.public_observation'::regclass), E'; \n'));
 END
 $migration$;

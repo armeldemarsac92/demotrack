@@ -73,7 +73,7 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         {evidence.declarationId && <div className="metadata-full"><dt>Identifiant HATVP</dt><dd>{evidence.declarationId}</dd></div>}
         {evidence.declarationVersion && <div><dt>Version HATVP</dt><dd>{evidence.declarationVersion}</dd></div>}
         {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(evidence.filedAt, evidence.filedPrecision)}</dd></div>}
-        {!evidence.isDeclarationReading && (evidence.isDeclaredPosition || typeof evidence.declaredRetained === "boolean") && (
+        {((!evidence.isDeclarationReading && evidence.isDeclaredPosition) || typeof evidence.declaredRetained === "boolean") && (
           <DeclaredRetention value={evidence.declaredRetained} />
         )}
         {(evidence.declaredStartDate || evidence.declaredStartDateRaw) && <div>

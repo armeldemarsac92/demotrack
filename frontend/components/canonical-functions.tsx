@@ -91,7 +91,7 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
                       ? <DeclaredDate value={position.effectiveTo} raw={position.effectiveToRaw} precision={position.effectiveToPrecision} />
                       : formatCivilDate(position.effectiveTo, position.effectiveToPrecision)}</dd>
                   </div>}
-                  {declared && !position.isDeclarationReading && <DeclaredRetention value={position.declaredRetained} />}
+                  {declared && (!position.isDeclarationReading || typeof position.declaredRetained === "boolean") && <DeclaredRetention value={position.declaredRetained} />}
                   {position.filedOn && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(position.filedOn, position.filedPrecision)}</dd></div>}
                   <div><dt>Observation</dt><dd>{formatCivilDate(position.observedOn)}</dd></div>
                   {position.publishedOn && <div><dt>Publication</dt><dd>{formatCivilDate(position.publishedOn)}</dd></div>}
