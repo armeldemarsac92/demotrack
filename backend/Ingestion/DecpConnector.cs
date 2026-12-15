@@ -16,7 +16,7 @@ internal sealed record DecpRecord(SourceDocument Document, string Locator, strin
     string VersionHash, string? Provider, string? Nature, string? Objet, string? CodeCpv, string? Procedure,
     DateOnly? DateNotification, DateOnly? DatePublication, decimal? Montant, int? DureeMois,
     IReadOnlyList<DecpTitulaire> Titulaires, IReadOnlyList<DecpModification> Modifications);
-internal sealed record DecpEdition(string Month, string Url, string? PublishedAt);
+internal sealed record DecpEdition(string Month, string Url, string? PublishedAt, bool Available = true);
 
 internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -149,7 +149,7 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
     }
 
     public async Task<DecpEdition[]> ReadEditionsAsync(DateOnly today, IReadOnlyCollection<string> followed,
-        CancellationToken token)
+        CancellationToken token, bool tolerateUnavailable = false)
     {
         using var client = clients.CreateClient(Source);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -163,8 +163,15 @@ internal sealed partial class DecpConnector(IHttpClientFactory clients, TimeProv
         return followed.Where(filename => TryMonthlyFilename(filename, out _)).Append(latest)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(filename =>
         {
-            var resource = Resolve(resources, filename);
-            return new DecpEdition(filename[5..12], resource.DownloadUrl.AbsoluteUri, resource.PublishedAt);
+            try
+            {
+                var resource = Resolve(resources, filename);
+                return new DecpEdition(filename[5..12], resource.DownloadUrl.AbsoluteUri, resource.PublishedAt);
+            }
+            catch (InvalidDataException) when (tolerateUnavailable)
+            {
+                return new DecpEdition(filename[5..12], "", null, Available: false);
+            }
         }).ToArray();
     }
 

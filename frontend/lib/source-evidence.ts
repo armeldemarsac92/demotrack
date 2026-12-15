@@ -8,9 +8,10 @@ export const documentarySourceLabels: Record<string, string> = {
   "employer-affiliation": "Site de l’employeur",
   "groupe-sos-news": "Publications du Groupe SOS",
   "france-invest-studies": "Études de France Invest",
+  decp: "Données essentielles de la commande publique",
 };
 
-const canonicalId = /^pg1:(?:person|organization|relationship|entity|position|decision|declaration|interest|ballot|vote|amendment|amendment-author|declared-employment|lobbying_activity|lobbying_exercise|lobbying_client|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
+const canonicalId = /^pg1:(?:person|organization|relationship|entity|position|decision|declaration|interest|ballot|vote|amendment|amendment-author|declared-employment|lobbying_activity|lobbying_exercise|lobbying_client|public_contract|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
 
 export function readSourceSegment(segment: string) {
   try {

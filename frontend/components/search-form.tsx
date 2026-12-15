@@ -39,6 +39,10 @@ const modeTerms: Record<OrganizationSearchMode, { label: string; placeholder: st
     label: "Rechercher un client déclaré par son nom",
     placeholder: "Un nom de client déclaré…",
   },
+  "public-contracts": {
+    label: "Rechercher une organisation dans les marchés publics",
+    placeholder: "Un nom d’organisation, un SIREN, un SIRET…",
+  },
 };
 
 export function SearchForm({ q = "", kind, career, mode, organizationId, careerFilters, hero = false, scope, collaborationMode, textSource }: {

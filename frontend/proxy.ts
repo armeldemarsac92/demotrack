@@ -1,10 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { fetchApi, isCanonicalEntityId, readCareer, readEntitySegment } from "@/lib/api";
+import { fetchApi, getApi, isCanonicalEntityId, readCareer, readEntitySegment } from "@/lib/api";
 import { organizationSiren, readLegalUnitProfile } from "@/lib/canonical-legal-units";
 import { ballotEndpoint, isVoteSource } from "@/lib/canonical-parliament";
+import { readOrganizationMarket, readProcurementSelection, readPublishedContractVersion } from "@/lib/canonical-procurement";
 import { invalidSelection, readSearchOrganization } from "@/lib/canonical-search";
-import { readProfileEntity } from "@/lib/profile-reads";
+import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 import { readSourceSegment } from "@/lib/source-evidence";
+
+async function missingProcurementRoute(id: string | null, params: URLSearchParams) {
+  const selection = readProcurementSelection(params);
+  if (!id || !selection) return true;
+  const { marche: market, role, version } = selection;
+  if (!isCanonicalEntityId(id)) return !!market || await getApi(legacyProfileEndpoint(id, "organization")) === null;
+
+  const profile = await readProfileEntity(id, "organization");
+  if (!profile || !market) return !profile;
+  if (!profile.canonical || !await readOrganizationMarket(profile.canonical.id, market, role)) return true;
+  return !!version && await readPublishedContractVersion(market, version, undefined, 1) === null;
+}
 
 // Check before the shared loading boundary starts streaming a 200 response.
 export async function proxy(request: NextRequest) {
@@ -23,6 +36,8 @@ export async function proxy(request: NextRequest) {
     const response = endpoint ? await fetchApi(endpoint).catch(() => undefined) : undefined;
     await response?.body?.cancel().catch(() => undefined);
     missing = !endpoint || response?.status === 404;
+  } else if (section === "organisations" && subpage === "marches") {
+    missing = await missingProcurementRoute(readEntitySegment(segment), request.nextUrl.searchParams).catch(() => false);
   } else {
     const id = readEntitySegment(segment);
     if (subpage === "votes" || subpage === "amendements" || subpage === "interets") {
@@ -43,4 +58,4 @@ export async function proxy(request: NextRequest) {
     : NextResponse.next({ headers });
 }
 
-export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/personnes/:id", "/personnes/:id/carriere", "/personnes/:id/votes", "/personnes/:id/amendements", "/personnes/:id/interets", "/organisations/:id", "/organisations/:id/fonctions"] };
+export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/personnes/:id", "/personnes/:id/carriere", "/personnes/:id/votes", "/personnes/:id/amendements", "/personnes/:id/interets", "/organisations/:id", "/organisations/:id/fonctions", "/organisations/:id/marches"] };

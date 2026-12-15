@@ -1,5 +1,8 @@
 using Dapper;
 using Demotrack.Canonical;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Xunit;
 
@@ -8,6 +11,19 @@ namespace Demotrack.Tests;
 internal static class PostgreSqlTest
 {
     private const string DatabaseVariable = "DEMOTRACK_TEST_ANALYSIS_POSTGRES";
+
+    internal static async Task<WebApplication> StartApiAsync(NpgsqlDataSource dataSource)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.Services.AddSingleton(dataSource);
+        builder.Services.AddSingleton<CanonicalReads>();
+        var app = builder.Build();
+        CanonicalReads.MapCanonicalReads(app);
+        app.Urls.Add("http://127.0.0.1:0");
+        await app.StartAsync();
+        return app;
+    }
 
     internal static async Task WithDatabase(Func<NpgsqlDataSource, NpgsqlConnection, Task> test)
     {

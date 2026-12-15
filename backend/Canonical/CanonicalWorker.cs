@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
@@ -84,7 +85,8 @@ internal static class CanonicalWorker
                 new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12)),
                 new(SenatVotes.Source, "dosleg.sql:", TimeSpan.FromHours(12)),
                 new(AmendmentsConnector.SenatSource, Path.GetFileName(AmendmentsConnector.SenatUrl) + ":", TimeSpan.FromHours(12)),
-                new(SenatAgasConnector.Source, "", TimeSpan.FromDays(1))
+                new(SenatAgasConnector.Source, "", TimeSpan.FromDays(1)),
+                new(DecpConnector.Source, "", TimeSpan.FromDays(1))
             ];
             var enabled = schedules.Where(schedule =>
                 (schedule.Source != SenatAgasConnector.Source || worker.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey)) &&
@@ -156,6 +158,8 @@ internal static class CanonicalWorker
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
+            if (schedule.Source == DecpConnector.Source)
+                return await CollectDecpAsync(schedule, token);
             if (schedule.Source == SenatAgasConnector.Source)
                 return await ReviewAsync(schedule, token);
             if (schedule.Source == HatvpParliamentChecks.Source)
@@ -188,6 +192,123 @@ internal static class CanonicalWorker
 
             var result = await CanonicalHost.ImportAsync(services, schedule.Source, token, modifiedSince, amendmentYear: year);
             logger.LogInformation("Collecte {Source} {Outcome}", schedule.Source, result?.Outcome ?? "unchanged");
+            return schedule.Interval;
+        }
+
+        private async Task<TimeSpan> CollectDecpAsync(CollectionSchedule schedule, CancellationToken token)
+        {
+            Dictionary<string, DecpReceipt> receipts;
+            HashSet<string> withdrawals;
+            var source = schedule.Source;
+            await using (var connection = await dataSource.OpenConnectionAsync(token))
+            {
+                await using var transaction = await connection.BeginTransactionAsync(token);
+                using var state = await connection.QueryMultipleAsync(new CommandDefinition("""
+                    SELECT batch.publication_scope AS "Month", batch.id AS "BatchId", document.url AS "Url",
+                           document.provider_updated_at AS "ProviderUpdatedAt",
+                           CASE WHEN batch.last_confirmed_at IS NOT NULL
+                                THEN greatest(batch.accepted_at, batch.last_confirmed_at) END AS "LastConfirmation"
+                    FROM ingestion.source_scope AS current
+                    JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                        = (current.source, current.scope, current.revision)
+                    JOIN ingestion.document AS document ON document.id = batch.document_id
+                    WHERE current.source = @source AND current.scope ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
+                      AND document.external_id = 'archive:decp:' || current.scope;
+
+                    SELECT external_id FROM ingestion.withdrawal WHERE source = @source AND scope = 'document';
+
+                    SELECT batch.id, batch.revision
+                    FROM ingestion.source_scope AS current
+                    JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                        = (current.source, current.scope, current.revision)
+                    JOIN ingestion.document AS document ON document.id = batch.document_id AND document.source = @source
+                    JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id AND coverage.kind = 'contract_occurrence'
+                    WHERE current.source = @source AND current.scope ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
+                      AND document.external_id = 'archive:decp:' || current.scope AND batch.contract_version = @contractVersion
+                      AND coverage.observed > 0 AND coverage.observed = batch.received - batch.rejected
+                      AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = batch.id)
+                    ORDER BY batch.revision FOR NO KEY UPDATE OF current;
+                    """, new { source, ObservationSnapshot.ContractVersion }, transaction, cancellationToken: token));
+                receipts = (await state.ReadAsync<DecpReceipt>()).ToDictionary(receipt => receipt.Month, StringComparer.Ordinal);
+                withdrawals = (await state.ReadAsync<string>()).ToHashSet(StringComparer.Ordinal);
+                // Recover a pre-journal month through the same delivery path, even when the catalogue is unchanged.
+                foreach (var (id, revision) in await state.ReadAsync<(Guid, long)>())
+                    await PostgreSqlOutbox.RecordAsync(connection, transaction,
+                        ObservationBatchAccepted.Create(id, source, revision), token);
+                await transaction.CommitAsync(token);
+            }
+
+            var now = clock.GetUtcNow();
+            if (receipts.Values.Max(receipt => receipt.LastConfirmation) is { } lastConfirmation)
+            {
+                var untilDue = lastConfirmation + schedule.Interval - now.UtcDateTime;
+                if (untilDue > TimeSpan.Zero)
+                    return untilDue;
+            }
+
+            var editions = await services.GetRequiredService<DecpConnector>().ReadEditionsAsync(
+                DateOnly.FromDateTime(now.UtcDateTime), receipts.Keys.Select(month => $"decp-{month}.json").ToArray(),
+                token, tolerateUnavailable: true);
+            Guid? confirmedBatch = null;
+            var failed = false;
+            foreach (var edition in editions)
+            {
+                receipts.TryGetValue(edition.Month, out var current);
+                if (withdrawals.Contains($"archive:decp:{edition.Month}") || withdrawals.Contains(edition.Url))
+                {
+                    confirmedBatch = current?.BatchId ?? confirmedBatch;
+                    continue;
+                }
+
+                const DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
+                if (!edition.Available || !DateTimeOffset.TryParse(edition.PublishedAt, CultureInfo.InvariantCulture, styles, out var updatedAt))
+                {
+                    failed = true;
+                    logger.LogWarning("Édition DECP {Month} indisponible dans le catalogue", edition.Month);
+                    continue;
+                }
+
+                if (current?.ProviderUpdatedAt > updatedAt.UtcDateTime)
+                {
+                    failed = true;
+                    logger.LogWarning("Édition DECP {Month} antérieure au mois conservé", edition.Month);
+                    continue;
+                }
+
+                if (current?.Url == edition.Url && current.ProviderUpdatedAt == updatedAt.UtcDateTime)
+                {
+                    confirmedBatch = current.BatchId;
+                    continue;
+                }
+
+                try
+                {
+                    var result = await CanonicalHost.ImportAsync(services, source, token, contractPeriod: edition.Month);
+                    confirmedBatch = result?.BatchId ?? confirmedBatch;
+                    failed |= result?.Outcome is not ("accepted" or "unchanged" or "withdrawn");
+                    logger.LogInformation("Collecte DECP {Month} {Outcome}", edition.Month, result?.Outcome);
+                }
+                catch (Exception error) when (!token.IsCancellationRequested)
+                {
+                    failed = true;
+                    logger.LogWarning("Collecte DECP {Month} interrompue ({ExceptionType})", edition.Month, error.GetType().Name);
+                }
+            }
+
+            if (failed)
+                return RetryInterval < schedule.Interval ? RetryInterval : schedule.Interval;
+
+            if (confirmedBatch is { } batchId)
+            {
+                await using var connection = await dataSource.OpenConnectionAsync(token);
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    UPDATE ingestion.batch AS batch SET last_confirmed_at = @checkedAt
+                    FROM ingestion.source_scope AS current
+                    WHERE batch.id = @batchId AND (batch.source, batch.publication_scope, batch.revision)
+                        = (current.source, current.scope, current.revision)
+                      AND (last_confirmed_at IS NULL OR last_confirmed_at < @checkedAt)
+                    """, new { batchId, checkedAt = clock.GetUtcNow() }, cancellationToken: token));
+            }
             return schedule.Interval;
         }
 
@@ -236,5 +357,6 @@ internal static class CanonicalWorker
         }
 
         private sealed record Edition(string Version, DateTime LastAcquisition, DateTime? ProviderUpdatedAt, bool Withdrawn);
+        private sealed record DecpReceipt(string Month, Guid BatchId, string Url, DateTime? ProviderUpdatedAt, DateTime? LastConfirmation);
     }
 }

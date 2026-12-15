@@ -120,7 +120,9 @@ internal static class CanonicalSourceDocuments
                 LIMIT 1
             ) AS proof ON true
             WHERE (document.source NOT IN ('biographies', 'ecologie-biographies', 'bercy-biographies') OR proof.kind = 'position')
-              AND CASE WHEN proof.scoped THEN true WHEN proof.published THEN
+              AND CASE WHEN document.source = 'decp' THEN proof.kind = 'public_contract' AND EXISTS (
+                  SELECT FROM read_model.public_contract_evidence WHERE observation_id = proof.id OFFSET 0
+              ) WHEN proof.scoped THEN true WHEN proof.published THEN
                   CASE proof.kind
                       WHEN 'person' THEN EXISTS (SELECT FROM read_model.identity WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'organization' THEN EXISTS (SELECT FROM read_model.identity WHERE observation_id = proof.id OFFSET 0)

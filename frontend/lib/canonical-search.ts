@@ -8,6 +8,8 @@ type MatchedFact = CanonicalFact & {
   clientIdentifierType?: string | null;
   clientIdentifier?: string | null;
   formerClient?: boolean | null;
+  contractKey?: string | null;
+  versionKey?: string | null;
 };
 
 type CanonicalSearchResult = {
@@ -15,7 +17,7 @@ type CanonicalSearchResult = {
   next: string | null;
 };
 
-export type OrganizationSearchMode = "lobbying-topic" | "lobbying-client";
+export type OrganizationSearchMode = "lobbying-topic" | "lobbying-client" | "public-contracts";
 
 export function readCanonicalSearch(criteria: { q: string; kind?: Kind; source?: string; mode?: OrganizationSearchMode }, after?: string, page?: number) {
   return getApi<CanonicalSearchResult>(withQuery("/api/canonical/search", { ...criteria, limit: 24, after, page }));
