@@ -359,6 +359,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ) THEN @ImportId END, CAST(@PreviousImport AS uuid)]);
         """,
         """
+        SELECT read_model.refresh_declared_employment_graph_keys(@ImportId) WHERE @Source = 'hatvp';
+
         SELECT CASE WHEN @Scope = '' THEN read_model.refresh_source_graph_edges(@Source)
                     ELSE read_model.refresh_scoped_graph_edges(@Source, @Revision,
                         (SELECT revision FROM ingestion.batch WHERE id = @PreviousImport))

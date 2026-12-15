@@ -317,23 +317,30 @@ public sealed class DocumentExtractionTests
     [PostgreSqlFact]
     public Task WithdrawingOneReviewedHatvpTwinPreservesTheOtherWithoutDates() => CheckHatvpTwinWithdrawal(null, null);
 
-    private static Task CheckHatvpTwinWithdrawal(string? start, string? end) =>
+    [PostgreSqlFact]
+    public Task ReviewedEmploymentKeepsItsOwnProofUntilTheLastWithdrawal() =>
+        CheckHatvpTwinWithdrawal("2025", "2025", parliamentary: true);
+
+    private static Task CheckHatvpTwinWithdrawal(string? start, string? end, bool parliamentary = false) =>
         WithDatabase(async (dataSource, db) =>
         {
             const string source = HatvpConnector.Source;
-            const string title = "Direction technique";
-            const string employer = "Atelier fictif";
+            var title = parliamentary ? "Collaboratrice parlementaire" : "Direction technique";
+            var employer = parliamentary ? "Alix Sureau-Exemple" : "Atelier fictif";
+            var section = parliamentary ? "activProfCinqDerniereDto" : "participationDirigeantDto";
             const string givenName = "Alix";
             const string familyName = "Fictivel";
             var token = CancellationToken.None;
             var dates = start is null ? "" : $"<dateDebut>{start}</dateDebut><dateFin>{end}</dateFin>";
-            var row = $"<items><nomSociete>{employer}</nomSociete><activite>{title}</activite>{dates}</items>";
+            var row = parliamentary
+                ? $"<items><employeur>{employer}</employeur><description>{title}</description>{dates}</items>"
+                : $"<items><nomSociete>{employer}</nomSociete><activite>{title}</activite>{dates}</items>";
             string Filing(int id) => $"""
                 <declaration><uuid>00000000-0000-4000-8000-{id:D12}</uuid><declarationVersion>1</declarationVersion>
                   <dateDepot>01/02/2025</dateDepot>
                   <general><typeDeclaration><id>DIA</id></typeDeclaration>
                     <declarant><prenom>{givenName}</prenom><nom>{familyName}</nom></declarant></general>
-                  {(id == 1 ? $"<participationDirigeantDto><items>{row}{row}</items></participationDirigeantDto>" : "")}
+                  {(id == 1 ? $"<{section}><items>{row}{row}</items></{section}>" : "")}
                 </declaration>
                 """;
             var reply = new Reply
@@ -360,7 +367,7 @@ public sealed class DocumentExtractionTests
             builder.Configuration[grant + "Reference"] = "qualification";
             builder.Configuration[grant + "Destination"] = luna.Destination;
             builder.Configuration[grant + "MayPublish"] = "true";
-            builder.Configuration[grant + "Sections:0:Section"] = "participationDirigeantDto";
+            builder.Configuration[grant + "Sections:0:Section"] = section;
             builder.Configuration[grant + "Sections:0:IncludeOrganization"] = "true";
             await using var app = builder.Build();
             CanonicalReads.MapCanonicalReads(app);
@@ -389,6 +396,12 @@ public sealed class DocumentExtractionTests
             Assert.NotEqual(supports[0].Locator, supports[1].Locator);
             Assert.Equal(supports[0].FactKey, supports[1].FactKey);
             Assert.Equal(supports[0].Origin, supports[1].Origin);
+            if (parliamentary)
+            {
+                var assembly = DeclaredParliamentaryEmploymentTests.Assembly() with { MinimumCoverage = new Dictionary<string, int>() };
+                var accepted = await new SnapshotStore(dataSource).AcceptAsync(assembly, token);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, assembly.Source, accepted.Revision), token);
+            }
             var retired = supports[0];
             var survivor = supports[1];
 
@@ -411,11 +424,25 @@ public sealed class DocumentExtractionTests
                 Assert.Equal(start, position.GetProperty("effectiveFrom").GetString());
                 Assert.Equal(end, position.GetProperty("effectiveTo").GetString());
                 var neighbors = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/graph/{person}/neighbors", token);
-                var edge = Assert.Single(neighbors.GetProperty("items").EnumerateArray());
+                var edge = Assert.Single(neighbors.GetProperty("items").EnumerateArray(),
+                    item => (item.GetProperty("relationshipType").GetString() == "DECLARED_EMPLOYED_BY") == parliamentary);
                 Assert.Equal(employer, edge.GetProperty("to").GetProperty("name").GetString());
                 var proof = await http.GetFromJsonAsync<JsonElement>(
                     $"/api/canonical/graph/edges/{edge.GetProperty("edgeId").GetInt64()}/evidence?rootId={person}", token);
                 Assert.Equal(expectedKey, proof.GetProperty("proof").GetProperty("observationKey").GetString());
+                if (parliamentary)
+                {
+                    var jobs = await http.GetFromJsonAsync<JsonElement>("/api/canonical/declared-collaborations?q=Sureau", token);
+                    var job = Assert.Single(jobs.GetProperty("items").EnumerateArray());
+                    var activity = job.GetProperty("evidence")[0];
+                    Assert.Equal(expectedKey, activity.GetProperty("observationKey").GetString());
+                    Assert.Equal(HatvpConnector.ExportUrl, activity.GetProperty("documentUrl").GetString());
+                    var url = "/api/canonical/sources/" + activity.GetProperty("sourceReference").GetString();
+                    var xml = await http.GetFromJsonAsync<JsonElement>(url, token);
+                    Assert.Equal("2025-02-01", xml.GetProperty("filedAt").GetString());
+                    Assert.Equal(expectedKey == nativeKey ? retired.Locator : survivor.Locator, xml.GetProperty("locator").GetString());
+                    return;
+                }
                 var others = proof.GetProperty("corroboratingProofs").EnumerateArray()
                     .Select(x => x.GetProperty("proof").GetProperty("observationKey").GetString()).Order();
                 Assert.Equal(expectedKey == nativeKey ? new[] { retired.Key, survivor.Key }.Order().ToArray() : [], others.ToArray());
@@ -446,6 +473,21 @@ public sealed class DocumentExtractionTests
             await projection.ProjectAsync(latest, token);
             Assert.True(await projection.RebuildAsync(source, token));
             await AssertSurvivorAsync();
+
+            if (parliamentary)
+            {
+                // The next export changes only a neighbouring filing. The XML proof remains the original one.
+                reply.Xml = reply.Xml!.Replace(Filing(2), Filing(1002), StringComparison.Ordinal);
+                reply.Modified = DateTimeOffset.UtcNow;
+                var refreshed = await HatvpDeclarationFields.ImportAsync(app.Services, token);
+                Assert.Equal("accepted", refreshed.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(refreshed.BatchId!.Value, source, refreshed.Revision), token);
+                await AssertSurvivorAsync();
+
+                await new SnapshotStore(dataSource).WithdrawAsync(source, "observation", survivor.Key, token);
+                Assert.Empty(await db.QueryAsync<long>("SELECT observation_id FROM read_model.declared_parliamentary_employment"));
+                Assert.Empty(await db.QueryAsync<long>("SELECT edge_id FROM read_model.declared_employment_graph_edge"));
+            }
         });
 
     private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key,
@@ -484,7 +526,8 @@ public sealed class DocumentExtractionTests
     private sealed class Reply : HttpMessageHandler
     {
         public string Text { get; set; } = """{"fait":"élection","preuves":[{"passage":1,"citation":"élit sa présidente"}]}""";
-        public string? Xml { get; init; }
+        public string? Xml { get; set; }
+        public DateTimeOffset? Modified { get; set; }
         public Queue<string> Answers { get; } = new();
         public bool Limited { get; init; }
         public int Calls { get; private set; }
@@ -492,7 +535,7 @@ public sealed class DocumentExtractionTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (Xml is not null && request.Method == HttpMethod.Get)
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Xml) };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Xml) { Headers = { LastModified = Modified } } };
             Calls++;
             if (Limited)
                 return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(5)) } };
