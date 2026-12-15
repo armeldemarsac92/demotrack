@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
@@ -9,19 +10,21 @@ internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outco
 
 internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 {
-    public async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken)
+    public async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken,
+        IAsyncEnumerator<ParliamentaryBallot>? ballots = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        var result = await AcceptAsync(connection, transaction, snapshot, "", null, cancellationToken);
+        var result = await AcceptAsync(connection, transaction, snapshot, "", null, cancellationToken, ballots);
         if (result.Outcome == "accepted")
             await transaction.CommitAsync(cancellationToken);
         return result;
     }
 
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        ObservationSnapshot snapshot, string scope, long? correctedRevision, CancellationToken cancellationToken)
+        ObservationSnapshot snapshot, string scope, long? correctedRevision, CancellationToken cancellationToken,
+        IAsyncEnumerator<ParliamentaryBallot>? ballots = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         using var activity = Telemetry.Activities.StartActivity("canonical.import");
@@ -95,7 +98,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        if (EditionError(snapshot, previous, counts, correctedRevision) is { } error)
+        if (ballots is null && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
         {
             if (correctedRevision is null)
                 throw new InvalidDataException(error);
@@ -181,13 +184,29 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             Counts = counts.Values.ToArray()
         }));
 
-        var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(snapshot.Observations) };
-        if (snapshot.Observations.Any(item => item.Evidence.WithdrawalGroup is not null))
+        int count;
+        if (ballots is not null)
+        {
+            (counts["ballot"], counts["vote"], count) = await ParliamentBallots.WriteAsync(
+                connection, transaction, batchId, snapshot.Source, ballots, cancellationToken);
+            if (EditionError(snapshot, previous, counts, correctedRevision) is { } rejected)
+                throw new InvalidDataException(rejected);
             await connection.ExecuteAsync(Command("""
-                SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
-                WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
-                """, rows));
-        var count = await connection.QuerySingleAsync<int>(Command(WriteObservations, rows));
+                INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
+                VALUES (@batchId, 'ballot', @Ballots), (@batchId, 'vote', @Votes);
+                UPDATE ingestion.batch SET received = received + @Ballots + @Votes WHERE id = @batchId
+                """, new { batchId, Ballots = counts["ballot"], Votes = counts["vote"] }));
+        }
+        else
+        {
+            var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(snapshot.Observations) };
+            if (snapshot.Observations.Any(item => item.Evidence.WithdrawalGroup is not null))
+                await connection.ExecuteAsync(Command("""
+                    SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
+                    WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
+                    """, rows));
+            count = await connection.QuerySingleAsync<int>(Command(WriteObservations, rows));
+        }
 
         if ((scope.Length != 0 && count != snapshot.Observations.Count) || await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);

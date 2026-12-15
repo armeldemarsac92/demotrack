@@ -16,12 +16,12 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source]
+        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source or AssembleeVotes.Source]
             ? args[1] : null;
         if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat|assemblee-votes>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -100,6 +100,8 @@ internal static class CanonicalHost
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
                 await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
+            AssembleeVotes.Source => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
+                services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token),
             SenatConnector.Source => await services.GetRequiredService<SenatObservations>().ImportAsync(token),
             _ => throw new ArgumentOutOfRangeException(nameof(source))
         };
@@ -108,7 +110,7 @@ internal static class CanonicalHost
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<SnapshotStore>();
-        RegisterSourceClient(services, source);
+        RegisterSourceClient(services, source == AssembleeVotes.Source ? AssembleeConnector.Source : source);
         switch (source)
         {
             case DilaConnector.Source:
@@ -118,6 +120,10 @@ internal static class CanonicalHost
             case SenatConnector.Source:
                 services.AddSingleton<SenatConnector>();
                 services.AddSingleton<SenatObservations>();
+                break;
+            case AssembleeVotes.Source:
+                services.TryAddSingleton<AssembleeConnector>();
+                services.AddSingleton<AssembleeVotes>();
                 break;
             case AssembleeConnector.Source:
             case AssembleeConnector.ArchiveSource:

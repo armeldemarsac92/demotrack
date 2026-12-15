@@ -1,52 +1,70 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Empty, Pagination } from "@/components/directory";
-import { EvidenceList } from "@/components/evidence";
-import { entityPath, getApi, readEntitySegment, readPage, type Paged, type Person, type Query, type Vote, withQuery } from "@/lib/api";
-import { displayStatus, formatDate } from "@/lib/format";
+import { CursorPagination, Empty, Pagination } from "@/components/directory";
+import { VotePageRestart, VotePosition } from "@/components/parliament-votes";
+import { entityPath, getApi, isCanonicalEntityId, readEntitySegment, readPage, type Paged, type Query, type Vote, withQuery } from "@/lib/api";
+import { canonicalVote, hasVoteCursor, incompleteVoteLink, isVoteSource, readParliamentVotes, readVoteProfile, voteChambers } from "@/lib/canonical-parliament";
+import { formatDate } from "@/lib/format";
+import { legacyProfileEndpoint } from "@/lib/profile-reads";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
-
-const labels = { pour: "Pour", contre: "Contre", abstention: "Abstention", "non-votant": "Non-votant" };
 
 export const metadata = { title: "Votes nominatifs" };
 
 export default async function VotesPage({ params, searchParams }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
-  const page = readPage(await searchParams);
-  const endpoint = `/api/persons/${encodeURIComponent(id)}`;
-  const [person, votes] = await Promise.all([
-    getApi<Person>(endpoint),
-    getApi<Paged<Vote>>(withQuery(`${endpoint}/votes`, { page, pageSize: 24 })),
-  ]);
-  if (!person || !votes) notFound();
+  const profile = await readVoteProfile(id);
+  if (!profile) notFound();
+  const person = profile.canonical ?? profile.legacy;
+  const profilePath = entityPath({ id, kind: "person" });
+  const path = `${profilePath}/votes`;
+  const query = await searchParams;
+  const numbered = !isCanonicalEntityId(id) && !hasVoteCursor(query);
+  const canonical = profile.canonical && await readParliamentVotes(
+    `/api/canonical/entities/${encodeURIComponent(person.id)}/votes`, numbered ? { page: "1", ...query } : query, true,
+  );
+  const incomplete = profile.legacy && hasVoteCursor(query);
+  const historical = profile.legacy && !incomplete && await getApi<Paged<Vote>>(withQuery(`${legacyProfileEndpoint(id, "person")}/votes`, {
+    page: readPage(query), pageSize: 24,
+  }));
+  if (canonical === null || historical === null) notFound();
+  const restart = canonical?.restart ?? (incomplete ? incompleteVoteLink : undefined);
+
   return (
     <div className="frame standard-page narrow">
-      <Link className="back-link" href={entityPath(person)}>{person.name}</Link>
+      <Link className="back-link" href={profilePath}>{person.name}</Link>
       <header className="page-heading">
         <h1>Votes nominatifs</h1>
         <p>Les positions affichées sont celles publiées pour cette personne dans les scrutins disponibles.</p>
       </header>
-      {votes.items.length === 0 ? <Empty>Aucune position publiée sur cette page.</Empty> : (
-        <ol className="timeline">
-          {votes.items.map((vote) => (
-            <li key={vote.id}>
-              <div className="position-tags">
-                <span className="tag">{displayStatus(vote.position, labels)}</span>
-                {vote.byDelegation && vote.position !== "non-votant" && <span className="tag">Par délégation</span>}
-              </div>
-              <h2>{vote.title}</h2>
-              <p>Scrutin {vote.number} · {formatDate(vote.date)}</p>
-              {vote.sourceStatus && <p>Statut publié · {vote.sourceStatus}</p>}
-              {vote.delegatorId && <p>Matricule de la personne délégante · {vote.delegatorId}</p>}
-              {vote.positionReasonCode && <p>Code publié pour la position · {vote.positionReasonCode}</p>}
-              <EvidenceList sources={vote.sources} />
-            </li>
-          ))}
-        </ol>
-      )}
-      <Pagination result={votes} path={`${entityPath(person)}/votes`} query={{}} />
+      {restart ? <VotePageRestart message={restart} path={path} /> : <>
+        <VoteRows items={canonical?.items.map(canonicalVote) ?? (historical ? historical.items : [])} />
+        {historical && <Pagination result={historical} path={path} query={{}} />}
+        {canonical && (canonical.numberedPage ?
+          <Pagination result={{ page: canonical.numberedPage, hasMore: canonical.next !== null }} path={path} query={{}} /> :
+          <CursorPagination path={path} after={canonical.after} next={canonical.next} edition={canonical.edition} />)}
+      </>}
     </div>
+  );
+}
+
+function VoteRows({ items }: { items: (Vote & { ballotHref?: string; chamber?: string })[] }) {
+  if (items.length === 0) return <Empty>Aucune position publiée sur cette page.</Empty>;
+  return (
+    <ol className="timeline">
+      {items.map((vote) => {
+        const source = vote.id.split(":", 1)[0];
+        const chamber = vote.chamber ?? (isVoteSource(source) ? voteChambers[source] : undefined);
+        return (
+          <li key={vote.id}>
+            <VotePosition vote={vote}>
+              <h2>{vote.ballotHref ? <Link className="text-link" href={vote.ballotHref} prefetch={false}>{vote.title}</Link> : vote.title}</h2>
+              <p>{chamber && `${chamber} · `}Scrutin {vote.number} · {formatDate(vote.date)}</p>
+            </VotePosition>
+          </li>
+        );
+      })}
+    </ol>
   );
 }

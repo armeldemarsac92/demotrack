@@ -26,6 +26,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             return next(context);
         });
         CanonicalSourceDocuments.Map(app);
+        CanonicalParliamentReads.Map(app, routes);
         CanonicalGraph.Map(routes);
         CanonicalSearch.Map(app, routes);
         routes.MapGet("/search/organization", async (string? identity, CanonicalReads reads, CancellationToken token) =>
@@ -147,7 +148,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                     evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
                 recordUrl = evidence.RecordUrl,
                 references = evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
-                nature = EvidenceNature(evidence.AssertionKind)
+                nature = reference.Kind is "ballot" or "vote" ? "parliamentary-record" : EvidenceNature(evidence.AssertionKind)
             });
         });
     }
@@ -173,7 +174,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         long? edgeId = null;
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
-        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "interest"))
+        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "interest" or "ballot" or "vote"))
             return null;
 
         try
@@ -536,13 +537,15 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
                CASE WHEN position.position_kind = 'parliamentary_mandate' THEN position.source_published_on
                     ELSE coalesce(position.source_published_on, detail.published_on, document.published_on) END::text AS PublishedAt,
-               document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt, evidence.locator,
+               document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt,
+               coalesce(allowed.vote_locator, evidence.locator) AS Locator,
                evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
                CASE WHEN cardinality(evidence.document_references) = 1 AND EXISTS (
                    SELECT FROM ingestion.organization_observation notice
                    WHERE notice.observation_id = evidence.id AND notice.organization_kind IN ('administrative_service', 'directory_group')
                ) THEN evidence.document_references[1] END AS RecordUrl,
-               detail.context_locator AS ContextLocator, detail.excerpt, detail.filed_at AS FiledAt,
+               CASE WHEN allowed.vote_locator IS NOT NULL THEN evidence.locator ELSE detail.context_locator END AS ContextLocator,
+               detail.excerpt, detail.filed_at AS FiledAt,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN position.declared_retained END AS DeclaredRetained,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN
                    left(position.effective_from::text, CASE position.effective_from_precision
@@ -636,19 +639,42 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                 WHERE entry.observation_id = (SELECT id FROM observation_key)
             )
             """;
+        const string ballotProof = """
+            SELECT proof.id, ballot.document_id, vote.locator AS vote_locator
+            FROM ingestion.batch AS batch
+            JOIN ingestion.observation AS proof ON proof.batch_id = batch.id
+              AND proof.external_id = CASE WHEN @Kind = 'vote' THEN split_part(@ObservationKey, ':', 2) ELSE @ObservationKey END
+            CROSS JOIN LATERAL (
+                SELECT document_id FROM read_model.parliament_ballot
+                WHERE batch_id = batch.id AND observation_id = proof.id LIMIT 1
+            ) AS ballot
+            LEFT JOIN LATERAL (
+                SELECT locator FROM read_model.parliament_vote
+                WHERE @Kind = 'vote' AND batch_id = batch.id AND ballot_id = proof.id AND external_id = @ObservationKey
+                  AND actor_key = split_part(batch.source, '-', 1) || ':person:' || split_part(@ObservationKey, ':', 3)
+                LIMIT 1
+            ) AS vote ON true
+            WHERE (batch.source, batch.revision) = (@Source, @Revision)
+              AND (@Kind = 'ballot' OR vote.locator IS NOT NULL)
+            """;
         const string selectProof = "SELECT evidence.id, document.id AS document_id\n";
         var publication = (reference.EdgeId, reference.Kind) switch
         {
             (not null, _) => selectProof + VisibleEdge,
+            (_, "ballot" or "vote") => ballotProof,
             (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,
             (_, "relationship") => RelationshipObservationKey + "\n" + selectProof + VisibleRelationship,
             (_, "decision" or "interest") => ObservationKey + "\n" + VisibleObservation,
             _ => ObservationKey + "\n" + VisibleIdentity
         };
 
-        async Task<DocumentaryEvidence?> ReadAsync(string allowed) =>
-            (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource,
+        async Task<DocumentaryEvidence?> ReadAsync(string allowed)
+        {
+            if (reference.Kind is not ("ballot" or "vote"))
+                allowed = $"SELECT proof.*, NULL::text AS vote_locator FROM ({allowed}) AS proof";
+            return (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource,
                 $"WITH allowed AS MATERIALIZED ({allowed})\n{EvidenceQuery}", reference, token)).SingleOrDefault();
+        }
 
         var evidence = await ReadAsync(publication);
         if (evidence is not null || reference.Kind != "organization")

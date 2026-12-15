@@ -54,12 +54,13 @@ export function Pagination({
   );
 }
 
-export function CursorPagination({ path, query = {}, after, next, page }: {
+export function CursorPagination({ path, query = {}, after, next, page, edition }: {
   path: string;
   query?: Record<string, string | undefined>;
   after?: string;
   next: string | null;
   page?: number;
+  edition?: string;
 }) {
   if (!after && !next) return null;
   return (
@@ -68,7 +69,7 @@ export function CursorPagination({ path, query = {}, after, next, page }: {
         <ArrowLeft size={17} aria-hidden="true" /> {page ? "Précédente" : "Première page"}
       </Link> : <span />}
       <span>{page && `Page ${page}`}</span>
-      {next ? <Link className="button button-outline" href={withQuery(path, { ...query, after: next, position: page && page < MAX_PAGE ? page + 1 : undefined })}>
+      {next ? <Link className="button button-outline" href={withQuery(path, { ...query, after: next, edition, position: page && page < MAX_PAGE ? page + 1 : undefined })}>
         Suivante <ArrowRight size={17} aria-hidden="true" />
       </Link> : <span />}
     </nav>

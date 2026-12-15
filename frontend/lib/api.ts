@@ -31,6 +31,7 @@ export type Evidence = {
   recordUrl?: string | null;
   references?: string[] | null;
   version?: string | null;
+  revision?: number | null;
   locators?: string[] | null;
   filedAt?: string | null;
   declaredRetained?: boolean | null;
@@ -96,6 +97,7 @@ type ParliamentaryFact = {
 };
 
 export type CanonicalEntity = Entity & {
+  sourceId: string;
   declaredProfessions?: ParliamentaryFact[];
   parliamentaryMandates?: (ParliamentaryFact & { chamberId: string })[];
   producer: string;
@@ -179,6 +181,7 @@ export type Vote = {
   title: string;
   date?: string | null;
   position: string;
+  mandateId?: string | null;
   byDelegation?: boolean | null;
   delegatorId?: string | null;
   sourceStatus?: string | null;
