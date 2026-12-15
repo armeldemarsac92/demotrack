@@ -9,6 +9,17 @@ internal sealed partial class CanonicalReads
 {
     private static void MapProfiles(WebApplication app)
     {
+        app.MapGet("/api/persons/{id}", (string id, CanonicalReads reads, HttpResponse response, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return reads.PersonProfileAsync(id.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase), token);
+        });
+        app.MapGet("/api/organizations/{id}/career", (string id, int? page, int? pageSize, CanonicalReads reads,
+            HttpResponse response, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return reads.OrganizationCareerAsync(id, page ?? 1, pageSize ?? 25, token);
+        });
         app.MapGet("/api/organizations/{id}", (string id, CanonicalReads reads, HttpResponse response, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
@@ -21,21 +32,40 @@ internal sealed partial class CanonicalReads
         id.Length is 150 or 173 && System.Text.RegularExpressions.Regex.IsMatch(id,
             @"\A(?:canonical:organization:)?reading:[a-f0-9]{64}:organization:[a-f0-9]{64}\z");
 
-    private static async Task<EntityDetail?> ProfileAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    private static async Task<(EntityDetail? Entry, Guid[] Members)> ProfileAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string kind, string id, CancellationToken token)
     {
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan",
+            transaction: transaction, cancellationToken: token));
         // Keep the requested source record, even when the graph also has a corroborated identity.
         var prefix = $"canonical:{kind}:";
         var key = id.StartsWith(prefix, StringComparison.Ordinal) ? id[prefix.Length..] : id;
-        var filter = Guid.TryParse(key, out var guid) ? "entry.entity_id = @guid" :
-            """
-            entry.entity_id = (
-                SELECT (array_agg(id))[1] FROM knowledge.identity
-                WHERE kind = @kind AND source_entity_id = @key HAVING count(*) = 1)
-            """;
-        return await connection.QuerySingleOrDefaultAsync<EntityDetail>(new CommandDefinition(
-            EntityQuery + $"\nWHERE entry.kind = @kind AND {filter} AND " + VisibleIdentityConditions,
-            new { kind, key, guid }, transaction, commandTimeout: 2, cancellationToken: token));
+        Guid[] members;
+        if (Guid.TryParse(key, out var guid))
+            members = [guid];
+        else
+        {
+            // Current and archived Assembly rolls use the same provider keys. Only combine
+            // these editions, never two unrelated sources with an accidental key collision.
+            var matches = (await connection.QueryAsync<(Guid Id, string Source)>(new CommandDefinition("""
+                SELECT registered.id, registered.source FROM knowledge.identity AS registered
+                CROSS JOIN LATERAL (
+                    SELECT FROM read_model.published_identity
+                    WHERE entity_id = registered.id LIMIT 1
+                ) AS active
+                WHERE registered.kind = @kind AND registered.source_entity_id = @key
+                ORDER BY registered.source LIMIT 3
+                """, new { kind, key }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+            if (matches.Count != 1 && !(matches is [(_, "assemblee"), (_, "assemblee-archives")] &&
+                key.StartsWith(kind == "person" ? "assemblee:person:" : "assemblee:org:", StringComparison.Ordinal)))
+                return (null, []);
+            members = matches.Select(row => row.Id).ToArray();
+        }
+
+        var entry = await connection.QuerySingleOrDefaultAsync<EntityDetail>(new CommandDefinition(
+            EntityQuery + "\nWHERE entry.kind = @kind AND entry.entity_id = @first AND " + VisibleIdentityConditions,
+            new { kind, first = members[0] }, transaction, commandTimeout: 2, cancellationToken: token));
+        return (entry, members);
     }
 
     private async Task<IResult> OrganizationProfileAsync(string id, CancellationToken token)
@@ -48,16 +78,15 @@ internal sealed partial class CanonicalReads
         CommandDefinition Query(string sql, object? parameters = null) =>
             new(sql, parameters, transaction, commandTimeout: 2, cancellationToken: token);
 
-        await connection.ExecuteAsync(Query("SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan"));
-        var entry = await ProfileAsync(connection, transaction, "organization", id, token);
+        var (entry, originals) = await ProfileAsync(connection, transaction, "organization", id, token);
         if (entry is null)
             return Results.NotFound();
 
         var context = new { entry.Id, entry.Source, entry.Revision, entry.DocumentId };
         var links = entry.Source == DilaConnector.Source
             ? (await connection.QueryAsync<Relative>(Query(DirectoryLinks, context))).AsList() : [];
-        var keys = (await connection.QueryAsync<long>(Query(OrganizationPreview, context))).ToArray();
-        var positions = keys.Length == 0 ? [] : (await PositionDetailsAsync(connection, transaction, keys, token)).AsList();
+        var positions = await ProfilePositionsAsync(connection, transaction, originals, person: false,
+            first: 0, take: 100, token, preview: entry);
         var codes = positions.Select(p => p.MunicipalityCode).OfType<string>().Distinct().ToArray();
 
         var identifiers = entry.RegistryIdentifiers?.OfType<string>().ToArray() ?? [];
@@ -109,11 +138,11 @@ internal sealed partial class CanonicalReads
             legalIdentity = match is null ? null : Registration(match.LegalUnit),
             parents = links.Where(l => l.Parent).Select(Related),
             children = links.Where(l => !l.Parent).Select(Related),
-            positions = positions.Select(ProfilePosition)
+            positions = positions.Select(row => ProfilePosition(row))
         });
     }
 
-    private static object Registration(LegalUnitEntry unit) => new
+    private static object Registration(LegalUnitEntry unit, object[]? sources = null) => new
     {
         unit.Name,
         unit.Siren,
@@ -126,14 +155,26 @@ internal sealed partial class CanonicalReads
         closedAt = unit.ClosedOn,
         unit.HeadquartersSiret,
         unit.DiffusionStatus,
-        sources = new[] { new
-        {
-            id = unit.Proof.SourceReference, publicReference = unit.Proof.SourceReference is not null,
-            unit.Proof.SourceReference, unit.Proof.Producer, dataset = unit.Proof.Source, externalId = unit.Proof.DocumentKey,
-            unit.Proof.ObservationKey, title = unit.Proof.Document, unit.Proof.License,
-            url = unit.Proof.DocumentUrl, version = unit.Proof.DocumentVersion,
-            sha256 = unit.Proof.DocumentSha256, unit.Proof.CollectedAt, unit.Proof.Locator, nature = "legal-register"
-        } }
+        sources = sources ?? [RegistrationProofItem(unit.Proof)]
+    };
+
+    private static object RegistrationProofItem(RegistrationProof proof) => new
+    {
+        id = proof.SourceReference,
+        publicReference = proof.SourceReference is not null,
+        proof.SourceReference,
+        proof.Producer,
+        dataset = proof.Source,
+        externalId = proof.DocumentKey,
+        proof.ObservationKey,
+        title = proof.Document,
+        proof.License,
+        url = proof.DocumentUrl,
+        version = proof.DocumentVersion,
+        sha256 = proof.DocumentSha256,
+        proof.CollectedAt,
+        proof.Locator,
+        nature = "legal-register"
     };
 
     private static object ProfileProof(EntityDetail row) => new
@@ -179,7 +220,7 @@ internal sealed partial class CanonicalReads
         };
     }
 
-    private static object ProfilePosition(PositionDetail row) => new
+    private static object ProfilePosition(PositionDetail row, object? legalIdentity = null) => new
     {
         id = row.ObservationKey,
         row.Title,
@@ -200,16 +241,37 @@ internal sealed partial class CanonicalReads
         dateConflict = row.TemporalConflict,
         observedAt = row.ObservedOn ?? row.PublishedOn,
         person = new { id = row.PersonId, name = row.PersonName, kind = "person" },
-        sources = new[] { new
-        {
-            id = row.SourceReference, publicReference = row.SourceReference is not null, row.SourceReference,
-            row.Producer, dataset = row.Source, title = row.Document, externalId = row.DocumentKey, row.ObservationKey,
-            url = row.DocumentUrl, version = row.DocumentVersion, sha256 = row.DocumentSha256, row.License,
-            row.CollectedAt, publishedAt = row.PublishedOn, row.Locator, references = row.OtherReferences,
-            locators = row.MunicipalityCodeLocator is null ? null : new[] { row.Locator, row.MunicipalityCodeLocator },
-            nature = EvidenceNature(row.AssertionKind), row.DeclaredRetained, filedAt = row.FiledOn, row.FiledPrecision,
-            row.DeclarationReference, row.OriginalSourceReference, row.IsDeclarationReading
-        } }
+        organization = row.OrganizationId is { } id ? new { id, name = row.OrganizationName, kind = "organization" } : null,
+        legalIdentity,
+        sources = new[] { PositionProof(row) }
+    };
+
+    private static object PositionProof(PositionDetail row) => new
+    {
+        id = row.SourceReference,
+        publicReference = row.SourceReference is not null,
+        row.SourceReference,
+        row.Producer,
+        dataset = row.Source,
+        title = row.Document,
+        externalId = row.DocumentKey,
+        row.ObservationKey,
+        url = row.DocumentUrl,
+        version = row.DocumentVersion,
+        sha256 = row.DocumentSha256,
+        row.License,
+        row.CollectedAt,
+        publishedAt = row.PublishedOn,
+        row.Locator,
+        references = row.OtherReferences,
+        locators = row.MunicipalityCodeLocator is null ? null : new[] { row.Locator, row.MunicipalityCodeLocator },
+        nature = EvidenceNature(row.AssertionKind),
+        row.DeclaredRetained,
+        filedAt = row.FiledOn,
+        row.FiledPrecision,
+        row.DeclarationReference,
+        row.OriginalSourceReference,
+        row.IsDeclarationReading
     };
 
     private sealed record Declarant(Guid Id, string Name, string Kind);
@@ -242,23 +304,138 @@ internal sealed partial class CanonicalReads
         WHERE rank <= 250 ORDER BY parent, rank
         """;
 
-    // Stop at the first 100 visible positions in the historical order.
-    private const string OrganizationPreview = """
-        SELECT item.id
-        FROM (
-            SELECT p.observation_id AS id, p.person_id, p.organization_id, person.display_name, p.external_id
-            FROM read_model.projected_position AS p
-            JOIN read_model.projected_identity AS person ON person.entity_id = p.person_id
-            WHERE (p.organization_id, p.source, p.revision) = (@Id, @Source, @Revision)
-            ORDER BY person.display_name, p.external_id OFFSET 0
-        ) AS item
-        CROSS JOIN LATERAL (
-            WITH candidate AS (SELECT item.id, item.person_id, item.organization_id)
-            SELECT 1
-        """ + "\n" + VisiblePosition + "\n" + """
-              AND document.id = @DocumentId
-            LIMIT 1
-        ) AS visible
-        ORDER BY item.display_name, item.external_id LIMIT 100
-        """;
+    private async Task<IResult> OrganizationCareerAsync(string id, int page, int pageSize, CancellationToken token)
+    {
+        if (!ValidProfileId(id) || page is < 1 or > 2000 || pageSize is < 1 or > 100)
+            return Results.BadRequest();
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var (entry, originals) = await ProfileAsync(connection, transaction, "organization", id, token);
+        if (entry is null)
+            return Results.NotFound();
+
+        var registered = await ReadLegalUnitAsync(connection, transaction, entry.Id, null, token);
+        var matches = new Dictionary<Guid, object>();
+        // A SIRET identifies a particular establishment, not all offices of the legal unit.
+        static bool Establishment(OrganizationLegalUnit link) => link.IdentifierProof.RegistryIdentifiers
+            .OfType<string>().Any(value => value.StartsWith("siret:", StringComparison.Ordinal));
+        if (registered is not null && !Establishment(registered))
+        {
+            var unit = registered.LegalUnit;
+            var others = await ReadRegistrationsAsync(connection, transaction,
+                "reference.siren = @Siren AND reference.entity_id <> @Id AND reference.purpose <> 'register'",
+                new { unit.Siren, entry.Id }, token);
+            foreach (var other in others.Where(o => o.LegalUnit.EntityId == unit.EntityId && !Establishment(o)))
+            {
+                var proofs = new List<object> { RegistrationProofItem(unit.Proof) };
+                if (registered.IdentifierProof.Relation != "register")
+                    proofs.Add(IdentifierProof(registered.IdentifierProof));
+                proofs.Add(IdentifierProof(other.IdentifierProof));
+                matches.TryAdd(other.IdentifierProof.OrganizationId, Registration(unit, proofs.ToArray()));
+            }
+        }
+
+        var rows = await ProfilePositionsAsync(connection, transaction, [.. originals, .. matches.Keys], person: false,
+            first: (page - 1) * pageSize, take: pageSize + 1, token);
+        await transaction.CommitAsync(token);
+        return Results.Ok(new
+        {
+            page,
+            pageSize,
+            hasMore = rows.Count > pageSize,
+            items = rows.Take(pageSize).Select(row => ProfilePosition(row,
+                row.OrganizationId is { } key ? matches.GetValueOrDefault(key) : null))
+        });
+    }
+
+    private static object IdentifierProof(OrganizationIdentifierProof proof) => new
+    {
+        id = proof.SourceReference,
+        publicReference = proof.SourceReference is not null,
+        proof.SourceReference,
+        proof.Producer,
+        dataset = proof.Source,
+        externalId = proof.DocumentKey,
+        proof.ObservationKey,
+        title = proof.Document,
+        proof.License,
+        url = proof.DocumentUrl,
+        version = proof.DocumentVersion,
+        sha256 = proof.DocumentSha256,
+        proof.CollectedAt,
+        proof.Locator,
+        nature = "observed"
+    };
+
+    private async Task<IResult> PersonProfileAsync(string id, CancellationToken token)
+    {
+        if (!ValidProfileId(id) && (id.Length is <= 128 or > 2048 || !id.Contains(':') || id.Any(char.IsControl)))
+            return Results.BadRequest();
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var (entry, originals) = await ProfileAsync(connection, transaction, "person", id, token);
+        if (entry is null)
+            return Results.NotFound();
+
+        var consolidated = id.StartsWith("canonical:person:", StringComparison.Ordinal);
+        var verified = consolidated
+            ? await CanonicalIdentityReads.VerifiedProfileAsync(connection, transaction, entry.Id, token) : null;
+        if (consolidated && verified is null)
+            return Results.NotFound();
+
+        var members = verified?.Members ?? originals;
+        var positions = await ProfilePositionsAsync(connection, transaction, members, person: true,
+            first: 0, take: 100 + entry.DeclaredProfessions.Count(), token, consolidated: consolidated);
+        var professions = positions.Where(p => p.PositionKind == "declared_profession");
+        await transaction.CommitAsync(token);
+
+        return Results.Ok(new
+        {
+            id = verified?.Id ?? id,
+            name = verified?.Name ?? entry.Name,
+            canonicalId = verified?.CanonicalId,
+            entry.Kind,
+            resolutionStatus = verified is not null ? "documented-identity" : entry.IdentityState switch
+            {
+                "source_identity" => "source-scoped",
+                "provisional" => "unresolved",
+                _ => entry.IdentityState
+            },
+            identities = verified?.Identities,
+            links = verified?.Links,
+            sources = verified?.Sources ?? [ProfileProof(entry)],
+            declaredProfessions = professions.Select(p => new { label = p.Title, evidence = PositionProof(p) }),
+            positions = positions.Where(p => p.PositionKind != "declared_profession").Take(100).Select(row => ProfilePosition(row))
+        });
+    }
+
+    // The preview orders by holder. The numbered pages order by date and keep the original
+    // person and organization. Apply the offset to visible observations only.
+    private static async Task<List<PositionDetail>> ProfilePositionsAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, Guid[] members, bool person, int first, int take, CancellationToken token,
+        EntityDetail? preview = null, bool consolidated = false)
+    {
+        var order = preview is not null ? "actor.display_name, role.external_id" :
+            person && !consolidated ? "(detail.position_kind = 'declared_profession') DESC, observed DESC NULLS LAST, role.external_id" :
+            "(detail.position_kind = 'declared_profession') DESC, detail.effective_from DESC NULLS LAST, observed DESC NULLS LAST, actor.source_entity_id, role.external_id";
+        var predicate = person ? "role.person_id" : "role.organization_id";
+        var candidates = (await connection.QueryAsync<long>(new CommandDefinition($"""
+            SELECT role.observation_id, coalesce(proof.observed_on, detail.source_published_on,
+                   CASE WHEN detail.position_kind <> 'parliamentary_mandate' THEN doc.published_on END) AS observed
+            FROM read_model.projected_position AS role
+            JOIN read_model.projected_identity AS actor ON actor.entity_id = role.person_id
+            JOIN ingestion.position_observation AS detail ON detail.observation_id = role.observation_id
+            JOIN ingestion.observation AS proof ON proof.id = role.observation_id
+            LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = role.observation_id
+            JOIN ingestion.document AS doc ON doc.id = coalesce(linked.document_id, role.document_id)
+            WHERE {predicate} = ANY(@members)
+              AND (@documentId::bigint IS NULL OR (doc.id, role.source, role.revision) = (@documentId, @source, @revision))
+            ORDER BY {order}, role.observation_id
+            """, new { members, documentId = members.Length == 1 ? preview?.DocumentId : null, source = preview?.Source, revision = preview?.Revision }, transaction,
+            commandTimeout: 2, cancellationToken: token))).ToArray();
+        var selected = await VisibleKeysAsync(connection, transaction, candidates, first, take, token);
+        return selected.Count == 0 ? [] : (await PositionDetailsAsync(connection, transaction, selected.ToArray(), token)).AsList();
+    }
 }

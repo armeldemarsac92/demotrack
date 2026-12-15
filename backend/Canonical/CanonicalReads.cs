@@ -397,7 +397,18 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
               AND organization_id IS NOT DISTINCT FROM candidate.organization_id
             LIMIT 1
         ) AS position
-        """ + "\n" + PositionEvidence + "\nWHERE read_model.observation_is_published(position.observation_id)";
+        """ + "\n" + PositionEvidence + "\n" + """
+        -- The position already requires a public observation. Check the published edition
+        -- and its accepted scope together, retaining the individual exception for released pieces.
+        WHERE CASE WHEN (position.source, position.revision) IN (
+            SELECT edition.source, edition.revision FROM read_model.directory_current_revision AS edition
+            JOIN ingestion.batch AS batch USING (source, revision)
+            WHERE batch.publication_scope = '' OR EXISTS (
+                SELECT FROM ingestion.source_scope AS accepted
+                WHERE (accepted.source, accepted.scope, accepted.revision) =
+                      (batch.source, batch.publication_scope, batch.revision))
+        ) THEN true ELSE read_model.observation_is_published(position.observation_id) END
+        """;
 
     // A verified reading cites the exact XML row and edition, even in a later cumulative batch.
     // The declaration link still requires the filing to be independently public.
@@ -457,7 +468,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan",
+            transaction: transaction, cancellationToken: token));
         var members = (await connection.QueryAsync<Guid>(new CommandDefinition("""
             SELECT unnest(links.members)
             FROM read_model.resolve_public_graph_node(@id) AS root
@@ -469,9 +481,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         // Both views paginate the same visible evidence. Dates are cursor keys only.
         // Pass the floor as text because Npgsql maps DateOnly.MinValue to infinity.
         const string dated = """
-            SELECT p.observation_id AS id, p.person_id, p.organization_id,
-                   coalesce(d.effective_from, DATE '0001-01-01') AS start_date,
-                   coalesce(o.observed_on, DATE '0001-01-01') AS observation_date
+            SELECT p.observation_id AS id, coalesce(d.effective_from, DATE '0001-01-01')::text AS start_date,
+                   coalesce(o.observed_on, DATE '0001-01-01')::text AS observation_date
             FROM read_model.projected_position p
             JOIN ingestion.position_observation d ON d.observation_id = p.observation_id
             JOIN ingestion.observation o ON o.id = p.observation_id
@@ -479,62 +490,69 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
               AND (@after = 0 OR (coalesce(d.effective_from, DATE '0001-01-01'),
                    coalesce(o.observed_on, DATE '0001-01-01'), p.observation_id) <
                    (@start::text::date, @observed::text::date, @after))
-            ORDER BY start_date DESC, observation_date DESC, id DESC LIMIT @chunk
+            ORDER BY start_date DESC, observation_date DESC, id DESC
             """;
         const string byId = """
-            SELECT observation_id AS id, person_id, organization_id, NULL::date AS start_date, NULL::date AS observation_date
+            SELECT observation_id AS id, NULL::text, NULL::text
             FROM read_model.projected_position
             WHERE (person_id = ANY(@members) OR organization_id = ANY(@members)) AND observation_id > @after
-            ORDER BY id LIMIT @chunk
+            ORDER BY id
             """;
-        var order = chronological ? "start_date DESC, observation_date DESC, candidate.id DESC" : "candidate.id";
-        var page = $$"""
-            WITH candidate AS MATERIALIZED (
-                {{(chronological ? dated : byId)}}
-            ), visible AS MATERIALIZED (
-                SELECT position.observation_id AS id
-                {{VisiblePosition}}
-            )
-            SELECT candidate.id, start_date::text, observation_date::text, visible.id IS NOT NULL
-            FROM candidate LEFT JOIN visible USING (id)
-            ORDER BY {{order}}
-            """;
-
-        // Skip withdrawn rows, but expose a cursor only for the last item actually shown.
-        var keys = new List<(long Id, string? Start, string? Observed, bool Visible)>(size + 1);
-        var chunk = size + 1;
-        while (members.Length > 0 && keys.Count <= size)
-        {
-            var candidates = (await connection.QueryAsync<(long Id, string? Start, string? Observed, bool Visible)>(
-                new CommandDefinition(page, new { members, after, start, observed, chunk },
-                    transaction, commandTimeout: 2, cancellationToken: token))).AsList();
-            foreach (var row in candidates.Where(row => row.Visible))
-            {
-                if (skip > 0)
-                    skip--;
-                else
-                    keys.Add(row);
-            }
-            if (candidates.Count < chunk)
-                break;
-            (after, start, observed, _) = candidates[^1];
-            chunk = 100;
-        }
-
-        if (keys.Count == 0)
-            return Results.Ok(new { items = Array.Empty<PositionDetail>(), next = (object?)null });
-
-        var selected = keys.Take(size).Select(k => k.Id).ToArray();
-        // Same snapshot as the visibility checks. The extra key needs no details.
-        var items = await PositionDetailsAsync(connection, transaction, selected, token);
+        var ordered = (await connection.QueryAsync<(long Id, string? Start, string? Observed)>(
+            new CommandDefinition(chronological ? dated : byId, new { members, after, start, observed },
+                transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+        var keys = await VisibleKeysAsync(connection, transaction, ordered.Select(k => k.Id).ToArray(), skip, size + 1, token);
+        var selected = keys.Take(size).ToArray();
+        var items = selected.Length == 0 ? [] : await PositionDetailsAsync(connection, transaction, selected, token);
         await transaction.CommitAsync(token);
         object? next = null;
         if (keys.Count > size)
         {
-            var last = keys[size - 1];
+            var last = ordered.First(k => k.Id == keys[size - 1]);
             next = chronological ? FormattableString.Invariant($"{last.Start}/{last.Observed}/{last.Id}") : last.Id;
         }
         return Results.Ok(new { items, next });
+    }
+
+    private static async Task<List<long>> VisibleKeysAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        long[] ordered, int skip, int take, CancellationToken token)
+    {
+        if (ordered.Length <= skip)
+            return [];
+
+        var selected = new List<long>(take);
+        for (var index = 0; index < ordered.Length && selected.Count < take;)
+        {
+            // Only count earlier pages. The public collaboration already checks the employee,
+            // employer, chamber, mandate and role. Reopen every delivered position as for its permalink.
+            var counting = skip > 0;
+            var count = counting ? Math.Min(skip, 200) : Math.Min(take - selected.Count, 100);
+            var chunk = ordered[index..Math.Min(index + count, ordered.Length)];
+            index += chunk.Length;
+            const string page = """
+                WITH requested AS MATERIALIZED (
+                    SELECT observation_id AS id, person_id, organization_id, employer_position_observation_id
+                    FROM read_model.projected_position WHERE observation_id = ANY(@chunk)
+                ), counted AS MATERIALIZED (
+                    SELECT r.id FROM requested r
+                    CROSS JOIN LATERAL (
+                        SELECT FROM ingestion.public_parliamentary_collaboration AS live
+                        WHERE live.observation_id = r.id AND live.person_id = r.person_id LIMIT 1
+                    ) AS proof
+                    WHERE @counting AND r.employer_position_observation_id IS NOT NULL
+                ), candidate AS MATERIALIZED (
+                    SELECT * FROM requested WHERE id NOT IN (SELECT id FROM counted)
+                )
+                SELECT id FROM counted UNION ALL SELECT position.observation_id
+                """ + "\n" + VisiblePosition;
+            var visible = (await connection.QueryAsync<long>(new CommandDefinition(page,
+                new { chunk, counting }, transaction, commandTimeout: 2, cancellationToken: token))).ToHashSet();
+            if (counting)
+                skip -= visible.Count;
+            else
+                selected.AddRange(chunk.Where(visible.Contains));
+        }
+        return selected;
     }
 
     private static Task<IEnumerable<PositionDetail>> PositionDetailsAsync(NpgsqlConnection connection,
@@ -1039,7 +1057,13 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     {
         var predicate = id is not null ? "reference.entity_id = @id" :
             "reference.purpose = 'register' AND reference.registry_identifiers @> ARRAY['siren:' || @siren] AND reference.siren = @siren";
-        var matches = await connection.QueryAsync<LegalUnitRow, OrganizationIdentifierProof, OrganizationLegalUnit>(
+        var rows = (await ReadRegistrationsAsync(connection, transaction, predicate, new { id, siren }, token)).AsList();
+        return rows.Count == 1 ? rows[0] : null;
+    }
+
+    private static Task<IEnumerable<OrganizationLegalUnit>> ReadRegistrationsAsync(NpgsqlConnection connection,
+        NpgsqlTransaction? transaction, string predicate, object parameters, CancellationToken token) =>
+        connection.QueryAsync<LegalUnitRow, OrganizationIdentifierProof, OrganizationLegalUnit>(
             new CommandDefinition($"""
                 WITH candidate AS MATERIALIZED (
                     SELECT reference.* FROM knowledge.organization_siren AS reference
@@ -1061,12 +1085,10 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                        entry.revision, evidence.external_id AS ObservationKey, evidence.locator, document.producer,
                        document.external_id AS DocumentKey, document.version AS DocumentVersion, document.url AS DocumentUrl,
                        document.sha256 AS DocumentSha256, document.collected_at AS CollectedAt,
-                       evidence.document_references AS OtherReferences, detail.usage_name AS UsageName, entry.purpose AS Relation
-                """ + "\n" + VisibleLegalUnit + "\nLIMIT 2", new { id, siren }, transaction, commandTimeout: 2, cancellationToken: token),
+                       evidence.document_references AS OtherReferences, detail.usage_name AS UsageName, entry.purpose AS Relation,
+                       document.title AS Document, document.license
+                """ + "\n" + VisibleLegalUnit, parameters, transaction, commandTimeout: 2, cancellationToken: token),
             (unit, proof) => new OrganizationLegalUnit(unit.ToEntry(), proof), splitOn: "OrganizationId");
-        var rows = matches.AsList();
-        return rows.Count == 1 ? rows[0] : null;
-    }
 
     private sealed record LegalUnitRow(Guid EntityId, string Siren, string Name, string LegalForm, string? ActivityCode,
         string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret, string? Acronym,
@@ -1108,7 +1130,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private sealed record OrganizationIdentifierProof(Guid OrganizationId, string OrganizationKind, Array RegistryIdentifiers,
         long EvidenceId, string Source, long Revision, string ObservationKey, string Locator, string Producer, string DocumentKey,
         string DocumentVersion, string DocumentUrl, string DocumentSha256, DateTime CollectedAt, Array OtherReferences,
-        string? UsageName, string Relation)
+        string? UsageName, string Relation, [property: JsonIgnore] string Document, [property: JsonIgnore] string License)
     {
         public string? SourceReference => Reference("organization", Source, Revision, ObservationKey);
     }

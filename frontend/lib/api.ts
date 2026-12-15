@@ -379,7 +379,9 @@ export function isEntityId(value: string) {
 export function readEntitySegment(segment: string): string | null {
   try {
     const id = decodeURIComponent(segment);
-    return isEntityId(id) ? id : null;
+    // Imported person keys can contain document hashes or a publication URL.
+    const sourceKey = id.length > 128 && id.length <= 2048 && /^[a-z0-9_-]+:[\x20-\x7e]+$/i.test(id);
+    return isEntityId(id) || sourceKey ? id : null;
   } catch {
     return null;
   }

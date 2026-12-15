@@ -252,6 +252,14 @@ public sealed class SnapshotStoreTests
             Assert.Equal(JsonValueKind.Null, last.GetProperty("next").ValueKind);
             var items = page.GetProperty("items").EnumerateArray().Concat(last.GetProperty("items").EnumerateArray());
             Assert.Equal(roles.Skip(3).Select(role => role.Id), items.Select(item => item.GetProperty("evidenceId").GetInt64()));
+
+            var address = $"/api/organizations/{roles[0].Organization}/career?pageSize=2";
+            var start = await http.GetFromJsonAsync<JsonElement>(address);
+            var end = await http.GetFromJsonAsync<JsonElement>($"{address}&page=2");
+            Assert.True(start.GetProperty("hasMore").GetBoolean());
+            Assert.False(end.GetProperty("hasMore").GetBoolean());
+            var entries = start.GetProperty("items").EnumerateArray().Concat(end.GetProperty("items").EnumerateArray());
+            Assert.Equal(roles.Skip(3).Select(role => role.Key).Order(), entries.Select(p => p.GetProperty("id").GetString()).Order());
         });
 
     [PostgreSqlFact]
@@ -274,6 +282,11 @@ public sealed class SnapshotStoreTests
 
             await using var app = await StartApiAsync(dataSource);
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var listed = await http.GetFromJsonAsync<JsonElement>("/api/persons");
+            Assert.Contains(listed.GetProperty("items").EnumerateArray(), p => p.GetProperty("name").GetString() == "Alex Cas");
+            var withoutRole = await http.GetFromJsonAsync<JsonElement>("/api/persons/u");
+            Assert.Empty(withoutRole.GetProperty("positions").EnumerateArray());
+
             const string path = "/api/canonical/directory?kind=person&limit=1";
             var first = await http.GetFromJsonAsync<JsonElement>(path);
             Assert.Equal("Alex Cas", Assert.Single(first.GetProperty("items").EnumerateArray()).GetProperty("name").GetString());
@@ -728,6 +741,10 @@ public sealed class SnapshotStoreTests
             var professionEntry = Assert.Single(profile.GetProperty("declaredProfessions").EnumerateArray());
             Assert.Equal(profession, professionEntry.GetProperty("label").GetString());
             Assert.Equal(ProofUrl(declared), ProofUrl(professionEntry));
+            var historical = await http.GetFromJsonAsync<JsonElement>($"/api/persons/assemblee:person:{actorId}");
+            var occupation = Assert.Single(historical.GetProperty("declaredProfessions").EnumerateArray());
+            Assert.Equal(ProofUrl(declared), ProofUrl(occupation.GetProperty("evidence")));
+            Assert.DoesNotContain(historical.GetProperty("positions").EnumerateArray(), p => p.GetProperty("title").GetString() == profession);
             var professionProof = await http.GetFromJsonAsync<JsonElement>(ProofUrl(professionEntry));
             Assert.Equal(professionLocator, professionProof.GetProperty("locator").GetString());
             Assert.Equal(document.Url, professionProof.GetProperty("url").GetString());
@@ -1197,11 +1214,23 @@ public sealed class SnapshotStoreTests
             var currentProof = ProofUrl(Assert.Single(positions, item => item.GetProperty("title").GetString() == currentTitle));
             var archiveProof = ProofUrl(Assert.Single(positions, item => item.GetProperty("title").GetString() == archiveTitle));
 
+            var personPath = $"/api/persons/assemblee:person:{actorId}";
+            var combined = $"/api/persons/canonical:person:assemblee:person:{actorId}";
+            var chamberPath = $"/api/organizations/assemblee:org:{chamber.ExternalId}/career";
+            var historical = await http.GetFromJsonAsync<JsonElement>(personPath);
+            Assert.Equal("Camille Exemple", historical.GetProperty("name").GetString());
+            Assert.Equal(2, historical.GetProperty("positions").GetArrayLength());
+            Assert.Equal(2, (await http.GetFromJsonAsync<JsonElement>(chamberPath)).GetProperty("items").GetArrayLength());
+            Assert.Equal(canonical, (await http.GetFromJsonAsync<JsonElement>(combined)).GetProperty("canonicalId").GetGuid());
+
             await store.WithdrawAsync(archive, "observation", actorId, default);
             Assert.Equal((canonical, alias, $"assemblee:person:{actorId}", "superseded"), await DecisionAsync());
             var resolved = await http.GetFromJsonAsync<JsonElement>($"{entities}/resolve?kind=person&sourceId=assemblee:person:{actorId}");
             Assert.Equal(canonical, resolved.GetProperty("id").GetGuid());
             Assert.Equal(currentProof, ProofUrl(Assert.Single(await PositionsAsync())));
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(combined)).StatusCode);
+            var remaining = (await http.GetFromJsonAsync<JsonElement>(personPath)).GetProperty("positions");
+            Assert.Equal(currentTitle, Assert.Single(remaining.EnumerateArray()).GetProperty("title").GetString());
             using var withdrawnAlias = await http.GetAsync($"{entities}/{alias}");
             Assert.Equal(HttpStatusCode.NotFound, withdrawnAlias.StatusCode);
             using var removed = await http.GetAsync(archiveProof);

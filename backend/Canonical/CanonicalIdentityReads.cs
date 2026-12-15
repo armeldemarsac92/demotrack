@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Dapper;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -25,7 +27,83 @@ internal static class CanonicalIdentityReads
 
     private static async Task<IResult> ReadAsync(NpgsqlDataSource dataSource, Guid id, bool legacy, CancellationToken token)
     {
-        var rows = await CanonicalDirectoryReads.ReadRowsAsync<Piece>(dataSource, """
+        var rows = await CanonicalDirectoryReads.ReadRowsAsync<Piece>(dataSource, IdentityProofs, new { id }, token);
+        if (legacy)
+            return ToVerifiedProfile(rows) is { } profile ? Results.Ok(profile) : Results.NotFound();
+        if (rows.Count == 0)
+            return Results.NotFound();
+
+        var head = rows[0];
+        return Results.Ok(new
+        {
+            id,
+            canonicalId = head.CanonicalId ?? id,
+            state = head.CanonicalId.HasValue ? "corroborated" : head.Ambiguous ? "ambiguous"
+                : head.State == "provisional" ? "provisional" : "source_identity",
+            identities = Identities(rows, head.CanonicalId ?? id, legacy: false),
+            links = Links(rows)
+        });
+    }
+
+    internal static async Task<VerifiedProfile?> VerifiedProfileAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, Guid id, CancellationToken token)
+    {
+        var rows = await connection.QueryAsync<Piece>(new CommandDefinition(IdentityProofs, new { id },
+            transaction, commandTimeout: 2, cancellationToken: token));
+        return ToVerifiedProfile(rows.AsList());
+    }
+
+    private static VerifiedProfile? ToVerifiedProfile(IReadOnlyList<Piece> rows)
+    {
+        if (rows.Count == 0 || rows[0].CanonicalId is not { } canonicalId)
+            return null;
+
+        var head = rows[0];
+        var members = rows.Where(row => row.AliasId.HasValue).Select(row => row.AliasId!.Value)
+            .Prepend(canonicalId).Distinct().ToArray();
+        var sources = rows.Select(row => (Row: row, Evidence: row.Evidence()))
+            .DistinctBy(piece => (piece.Evidence.Id, piece.Row.IsCareer ? piece.Row.Role : null,
+                piece.Row.IsCareer ? piece.Evidence.Locator : null, piece.Row.ContextLocator))
+            .Select(piece => piece.Evidence);
+        return new VerifiedProfile(canonicalId, members, "canonical:person:" + head.ActorKey, head.ActorName!,
+            Identities(rows, canonicalId, legacy: true), Links(rows), sources);
+    }
+
+    internal sealed record VerifiedProfile(
+        [property: JsonIgnore] Guid CanonicalId,
+        [property: JsonIgnore] Guid[] Members,
+        string Id,
+        string Name,
+        IEnumerable<object> Identities,
+        IEnumerable<object> Links,
+        IEnumerable<object> Sources)
+    {
+        public string Kind => "person";
+    }
+
+    private static IEnumerable<object> Identities(IReadOnlyList<Piece> rows, Guid canonicalId, bool legacy)
+    {
+        var head = rows[0];
+        return rows.Where(row => row.AliasId.HasValue).Select(row => new
+        {
+            id = legacy ? row.AliasKey : row.AliasId.ToString(),
+            name = row.AliasName!,
+            source = row.AliasSource!,
+            kind = "person"
+        }).Prepend(new
+        {
+            id = legacy ? head.ActorKey : canonicalId.ToString(),
+            name = head.ActorName ?? head.RequestedName,
+            source = head.ActorSource ?? head.RequestedSource,
+            kind = "person"
+        }).DistinctBy(person => person.id);
+    }
+
+    private static IEnumerable<object> Links(IReadOnlyList<Piece> rows) => rows.Where(p => p.AliasId.HasValue)
+        .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.ActorEvidenceId, p.AliasEvidenceId))
+        .Select(group => Link(group.ToArray()));
+
+    private const string IdentityProofs = """
             WITH requested AS MATERIALIZED (
                 SELECT person.entity_id, person.display_name, person.source_entity_id, person.source,
                        read_model.directory_identity_state(person.entity_id) AS state,
@@ -149,53 +227,7 @@ internal static class CanonicalIdentityReads
                 AND (NOT p.is_career OR NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = doc.id OFFSET 0))
             WHERE p.is_career IS NOT TRUE OR doc.id IS NOT NULL
             ORDER BY p.is_career, p.alias_id, p.checked_id, piece.ordinal, doc.id
-            """, new { id }, token);
-        if (rows.Count == 0)
-            return Results.NotFound();
-
-        var head = rows[0];
-        var confirmed = head.CanonicalId.HasValue;
-        var members = rows.Where(row => row.AliasId.HasValue).Select(row => new
-        {
-            id = legacy ? row.AliasKey : row.AliasId.ToString(),
-            name = row.AliasName!,
-            source = row.AliasSource!,
-            kind = "person"
-        }).Prepend(new
-        {
-            id = legacy ? head.ActorKey : (head.CanonicalId ?? id).ToString(),
-            name = head.ActorName ?? head.RequestedName,
-            source = head.ActorSource ?? head.RequestedSource,
-            kind = "person"
-        }).DistinctBy(person => person.id);
-
-        var links = rows.Where(p => p.AliasId.HasValue)
-            .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.ActorEvidenceId, p.AliasEvidenceId))
-            .Select(group => Link(group.ToArray()));
-        if (legacy)
-            return !confirmed ? Results.NotFound() : Results.Ok(new
-            {
-                id = "canonical:person:" + head.ActorKey,
-                name = head.ActorName,
-                kind = "person",
-                identities = members,
-                links,
-                sources = rows.Select(row => (Row: row, Evidence: row.Evidence()))
-                    .DistinctBy(piece => (piece.Evidence.Id, piece.Row.IsCareer ? piece.Row.Role : null,
-                        piece.Row.IsCareer ? piece.Evidence.Locator : null, piece.Row.ContextLocator))
-                    .Select(piece => piece.Evidence)
-            });
-
-        return Results.Ok(new
-        {
-            id,
-            canonicalId = head.CanonicalId ?? id,
-            state = confirmed ? "corroborated" : head.Ambiguous ? "ambiguous"
-                : head.State == "provisional" ? "provisional" : "source_identity",
-            identities = members,
-            links
-        });
-    }
+            """;
 
     private static object Link(Piece[] rows)
     {
