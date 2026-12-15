@@ -34,23 +34,29 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             SnapshotContractVersion = ObservationSnapshot.ContractVersion
         };
 
-        var scope = await connection.QuerySingleOrDefaultAsync<string>(Command("""
-            SELECT batch.publication_scope
-            FROM ingestion.source AS source
-            JOIN ingestion.batch AS batch ON batch.source = source.key
+        // A superseded delivery can only receive a receipt. Do not queue it behind
+        // the source lock of a long projection. Recheck eligibility after acquiring the lock.
+        var (scope, locked) = await connection.QuerySingleOrDefaultAsync<(string?, bool)>(Command("""
+            SELECT batch.publication_scope, CASE WHEN EXISTS (
+                SELECT FROM ingestion.batch newer
+                WHERE newer.source = batch.source AND newer.publication_scope = batch.publication_scope
+                  AND newer.revision > batch.revision
+            ) THEN false ELSE EXISTS (
+                SELECT FROM ingestion.source WHERE key = batch.source FOR NO KEY UPDATE
+            ) END
+            FROM ingestion.batch AS batch
             JOIN events.event_journal AS journal ON journal.import_id = batch.id
-            WHERE source.key = @Source AND batch.id = @ImportId AND batch.revision = @Revision
+            WHERE batch.source = @Source AND batch.id = @ImportId AND batch.revision = @Revision
               AND batch.contract_version = @SnapshotContractVersion
               AND journal.event_id = @EventId AND journal.event_type = @EventType
               AND journal.source = batch.source AND journal.revision = batch.revision
               AND journal.contract_version = @ContractVersion
-            FOR NO KEY UPDATE OF source
             """, parameters));
         if (scope is null)
             throw new InvalidOperationException("Aucun lot accepté ne correspond à l’événement du journal.");
 
         var edition = new { message.ImportId, message.Source, message.Revision, Scope = scope, Consumer = ConsumerName, message.EventId };
-        var (apply, previousImport) = await connection.QuerySingleAsync<(bool, Guid?)>(Command("""
+        var (apply, previousImport) = !locked ? default : await connection.QuerySingleAsync<(bool, Guid?)>(Command("""
             SELECT NOT EXISTS (
                 SELECT FROM knowledge.published_revision WHERE source = @Source AND scope = @Scope AND revision >= @Revision
             ) AND CASE WHEN @Scope = '' THEN NOT EXISTS (
