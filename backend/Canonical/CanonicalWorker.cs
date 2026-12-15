@@ -77,6 +77,7 @@ internal static class CanonicalWorker
                 new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12)),
                 new(AssembleeConnector.ArchiveSource,
                     AssembleeObservations.ArchiveVersion(Path.GetFileName(AssembleeConnector.ArchiveUrl)), TimeSpan.FromDays(7)),
+                new(AssembleeVotes.Source, Path.GetFileName(AssembleeConnector.VotesUrl) + ":", TimeSpan.FromHours(12)),
                 new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12))
             ];
             var enabled = schedules.Where(schedule => worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}", true)).ToArray();

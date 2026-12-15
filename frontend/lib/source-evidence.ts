@@ -1,6 +1,6 @@
 import { isEntityId, sourcePath, type Evidence } from "@/lib/api";
 
-const canonicalId = /^pg1:(?:person|organization|relationship|entity|position|decision|interest|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
+const canonicalId = /^pg1:(?:person|organization|relationship|entity|position|decision|interest|ballot|vote|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
 
 export function readSourceSegment(segment: string) {
   try {

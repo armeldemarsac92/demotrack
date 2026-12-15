@@ -54,6 +54,7 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         {evidence.declaredStartDate && <div><dt>Début déclaré</dt><dd>{formatDate(evidence.declaredStartDate)}</dd></div>}
         {evidence.declaredEndDate && <div><dt>Fin déclarée</dt><dd>{formatDate(evidence.declaredEndDate)}</dd></div>}
         {evidence.version && <div><dt>Version</dt><dd>{evidence.version}</dd></div>}
+        {evidence.revision != null && <div><dt>Révision</dt><dd>{evidence.revision}</dd></div>}
         <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
         <div><dt>Licence</dt><dd>{evidence.license || "Non précisée"}</dd></div>
         <div><dt>Fichier</dt><dd>{evidence.filename || "Non précisé"}</dd></div>
