@@ -1,10 +1,15 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
@@ -306,6 +311,143 @@ public sealed class DocumentExtractionTests
             Assert.Null(await admission.AcceptAsync(doc, approval, token));
         });
 
+    [PostgreSqlFact]
+    public Task WithdrawingOneReviewedHatvpTwinPreservesTheOther() => CheckHatvpTwinWithdrawal("2022", "2024");
+
+    [PostgreSqlFact]
+    public Task WithdrawingOneReviewedHatvpTwinPreservesTheOtherWithoutDates() => CheckHatvpTwinWithdrawal(null, null);
+
+    private static Task CheckHatvpTwinWithdrawal(string? start, string? end) =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = HatvpConnector.Source;
+            const string title = "Direction technique";
+            const string employer = "Atelier fictif";
+            const string givenName = "Alix";
+            const string familyName = "Fictivel";
+            var token = CancellationToken.None;
+            var dates = start is null ? "" : $"<dateDebut>{start}</dateDebut><dateFin>{end}</dateFin>";
+            var row = $"<items><nomSociete>{employer}</nomSociete><activite>{title}</activite>{dates}</items>";
+            string Filing(int id) => $"""
+                <declaration><uuid>00000000-0000-4000-8000-{id:D12}</uuid><declarationVersion>1</declarationVersion>
+                  <dateDepot>01/02/2025</dateDepot>
+                  <general><typeDeclaration><id>DIA</id></typeDeclaration>
+                    <declarant><prenom>{givenName}</prenom><nom>{familyName}</nom></declarant></general>
+                  {(id == 1 ? $"<participationDirigeantDto><items>{row}{row}</items></participationDirigeantDto>" : "")}
+                </declaration>
+                """;
+            var reply = new Reply
+            {
+                Xml = $"<declarations>{string.Concat(Enumerable.Range(1, 1001).Select(Filing))}</declarations>"
+            };
+            var raw = new RawFact(title, [new(1, title)]);
+            reply.Answers.Enqueue(JsonSerializer.Serialize(raw));
+            reply.Answers.Enqueue(JsonSerializer.Serialize(new NormalizedFact(1, "exercice", "affirme", Fonction: title), JsonSerializerOptions.Web));
+            reply.Answers.Enqueue(JsonSerializer.Serialize(new PositionReview(title, null, null, null, true, true, raw.Citations),
+                JsonSerializerOptions.Web));
+            using var provider = new HttpClient(reply, disposeHandler: false);
+            var luna = new LunaResponses(provider, "test", "qualification", false);
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Logging.SetMinimumLevel(LogLevel.Error);
+            builder.Services.AddSingleton(dataSource);
+            builder.Services.AddSingleton<CanonicalReads>();
+            builder.Services.AddHttpClient(source).ConfigurePrimaryHttpMessageHandler(() => reply);
+            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton<HatvpConnector>();
+            builder.Services.AddSingleton(new DocumentExtraction(dataSource, luna));
+            const string grant = HatvpDeclarationFields.Authorizations + ":0:";
+            builder.Configuration[grant + "AllEditions"] = "true";
+            builder.Configuration[grant + "Reference"] = "qualification";
+            builder.Configuration[grant + "Destination"] = luna.Destination;
+            builder.Configuration[grant + "MayPublish"] = "true";
+            builder.Configuration[grant + "Sections:0:Section"] = "participationDirigeantDto";
+            builder.Configuration[grant + "Sections:0:IncludeOrganization"] = "true";
+            await using var app = builder.Build();
+            CanonicalReads.MapCanonicalReads(app);
+            app.Urls.Add("http://127.0.0.1:0");
+
+            var projection = new IdentityProjection(dataSource);
+            var stored = await HatvpDeclarationFields.ImportAsync(app.Services, token);
+            var original = ObservationBatchAccepted.Create(stored.BatchId!.Value, source, stored.Revision);
+            await projection.ProjectAsync(original, token);
+            var (person, nativeKey) = await db.QuerySingleAsync<(Guid, string)>(
+                "SELECT person_id, external_id FROM read_model.position");
+            Assert.Equal("accepted", await HatvpDeclarationFields.EnrichAsync(app.Services, token));
+            Assert.Equal(3, reply.Calls);
+            var (id, version) = await db.QuerySingleAsync<(Guid, long)>(
+                "SELECT id, revision FROM ingestion.batch ORDER BY revision DESC LIMIT 1");
+            var latest = ObservationBatchAccepted.Create(id, source, version);
+            await projection.ProjectAsync(latest, token);
+            var supports = (await db.QueryAsync<(string Key, string Locator, string FactKey, long Origin)>("""
+                SELECT s.external_id, s.approved ->> 'Locator', s.fact_key, s.original_observation_id
+                FROM knowledge.document_support s
+                JOIN knowledge.document_analysis_binding review ON review.input_document_id = s.reviewed_field_id
+                  AND review.attempt_id = (s.approved ->> 'Review')::uuid AND review.withdrawn_at IS NULL
+                ORDER BY s.approved ->> 'Locator'
+                """)).ToArray();
+            Assert.Equal(2, supports.Length);
+            Assert.NotEqual(supports[0].Locator, supports[1].Locator);
+            Assert.Equal(supports[0].FactKey, supports[1].FactKey);
+            Assert.Equal(supports[0].Origin, supports[1].Origin);
+            var retired = supports[0];
+            var survivor = supports[1];
+
+            await app.StartAsync(token);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            string ProofUrl(string key, long revision) => "/api/canonical/sources/" + CanonicalReads.Reference("position", source, revision, key);
+            var nativeUrl = ProofUrl(nativeKey, original.Revision);
+            var retiredUrl = ProofUrl(retired.Key, latest.Revision);
+            var survivorUrl = ProofUrl(survivor.Key, latest.Revision);
+
+            async Task AssertPositionAndEdgeAsync(string expectedKey)
+            {
+                var positions = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{person}/positions", token);
+                var position = Assert.Single(positions.GetProperty("items").EnumerateArray());
+                Assert.Equal(expectedKey, position.GetProperty("observationKey").GetString());
+                Assert.Equal(title, position.GetProperty("title").GetString());
+                Assert.Equal(employer, position.GetProperty("organizationName").GetString());
+                Assert.Equal("2025-02-01", position.GetProperty("filedOn").GetString());
+                Assert.NotNull(position.GetProperty("declarationReference").GetString());
+                Assert.Equal(start, position.GetProperty("effectiveFrom").GetString());
+                Assert.Equal(end, position.GetProperty("effectiveTo").GetString());
+                var neighbors = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/graph/{person}/neighbors", token);
+                var edge = Assert.Single(neighbors.GetProperty("items").EnumerateArray());
+                Assert.Equal(employer, edge.GetProperty("to").GetProperty("name").GetString());
+                var proof = await http.GetFromJsonAsync<JsonElement>(
+                    $"/api/canonical/graph/edges/{edge.GetProperty("edgeId").GetInt64()}/evidence?rootId={person}", token);
+                Assert.Equal(expectedKey, proof.GetProperty("proof").GetProperty("observationKey").GetString());
+                var others = proof.GetProperty("corroboratingProofs").EnumerateArray()
+                    .Select(x => x.GetProperty("proof").GetProperty("observationKey").GetString()).Order();
+                Assert.Equal(expectedKey == nativeKey ? new[] { retired.Key, survivor.Key }.Order().ToArray() : [], others.ToArray());
+            }
+
+            async Task AssertSurvivorAsync()
+            {
+                await AssertPositionAndEdgeAsync(survivor.Key);
+                var proof = await http.GetFromJsonAsync<JsonElement>(survivorUrl, token);
+                Assert.Equal(survivor.Key, proof.GetProperty("observationKey").GetString());
+                Assert.Equal(survivor.Locator, proof.GetProperty("locator").GetString());
+                Assert.Null(proof.GetProperty("originalSourceReference").GetString());
+                Assert.Equal("2025-02-01", proof.GetProperty("filedAt").GetString());
+                using var deposit = await http.GetAsync("/api/canonical/sources/" + proof.GetProperty("declarationReference").GetString(), token);
+                Assert.Equal(HttpStatusCode.OK, deposit.StatusCode);
+                using var withdrawn = await http.GetAsync(retiredUrl, token);
+                Assert.Equal(HttpStatusCode.NotFound, withdrawn.StatusCode);
+                using var collective = await http.GetAsync(nativeUrl, token);
+                Assert.Equal(HttpStatusCode.NotFound, collective.StatusCode);
+            }
+
+            await AssertPositionAndEdgeAsync(nativeKey);
+            await new SnapshotStore(dataSource).WithdrawAsync(source, "observation", retired.Key, token);
+            Assert.Equal(retired.Key, await db.QuerySingleAsync<string>("SELECT external_id FROM ingestion.withdrawal"));
+            await AssertSurvivorAsync();
+
+            await projection.ProjectAsync(original, token);
+            await projection.ProjectAsync(latest, token);
+            Assert.True(await projection.RebuildAsync(source, token));
+            await AssertSurvivorAsync();
+        });
+
     private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key,
         string[]? passages = null, string[]? aliases = null)
     {
@@ -342,11 +484,15 @@ public sealed class DocumentExtractionTests
     private sealed class Reply : HttpMessageHandler
     {
         public string Text { get; set; } = """{"fait":"élection","preuves":[{"passage":1,"citation":"élit sa présidente"}]}""";
+        public string? Xml { get; init; }
+        public Queue<string> Answers { get; } = new();
         public bool Limited { get; init; }
         public int Calls { get; private set; }
         public Func<Task>? BeforeReply { get; set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            if (Xml is not null && request.Method == HttpMethod.Get)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Xml) };
             Calls++;
             if (Limited)
                 return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(5)) } };
@@ -354,7 +500,7 @@ public sealed class DocumentExtractionTests
                 await BeforeReply();
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(Response(Text))
+                Content = new StringContent(Response(Answers.TryDequeue(out var answer) ? answer : Text))
             };
         }
     }

@@ -35,10 +35,10 @@ internal static class CanonicalHost
             }
             amendmentYear = year;
         }
-        if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
+        if (!runApi && importSource is null && (args is not (["migrate"] or ["enrich", HatvpConnector.Source] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|verify senat-agas|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|verify senat-agas|enrich hatvp|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -66,10 +66,24 @@ internal static class CanonicalHost
             return await VerifySenatAgasAsync(app, requireUniqueMandate: true);
         var token = app.Lifetime.ApplicationStopping;
         if (args is ["qualify-mobility" or "qualify-document"])
-            return await QualifyAsync(app.Services.GetRequiredService<NpgsqlDataSource>(), app.Configuration,
+            return await QualifyAsync(app.Services,
                 args[0] == "qualify-document", token);
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
+        if (args is ["enrich", HatvpConnector.Source])
+        {
+            try
+            {
+                var outcome = await HatvpDeclarationFields.EnrichAsync(app.Services, token);
+                Console.WriteLine($"Demotrack canonical hatvp {outcome}");
+                return outcome is "accepted" or "unchanged" or "read-only" ? 0 : 1;
+            }
+            catch (Exception error) when (!token.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"Lecture HATVP interrompue ({error.GetType().Name}).");
+                return 1;
+            }
+        }
         if (importSource is not null)
             return await RunImportAsync(app.Services, importSource, amendmentYear, token);
         if (!runApi)
@@ -145,7 +159,7 @@ internal static class CanonicalHost
                 return 1;
 
             Console.WriteLine($"Demotrack canonical {source} {result.Outcome}, revision {result.Revision}");
-            return result.Outcome is "accepted" or "unchanged" ? 0 : 1;
+            return result.Outcome is "accepted" or "unchanged" or "preserved-current-edition" ? 0 : 1;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
@@ -157,8 +171,7 @@ internal static class CanonicalHost
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
         DateTimeOffset? modifiedSince = null, int? amendmentYear = null) => source switch
         {
-            HatvpConnector.Source => await services.GetRequiredService<SnapshotStore>().AcceptAsync(
-                HatvpObservations.BuildSnapshot(await services.GetRequiredService<HatvpConnector>().ReadAsync(token), token), token),
+            HatvpConnector.Source => await HatvpDeclarationFields.ImportAsync(services, token),
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
                 await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
@@ -237,9 +250,9 @@ internal static class CanonicalHost
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
 
-    private static async Task<int> QualifyAsync(NpgsqlDataSource dataSource, IConfiguration configuration, bool raw,
-        CancellationToken token)
+    private static async Task<int> QualifyAsync(IServiceProvider services, bool raw, CancellationToken token)
     {
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
         var database = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database;
         if (database is null || !database.StartsWith("demotrack_qualification_", StringComparison.Ordinal))
             return 2;
@@ -267,17 +280,7 @@ internal static class CanonicalHost
                     Console.WriteLine($"Demotrack canonical {admission.Outcome}, revision {admission.Revision}");
                     return 0;
                 }
-                using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-                {
-                    Timeout = Timeout.InfiniteTimeSpan
-                };
-                var key = configuration["OPENAI_API_KEY"];
-                var settings = configuration.GetSection("Canonical:DocumentAnalysis");
-                var project = settings["ProjectId"];
-                var region = settings["Region"];
-                var luna = !string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(project) && region is "Europe" or "Global"
-                    ? new LunaResponses(http, key, project, region == "Europe") : null;
-                var outcome = await new DocumentExtraction(dataSource, luna).RunAsync(job.Approval, token, job.RawAttemptId);
+                var outcome = await services.GetRequiredService<DocumentExtraction>().RunAsync(job.Approval, token, job.RawAttemptId);
                 Console.WriteLine($"Demotrack canonical {outcome}");
                 return outcome is "documented" or "normalized" ? 0 : 1;
             }
@@ -330,6 +333,11 @@ internal static class CanonicalHost
     {
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(ConnectionString(builder.Configuration, maxPoolSize, prepareReads)));
         builder.Services.AddSingleton<PostgreSqlMigrator>();
+        builder.Services.AddHttpClient(nameof(LunaResponses), http => http.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers()
+            .AddTypedClient((http, services) => new DocumentExtraction(services.GetRequiredService<NpgsqlDataSource>(),
+                LunaResponses.Create(http, services.GetRequiredService<IConfiguration>())));
         Telemetry.Configure(builder, service);
     }
 

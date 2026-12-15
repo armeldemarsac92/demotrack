@@ -2,6 +2,7 @@ import { cache } from "react";
 
 export type Kind = "organization" | "person";
 export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional";
+type DatePrecision = "year" | "month" | "day" | "second";
 
 export type Entity = {
   id: string;
@@ -34,11 +35,21 @@ export type Evidence = {
   revision?: number | null;
   locators?: string[] | null;
   filedAt?: string | null;
+  filedPrecision?: DatePrecision | null;
   declarationId?: string | null;
   declarationVersion?: string | null;
+  isDeclaredPosition?: boolean;
+  isDeclarationReading?: boolean;
   declaredRetained?: boolean | null;
   declaredStartDate?: string | null;
   declaredEndDate?: string | null;
+  declaredStartDateRaw?: string | null;
+  declaredEndDateRaw?: string | null;
+  declaredStartDatePrecision?: DatePrecision | null;
+  declaredEndDatePrecision?: DatePrecision | null;
+  declaredDateConflict?: boolean | null;
+  declarationReference?: string | null;
+  originalSourceReference?: string | null;
   electedAt?: string | null;
   sourceStatus?: string | null;
 };
@@ -154,8 +165,16 @@ type CanonicalPosition = {
   publishedOn?: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
-  effectiveFromPrecision: "year" | "month" | "day" | "second" | null;
-  effectiveToPrecision: "year" | "month" | "day" | "second" | null;
+  effectiveFromPrecision: DatePrecision | null;
+  effectiveToPrecision: DatePrecision | null;
+  effectiveFromRaw?: string | null;
+  effectiveToRaw?: string | null;
+  filedOn?: string | null;
+  filedPrecision?: DatePrecision | null;
+  declaredRetained?: boolean | null;
+  isDeclarationReading?: boolean;
+  declarationReference?: string | null;
+  originalSourceReference?: string | null;
   observedOn: string | null;
   document: string;
   documentUrl: string;

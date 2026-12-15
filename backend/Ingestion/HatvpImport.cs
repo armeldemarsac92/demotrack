@@ -71,7 +71,9 @@ internal sealed partial record MappedDeclaration(
 {
     private const int LabelLimit = 180;
 
-    internal static MappedDeclaration Map(HatvpDeclaration declaration)
+    internal static MappedDeclaration Map(HatvpDeclaration declaration) => Map(declaration, keepDuplicates: false);
+
+    internal static MappedDeclaration Map(HatvpDeclaration declaration, bool keepDuplicates)
     {
         var uuid = Guid.Parse(declaration.Uuid.Value).ToString("D");
         var version = declaration.Version.Value;
@@ -141,7 +143,7 @@ internal sealed partial record MappedDeclaration(
             name, declaration.GivenName.Value, declaration.FamilyName.Value,
             Key(declaration.GivenName.Value, declaration.FamilyName.Value), declaration.FiledAt?.Value,
             declaration.Locator, publicTitle, publicTitle is null ? null : titleField?.Locator,
-            positions.DistinctBy(position => position.Id).ToArray());
+            keepDuplicates ? positions : positions.DistinctBy(position => position.Id).ToArray());
     }
 
     private static HatvpField? MandateMunicipalityCode(HatvpDeclaration declaration) =>
@@ -185,7 +187,7 @@ internal sealed partial record MappedDeclaration(
             legacyId, previousId, null, declaredRetained, municipalityCode?.Value, municipalityCode?.Locator, municipalRoleLocator);
     }
 
-    private static string PositionId(string declarationKey, string kind, string title, string? organizationKey,
+    internal static string PositionId(string declarationKey, string kind, string title, string? organizationKey,
         string? start, string? end) =>
         $"hatvp:position:{Key(declarationKey, kind, title, organizationKey, start, end)}";
 

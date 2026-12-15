@@ -10,6 +10,16 @@ internal sealed record DocumentNotice(string Source, string Reproduction);
 
 internal sealed class LunaResponses(HttpClient client, string key, string project, bool europe)
 {
+    internal static LunaResponses? Create(HttpClient client, IConfiguration configuration)
+    {
+        var key = configuration["OPENAI_API_KEY"];
+        var settings = configuration.GetSection("Canonical:DocumentAnalysis");
+        var project = settings["ProjectId"];
+        var region = settings["Region"];
+        return !string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(project) && region is "Europe" or "Global"
+            ? new LunaResponses(client, key, project, region == "Europe") : null;
+    }
+
     internal const string Model = "gpt-6-luna";
     internal string Destination => DocumentExtraction.Digest((europe ? "Europe:" : "Global:") + project);
     private const int MaximumOutputTokens = 128_000;

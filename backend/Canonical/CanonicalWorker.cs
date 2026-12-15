@@ -124,6 +124,16 @@ internal static class CanonicalWorker
                 try
                 {
                     delay = await CollectAsync(schedule, stoppingToken);
+                    if (schedule.Source == HatvpConnector.Source &&
+                        services.GetRequiredService<IConfiguration>().GetSection(HatvpDeclarationFields.Authorizations).Exists())
+                    {
+                        var outcome = await HatvpDeclarationFields.EnrichAsync(services, stoppingToken);
+                        logger.LogInformation("Lecture HATVP {Outcome}", outcome);
+                        // Poll the local receipt and deferred work without fetching the XML again.
+                        var next = outcome == "waiting" ? TimeSpan.FromSeconds(15) : RetryInterval;
+                        if (next < delay)
+                            delay = next;
+                    }
                 }
                 catch (Exception error) when (!stoppingToken.IsCancellationRequested)
                 {
