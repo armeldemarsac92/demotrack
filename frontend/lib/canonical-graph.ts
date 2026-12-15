@@ -1,4 +1,4 @@
-import { getApi, type Entity, type Evidence, type Hearing, type Kind, withQuery } from "@/lib/api";
+import { getApi, type BodaccNotice, type Entity, type Evidence, type Hearing, type Kind, withQuery } from "@/lib/api";
 import { normalizeStatus } from "@/lib/format";
 
 export type CanonicalGraphSummary = {
@@ -39,20 +39,6 @@ type CanonicalGraphProof = {
   observedOn: string | null;
   otherReferences: string[];
   producer: string;
-};
-
-type BodaccNotice = {
-  evidenceId: string;
-  document: string;
-  documentKey: string;
-  documentUrl: string;
-  recordUrl: string;
-  producer: string;
-  license: string;
-  locator: string;
-  collectedAt: string;
-  publishedOn: string | null;
-  nature: string;
 };
 
 type CanonicalGraphEvidence = {
@@ -130,7 +116,7 @@ function graphEvidence(edgeId: number, proof: CanonicalGraphProof): Evidence {
   };
 }
 
-function bodaccEvidence(notice: BodaccNotice): Evidence {
+export function bodaccEvidence(notice: BodaccNotice): Evidence {
   return {
     id: notice.evidenceId,
     title: notice.document,

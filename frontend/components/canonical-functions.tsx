@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Empty, Pagination } from "@/components/directory";
 import { DeclaredDate, DeclaredRetention, EvidenceList } from "@/components/evidence";
 import { entityPath, externalLink, readCanonicalChronology, readCanonicalPositions, sourcePath, withQuery, type Entity } from "@/lib/api";
+import { bodaccEvidence } from "@/lib/canonical-graph";
 import { displayStatus, formatCivilDate } from "@/lib/format";
 import { readSourceSegment } from "@/lib/source-evidence";
 
@@ -78,11 +79,16 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
             const counterpartName = kind === "person" ? position.personName : position.organizationName;
             const mandate = position.municipalMandate;
             const legalUnitPath = mandate && entityPath({ kind: "organization", id: mandate.legalUnitId });
+            const corporateOrganization = position.corporateMandateOrganization;
+            const corporateMandate = position.corporateMandate;
+            const bodaccNotices = corporateMandate?.notices ?? [];
+            const hasBodaccNotices = bodaccNotices.length > 0;
             return (
               <li key={position.evidenceId}>
                 <div className="position-tags">
                   <span className="tag">{label}</span>
                   {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}
+                  {hasBodaccNotices && <span className="tag">Mandat social corroboré</span>}
                 </div>
                 <h3>{position.title}</h3>
                 {counterpartName && (
@@ -123,6 +129,26 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
                 )}
                 {position.declarationReference && (
                   <p><Link className="text-link" href={sourcePath(position.declarationReference)} prefetch={false}>Preuve du dépôt de la déclaration</Link></p>
+                )}
+                {corporateOrganization ? (
+                  <p>
+                    <Link className="text-link" href={entityPath({ kind: "organization", id: corporateOrganization.legalUnitId })} prefetch={false}>
+                      Unité légale · {corporateOrganization.name} · SIREN {corporateOrganization.siren}
+                    </Link>
+                    {corporateOrganization.sourceReference && <>
+                      {" · "}<Link className="text-link" href={sourcePath(corporateOrganization.sourceReference)} prefetch={false}>Preuve du rattachement</Link>
+                    </>}
+                  </p>
+                ) : hasBodaccNotices && <p>SIREN {corporateMandate?.siren}</p>}
+                {hasBodaccNotices && (
+                  <EvidenceList label="Avis publiés au BODACC" sources={bodaccNotices.map((notice) => ({
+                    ...bodaccEvidence(notice),
+                    title: [
+                      notice.document,
+                      notice.transition,
+                      notice.effectiveOn && `Prise d’effet le ${formatCivilDate(notice.effectiveOn)}`,
+                    ].filter(Boolean).join(" · "),
+                  }))} />
                 )}
                 {mandate && legalUnitPath && mandate.sources.length > 0 && <>
                   <p>Commune attestée · Code INSEE {mandate.municipalityCode}</p>

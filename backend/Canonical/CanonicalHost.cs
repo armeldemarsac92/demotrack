@@ -58,12 +58,12 @@ internal static class CanonicalHost
             }
             amendmentYear = year;
         }
-        if (!runApi && importSource is null && !collectLegalUnit && (args is not (["migrate"] or ["enrich", HatvpConnector.Source]
+        if (!runApi && importSource is null && !collectLegalUnit && (args is not (["migrate"] or ["enrich", HatvpConnector.Source or BodaccMandates.Source]
             or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["rebuild", EntrepriseConnector.Source, _]
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -76,6 +76,8 @@ internal static class CanonicalHost
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
         if (importSource is not null)
             RegisterImports(builder.Services, [importSource]);
+        if (args is ["enrich", BodaccMandates.Source])
+            RegisterImports(builder.Services, [BodaccMandates.Source]);
         if (collectLegalUnit)
             RegisterLegalUnits(builder.Services);
 
@@ -99,6 +101,12 @@ internal static class CanonicalHost
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
         if (collectLegalUnit)
             return await RunLegalUnitCollectionAsync(args, app.Services.GetRequiredService<LegalUnitEnrichment>(), token);
+        if (args is ["enrich", BodaccMandates.Source])
+        {
+            var outcome = await app.Services.GetRequiredService<BodaccMandates>().RunAsync(1, token);
+            Console.WriteLine($"Demotrack canonical bodacc {outcome}");
+            return outcome is "retry" or "rate-limited" or "history-incomplete" or "rejected" ? 1 : 0;
+        }
         if (args is ["enrich", HatvpConnector.Source])
         {
             try
@@ -289,6 +297,9 @@ internal static class CanonicalHost
                 case HatvpConnector.Source:
                     services.AddSingleton<HatvpConnector>();
                     break;
+                case BodaccMandates.Source:
+                    services.AddSingleton<BodaccMandates>();
+                    break;
                 case HatvpMunicipalChecks.Source:
                     services.AddSingleton<HatvpMunicipalRegistryConnector>();
                     services.AddSingleton<HatvpMunicipalChecks>();
@@ -451,7 +462,8 @@ internal static class CanonicalHost
                 return 2;
             }
 
-            await new SnapshotStore(dataSource).WithdrawAsync(withdrawalSource, scope, key, token);
+            await new SnapshotStore(dataSource).WithdrawAsync(
+                withdrawalSource == "hatvp-bodacc" ? BodaccMandates.Source : withdrawalSource, scope, key, token);
         }
 
         return 0;

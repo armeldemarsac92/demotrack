@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -27,11 +28,12 @@ internal static class BodaccNotices
     }
 
     public static Task<BodaccNotice[]> DiscoverBySirenAsync(HttpClient client, string siren, DateOnly first, DateOnly last,
-        CancellationToken token, bool requireComplete = false)
+        CancellationToken token, bool requireComplete = false, bool includeRadiations = false)
     {
         var spaced = $"{siren[..3]} {siren[3..6]} {siren[6..]}";
-        return ReadDiscoveryNoticesAsync(client, $"(registre = '{siren}' or registre = '{spaced}')", ProofFields,
-            first, last, token, requireComplete);
+        var fields = includeRadiations ? ProofFields + ",radiationaurcs" : ProofFields;
+        return ReadDiscoveryNoticesAsync(client, $"(registre = '{siren}' or registre = '{spaced}')", fields,
+            first, last, token, requireComplete, includeRadiations);
     }
 
     public static Task<BodaccNotice[]> DiscoverByNameAsync(HttpClient client, string designation, DateOnly first, DateOnly last,
@@ -47,12 +49,13 @@ internal static class BodaccNotices
     }
 
     private static async Task<BodaccNotice[]> ReadDiscoveryNoticesAsync(HttpClient client, string candidateFilter, string fields,
-        DateOnly first, DateOnly last, CancellationToken token, bool requireComplete)
+        DateOnly first, DateOnly last, CancellationToken token, bool requireComplete, bool includeRadiations = false)
     {
         var start = first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var end = last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var families = includeRadiations ? "'creation','modification','radiation'" : "'creation','modification'";
         var filter = $"{candidateFilter} and dateparution >= date'{start}' and dateparution <= date'{end}'"
-            + " and familleavis in ('creation','modification') and typeavis = 'annonce'";
+            + $" and familleavis in ({families}) and typeavis = 'annonce'";
         var page = await ReadPageAsync<BodaccNotice>(client, filter, fields, MaxDiscoveryNotices, 8 * MaxResponseBytes,
             token, requireComplete);
         if (page is not { Results: { } notices } || notices.Length != page.TotalCount ||
@@ -68,47 +71,93 @@ internal static class BodaccNotices
     }
 
     public static async Task<bool> NoCorrectionAsync(HttpClient client, string[] ids, DateOnly first, DateOnly last,
-        CancellationToken token, bool requireComplete = false)
+        CancellationToken token, bool requireComplete = false, Action<string>? reportCorrection = null)
     {
         // The published ID concatenates the bulletin series, eight-digit issue and announcement number.
-        if (ids.Length == 0 || ids.Any(id => id.Length < 10) || last < first)
+        if (ids.Length == 0 || last < first || ids.Any(id => id is not { Length: >= 10 and <= 32 } ||
+            id[0] is not ('A' or 'B' or 'C') || !id.Skip(1).All(char.IsAsciiDigit)))
             return false;
 
-        var references = ids.Select(id => (Publication: $"BODACC {id[0]}", Issue: id[1..9], Notice: id[9..].TrimStart('0')))
-            .ToHashSet();
+        var references = ids.ToLookup(id => (Publication: $"BODACC {id[0]}", Issue: id[1..9], Notice: id[9..].TrimStart('0')));
         var start = first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var end = last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var pages = await Task.WhenAll(references.Select(reference => reference.Issue).Distinct(StringComparer.Ordinal)
-            .Select(issue => ReadPageAsync<BodaccCorrection>(client,
-                $"typeavis in ('annulation','rectificatif') and search(parutionavisprecedent,'{issue}') and "
-                + $"dateparution >= date'{start}' and dateparution <= date'{end}'",
-                "parutionavisprecedent", MaxCorrectionNotices, MaxResponseBytes, token, requireComplete)));
-        if (requireComplete)
+        var inspectEntireHistory = requireComplete || reportCorrection is not null;
+        var pages = await Task.WhenAll(references.Select(reference => reference.Key.Issue).Distinct(StringComparer.Ordinal)
+            .Select(ReadIssueAsync));
+        var corrected = new HashSet<string>(StringComparer.Ordinal);
+        var incomplete = false;
+        foreach (var (page, _) in pages)
         {
-            var corrected = false;
-            foreach (var page in pages)
+            if (page is not { Results: { } corrections } || corrections.Length != page.TotalCount ||
+                corrections.Length > MaxCorrectionNotices)
             {
-                if (page is not { Results: { } corrections } || corrections.Length != page.TotalCount ||
-                    corrections.Length > MaxCorrectionNotices)
-                    throw new BodaccHistoryIncompleteException();
-                foreach (var correction in corrections)
+                if (!inspectEntireHistory)
+                    return false;
+                incomplete = true;
+            }
+
+            foreach (var correction in page?.Results ?? [])
+            {
+                BodaccPreviousNotice? previous;
+                try
                 {
-                    if (ReadRequiredEmbedded<BodaccPreviousNotice>(correction?.Previous) is not
-                        { Publication: "BODACC A" or "BODACC B" or "BODACC C", Issue: { Length: 8 } issue, Notice: { Length: > 0 } number }
-                        previous || !issue.All(char.IsAsciiDigit) || !number.All(char.IsAsciiDigit))
-                        throw new BodaccHistoryIncompleteException();
-                    corrected |= references.Contains((previous.Publication, issue, number.TrimStart('0')));
+                    previous = ReadEmbedded<BodaccPreviousNotice>(correction?.Previous);
+                }
+                catch (JsonException) when (inspectEntireHistory)
+                {
+                    previous = null;
+                }
+
+                if (previous is not
+                    {
+                        Publication: "BODACC A" or "BODACC B" or "BODACC C",
+                        Issue: { Length: 8 } issue, Notice: { Length: > 0 } number
+                    } ||
+                    !issue.All(char.IsAsciiDigit) || !number.All(char.IsAsciiDigit))
+                {
+                    if (!inspectEntireHistory)
+                        return false;
+                    incomplete = true;
+                    continue;
+                }
+
+                foreach (var id in references[(previous.Publication, issue, number.TrimStart('0'))])
+                {
+                    if (!inspectEntireHistory)
+                        return false;
+                    if (corrected.Add(id))
+                        reportCorrection?.Invoke(id);
                 }
             }
-            return !corrected;
         }
+        var failed = pages.Select(item => item.Error).OfType<Exception>()
+            .OrderByDescending(error => (error as BodaccRetryAfterException)?.Delay).FirstOrDefault();
+        if (failed is not null)
+            ExceptionDispatchInfo.Throw(failed);
+        if (requireComplete && incomplete)
+            throw new BodaccHistoryIncompleteException();
+        return !incomplete && corrected.Count == 0;
 
-        return pages.All(page => page is { Results: { } corrections } && corrections.Length == page.TotalCount &&
-            corrections.Length <= MaxCorrectionNotices && corrections.All(correction =>
-                ReadEmbedded<BodaccPreviousNotice>(correction?.Previous) is
-                    { Publication: "BODACC A" or "BODACC B" or "BODACC C", Issue: { Length: 8 } issue, Notice: { Length: > 0 } number }
-                previous && issue.All(char.IsAsciiDigit) && number.All(char.IsAsciiDigit)
-                && !references.Contains((previous.Publication, issue, number.TrimStart('0')))));
+        async Task<(BodaccNoticePage<BodaccCorrection>? Page, Exception? Error)> ReadIssueAsync(string issue)
+        {
+            try
+            {
+                var page = await ReadPageAsync<BodaccCorrection>(client,
+                    $"typeavis in ('annulation','rectificatif') and search(parutionavisprecedent,'{issue}') and "
+                    + $"dateparution >= date'{start}' and dateparution <= date'{end}'",
+                    "parutionavisprecedent", MaxCorrectionNotices, MaxResponseBytes, token, inspectEntireHistory);
+                return (page, null);
+            }
+            catch (BodaccHistoryIncompleteException)
+            {
+                return (null, null);
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException)
+            {
+                // Consume verified corrections on the other pages before propagating a failed request.
+                return (null, error);
+            }
+        }
     }
 
     private static async Task<BodaccNoticePage<T>?> ReadPageAsync<T>(HttpClient client, string filter, string fields,
@@ -122,6 +171,14 @@ internal static class BodaccNotices
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
             return null;
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retryAfter = response.Headers.RetryAfter;
+            var delay = retryAfter?.Delta ?? retryAfter?.Date - DateTimeOffset.UtcNow;
+            if (delay is { } retry && retry > TimeSpan.Zero)
+                throw new BodaccRetryAfterException(retry);
+        }
 
         response.EnsureSuccessStatusCode();
         if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != url ||
@@ -180,6 +237,12 @@ internal static class BodaccNotices
         [property: JsonPropertyName("numeroAnnonce")] string? Notice);
 }
 
+internal sealed class BodaccRetryAfterException(TimeSpan delay)
+    : HttpRequestException("Le BODACC a demandé de différer la prochaine requête.", null, HttpStatusCode.TooManyRequests)
+{
+    public TimeSpan Delay { get; } = delay;
+}
+
 internal sealed class BodaccHistoryIncompleteException()
     : Exception("L’historique BODACC est incomplet ou illisible.");
 
@@ -190,7 +253,8 @@ internal sealed record BodaccNotice(
     [property: JsonPropertyName("familleavis")] string? Family,
     [property: JsonPropertyName("registre")] string[]? Registry,
     [property: JsonPropertyName("listepersonnes")] string? People,
-    [property: JsonPropertyName("modificationsgenerales")] string? Modifications);
+    [property: JsonPropertyName("modificationsgenerales")] string? Modifications,
+    [property: JsonPropertyName("radiationaurcs")] string? Radiation = null);
 
 internal sealed record BodaccPeople([property: JsonPropertyName("personne")] BodaccCompany? Company);
 
