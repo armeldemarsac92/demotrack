@@ -9,7 +9,7 @@ using Microsoft.VisualBasic.FileIO;
 namespace Demotrack.Ingestion;
 
 internal sealed record HatvpMunicipalReferences(IReadOnlyDictionary<string, HatvpMunicipalArchived> Archive,
-    IReadOnlyDictionary<string, HatvpMunicipalGeography> Geography);
+    IReadOnlyDictionary<string, HatvpMunicipalGeography?> Geography);
 
 internal sealed record HatvpMunicipalArchived(string Name, string Siren, BiographyOrganizationEvidence Evidence);
 internal sealed record HatvpMunicipalGeography(string Name, BiographyOrganizationEvidence Evidence);
@@ -110,11 +110,10 @@ internal sealed partial class HatvpMunicipalRegistryConnector(IHttpClientFactory
         return entries;
     }
 
-    private static IReadOnlyDictionary<string, HatvpMunicipalGeography> ParseGeography(
+    private static IReadOnlyDictionary<string, HatvpMunicipalGeography?> ParseGeography(
         byte[] body, SourceDocument document, CancellationToken token)
     {
-        var seenCodes = new HashSet<string>(StringComparer.Ordinal);
-        var entries = new Dictionary<string, HatvpMunicipalGeography>(StringComparer.Ordinal);
+        var entries = new Dictionary<string, HatvpMunicipalGeography?>(StringComparer.Ordinal);
         var rowCount = 0;
         foreach (var (line, values) in ReadRows(body, new UTF8Encoding(true, true), ",", ["TYPECOM", "COM", "LIBELLE"], token))
         {
@@ -125,18 +124,13 @@ internal sealed partial class HatvpMunicipalRegistryConnector(IHttpClientFactory
             if (!CommuneCode().IsMatch(code) || string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidDataException($"Le Code officiel géographique est invalide à la ligne {line}.");
 
-            if (!seenCodes.Add(code))
-            {
-                entries.Remove(code);
-                continue;
-            }
-
-            if (type == "COM")
-                entries.Add(code, new HatvpMunicipalGeography(name,
-                    new BiographyOrganizationEvidence(document, RowLocator(line, code), "municipal-geography")));
+            // Keep explicit ambiguity distinct from a missing row in an incomplete edition.
+            entries[code] = type == "COM" && !entries.ContainsKey(code)
+                ? new HatvpMunicipalGeography(name, new BiographyOrganizationEvidence(document, RowLocator(line, code), "municipal-geography"))
+                : null;
         }
 
-        if (rowCount < MinimumGeographyRows || entries.Count < MinimumCommunes)
+        if (rowCount < MinimumGeographyRows || entries.Values.Count(entry => entry is not null) < MinimumCommunes)
             throw new InvalidDataException("Le Code officiel géographique contient trop peu de communes autonomes.");
         return entries;
     }

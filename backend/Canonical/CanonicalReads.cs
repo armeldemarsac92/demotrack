@@ -564,9 +564,10 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         return selected;
     }
 
-    private static Task<IEnumerable<PositionDetail>> PositionDetailsAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, long[] selected, CancellationToken token) =>
-        connection.QueryAsync<PositionDetail>(new CommandDefinition("""
+    private static async Task<List<PositionDetail>> PositionDetailsAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, long[] selected, CancellationToken token)
+    {
+        var positions = (await connection.QueryAsync<PositionDetail>(new CommandDefinition("""
             SELECT position.observation_id AS EvidenceId, position.person_id AS PersonId,
                    position.organization_id AS OrganizationId, detail.title, detail.position_kind AS PositionKind,
                    detail.temporal_status AS TemporalStatus, evidence.observed_on::text AS ObservedOn,
@@ -618,7 +619,71 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             ) AS support ON true
             WHERE position.observation_id = ANY(@keys)
             ORDER BY array_position(@keys, position.observation_id)
-            """, new { keys = selected }, transaction, commandTimeout: 2, cancellationToken: token));
+            """, new { keys = selected }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+        var ids = positions.Where(position => position.MunicipalityCode is not null)
+            .Select(position => position.EvidenceId).ToArray();
+        if (ids.Length == 0)
+            return positions;
+
+        var rows = await connection.QueryAsync<MunicipalMandateRow, MunicipalSource, (MunicipalMandateRow Mandate, MunicipalSource Source)>(
+            new CommandDefinition(MunicipalProofs, new { ids }, transaction, commandTimeout: 2, cancellationToken: token),
+            static (mandate, source) => (mandate, source), splitOn: "DocumentKey");
+        var proofs = rows.GroupBy(row => row.Mandate.PositionObservationId).ToDictionary(group => group.Key, group =>
+        {
+            var mandate = group.First().Mandate;
+            return new MunicipalMandate(mandate.MunicipalityCode, mandate.MunicipalityCodeLocator, mandate.MunicipalityNameLocator,
+                mandate.Siren, mandate.LegalUnitId, mandate.CheckedAt, group.Select(row => row.Source).ToArray());
+        });
+        for (var index = 0; index < positions.Count; index++)
+        {
+            if (proofs.TryGetValue(positions[index].EvidenceId, out var proof))
+                positions[index] = positions[index] with { MunicipalMandate = proof };
+        }
+        return positions;
+    }
+
+    private const string MunicipalProofs = """
+        WITH matched AS MATERIALIZED (
+            SELECT mandate.* FROM unnest(@ids) AS requested(id)
+            JOIN LATERAL (
+                SELECT * FROM read_model.hatvp_municipal_mandate WHERE position_observation_id = requested.id LIMIT 1
+            ) AS mandate ON true
+        )
+        SELECT mandate.position_observation_id AS PositionObservationId, mandate.municipality_code AS MunicipalityCode,
+               mandate.municipality_code_locator AS MunicipalityCodeLocator, mandate.municipality_name_locator AS MunicipalityNameLocator,
+               mandate.siren, mandate.legal_unit_id AS LegalUnitId, mandate.checked_at AS CheckedAt,
+               document.external_id AS DocumentKey, document.url AS DocumentUrl, document.sha256 AS DocumentSha256,
+               document.producer, document.title AS Document, document.license, document.published_on::text AS PublishedOn,
+               proof.observed_at AS CollectedAt, document.source, proof.locator, proof.nature, proof.revision, proof.external_id AS ObservationKey
+        FROM matched AS mandate
+        JOIN LATERAL (
+            SELECT reference.document_id, reference.locator, reference.nature, reference.observed_at,
+                   NULL::bigint AS revision, NULL::text AS external_id
+            FROM ingestion.hatvp_municipal_reference AS reference WHERE reference.position_observation_id = mandate.position_observation_id
+            UNION ALL
+            SELECT batch.document_id, observation.locator, 'legal-register', registry.collected_at, batch.revision, observation.external_id
+            FROM ingestion.public_observation AS observation
+            JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
+            JOIN ingestion.document AS registry ON registry.id = batch.document_id
+            WHERE observation.id = mandate.legal_unit_observation_id
+        ) AS proof ON true
+        JOIN ingestion.document AS document ON document.id = proof.document_id
+        ORDER BY mandate.position_observation_id, proof.nature
+        """;
+
+    private sealed record MunicipalMandate(string MunicipalityCode, string MunicipalityCodeLocator, string MunicipalityNameLocator,
+        string Siren, Guid LegalUnitId, DateTime CheckedAt, MunicipalSource[] Sources);
+
+    private sealed record MunicipalSource(string DocumentKey, string DocumentUrl, string DocumentSha256, string Producer,
+        string Document, string License, string? PublishedOn, DateTime CollectedAt, string Source, string Locator, string Nature,
+        [property: JsonIgnore] long? Revision, [property: JsonIgnore] string? ObservationKey)
+    {
+        public string? SourceReference => Revision is { } revision && ObservationKey is not null
+            ? Reference("organization", Source, revision, ObservationKey) : null;
+    }
+
+    private sealed record MunicipalMandateRow(long PositionObservationId, string MunicipalityCode, string MunicipalityCodeLocator,
+        string MunicipalityNameLocator, string Siren, Guid LegalUnitId, DateTime CheckedAt);
 
     private const string VisibleRelationship = """
         FROM candidate
@@ -1272,6 +1337,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     {
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public Hearing? Hearing => IsHearing ? new(HearingOn) : null;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public MunicipalMandate? MunicipalMandate { get; init; }
         public string? SourceReference => Reference("position", Source, Revision, ObservationKey);
         public string? DeclarationReference => DeclarationProofReference("declaration", Source, DeclarationRevision, DeclarationKey);
         public string? OriginalSourceReference => DeclarationProofReference("position", Source, DeclarationRevision, OriginalPositionKey);

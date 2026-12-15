@@ -188,6 +188,28 @@ type CanonicalPosition = {
   documentUrl: string;
   sourceReference: string | null;
   supportingSourceReference: string | null;
+  municipalMandate?: {
+    municipalityCode: string;
+    municipalityCodeLocator: string;
+    municipalityNameLocator: string;
+    siren: string;
+    legalUnitId: string;
+    checkedAt: string;
+    sources: {
+      documentKey: string;
+      documentUrl: string;
+      documentSha256: string;
+      producer: string;
+      document: string;
+      license: string;
+      publishedOn: string | null;
+      collectedAt: string;
+      source: string;
+      locator: string;
+      nature: string;
+      sourceReference?: string | null;
+    }[];
+  } | null;
 };
 
 export type Decision = {

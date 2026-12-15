@@ -133,8 +133,7 @@ internal static class CanonicalProcurementReads
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var evidence = await connection.QuerySingleOrDefaultAsync<OrganizationEvidence>(
-            Command(FindOrganizationEvidence, new { id }, transaction, token));
+        var evidence = await OrganizationEvidenceAsync(connection, transaction, id, token);
         if (evidence is null)
         {
             return Results.NotFound();
@@ -150,7 +149,7 @@ internal static class CanonicalProcurementReads
         {
             IdentifierType = type,
             Identifier = identifier,
-            EntityId = id,
+            evidence.EntityId,
             evidence.Source,
             evidence.EvidenceId,
             evidence.Locator,
@@ -233,8 +232,7 @@ internal static class CanonicalProcurementReads
         var organizationId = party is not null ? (Guid?)null : Guid.TryParse(key, out var guid) ? guid :
             await connection.QuerySingleAsync<Guid?>(Command(LegacyOrganizationId, new { key }, transaction, token));
         var organization = organizationId is { } entityId
-            ? await connection.QuerySingleOrDefaultAsync<OrganizationEvidence>(
-                Command(FindOrganizationEvidence, new { id = entityId }, transaction, token)) : null;
+            ? await OrganizationEvidenceAsync(connection, transaction, entityId, token) : null;
         if (organization is null && party is null)
             return Results.NotFound();
 
@@ -335,6 +333,24 @@ internal static class CanonicalProcurementReads
         };
     }
 
+    private static async Task<OrganizationEvidence?> OrganizationEvidenceAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, Guid id, CancellationToken token)
+    {
+        Task<OrganizationEvidence?> ReadAsync(Guid entityId) => connection.QuerySingleOrDefaultAsync<OrganizationEvidence>(
+            Command(FindOrganizationEvidence, new { id = entityId }, transaction, token));
+
+        var evidence = await ReadAsync(id);
+        if (evidence is not { OrganizationKind: "declared_municipality", InvalidSiret: not true, RegistryIdentifiers.Length: 0 })
+            return evidence;
+
+        // A mandate can point to the register. The SIREN proof belongs to that legal unit, not to the declaration.
+        var unit = await connection.QuerySingleAsync<Guid?>(Command("""
+            SELECT CASE WHEN count(DISTINCT legal_unit_id) = 1 THEN (array_agg(legal_unit_id))[1] END
+            FROM read_model.hatvp_municipal_mandate WHERE organization_id = @id
+            """, new { id }, transaction, token));
+        return unit.HasValue ? await ReadAsync(unit.Value) ?? evidence : evidence;
+    }
+
     private static (string? Type, string? Identifier) OrganizationIdentifier(OrganizationEvidence evidence)
     {
         if (evidence.InvalidSiret == true)
@@ -404,7 +420,7 @@ internal static class CanonicalProcurementReads
         CancellationToken token) => new(sql, parameters, transaction, commandTimeout: 2, cancellationToken: token);
 
     private const string FindOrganizationEvidence = """
-        SELECT identity.source, identity.observation_id AS EvidenceId, organization.organization_kind AS OrganizationKind,
+        SELECT identity.entity_id AS EntityId, identity.source, identity.observation_id AS EvidenceId, organization.organization_kind AS OrganizationKind,
                organization.registry_identifiers AS RegistryIdentifiers,
                organization.invalid_siret AS InvalidSiret, observation.locator,
                document.external_id AS DocumentKey, document.url AS DocumentUrl
@@ -674,7 +690,7 @@ internal static class CanonicalProcurementReads
 
     private sealed record LegacyVersion(string ContractKey, string VersionKey, string Roles);
 
-    private sealed record OrganizationEvidence(string Source, long EvidenceId, string OrganizationKind, Array RegistryIdentifiers,
+    private sealed record OrganizationEvidence(Guid EntityId, string Source, long EvidenceId, string OrganizationKind, Array RegistryIdentifiers,
         bool? InvalidSiret, string Locator, string DocumentKey, string DocumentUrl);
 
     private sealed record ContractRow(string ContractKey, string VersionKey, long EvidenceId, string ObservationKey, string MarketId,
