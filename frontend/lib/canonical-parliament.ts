@@ -1,4 +1,4 @@
-import { fetchApi, isEntityId, readPage, readParam, withQuery, type Evidence, type Query, type Vote } from "@/lib/api";
+import { fetchApi, isEntityId, readPage, readParam, withQuery, type CanonicalEntity, type Evidence, type Query, type Vote } from "@/lib/api";
 import { canonicalCursor } from "@/lib/canonical-graph";
 
 export const voteChambers = { "assemblee-votes": "Assemblée nationale", "senat-votes": "Sénat" };
@@ -9,7 +9,7 @@ export function isVoteSource(source: string): source is VoteSource {
 }
 
 type ParliamentProof = {
-  source: VoteSource;
+  source: string;
   revision: number;
   observationKey: string;
   locator: string | null;
@@ -24,6 +24,7 @@ type ParliamentProof = {
 };
 
 export type ParliamentBallot = ParliamentProof & {
+  source: VoteSource;
   ballotNumber: string;
   title: string;
   heldOn: string | null;
@@ -45,8 +46,21 @@ type ParliamentVote = ParliamentBallot & {
   reasonCode: string | null;
 };
 
-type VotePage = {
-  items: ParliamentVote[];
+type ParliamentAmendment = ParliamentProof & {
+  publicationScope: string;
+  amendmentNumber: string;
+  textKey: string;
+  filedOn: string;
+  result: string | null;
+  recordUrl: string;
+  role: string | null;
+  authorEvidenceKey: string | null;
+  authorLocator: string | null;
+  providerRank: number | null;
+};
+
+type ParliamentPage<Row> = {
+  items: Row[];
   next: string | null;
   after?: string;
   edition?: string;
@@ -54,9 +68,9 @@ type VotePage = {
   restart?: string;
 };
 
-export const incompleteVoteLink = "Ce lien de pagination est incomplet.";
+export const incompleteParliamentLink = "Ce lien de pagination est incomplet.";
 
-export function hasVoteCursor(query: Query) {
+export function hasParliamentCursor(query: Query) {
   return query.after !== undefined || query.edition !== undefined;
 }
 
@@ -68,31 +82,70 @@ export function ballotEndpoint(source: VoteSource, id: string) {
   return `/api/canonical/ballots/${source}/${encodeURIComponent(id)}`;
 }
 
-export async function readParliamentVotes(endpoint: string, query: Query, byPerson = false): Promise<VotePage | null> {
+export async function readParliamentVotes(endpoint: string, query: Query, byPerson = false) {
   const rawAfter = readParam(query, "after");
   const after = byPerson ? canonicalCursor(rawAfter) || undefined : isEntityId(rawAfter) ? rawAfter : undefined;
   const edition = readParam(query, "edition");
   const numberedPage = byPerson && query.page !== undefined ? readPage(query) : undefined;
-  if (hasVoteCursor(query) && (!after || !edition || edition.length > 96 || numberedPage !== undefined)) {
-    return { items: [], next: null, restart: incompleteVoteLink };
+  if (hasParliamentCursor(query) && (!after || !edition || edition.length > 96 || numberedPage !== undefined)) {
+    return incompleteParliamentPage<ParliamentVote>();
   }
-  const response = await fetchApi(withQuery(endpoint, { after, edition, page: numberedPage, limit: 24 }));
+  return readParliamentPage<ParliamentVote>(endpoint, { after, edition, page: numberedPage });
+}
+
+export function assemblyAmendmentActor(person: CanonicalEntity) {
+  const isAssemblyActor = (id: string) => /^assemblee:person:PA[0-9]+$/.test(id);
+  return isAssemblyActor(person.sourceId) ? person.sourceId :
+    person.parliamentaryMandates?.find(mandate => isAssemblyActor(mandate.sourceId))?.sourceId;
+}
+
+export function readAmendmentFilters(query: Query) {
+  const year = readParam(query, "year").trim();
+  const text = readParam(query, "text").trim();
+  return {
+    year: /^[0-9]{1,4}$/.test(year) && Number(year) > 0 ? year : undefined,
+    text: text && text.length <= 512 && !text.includes("\0") ? text : undefined,
+  };
+}
+
+export async function readParliamentAmendments(id: string, query: Query) {
+  const rawAfter = readParam(query, "after");
+  const after = /^[1-9]\d{0,18}$/.test(rawAfter) && BigInt(rawAfter) <= 9223372036854775807n ? rawAfter : undefined;
+  const edition = readParam(query, "edition");
+  const page = query.page !== undefined ? readPage(query) : undefined;
+  if (hasParliamentCursor(query) && (!after || !/^[0-9a-f]{32}$/i.test(edition) || page !== undefined)) {
+    return incompleteParliamentPage<ParliamentAmendment>();
+  }
+  return readParliamentPage<ParliamentAmendment>(`/api/canonical/entities/${encodeURIComponent(id)}/amendments`, {
+    source: "assemblee-amendments", ...readAmendmentFilters(query), after, edition, page,
+  });
+}
+
+function incompleteParliamentPage<Row>(): ParliamentPage<Row> {
+  return { items: [], next: null, restart: incompleteParliamentLink };
+}
+
+async function readParliamentPage<Row>(
+  endpoint: string,
+  query: Record<string, string | number | undefined> & { page?: number },
+): Promise<ParliamentPage<Row> | null> {
+  const response = await fetchApi(withQuery(endpoint, { ...query, limit: 24 }));
   if (response.status === 404) return null;
   if (response.status === 409) {
     return { items: [], next: null, restart: "La publication a changé depuis l’ouverture de cette page." };
   }
   if (!response.ok) throw new Error(`Réponse API ${response.status}`);
-  const page: { items: ParliamentVote[]; next: number | string | null; edition: string } = await response.json();
-  return { ...page, next: page.next === null ? null : String(page.next), after: after?.toString(), numberedPage };
+  const page: { items: Row[]; next: number | string | null; edition: string } = await response.json();
+  return { ...page, next: page.next === null ? null : String(page.next), after: query.after?.toString(), numberedPage: query.page };
 }
 
-export function parliamentEvidence(proof: ParliamentProof, ballotLocator?: string): Evidence {
+export function parliamentEvidence(proof: ParliamentProof, parentLocator?: string | null): Evidence {
   return {
     id: proof.sourceReference ?? proof.observationKey,
     publicReference: !!proof.sourceReference,
     externalId: proof.documentKey,
     observationKey: proof.observationKey,
-    locators: [ballotLocator, proof.locator].filter((value): value is string => !!value),
+    locators: [parentLocator, proof.locator].filter((value): value is string => !!value),
     title: proof.document,
     producer: proof.producer,
     dataset: proof.source,
@@ -103,6 +156,17 @@ export function parliamentEvidence(proof: ParliamentProof, ballotLocator?: strin
     license: proof.license,
     nature: "parliamentary-record",
     collectedAt: "",
+  };
+}
+
+export function amendmentEvidence(row: ParliamentAmendment): Evidence {
+  return {
+    ...parliamentEvidence({
+      ...row,
+      observationKey: row.authorEvidenceKey ?? row.observationKey,
+      locator: row.authorEvidenceKey ? row.authorLocator : row.locator,
+    }, row.authorEvidenceKey ? row.locator : undefined),
+    recordUrl: row.recordUrl,
   };
 }
 

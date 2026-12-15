@@ -24,7 +24,7 @@ export async function proxy(request: NextRequest) {
     missing = !endpoint || response?.status === 404;
   } else {
     const id = readEntitySegment(segment);
-    if (subpage === "votes") {
+    if (subpage === "votes" || subpage === "amendements") {
       missing = !id || (await readProfileEntity(id, "person", "canonical").catch(() => undefined)) === null;
     } else {
       if (!id) return NextResponse.next();
@@ -39,4 +39,4 @@ export async function proxy(request: NextRequest) {
     : NextResponse.next({ headers });
 }
 
-export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/personnes/:id", "/personnes/:id/carriere", "/personnes/:id/votes", "/organisations/:id", "/organisations/:id/fonctions"] };
+export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/personnes/:id", "/personnes/:id/carriere", "/personnes/:id/votes", "/personnes/:id/amendements", "/organisations/:id", "/organisations/:id/fonctions"] };

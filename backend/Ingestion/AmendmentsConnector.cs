@@ -11,7 +11,7 @@ internal sealed record ParliamentaryAmendment(
     SourceDocument Document, string ExternalId, string TextId, string Number, DateOnly? Date,
     string? Status, string Url, string Locator, IReadOnlyList<AmendmentSignatory> Signatories);
 
-internal sealed record AmendmentSignatory(string ActorId, string Role, string Locator);
+internal sealed record AmendmentSignatory(string ActorId, string Role, string Locator, int? ProviderRank = null);
 
 internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, TimeProvider clock)
 {
@@ -22,7 +22,15 @@ internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, Ti
     private const int CoverageDays = 90;
     private const int MiB = 1024 * 1024;
 
-    public async IAsyncEnumerable<ParliamentaryAmendment> ReadAssembleeAsync(
+    public IAsyncEnumerable<ParliamentaryAmendment> ReadAssembleeAsync(CancellationToken token) =>
+        ReadAssembleeAsync(null, token);
+
+    public IAsyncEnumerable<ParliamentaryAmendment> ReadAssembleeAsync(DateOnly start, DateOnly end,
+        CancellationToken token) => ReadAssembleeAsync(start <= end ? (start, end) :
+            throw new ArgumentOutOfRangeException(nameof(end), "La fin doit suivre le début de la période d’amendements."), token);
+
+    private async IAsyncEnumerable<ParliamentaryAmendment> ReadAssembleeAsync(
+        (DateOnly Start, DateOnly End)? window,
         [EnumeratorCancellation] CancellationToken token)
     {
         await using var spool = CreateSpool();
@@ -39,7 +47,7 @@ internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, Ti
         }
 
         var today = Today();
-        var cutoff = today.AddDays(1 - CoverageDays);
+        var (start, end) = window ?? (today.AddDays(1 - CoverageDays), today);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var received = 0;
         foreach (var entry in archive.Entries)
@@ -56,7 +64,7 @@ internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, Ti
             var amendment = json.RootElement.GetProperty("amendement");
             var cycle = amendment.GetProperty("cycleDeVie");
             var date = Date(JsonText(cycle, "dateDepot"));
-            if (date is null || date < cutoff || date > today)
+            if (date is null || date < start || date > end)
             {
                 continue;
             }
@@ -64,9 +72,11 @@ internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, Ti
             var id = JsonText(amendment, "uid");
             var textId = JsonText(amendment, "texteLegislatifRef");
             var path = entry.FullName.Split('/');
+            var ungrouped = path.Length == 4 && path[1] == "incorrect_data";
             if (id is null || !id.StartsWith("AMANR5L17", StringComparison.Ordinal) || !id.All(char.IsAsciiLetterOrDigit) ||
                 textId is null || !textId.All(char.IsAsciiLetterOrDigit) || path.Length != 4 || path[0] != "json" ||
-                !path[1].All(char.IsAsciiLetterOrDigit) || path[2] != textId || path[3] != $"{id}.json" || !ids.Add(id))
+                (!ungrouped && (path[1].Length == 0 || !path[1].All(char.IsAsciiLetterOrDigit))) ||
+                path[2] != textId || path[3] != $"{id}.json" || !ids.Add(id))
             {
                 throw new InvalidDataException("Identifiant ou emplacement d’un amendement de l’Assemblée incohérent.");
             }
@@ -74,7 +84,9 @@ internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, Ti
             var identification = amendment.GetProperty("identification");
             var number = JsonText(identification, "numeroLong") ?? throw new InvalidDataException("Numéro d’amendement absent.");
             var locator = $"{entry.FullName}#$.amendement";
-            var url = AssembleePage(textId, number, JsonText(identification, "prefixeOrganeExamen")) ?? document.Url;
+            var url = ungrouped
+                ? $"https://www.assemblee-nationale.fr/dyn/opendata/{id}.json"
+                : AssembleePage(textId, number, JsonText(identification, "prefixeOrganeExamen")) ?? document.Url;
             var signatories = ReadAssembleeSignatories(amendment.GetProperty("signataires"), locator);
             received++;
             yield return new ParliamentaryAmendment(document, id, textId, number, date, JsonText(cycle, "sort"), url,

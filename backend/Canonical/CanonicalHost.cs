@@ -17,12 +17,23 @@ internal static class CanonicalHost
 
         var runApi = args is [] or ["api"];
         var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
-            or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source]
+            or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source or AmendmentsConnector.AssembleeSource]
+            or ["import", AmendmentsConnector.AssembleeSource, _]
             ? args[1] : null;
+        int? amendmentYear = null;
+        if (args is ["import", AmendmentsConnector.AssembleeSource, var selector])
+        {
+            if (!ParliamentAmendments.TryYear(selector, TimeProvider.System.GetUtcNow().Year, out var year))
+            {
+                Console.Error.WriteLine("Indiquer une année à quatre chiffres comprise entre 2024 et l’année courante.");
+                return 2;
+            }
+            amendmentYear = year;
+        }
         if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat|assemblee-votes|senat-votes>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat|assemblee-votes|senat-votes>|import assemblee-amendments [AAAA]|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -48,7 +59,7 @@ internal static class CanonicalHost
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
         if (importSource is not null)
-            return await RunImportAsync(app.Services, importSource, token);
+            return await RunImportAsync(app.Services, importSource, amendmentYear, token);
         if (!runApi)
             return await RunCommandAsync(args, app.Services.GetRequiredService<NpgsqlDataSource>(), token);
 
@@ -77,11 +88,12 @@ internal static class CanonicalHost
         return 0;
     }
 
-    private static async Task<int> RunImportAsync(IServiceProvider services, string source, CancellationToken token)
+    private static async Task<int> RunImportAsync(IServiceProvider services, string source, int? amendmentYear,
+        CancellationToken token)
     {
         try
         {
-            var result = await ImportAsync(services, source, token);
+            var result = await ImportAsync(services, source, token, amendmentYear: amendmentYear);
             if (result is null)
                 return 1;
 
@@ -96,13 +108,16 @@ internal static class CanonicalHost
     }
 
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
-        DateTimeOffset? modifiedSince = null) => source switch
+        DateTimeOffset? modifiedSince = null, int? amendmentYear = null) => source switch
         {
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
                 await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
             AssembleeVotes.Source => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
                 source, services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token),
+            AmendmentsConnector.AssembleeSource => await ParliamentAmendments.ImportAsync(
+                services.GetRequiredService<SnapshotStore>(), services.GetRequiredService<AmendmentsConnector>(),
+                amendmentYear ?? services.GetRequiredService<TimeProvider>().GetUtcNow().Year, token),
             SenatConnector.Source => await services.GetRequiredService<SenatObservations>().ImportAsync(token),
             SenatVotes.Source => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
                 source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token),
@@ -142,6 +157,9 @@ internal static class CanonicalHost
                 case AssembleeVotes.Source:
                     services.TryAddSingleton<AssembleeConnector>();
                     services.AddSingleton<AssembleeVotes>();
+                    break;
+                case AmendmentsConnector.AssembleeSource:
+                    services.TryAddSingleton<AmendmentsConnector>();
                     break;
                 case AssembleeConnector.Source:
                 case AssembleeConnector.ArchiveSource:

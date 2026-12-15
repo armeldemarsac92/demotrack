@@ -892,6 +892,54 @@ public sealed class SnapshotStoreTests
             Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
         });
 
+    [PostgreSqlFact]
+    public Task WithdrawingOneSignatureKeepsTheAmendmentAndOtherSignatoriesPublic() =>
+        WithDatabase(async (dataSource, _) =>
+        {
+            const string source = AmendmentsConnector.AssembleeSource;
+            const string key = "AMANR5L17TEST1";
+            var file = new SourceDocument("edition", "Assemblée nationale", "Amendements", "Amendements.json.zip",
+                AmendmentsConnector.AssembleeUrl, "Amendements", "2026-03-02T08:00:00Z", null, "Amendements.json.zip",
+                "Licence ouverte", new string('a', 64));
+            var act = new ParliamentaryAmendment(file, key, "T1", "3", new DateOnly(2026, 3, 1),
+                "Adopté", "https://example.test/3", "texte/3", [
+                    new("PA1", "auteur", "texte/3/auteur"), new("PA2", "cosignataire", "texte/3/cosignataires/0")
+                ]);
+            await using var cursor = new[] { act }.ToAsyncEnumerable().GetAsyncEnumerator();
+            Assert.True(await cursor.MoveNextAsync());
+            var store = new SnapshotStore(dataSource);
+            var document = Edition(1, 'a').Document with
+            {
+                ExternalId = $"archive:{source}:2026",
+                Url = file.Url,
+                ProviderUpdatedAt = DateTimeOffset.UtcNow
+            };
+            var accepted = await store.AcceptAsync(new(source, document, [], 0, 0,
+                new Dictionary<string, int> { ["amendment"] = 1 }), default, amendments: cursor, scope: "2026");
+            await new IdentityProjection(dataSource).ProjectAsync(
+                ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string list = "/api/canonical/amendments";
+            const string authors = $"{list}/{source}/{key}/authors";
+            var page = await http.GetFromJsonAsync<JsonElement>(authors + "?limit=1");
+            var first = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal("auteur", first.GetProperty("role").GetString());
+            var proof = $"/api/canonical/sources/{first.GetProperty("sourceReference").GetString()}";
+            var evidence = await http.GetFromJsonAsync<JsonElement>(proof);
+            Assert.Equal(2, evidence.GetProperty("locators").GetArrayLength());
+
+            await store.WithdrawAsync(source, "observation", first.GetProperty("observationKey").GetString()!, default);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(proof)).StatusCode);
+            var next = $"{authors}?after=assemblee:person:PA1&edition={page.GetProperty("edition").GetString()}";
+            Assert.Equal(HttpStatusCode.Conflict, (await http.GetAsync(next)).StatusCode);
+            var remaining = await http.GetFromJsonAsync<JsonElement>(authors);
+            Assert.Equal("cosignataire", Assert.Single(remaining.GetProperty("items").EnumerateArray()).GetProperty("role").GetString());
+            var acts = await http.GetFromJsonAsync<JsonElement>(list + "?year=2026&text=T1");
+            Assert.Equal(key, Assert.Single(acts.GetProperty("items").EnumerateArray()).GetProperty("observationKey").GetString());
+        });
+
     private static async Task PublishBallot(NpgsqlDataSource dataSource, string source, ParliamentaryBallot ballot)
     {
         await using var cursor = new[] { ballot }.ToAsyncEnumerable().GetAsyncEnumerator();

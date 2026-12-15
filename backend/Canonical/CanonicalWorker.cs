@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
@@ -78,6 +79,7 @@ internal static class CanonicalWorker
                 new(AssembleeConnector.ArchiveSource,
                     AssembleeObservations.ArchiveVersion(Path.GetFileName(AssembleeConnector.ArchiveUrl)), TimeSpan.FromDays(7)),
                 new(AssembleeVotes.Source, Path.GetFileName(AssembleeConnector.VotesUrl) + ":", TimeSpan.FromHours(12)),
+                new(AmendmentsConnector.AssembleeSource, Path.GetFileName(AmendmentsConnector.AssembleeUrl) + ":", TimeSpan.FromHours(12)),
                 new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12)),
                 new(SenatVotes.Source, "dosleg.sql:", TimeSpan.FromHours(12))
             ];
@@ -125,7 +127,9 @@ internal static class CanonicalWorker
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
-            var current = await LatestEditionAsync(schedule.Source, token);
+            int? year = schedule.Source == AmendmentsConnector.AssembleeSource ? clock.GetUtcNow().Year : null;
+            var scope = year is { } amendmentYear ? ParliamentAmendments.Scope(amendmentYear) : "";
+            var current = await LatestEditionAsync(schedule.Source, scope, token);
             DateTimeOffset? modifiedSince = null;
             if (current is { Withdrawn: false } && current.Version.StartsWith(schedule.MappingVersion, StringComparison.Ordinal))
             {
@@ -137,12 +141,12 @@ internal static class CanonicalWorker
                     modifiedSince = new DateTimeOffset(updatedAt, TimeSpan.Zero);
             }
 
-            var result = await CanonicalHost.ImportAsync(services, schedule.Source, token, modifiedSince);
+            var result = await CanonicalHost.ImportAsync(services, schedule.Source, token, modifiedSince, amendmentYear: year);
             logger.LogInformation("Collecte {Source} {Outcome}", schedule.Source, result?.Outcome ?? "unchanged");
             return schedule.Interval;
         }
 
-        private async Task<Edition?> LatestEditionAsync(string source, CancellationToken token)
+        private async Task<Edition?> LatestEditionAsync(string source, string scope, CancellationToken token)
         {
             await using var connection = await dataSource.OpenConnectionAsync(token);
             return await connection.QuerySingleOrDefaultAsync<Edition>(new CommandDefinition("""
@@ -151,9 +155,9 @@ internal static class CanonicalWorker
                        EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id) AS "Withdrawn"
                 FROM ingestion.batch AS batch
                 JOIN ingestion.document AS document ON document.id = batch.document_id
-                WHERE batch.source = @Source AND batch.publication_scope = ''
+                WHERE batch.source = @source AND batch.publication_scope = @scope
                 ORDER BY batch.revision DESC LIMIT 1
-                """, new { Source = source }, cancellationToken: token));
+                """, new { source, scope }, cancellationToken: token));
         }
 
         private sealed record Edition(string Version, DateTime AcceptedAt, DateTime? ProviderUpdatedAt, bool Withdrawn);

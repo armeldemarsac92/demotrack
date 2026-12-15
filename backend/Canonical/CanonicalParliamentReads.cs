@@ -5,10 +5,11 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal static class CanonicalParliamentReads
+internal static partial class CanonicalParliamentReads
 {
     internal static void Map(WebApplication app, RouteGroupBuilder routes)
     {
+        MapAmendments(app, routes);
         routes.MapGet("/ballots", async (string? source, long? after, string? edition, int? limit,
             NpgsqlDataSource dataSource, CancellationToken token) =>
         {
@@ -59,7 +60,7 @@ internal static class CanonicalParliamentReads
             CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
-            if (id.Length is < 1 or > 128 || id.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not (':' or '-' or '_' or ' ')))
+            if (!ValidPersonKey(id))
                 return Results.BadRequest(new { message = "Identifiant invalide." });
 
             var number = page ?? 1;
@@ -67,9 +68,7 @@ internal static class CanonicalParliamentReads
             if (number is < 1 or > 2000 || size is < 1 or > 100)
                 return Results.BadRequest(new { message = "Pagination invalide." });
 
-            var uuid = Guid.TryParse(id, out var guid) ? guid : (Guid?)null;
-            const string prefix = "canonical:person:";
-            var sourceId = uuid is null && id.StartsWith(prefix, StringComparison.Ordinal) ? id[prefix.Length..] : id;
+            var (uuid, sourceId) = PersonKey(id);
             var (scope, rows) = await ReadPersonVotesAsync(dataSource, uuid, sourceId, 0, null, number, size, true, token);
             return scope.ResourceExists ? Results.Ok(new
             {
@@ -79,6 +78,17 @@ internal static class CanonicalParliamentReads
                 hasMore = rows.Count > size
             }) : Results.NotFound();
         });
+    }
+
+    private static bool ValidPersonKey(string id) =>
+        id.Length is >= 1 and <= 128 && id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-' or '_' or ' ');
+
+    private static (Guid? Id, string SourceId) PersonKey(string id)
+    {
+        var uuid = Guid.TryParse(id, out var guid) ? guid : (Guid?)null;
+        const string prefix = "canonical:person:";
+        var sourceId = uuid is null && id.StartsWith(prefix, StringComparison.Ordinal) ? id[prefix.Length..] : id;
+        return (uuid, sourceId);
     }
 
     private static bool ValidCursor(long? after, string? edition, int? limit) =>
@@ -245,6 +255,9 @@ internal static class CanonicalParliamentReads
             WHERE registered.kind = 'person' AND target.kind = 'person' AND
         """;
 
+    private static string PersonMembers(bool bySource) => PersonScope +
+        (bySource ? " registered.source_entity_id = @sourceId " : " registered.id = @id ") + PersonKeys + People;
+
     private const string PersonKeys = """
 
             HAVING count(DISTINCT target.entity_id) = 1
@@ -281,8 +294,7 @@ internal static class CanonicalParliamentReads
         ORDER BY ordered.held_on DESC, ordered.ballot_key LIMIT @window
         """;
 
-    private static string PersonVotes(bool numberedByDate, bool identifyBySource) => ActiveEditions + Edition + PersonScope +
-        (identifyBySource ? " registered.source_entity_id = @sourceId " : " registered.id = @id ") + PersonKeys + People + """
+    private const string PersonEdition = """
         , person_publication AS (
             SELECT md5(edition || '.' || (
                 SELECT coalesce(string_agg(jsonb_build_array(actor_key, anchor_id, observation_id)::text, ',' ORDER BY actor_key), '')
@@ -290,7 +302,12 @@ internal static class CanonicalParliamentReads
             )) AS edition FROM publication
         ), edition_scope AS MATERIALIZED (
             SELECT edition, @edition::text IS NULL OR edition = @edition AS matches FROM person_publication
-        ), page AS MATERIALIZED (
+        )
+        """;
+
+    private static string PersonVotes(bool numberedByDate, bool identifyBySource) => ActiveEditions + Edition +
+        PersonMembers(identifyBySource) + PersonEdition + """
+        , page AS MATERIALIZED (
             SELECT * FROM (
                 SELECT DISTINCT ON (vote.ballot_id) vote.*
                 FROM edition_scope AS request JOIN active_batch AS active ON request.matches
