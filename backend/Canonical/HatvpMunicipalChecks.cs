@@ -14,6 +14,8 @@ internal sealed class HatvpMunicipalChecks(
 {
     public const string Source = HatvpMunicipalRegistryConnector.Source;
     private const int BatchSize = 12;
+    private static readonly string ArchiveVersion = FormattableString.Invariant($"dgcl-communes:{HatvpMunicipalRegistryConnector.ArchiveDate:yyyy-MM-dd}");
+    private static readonly string GeographyVersion = FormattableString.Invariant($"insee-communes:{HatvpMunicipalRegistryConnector.GeographyDate:yyyy-MM-dd}");
     private static readonly TimeSpan CommuneRetryDelay = TimeSpan.FromHours(6);
 
     public async Task<int> CollectAsync(CancellationToken token)
@@ -89,6 +91,11 @@ internal sealed class HatvpMunicipalChecks(
                   WHERE (withdrawal.source, withdrawal.scope, withdrawal.external_id) =
                         (@Source, 'observation', mandate.position_key)
               )
+              AND NOT EXISTS (
+                  SELECT FROM ingestion.document AS proof
+                  WHERE proof.source = @Source AND proof.version IN (@archive, @geography, 'banatic-commune:' || mandate.municipality_code)
+                    AND ingestion.hatvp_municipal_document_is_withdrawn(proof.external_id, proof.version, proof.url)
+              )
             -- A new HATVP edition creates new position IDs. Serve the least recently visited codes first.
             ORDER BY (
                 SELECT max(previous.checked_at)
@@ -97,7 +104,8 @@ internal sealed class HatvpMunicipalChecks(
                 WHERE role.municipality_code = mandate.municipality_code
             ) NULLS FIRST, check_row.checked_at NULLS FIRST, mandate.municipality_code, mandate.position_observation_id
             LIMIT @BatchSize
-            """, new { Source, BatchSize, now }, cancellationToken: token))).AsList();
+            """, new { Source, BatchSize, now, archive = ArchiveVersion, geography = GeographyVersion },
+            cancellationToken: token))).AsList();
     }
 
     private async Task DeferCommuneAsync(string code, DateTimeOffset startedAt, DateTimeOffset retryAfter,
@@ -203,11 +211,11 @@ internal sealed class HatvpMunicipalChecks(
             Source,
             positions,
             keys = references.Select(reference => reference.Document.Id).ToArray(),
-            versions = references.Select(reference => reference.Document.Id[..reference.Document.Id.LastIndexOf(':')] switch
+            versions = references.Select(reference => reference.Nature switch
             {
-                "dgcl-communes" => $"dgcl-communes:{reference.Document.ExternalId}",
-                "insee-communes" => $"insee-communes:{reference.Document.ExternalId}",
-                var stableKey => stableKey
+                "municipal-archive" => ArchiveVersion,
+                "municipal-geography" => GeographyVersion,
+                _ => $"banatic-commune:{reference.Document.ExternalId}"
             }).ToArray(),
             producers = references.Select(reference => reference.Document.Producer).ToArray(),
             titles = references.Select(reference => reference.Document.Title).ToArray(),
