@@ -556,7 +556,17 @@ public sealed class SnapshotStoreTests
             var proof = "/api/canonical/sources/" + row.GetProperty("sourceReference").GetString();
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(proof)).StatusCode);
 
+            const string directory = "/api/organizations";
+            var legacy = await client.GetFromJsonAsync<JsonElement>(directory + "?roots=true&source=dila");
+            Assert.Equal(root.GetProperty("id").GetGuid(), legacy.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid());
+            var profile = await client.GetFromJsonAsync<JsonElement>(directory + "/o");
+            var parent = profile.GetProperty("parents").EnumerateArray().Single();
+            Assert.True(parent.GetProperty("directoryGrouping").GetBoolean());
+            Assert.Equal(row.GetProperty("sourceReference").GetString(), parent.GetProperty("sources")[0].GetProperty("id").GetString());
+
             await store.WithdrawAsync("dila", "observation", "section", default);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(directory + "/section")).StatusCode);
+            Assert.Empty((await client.GetFromJsonAsync<JsonElement>($"{directory}/{id}")).GetProperty("parents").EnumerateArray());
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(proof)).StatusCode);
             Assert.True(await projection.RebuildAsync("dila", default));
             Assert.Empty((await client.GetFromJsonAsync<JsonElement>(path)).GetProperty("items").EnumerateArray());

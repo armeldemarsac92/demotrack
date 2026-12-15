@@ -93,6 +93,15 @@ internal static class CanonicalDirectoryReads
         return Results.Ok(new { items = rows.Take(size), next = rows.Count > size ? rows[size - 1].Id : (Guid?)null });
     }
 
+    internal static async Task<Guid[]> ReadOrganizationRootIdsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        int skip, int limit, CancellationToken token)
+    {
+        var rows = await connection.QueryAsync<DirectoryRow>(new CommandDefinition(OrganizationRoots,
+            new { source = "dila", afterName = (string?)null, afterId = (Guid?)null, limit, skip },
+            transaction, commandTimeout: 2, cancellationToken: token));
+        return rows.Select(row => row.Id).ToArray();
+    }
+
     internal static async Task<List<T>> ReadRowsAsync<T>(NpgsqlDataSource dataSource, string sql, object parameters,
         CancellationToken token)
     {
@@ -197,10 +206,17 @@ internal static class CanonicalDirectoryReads
         )
         """;
 
-    private const string OrganizationRows = """
+    internal const string OrganizationSubtitle = """
+        CASE organization.organization_kind
+            WHEN 'directory_group' THEN 'Rubrique de l’annuaire'
+            WHEN 'declared_municipality' THEN 'Commune déclarée'
+            WHEN 'declared_organization' THEN 'Organisme déclaré'
+            ELSE organization.original_type END
+        """;
+
+    private const string OrganizationRows = $$"""
         SELECT entry.entity_id AS Id, entry.kind, entry.display_name AS Name,
-               CASE WHEN organization.organization_kind = 'directory_group' THEN 'Rubrique de l’annuaire'
-                    ELSE organization.original_type END AS Subtitle, entry.normalized_name AS SortName
+               {{OrganizationSubtitle}} AS Subtitle, entry.normalized_name AS SortName
         FROM page AS entry
         JOIN ingestion.organization_observation AS organization ON organization.observation_id = entry.observation_id
         ORDER BY entry.normalized_name COLLATE "C", entry.entity_id

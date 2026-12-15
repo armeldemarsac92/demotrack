@@ -9,12 +9,43 @@ internal static class CanonicalSearch
     {
         app.MapGet("/api/search", ([AsParameters] Query query, NpgsqlDataSource dataSource, HttpContext context,
             CancellationToken token) => SearchAsync(dataSource, context, query, true, token));
+        app.MapGet("/api/organizations", OrganizationsAsync);
         canonical.MapGet("/search", ([AsParameters] Query query, NpgsqlDataSource dataSource, HttpContext context,
             CancellationToken token) => SearchAsync(dataSource, context, query, false, token));
     }
 
     private sealed record Query(string? Q, string? Kind, string? Source, Guid? After, int? Limit, int? Page, int? PageSize,
         string? Mode);
+
+    private static async Task<IResult> OrganizationsAsync(NpgsqlDataSource dataSource, HttpContext context, bool? roots,
+        int? page, int? pageSize, string? source, CancellationToken token)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (source is not (null or "dila" or "hatvp"))
+            return Results.BadRequest(new { message = "Recherche ou type invalide." });
+
+        var pageNumber = page ?? 1;
+        var size = pageSize ?? 25;
+        if (pageNumber is < 1 or > 2000 || size is < 1 or > 100)
+            return Results.BadRequest(new { message = "Pagination invalide." });
+
+        if (roots is not true)
+            return await SearchAsync(dataSource, context,
+                new Query(null, "organization", source, null, null, pageNumber, size, null), true, token);
+
+        if (source == "hatvp")
+            return LegacyResults([], pageNumber, size, false);
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction, cancellationToken: token));
+        var hits = await CanonicalDirectoryReads.ReadOrganizationRootIdsAsync(connection, transaction,
+            (pageNumber - 1) * size, size + 1, token);
+        var ids = hits.Take(size).ToArray();
+        var rows = await ReadMatchesAsync(connection, transaction, ids, ids, true, token);
+        await transaction.CommitAsync(token);
+        return LegacyResults(rows, pageNumber, size, hits.Length > size);
+    }
 
     private static async Task<IResult> SearchAsync(NpgsqlDataSource dataSource, HttpContext context, Query query,
         bool legacy, CancellationToken token)
@@ -57,33 +88,37 @@ internal static class CanonicalSearch
 
         var hits = (await connection.QueryAsync<(Guid Id, Guid Matched)>(Command(
             FormattableString.Invariant($"FETCH FORWARD {size + 1} FROM hits")))).AsList();
-        var rows = await connection.QueryAsync<Match>(Command(Details, new
-        {
-            ids = hits.Take(size).Select(hit => hit.Id).ToArray(),
-            matches = hits.Take(size).Select(hit => hit.Matched).ToArray(),
-            legacy
-        }));
+        var rows = await ReadMatchesAsync(connection, transaction, hits.Take(size).Select(hit => hit.Id).ToArray(),
+            hits.Take(size).Select(hit => hit.Matched).ToArray(), legacy, token);
         await transaction.CommitAsync(token);
 
         var hasMore = hits.Count > size;
         if (legacy)
-            return Results.Ok(new
-            {
-                items = rows.Select(row => new
-                {
-                    row.Id,
-                    row.Kind,
-                    row.Name,
-                    row.Subtitle,
-                    sources = new[] { row.Evidence }
-                }),
-                page,
-                pageSize = size,
-                hasMore
-            });
+            return LegacyResults(rows, page, size, hasMore);
 
         return SearchResults(rows, hasMore ? hits[size - 1].Id : null);
     }
+
+    private static Task<IEnumerable<Match>> ReadMatchesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid[] ids, Guid[] matches, bool legacy, CancellationToken token) =>
+        connection.QueryAsync<Match>(new CommandDefinition(Details, new { ids, matches, legacy }, transaction,
+            commandTimeout: 15, cancellationToken: token));
+
+    private static IResult LegacyResults(IEnumerable<Match> rows, int page, int pageSize, bool hasMore) =>
+        Results.Ok(new
+        {
+            items = rows.Select(row => new
+            {
+                row.Id,
+                row.Kind,
+                row.Name,
+                row.Subtitle,
+                sources = new[] { row.Evidence }
+            }),
+            page,
+            pageSize,
+            hasMore
+        });
 
     private static async Task<IResult> SearchLobbyingAsync(NpgsqlDataSource dataSource, Query query, string? terms,
         int size, CancellationToken token)
@@ -318,7 +353,7 @@ internal static class CanonicalSearch
             """;
     }
 
-    private const string Details = """
+    private const string Details = $$"""
         WITH page AS (
             SELECT selected.id, selected.matched, selected.ord, target.kind, target.display_name AS name
             FROM unnest(@ids::uuid[], @matches::uuid[]) WITH ORDINALITY AS selected(id, matched, ord)
@@ -330,8 +365,7 @@ internal static class CanonicalSearch
                document.producer, document.title AS Document, document.url AS DocumentUrl,
                document.external_id AS DocumentKey, document.version AS DocumentVersion, document.sha256 AS DocumentSha256,
                document.license, document.published_on::text AS PublishedOn, document.collected_at AS CollectedAt,
-               CASE WHEN organization.organization_kind = 'directory_group' THEN 'Rubrique de l’annuaire'
-                    WHEN page.kind = 'organization' THEN organization.original_type
+               CASE WHEN page.kind = 'organization' THEN {{CanonicalDirectoryReads.OrganizationSubtitle}}
                     WHEN @legacy THEN coalesce(role.title, read_model.directory_decision_subtitle(page.matched)) END AS Subtitle,
                CASE WHEN organization.organization_kind IN ('administrative_service', 'directory_group')
                     AND cardinality(proof.document_references) = 1 THEN proof.document_references[1] END AS RecordUrl,
@@ -339,22 +373,7 @@ internal static class CanonicalSearch
                NULL::boolean AS FormerClient
         FROM page
         JOIN read_model.projected_identity AS entry ON entry.entity_id = page.matched
-        LEFT JOIN LATERAL (
-            SELECT position.observation_id FROM read_model.projected_position AS position
-            WHERE entry.kind = 'organization' AND entry.source IN ('biographies', 'ecologie-biographies', 'bercy-biographies', 'hatvp')
-              AND (position.organization_id, position.source, position.revision) =
-                  (entry.entity_id, entry.source, entry.revision)
-              AND (entry.source <> 'hatvp' OR position.source_record_id = entry.source_record_id)
-              AND read_model.career_position_is_public(position.observation_id)
-            ORDER BY position.observation_id LIMIT 1
-        ) AS founding ON true
-        CROSS JOIN LATERAL (
-            SELECT * FROM ingestion.public_observation WHERE id = coalesce(founding.observation_id, entry.observation_id)
-            LIMIT 1
-        ) AS proof
-        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
-        JOIN ingestion.document AS document ON (document.source, document.id) =
-            (entry.source, coalesce(linked.document_id, entry.document_id))
+        """ + "\n" + CanonicalReads.EntryEvidence + "\n" + """
         LEFT JOIN ingestion.organization_observation AS organization ON organization.observation_id = entry.observation_id
         LEFT JOIN LATERAL (
             SELECT position.title
