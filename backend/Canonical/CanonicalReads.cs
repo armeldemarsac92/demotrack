@@ -148,7 +148,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                     evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
                 recordUrl = evidence.RecordUrl,
                 references = evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
-                nature = reference.Kind is "ballot" or "vote" ? "parliamentary-record" : EvidenceNature(evidence.AssertionKind)
+                nature = reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author" ? "parliamentary-record" : EvidenceNature(evidence.AssertionKind)
             });
         });
     }
@@ -174,7 +174,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         long? edgeId = null;
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
-        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "interest" or "ballot" or "vote"))
+        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author"))
             return null;
 
         try
@@ -538,13 +538,15 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                CASE WHEN position.position_kind = 'parliamentary_mandate' THEN position.source_published_on
                     ELSE coalesce(position.source_published_on, detail.published_on, document.published_on) END::text AS PublishedAt,
                document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt,
-               coalesce(allowed.vote_locator, evidence.locator) AS Locator,
+               coalesce(allowed.detail_locator, evidence.locator) AS Locator,
                evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
-               CASE WHEN cardinality(evidence.document_references) = 1 AND EXISTS (
+               CASE WHEN @Kind IN ('amendment', 'amendment-author') THEN (
+                   SELECT record_url FROM read_model.parliament_amendment WHERE observation_id = evidence.id
+               ) WHEN cardinality(evidence.document_references) = 1 AND EXISTS (
                    SELECT FROM ingestion.organization_observation notice
                    WHERE notice.observation_id = evidence.id AND notice.organization_kind IN ('administrative_service', 'directory_group')
                ) THEN evidence.document_references[1] END AS RecordUrl,
-               CASE WHEN allowed.vote_locator IS NOT NULL THEN evidence.locator ELSE detail.context_locator END AS ContextLocator,
+               CASE WHEN allowed.detail_locator IS NOT NULL THEN evidence.locator ELSE detail.context_locator END AS ContextLocator,
                detail.excerpt, detail.filed_at AS FiledAt,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN position.declared_retained END AS DeclaredRetained,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN
@@ -640,7 +642,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             )
             """;
         const string ballotProof = """
-            SELECT proof.id, ballot.document_id, vote.locator AS vote_locator
+            SELECT proof.id, ballot.document_id, vote.locator AS detail_locator
             FROM ingestion.batch AS batch
             JOIN ingestion.observation AS proof ON proof.batch_id = batch.id
               AND proof.external_id = CASE WHEN @Kind = 'vote' THEN split_part(@ObservationKey, ':', 2) ELSE @ObservationKey END
@@ -657,11 +659,31 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             WHERE (batch.source, batch.revision) = (@Source, @Revision)
               AND (@Kind = 'ballot' OR vote.locator IS NOT NULL)
             """;
+        const string amendmentProof = """
+            SELECT proof.id, amendment.document_id, author.locator AS detail_locator
+            FROM ingestion.batch AS batch
+            JOIN ingestion.observation AS proof ON proof.batch_id = batch.id
+              AND proof.external_id = CASE WHEN @Kind = 'amendment-author'
+                  THEN substring(@ObservationKey FROM '^amendment-author:(.+):[^:]+:person:[^:]+$') ELSE @ObservationKey END
+            CROSS JOIN LATERAL (
+                SELECT document_id FROM read_model.parliament_amendment
+                WHERE batch_id = batch.id AND observation_id = proof.id LIMIT 1
+            ) AS amendment
+            LEFT JOIN LATERAL (
+                SELECT locator FROM read_model.parliament_amendment_author
+                WHERE @Kind = 'amendment-author' AND batch_id = batch.id AND amendment_id = proof.id
+                  AND actor_key = substring(@ObservationKey FROM '([^:]+:person:[^:]+)$') AND external_id = @ObservationKey
+                LIMIT 1
+            ) AS author ON true
+            WHERE (batch.source, batch.revision) = (@Source, @Revision)
+              AND (@Kind = 'amendment' OR author.locator IS NOT NULL)
+            """;
         const string selectProof = "SELECT evidence.id, document.id AS document_id\n";
         var publication = (reference.EdgeId, reference.Kind) switch
         {
             (not null, _) => selectProof + VisibleEdge,
             (_, "ballot" or "vote") => ballotProof,
+            (_, "amendment" or "amendment-author") => amendmentProof,
             (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,
             (_, "relationship") => RelationshipObservationKey + "\n" + selectProof + VisibleRelationship,
             (_, "decision" or "interest") => ObservationKey + "\n" + VisibleObservation,
@@ -670,8 +692,8 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
 
         async Task<DocumentaryEvidence?> ReadAsync(string allowed)
         {
-            if (reference.Kind is not ("ballot" or "vote"))
-                allowed = $"SELECT proof.*, NULL::text AS vote_locator FROM ({allowed}) AS proof";
+            if (reference.Kind is not ("ballot" or "vote" or "amendment" or "amendment-author"))
+                allowed = $"SELECT proof.*, NULL::text AS detail_locator FROM ({allowed}) AS proof";
             return (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource,
                 $"WITH allowed AS MATERIALIZED ({allowed})\n{EvidenceQuery}", reference, token)).SingleOrDefault();
         }

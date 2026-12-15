@@ -11,12 +11,13 @@ internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outco
 internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 {
     public async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken,
-        IAsyncEnumerator<ParliamentaryBallot>? ballots = null)
+        IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
+        string scope = "")
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        var result = await AcceptAsync(connection, transaction, snapshot, "", null, cancellationToken, ballots);
+        var result = await AcceptAsync(connection, transaction, snapshot, scope, null, cancellationToken, ballots, amendments);
         if (result.Outcome == "accepted")
             await transaction.CommitAsync(cancellationToken);
         return result;
@@ -24,7 +25,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationSnapshot snapshot, string scope, long? correctedRevision, CancellationToken cancellationToken,
-        IAsyncEnumerator<ParliamentaryBallot>? ballots = null)
+        IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         using var activity = Telemetry.Activities.StartActivity("canonical.import");
@@ -35,7 +36,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
         var nextRevision = revision + 1;
         var document = snapshot.Document;
-        if (scope.Length != 0)
+        var isCapture = scope.Length != 0 && amendments is null;
+        if (isCapture)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
 
         Task<bool> DocumentWithdrawnAsync() => connection.QuerySingleAsync<bool>(Command("""
@@ -98,7 +100,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        if (ballots is null && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
+        var streamed = ballots is not null || amendments is not null;
+        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
         {
             if (correctedRevision is null)
                 throw new InvalidDataException(error);
@@ -185,17 +188,25 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         }));
 
         int count;
-        if (ballots is not null)
+        if (streamed)
         {
-            (counts["ballot"], counts["vote"], count) = await ParliamentBallots.WriteAsync(
-                connection, transaction, batchId, snapshot.Source, ballots, cancellationToken);
+            if (amendments is not null)
+            {
+                (counts["amendment"], counts["amendment_author"], count) = await ParliamentAmendments.WriteAsync(
+                    connection, transaction, batchId, amendments, cancellationToken);
+            }
+            else
+            {
+                (counts["ballot"], counts["vote"], count) = await ParliamentBallots.WriteAsync(
+                    connection, transaction, batchId, snapshot.Source, ballots!, cancellationToken);
+            }
             if (EditionError(snapshot, previous, counts, correctedRevision) is { } rejected)
                 throw new InvalidDataException(rejected);
             await connection.ExecuteAsync(Command("""
                 INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
-                VALUES (@batchId, 'ballot', @Ballots), (@batchId, 'vote', @Votes);
-                UPDATE ingestion.batch SET received = received + @Ballots + @Votes WHERE id = @batchId
-                """, new { batchId, Ballots = counts["ballot"], Votes = counts["vote"] }));
+                SELECT @batchId, kind, observed FROM unnest(@Kinds, @Counts) AS coverage(kind, observed);
+                UPDATE ingestion.batch SET received = received + @Received WHERE id = @batchId
+                """, new { batchId, Kinds = counts.Keys.ToArray(), Counts = counts.Values.ToArray(), Received = counts.Values.Sum() }));
         }
         else
         {
@@ -208,7 +219,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             count = await connection.QuerySingleAsync<int>(Command(WriteObservations, rows));
         }
 
-        if ((scope.Length != 0 && count != snapshot.Observations.Count) || await DocumentWithdrawnAsync())
+        if ((isCapture && count != snapshot.Observations.Count) || await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
 
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",

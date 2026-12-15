@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { CursorPagination, Empty, Pagination } from "@/components/directory";
 import { VotePageRestart, VotePosition } from "@/components/parliament-votes";
 import { entityPath, getApi, isCanonicalEntityId, readEntitySegment, readPage, type Paged, type Query, type Vote, withQuery } from "@/lib/api";
-import { canonicalVote, hasVoteCursor, incompleteVoteLink, isVoteSource, readParliamentVotes, voteChambers } from "@/lib/canonical-parliament";
+import { canonicalVote, hasParliamentCursor, incompleteParliamentLink, isVoteSource, readParliamentVotes, voteChambers } from "@/lib/canonical-parliament";
 import { formatDate } from "@/lib/format";
 import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 
@@ -20,16 +20,16 @@ export default async function VotesPage({ params, searchParams }: Props) {
   const profilePath = entityPath({ id, kind: "person" });
   const path = `${profilePath}/votes`;
   const query = await searchParams;
-  const numbered = !isCanonicalEntityId(id) && !hasVoteCursor(query);
+  const numbered = !isCanonicalEntityId(id) && !hasParliamentCursor(query);
   const canonical = profile.canonical && await readParliamentVotes(
     `/api/canonical/entities/${encodeURIComponent(person.id)}/votes`, numbered ? { page: "1", ...query } : query, true,
   );
-  const incomplete = profile.legacy && hasVoteCursor(query);
+  const incomplete = profile.legacy && hasParliamentCursor(query);
   const historical = profile.legacy && !incomplete && await getApi<Paged<Vote>>(withQuery(`${legacyProfileEndpoint(id, "person")}/votes`, {
     page: readPage(query), pageSize: 24,
   }));
   if (canonical === null || historical === null) notFound();
-  const restart = canonical?.restart ?? (incomplete ? incompleteVoteLink : undefined);
+  const restart = canonical?.restart ?? (incomplete ? incompleteParliamentLink : undefined);
 
   return (
     <div className="frame standard-page narrow">
