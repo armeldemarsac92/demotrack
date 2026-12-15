@@ -892,6 +892,17 @@ public sealed class SnapshotStoreTests
             Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
         });
 
+    private static async Task PublishBallot(NpgsqlDataSource dataSource, string source, ParliamentaryBallot ballot)
+    {
+        await using var cursor = new[] { ballot }.ToAsyncEnumerable().GetAsyncEnumerator();
+        Assert.True(await cursor.MoveNextAsync());
+        var document = Edition(1, 'a').Document with { ExternalId = "archive:" + source, Url = ballot.Document.Url };
+        var accepted = await new SnapshotStore(dataSource).AcceptAsync(new(source, document, [], 0, 0,
+            new Dictionary<string, int> { ["ballot"] = 1, ["vote"] = ballot.Votes.Count }), default, cursor);
+        await new IdentityProjection(dataSource).ProjectAsync(
+            ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+    }
+
     [PostgreSqlFact]
     public Task WithdrawingAnUnmatchedVoteKeepsTheBallotAndOtherVotesPublic() =>
         WithDatabase(async (dataSource, _) =>
@@ -906,14 +917,8 @@ public sealed class SnapshotStoreTests
                     new("PA1", "pour", "PM1", true, null, null, null, "scrutin/pours/1"),
                     new("PA2", "non-votant", "PM2", false, null, null, "P", "scrutin/nonVotants/1")
                 ], "2026-03-02T08:00:00Z");
-            await using var cursor = new[] { ballot }.ToAsyncEnumerable().GetAsyncEnumerator();
-            Assert.True(await cursor.MoveNextAsync());
             var store = new SnapshotStore(dataSource);
-            var document = Edition(1, 'a').Document with { ExternalId = "archive:" + source, Url = file.Url };
-            var accepted = await store.AcceptAsync(new(source, document, [], 0, 0,
-                new Dictionary<string, int> { ["ballot"] = 1, ["vote"] = 2 }), default, cursor);
-            await new IdentityProjection(dataSource).ProjectAsync(
-                ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+            await PublishBallot(dataSource, source, ballot);
 
             await using var app = await StartApiAsync(dataSource);
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -936,6 +941,41 @@ public sealed class SnapshotStoreTests
             Assert.Equal("P", other.GetProperty("reasonCode").GetString());
         });
 
+
+    [PostgreSqlFact]
+    public Task SenateVoteKeepsItsPublishedStatusUntilTheDelegatorIsWithdrawn() =>
+        WithDatabase(async (dataSource, _) =>
+        {
+            const string source = SenatVotes.Source;
+            const string key = "2025-2";
+            var file = new SourceDocument("edition", "Sénat", "Scrutins", "dosleg.sql", SenatConnector.VotesUrl,
+                "Scrutins", "2026-03-03T08:00:00Z", null, "dosleg.sql", "Licence ouverte", new string('a', 64));
+            var ballot = new ParliamentaryBallot(file, key, "2", "Scrutin public", new DateOnly(2026, 3, 1),
+                "adopté", "scr/2", [
+                    new("00001A", "pour", null, null, "00002B", "Président de séance", null, "votsen/2"),
+                    new("00003C", "contre", null, null, null, "Sans statut", null, "votsen/3")
+                ], "2026-03-02T08:00:00Z");
+            var store = new SnapshotStore(dataSource);
+            await store.WithdrawAsync(SenatConnector.Source, "observation", "00003C", default);
+            await PublishBallot(dataSource, source, ballot);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string url = $"/api/canonical/ballots/{source}/{key}/votes";
+            var page = await http.GetFromJsonAsync<JsonElement>(url);
+            var vote = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal("calculated_from_published_tally", vote.GetProperty("resultBasis").GetString());
+            Assert.Equal("Président de séance", vote.GetProperty("sourceStatus").GetString());
+            Assert.Equal("senat:person:00002B", vote.GetProperty("delegatorKey").GetString());
+            Assert.Equal(JsonValueKind.Null, vote.GetProperty("mandateId").ValueKind);
+            Assert.Equal(JsonValueKind.Null, vote.GetProperty("byDelegation").ValueKind);
+            var proof = $"/api/canonical/sources/{vote.GetProperty("sourceReference").GetString()}";
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(proof)).StatusCode);
+
+            await store.WithdrawAsync(SenatConnector.Source, "observation", "00002B", default);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(proof)).StatusCode);
+            Assert.Empty((await http.GetFromJsonAsync<JsonElement>(url)).GetProperty("items").EnumerateArray());
+        });
     private static async Task AssertReplayAsync(NpgsqlConnection db, IdentityProjection projection, string source)
     {
         const string rows = """

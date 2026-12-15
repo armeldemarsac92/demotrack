@@ -9,32 +9,43 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal static class ParliamentBallots
 {
-    internal static async Task<SnapshotResult> ImportAsync(SnapshotStore store,
+    internal static async Task<SnapshotResult> ImportAsync(SnapshotStore store, string source,
         IAsyncEnumerable<ParliamentaryBallot> stream, CancellationToken token)
     {
+        var (chamber, url) = SourceArchive(source);
         await using var cursor = stream.GetAsyncEnumerator(token);
         if (!await cursor.MoveNextAsync())
             throw new InvalidDataException("Aucun scrutin n’a été lu.");
 
         var first = cursor.Current;
         var file = first.Document;
-        if (file.Id != $"{AssembleeConnector.Source}:{file.Sha256}" || file.Url != AssembleeConnector.VotesUrl ||
-            !DateTimeOffset.TryParse(first.VersionUpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var updated))
+        if (file.Id != $"{chamber}:{file.Sha256}" || file.Url != url || first.PositionsWithoutBallot < 0 ||
+            !DateTimeOffset.TryParse(first.VersionUpdatedAt, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var updated))
             throw new InvalidDataException("L’archive de scrutins ou sa date de modification est invalide.");
 
-        var edition = updated.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-        var document = new ObservationDocument($"archive:{AssembleeVotes.Source}", $"{file.Filename}:{edition}",
+        var edition = updated.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        var document = new ObservationDocument($"archive:{source}", $"{file.Filename}:{edition}",
             file.Producer, file.Title, file.Url, file.License, DateTimeOffset.Parse(file.CollectedAt, CultureInfo.InvariantCulture),
             null, file.Sha256, updated);
-        return await store.AcceptAsync(new ObservationSnapshot(AssembleeVotes.Source, document, [], 0, 0,
+        return await store.AcceptAsync(new ObservationSnapshot(source, document, [],
+            first.PositionsWithoutBallot, first.PositionsWithoutBallot,
             new Dictionary<string, int> { ["ballot"] = 1_000, ["vote"] = 100_000 }), token, cursor);
     }
+
+    private static (string Chamber, string Url) SourceArchive(string source) => source switch
+    {
+        AssembleeVotes.Source => (AssembleeConnector.Source, AssembleeConnector.VotesUrl),
+        SenatVotes.Source => (SenatConnector.Source, SenatConnector.VotesUrl),
+        _ => throw new ArgumentOutOfRangeException(nameof(source), source, "Source de scrutins inconnue.")
+    };
 
     // Only the current group stays in memory. All groups share the acceptance transaction.
     internal static async Task<(int Ballots, int Votes, int Saved)> WriteAsync(NpgsqlConnection connection,
         NpgsqlTransaction transaction, Guid batchId, string source, IAsyncEnumerator<ParliamentaryBallot> cursor,
         CancellationToken token)
     {
+        var (chamber, _) = SourceArchive(source);
         var excluded = (await connection.QueryAsync<string>(new CommandDefinition("""
             SELECT external_id FROM ingestion.withdrawal WHERE source = @source AND scope = 'observation'
             """, new { source }, transaction, cancellationToken: token))).ToHashSet(StringComparer.Ordinal);
@@ -103,13 +114,14 @@ internal static class ParliamentBallots
                     await copy.StartRowAsync(token);
                     await copy.WriteAsync(batchId, NpgsqlDbType.Uuid, token);
                     await copy.WriteAsync(ballotId, NpgsqlDbType.Bigint, token);
-                    await copy.WriteAsync($"assemblee:person:{vote.ActorId}", NpgsqlDbType.Text, token);
+                    await copy.WriteAsync($"{chamber}:person:{vote.ActorId}", NpgsqlDbType.Text, token);
                     await copy.WriteAsync(key, NpgsqlDbType.Text, token);
                     await copy.WriteAsync(vote.Position, NpgsqlDbType.Text, token);
                     await copy.WriteAsync(vote.MandateId, NpgsqlDbType.Text, token);
                     await copy.WriteAsync(vote.ByDelegation, NpgsqlDbType.Boolean, token);
-                    await copy.WriteNullAsync(token);
-                    await copy.WriteNullAsync(token);
+                    var delegatorKey = vote.DelegatorId is { } delegator ? $"{chamber}:person:{delegator}" : null;
+                    await copy.WriteAsync(delegatorKey, NpgsqlDbType.Text, token);
+                    await copy.WriteAsync(vote.SourceStatus, NpgsqlDbType.Text, token);
                     await copy.WriteAsync(vote.PositionReasonCode, NpgsqlDbType.Text, token);
                     await copy.WriteAsync(vote.Locator, NpgsqlDbType.Text, token);
                 }
