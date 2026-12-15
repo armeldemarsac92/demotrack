@@ -34,6 +34,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         CanonicalLobbyingReads.Map(app, routes);
         CanonicalSearch.Map(app, routes);
         MapProfiles(app);
+        CanonicalProcurementReads.Map(app, routes);
         routes.MapGet("/search/organization", async (string? identity, CanonicalReads reads, CancellationToken token) =>
         {
             if (identity is not { Length: > 0 and <= 200 } ||
@@ -198,11 +199,13 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 evidence.ElectedAt,
                 evidence.SourceStatus,
                 publicReference = true,
-                filename = evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
-                    evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
+                filename = reference.Kind == "public_contract" && evidence.Title.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                    ? evidence.Title : evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                        evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
                 recordUrl = evidence.RecordUrl,
                 references = evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
-                nature = reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author"
+                nature = reference.Kind == "public_contract" ? "procurement-record" :
+                    reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author"
                     || (reference.Kind == CanonicalDeclaredCollaborations.ProofKind && evidence.AssertionKind == "official_record")
                     ? "parliamentary-record" : EvidenceNature(evidence.AssertionKind)
             });
@@ -232,7 +235,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             edgeId = edge;
         else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or
             "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author" or
-            "lobbying_exercise" or "lobbying_activity" or "lobbying_client" or CanonicalDeclaredCollaborations.ProofKind))
+            "lobbying_exercise" or "lobbying_activity" or "lobbying_client" or "public_contract" or CanonicalDeclaredCollaborations.ProofKind))
             return null;
 
         try
@@ -857,7 +860,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         WITH observation_key AS MATERIALIZED (
             SELECT observation.id, batch.source, batch.revision, batch.document_id, batch.publication_scope
             FROM ingestion.batch AS batch
-            JOIN ingestion.observation AS observation ON (observation.batch_id, observation.external_id) = (batch.id, @ObservationKey)
+            JOIN ingestion.observation AS observation ON (observation.batch_id, observation.external_id) = (batch.id, @ParentObservationKey)
             WHERE (batch.source, batch.revision) = (@Source, @Revision)
         )
         """;
@@ -868,6 +871,28 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = key.id
         WHERE (read_model.observation_is_published(key.id) OR (@Kind = 'entity' AND key.publication_scope <> ''
             AND read_model.source_document_scoped_proof_is_public(key.id, 'organization')))
+        """;
+
+    private const string ProcurementProof = ObservationKey + """
+
+        SELECT key.id, coalesce(linked.document_id, contract.document_id) AS document_id, detail.locator AS detail_locator
+        FROM observation_key AS key
+        CROSS JOIN LATERAL (
+            SELECT observation_key, document_id FROM read_model.public_contract_evidence
+            WHERE observation_id = key.id LIMIT 1
+        ) AS contract
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = key.id
+        CROSS JOIN LATERAL (
+            SELECT NULL::text AS locator WHERE @ObservationKey = contract.observation_key
+            UNION ALL
+            SELECT party.locator FROM read_model.public_contract_party AS party
+            WHERE party.observation_id = key.id AND party.observation_key = @ObservationKey
+            UNION ALL
+            SELECT modification.locator FROM read_model.public_contract_modification AS modification
+            WHERE modification.observation_id = key.id
+              AND contract.observation_key || ':modification:' || modification.modification_ordinal = @ObservationKey
+        ) AS detail
+        WHERE key.source = 'decp'
         """;
 
     // Complete editions cite the selected identity. An independently published
@@ -986,6 +1011,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             (not null, _) => selectProof + VisibleEdge,
             (_, "ballot" or "vote") => ballotProof,
             (_, "amendment" or "amendment-author") => amendmentProof,
+            (_, "public_contract") => ProcurementProof,
             (_, "lobbying_exercise" or "lobbying_activity" or "lobbying_client") => ObservationKey + "\n" + VisibleObservation +
                 "\nAND read_model.source_document_typed_proof_is_public(key.id, @Kind)",
             (_, CanonicalDeclaredCollaborations.ProofKind) => DeclaredEmploymentProof,
@@ -997,7 +1023,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
         async Task<DocumentaryEvidence?> ReadAsync(string allowed)
         {
-            if (reference.Kind is not ("ballot" or "vote" or "amendment" or "amendment-author"))
+            if (reference.Kind is not ("ballot" or "vote" or "amendment" or "amendment-author" or "public_contract"))
                 allowed = $"SELECT proof.*, NULL::text AS detail_locator FROM ({allowed}) AS proof";
             return (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource,
                 $"WITH allowed AS MATERIALIZED ({allowed})\n{EvidenceQuery}", reference, token)).SingleOrDefault();
@@ -1141,7 +1167,28 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         public string? SourceReference => Reference("organization", Source, Revision, ObservationKey);
     }
 
-    private sealed record ProofReference(string Kind, string Source, long Revision, string ObservationKey, long? EdgeId);
+    private sealed record ProofReference(string Kind, string Source, long Revision, string ObservationKey, long? EdgeId)
+    {
+        // DECP subproofs share the parent's indexed observation and refer to a separate locator within the same file.
+        public string ParentObservationKey
+        {
+            get
+            {
+                if (Kind != "public_contract")
+                    return ObservationKey;
+
+                const string partyPrefix = "decp:party:";
+                if (ObservationKey.StartsWith(partyPrefix, StringComparison.Ordinal))
+                {
+                    var locatorSeparator = ObservationKey.LastIndexOf(':');
+                    return locatorSeparator > partyPrefix.Length ? ObservationKey[partyPrefix.Length..locatorSeparator] : ObservationKey;
+                }
+
+                var modificationSeparator = ObservationKey.LastIndexOf(":modification:", StringComparison.Ordinal);
+                return modificationSeparator > 0 ? ObservationKey[..modificationSeparator] : ObservationKey;
+            }
+        }
+    }
 
     private sealed record ParliamentaryFact(string Label, string Source, long Revision,
         string ObservationKey, Guid PersonId, string SourceId, Guid? ChamberId)

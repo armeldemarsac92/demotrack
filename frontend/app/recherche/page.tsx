@@ -45,9 +45,11 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const query = await searchParams;
   const { q, kind: selectedKind, career } = readSearch(query);
   const selectedMode = readParam(query, "mode");
-  const mode: OrganizationSearchMode | undefined = !career && (selectedMode === "lobbying-topic" || selectedMode === "lobbying-client")
-    ? selectedMode : undefined;
+  const mode: OrganizationSearchMode | undefined = !career &&
+    (selectedMode === "lobbying-topic" || selectedMode === "lobbying-client" || selectedMode === "public-contracts")
+      ? selectedMode : undefined;
   const clientSearch = mode === "lobbying-client";
+  const contractSearch = mode === "public-contracts";
   const kind = mode ? "organization" : selectedKind;
   const organizationId = query.organizationId === undefined ? undefined : readParam(query, "organizationId");
   const after = query.after === undefined ? undefined : readParam(query, "after");
@@ -67,12 +69,14 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const names = { q, kind, source, mode };
   const search = { ...names, career, organizationId, ...careerFilters };
   const shouldSearch = !searchError && Boolean(q || career || source || mode);
+  const declaredIdentifier = !mode && !career && !after && kind !== "person" &&
+    (source === "decp" || (!source && /^\d{1,14}$/.test(q)));
   const [organization, canonical] = await Promise.all([
     organizationId ? readSearchOrganization(organizationId) : null,
-    shouldSearch && !career ? readCanonicalSearch(names, after, page).catch(() => undefined) : null,
+    shouldSearch && !career && !declaredIdentifier ? readCanonicalSearch(names, after, page).catch(() => undefined) : null,
   ]);
   if (organizationId && !organization) notFound();
-  const legacy = shouldSearch && canonical === null && !mode && !source && !after
+  const legacy = shouldSearch && canonical === null && !mode && (!source || declaredIdentifier) && !after
     ? await getApi<Paged<SearchMatch>>(withQuery("/api/search", {
       ...search, kind: career ? "person" : kind, page: page ?? 1, pageSize: 24,
     }), career === "institutional" ? INSTITUTIONAL_SEARCH_TIMEOUT_MS : undefined).catch(() => null) : null;
@@ -82,9 +86,10 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     <div className="frame standard-page">
       <header className="page-heading">
         <div className="overline"><Search size={18} aria-hidden="true" /> Recherche</div>
-        <h1>{career ? "Trouver un parcours professionnel" : clientSearch ? "Clients déclarés" : mode ? "Sujets de représentation d’intérêts" : "Trouver une fiche"}</h1>
+        <h1>{career ? "Trouver un parcours professionnel" : contractSearch ? "Marchés publics" : clientSearch ? "Clients déclarés" : mode ? "Sujets de représentation d’intérêts" : "Trouver une fiche"}</h1>
         {organization
           ? <p>Organisation étudiée · <Link className="text-link" href={entityPath(organization)}>{organization.name}</Link></p>
+          : contractSearch ? <p>Recherchez un acheteur ou un titulaire par nom, SIREN ou SIRET.</p>
           : clientSearch ? <p>Recherchez les organisations qui ont déclaré ce client à la HATVP.</p>
           : mode ? <p>Retrouvez les organisations qui ont déclaré une activité sur un sujet ou dans un domaine.</p>
           : !career && <p>Recherchez une personne ou une organisation par nom, sigle, SIREN ou SIRET.</p>}
@@ -104,6 +109,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           aria-current={mode === "lobbying-topic" ? "page" : undefined}>Sujets de lobbying</Link>
         <Link className="filter" href={withQuery(path, { q, mode: "lobbying-client" })}
           aria-current={clientSearch ? "page" : undefined}>Clients déclarés</Link>
+        <Link className="filter" href={withQuery(path, { q, mode: "public-contracts" })}
+          aria-current={contractSearch ? "page" : undefined}>Marchés publics</Link>
         {careers.map(({ label, value }) => (
           <Link className="filter" key={value} href={withQuery(path, { q, career: value, organizationId, ...careerFilters })}
             aria-current={career === value ? "page" : undefined}>{label}</Link>
@@ -147,8 +154,14 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
                     <p>{lobbyingClientStatus(fact.formerClient)}</p>
                     {fact.clientIdentifier && <p>{fact.clientIdentifierType || "Identifiant déclaré"} · {fact.clientIdentifier}</p>}
                   </> : !!fact.domains?.length && <p>{fact.domains.join(" · ")}</p>}
+                  {contractSearch && fact.contractKey && <p>
+                    <Link className="text-link" href={withQuery(`${entityPath(entity)}/marches`, {
+                      marche: fact.contractKey, version: fact.versionKey ?? undefined,
+                    })} prefetch={false}>Ouvrir le marché</Link>
+                  </p>}
                   <EvidenceList sources={[canonicalEvidence(fact)]}
-                    label={clientSearch ? "Voir la preuve du client déclaré" : "Voir la preuve de l’activité déclarée"} />
+                    label={contractSearch ? "Voir la preuve du marché" :
+                      clientSearch ? "Voir la preuve du client déclaré" : "Voir la preuve de l’activité déclarée"} />
                 </div>
               ))
               : entity.matchedFacts.length > 0 && <EvidenceList sources={entity.matchedFacts.map(canonicalEvidence)} />

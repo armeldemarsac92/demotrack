@@ -42,7 +42,8 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
           <h1>{result.legalUnit.name}</h1>
         </header>
         <LegalUnitIdentity {...result} />
-        {hasLobbying && <LobbyingLink path={entityPath({ kind: "organization", id })} />}
+        <OrganizationActivities marketPath={entityPath({ kind: "organization", id: result.legalUnit.entityId })}
+          lobbyingPath={hasLobbying ? entityPath({ kind: "organization", id }) : undefined} />
       </div>
     );
   }
@@ -65,7 +66,7 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
             <EvidenceList sources={organization.sources} label="Références de l’organisation" />
             <HistoricalLegalUnitLink id={organization.id} />
             <nav className="filters" aria-label="Activités documentées">
-              {(organization.siren || organization.siret) && <Link className="filter" href={`${entityPath(organization)}/marches`}>Marchés publics</Link>}
+              {(organization.siren || organization.siret || organization.id.startsWith("decp:organization:")) && <Link className="filter" href={`${entityPath(organization)}/marches`}>Marchés publics</Link>}
               {organization.id.startsWith("lobbying:") && <Link className="filter" href={`${entityPath(organization)}/lobbying`}>Représentation d’intérêts</Link>}
               {organization.lobbyingOrganization && <Link className="filter" href={`${entityPath(organization.lobbyingOrganization)}/lobbying`}>Représentation d’intérêts de l’unité légale</Link>}
             </nav>
@@ -139,9 +140,10 @@ async function HistoricalLegalUnitLink({ id }: { id: string }) {
   </Link></p>;
 }
 
-function LobbyingLink({ path }: { path: string }) {
+function OrganizationActivities({ marketPath, lobbyingPath }: { marketPath: string; lobbyingPath?: string }) {
   return <nav className="filters" aria-label="Activités documentées">
-    <Link className="filter" href={`${path}/lobbying`} prefetch={false}>Représentation d’intérêts</Link>
+    <Link className="filter" href={`${marketPath}/marches`} prefetch={false}>Marchés publics</Link>
+    {lobbyingPath && <Link className="filter" href={`${lobbyingPath}/lobbying`} prefetch={false}>Représentation d’intérêts</Link>}
   </nav>;
 }
 
@@ -164,7 +166,7 @@ async function CanonicalOrganizationProfile({ organization, after, hierarchyAfte
       <div className="profile-columns">
         <div className="profile-primary">
           <OrganizationPresentation organization={{ ...organization, acronym, siren, siret, usageName }} typeLabel={typeLabel}>
-            {hasLobbying && <LobbyingLink path={path} />}
+            <OrganizationActivities marketPath={path} lobbyingPath={hasLobbying ? path : undefined} />
           </OrganizationPresentation>
           {registration && <OrganizationLegalRegistration registration={registration} />}
           <section className="profile-section">

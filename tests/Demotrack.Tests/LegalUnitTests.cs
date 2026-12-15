@@ -6,9 +6,6 @@ using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
@@ -79,14 +76,7 @@ public sealed class LegalUnitTests
             var unit = await Register(1, siren);
             Assert.Equal(1, await ActiveRegisters(siren));
 
-            var builder = WebApplication.CreateSlimBuilder();
-            builder.Logging.SetMinimumLevel(LogLevel.Error);
-            builder.Services.AddSingleton(dataSource);
-            builder.Services.AddSingleton<CanonicalReads>();
-            await using var app = builder.Build();
-            CanonicalReads.MapCanonicalReads(app);
-            app.Urls.Add("http://127.0.0.1:0");
-            await app.StartAsync();
+            await using var app = await StartApiAsync(dataSource);
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
             static string Path(Guid id) => $"/api/canonical/entities/{id}/legal-unit";
 

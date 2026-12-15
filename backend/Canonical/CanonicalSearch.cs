@@ -46,7 +46,7 @@ internal static class CanonicalSearch
         var ids = hits.Take(size).ToArray();
         var rows = await ReadMatchesAsync(connection, transaction, ids, ids, true, token);
         await transaction.CommitAsync(token);
-        return LegacyResults(rows, pageNumber, size, hits.Length > size);
+        return LegacyResults(rows.Select(LegacyMatch), pageNumber, size, hits.Length > size);
     }
 
     private static async Task<IResult> SearchAsync(NpgsqlDataSource dataSource, HttpContext context, Query query,
@@ -57,7 +57,7 @@ internal static class CanonicalSearch
         var page = query.Page ?? 1;
         var text = query.Q?.Trim() ?? "";
         var needle = ObservationNames.Normalize(text);
-        var lobbyingMode = !legacy && query.Mode is ("lobbying-topic" or "lobbying-client");
+        var organizationMode = !legacy && query.Mode is ("lobbying-topic" or "lobbying-client" or "public-contracts");
         if (size is < 1 or > 100 || page is < 1 or > 2000)
             return Results.BadRequest(new { message = "Pagination invalide." });
         if (query.Q?.Length > 120 || text.Length > 0 && needle.Length == 0 ||
@@ -65,17 +65,17 @@ internal static class CanonicalSearch
             query.Source is { } source && (source.Length is < 1 or > 80 ||
                 source.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-'))) ||
             query.After is not null && (legacy || query.Page is not null) ||
-            context.Request.Query.ContainsKey("mode") && !lobbyingMode ||
-            lobbyingMode && (query.Kind == "person" || query.Source is not null || query.Page is not null || query.PageSize is not null) ||
+            context.Request.Query.ContainsKey("mode") && !organizationMode ||
+            organizationMode && (query.Kind == "person" || query.Source is not null || query.Page is not null || query.PageSize is not null) ||
             context.Request.Query.Keys.Any(key => UnsupportedFilters.Contains(key, StringComparer.OrdinalIgnoreCase)))
             return Results.BadRequest(new { message = "Recherche ou type invalide." });
 
         var terms = needle.Length == 0 ? null :
             string.Join(" & ", needle.Split(' ').Distinct(StringComparer.Ordinal).Select(word => word + ":*"));
-        if (lobbyingMode)
-            return await SearchLobbyingAsync(dataSource, query, terms, size, token);
-
         var number = text.Length is 9 or 14 && text.All(char.IsAsciiDigit) ? text : null;
+        if (organizationMode)
+            return await SearchOrganizationsAsync(dataSource, query, terms, number, size, token);
+
         var skip = (page - 1) * size;
         var args = new { query.Kind, query.Source, query.After, needle, terms, number, legacy, take = skip + size + 1, skip };
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -85,19 +85,31 @@ internal static class CanonicalSearch
 
         await connection.ExecuteAsync(Command("SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan"));
         // Walk old numbered links without loading a proof or a subtitle for each skipped hit.
-        await connection.ExecuteAsync(Command("DECLARE hits NO SCROLL CURSOR FOR " + SearchSql(legacy), args));
+        var includeParties = legacy && query.Kind != "person" && query.Source is null or "decp";
+        await connection.ExecuteAsync(Command("DECLARE hits NO SCROLL CURSOR FOR " + SearchSql(legacy, includeParties), args));
         for (var remaining = skip; remaining > 0; remaining -= 2000)
             await connection.ExecuteAsync(Command(FormattableString.Invariant($"MOVE FORWARD {Math.Min(remaining, 2000)} FROM hits")));
 
-        var hits = (await connection.QueryAsync<(Guid Id, Guid Matched)>(Command(
+        var hits = (await connection.QueryAsync<(Guid? Id, Guid? Matched, string? Party)>(Command(
             FormattableString.Invariant($"FETCH FORWARD {size + 1} FROM hits")))).AsList();
-        var rows = await ReadMatchesAsync(connection, transaction, hits.Take(size).Select(hit => hit.Id).ToArray(),
-            hits.Take(size).Select(hit => hit.Matched).ToArray(), legacy, token);
-        await transaction.CommitAsync(token);
+        var identities = hits.Take(size).Where(hit => hit.Party is null).ToArray();
+        var rows = await ReadMatchesAsync(connection, transaction, identities.Select(hit => hit.Id!.Value).ToArray(),
+            identities.Select(hit => hit.Matched!.Value).ToArray(), legacy, token);
 
         var hasMore = hits.Count > size;
         if (legacy)
-            return LegacyResults(rows, page, size, hasMore);
+        {
+            var keys = hits.Take(size).Select(hit => hit.Party).OfType<string>().ToArray();
+            if (keys.Length == 0)
+                return LegacyResults(rows.Select(LegacyMatch), page, size, hasMore);
+
+            var parties = (await CanonicalProcurementReads.ReadPartiesAsync(connection, transaction, keys, token))
+                .ToDictionary(party => party.Id);
+            var results = rows.ToDictionary(row => row.Id, LegacyMatch);
+            return LegacyResults(hits.Take(size).Select(hit => hit.Party is { } key
+                ? parties[key] : results[hit.Id!.Value]), page, size, hasMore);
+        }
+        await transaction.CommitAsync(token);
 
         return SearchResults(rows, hasMore ? hits[size - 1].Id : null);
     }
@@ -107,28 +119,25 @@ internal static class CanonicalSearch
         connection.QueryAsync<Match>(new CommandDefinition(Details, new { ids, matches, legacy }, transaction,
             commandTimeout: 15, cancellationToken: token));
 
-    private static IResult LegacyResults(IEnumerable<Match> rows, int page, int pageSize, bool hasMore) =>
-        Results.Ok(new
-        {
-            items = rows.Select(row => new
-            {
-                row.Id,
-                row.Kind,
-                row.Name,
-                row.Subtitle,
-                sources = new[] { row.Evidence }
-            }),
-            page,
-            pageSize,
-            hasMore
-        });
-
-    private static async Task<IResult> SearchLobbyingAsync(NpgsqlDataSource dataSource, Query query, string? terms,
-        int size, CancellationToken token)
+    private static object LegacyMatch(Match row) => new
     {
-        var rows = await CanonicalDirectoryReads.ReadRowsAsync<Match>(dataSource,
-            LobbyingSql(terms is not null, query.Mode == "lobbying-client"),
-            new { terms, query.After, limit = size + 1 }, token);
+        row.Id,
+        row.Kind,
+        row.Name,
+        row.Subtitle,
+        sources = new[] { row.Evidence }
+    };
+
+    private static IResult LegacyResults(IEnumerable<object> items, int page, int pageSize, bool hasMore) =>
+        Results.Ok(new { items, page, pageSize, hasMore });
+
+    private static async Task<IResult> SearchOrganizationsAsync(NpgsqlDataSource dataSource, Query query, string? terms,
+        string? number, int size, CancellationToken token)
+    {
+        var sql = query.Mode == "public-contracts" ? ContractMatches :
+            LobbyingSql(terms is not null, query.Mode == "lobbying-client");
+        var rows = await CanonicalDirectoryReads.ReadRowsAsync<Match>(dataSource, sql,
+            new { terms, number, query.After, limit = size + 1 }, token);
         return SearchResults(rows.Take(size), rows.Count > size ? rows[size - 1].Id : null);
     }
 
@@ -154,7 +163,7 @@ internal static class CanonicalSearch
         Array OtherReferences, string Producer, string Document, string DocumentUrl, string DocumentKey,
         string DocumentVersion, string DocumentSha256, string License, string? PublishedOn, DateTime CollectedAt,
         string? Subtitle, string? RecordUrl, Array? Domains, string? ClientIdentifierType,
-        string? ClientIdentifier, bool? FormerClient)
+        string? ClientIdentifier, bool? FormerClient, string? ContractKey, string? VersionKey)
     {
         private string? Reference => CanonicalReads.Reference(ProofKind, Source, Revision, ObservationKey);
         public object Fact => new
@@ -182,6 +191,8 @@ internal static class CanonicalSearch
             ClientIdentifierType,
             ClientIdentifier,
             FormerClient,
+            ContractKey,
+            VersionKey,
             sourceReference = Reference
         };
 
@@ -259,7 +270,8 @@ internal static class CanonicalSearch
                    document.external_id AS DocumentKey, document.version AS DocumentVersion, document.sha256 AS DocumentSha256,
                    document.license, page.PublishedOn, document.collected_at AS CollectedAt,
                    NULL::text AS Subtitle, NULL::text AS RecordUrl, page.domains,
-                   page.ClientIdentifierType, page.ClientIdentifier, page.FormerClient
+                   page.ClientIdentifierType, page.ClientIdentifier, page.FormerClient,
+                   NULL::text AS ContractKey, NULL::text AS VersionKey
             FROM page
             JOIN read_model.projected_identity AS identity ON identity.entity_id = page.id
             JOIN ingestion.observation AS proof ON proof.id = page.observation_id
@@ -269,9 +281,56 @@ internal static class CanonicalSearch
             """;
     }
 
+    private const string ContractMatches = """
+        SELECT identity.entity_id AS Id, identity.kind, identity.display_name AS Name,
+               hit.label, document.source, batch.revision, 'public_contract' AS ProofKind, proof.id AS EvidenceId,
+               proof.assertion_kind AS AssertionKind,
+               'decp:party:' || proof.external_id || ':' || hit.locator AS ObservationKey,
+               hit.locator, proof.observed_on::text AS ObservedOn, proof.document_references AS OtherReferences,
+               document.producer, document.title AS Document, document.url AS DocumentUrl,
+               document.external_id AS DocumentKey, document.version AS DocumentVersion, document.sha256 AS DocumentSha256,
+               document.license, market.publication_date::text AS PublishedOn, document.collected_at AS CollectedAt,
+               NULL::text AS Subtitle, NULL::text AS RecordUrl, NULL::text[] AS Domains, NULL::text AS ClientIdentifierType,
+               NULL::text AS ClientIdentifier, NULL::boolean AS FormerClient,
+               market.contract_key AS ContractKey, market.version_key AS VersionKey
+        FROM read_model.search_contract_organizations(@terms, @number, @after, @limit) AS hit
+        JOIN read_model.projected_identity AS identity ON identity.entity_id = hit.organization_id
+        JOIN ingestion.observation AS proof ON proof.id = hit.observation_id
+        JOIN ingestion.public_contract_observation AS market ON market.observation_id = proof.id
+        JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+        JOIN ingestion.document AS document ON (document.source, document.id) =
+            (batch.source, coalesce(linked.document_id, batch.document_id))
+        ORDER BY identity.entity_id
+        """;
+
     // Sort candidate IDs before resolving them. A public alias contributes the
     // proof that matched the query, even when the displayed name is different.
-    private static string SearchSql(bool legacy)
+    // DECP identifiers are declarations, not inferred identities. Apply the same proof check
+    // as on the party page, in order, before counting a result for a numbered link.
+    private const string DeclaredParties = """
+        UNION ALL
+        SELECT NULL::uuid, NULL::uuid, party.identifier_key,
+               CASE WHEN lower(identifier) = @needle THEN 0
+                    WHEN starts_with(lower(identifier), @needle) THEN 1 ELSE 2 END,
+               lower(identifier)
+        FROM ingestion.public_contract_party AS party
+        WHERE strpos(lower(identifier), @needle) > 0
+        GROUP BY identifier_key, identifier
+        """;
+
+    private const string PartyIsPublic = """
+        UNION ALL
+        SELECT proof.observation_id
+        FROM (SELECT hit.party AS key) AS requested
+        CROSS JOIN LATERAL (
+        """ + "\n" + CanonicalProcurementReads.PartyProof + """
+
+        ) AS proof
+        WHERE hit.party IS NOT NULL
+        """;
+
+    private static string SearchSql(bool legacy, bool includeParties)
     {
         var order = legacy ? "priority, sort_name, " : "";
         return $$"""
@@ -313,18 +372,21 @@ internal static class CanonicalSearch
                 UNION ALL
                 SELECT alias.canonical_id, alias.alias_id FROM aliases AS alias
                 JOIN matches ON matches.entity_id = alias.alias_id WHERE alias.canonical_id <> alias.alias_id
-            ), ordered AS (
-                SELECT candidate.*,
+            ), names AS (
+                SELECT candidate.*, NULL::text AS party,
                        CASE WHEN @legacy AND target.normalized_name = @needle THEN 0
                             WHEN @legacy AND starts_with(target.normalized_name, @needle) THEN 1 ELSE 2 END AS priority,
                        CASE WHEN @legacy THEN target.normalized_name ELSE '' END AS sort_name
                 FROM candidates AS candidate
                 LEFT JOIN read_model.projected_identity AS target ON @legacy AND target.entity_id = candidate.id
                 WHERE (@after::uuid IS NULL OR candidate.id > @after)
-                ORDER BY {{order}}candidate.id, (candidate.id = candidate.matched) DESC, candidate.matched
+                {{(includeParties ? DeclaredParties : "")}}
+            ), ordered AS (
+                SELECT * FROM names AS candidate
+                ORDER BY {{order}}candidate.id, candidate.party, (candidate.id = candidate.matched) DESC, candidate.matched
                 OFFSET 0
             )
-            SELECT DISTINCT ON ({{order}}hit.id) hit.id, hit.matched
+            SELECT DISTINCT ON ({{order}}hit.id, hit.party) hit.id, hit.matched, hit.party
             FROM ordered AS hit
             CROSS JOIN LATERAL (
                 SELECT entry.observation_id
@@ -348,10 +410,11 @@ internal static class CanonicalSearch
                             WHERE linked.observation_id = proof.id OFFSET 0
                         ) OFFSET 0
                   )
+                {{(includeParties ? PartyIsPublic : "")}}
                 LIMIT 1
             ) AS fact
-            WHERE @skip = 0 OR (SELECT count(*) FROM matches) > @skip
-            ORDER BY {{order}}hit.id, (hit.id = hit.matched) DESC, hit.matched
+            {{(includeParties ? "" : "WHERE @skip = 0 OR (SELECT count(*) FROM matches) > @skip")}}
+            ORDER BY {{order}}hit.id, hit.party, (hit.id = hit.matched) DESC, hit.matched
             LIMIT @take
             """;
     }
@@ -373,7 +436,7 @@ internal static class CanonicalSearch
                CASE WHEN organization.organization_kind IN ('administrative_service', 'directory_group')
                     AND cardinality(proof.document_references) = 1 THEN proof.document_references[1] END AS RecordUrl,
                NULL::text[] AS Domains, NULL::text AS ClientIdentifierType, NULL::text AS ClientIdentifier,
-               NULL::boolean AS FormerClient
+               NULL::boolean AS FormerClient, NULL::text AS ContractKey, NULL::text AS VersionKey
         FROM page
         JOIN read_model.projected_identity AS entry ON entry.entity_id = page.matched
         """ + "\n" + CanonicalReads.EntryEvidence + "\n" + """

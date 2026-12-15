@@ -35,7 +35,15 @@ internal static class CanonicalHost
             Console.Error.WriteLine($"Indiquer un nombre de vérifications compris entre 1 et {HatvpParliamentChecks.BatchLimit}.");
             return 2;
         }
-        var importSource = verifyAgas || importProofs || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
+        var importContracts = args is ["import", DecpConnector.Source] or ["import", DecpConnector.Source, _];
+        var contractPeriod = importContracts && args.Length == 3 ? args[2] : null;
+        if (contractPeriod is not null && !DateOnly.TryParseExact(contractPeriod + "-01", "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        {
+            Console.Error.WriteLine("Indiquer un mois DECP au format AAAA-MM.");
+            return 2;
+        }
+        var importSource = verifyAgas || importProofs || importContracts || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
             or HatvpConnector.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
             or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
             or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
@@ -56,7 +64,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA-MM]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -109,7 +117,7 @@ internal static class CanonicalHost
         if (importProofs)
             return await RunHatvpProofImportAsync(app.Services.GetRequiredService<HatvpParliamentChecks>(), proofLimit, token);
         if (importSource is not null)
-            return await RunImportAsync(app.Services, importSource, amendmentYear, token);
+            return await RunImportAsync(app.Services, importSource, amendmentYear, contractPeriod, token);
         if (!runApi)
             return await RunCommandAsync(args, app.Services.GetRequiredService<NpgsqlDataSource>(), token);
 
@@ -214,11 +222,11 @@ internal static class CanonicalHost
     }
 
     private static async Task<int> RunImportAsync(IServiceProvider services, string source, int? amendmentYear,
-        CancellationToken token)
+        string? contractPeriod, CancellationToken token)
     {
         try
         {
-            var result = await ImportAsync(services, source, token, amendmentYear: amendmentYear);
+            var result = await ImportAsync(services, source, token, amendmentYear: amendmentYear, contractPeriod: contractPeriod);
             if (result is null)
                 return 1;
 
@@ -233,11 +241,13 @@ internal static class CanonicalHost
     }
 
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
-        DateTimeOffset? modifiedSince = null, int? amendmentYear = null) => source switch
+        DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null) => source switch
         {
             HatvpConnector.Source => await HatvpDeclarationFields.ImportAsync(services, token),
             LobbyingConnector.Source => await services.GetRequiredService<SnapshotStore>().AcceptAsync(
                 await services.GetRequiredService<LobbyingPeopleObservations>().ReadAsync(token), token),
+            DecpConnector.Source => await PublicContracts.ImportAsync(services.GetRequiredService<SnapshotStore>(),
+                services.GetRequiredService<DecpConnector>(), services.GetRequiredService<TimeProvider>(), contractPeriod, token),
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
                 await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
@@ -283,6 +293,9 @@ internal static class CanonicalHost
                 case LobbyingConnector.Source:
                     services.AddSingleton<LobbyingConnector>();
                     services.AddSingleton<LobbyingPeopleObservations>();
+                    break;
+                case DecpConnector.Source:
+                    services.AddSingleton<DecpConnector>();
                     break;
                 case DilaConnector.Source:
                     services.AddSingleton<DilaConnector>();

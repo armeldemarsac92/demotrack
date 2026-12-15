@@ -14,12 +14,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
     public async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken,
         IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
-        string scope = "")
+        string scope = "", PublicContracts? contracts = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        var result = await AcceptAsync(connection, transaction, snapshot, scope, null, cancellationToken, ballots, amendments);
+        var result = await AcceptAsync(connection, transaction, snapshot, scope, null, cancellationToken, ballots, amendments, contracts);
         if (result.Outcome == "accepted")
             await transaction.CommitAsync(cancellationToken);
         return result;
@@ -27,7 +27,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationSnapshot snapshot, string scope, long? correctedRevision, CancellationToken cancellationToken,
-        IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null)
+        IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
+        PublicContracts? contracts = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         using var activity = Telemetry.Activities.StartActivity("canonical.import");
@@ -39,7 +40,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         var nextRevision = revision + 1;
         var document = snapshot.Document;
         var lobbying = snapshot.Source == LobbyingConnector.Source;
-        var isCapture = scope.Length != 0 && amendments is null;
+        var isCapture = scope.Length != 0 && amendments is null && contracts is null;
         if (isCapture)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
 
@@ -72,7 +73,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             return existing;
 
         var previous = (await connection.QueryAsync<PreviousCoverage>(Command("""
-            SELECT batch.revision AS "Revision", document.external_id AS "ExternalId",
+            SELECT batch.id AS "BatchId", batch.revision AS "Revision", document.external_id AS "ExternalId",
                    document.version AS "Version", document.sha256 AS "Sha256",
                    document.published_on::timestamp AS "PublishedOn",
                    document.provider_updated_at AT TIME ZONE 'UTC' AS "ProviderUpdatedAt", document.collected_at AS "CollectedAt",
@@ -104,7 +105,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        var streamed = ballots is not null || amendments is not null;
+        var streamed = ballots is not null || amendments is not null || contracts is not null;
         if (!streamed && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
         {
             if (correctedRevision is null)
@@ -207,7 +208,14 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         int count;
         if (streamed)
         {
-            if (amendments is not null)
+            int? received = null;
+            var rejectedRows = 0;
+            if (contracts is not null)
+            {
+                (counts["public_contract"], counts["contract_occurrence"], count, received, rejectedRows) =
+                    await contracts.WriteAsync(connection, transaction, batchId, scope, previous.FirstOrDefault()?.BatchId, cancellationToken);
+            }
+            else if (amendments is not null)
             {
                 (counts["amendment"], counts["amendment_author"], count) = await ParliamentAmendments.WriteAsync(
                     connection, transaction, batchId, snapshot.Source, amendments, cancellationToken);
@@ -222,8 +230,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             await connection.ExecuteAsync(Command("""
                 INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
                 SELECT @batchId, kind, observed FROM unnest(@Kinds, @Counts) AS coverage(kind, observed);
-                UPDATE ingestion.batch SET received = received + @Received WHERE id = @batchId
-                """, new { batchId, Kinds = counts.Keys.ToArray(), Counts = counts.Values.ToArray(), Received = counts.Values.Sum() }));
+                UPDATE ingestion.batch SET received = received + @Received, rejected = rejected + @rejectedRows WHERE id = @batchId
+                """, new { batchId, Kinds = counts.Keys.ToArray(), Counts = counts.Values.ToArray(), Received = received ?? counts.Values.Sum(), rejectedRows }));
         }
         else
         {
@@ -493,7 +501,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
 
-    private sealed record PreviousCoverage(long Revision, string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
+    private sealed record PreviousCoverage(Guid BatchId, long Revision, string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
         DateTime? ProviderUpdatedAt, DateTime CollectedAt, string? Kind, int Observed);
 
     private const string CarryWithdrawalKeys = """

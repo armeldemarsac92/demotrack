@@ -10,9 +10,7 @@ using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using MassTransit;
 using MassTransit.Testing;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
@@ -1436,19 +1434,6 @@ public sealed class SnapshotStoreTests
         var people = (await db.QueryAsync<(string Title, Guid Person)>("SELECT title, from_id FROM read_model.graph_edge"))
             .ToDictionary(item => item.Title, item => item.Person);
         return (people["Direction"], people["Conseil"], edition.Source);
-    }
-
-    private static async Task<WebApplication> StartApiAsync(NpgsqlDataSource dataSource)
-    {
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.SetMinimumLevel(LogLevel.Error);
-        builder.Services.AddSingleton(dataSource);
-        builder.Services.AddSingleton<CanonicalReads>();
-        var app = builder.Build();
-        CanonicalReads.MapCanonicalReads(app);
-        app.Urls.Add("http://127.0.0.1:0");
-        await app.StartAsync();
-        return app;
     }
 
     private static ObservationSnapshot Edition(int day, char digest, string? documentKey = null)
