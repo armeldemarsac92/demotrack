@@ -125,7 +125,15 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         // Fingerprint the retained fields, which are stable across unrelated changes in the API result.
         var evidence = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            siren, denomination, sigle, activityCode, nature, state, created, closed, headquarters
+            siren,
+            denomination,
+            sigle,
+            activityCode,
+            nature,
+            state,
+            created,
+            closed,
+            headquarters
         });
         var hash = Convert.ToHexStringLower(SHA256.HashData(evidence));
         var document = new SourceDocument(
@@ -312,7 +320,7 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         }
 
         var siret = ReadString(headquarters, "siret");
-        return siret is { Length: 14 } && siret.StartsWith(siren, StringComparison.Ordinal) && siret.All(char.IsAsciiDigit)
+        return siret is not null && IsSiret(siret) && siret.StartsWith(siren, StringComparison.Ordinal)
             ? siret : null;
     }
 

@@ -1,0 +1,79 @@
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal static class RegistryFollowup
+{
+    internal static async Task<bool> RetryAsync(NpgsqlDataSource dataSource, string kind, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        return await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE knowledge.registry_followup AS job
+            SET attempts = 0, next_attempt_at = statement_timestamp(), failed_at = NULL
+            FROM knowledge.current_registry_event AS active
+            WHERE job.kind = @kind AND job.event_id = active.event_id AND job.failed_at IS NOT NULL
+            """, new { kind }, cancellationToken: token)) == 1;
+    }
+
+    internal static async Task<bool> RunNextAsync(NpgsqlDataSource dataSource, ILogger logger, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        CommandDefinition Command(string sql, object? args = null) =>
+            new(sql, args, transaction, cancellationToken: token);
+
+        var job = await connection.QuerySingleOrDefaultAsync<Pending>(Command("""
+            SELECT job.kind, job.event_id AS "EventId", active.import_id AS "Batch"
+            FROM knowledge.registry_followup AS job
+            JOIN knowledge.current_registry_event AS active USING (event_id)
+            WHERE job.failed_at IS NULL AND job.next_attempt_at <= statement_timestamp()
+            ORDER BY job.kind DESC LIMIT 1 FOR UPDATE OF job SKIP LOCKED
+            """));
+        if (job is null || !await connection.ExecuteScalarAsync<bool>(Command(
+                "SELECT pg_try_advisory_xact_lock(501794120947239668)")))
+            return false;
+
+        const string work = "registry_followup";
+        await transaction.SaveAsync(work, token);
+        try
+        {
+            if (job.Kind == "directory")
+                await connection.ExecuteAsync(Command("SELECT knowledge.request_legal_units(@Batch, NULL)", job));
+            else if (!await connection.ExecuteScalarAsync<bool>(Command(
+                "SELECT knowledge.recheck_registry_careers(@Batch)", job)) ||
+                !await connection.ExecuteScalarAsync<bool>(Command(
+                    "SELECT knowledge.request_registry_employers(@Batch, @EventId)", job)))
+                return false;
+
+            // Acceptance can advance during a recheck. Take the source lock only for settlement.
+            if (!await connection.ExecuteScalarAsync<bool>(Command(
+                    "SELECT true FROM ingestion.source WHERE key = 'lobbying' FOR SHARE SKIP LOCKED")) ||
+                await connection.ExecuteAsync(Command("""
+                    DELETE FROM knowledge.registry_followup AS job USING knowledge.current_registry_event AS active
+                    WHERE job.kind = @Kind AND job.event_id = @EventId AND job.event_id = active.event_id
+                    """, job)) != 1)
+                return false;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            await transaction.RollbackAsync(work, token);
+            var attempt = await connection.ExecuteScalarAsync<int>(Command("""
+                UPDATE knowledge.registry_followup AS job
+                SET attempts = attempts + 1,
+                    next_attempt_at = CASE attempts WHEN 0 THEN statement_timestamp() + interval '1 minute'
+                        WHEN 1 THEN statement_timestamp() + interval '5 minutes' ELSE next_attempt_at END,
+                    failed_at = CASE WHEN attempts = 2 THEN statement_timestamp() END
+                FROM knowledge.current_registry_event AS active
+                WHERE job.kind = @Kind AND job.event_id = @EventId AND job.event_id = active.event_id
+                RETURNING job.attempts
+                """, job));
+            logger.LogWarning("Échec du suivi {Kind} du registre, tentative {Attempt}/3 ({Failure})",
+                job.Kind, attempt, error is PostgresException pg ? pg.SqlState : error.GetType().Name);
+        }
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
+    private sealed record Pending(string Kind, Guid EventId, Guid Batch);
+}

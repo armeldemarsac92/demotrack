@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Dapper;
+using Demotrack.Ingestion;
 using Microsoft.AspNetCore.WebUtilities;
 using Npgsql;
 
@@ -65,9 +66,18 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             return entity is null ? Results.NotFound() : Results.Ok(entity);
         });
 
+        routes.MapGet("/legal-units/{siren}", async (string siren, CanonicalReads reads, CancellationToken token) =>
+        {
+            if (!EntrepriseConnector.IsSiren(siren))
+                return Results.BadRequest();
+
+            var match = await reads.LegalUnitAsync(null, siren, token);
+            return match is null ? Results.NotFound() : Results.Ok(match.LegalUnit);
+        });
+
         routes.MapGet("/entities/{id:guid}/legal-unit", async (Guid id, CanonicalReads reads, CancellationToken token) =>
         {
-            var match = await reads.LegalUnitAsync(id, token);
+            var match = await reads.LegalUnitAsync(id, null, token);
             return match is null ? Results.NotFound() : Results.Ok(match);
         });
 
@@ -958,19 +968,24 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         END
         """;
 
-    private async Task<OrganizationLegalUnit?> LegalUnitAsync(Guid id, CancellationToken token)
+    private async Task<OrganizationLegalUnit?> LegalUnitAsync(Guid? id, string? siren, CancellationToken token)
     {
+        var predicate = id is not null ? "reference.entity_id = @id" :
+            "reference.purpose = 'register' AND reference.registry_identifiers @> ARRAY['siren:' || @siren] AND reference.siren = @siren";
         await using var connection = await dataSource.OpenConnectionAsync(token);
         var matches = await connection.QueryAsync<LegalUnitRow, OrganizationIdentifierProof, OrganizationLegalUnit>(
-            new CommandDefinition("""
+            new CommandDefinition($"""
                 WITH candidate AS MATERIALIZED (
                     SELECT reference.* FROM knowledge.organization_siren AS reference
-                    WHERE reference.entity_id = @id
+                    WHERE {predicate}
                 )
                 SELECT unit.entity_id AS EntityId, unit.siren, unit.display_name AS Name,
                        unit.legal_form AS LegalForm, unit.activity_code AS ActivityCode,
                        unit.administrative_state AS AdministrativeState, unit.created_on::text AS CreatedOn, unit.closed_on::text AS ClosedOn,
-                       unit.headquarters_siret AS HeadquartersSiret, unit.observation_id AS EvidenceId,
+                       unit.headquarters_siret AS HeadquartersSiret,
+                       (SELECT coalesce(org.published_acronym, org.acronym)
+                        FROM ingestion.organization_observation org WHERE org.observation_id = unit.observation_id) AS Acronym,
+                       unit.observation_id AS EvidenceId,
                        unit.source, unit.revision, unit.external_id AS ObservationKey, unit.locator,
                        unit.producer, unit.document_key AS DocumentKey, unit.document_version AS DocumentVersion,
                        unit.document_url AS DocumentUrl, unit.document_sha256 AS DocumentSha256, unit.collected_at AS CollectedAt,
@@ -980,25 +995,39 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                        document.external_id AS DocumentKey, document.version AS DocumentVersion, document.url AS DocumentUrl,
                        document.sha256 AS DocumentSha256, document.collected_at AS CollectedAt,
                        evidence.document_references AS OtherReferences, detail.usage_name AS UsageName, entry.purpose AS Relation
-                """ + "\n" + VisibleLegalUnit + "\nLIMIT 2", new { id }, commandTimeout: 2, cancellationToken: token),
+                """ + "\n" + VisibleLegalUnit + "\nLIMIT 2", new { id, siren }, commandTimeout: 2, cancellationToken: token),
             (unit, proof) => new OrganizationLegalUnit(unit.ToEntry(), proof), splitOn: "OrganizationId");
         var rows = matches.AsList();
         return rows.Count == 1 ? rows[0] : null;
     }
 
     private sealed record LegalUnitRow(Guid EntityId, string Siren, string Name, string LegalForm, string? ActivityCode,
-        string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret,
+        string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret, string? Acronym,
         long EvidenceId, string Source, long Revision, string ObservationKey, string Locator, string Producer, string DocumentKey,
         string DocumentVersion, string DocumentUrl, string DocumentSha256, DateTime CollectedAt)
     {
         public LegalUnitEntry ToEntry() => new(EntityId, Siren, Name, LegalForm, ActivityCode, AdministrativeState,
-            CreatedOn, ClosedOn, HeadquartersSiret, new RegistrationProof(EvidenceId, Source, Revision, ObservationKey,
+            CreatedOn, ClosedOn, EntrepriseConnector.IsSiret(HeadquartersSiret) &&
+                HeadquartersSiret!.StartsWith(Siren, StringComparison.Ordinal) ? HeadquartersSiret : null, Acronym,
+            new RegistrationProof(EvidenceId, Source, Revision, ObservationKey,
                 Locator, Producer, DocumentKey, DocumentVersion, DocumentUrl, DocumentSha256, CollectedAt));
     }
 
     private sealed record LegalUnitEntry(Guid EntityId, string Siren, string Name, string LegalForm, string? ActivityCode,
-        string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret,
-        RegistrationProof Proof);
+        string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret, string? Acronym,
+        RegistrationProof Proof)
+    {
+        // Only a checked, publicly diffusible legal unit reaches this projection.
+        public string DiffusionStatus => "O";
+        public string? Sector => LegalForm switch
+        {
+        ['7', >= '1' and <= '4', _, _] or "4110" or "4120" or "4130" or "4140" or "4150" or "4160" => "public",
+            "9220" or "9230" or "9260" => "associative",
+            "3205" => "international",
+            "5415" or "5515" or "5615" => "mixed",
+            _ => null
+        };
+    }
 
     private sealed record RegistrationProof(long EvidenceId, string Source, long Revision, string ObservationKey,
         string Locator, string Producer, string DocumentKey, string DocumentVersion, string DocumentUrl, string DocumentSha256,

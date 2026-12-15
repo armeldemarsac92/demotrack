@@ -21,6 +21,12 @@ internal static class CanonicalHost
         var runApi = args is [] or ["api"];
         var verifyAgas = args is ["verify", SenatAgasConnector.Source];
         var importProofs = args is ["import", HatvpParliamentChecks.Source] or ["import", HatvpParliamentChecks.Source, _];
+        var collectLegalUnit = args is ["import", EntrepriseConnector.Source, _] or ["enrich", EntrepriseConnector.Source];
+        if (args is ["import" or "rebuild", EntrepriseConnector.Source, var siren] && !EntrepriseConnector.IsSiren(siren))
+        {
+            Console.Error.WriteLine("Indiquer un SIREN valide de neuf chiffres.");
+            return 2;
+        }
         var proofLimit = HatvpParliamentChecks.DefaultBatchSize;
         if (args is ["import", HatvpParliamentChecks.Source, var size] &&
             (!int.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out proofLimit) ||
@@ -45,10 +51,12 @@ internal static class CanonicalHost
             }
             amendmentYear = year;
         }
-        if (!runApi && importSource is null && (args is not (["migrate"] or ["enrich", HatvpConnector.Source] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
+        if (!runApi && importSource is null && !collectLegalUnit && (args is not (["migrate"] or ["enrich", HatvpConnector.Source]
+            or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["rebuild", EntrepriseConnector.Source, _]
+            or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import hatvp-parliament-proofs [1..96]|verify senat-agas|enrich hatvp|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -61,6 +69,8 @@ internal static class CanonicalHost
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
         if (importSource is not null)
             RegisterImports(builder.Services, [importSource]);
+        if (collectLegalUnit)
+            RegisterLegalUnits(builder.Services);
 
         var redis = builder.Configuration.GetConnectionString("Redis");
         if (runApi)
@@ -80,6 +90,8 @@ internal static class CanonicalHost
                 args[0] == "qualify-document", token);
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
+        if (collectLegalUnit)
+            return await RunLegalUnitCollectionAsync(args, app.Services.GetRequiredService<LegalUnitEnrichment>(), token);
         if (args is ["enrich", HatvpConnector.Source])
         {
             try
@@ -177,6 +189,30 @@ internal static class CanonicalHost
         catch (Exception error) when (!token.IsCancellationRequested)
         {
             Console.Error.WriteLine($"Demotrack canonical {HatvpParliamentChecks.Source} interrompu ({error.GetType().Name})");
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunLegalUnitCollectionAsync(string[] args, LegalUnitEnrichment enrichment,
+        CancellationToken token)
+    {
+        try
+        {
+            if (args is ["import", EntrepriseConnector.Source, var siren])
+            {
+                var result = await enrichment.ImportAsync(siren, token);
+                Console.WriteLine($"Demotrack canonical {EntrepriseConnector.Source} {result}");
+                return result is EntrepriseObservation.Found or EntrepriseObservation.Restricted or EntrepriseObservation.OutsideScope
+                    or EntrepriseObservation.NoResult or "withdrawn" or "superseded" ? 0 : 1;
+            }
+
+            var outcome = await enrichment.ProcessNextAsync(token);
+            Console.WriteLine($"Demotrack canonical {EntrepriseConnector.Source} {outcome ?? "empty"}");
+            return 0;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"Demotrack canonical {EntrepriseConnector.Source} interrompu ({error.GetType().Name}).");
             return 1;
         }
     }
@@ -287,6 +323,14 @@ internal static class CanonicalHost
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
 
+    internal static void RegisterLegalUnits(IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        RegisterSourceClient(services, EntrepriseConnector.Source);
+        services.TryAddSingleton<EntrepriseConnector>();
+        services.TryAddSingleton<LegalUnitEnrichment>();
+    }
+
     private static async Task<int> QualifyAsync(IServiceProvider services, bool raw, CancellationToken token)
     {
         var dataSource = services.GetRequiredService<NpgsqlDataSource>();
@@ -348,6 +392,25 @@ internal static class CanonicalHost
 
     private static async Task<int> RunCommandAsync(string[] args, NpgsqlDataSource dataSource, CancellationToken token)
     {
+        if (args is ["retry-registry-followup", var kind])
+        {
+            if (await RegistryFollowup.RetryAsync(dataSource, kind, token))
+            {
+                Console.WriteLine($"Suivi du registre {kind} remis en attente.");
+                return 0;
+            }
+
+            Console.Error.WriteLine("Aucun suivi en échec pour la révision active du registre.");
+            return 1;
+        }
+
+        if (args is ["rebuild", EntrepriseConnector.Source, var siren])
+        {
+            var rebuilt = await new IdentityProjection(dataSource).RebuildLegalUnitAsync(siren, token);
+            Console.WriteLine(rebuilt ? "Projection juridique reconstruite." : "Aucune édition du registre à reconstruire.");
+            return rebuilt ? 0 : 1;
+        }
+
         if (args is ["rebuild", HatvpParliamentChecks.Source])
         {
             await HatvpParliamentChecks.RecheckAsync(dataSource, "rebuild_repair", token);

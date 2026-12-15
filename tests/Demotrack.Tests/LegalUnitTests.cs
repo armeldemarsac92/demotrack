@@ -42,7 +42,7 @@ public sealed class LegalUnitTests
                 if (scope.Length > 0)
                     await db.ExecuteAsync("""
                         INSERT INTO ingestion.legal_unit_observation (batch_id, siren, outcome, legal_form, administrative_state)
-                        VALUES (@batch, @scope, 'checked', '5710', 'A')
+                        VALUES (@batch, @scope, 'checked', '7210', 'A')
                         """, new { batch, scope }, tx);
                 await tx.CommitAsync();
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, source, edition.Revision), default);
@@ -89,7 +89,13 @@ public sealed class LegalUnitTests
             Assert.Equal(alias, hit.GetProperty("id").GetGuid());
             Assert.Equal("entreprises", hit.GetProperty("matchedFacts")[0].GetProperty("source").GetString());
 
+            const string direct = "/api/canonical/legal-units/";
+            Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync(direct + "123456781")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(direct + other)).StatusCode);
+            var record = await http.GetFromJsonAsync<JsonElement>(direct + siren);
+            Assert.Equal("public", record.GetProperty("sector").GetString());
             var registered = await http.GetFromJsonAsync<JsonElement>(Path(service));
+            Assert.Equal(record.GetRawText(), registered.GetProperty("legalUnit").GetRawText());
             Assert.Equal(unit, registered.GetProperty("legalUnit").GetProperty("entityId").GetGuid());
             Assert.Equal(service, registered.GetProperty("identifierProof").GetProperty("organizationId").GetGuid());
             Assert.Equal("registration", registered.GetProperty("identifierProof").GetProperty("relation").GetString());
@@ -116,6 +122,7 @@ public sealed class LegalUnitTests
                     "Autre unité", "legal_unit", "unknown", null, [], [$"siren:{other}"], null, SirenEvidence.Register));
             var nextUnit = await Register(2, other);
             Assert.Equal(2, await ActiveRegisters(other));
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(direct + other)).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.organization_registration"));
             var conflict = await http.GetFromJsonAsync<JsonElement>(neighbors);
@@ -146,6 +153,7 @@ public sealed class LegalUnitTests
             await projection.RebuildAsync("dila", default);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(unit))).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(direct + siren)).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(registerProof)).StatusCode);
             Assert.Empty((await http.GetFromJsonAsync<JsonElement>(search)).GetProperty("items").EnumerateArray());
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/api/canonical/entities/{unit}")).StatusCode);

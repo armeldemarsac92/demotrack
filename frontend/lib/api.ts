@@ -2,6 +2,7 @@ import { cache } from "react";
 
 export type Kind = "organization" | "person";
 export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional";
+export type OrganizationSector = "public" | "associative" | "international" | "mixed";
 type DatePrecision = "year" | "month" | "day" | "second";
 
 export type Entity = {
@@ -88,7 +89,7 @@ export type Organization = Entity & {
     name: string;
     activityCode?: string | null;
     legalForm: string;
-    organizationSector?: "public" | "associative" | "international" | "mixed" | null;
+    organizationSector?: OrganizationSector | null;
     administrativeStatus: string;
     createdAt?: string | null;
     closedAt?: string | null;
@@ -111,6 +112,9 @@ type ParliamentaryFact = {
 
 export type CanonicalEntity = Entity & {
   sourceId: string;
+  source: string;
+  revision: number;
+  observationKey: string;
   declaredProfessions?: ParliamentaryFact[];
   parliamentaryMandates?: (ParliamentaryFact & { chamberId: string })[];
   producer: string;

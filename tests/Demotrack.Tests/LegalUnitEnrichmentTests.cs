@@ -5,6 +5,7 @@ using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
@@ -31,10 +32,19 @@ public sealed class LegalUnitEnrichmentTests
                     result.Revision), default);
             }
 
+            Assert.Equal("unattested", await worker.ImportAsync(Siren, default));
             await Publish(Attestation("dila"));
             await Publish(Attestation("lobbying"));
+            Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            Assert.False(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.enrichment_request"));
-            Assert.Equal("checked", await worker.ProcessNextAsync(default));
+            // The operator can reopen a spent retry budget without resetting a live lease.
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET attempts = 6, next_attempt_at = NULL, outcome = 'provider-error'
+                """);
+            Assert.Equal("checked", await worker.ImportAsync(Siren, default));
+            Assert.Equal("checked", await worker.ImportAsync(Siren, default));
             Assert.Null(await worker.ProcessNextAsync(default));
             var message = await db.QuerySingleAsync<ObservationBatchAccepted>("""
                 SELECT event_id AS "EventId", import_id AS "ImportId", source AS "Source", revision AS "Revision",
@@ -60,6 +70,36 @@ public sealed class LegalUnitEnrichmentTests
             Assert.Equal("superseded", await db.QuerySingleAsync<string>("SELECT state FROM knowledge.identity_candidate"));
             Assert.True(await projection.RebuildAsync("entreprises", default));
             Assert.Null(await worker.ProcessNextAsync(default));
+        });
+
+    [PostgreSqlFact]
+    public Task SeulLeSuiviEnEchecDeLEditionCourantePeutReprendre() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var registry = Attestation("lobbying");
+            var first = await store.AcceptAsync(registry, default);
+            var original = ObservationBatchAccepted.Create(first.BatchId!.Value, registry.Source, first.Revision);
+            await projection.ProjectAsync(original, default);
+            Assert.Empty(await db.QueryAsync("SELECT FROM knowledge.enrichment_request"));
+            Assert.Equal(2, await db.ExecuteAsync("""
+                UPDATE knowledge.registry_followup SET attempts = 3, failed_at = now() WHERE event_id = @EventId
+                """, original));
+            Assert.True(await RegistryFollowup.RetryAsync(dataSource, "directory", default));
+            Assert.False(await RegistryFollowup.RetryAsync(dataSource, "directory", default));
+
+            var next = await store.AcceptAsync(registry with { Document = registry.Document with { Version = "2" } }, default);
+            Assert.False(await RegistryFollowup.RetryAsync(dataSource, "careers", default));
+            Assert.False(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            var current = ObservationBatchAccepted.Create(next.BatchId!.Value, registry.Source, next.Revision);
+            await projection.ProjectAsync(current, default);
+            await projection.ProjectAsync(original, default);
+            Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            Assert.Equal(current.EventId, await db.QuerySingleAsync<Guid>(
+                "SELECT admission_event_id FROM knowledge.enrichment_request"));
+            Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            Assert.Empty(await db.QueryAsync("SELECT FROM knowledge.registry_followup"));
         });
 
     [PostgreSqlFact]

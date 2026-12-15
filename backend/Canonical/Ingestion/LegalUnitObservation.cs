@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Dapper;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -19,13 +20,15 @@ internal static class LegalUnitObservation
             observedAt, PublishedOn: null, proof.Sha256, ProviderUpdatedAt: observedAt);
 
         var company = result.Outcome == EntrepriseObservation.Found ? result.Company : null;
+        var acronym = company?.Sigle is { } sigle && Regex.IsMatch(sigle, @"\A[A-Z][A-Z0-9]{1,11}\z")
+            ? sigle : null;
         var key = $"entreprises:siren:{result.Siren}";
         var evidence = new ObservationEvidence(key, EntrepriseRecord.Locator, "official_record",
             DateOnly.FromDateTime(observedAt.UtcDateTime), [], IsPublic: company is not null, SourceRecordId: key);
         var observation = company is null
             ? new OrganizationObservation(evidence, key, proof.Title, "unknown", "unknown", null, [], [])
             : new OrganizationObservation(evidence, key, company.Denomination, "legal_unit", "unknown", null, [],
-                [$"siren:{result.Siren}"], SirenEvidence: SirenEvidence.Register);
+                [$"siren:{result.Siren}"], SirenEvidence: SirenEvidence.Register, Acronym: acronym);
         var snapshot = new ObservationSnapshot(EntrepriseConnector.Source, document, [observation], Received: 1,
             Rejected: 0, NoMinimumCoverage);
 

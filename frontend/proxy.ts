@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { fetchApi, isCanonicalEntityId, readCareer, readEntitySegment } from "@/lib/api";
+import { organizationSiren, readLegalUnitProfile } from "@/lib/canonical-legal-units";
 import { ballotEndpoint, isVoteSource } from "@/lib/canonical-parliament";
 import { invalidSelection, readSearchOrganization } from "@/lib/canonical-search";
 import { readProfileEntity } from "@/lib/profile-reads";
@@ -30,7 +31,9 @@ export async function proxy(request: NextRequest) {
     } else {
       if (!id) return NextResponse.next();
       const kind = section === "personnes" ? "person" : "organization";
-      missing = (await readProfileEntity(id, kind).catch(() => undefined)) === null;
+      const siren = kind === "organization" && !subpage && organizationSiren(id);
+      missing = siren ? (await readLegalUnitProfile(siren).catch(() => undefined)) === null
+        : (await readProfileEntity(id, kind).catch(() => undefined)) === null;
     }
   }
 
