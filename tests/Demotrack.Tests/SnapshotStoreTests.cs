@@ -28,7 +28,7 @@ public sealed class SnapshotStoreTests
         {
             var token = CancellationToken.None;
             var store = new SnapshotStore(dataSource);
-            var first = Edition(1, 'a');
+            var first = Edition(1, 'a', "piece-1");
             var accepted = await store.AcceptAsync(first, token);
             Assert.Equal("accepted", accepted.Outcome);
             Assert.Equal(1, accepted.Revision);
@@ -47,7 +47,7 @@ public sealed class SnapshotStoreTests
                 WHERE office.batch_id = @BatchId AND person.family_name = 'Exemple' AND org.display_name = 'Service'
                 """, new { accepted.BatchId }));
 
-            var next = Edition(2, 'b');
+            var next = Edition(2, 'b', "piece-2");
             var position = Assert.IsType<PositionObservation>(next.Observations[^1]);
             var duplicate = position with { Evidence = position.Evidence with { SourceRecordId = "removed" } };
             await db.ExecuteAsync("INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES ('directory', 'observation', 'removed')");
@@ -63,6 +63,8 @@ public sealed class SnapshotStoreTests
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document"));
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
             Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.observation"));
+            Assert.Equal(("document", "piece-1"), await db.QuerySingleAsync<(string, string)>(
+                "SELECT scope, external_id FROM ingestion.observation_withdrawal_key"));
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
             Assert.Equal(expected, await db.QuerySingleAsync<ObservationBatchAccepted>("""
                 SELECT event_id AS "EventId", import_id AS "ImportId", source AS "Source",
@@ -1272,7 +1274,7 @@ public sealed class SnapshotStoreTests
         return app;
     }
 
-    private static ObservationSnapshot Edition(int day, char digest)
+    private static ObservationSnapshot Edition(int day, char digest, string? documentKey = null)
     {
         var date = new DateOnly(2026, 1, day);
         var document = new ObservationDocument("directory", $"edition-{day}", "Test", "Annuaire",
@@ -1282,7 +1284,8 @@ public sealed class SnapshotStoreTests
             [
                 new PersonObservation(Evidence("person"), "p", "Camille", "Exemple"),
                 new OrganizationObservation(Evidence("office"), "o", "Service", "administrative_service", "public", null, [], []),
-                new PositionObservation(Evidence("role"), "p", "o", "Direction", "administrative_assignment", "observed_current")
+                new PositionObservation(Evidence("role") with { DocumentAliases = documentKey is null ? null : [documentKey] },
+                    "p", "o", "Direction", "administrative_assignment", "observed_current")
             ], 1, 0, new Dictionary<string, int> { ["position"] = 1 });
     }
 }
