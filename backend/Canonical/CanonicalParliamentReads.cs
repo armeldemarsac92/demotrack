@@ -12,35 +12,35 @@ internal static class CanonicalParliamentReads
         routes.MapGet("/ballots", async (string? source, long? after, string? edition, int? limit,
             NpgsqlDataSource dataSource, CancellationToken token) =>
         {
-            if (source is not (null or AssembleeVotes.Source) || !ValidCursor(after, edition, limit))
+            if (source is not (null or AssembleeVotes.Source or SenatVotes.Source) || !ValidCursor(after, edition, limit))
                 return Results.BadRequest();
 
             var size = limit ?? 25;
             var (scope, rows) = await ReadPageAsync<BallotRow>(dataSource, BrowseBallots,
-                new { after = after ?? 0, edition, limit = size + 1 }, nameof(BallotRow.EvidenceId), token);
+                new { source, after = after ?? 0, edition, limit = size + 1 }, nameof(BallotRow.EvidenceId), token);
             return PageResult(scope, rows, size, row => (long?)row.EvidenceId);
         });
 
         routes.MapGet("/ballots/{source}/{id}", async (string source, string id, NpgsqlDataSource dataSource,
             CancellationToken token) =>
         {
-            if (source != AssembleeVotes.Source || id.Contains('\0'))
+            if (source is not (AssembleeVotes.Source or SenatVotes.Source) || id.Contains('\0'))
                 return Results.BadRequest();
 
-            var rows = await CanonicalDirectoryReads.ReadRowsAsync<BallotRow>(dataSource, BallotDetail, new { id }, token);
+            var rows = await CanonicalDirectoryReads.ReadRowsAsync<BallotRow>(dataSource, BallotDetail, new { source, id }, token);
             return rows.Count == 0 ? Results.NotFound() : Results.Ok(rows[0]);
         });
 
         routes.MapGet("/ballots/{source}/{id}/votes", async (string source, string id, string? after, string? edition,
             int? limit, NpgsqlDataSource dataSource, CancellationToken token) =>
         {
-            if (source != AssembleeVotes.Source || id.Contains('\0') || after?.Contains('\0') == true || limit is < 1 or > 100
+            if (source is not (AssembleeVotes.Source or SenatVotes.Source) || id.Contains('\0') || after?.Contains('\0') == true || limit is < 1 or > 100
                 || (after is not null && string.IsNullOrEmpty(edition)))
                 return Results.BadRequest();
 
             var size = limit ?? 25;
             var (scope, rows) = await ReadPageAsync<VoteRow>(dataSource, BallotVotes,
-                new { id, after, edition, limit = size + 1 }, nameof(VoteRow.BallotId), token);
+                new { source, id, after, edition, limit = size + 1 }, nameof(VoteRow.BallotId), token);
             return PageResult(scope, rows, size, row => row.ActorKey);
         });
 
@@ -86,15 +86,18 @@ internal static class CanonicalParliamentReads
 
     private const string ActiveEditions = """
         WITH revisions AS MATERIALIZED (
-            SELECT known.source, known.marker, coalesce(accepted.revision, 0) AS accepted,
+            SELECT known.source, known.marker, known.publication, coalesce(accepted.revision, 0) AS accepted,
                    coalesce(published.revision, 0) AS published
-            FROM (VALUES ('assemblee-votes', 'a'), ('assemblee', 'c'), ('assemblee-archives', 'r')) AS known(source, marker)
+            FROM (VALUES ('assemblee-votes', 'a', 'assemblee-votes'), ('assemblee', 'c', 'assemblee-votes'),
+                         ('assemblee-archives', 'r', 'assemblee-votes'), ('senat-votes', 's', 'senat-votes'),
+                         ('senat', 't', 'senat-votes')) AS known(source, marker, publication)
             LEFT JOIN ingestion.source AS accepted ON accepted.key = known.source
             LEFT JOIN knowledge.source_projection AS published ON published.source = known.source
+            WHERE @source::text IS NULL OR known.publication = @source
         ), active_batch AS MATERIALIZED (
             SELECT batch.id, batch.source, batch.revision FROM revisions AS current
             JOIN ingestion.batch AS batch ON (batch.source, batch.revision) = (current.source, current.published)
-            WHERE current.source = 'assemblee-votes' AND current.accepted = current.published
+            WHERE current.source = current.publication AND current.accepted = current.published
         )
         """;
 
@@ -103,7 +106,7 @@ internal static class CanonicalParliamentReads
             SELECT string_agg(marker || accepted::text || '-' || published::text, '.' ORDER BY marker) || '.' || (
                 SELECT md5(coalesce(string_agg(jsonb_build_array(source, scope, external_id)::text, ','
                     ORDER BY source, scope, external_id), ''))
-                FROM ingestion.withdrawal WHERE source IN ('assemblee-votes', 'assemblee', 'assemblee-archives')
+                FROM ingestion.withdrawal WHERE source IN (SELECT source FROM revisions)
             ) AS edition FROM revisions
         )
         """;
@@ -119,7 +122,7 @@ internal static class CanonicalParliamentReads
 
         SELECT ballot.observation_id AS EvidenceId, ballot.source, ballot.revision, ballot.external_id AS ObservationKey,
                ballot.ballot_number AS BallotNumber, ballot.title, ballot.held_on::text AS HeldOn, ballot.result, ballot.locator,
-               'published_result' AS ResultBasis, document.producer, document.title AS Document, document.url AS DocumentUrl,
+               CASE WHEN ballot.source = 'senat-votes' THEN 'calculated_from_published_tally' ELSE 'published_result' END AS ResultBasis, document.producer, document.title AS Document, document.url AS DocumentUrl,
                document.external_id AS DocumentKey, document.version AS DocumentVersion,
                document.sha256 AS DocumentSha256, document.provider_updated_at AS DocumentUpdatedAt, document.license,
                (SELECT edition FROM publication) AS Edition
@@ -140,6 +143,7 @@ internal static class CanonicalParliamentReads
                 WHERE candidate.batch_id = active.id AND candidate.observation_id > @after
                 ORDER BY candidate.observation_id LIMIT @limit
             ) AS visible
+            ORDER BY visible.observation_id LIMIT @limit
         ), items AS (
         """ + BallotProof + """
         )
@@ -166,11 +170,11 @@ internal static class CanonicalParliamentReads
     // carry the key, use the current proof if the published identity decisions agree on the holder.
     private const string People = """
         , people AS MATERIALIZED (
-            SELECT key.actor_key, person.entity_id, person.source, person.observation_id, person.document_id, person.anchor_id, person.display_name
+            SELECT key.actor_key, person.entity_id, person.source, person.observation_id, person.document_id, person.anchor_id, person.display_name, person.publication
             FROM actor_keys AS key
             CROSS JOIN LATERAL (
                 SELECT * FROM (
-                    SELECT visible.entity_id, visible.source, visible.observation_id, visible.document_id, visible.display_name,
+                    SELECT visible.entity_id, visible.source, visible.observation_id, visible.document_id, visible.display_name, current.publication,
                            resolved.entity_id AS anchor_id, min(resolved.entity_id::text) OVER () AS first_anchor,
                            max(resolved.entity_id::text) OVER () AS last_anchor
                     FROM knowledge.identity AS registered
@@ -180,9 +184,11 @@ internal static class CanonicalParliamentReads
                     JOIN revisions AS current ON (current.source, current.published) = (visible.source, visible.revision)
                         AND current.accepted = current.published
                     JOIN ingestion.person_observation AS proof ON proof.observation_id = visible.observation_id
-                        AND proof.identifier_authority = 'assemblee' AND proof.source_entity_id = key.actor_key
+                        AND proof.source_entity_id = key.actor_key
+                        AND (proof.identifier_authority = 'assemblee' OR
+                            (visible.source = 'senat' AND key.actor_key ~ '^senat:person:[A-Za-z0-9]{6}$'))
                     CROSS JOIN LATERAL read_model.resolve_public_graph_node(visible.entity_id) AS resolved
-                    WHERE registered.source IN ('assemblee', 'assemblee-archives') AND registered.kind = 'person'
+                    WHERE registered.source IN ('assemblee', 'assemblee-archives', 'senat') AND registered.kind = 'person'
                       AND registered.source_entity_id = key.actor_key AND resolved.kind = 'person'
                 ) AS candidate
                 WHERE candidate.first_anchor = candidate.last_anchor
@@ -195,7 +201,7 @@ internal static class CanonicalParliamentReads
         , items AS (
             SELECT ballot.observation_id AS BallotId, ballot.source, ballot.revision, ballot.external_id AS BallotKey,
                    ballot.ballot_number AS BallotNumber, ballot.title, ballot.held_on::text AS HeldOn, ballot.result,
-                   'published_result' AS ResultBasis, ballot.locator AS BallotLocator, vote.external_id AS ObservationKey,
+                   CASE WHEN ballot.source = 'senat-votes' THEN 'calculated_from_published_tally' ELSE 'published_result' END AS ResultBasis, ballot.locator AS BallotLocator, vote.external_id AS ObservationKey,
                    vote.actor_key AS ActorKey, person.entity_id AS PersonId, person.source AS PersonSource,
                    person.observation_id AS PersonEvidenceId, person.display_name AS PersonName, vote.position, vote.mandate_id AS MandateId,
                    vote.by_delegation AS ByDelegation, vote.delegator_key AS DelegatorKey, vote.source_status AS SourceStatus,
@@ -207,7 +213,7 @@ internal static class CanonicalParliamentReads
                    ingestion.legacy_public_document_key(actor.source, actor.external_id, actor.version, actor.sha256) AS ActorDocumentId
             FROM page AS vote JOIN ballot ON ballot.observation_id = vote.ballot_id
             JOIN ingestion.document AS document ON document.id = ballot.document_id
-            LEFT JOIN people AS person ON person.actor_key = vote.actor_key
+            LEFT JOIN people AS person ON (person.publication, person.actor_key) = (ballot.source, vote.actor_key)
             LEFT JOIN ingestion.document AS actor ON actor.id = person.document_id
         )
         """;
@@ -248,7 +254,7 @@ internal static class CanonicalParliamentReads
             CROSS JOIN LATERAL read_model.graph_incidence(anchor.entity_id, 'person', 0) AS incidence
             CROSS JOIN LATERAL unnest(incidence.members) AS member(id)
             JOIN knowledge.identity AS registered ON registered.id = member.id
-            WHERE registered.kind = 'person' AND registered.source IN ('assemblee', 'assemblee-archives')
+            WHERE registered.kind = 'person' AND registered.source IN ('assemblee', 'assemblee-archives', 'senat')
         )
         """;
 
@@ -261,7 +267,7 @@ internal static class CanonicalParliamentReads
     // Rank the indexed keys for this actor before looking up visibility in the public view.
     private const string DateCandidates = """
         SELECT visible.*, ordered.held_on, ordered.ballot_key FROM (
-            SELECT candidate.ballot_id, ballot.held_on, proof.external_id COLLATE "C" AS ballot_key
+            SELECT candidate.ballot_id, ballot.held_on, (active.source || ':' || proof.external_id) COLLATE "C" AS ballot_key
             FROM ingestion.parliament_vote_observation AS candidate
             JOIN ingestion.parliament_ballot_observation AS ballot ON (ballot.batch_id, ballot.observation_id) = (active.id, candidate.ballot_id)
             JOIN ingestion.observation AS proof ON proof.id = candidate.ballot_id
@@ -278,17 +284,17 @@ internal static class CanonicalParliamentReads
     private static string PersonVotes(bool numberedByDate, bool identifyBySource) => ActiveEditions + Edition + PersonScope +
         (identifyBySource ? " registered.source_entity_id = @sourceId " : " registered.id = @id ") + PersonKeys + People + """
         , person_publication AS (
-            SELECT edition || '.' || (
-                SELECT md5(coalesce(string_agg(jsonb_build_array(actor_key, anchor_id, observation_id)::text, ',' ORDER BY actor_key), ''))
+            SELECT md5(edition || '.' || (
+                SELECT coalesce(string_agg(jsonb_build_array(actor_key, anchor_id, observation_id)::text, ',' ORDER BY actor_key), '')
                 FROM people
-            ) AS edition FROM publication
+            )) AS edition FROM publication
         ), edition_scope AS MATERIALIZED (
             SELECT edition, @edition::text IS NULL OR edition = @edition AS matches FROM person_publication
         ), page AS MATERIALIZED (
             SELECT * FROM (
                 SELECT DISTINCT ON (vote.ballot_id) vote.*
                 FROM edition_scope AS request JOIN active_batch AS active ON request.matches
-                JOIN entity_scope AS anchor ON true JOIN people AS person ON person.anchor_id = anchor.entity_id
+                JOIN entity_scope AS anchor ON true JOIN people AS person ON person.anchor_id = anchor.entity_id AND person.publication = active.source
                 CROSS JOIN LATERAL (
         """ + (numberedByDate ? DateCandidates : CursorCandidates) + """
                 ) AS vote
@@ -307,14 +313,14 @@ internal static class CanonicalParliamentReads
 
         SELECT request.edition, request.matches, EXISTS (SELECT FROM entity_scope) AS ResourceExists, item.*
         FROM edition_scope AS request LEFT JOIN items AS item ON true ORDER BY
-        """ + (numberedByDate ? " item.HeldOn DESC, item.BallotKey COLLATE \"C\"" : " item.BallotId");
+        """ + (numberedByDate ? " item.HeldOn DESC, (item.Source || ':' || item.BallotKey) COLLATE \"C\"" : " item.BallotId");
 
     private static Task<(PageScope Scope, List<VoteRow> Rows)> ReadPersonVotesAsync(NpgsqlDataSource dataSource, Guid? id,
         string? sourceId, long after, string? edition, int page, int size, bool numberedByDate, CancellationToken token)
     {
         var skip = (page - 1) * size;
         return ReadPageAsync<VoteRow>(dataSource, PersonVotes(numberedByDate, id is null),
-            new { id, sourceId, after, edition, skip, limit = size + 1, window = skip + size + 1 }, nameof(VoteRow.BallotId), token);
+            new { source = (string?)null, id, sourceId, after, edition, skip, limit = size + 1, window = skip + size + 1 }, nameof(VoteRow.BallotId), token);
     }
 
     private static async Task<(PageScope Scope, List<T> Rows)> ReadPageAsync<T>(NpgsqlDataSource dataSource, string sql,
@@ -368,7 +374,8 @@ internal static class CanonicalParliamentReads
             {
                 id = vote.DocumentId, vote.Producer, dataset = vote.Document, externalId = vote.BallotKey,
                 url = vote.DocumentUrl, title = vote.Document, collectedAt = vote.DocumentCollectedAt,
-                publishedAt = vote.DocumentPublishedAt, updatedAt = vote.DocumentUpdatedAt, filename = vote.DocumentUrl[(vote.DocumentUrl.LastIndexOf('/') + 1)..],
+                publishedAt = vote.Source == SenatVotes.Source ? vote.DocumentUpdatedAt?.ToString("O") : vote.DocumentPublishedAt,
+                updatedAt = vote.DocumentUpdatedAt, filename = vote.DocumentVersion.Split(':', 2)[0],
                 vote.License, sha256 = vote.DocumentSha256, connector = vote.Source, imported = true,
                 vote.Locator, nature = "parliamentary-record", vote.ByDelegation, delegatorId, vote.SourceStatus,
                 positionReasonCode = vote.ReasonCode

@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import { CursorPagination, Empty, Pagination } from "@/components/directory";
 import { VotePageRestart, VotePosition } from "@/components/parliament-votes";
 import { entityPath, getApi, isCanonicalEntityId, readEntitySegment, readPage, type Paged, type Query, type Vote, withQuery } from "@/lib/api";
-import { canonicalVote, hasVoteCursor, incompleteVoteLink, isVoteSource, readParliamentVotes, readVoteProfile, voteChambers } from "@/lib/canonical-parliament";
+import { canonicalVote, hasVoteCursor, incompleteVoteLink, isVoteSource, readParliamentVotes, voteChambers } from "@/lib/canonical-parliament";
 import { formatDate } from "@/lib/format";
-import { legacyProfileEndpoint } from "@/lib/profile-reads";
+import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
 
@@ -14,7 +14,7 @@ export const metadata = { title: "Votes nominatifs" };
 export default async function VotesPage({ params, searchParams }: Props) {
   const id = readEntitySegment((await params).id);
   if (!id) notFound();
-  const profile = await readVoteProfile(id);
+  const profile = await readProfileEntity(id, "person", "canonical");
   if (!profile) notFound();
   const person = profile.canonical ?? profile.legacy;
   const profilePath = entityPath({ id, kind: "person" });

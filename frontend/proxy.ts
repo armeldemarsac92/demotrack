@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { fetchApi, readCareer, readEntitySegment } from "@/lib/api";
-import { ballotEndpoint, isVoteSource, readVoteProfile } from "@/lib/canonical-parliament";
+import { ballotEndpoint, isVoteSource } from "@/lib/canonical-parliament";
 import { invalidSelection, readSearchOrganization } from "@/lib/canonical-search";
 import { readProfileEntity } from "@/lib/profile-reads";
 import { readSourceSegment } from "@/lib/source-evidence";
@@ -25,7 +25,7 @@ export async function proxy(request: NextRequest) {
   } else {
     const id = readEntitySegment(segment);
     if (subpage === "votes") {
-      missing = !id || (await readVoteProfile(id).catch(() => undefined)) === null;
+      missing = !id || (await readProfileEntity(id, "person", "canonical").catch(() => undefined)) === null;
     } else {
       if (!id) return NextResponse.next();
       const kind = section === "personnes" ? "person" : "organization";

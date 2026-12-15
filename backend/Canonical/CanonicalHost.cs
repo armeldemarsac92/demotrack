@@ -16,19 +16,20 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
-        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource or SenatConnector.Source or AssembleeVotes.Source]
+        var importSource = args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
+            or SenatConnector.Source or AssembleeVotes.Source or SenatVotes.Source]
             ? args[1] : null;
         if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat|assemblee-votes>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat|assemblee-votes|senat-votes>|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
         var builder = WebApplication.CreateBuilder();
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
         if (importSource is not null)
-            RegisterImport(builder.Services, importSource);
+            RegisterImports(builder.Services, [importSource]);
 
         var redis = builder.Configuration.GetConnectionString("Redis");
         if (runApi)
@@ -101,37 +102,55 @@ internal static class CanonicalHost
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
                 await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
             AssembleeVotes.Source => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
-                services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token),
+                source, services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token),
             SenatConnector.Source => await services.GetRequiredService<SenatObservations>().ImportAsync(token),
+            SenatVotes.Source => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
+                source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token),
             _ => throw new ArgumentOutOfRangeException(nameof(source))
         };
 
-    internal static void RegisterImport(IServiceCollection services, string source)
+    internal static void RegisterImports(IServiceCollection services, IEnumerable<string> sources)
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<SnapshotStore>();
-        RegisterSourceClient(services, source == AssembleeVotes.Source ? AssembleeConnector.Source : source);
-        switch (source)
+        var clients = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var source in sources)
         {
-            case DilaConnector.Source:
-                services.AddSingleton<DilaConnector>();
-                services.AddSingleton<DilaObservations>();
-                break;
-            case SenatConnector.Source:
-                services.AddSingleton<SenatConnector>();
-                services.AddSingleton<SenatObservations>();
-                break;
-            case AssembleeVotes.Source:
-                services.TryAddSingleton<AssembleeConnector>();
-                services.AddSingleton<AssembleeVotes>();
-                break;
-            case AssembleeConnector.Source:
-            case AssembleeConnector.ArchiveSource:
-                services.TryAddSingleton<AssembleeConnector>();
-                services.TryAddSingleton<AssembleeObservations>();
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(source));
+            var client = source switch
+            {
+                AssembleeVotes.Source => AssembleeConnector.Source,
+                SenatVotes.Source => SenatConnector.Source,
+                _ => source
+            };
+            if (clients.Add(client))
+                RegisterSourceClient(services, client);
+
+            switch (source)
+            {
+                case DilaConnector.Source:
+                    services.AddSingleton<DilaConnector>();
+                    services.AddSingleton<DilaObservations>();
+                    break;
+                case SenatConnector.Source:
+                    services.TryAddSingleton<SenatConnector>();
+                    services.AddSingleton<SenatObservations>();
+                    break;
+                case SenatVotes.Source:
+                    services.TryAddSingleton<SenatConnector>();
+                    services.AddSingleton<SenatVotes>();
+                    break;
+                case AssembleeVotes.Source:
+                    services.TryAddSingleton<AssembleeConnector>();
+                    services.AddSingleton<AssembleeVotes>();
+                    break;
+                case AssembleeConnector.Source:
+                case AssembleeConnector.ArchiveSource:
+                    services.TryAddSingleton<AssembleeConnector>();
+                    services.TryAddSingleton<AssembleeObservations>();
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(sources), source, "Source d’import inconnue.");
+            }
         }
     }
 

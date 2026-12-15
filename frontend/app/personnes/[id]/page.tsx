@@ -46,15 +46,11 @@ export default async function PersonPage({ params, searchParams }: Props) {
   if (result.canonical) {
     const person = result.canonical;
     const path = entityPath(person);
-    const parliamentaryIds = [person.sourceId, ...(person.parliamentaryMandates ?? []).map((mandate) => mandate.sourceId)];
-    const senateId = parliamentaryIds.find((sourceId) => sourceId.startsWith("senat:person:"));
-    const votePath = senateId && !parliamentaryIds.some((sourceId) => sourceId.startsWith("assemblee:person:"))
-      ? entityPath({ id: senateId, kind: "person" }) : path;
     return (
       <div className="frame standard-page">
         <ProfileHeader entity={person} />
         <nav className="filters" aria-label="Activité parlementaire">
-          <Link className="filter" href={`${votePath}/votes`} prefetch={false}>Votes nominatifs</Link>
+          <Link className="filter" href={`${path}/votes`} prefetch={false}>Votes nominatifs</Link>
         </nav>
         <div className="profile-columns">
           <section className="profile-section profile-primary">

@@ -78,13 +78,13 @@ internal static class CanonicalWorker
                 new(AssembleeConnector.ArchiveSource,
                     AssembleeObservations.ArchiveVersion(Path.GetFileName(AssembleeConnector.ArchiveUrl)), TimeSpan.FromDays(7)),
                 new(AssembleeVotes.Source, Path.GetFileName(AssembleeConnector.VotesUrl) + ":", TimeSpan.FromHours(12)),
-                new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12))
+                new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12)),
+                new(SenatVotes.Source, "dosleg.sql:", TimeSpan.FromHours(12))
             ];
             var enabled = schedules.Where(schedule => worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}", true)).ToArray();
-            foreach (var schedule in enabled)
-                CanonicalHost.RegisterImport(worker.Services, schedule.Source);
             if (enabled.Length > 0)
             {
+                CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
                 worker.Services.AddSingleton(enabled);
                 worker.Services.AddHostedService<SnapshotCollection>();
             }

@@ -16,7 +16,7 @@ export function VotePosition({ vote, children }: { vote: Vote; children: React.R
       {children}
       {vote.mandateId && <p>Mandat publié · {vote.mandateId}</p>}
       {vote.sourceStatus && <p>Statut publié · {vote.sourceStatus}</p>}
-      {vote.delegatorId && <p>Identifiant de la personne délégante · {vote.delegatorId}</p>}
+      {vote.delegatorId && <p>Matricule de la personne délégante · {vote.delegatorId}</p>}
       {vote.positionReasonCode && <p>Code publié pour la position · {vote.positionReasonCode}</p>}
       <EvidenceList sources={vote.sources} />
     </>

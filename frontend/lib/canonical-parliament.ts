@@ -1,6 +1,5 @@
 import { fetchApi, isEntityId, readPage, readParam, withQuery, type Evidence, type Query, type Vote } from "@/lib/api";
 import { canonicalCursor } from "@/lib/canonical-graph";
-import { readProfileEntity } from "@/lib/profile-reads";
 
 export const voteChambers = { "assemblee-votes": "Assemblée nationale", "senat-votes": "Sénat" };
 export type VoteSource = keyof typeof voteChambers;
@@ -69,10 +68,6 @@ export function ballotEndpoint(source: VoteSource, id: string) {
   return `/api/canonical/ballots/${source}/${encodeURIComponent(id)}`;
 }
 
-export function readVoteProfile(id: string) {
-  return readProfileEntity(id, "person", id.startsWith("senat:person:") ? "legacy" : "canonical");
-}
-
 export async function readParliamentVotes(endpoint: string, query: Query, byPerson = false): Promise<VotePage | null> {
   const rawAfter = readParam(query, "after");
   const after = byPerson ? canonicalCursor(rawAfter) || undefined : isEntityId(rawAfter) ? rawAfter : undefined;
@@ -120,7 +115,7 @@ export function canonicalVote(row: ParliamentVote): Vote & { ballotHref: string;
     position: row.position,
     mandateId: row.mandateId,
     byDelegation: row.byDelegation,
-    delegatorId: row.delegatorKey,
+    delegatorId: row.delegatorKey?.replace(/^senat:person:/, "") ?? null,
     sourceStatus: row.sourceStatus,
     positionReasonCode: row.reasonCode,
     sources: [parliamentEvidence(row, row.ballotLocator)],
