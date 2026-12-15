@@ -3,7 +3,7 @@ import { Download } from "lucide-react";
 import { Empty, Pagination } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
 import { SearchForm } from "@/components/search-form";
-import { DECLARED_COLLABORATIONS_TIMEOUT_MS, MAX_SEARCH_LENGTH, entityPath, readApi, readPage, readParam, type Evidence, type Paged, type Position, type Query, withQuery } from "@/lib/api";
+import { DECLARED_COLLABORATIONS_TIMEOUT_MS, MAX_SEARCH_LENGTH, entityPath, getApi, readApi, readPage, readParam, type Evidence, type Paged, type Position, type Query, withQuery } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
 type Collaboration = {
@@ -12,7 +12,7 @@ type Collaboration = {
   familyName: string;
   deputyName: string;
   deputyId: string;
-  observedAt: string;
+  observedAt: string | null;
   sources: Evidence[];
 };
 
@@ -24,12 +24,16 @@ export default async function CollaborationSearchPage({ searchParams }: { search
   const query = await searchParams;
   const q = readParam(query, "q").trim();
   const mode = readParam(query, "mode") === "declared" ? "declared" : undefined;
-  const valid = q.length >= 2 && q.length <= MAX_SEARCH_LENGTH;
+  const valid = q.length >= 2 && q.length <= MAX_SEARCH_LENGTH && !q.includes("\0");
   const filters = { q, mode };
-  const result = valid ? await readApi<Paged<Collaboration | Position>>(
-    withQuery("/api/collaborations", { ...filters, page: readPage(query), pageSize: 24 }),
+  const page = { ...filters, page: readPage(query), pageSize: 24 };
+  const canonical = valid && !mode
+    ? await getApi<Paged<Collaboration>>(withQuery("/api/canonical/collaborations", page))
+    : null;
+  const result = canonical ?? (valid ? await readApi<Paged<Collaboration | Position>>(
+    withQuery("/api/collaborations", page),
     mode ? DECLARED_COLLABORATIONS_TIMEOUT_MS : undefined,
-  ) : null;
+  ) : null);
 
   return (
     <div className="frame standard-page narrow">
@@ -72,8 +76,8 @@ export default async function CollaborationSearchPage({ searchParams }: { search
               {result.items.map((row) => "givenName" in row ? (
                 <li key={row.id}>
                   <h3>{row.givenName} {row.familyName}</h3>
-                  <Link className="text-link" href={`/personnes/${encodeURIComponent(row.deputyId)}`}>{row.deputyName}</Link>
-                  <p>Mention observée le {formatDate(row.observedAt)}.</p>
+                  <Link className="text-link" href={entityPath({ id: row.deputyId, kind: "person" })} prefetch={false}>{row.deputyName}</Link>
+                  {row.observedAt && <p>{canonical ? "Mention dans l’édition du" : "Mention observée le"} {formatDate(row.observedAt)}.</p>}
                   <EvidenceList sources={row.sources} label="Voir la mention de l’Assemblée nationale" />
                 </li>
               ) : (

@@ -50,6 +50,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
       <div className="frame standard-page">
         <ProfileHeader entity={person} />
         <nav className="filters" aria-label="Activité parlementaire">
+          <Link className="filter" href={`${path}/collaborations`} prefetch={false}>Collaborations parlementaires</Link>
           <Link className="filter" href={`${path}/votes`} prefetch={false}>Votes nominatifs</Link>
           <Link className="filter" href={`${path}/amendements`} prefetch={false}>Amendements signés</Link>
         </nav>

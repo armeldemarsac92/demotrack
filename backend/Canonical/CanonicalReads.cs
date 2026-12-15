@@ -27,6 +27,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         });
         CanonicalSourceDocuments.Map(app);
         CanonicalParliamentReads.Map(app, routes);
+        CanonicalAssemblyCollaborations.Map(app, routes);
         CanonicalGraph.Map(routes);
         CanonicalSearch.Map(app, routes);
         routes.MapGet("/search/organization", async (string? identity, CanonicalReads reads, CancellationToken token) =>
