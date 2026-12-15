@@ -130,6 +130,110 @@ public sealed class LegalUnitEnrichmentTests
             Assert.Empty(await db.QueryAsync("SELECT FROM knowledge.identity_candidate WHERE state = 'confirmed'"));
         });
 
+    private const string FirstPage = """
+        {"total_results":6,"page":1,"per_page":5,"results":[
+            {"siren":"123456816","statut_diffusion":"P","nature_juridique":"5710"},
+            {"siren":"123456790","statut_diffusion":"O","nature_juridique":"1000"},
+            {"siren":"123456791","statut_diffusion":"O","nature_juridique":"5710"},
+            {"siren":"123456800","statut_diffusion":"P","nature_juridique":"5710"},
+            {"siren":"123456810","statut_diffusion":"P","nature_juridique":"5710"}
+        ]}
+        """;
+    private const string LastPage = """
+        {"total_results":6,"page":2,"per_page":5,"results":[
+            {"siren":"123456808","statut_diffusion":"O","nature_juridique":"5710"}
+        ]}
+        """;
+
+    [PostgreSqlFact]
+    public Task LaSixiemeSocieteEstRetrouveeApresInterruptionEtLimitationDuFournisseur() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            using var provider = new Register(nameSearchResponse: FirstPage);
+            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                TimeProvider.System);
+            await Publish(new SnapshotStore(dataSource), new IdentityProjection(dataSource), EmployerMention());
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Equal("partial", await worker.ProcessNextAsync(default));
+            Assert.Null(await worker.ProcessNextAsync(default));
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+
+            using var limited = new Register(nameSearchResponse: LastPage, page: 2, status: HttpStatusCode.TooManyRequests);
+            using var paused = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(limited, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Equal("rate-limited", await paused.ProcessNextAsync(default));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT reason = 'provider-next-page' AND empty_attempts = 0 AND cardinality(sirens) = 0
+                    AND jsonb_array_length(provider_pages) = 1 FROM knowledge.employer_search
+                """));
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = now();
+                UPDATE knowledge.enrichment_request SET next_attempt_at = now()
+                """);
+            using var last = new Register(nameSearchResponse: LastPage, page: 2);
+            using var resumed = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(last, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Equal("awaiting-evidence", await resumed.ProcessNextAsync(default));
+            Assert.Equal(0, await resumed.QueueEmployerNamesAsync(10, default));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT sirens = ARRAY['123456808'] AND provider_coverage = 'complete' AND empty_attempts = 0
+                    AND jsonb_array_length(provider_pages) = 2 AND provider_pages->1->>'total' = '6'
+                    AND provider_pages->1->>'received' = '1' AND length(provider_pages->1->>'sha256') = 64
+                FROM knowledge.employer_search
+                """));
+            Assert.Empty(await db.QueryAsync("SELECT FROM knowledge.identity_candidate WHERE state = 'confirmed'"));
+            Assert.Empty(await db.QueryAsync("SELECT FROM events.event_journal WHERE source = 'entreprises'"));
+        });
+
+    [PostgreSqlFact]
+    public Task LaDisparitionDeLaDernierePageNeProuvePasUneAbsence() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            await Publish(new SnapshotStore(dataSource), new IdentityProjection(dataSource), EmployerMention());
+            using var first = new Register(nameSearchResponse: FirstPage);
+            using var last = new Register(nameSearchResponse: """
+                {"total_results":5,"total_pages":1,"page":2,"results":[]}
+                """, page: 2);
+            foreach (var provider in new[] { first, last })
+            {
+                using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                    TimeProvider.System);
+                Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+                Assert.Equal("partial", await worker.ProcessNextAsync(default));
+            }
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT reason = 'provider-total-changed' AND empty_attempts = 0
+                    AND jsonb_array_length(provider_pages) = 2 FROM knowledge.employer_search
+                """));
+        });
+
+    [PostgreSqlFact]
+    public Task LaRechercheBorneeConserveUnePisteSansConclureALUnicite() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            await Publish(new SnapshotStore(dataSource), new IdentityProjection(dataSource), EmployerMention());
+            for (var page = 1; page <= 5; page++)
+            {
+                var response = FirstPage.Replace("\"total_results\":6", "\"total_results\":26")
+                    .Replace("\"page\":1", $"\"page\":{page}");
+                if (page == 1)
+                    response = response.Replace("123456791", Siren);
+                using var provider = new Register(nameSearchResponse: response, page: page);
+                using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                    TimeProvider.System);
+                Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+                Assert.Equal("partial", await worker.ProcessNextAsync(default));
+                Assert.Equal(1, provider.Calls);
+                if (page == 5)
+                    Assert.Equal(0, await worker.QueueEmployerNamesAsync(10, default));
+            }
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT reason = 'page-budget-exhausted' AND sirens = ARRAY[@Siren] AND empty_attempts = 0
+                    AND jsonb_array_length(provider_pages) = 5 FROM knowledge.employer_search
+                """, new { Siren }));
+            Assert.Empty(await db.QueryAsync("SELECT FROM knowledge.identity_candidate WHERE state = 'confirmed'"));
+        });
+
     [PostgreSqlFact]
     public Task LeRetraitPendantLaRechercheConserveUniquementLaFonctionEncorePublique() =>
         WithDatabase(async (dataSource, db) =>
@@ -141,17 +245,28 @@ public sealed class LegalUnitEnrichmentTests
             await Publish(store, new IdentityProjection(dataSource),
                 input with { Observations = [.. input.Observations, second] });
 
-            using var provider = new Register(() => store.WithdrawAsync("hatvp", "observation", "role", default),
-                """{"total_results":0,"results":[]}""");
-            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
-                TimeProvider.System);
-            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
-            Assert.Equal("superseded", await worker.ProcessNextAsync(default));
-            Assert.Empty(await db.QueryAsync("SELECT FROM knowledge.employer_search"));
+            LegalUnitEnrichment Start(Register register) =>
+                new(dataSource, new EntrepriseConnector(register, TimeProvider.System), TimeProvider.System);
+
+            using var first = new Register(nameSearchResponse: FirstPage);
+            using var pending = Start(first);
+            Assert.Equal(1, await pending.QueueEmployerNamesAsync(10, default));
+            Assert.Equal("partial", await pending.ProcessNextAsync(default));
+            using var secondPage = new Register(() => store.WithdrawAsync("hatvp", "observation", "role", default),
+                LastPage, page: 2);
+            using var interrupted = Start(secondPage);
+            Assert.Equal(1, await interrupted.QueueEmployerNamesAsync(10, default));
+            Assert.Equal("superseded", await interrupted.ProcessNextAsync(default));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT cardinality(sirens) = 0 AND jsonb_array_length(provider_pages) = 1 FROM knowledge.employer_search
+                """));
+            using var empty = new Register(nameSearchResponse: """{"total_results":0,"results":[]}""");
+            using var worker = Start(empty);
             Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
             Assert.Equal("no-match", await worker.ProcessNextAsync(default));
             Assert.True(await db.ExecuteScalarAsync<bool>("""
-                SELECT positions = ARRAY(SELECT observation_id FROM read_model.position WHERE title = 'Directrice')
+                SELECT provider_coverage = 'complete' AND empty_attempts = 1
+                    AND positions = ARRAY(SELECT observation_id FROM read_model.position WHERE title = 'Directrice')
                     AND cardinality(positions) = 1 FROM knowledge.employer_search
                 """));
         });
@@ -293,7 +408,8 @@ public sealed class LegalUnitEnrichmentTests
         return new(source, doc, [entry], 1, 0, new Dictionary<string, int>());
     }
 
-    private sealed class Register(Func<Task>? beforeResponse = null, string? nameSearchResponse = null)
+    private sealed class Register(Func<Task>? beforeResponse = null, string? nameSearchResponse = null,
+        int page = 1, HttpStatusCode status = HttpStatusCode.OK)
         : HttpMessageHandler, IHttpClientFactory
     {
         public int Calls { get; private set; }
@@ -302,12 +418,12 @@ public sealed class LegalUnitEnrichmentTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var query = nameSearchResponse is null ? Siren : "Atelier&per_page=5";
+            var query = nameSearchResponse is null ? Siren : "Atelier&per_page=5" + (page > 1 ? $"&page={page}" : "");
             Assert.Equal("https://recherche-entreprises.api.gouv.fr/search?q=" + query, request.RequestUri?.AbsoluteUri);
             Calls++;
             if (beforeResponse is not null)
                 await beforeResponse();
-            return new(HttpStatusCode.OK)
+            return new(status)
             {
                 Content = new StringContent(nameSearchResponse ?? """
                     {"total_results":1,"results":[{"siren":"123456782","statut_diffusion":"O","nom_raison_sociale":"Atelier",

@@ -35,7 +35,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         var (queued, remaining) = await connection.QuerySingleAsync<(int, int)>(new CommandDefinition(
-            "SELECT * FROM knowledge.queue_employer_names(@limit)", new { limit }, cancellationToken: token));
+            "SELECT * FROM knowledge.queue_employer_names(@limit, resume_pages => true)", new { limit }, cancellationToken: token));
         Telemetry.EmployerBacklog.Record(remaining);
         var minutes = Math.Clamp(configuration?.GetValue("Sync:EmployerCandidateContinuationMinutes", 60) ?? 60, 1, 1440);
         nextNames = clock.GetUtcNow().AddMinutes(remaining > 0 || queued > 0 ? minutes : 1440);
@@ -44,15 +44,19 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
 
     private async Task<string> SearchEmployerAsync(EnrichmentClaim claim, CancellationToken token)
     {
-        (string Name, Array Positions, bool Local) input;
+        (string Name, Array Positions, bool Local, int Page) input;
         await using (var db = await dataSource.OpenConnectionAsync(token))
-            input = await db.QuerySingleOrDefaultAsync<(string, Array, bool)>(new CommandDefinition("""
-                SELECT label, positions, cardinality(local_sirens) > 0 FROM knowledge.current_employer(@RequestKey)
+            input = await db.QuerySingleOrDefaultAsync<(string, Array, bool, int)>(new CommandDefinition("""
+                SELECT i.label, i.positions, cardinality(i.local_sirens) > 0,
+                       CASE WHEN h.provider_coverage = 'more' AND h.positions = i.positions AND h.proofs = i.proofs
+                            THEN jsonb_array_length(h.provider_pages) + 1 ELSE 1 END
+                FROM knowledge.current_employer(@RequestKey) AS i
+                LEFT JOIN knowledge.employer_search AS h ON h.request_key = @RequestKey
                 """, new { claim.RequestKey }, cancellationToken: token));
 
-        string[]? candidates = null;
+        CorporateCandidates? result = null;
         if (input.Name is not null && !input.Local)
-            (_, candidates) = await connector.FindCorporateCandidatesAsync(input.Name, token);
+            result = await connector.FindCorporateCandidatesAsync(input.Name, token, input.Page);
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
@@ -66,8 +70,19 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
             return "superseded";
         var outcome = input.Name is null ? "superseded" :
             await connection.ExecuteScalarAsync<string>(new CommandDefinition(
-                "SELECT knowledge.record_employer_search(@RequestKey, @Positions::bigint[], @candidates::text[])",
-                new { claim.RequestKey, input.Positions, candidates }, transaction, cancellationToken: token)) ?? "superseded";
+                """
+                SELECT knowledge.record_employer_search(@RequestKey, @Positions::bigint[], @sirens::text[],
+                    @page, @total, @received, @sha256)
+                """, new
+                {
+                    claim.RequestKey,
+                    input.Positions,
+                    sirens = result?.Sirens,
+                    page = result is null ? (int?)null : input.Page,
+                    total = result?.Total,
+                    received = result?.Received,
+                    sha256 = result?.Sha256
+                }, transaction, cancellationToken: token)) ?? "superseded";
         if (!await EnrichmentQueue.FinishAsync(connection, transaction, claim, outcome, null, false, token))
             return "superseded";
         await transaction.CommitAsync(token);

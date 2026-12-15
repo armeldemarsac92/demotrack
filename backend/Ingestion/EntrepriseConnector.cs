@@ -22,6 +22,8 @@ internal sealed record EntrepriseObservation(
     public const string OutsideScope = "outside-scope";
 }
 
+internal sealed record CorporateCandidates(string Url, string[] Sirens, int Total, int Received, string Sha256);
+
 internal sealed class EntrepriseRetryAfterException(HttpStatusCode status, TimeSpan delay)
     : HttpRequestException("L’API Recherche d’entreprises a différé la prochaine requête.", null, status)
 {
@@ -32,6 +34,7 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
 {
     public const string Source = "entreprises";
     private const string SearchUrl = "https://recherche-entreprises.api.gouv.fr/search?q=";
+    private const int CandidatesPageSize = 5;
     private const int MaxResponseBytes = 1024 * 1024;
     private const int MaxAttempts = 3;
     private static readonly TimeSpan RequestInterval = TimeSpan.FromMilliseconds(150);
@@ -157,24 +160,62 @@ internal sealed class EntrepriseConnector(IHttpClientFactory clients, TimeProvid
         return new EntrepriseObservation(siren, outcome, document);
     }
 
-    public async Task<(string Url, string[] Sirens)> FindCorporateCandidatesAsync(string name, CancellationToken token)
+    public async Task<CorporateCandidates> FindCorporateCandidatesAsync(string name, CancellationToken token, int page = 1)
     {
-        var url = SearchUrl + Uri.EscapeDataString(name) + "&per_page=5";
-        var payload = await DownloadAsync(url, token);
-        using var json = JsonDocument.Parse(payload);
-        var root = json.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("results", out var results) ||
-            results.ValueKind != JsonValueKind.Array || results.GetArrayLength() > 5)
+        const string invalidResponse = "La réponse de recherche des unités légales est incohérente.";
+        if (page < 1)
         {
-            throw new InvalidDataException("La réponse de recherche des unités légales est incohérente.");
+            throw new InvalidDataException(invalidResponse);
         }
 
-        var candidates = results.EnumerateArray().Where(result => result.ValueKind == JsonValueKind.Object &&
-            ReadString(result, "statut_diffusion") == "O" && CorporateLegalForm(result) is not null)
-            .Select(result => ReadString(result, "siren")).OfType<string>()
-            .Where(IsSiren).Distinct(StringComparer.Ordinal).ToArray();
-        return (url, candidates);
+        var url = SearchUrl + Uri.EscapeDataString(name) + "&per_page=" + CandidatesPageSize.ToString(CultureInfo.InvariantCulture);
+        if (page > 1)
+        {
+            url += "&page=" + page.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var payload = await DownloadAsync(url, token);
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            using var json = JsonDocument.Parse(payload);
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("results", out var results) ||
+                results.ValueKind != JsonValueKind.Array || !root.TryGetProperty("total_results", out var totalResults) ||
+                totalResults.ValueKind != JsonValueKind.Number || !totalResults.TryGetInt32(out var total) || total < 0)
+            {
+                throw new InvalidDataException(invalidResponse);
+            }
+
+            var totalPages = (int)(((long)total + CandidatesPageSize - 1) / CandidatesPageSize);
+            var received = results.GetArrayLength();
+            // A correctly numbered page can become empty when the index shrinks between requests.
+            var expected = Math.Clamp(total - (page - 1L) * CandidatesPageSize, 0, CandidatesPageSize);
+            if (received != expected ||
+                !MatchesPagination(root, "page", page, required: page > 1 || totalPages > 1) ||
+                !MatchesPagination(root, "per_page", CandidatesPageSize) ||
+                !MatchesPagination(root, "total_pages", totalPages) ||
+                results.EnumerateArray().Any(result => result.ValueKind != JsonValueKind.Object))
+            {
+                throw new InvalidDataException(invalidResponse);
+            }
+
+            var candidates = results.EnumerateArray().Where(result =>
+                ReadString(result, "statut_diffusion") == "O" && CorporateLegalForm(result) is not null)
+                .Select(result => ReadString(result, "siren")).OfType<string>()
+                .Where(IsSiren).Distinct(StringComparer.Ordinal).ToArray();
+            return new CorporateCandidates(url, candidates, total, received, Convert.ToHexStringLower(SHA256.HashData(payload)));
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException(invalidResponse);
+        }
     }
+
+    private static bool MatchesPagination(JsonElement root, string property, int expected, bool required = false) =>
+        root.TryGetProperty(property, out var value)
+            ? value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var actual) && actual == expected
+            : !required;
 
     private static string? CorporateLegalForm(JsonElement result)
     {

@@ -557,8 +557,8 @@ internal sealed class DailyImportWorker(
                 var fromGraph = result is { RequiresRegistry: false };
                 if (result is { RequiresRegistry: true })
                 {
-                    var (url, candidates) = await connector.FindCorporateCandidatesAsync(name, token);
-                    result = await graph.RecordEmployerCandidatesAsync(key, stageId, url, candidates, clock.GetUtcNow().ToString("O"), token);
+                    var page = await connector.FindCorporateCandidatesAsync(name, token);
+                    result = await graph.RecordEmployerCandidatesAsync(key, stageId, page.Url, page.Sirens, clock.GetUtcNow().ToString("O"), token);
                 }
                 if (result?.Status is not { } outcome)
                     throw new InvalidOperationException("Le lot de candidats employeurs a été remplacé avant son enregistrement.");
