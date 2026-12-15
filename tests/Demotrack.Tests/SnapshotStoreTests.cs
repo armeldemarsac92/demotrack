@@ -95,8 +95,13 @@ public sealed class SnapshotStoreTests
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
             await db.ExecuteAsync("ALTER TABLE events.consumer_receipts DROP CONSTRAINT refuse_receipt");
 
-            // The newer edition has been accepted but its failed delivery has not published it yet.
-            await projection.ProjectAsync(late, token, 0);
+            // A newer edition is being projected. The older receipt needs no exclusive access to the source.
+            await using (var busy = await db.BeginTransactionAsync(token))
+            {
+                await db.ExecuteAsync("SELECT FROM ingestion.source WHERE key = 'directory' FOR NO KEY UPDATE", transaction: busy);
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await projection.ProjectAsync(late, deadline.Token, 0);
+            }
             Assert.Empty(await db.QueryAsync<long>("SELECT revision FROM read_model.position"));
             Assert.Null(await db.QuerySingleAsync<long?>(
                 "SELECT applied_projection_generation FROM events.consumer_receipts WHERE event_id = @EventId", new { late.EventId }));
