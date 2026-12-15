@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { Empty, Pagination } from "@/components/directory";
-import { DeclaredDate, DeclaredRetention } from "@/components/evidence";
+import { DeclaredDate, DeclaredRetention, EvidenceList } from "@/components/evidence";
 import { entityPath, externalLink, readCanonicalChronology, readCanonicalPositions, sourcePath, withQuery, type Entity } from "@/lib/api";
 import { displayStatus, formatCivilDate } from "@/lib/format";
+import { readSourceSegment } from "@/lib/source-evidence";
 
 const temporalStatusLabels = {
   "observed-current": "Fonction observée en cours",
@@ -75,6 +76,8 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
             const kind = entity.kind === "person" ? "organization" : "person";
             const counterpartId = kind === "person" ? position.personId : position.organizationId;
             const counterpartName = kind === "person" ? position.personName : position.organizationName;
+            const mandate = position.municipalMandate;
+            const legalUnitPath = mandate && entityPath({ kind: "organization", id: mandate.legalUnitId });
             return (
               <li key={position.evidenceId}>
                 <div className="position-tags">
@@ -121,6 +124,30 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
                 {position.declarationReference && (
                   <p><Link className="text-link" href={sourcePath(position.declarationReference)} prefetch={false}>Preuve du dépôt de la déclaration</Link></p>
                 )}
+                {mandate && legalUnitPath && mandate.sources.length > 0 && <>
+                  <p>Commune attestée · Code INSEE {mandate.municipalityCode}</p>
+                  <EvidenceList label="Preuves du rattachement à la commune" sources={mandate.sources.map((source) => {
+                    const reference = source.sourceReference && readSourceSegment(source.sourceReference);
+                    return {
+                      id: reference ? reference.id : source.documentKey,
+                      publicReference: !!reference,
+                      title: source.document,
+                      producer: source.producer,
+                      dataset: source.source,
+                      externalId: source.documentKey,
+                      locator: source.locator,
+                      url: source.documentUrl,
+                      license: source.license,
+                      nature: source.nature,
+                      collectedAt: source.collectedAt,
+                      publishedAt: source.publishedOn,
+                    };
+                  })} />
+                  <p>
+                    <Link className="text-link" href={legalUnitPath} prefetch={false}>Unité légale · SIREN {mandate.siren}</Link>
+                    {" · "}<Link className="text-link" href={withQuery(`${legalUnitPath}/marches`, { role: "buyer" })} prefetch={false}>Marchés publics de la commune</Link>
+                  </p>
+                </>}
               </li>
             );
           })}

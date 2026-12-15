@@ -108,13 +108,18 @@ internal sealed partial class CanonicalReads
         string? Value(string prefix) => identifiers.Where(i => i.StartsWith(prefix, StringComparison.Ordinal))
             .Distinct().ToArray() is [var value] ? value[prefix.Length..] : null;
         var siret = party?.Siret ?? Value("siret:");
+        var municipal = positions.Select(p => p.MunicipalMandate).OfType<MunicipalMandate>()
+            .DistinctBy(m => m.Siren).ToArray();
         var siren = party?.Siren ?? Value("siren:");
+        if (siren is null && entry?.OrganizationKind == "declared_municipality" && municipal is [var commune])
+            siren = commune.Siren;
         if (entry?.InvalidSiret == true || !EntrepriseConnector.IsSiret(siret))
             siret = null;
         if (entry?.InvalidSiret == true || !EntrepriseConnector.IsSiren(siren) ||
             (siret is not null && !siret.StartsWith(siren!, StringComparison.Ordinal)))
             siren = null;
-        var match = siren is null ? null : await ReadLegalUnitAsync(connection, transaction, entry?.Id, party?.Siren, token);
+        var match = siren is null ? null : await ReadLegalUnitAsync(connection, transaction,
+            entry?.OrganizationKind == "declared_municipality" ? null : entry?.Id, siren, token);
         var registrant = siren is null || entry?.Source == LobbyingConnector.Source ? null :
             await connection.QuerySingleOrDefaultAsync<Declarant>(Query("""
                 SELECT actor.entity_id AS Id, actor.display_name AS Name, actor.kind
@@ -258,6 +263,7 @@ internal sealed partial class CanonicalReads
         person = new { id = row.PersonId, name = row.PersonName, kind = "person" },
         organization = row.OrganizationId is { } id ? new { id, name = row.OrganizationName, kind = "organization" } : null,
         legalIdentity,
+        row.MunicipalMandate,
         sources = new[] { PositionProof(row) }
     };
 
@@ -457,6 +463,6 @@ internal sealed partial class CanonicalReads
             """, new { members, documentId = members.Length == 1 ? preview?.DocumentId : null, source = preview?.Source, revision = preview?.Revision },
             first, take, token);
         return selected.Count == 0 ? [] :
-            (await PositionDetailsAsync(connection, transaction, selected.Select(k => k.Id).ToArray(), token)).AsList();
+            await PositionDetailsAsync(connection, transaction, selected.Select(k => k.Id).ToArray(), token);
     }
 }

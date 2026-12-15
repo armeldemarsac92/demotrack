@@ -75,6 +75,7 @@ internal static class CanonicalWorker
             [
                 new(HatvpConnector.Source, HatvpObservations.MappingVersion, TimeSpan.FromDays(1)),
                 new(HatvpParliamentChecks.Source, "", TimeSpan.FromHours(1)),
+                new(HatvpMunicipalChecks.Source, "", TimeSpan.FromMinutes(15)),
                 new(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion, TimeSpan.FromDays(1)),
                 new(DilaConnector.Source, DilaObservations.MappingVersion, TimeSpan.FromDays(1)),
                 new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12)),
@@ -91,7 +92,7 @@ internal static class CanonicalWorker
             var enabled = schedules.Where(schedule =>
                 (schedule.Source != SenatAgasConnector.Source || worker.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey)) &&
                 worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}",
-                    schedule.Source != HatvpParliamentChecks.Source || worker.Configuration.GetValue("Sync:Sources:hatvp", true))).ToArray();
+                    schedule.Source is not (HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source) || worker.Configuration.GetValue("Sync:Sources:hatvp", true))).ToArray();
             if (enabled.Length > 0)
             {
                 CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
@@ -162,6 +163,11 @@ internal static class CanonicalWorker
                 return await CollectDecpAsync(schedule, token);
             if (schedule.Source == SenatAgasConnector.Source)
                 return await ReviewAsync(schedule, token);
+            if (schedule.Source == HatvpMunicipalChecks.Source)
+            {
+                await services.GetRequiredService<HatvpMunicipalChecks>().CollectAsync(token);
+                return schedule.Interval;
+            }
             if (schedule.Source == HatvpParliamentChecks.Source)
             {
                 var configuration = services.GetRequiredService<IConfiguration>();

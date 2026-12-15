@@ -859,6 +859,24 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task HatvpMunicipalCheckIgnoresAResponseStartedBeforeTheCorrection() =>
+        WithDatabase(async (_, db) =>
+        {
+            const string code = "99999";
+            var start = DateTimeOffset.UtcNow;
+            Task<bool> RecordAsync(int minute, string? siren) => db.QuerySingleAsync<bool>("""
+                SELECT ingestion.record_hatvp_municipal_current(@code, @siren, @name, @started, @finished)
+                """, new { code, siren, name = siren is null ? null : "COMMUNE", started = start.AddMinutes(minute), finished = start.AddMinutes(minute + 1) });
+
+            Assert.True(await RecordAsync(0, "123456782"));
+            Assert.True(await RecordAsync(3, null));
+            Assert.False(await RecordAsync(2, "123456782"));
+            Assert.Null(await db.QuerySingleAsync<string?>(
+                "SELECT siren FROM ingestion.hatvp_municipal_code_check WHERE municipality_code = @code", new { code }));
+            Assert.True(await RecordAsync(5, "123456782"));
+        });
+
+    [PostgreSqlFact]
     public Task HatvpParliamentLinkRecoversWhenTheCompetingChamberReferenceIsWithdrawn() =>
         WithDatabase(async (dataSource, db) =>
         {

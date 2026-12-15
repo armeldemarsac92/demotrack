@@ -43,7 +43,7 @@ internal static class CanonicalHost
             return 2;
         }
         var importSource = verifyAgas || importProofs || importContracts || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
-            or HatvpConnector.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
+            or HatvpConnector.Source or HatvpMunicipalChecks.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
             or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
             or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
             ? args[1] : null;
@@ -63,7 +63,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -113,8 +113,8 @@ internal static class CanonicalHost
                 return 1;
             }
         }
-        if (importProofs)
-            return await RunHatvpProofImportAsync(app.Services.GetRequiredService<HatvpParliamentChecks>(), proofLimit, token);
+        if (importSource is HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source)
+            return await RunHatvpProofImportAsync(app.Services, importSource, proofLimit, token);
         if (importSource is not null)
             return await RunImportAsync(app.Services, importSource, amendmentYear, contractPeriod, token);
         if (!runApi)
@@ -180,12 +180,16 @@ internal static class CanonicalHost
         }
     }
 
-    private static async Task<int> RunHatvpProofImportAsync(HatvpParliamentChecks checks, int limit, CancellationToken token)
+    private static async Task<int> RunHatvpProofImportAsync(IServiceProvider services, string source, int limit, CancellationToken token)
     {
         try
         {
-            var count = await checks.CollectAsync(limit, token);
-            Console.WriteLine($"Demotrack canonical {HatvpParliamentChecks.Source} checked, {count} XML vérifiés");
+            var municipal = source == HatvpMunicipalChecks.Source;
+            var count = municipal
+                ? await services.GetRequiredService<HatvpMunicipalChecks>().CollectAsync(token)
+                : await services.GetRequiredService<HatvpParliamentChecks>().CollectAsync(limit, token);
+            Console.WriteLine(municipal ? $"Demotrack canonical {source} checked, mandats vérifiés {count}"
+                : $"Demotrack canonical {source} checked, {count} XML vérifiés");
             return 0;
         }
         catch (HatvpRateLimitedException error) when (!token.IsCancellationRequested)
@@ -195,7 +199,7 @@ internal static class CanonicalHost
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
-            Console.Error.WriteLine($"Demotrack canonical {HatvpParliamentChecks.Source} interrompu ({error.GetType().Name})");
+            Console.Error.WriteLine($"Demotrack canonical {source} interrompu ({error.GetType().Name})");
             return 1;
         }
     }
@@ -284,6 +288,10 @@ internal static class CanonicalHost
             {
                 case HatvpConnector.Source:
                     services.AddSingleton<HatvpConnector>();
+                    break;
+                case HatvpMunicipalChecks.Source:
+                    services.AddSingleton<HatvpMunicipalRegistryConnector>();
+                    services.AddSingleton<HatvpMunicipalChecks>();
                     break;
                 case HatvpParliamentChecks.Source:
                     services.TryAddSingleton<HatvpParliamentReferences>();
