@@ -87,7 +87,7 @@ public sealed class DeclaredParliamentaryEmploymentTests
         return HatvpObservations.BuildSnapshot(new HatvpSnapshot(document, null, [declaration], 1, 0, 0, 0), default);
     }
 
-    private static ObservationSnapshot Assembly()
+    internal static ObservationSnapshot Assembly()
     {
         const string actorPath = "json/acteur/" + DeputyId + ".json#$.acteur";
         var actor = new AssembleeActor(DeputyId, GivenName, FamilyName, actorPath + ".etatCivil.ident", null, null);

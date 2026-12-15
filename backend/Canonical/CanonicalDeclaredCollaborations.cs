@@ -268,7 +268,8 @@ internal static class CanonicalDeclaredCollaborations
         JOIN ingestion.position_observation AS detail ON detail.observation_id = employment.observation_id
         JOIN ingestion.observation AS activity ON activity.id = employment.observation_id
         JOIN ingestion.batch AS batch ON batch.id = activity.batch_id
-        JOIN ingestion.document AS document ON document.id = batch.document_id
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = activity.id
+        JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
         JOIN ingestion.declaration_observation AS filing ON filing.observation_id = employment.declaration_observation_id
         JOIN ingestion.person_observation AS worker_mention ON worker_mention.observation_id = employment.person_observation_id
         JOIN ingestion.person_observation AS elected_mention ON elected_mention.observation_id = employment.employer_observation_id
@@ -297,7 +298,8 @@ internal static class CanonicalDeclaredCollaborations
         FROM unnest(@ids::bigint[]) AS requested(id)
         CROSS JOIN LATERAL (SELECT * FROM ingestion.public_observation WHERE id = requested.id LIMIT 1) AS proof
         JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
-        JOIN ingestion.document AS document ON document.id = batch.document_id
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
+        JOIN ingestion.document AS document ON document.id = coalesce(linked.document_id, batch.document_id)
         """;
 
     private sealed record EmploymentRow(long ObservationId, string Title, string Chamber, string? StartedOn,

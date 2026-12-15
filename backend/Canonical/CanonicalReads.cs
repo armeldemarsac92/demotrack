@@ -373,12 +373,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
     private const string PositionDeclarationEvidence = """
         LEFT JOIN LATERAL (
             SELECT filing.filed_value, filing.filed_precision, filing.provider_id, filing.provider_version,
-                   original_batch.revision, starts_with(batch.publication_scope, 'reading:') AS is_reading,
-                   CASE WHEN EXISTS (
-                       SELECT FROM read_model.declaration AS visible
-                       JOIN read_model.directory_current_revision USING (source, revision)
-                       WHERE visible.observation_id = filing.observation_id
-                   ) THEN filing.external_id END AS declaration_key,
+                   coalesce(current_filing.revision, original_batch.revision) AS revision,
+                   starts_with(batch.publication_scope, 'reading:') AS is_reading,
+                   current_filing.external_id AS declaration_key,
                    CASE WHEN EXISTS (
                        SELECT FROM read_model.position AS visible
                        JOIN knowledge.published_revision AS published USING (source, revision)
@@ -404,6 +401,21 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
                     CASE WHEN starts_with(batch.publication_scope, 'reading:') THEN origin.source_record_id ELSE evidence.source_record_id END)
                 LIMIT 1
             ) AS filing ON true
+            -- A later export can leave this filing unchanged at another locator.
+            LEFT JOIN LATERAL (
+                SELECT visible.revision, visible.external_id
+                FROM knowledge.source_projection AS current
+                JOIN ingestion.batch AS edition USING (source, revision)
+                JOIN ingestion.observation AS item ON (item.batch_id, item.external_id) = (edition.id, filing.external_id)
+                CROSS JOIN LATERAL (
+                    SELECT * FROM read_model.declaration WHERE observation_id = item.id LIMIT 1
+                ) AS visible
+                JOIN read_model.directory_current_revision AS active
+                  ON (active.source, active.revision) = (visible.source, visible.revision)
+                WHERE current.source = batch.source AND (visible.provider_id, visible.provider_version, visible.declaration_kind)
+                    = (filing.provider_id, filing.provider_version, filing.declaration_kind)
+                LIMIT 1
+            ) AS current_filing ON true
             WHERE batch.id = evidence.batch_id AND evidence.kind = 'position' AND evidence.assertion_kind = 'declaration'
             LIMIT 1
         ) AS declared ON true
@@ -828,8 +840,9 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
     // The actor and mandate may come from an archive edition even when the displayed person is consolidated.
     private const string DeclaredEmploymentProof = ObservationKey + """
 
-        SELECT key.id, key.document_id
+        SELECT key.id, coalesce(linked.document_id, key.document_id) AS document_id
         FROM observation_key AS key
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = key.id
         WHERE EXISTS (
             SELECT FROM read_model.declared_parliamentary_employment AS employment
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(employment.person_id) AS worker
