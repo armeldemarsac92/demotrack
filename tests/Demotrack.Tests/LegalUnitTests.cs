@@ -47,12 +47,15 @@ public sealed class LegalUnitTests
                 await tx.CommitAsync();
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, source, edition.Revision), default);
                 return await db.QuerySingleAsync<Guid>(
-                    "SELECT entity_id FROM read_model.projected_identity WHERE source = @source AND revision = @Revision",
+                    "SELECT entity_id FROM read_model.projected_identity WHERE source = @source AND revision = @Revision AND kind = 'organization'",
                     new { source, edition.Revision });
             }
 
             Task<Guid> Directory(int day, params string[] references) =>
-                Publish("dila", day, "https://example.test/annuaire", Service(references));
+                Publish("dila", day, "https://example.test/annuaire", Service(references), "",
+                    new PersonObservation(new("person", "ligne 2", "official_record", null, []), "p", "Alex", "Exemple"),
+                    new PositionObservation(new("role", "ligne 3", "official_record", null, []),
+                        "p", "service", "Direction", "administrative_assignment", "observed_current"));
             Task<Guid> Register(int day, string key)
             {
                 var id = $"entreprises:siren:{key}";
@@ -117,7 +120,13 @@ public sealed class LegalUnitTests
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(aliasProof)).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(registerProof)).StatusCode);
 
+            var career = $"/api/organizations/{alias}/career";
+            var linked = Assert.Single((await http.GetFromJsonAsync<JsonElement>(career)).GetProperty("items").EnumerateArray());
+            Assert.Equal(service, linked.GetProperty("organization").GetProperty("id").GetGuid());
+            Assert.Equal(3, linked.GetProperty("legalIdentity").GetProperty("sources").GetArrayLength());
+
             await Directory(2, $"siren:{other}");
+            Assert.Empty((await http.GetFromJsonAsync<JsonElement>(career)).GetProperty("items").EnumerateArray());
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Path(service))).StatusCode);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.organization_registration"));
             await Publish("contested", 1, "https://example.test/registre",

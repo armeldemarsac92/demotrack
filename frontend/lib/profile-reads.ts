@@ -18,7 +18,7 @@ async function resolveCanonicalProfile(id: string, kind: Kind) {
 }
 
 export const readProfileEntity = cache(async <K extends Kind>(
-  id: string, kind: K, priority: "legacy" | "canonical" = "legacy",
+  id: string, kind: K, priority: "legacy" | "canonical" = kind === "person" ? "canonical" : "legacy",
 ): Promise<Profile<K> | null> => {
   const isUuid = isCanonicalEntityId(id);
   if (isUuid) {
@@ -28,12 +28,20 @@ export const readProfileEntity = cache(async <K extends Kind>(
     if (kind === "person" || await readCanonicalDirectory("organization", "roots", 1) !== null) return null;
   }
 
+  // A consolidated link ends when its last public attestation is revoked.
+  if (kind === "person" && id.startsWith("canonical:person:")) {
+    const legacy = await getApi<LegacyProfile[K] & { canonicalId?: string }>(legacyProfileEndpoint(id, kind), 30_000);
+    if (!legacy) return null;
+    if (!legacy.canonicalId) return { legacy };
+    const canonical = await readCanonicalEntity(legacy.canonicalId);
+    return canonical?.kind === "person" ? { canonical } : null;
+  }
+
   if (priority === "canonical") {
     const profile = await resolveCanonicalProfile(id, kind);
     if (profile) return profile;
   }
-  const timeout = kind === "person" && id.startsWith("canonical:person:") ? 30_000 : undefined;
-  const legacy = await getApi<LegacyProfile[K]>(legacyProfileEndpoint(id, kind), timeout);
+  const legacy = await getApi<LegacyProfile[K]>(legacyProfileEndpoint(id, kind));
   if (legacy) return { legacy };
   return isUuid || priority === "canonical" ? null : resolveCanonicalProfile(id, kind);
 });

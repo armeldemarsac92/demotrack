@@ -9,6 +9,8 @@ internal static class CanonicalSearch
     {
         app.MapGet("/api/search", ([AsParameters] Query query, NpgsqlDataSource dataSource, HttpContext context,
             CancellationToken token) => SearchAsync(dataSource, context, query, true, token));
+        app.MapGet("/api/persons", (NpgsqlDataSource dataSource, HttpContext context, int? page, int? pageSize, CancellationToken token) =>
+            SearchAsync(dataSource, context, new Query(null, "person", null, null, null, page, pageSize, null), true, token));
         app.MapGet("/api/organizations", OrganizationsAsync);
         canonical.MapGet("/search", ([AsParameters] Query query, NpgsqlDataSource dataSource, HttpContext context,
             CancellationToken token) => SearchAsync(dataSource, context, query, false, token));
@@ -24,14 +26,14 @@ internal static class CanonicalSearch
         if (source is not (null or "dila" or "hatvp"))
             return Results.BadRequest(new { message = "Recherche ou type invalide." });
 
+        if (roots is not true)
+            return await SearchAsync(dataSource, context,
+                new Query(null, "organization", source, null, null, page, pageSize, null), true, token);
+
         var pageNumber = page ?? 1;
         var size = pageSize ?? 25;
         if (pageNumber is < 1 or > 2000 || size is < 1 or > 100)
             return Results.BadRequest(new { message = "Pagination invalide." });
-
-        if (roots is not true)
-            return await SearchAsync(dataSource, context,
-                new Query(null, "organization", source, null, null, pageNumber, size, null), true, token);
 
         if (source == "hatvp")
             return LegacyResults([], pageNumber, size, false);
@@ -56,11 +58,12 @@ internal static class CanonicalSearch
         var text = query.Q?.Trim() ?? "";
         var needle = ObservationNames.Normalize(text);
         var lobbyingMode = !legacy && query.Mode is ("lobbying-topic" or "lobbying-client");
+        if (size is < 1 or > 100 || page is < 1 or > 2000)
+            return Results.BadRequest(new { message = "Pagination invalide." });
         if (query.Q?.Length > 120 || text.Length > 0 && needle.Length == 0 ||
             query.Kind is not (null or "person" or "organization") ||
             query.Source is { } source && (source.Length is < 1 or > 80 ||
                 source.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-'))) ||
-            size is < 1 or > 100 || page is < 1 or > 2000 ||
             query.After is not null && (legacy || query.Page is not null) ||
             context.Request.Query.ContainsKey("mode") && !lobbyingMode ||
             lobbyingMode && (query.Kind == "person" || query.Source is not null || query.Page is not null || query.PageSize is not null) ||
