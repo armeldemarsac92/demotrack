@@ -21,7 +21,7 @@ type ParliamentProof = {
   documentKey: string;
   documentUrl: string;
   documentVersion: string;
-  documentUpdatedAt: string | null;
+  documentUpdatedAt?: string | null;
   license: string;
   sourceReference: string | null;
 };
@@ -61,6 +61,13 @@ type ParliamentAmendment = ParliamentProof & {
   authorEvidenceKey: string | null;
   authorLocator: string | null;
   providerRank: number | null;
+};
+
+type ParliamentCollaboration = ParliamentProof & {
+  personName: string;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  observedOn: string | null;
 };
 
 type ParliamentPage<Row> = {
@@ -108,9 +115,12 @@ export function readAmendmentFilters(query: Query) {
   };
 }
 
+function evidenceIdCursor(value: string) {
+  return /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n ? value : undefined;
+}
+
 export async function readParliamentAmendments(id: string, query: Query) {
-  const rawAfter = readParam(query, "after");
-  const after = /^[1-9]\d{0,18}$/.test(rawAfter) && BigInt(rawAfter) <= 9223372036854775807n ? rawAfter : undefined;
+  const after = evidenceIdCursor(readParam(query, "after"));
   const edition = readParam(query, "edition");
   const page = query.page !== undefined ? readPage(query) : undefined;
   if (hasParliamentCursor(query) && (!after || !/^[0-9a-f]{32}$/i.test(edition) || page !== undefined)) {
@@ -118,6 +128,17 @@ export async function readParliamentAmendments(id: string, query: Query) {
   }
   return readParliamentPage<ParliamentAmendment>(`/api/canonical/entities/${encodeURIComponent(id)}/amendments`, {
     ...readAmendmentFilters(query), after, edition, page,
+  });
+}
+
+export async function readParliamentCollaborations(id: string, query: Query) {
+  const after = evidenceIdCursor(readParam(query, "after"));
+  const page = query.page !== undefined ? readPage(query) : undefined;
+  if (hasParliamentCursor(query) && (!after || query.edition !== undefined || page !== undefined)) {
+    return incompleteParliamentPage<ParliamentCollaboration>();
+  }
+  return readParliamentPage<ParliamentCollaboration>(`/api/canonical/entities/${encodeURIComponent(id)}/collaborations`, {
+    after, page,
   });
 }
 
@@ -135,7 +156,7 @@ async function readParliamentPage<Row>(
     return { items: [], next: null, restart: "La publication a changé depuis l’ouverture de cette page." };
   }
   if (!response.ok) throw new Error(`Réponse API ${response.status}`);
-  const page: { items: Row[]; next: number | string | null; edition: string } = await response.json();
+  const page: { items: Row[]; next: number | string | null; edition?: string } = await response.json();
   return { ...page, next: page.next === null ? null : String(page.next), after: query.after?.toString(), numberedPage: query.page };
 }
 

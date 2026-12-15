@@ -717,8 +717,27 @@ public sealed class SnapshotStoreTests
             Assert.Equal(editionDate, professionProof.GetProperty("publishedAt").GetString());
 
             var seatPosition = Assert.Single(positions, item => item.GetProperty("title").GetString() == seat.Title);
+            async Task<JsonElement[]> MentionsAsync(string path) =>
+                (await http.GetFromJsonAsync<JsonElement>(path)).GetProperty("items").EnumerateArray().ToArray();
+
+            var details = $"{profileUrl}/collaborations";
+            const string search = "/api/canonical/collaborations?q=exemple%20ari";
+            const string export = "/api/canonical/collaborations/export?q=camille";
+            var collaboration = Assert.Single(await MentionsAsync(details));
+            Assert.Equal(person, collaboration.GetProperty("employerPersonId").GetGuid());
+            Assert.Equal(seatPosition.GetProperty("evidenceId").GetInt64(), collaboration.GetProperty("employerPositionEvidenceId").GetInt64());
+            Assert.Equal(mention.Locator, (await http.GetFromJsonAsync<JsonElement>(ProofUrl(collaboration))).GetProperty("locator").GetString());
+            var hit = Assert.Single(await MentionsAsync(search));
+            Assert.Equal(ProofUrl(collaboration), ProofUrl(hit));
+            Assert.Equal(JsonValueKind.Null, hit.GetProperty("startDate").ValueKind);
+            Assert.Equal(ProofUrl(hit), ProofUrl(Assert.Single(await MentionsAsync(export))));
+
             await store.WithdrawAsync(edition.Source, "observation", seat.ExternalId, default);
-            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.public_parliamentary_collaboration"));
+            Assert.Empty(await MentionsAsync(details));
+            Assert.Empty(await MentionsAsync(search));
+            Assert.Empty(await MentionsAsync(export));
+            using var withdrawnCollaboration = await http.GetAsync(ProofUrl(collaboration));
+            Assert.Equal(HttpStatusCode.NotFound, withdrawnCollaboration.StatusCode);
             using var withdrawnMandate = await http.GetAsync(ProofUrl(seatPosition));
             Assert.Equal(HttpStatusCode.NotFound, withdrawnMandate.StatusCode);
             Assert.Empty((await http.GetFromJsonAsync<JsonElement>(profileUrl)).GetProperty("parliamentaryMandates").EnumerateArray());
