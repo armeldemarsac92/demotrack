@@ -892,14 +892,19 @@ public sealed class SnapshotStoreTests
             await db.ExecuteAsync("INSERT INTO ingestion.hatvp_parliament_index (source, document_id, observed_at) VALUES (@source, @indexId, now())",
                 new { source, indexId });
 
-            async Task AddReferenceAsync(HatvpParliamentReference reference, string digest)
-            {
-                var xmlId = await ArchiveAsync("hatvp:parliament-xml:" + digest,
-                    "https://www.hatvp.fr/livraison/dossiers/" + reference.XmlFilename, digest);
-                await db.ExecuteAsync("""
+            Task IndexAsync(HatvpParliamentReference reference) =>
+                db.ExecuteAsync("""
                     INSERT INTO ingestion.hatvp_parliament_reference (id, actor_key, dossier_url, xml_filename, last_index_id, active_since)
                     VALUES (@Id, @ActorId, @DossierUrl, @XmlFilename, @indexId, now());
                     INSERT INTO ingestion.hatvp_parliament_index_entry (index_id, reference_id, locator) VALUES (@indexId, @Id, @Locator);
+                    """, new { reference.Id, reference.ActorId, reference.DossierUrl, reference.XmlFilename, reference.Locator, indexId });
+
+            async Task AddReferenceAsync(HatvpParliamentReference reference, string digest)
+            {
+                await IndexAsync(reference);
+                var xmlId = await ArchiveAsync("hatvp:parliament-xml:" + digest,
+                    "https://www.hatvp.fr/livraison/dossiers/" + reference.XmlFilename, digest);
+                await db.ExecuteAsync("""
                     INSERT INTO ingestion.hatvp_parliament_xml_proof (reference_id, document_id, declaration_id, declaration_version)
                     VALUES (@Id, @xmlId, @uuid, @version);
                     UPDATE ingestion.hatvp_parliament_reference
@@ -910,11 +915,6 @@ public sealed class SnapshotStoreTests
                     """, new
                 {
                     reference.Id,
-                    reference.ActorId,
-                    reference.DossierUrl,
-                    reference.XmlFilename,
-                    reference.Locator,
-                    indexId,
                     xmlId,
                     uuid,
                     version,
@@ -948,6 +948,17 @@ public sealed class SnapshotStoreTests
                 Assert.Empty(await PublicLinksAsync());
                 Assert.Empty(await PublicProofsAsync());
                 Assert.Equal(alias, await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.disputed_filing"));
+
+                if (conflict == competing)
+                {
+                    // A third actor claims the second dossier in the index, without fetching another XML.
+                    await IndexAsync(new("assemblee:person:PA999992", competing.DossierUrl, "tiers.xml", "csv:row:5"));
+                    await db.ExecuteAsync("SELECT knowledge.recheck_provider_links()");
+                    Assert.Empty(await PublicLinksAsync());
+                    Assert.Empty(await PublicProofsAsync());
+                    Assert.Equal(alias, await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.disputed_filing"));
+                    Assert.Null(await db.QuerySingleAsync<string?>("SELECT read_model.declaration_url(@uuid, @version)", new { uuid, version }));
+                }
 
                 await store.WithdrawAsync(source, "observation", conflict.Id, default);
                 Assert.Equal(canonical, Assert.Single(await PublicLinksAsync()));
