@@ -203,7 +203,8 @@ internal static class CanonicalHost
                 : await enrichment.ProcessNextAsync(token);
             Console.WriteLine($"Demotrack canonical {EntrepriseConnector.Source} {outcome ?? "empty"}");
             return outcome is null or EntrepriseObservation.Found or EntrepriseObservation.Restricted or EntrepriseObservation.OutsideScope
-                or EntrepriseObservation.NoResult or "withdrawn" or "superseded" ? 0 : 1;
+                or EntrepriseObservation.NoResult or "withdrawn" or "superseded"
+                or "no-match" or "awaiting-evidence" or "ambiguous" ? 0 : 1;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {

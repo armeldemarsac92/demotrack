@@ -6,9 +6,10 @@ using Npgsql;
 namespace Demotrack.Canonical;
 
 internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, EntrepriseConnector connector,
-    TimeProvider clock) : BackgroundService
+    TimeProvider clock, IConfiguration? configuration = null) : BackgroundService
 {
     private readonly EnrichmentQueue queue = new(dataSource);
+    private DateTimeOffset nextNames;
 
     private const string ActiveSupport = """
         FROM knowledge.directory_sponsor
@@ -17,12 +18,61 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var batch = Math.Clamp(configuration?.GetValue("Sync:EmployerCandidateBatchSize", 96) ?? 96, 1, 96);
+        var batches = Math.Clamp(configuration?.GetValue("Sync:EmployerCandidateBatchesPerRun", 2) ?? 2, 1, 4);
         while (!stoppingToken.IsCancellationRequested)
         {
             var outcome = await ProcessNextAsync(stoppingToken);
+            if (outcome is null && clock.GetUtcNow() >= nextNames &&
+                await QueueEmployerNamesAsync(batch * batches, stoppingToken) > 0)
+                continue;
             if (outcome is null or "provider-error" or "rate-limited" or "inconclusive")
                 await Task.Delay(TimeSpan.FromSeconds(outcome is null ? 1 : 5), clock, stoppingToken);
         }
+    }
+
+    internal async Task<int> QueueEmployerNamesAsync(int limit, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        var (queued, remaining) = await connection.QuerySingleAsync<(int, int)>(new CommandDefinition(
+            "SELECT * FROM knowledge.queue_employer_names(@limit)", new { limit }, cancellationToken: token));
+        Telemetry.EmployerBacklog.Record(remaining);
+        var minutes = Math.Clamp(configuration?.GetValue("Sync:EmployerCandidateContinuationMinutes", 60) ?? 60, 1, 1440);
+        nextNames = clock.GetUtcNow().AddMinutes(remaining > 0 || queued > 0 ? minutes : 1440);
+        return queued;
+    }
+
+    private async Task<string> SearchEmployerAsync(EnrichmentClaim claim, CancellationToken token)
+    {
+        (string Name, Array Positions, bool Local) input;
+        await using (var db = await dataSource.OpenConnectionAsync(token))
+            input = await db.QuerySingleOrDefaultAsync<(string, Array, bool)>(new CommandDefinition("""
+                SELECT label, positions, cardinality(local_sirens) > 0 FROM knowledge.current_employer(@RequestKey)
+                """, new { claim.RequestKey }, cancellationToken: token));
+
+        string[]? candidates = null;
+        if (input.Name is not null && !input.Local)
+            (_, candidates) = await connector.FindCorporateCandidatesAsync(input.Name, token);
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        // Acceptance and withdrawal take a conflicting lock on the same sources.
+        await connection.ExecuteAsync(new CommandDefinition("""
+            SELECT key FROM ingestion.source WHERE key IN
+                ('hatvp', 'biographies', 'ecologie-biographies', 'bercy-biographies', 'lobbying', 'entreprises', 'dila')
+            ORDER BY key FOR SHARE
+            """, transaction: transaction, cancellationToken: token));
+        if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
+            return "superseded";
+        var outcome = input.Name is null ? "superseded" :
+            await connection.ExecuteScalarAsync<string>(new CommandDefinition(
+                "SELECT knowledge.record_employer_search(@RequestKey, @Positions::bigint[], @candidates::text[])",
+                new { claim.RequestKey, input.Positions, candidates }, transaction, cancellationToken: token)) ?? "superseded";
+        if (!await EnrichmentQueue.FinishAsync(connection, transaction, claim, outcome, null, false, token))
+            return "superseded";
+        await transaction.CommitAsync(token);
+        Telemetry.EmployerSearches.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
+        return outcome;
     }
 
     internal async Task<string> ImportAsync(string siren, CancellationToken token)
@@ -69,14 +119,16 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         if (claim is null)
             return null;
 
-        var local = await ApplyAsync(claim, null, token);
-        if (local is not null)
-            return local;
-
         var started = clock.GetUtcNow();
         EntrepriseObservation? result;
         try
         {
+            if (claim.RequestKey.StartsWith("name:", StringComparison.Ordinal))
+                return await SearchEmployerAsync(claim, token);
+
+            var local = await ApplyAsync(claim, null, token);
+            if (local is not null)
+                return local;
             result = await connector.ObserveAsync(claim.RequestKey, token);
         }
         catch (EntrepriseRetryAfterException limited)
