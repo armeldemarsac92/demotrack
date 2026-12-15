@@ -32,7 +32,7 @@ internal static partial class CanonicalParliamentReads
         routes.MapGet("/amendments/{source}/{id}", async (string source, string id, NpgsqlDataSource dataSource,
             CancellationToken token) =>
         {
-            if (source != AmendmentsConnector.AssembleeSource || !ValidKey(id))
+            if (!AmendmentSource(source) || !ValidKey(id))
                 return Results.BadRequest();
 
             var rows = await CanonicalDirectoryReads.ReadRowsAsync<AmendmentRow>(dataSource, AmendmentDetail, new { source, id }, token);
@@ -42,7 +42,7 @@ internal static partial class CanonicalParliamentReads
         routes.MapGet("/amendments/{source}/{id}/authors", async (string source, string id, string? after, string? edition,
             int? limit, NpgsqlDataSource dataSource, CancellationToken token) =>
         {
-            if (source != AmendmentsConnector.AssembleeSource || !ValidKey(id) || (after is not null && !ValidKey(after))
+            if (!AmendmentSource(source) || !ValidKey(id) || (after is not null && !ValidKey(after))
                 || !ValidAmendmentPage(after is not null, edition, limit))
                 return Results.BadRequest();
 
@@ -60,6 +60,9 @@ internal static partial class CanonicalParliamentReads
         });
     }
 
+    private static bool AmendmentSource(string source) =>
+        source is AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource;
+
     private static bool ValidKey(string key) => key.Length <= 512 && !string.IsNullOrWhiteSpace(key) && !key.Contains('\0');
 
     private static bool ValidAmendmentPage(bool after, string? edition, int? limit) =>
@@ -68,7 +71,7 @@ internal static partial class CanonicalParliamentReads
     private static async Task<IResult> AmendmentsAsync(NpgsqlDataSource dataSource, Guid? id, string? sourceId, string? source,
         int? year, string? text, long? after, string? edition, int? limit, int? page, CancellationToken token)
     {
-        if (source is not (null or AmendmentsConnector.AssembleeSource) || year is < 1 or > 9999 ||
+        if ((source is not null && !AmendmentSource(source)) || year is < 1 or > 9999 ||
             (text is not null && !ValidKey(text)) || after is < 1 || !ValidAmendmentPage(after.HasValue, edition, limit)
             || page is < 1 or > 2000 || (page.HasValue && after.HasValue))
             return Results.BadRequest(new { message = "Filtres ou pagination invalides." });
@@ -117,7 +120,8 @@ internal static partial class CanonicalParliamentReads
         {
             id = $"{row.Source}:{row.DocumentSha256}", row.Producer, dataset = row.Document,
             externalId = row.ProviderId, url = row.DocumentUrl, title = row.Document, collectedAt = row.CollectedAt,
-            publishedAt = row.DocumentUpdatedAt, filename = row.DocumentVersion.Split(':', 2)[0],
+            publishedAt = row.DocumentUpdatedAt,
+            filename = row.Source == AmendmentsConnector.SenatSource ? AmendmentsConnector.AmeliEntry : row.DocumentVersion.Split(':', 2)[0],
             row.License, imported = true, sha256 = row.DocumentSha256, connector = row.Source, row.RecordUrl,
             locator = row.AuthorLocator, nature = "parliamentary-record"
         } }
@@ -125,17 +129,19 @@ internal static partial class CanonicalParliamentReads
 
     private const string ScopeEditions = """
         WITH revisions AS MATERIALIZED (
-            SELECT registry.source, 'assemblee-amendments'::text AS publication,
+            SELECT registry.source, registry.publication,
                    coalesce(accepted.revision, 0) AS accepted, coalesce(published.revision, 0) AS published
-            FROM (VALUES ('assemblee'), ('assemblee-archives')) AS registry(source)
+            FROM (VALUES ('assemblee', 'assemblee-amendments'), ('assemblee-archives', 'assemblee-amendments'),
+                         ('senat', 'senat-amendments')) AS registry(source, publication)
             LEFT JOIN ingestion.source AS accepted ON accepted.key = registry.source
             LEFT JOIN knowledge.source_projection AS published ON published.source = registry.source
+            WHERE @source::text IS NULL OR registry.publication = @source
         ), scope_editions AS MATERIALIZED (
             SELECT accepted.source, accepted.scope, accepted.revision AS accepted_revision,
                    coalesce(published.revision, 0) AS published_revision
             FROM ingestion.source_scope AS accepted
             LEFT JOIN knowledge.scope_projection AS published USING (source, scope)
-            WHERE accepted.source = 'assemblee-amendments'
+            WHERE accepted.source IN (SELECT publication FROM revisions)
         )
         """;
 
@@ -156,7 +162,7 @@ internal static partial class CanonicalParliamentReads
 
     private const string ActiveBatches = ScopeEditions + """
         , active_batches AS (
-            SELECT batch.id, batch.source, batch.revision, batch.source || ':' || document.sha256 AS archive
+            SELECT batch.id, batch.source, batch.revision, document.sha256
             FROM scope_editions AS scope
             JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
                 = (scope.source, scope.scope, scope.published_revision)
@@ -284,10 +290,10 @@ internal static partial class CanonicalParliamentReads
 
     private const string AmendmentByDate = """
         SELECT author.*, ordered.filed_on, ordered.legacy_id FROM (
-            SELECT signature.amendment_id, act.filed_on,
-                   encode(sha256(convert_to(active.archive || chr(10) || act.provider_id, 'UTF8')), 'hex') COLLATE "C" AS legacy_id
+            SELECT signature.amendment_id, act.filed_on, legacy.id COLLATE "C" AS legacy_id
             FROM ingestion.parliament_amendment_author AS signature
             JOIN ingestion.parliament_amendment_observation AS act ON (act.batch_id, act.observation_id) = (active.id, signature.amendment_id)
+            CROSS JOIN LATERAL read_model.legacy_amendment_keys(active.source, active.sha256, act) AS legacy
             WHERE (signature.batch_id, signature.actor_key) = (active.id, person.actor_key)
               AND (@text::text IS NULL OR act.text_key = @text)
             ORDER BY act.filed_on DESC, legacy_id OFFSET 0

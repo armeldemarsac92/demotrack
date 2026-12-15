@@ -81,7 +81,8 @@ internal static class CanonicalWorker
                 new(AssembleeVotes.Source, Path.GetFileName(AssembleeConnector.VotesUrl) + ":", TimeSpan.FromHours(12)),
                 new(AmendmentsConnector.AssembleeSource, Path.GetFileName(AmendmentsConnector.AssembleeUrl) + ":", TimeSpan.FromHours(12)),
                 new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12)),
-                new(SenatVotes.Source, "dosleg.sql:", TimeSpan.FromHours(12))
+                new(SenatVotes.Source, "dosleg.sql:", TimeSpan.FromHours(12)),
+                new(AmendmentsConnector.SenatSource, Path.GetFileName(AmendmentsConnector.SenatUrl) + ":", TimeSpan.FromHours(12))
             ];
             var enabled = schedules.Where(schedule => worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}", true)).ToArray();
             if (enabled.Length > 0)
@@ -127,11 +128,14 @@ internal static class CanonicalWorker
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
-            int? year = schedule.Source == AmendmentsConnector.AssembleeSource ? clock.GetUtcNow().Year : null;
+            int? year = schedule.Source is AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource
+                ? clock.GetUtcNow().Year : null;
             var scope = year is { } amendmentYear ? ParliamentAmendments.Scope(amendmentYear) : "";
             var current = await LatestEditionAsync(schedule.Source, scope, token);
             DateTimeOffset? modifiedSince = null;
-            if (current is { Withdrawn: false } && current.Version.StartsWith(schedule.MappingVersion, StringComparison.Ordinal))
+            if (current is { Withdrawn: false } && current.Version.StartsWith(schedule.MappingVersion, StringComparison.Ordinal) &&
+                (schedule.Source != AmendmentsConnector.SenatSource ||
+                 current.Version.EndsWith(ParliamentAmendments.SenatVersionSuffix, StringComparison.Ordinal)))
             {
                 var untilDue = current.AcceptedAt + schedule.Interval - clock.GetUtcNow().UtcDateTime;
                 if (untilDue > TimeSpan.Zero)

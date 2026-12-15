@@ -1,8 +1,11 @@
-import { fetchApi, isEntityId, readPage, readParam, withQuery, type CanonicalEntity, type Evidence, type Query, type Vote } from "@/lib/api";
+import { fetchApi, isEntityId, readPage, readParam, withQuery, type Evidence, type Query, type Vote } from "@/lib/api";
 import { canonicalCursor } from "@/lib/canonical-graph";
 
 export const voteChambers = { "assemblee-votes": "Assemblée nationale", "senat-votes": "Sénat" };
 export type VoteSource = keyof typeof voteChambers;
+
+export const amendmentChambers = { "assemblee-amendments": "Assemblée nationale", "senat-amendments": "Sénat" };
+type AmendmentSource = keyof typeof amendmentChambers;
 
 export function isVoteSource(source: string): source is VoteSource {
   return source === "assemblee-votes" || source === "senat-votes";
@@ -47,6 +50,7 @@ type ParliamentVote = ParliamentBallot & {
 };
 
 type ParliamentAmendment = ParliamentProof & {
+  source: AmendmentSource;
   publicationScope: string;
   amendmentNumber: string;
   textKey: string;
@@ -93,16 +97,12 @@ export async function readParliamentVotes(endpoint: string, query: Query, byPers
   return readParliamentPage<ParliamentVote>(endpoint, { after, edition, page: numberedPage });
 }
 
-export function assemblyAmendmentActor(person: CanonicalEntity) {
-  const isAssemblyActor = (id: string) => /^assemblee:person:PA[0-9]+$/.test(id);
-  return isAssemblyActor(person.sourceId) ? person.sourceId :
-    person.parliamentaryMandates?.find(mandate => isAssemblyActor(mandate.sourceId))?.sourceId;
-}
-
 export function readAmendmentFilters(query: Query) {
+  const source = readParam(query, "source");
   const year = readParam(query, "year").trim();
   const text = readParam(query, "text").trim();
   return {
+    source: source === "assemblee-amendments" || source === "senat-amendments" ? source : undefined,
     year: /^[0-9]{1,4}$/.test(year) && Number(year) > 0 ? year : undefined,
     text: text && text.length <= 512 && !text.includes("\0") ? text : undefined,
   };
@@ -117,7 +117,7 @@ export async function readParliamentAmendments(id: string, query: Query) {
     return incompleteParliamentPage<ParliamentAmendment>();
   }
   return readParliamentPage<ParliamentAmendment>(`/api/canonical/entities/${encodeURIComponent(id)}/amendments`, {
-    source: "assemblee-amendments", ...readAmendmentFilters(query), after, edition, page,
+    ...readAmendmentFilters(query), after, edition, page,
   });
 }
 
