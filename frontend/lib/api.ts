@@ -34,6 +34,8 @@ export type Evidence = {
   revision?: number | null;
   locators?: string[] | null;
   filedAt?: string | null;
+  declarationId?: string | null;
+  declarationVersion?: string | null;
   declaredRetained?: boolean | null;
   declaredStartDate?: string | null;
   declaredEndDate?: string | null;

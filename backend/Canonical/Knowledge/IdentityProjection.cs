@@ -65,8 +65,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 WHERE published.source = @Source AND published.scope = @Scope)
             """, edition));
         if (apply)
-            await connection.ExecuteAsync(Command(WriteKnowledge + PublishSnapshot,
-                new { edition.ImportId, edition.Source, edition.Revision, edition.Scope, PreviousImport = previousImport }));
+            await PublishAsync(connection, transaction,
+                new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), token);
 
         await connection.ExecuteAsync(Command("""
             INSERT INTO events.consumer_receipts (consumer_name, event_id, applied_projection_generation)
@@ -87,12 +87,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             "SELECT revision FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE",
             new { source }, transaction, cancellationToken: token));
         var editions = (await connection.QueryAsync<PublishedEdition>(new CommandDefinition("""
-            SELECT id AS "ImportId", source AS "Source", revision AS "Revision", scope AS "Scope"
+            SELECT id AS "ImportId", source AS "Source", revision AS "Revision", scope AS "Scope", id AS "PreviousImport"
             FROM knowledge.maintained_batch WHERE source = @source ORDER BY scope
             """, new { source }, transaction, cancellationToken: token))).AsList();
-        if (editions.Count != 0)
-            await connection.ExecuteAsync(new CommandDefinition(WriteKnowledge + PublishSnapshot, editions,
-                transaction, cancellationToken: token));
+        foreach (var edition in editions)
+            await PublishAsync(connection, transaction, edition, token);
 
         // Cross-scope proofs must see all editions, including the last one.
         var (careers, citations) = await connection.QuerySingleAsync<(bool, bool)>(new CommandDefinition("""
@@ -102,12 +101,19 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         return editions.Count != 0 || careers || citations;
     }
 
-    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope)
+    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope, Guid? PreviousImport);
+
+    private static async Task PublishAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        PublishedEdition edition, CancellationToken token)
     {
-        public Guid PreviousImport => ImportId;
+        // Keep the receipt and all writes atomic. Each set operation has its own ordinary command timeout.
+        foreach (var sql in Projection)
+            await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
     }
 
-    private const string WriteKnowledge = """
+    private static readonly string[] Projection =
+    [
+        """
         WITH identity_keys AS (
             SELECT kind, source_entity_id,
                    left(encode(sha256(convert_to(jsonb_build_array(
@@ -134,7 +140,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ) AS identity
         WHERE detail.batch_id = @ImportId
         ON CONFLICT (observation_id) DO NOTHING;
-
+        """,
+        """
         INSERT INTO knowledge.position (
             observation_id, person_id, organization_id, employer_person_id, employer_position_observation_id)
         SELECT position.observation_id, person.id, organization.id, employer.id, mandate.observation_id
@@ -167,6 +174,17 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
           AND (position.employer_position_key IS NULL OR mandate.observation_id IS NOT NULL)
         ON CONFLICT (observation_id) DO NOTHING;
 
+        INSERT INTO knowledge.declaration (observation_id, person_id)
+        SELECT filing.observation_id, person.id
+        FROM ingestion.declaration_observation AS filing
+        CROSS JOIN LATERAL (
+            SELECT id FROM knowledge.identity
+            WHERE (source, kind, source_entity_id) = (@Source, 'person', filing.person_key)
+            LIMIT 1
+        ) AS person
+        WHERE filing.batch_id = @ImportId
+        ON CONFLICT (observation_id) DO NOTHING;
+
         INSERT INTO knowledge.relationship (observation_id, subject_id, object_id)
         SELECT link.observation_id, child.id, parent.id
         FROM ingestion.relationship_observation link
@@ -182,9 +200,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ) AS parent
         WHERE link.batch_id = @ImportId
         ON CONFLICT (observation_id) DO NOTHING;
-        """;
-
-    private const string PublishSnapshot = """
+        """,
+        """
         -- A missing field is not a correction. Only an explicit change of author
         -- or a row reassigned to another person invalidates a verified declaration.
         UPDATE knowledge.document_support AS s SET withdrawn_at = transaction_timestamp(), approved = NULL
@@ -230,7 +247,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         INSERT INTO knowledge.scope_projection (source, scope, revision)
         SELECT @Source, @Scope, @Revision WHERE @Scope <> ''
         ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
-
+        """,
+        """
         INSERT INTO read_model.projected_identity (
             entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
             source, source_entity_id, revision, document_id, document_key)
@@ -246,7 +264,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
         WHERE detail.batch_id = @ImportId;
-
+        """,
+        """
         INSERT INTO read_model.projected_position (
             observation_id, person_id, organization_id, source, revision, document_id, document_key, external_id, source_record_id,
             employer_person_id, employer_position_observation_id)
@@ -265,7 +284,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         JOIN ingestion.document AS document ON document.id = batch.document_id
         WHERE detail.batch_id = @ImportId
           AND (detail.organization_key IS NULL OR organization.entity_id IS NOT NULL);
-
+        """,
+        """
         INSERT INTO read_model.projected_relationship (
             observation_id, subject_id, object_id, source, revision, document_id, document_key, external_id, source_record_id)
         SELECT link.observation_id, link.subject_id, link.object_id, @Source, @Revision, document.id,
@@ -298,7 +318,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                         read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
             END IF;
         END $projection$;
-
+        """,
+        """
         SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
         SELECT knowledge.index_candidates(@ImportId);
 
@@ -306,12 +327,14 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             NULLIF(@ImportId, CAST(@PreviousImport AS uuid)));
 
         SELECT knowledge.reconcile_mandates(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)]);
-
+        """,
+        """
         SELECT CASE WHEN @Scope = '' THEN read_model.refresh_source_graph_edges(@Source)
                     ELSE read_model.refresh_scoped_graph_edges(@Source, @Revision,
                         (SELECT revision FROM ingestion.batch WHERE id = @PreviousImport))
                END
         FROM knowledge.published_revision
         WHERE (source, scope, revision) = (@Source, @Scope, @Revision) AND visible;
-        """;
+        """
+    ];
 }

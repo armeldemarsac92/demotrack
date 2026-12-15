@@ -758,6 +758,75 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task HatvpDeclarantWithdrawalSurvivesANameCorrectionAndPreservesTheOtherVersion() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = HatvpConnector.Source;
+            const string uuid = "00000000-0000-4000-8000-000000000001";
+            const string filename = "declarations.xml";
+            var collected = new DateTimeOffset(2026, 3, 3, 8, 0, 0, TimeSpan.Zero);
+            var digest = new string('a', 64);
+            var document = new SourceDocument($"{source}:{digest}", "HATVP", "Déclarations publiques", filename,
+                HatvpConnector.ExportUrl, "Déclarations publiques", collected.ToString("O"), null,
+                filename, "Licence ouverte Etalab", digest);
+
+            HatvpDeclaration Declaration(string version, string familyName, HatvpDate filedAt)
+            {
+                var locator = $"/declarations/declaration[{version}]";
+                HatvpField Field(string value, string name) => new(value, $"{locator}/{name}");
+                return new HatvpDeclaration(Field(uuid, "uuid"), Field(version, "declarationVersion"),
+                    Field("DI", "general/typeDeclaration/id"), null, filedAt,
+                    Field("Camille", "general/declarant/prenom"), Field(familyName, "general/declarant/nom"),
+                    null, null, null, null, null, null, null, null, null, locator, []);
+            }
+
+            var original = Declaration("1", "Témoin-Exemple", new HatvpDate("Non renseignée", null, null, null, null));
+            var otherVersion = Declaration("2", "Ancien-Exemple", new HatvpDate("03/2026", "2026-03", "month",
+                new DateTime(2026, 3, 1), new DateOnly(2026, 3, 31).ToDateTime(TimeOnly.MaxValue)));
+            var snapshot = new HatvpSnapshot(document, collected, [original, otherVersion], 2, 0, 0, 0);
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+
+            async Task<(ObservationSnapshot Edition, long Revision)> PublishAsync(HatvpSnapshot export)
+            {
+                var edition = HatvpObservations.BuildSnapshot(export, default) with
+                {
+                    MinimumCoverage = new Dictionary<string, int> { ["declaration"] = 1 }
+                };
+                var accepted = await store.AcceptAsync(edition, default);
+                Assert.Equal("accepted", accepted.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+                return (edition, accepted.Revision);
+            }
+
+            Task<IEnumerable<(string Version, string? FiledOn, string? Precision, long Revision)>> ReadDeclarationsAsync() =>
+                db.QueryAsync<(string, string?, string?, long)>("""
+                    SELECT provider_version, filed_value, filed_precision, revision FROM read_model.declaration
+                    WHERE source = @source AND provider_id::text = @uuid ORDER BY provider_version
+                    """, new { source, uuid });
+
+            var first = await PublishAsync(snapshot);
+            Assert.Collection(await ReadDeclarationsAsync(),
+                row => Assert.Equal<(string, string?, string?, long)>(("1", null, null, first.Revision), row),
+                row => Assert.Equal<(string, string?, string?, long)>(("2", "2026-03", "month", first.Revision), row));
+            var declarant = Assert.Single(first.Edition.Observations.OfType<PersonObservation>(),
+                person => person.FamilyName == original.FamilyName.Value);
+            await store.WithdrawAsync(source, "observation", declarant.Evidence.ExternalId, default);
+            Assert.Equal("2", Assert.Single(await ReadDeclarationsAsync()).Version);
+
+            var nextDigest = new string('b', 64);
+            var corrected = original with { FamilyName = original.FamilyName with { Value = "Corrigé-Exemple" } };
+            var next = await PublishAsync(snapshot with
+            {
+                Document = document with { Id = $"{source}:{nextDigest}", Sha256 = nextDigest, CollectedAt = collected.AddDays(1).ToString("O") },
+                ExportLastModified = collected.AddDays(1),
+                Declarations = [corrected, otherVersion]
+            });
+            Assert.Equal<(string, string?, string?, long)>(("2", "2026-03", "month", next.Revision),
+                Assert.Single(await ReadDeclarationsAsync()));
+        });
+
+    [PostgreSqlFact]
     public Task SenatMandateWithdrawalPreservesTheDeclaredProfessionAndItsProof() =>
         WithDatabase(async (dataSource, db) =>
         {

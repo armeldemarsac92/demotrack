@@ -22,13 +22,18 @@ internal sealed record ObservationEvidence(
     string ExternalId, string Locator, string AssertionKind, DateOnly? ObservedOn,
     IReadOnlyList<string> References, bool IsPublic = true, string? SourceRecordId = null,
     CapturedStatement? Capture = null, string[]? WithdrawalAliases = null, string? WithdrawalGroup = null,
-    string? WithdrawalMember = null, string[]? MemberAliases = null);
+    string? WithdrawalMember = null, string[]? MemberAliases = null,
+    string[]? DocumentAliases = null, string? CarryWithdrawal = null);
 
 internal abstract record Observation(ObservationEvidence Evidence);
 
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
     string? CoverageKind = null, string? IdentifierAuthority = null) : Observation(Evidence);
+
+internal sealed record DeclarationObservation(
+    ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,
+    string? FiledValue, string? FiledPrecision) : Observation(Evidence);
 
 // Set only by a mapping that has verified the legal unit and the issuing register.
 internal enum SirenEvidence { Register, Attestation }
@@ -53,7 +58,9 @@ internal sealed record PositionObservation(
     MandateEvidence? Mandate = null, string? EffectiveFromPrecision = null, string? EffectiveToPrecision = null,
     bool AffiliationReference = false, DateOnly? SourcePublishedOn = null,
     string? EmployerPersonKey = null, string? EmployerPositionKey = null,
-    bool TemporalConflict = false, DateOnly? ElectedAt = null, string? SourceStatus = null)
+    bool TemporalConflict = false, DateOnly? ElectedAt = null, string? SourceStatus = null,
+    string? EffectiveFromRaw = null, string? EffectiveToRaw = null, bool? DeclaredRetained = null,
+    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null)
     : Observation(Evidence);
 
 internal static class ObservationNames

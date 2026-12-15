@@ -218,6 +218,16 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         else
         {
             var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(snapshot.Observations) };
+            if (snapshot.Observations.Any(item => item.Evidence.CarryWithdrawal is not null))
+                await connection.ExecuteAsync(Command("""
+                    INSERT INTO ingestion.withdrawal (source, scope, external_id)
+                    SELECT @Source, 'document', item.carry_withdrawal
+                    FROM ingestion.withdrawal AS w
+                    JOIN jsonb_to_recordset(CAST(@Rows AS jsonb)) AS item(external_id text, carry_withdrawal text)
+                      ON item.external_id = w.external_id
+                    WHERE w.source = @Source AND w.scope = 'observation' AND item.carry_withdrawal IS NOT NULL
+                    ON CONFLICT DO NOTHING
+                    """, rows));
             if (snapshot.Observations.Any(item => item.Evidence.WithdrawalGroup is not null))
                 await connection.ExecuteAsync(Command("""
                     SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
@@ -249,6 +259,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING;
+            INSERT INTO ingestion.withdrawal (source, scope, external_id)
+            SELECT @source, k.scope, k.external_id
+            FROM ingestion.batch b
+            JOIN ingestion.observation o ON o.batch_id = b.id AND o.external_id = @key
+            JOIN ingestion.observation_withdrawal_key k ON k.observation_id = o.id AND k.carry_forward
+            WHERE @scope = 'observation' AND b.source = @source
+            ON CONFLICT DO NOTHING;
             SELECT ingestion.restrict_members(@source, @key, NULL) WHERE @scope = 'observation';
             SELECT knowledge.reconcile_provider_people(@source, CASE WHEN @scope = 'observation' THEN @key END);
             """, new { source, scope, key }, transaction, cancellationToken: token));
@@ -304,6 +321,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         OrganizationObservation => "organization",
         PositionObservation => "position",
         RelationshipObservation => "relationship",
+        DeclarationObservation => "declaration",
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -315,12 +333,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var organization = observation as OrganizationObservation;
             var position = observation as PositionObservation;
             var link = observation as RelationshipObservation;
+            var declaration = observation as DeclarationObservation;
             var label = observation switch
             {
                 PersonObservation holder => $"{holder.GivenName} {holder.FamilyName}",
                 OrganizationObservation entity => entity.DisplayName,
                 PositionObservation office => office.Title,
-                RelationshipObservation => "",
+                RelationshipObservation or DeclarationObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
@@ -330,12 +349,15 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 kind = Kind(observation),
                 locator = evidence.Locator,
                 assertion_kind = evidence.AssertionKind,
-                visibility = evidence.IsPublic && position is not { TemporalStatus: "planned" } and not { TemporalConflict: true }
+                visibility = evidence.IsPublic && position is not { TemporalStatus: "planned" }
+                    && (position is not { TemporalConflict: true } || evidence.AssertionKind == "declaration")
                     ? "public" : "restricted",
                 observed_on = evidence.ObservedOn,
                 document_references = evidence.References,
                 proof_id = evidence.Capture?.Approval.DocumentId,
                 withdrawal_aliases = evidence.WithdrawalAliases,
+                document_aliases = evidence.DocumentAliases,
+                carry_withdrawal = evidence.CarryWithdrawal,
                 group_key = evidence.WithdrawalGroup,
                 member_key = evidence.WithdrawalMember,
                 member_aliases = evidence.MemberAliases,
@@ -361,7 +383,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 subject_key = link?.SubjectKey,
                 object_key = link?.ObjectKey,
                 relationship_type = link?.RelationshipType,
-                person_key = position?.PersonKey,
+                person_key = position?.PersonKey ?? declaration?.PersonKey,
+                provider_id = declaration?.ProviderId,
+                provider_version = declaration?.ProviderVersion,
+                declaration_kind = declaration?.DeclarationKind,
+                filed_value = declaration?.FiledValue,
+                filed_precision = declaration?.FiledPrecision,
                 employer_person_key = position?.EmployerPersonKey,
                 employer_position_key = position?.EmployerPositionKey,
                 organization_key = position?.OrganizationKey,
@@ -374,6 +401,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 effective_to_precision = position?.EffectiveToPrecision,
                 source_published_on = position?.SourcePublishedOn,
                 temporal_conflict = position?.TemporalConflict,
+                effective_from_raw = position?.EffectiveFromRaw,
+                effective_to_raw = position?.EffectiveToRaw,
+                declared_retained = position?.DeclaredRetained,
+                municipality_code = position?.MunicipalityCode,
+                municipality_code_locator = position?.MunicipalityCodeLocator,
                 elected_at = position?.ElectedAt,
                 source_status = position?.SourceStatus,
                 mandate_basis = position?.Mandate?.Basis.ToString(),
@@ -396,6 +428,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             FROM jsonb_to_recordset(CAST(@Rows AS jsonb)) AS observation(
                 external_id text, source_record_id text, kind text, locator text, assertion_kind text,
                 visibility text, observed_on date, document_references text[], source_entity_id text,
+                document_aliases text[], carry_withdrawal text,
+                provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
+                effective_from_raw text, effective_to_raw text, declared_retained boolean,
+                municipality_code text, municipality_code_locator text,
                 proof_id bigint, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
                 employer_person_key text, employer_position_key text,
                 identifier_authority text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
@@ -414,6 +450,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                   AND (w.external_id IN (supplied.external_id, supplied.source_record_id, supplied.member_key)
                        OR w.external_id = ANY(supplied.withdrawal_aliases)
                        OR w.external_id = ANY(supplied.member_aliases))
+            ) OR EXISTS (
+                SELECT FROM ingestion.withdrawal AS w
+                WHERE w.source = @Source AND w.scope = 'document' AND w.external_id = ANY(supplied.document_aliases)
             ) OR EXISTS (
                 SELECT FROM ingestion.withdrawal_group AS guard
                 WHERE (guard.source, guard.group_key) = (@Source, supplied.group_key)
@@ -446,7 +485,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT observed.id, 'observation', alias.key, kind = 'position' AND alias.key IS NOT DISTINCT FROM member_key
             FROM observed JOIN retained USING (external_id)
             CROSS JOIN LATERAL unnest(withdrawal_aliases || member_aliases || ARRAY[member_key]) AS alias(key)
-            WHERE alias.key IS NOT NULL
+            WHERE alias.key IS NOT NULL AND (member_key IS NULL OR alias.key <> observed.external_id)
+            UNION ALL
+            SELECT observed.id, 'document', alias.key, alias.key IS NOT DISTINCT FROM carry_withdrawal
+            FROM observed JOIN retained USING (external_id)
+            CROSS JOIN LATERAL unnest(document_aliases) AS alias(key)
         ), memberships AS (
             INSERT INTO ingestion.observation_exclusion_group (observation_id, group_key, member_key, member_aliases)
             SELECT observed.id, group_key, member_key, member_aliases
@@ -465,6 +508,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                    sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym, mission, website
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'organization'
+        ), declarations AS (
+            INSERT INTO ingestion.declaration_observation (
+                observation_id, batch_id, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision)
+            SELECT observed.id, @BatchId, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'declaration'
         ), relationships AS (
             INSERT INTO ingestion.relationship_observation (
                 observation_id, batch_id, subject_key, object_key, relationship_type)
@@ -475,10 +524,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.position_observation (
                 observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind,
                 temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
+                effective_from_raw, effective_to_raw, declared_retained, municipality_code, municipality_code_locator,
                 temporal_conflict, elected_at, source_status, mandate_basis, mandate_role, mandate_authorities,
                 affiliation_identity_role, employer_person_key, employer_position_key)
             SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind,
                    temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
+                   effective_from_raw, effective_to_raw, declared_retained, municipality_code, municipality_code_locator,
                    temporal_conflict, elected_at, source_status, mandate_basis, mandate_role, mandate_authorities,
                    affiliation_role, employer_person_key, employer_position_key
             FROM observed JOIN retained USING (external_id)

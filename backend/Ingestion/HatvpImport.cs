@@ -8,21 +8,15 @@ namespace Demotrack.Ingestion;
 
 internal sealed record DeclaredPosition(
     string Id, string Kind, string Title, string? OrganizationId, string? OrganizationName, string? Sector,
-    string? StartDate, string? StartPrecision, string? EndDate, string? EndPrecision, bool DateConflict, string Locator,
+    HatvpDate? StartsAt, HatvpDate? EndsAt, bool DateConflict, string Locator,
     string? LegacyId, string? PreviousId, string? MandateGroupId, bool? DeclaredRetained,
     string? MunicipalityCode = null, string? MunicipalityCodeLocator = null, string? MunicipalRoleLocator = null);
 
-internal sealed record MappedDeclaration(
-    string Id, string PersonId, string ExternalId, string Version, string Name, string GivenName, string FamilyName,
-    string MandateNameKey, string? FiledAt, string Locator, string? PublicTitle, string? PublicTitleLocator,
-    IReadOnlyList<DeclaredPosition> Positions);
-
-internal sealed partial class HatvpImport(
+internal sealed class HatvpImport(
     HatvpConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<HatvpImport> logger)
 {
     private const string Source = HatvpConnector.Source;
     internal const string MappingVersion = "9";
-    private const int LabelLimit = 180;
 
     public Task<bool> RunAsync(CancellationToken cancellationToken) =>
         runner.RunAsync(Source, async (runId, lease, token) =>
@@ -40,7 +34,7 @@ internal sealed partial class HatvpImport(
                     throw new InvalidDataException("La couverture ou la fraîcheur de l’export HATVP est anormale.");
                 }
 
-                declarations = snapshot.Declarations.Select(Map).ToArray();
+                declarations = snapshot.Declarations.Select(MappedDeclaration.Map).ToArray();
             }
 
             var unchanged = snapshot.Document.Id == lease.AcceptedDocumentId;
@@ -68,8 +62,16 @@ internal sealed partial class HatvpImport(
     private static bool ExportIsOlder(DateTimeOffset? current, string? previous) =>
         current is { } currentValue && DateTimeOffset.TryParse(previous, CultureInfo.InvariantCulture,
             DateTimeStyles.None, out var previousValue) && currentValue < previousValue;
+}
 
-    private static MappedDeclaration Map(HatvpDeclaration declaration)
+internal sealed partial record MappedDeclaration(
+    string Id, string PersonId, string ExternalId, string Version, string Name, string GivenName, string FamilyName,
+    string MandateNameKey, string? FiledAt, string Locator, string? PublicTitle, string? PublicTitleLocator,
+    IReadOnlyList<DeclaredPosition> Positions)
+{
+    private const int LabelLimit = 180;
+
+    internal static MappedDeclaration Map(HatvpDeclaration declaration)
     {
         var uuid = Guid.Parse(declaration.Uuid.Value).ToString("D");
         var version = declaration.Version.Value;
@@ -179,7 +181,7 @@ internal sealed partial class HatvpImport(
             : null;
         var dateConflict = start?.Earliest > end?.Latest;
         return new DeclaredPosition(id, kind, title, organizationKey is null ? null : $"hatvp:org:{organizationKey}",
-            organization, sector, start?.Value, start?.Precision, end?.Value, end?.Precision, dateConflict, locator,
+            organization, sector, start, end, dateConflict, locator,
             legacyId, previousId, null, declaredRetained, municipalityCode?.Value, municipalityCode?.Locator, municipalRoleLocator);
     }
 

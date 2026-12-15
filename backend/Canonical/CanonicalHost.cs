@@ -20,7 +20,7 @@ internal static class CanonicalHost
         var runApi = args is [] or ["api"];
         var verifyAgas = args is ["verify", SenatAgasConnector.Source];
         var importSource = verifyAgas || args is ["import", DilaConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
-            or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
+            or HatvpConnector.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
             or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
             or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
             ? args[1] : null;
@@ -38,7 +38,7 @@ internal static class CanonicalHost
         if (!runApi && importSource is null && (args is not (["migrate"] or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|verify senat-agas|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|verify senat-agas|qualify-document|qualify-mobility|rebuild <source>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -157,6 +157,8 @@ internal static class CanonicalHost
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
         DateTimeOffset? modifiedSince = null, int? amendmentYear = null) => source switch
         {
+            HatvpConnector.Source => await services.GetRequiredService<SnapshotStore>().AcceptAsync(
+                HatvpObservations.BuildSnapshot(await services.GetRequiredService<HatvpConnector>().ReadAsync(token), token), token),
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
                 await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
@@ -191,6 +193,9 @@ internal static class CanonicalHost
 
             switch (source)
             {
+                case HatvpConnector.Source:
+                    services.AddSingleton<HatvpConnector>();
+                    break;
                 case DilaConnector.Source:
                     services.AddSingleton<DilaConnector>();
                     services.AddSingleton<DilaObservations>();
