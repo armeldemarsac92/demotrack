@@ -4,7 +4,6 @@ import { CanonicalFunctions } from "@/components/canonical-functions";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
 import { type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
-import { assemblyAmendmentActor } from "@/lib/canonical-parliament";
 import { displayStatus } from "@/lib/format";
 import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 
@@ -52,9 +51,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
         <ProfileHeader entity={person} />
         <nav className="filters" aria-label="Activité parlementaire">
           <Link className="filter" href={`${path}/votes`} prefetch={false}>Votes nominatifs</Link>
-          {assemblyAmendmentActor(person) && (
-            <Link className="filter" href={`${path}/amendements`} prefetch={false}>Amendements signés</Link>
-          )}
+          <Link className="filter" href={`${path}/amendements`} prefetch={false}>Amendements signés</Link>
         </nav>
         <div className="profile-columns">
           <section className="profile-section profile-primary">

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -37,7 +38,7 @@ internal static class CanonicalSourceDocuments
         });
     }
 
-    private const string DocumentFields = """
+    private const string DocumentFields = $"""
         SELECT DISTINCT ON (key.id) key.id AS Id, document.source AS Connector, document.title AS Title, document.producer AS Producer,
                CASE document.source
                    WHEN 'hatvp' THEN 'Contenu des déclarations publiées des responsables publics'
@@ -53,11 +54,13 @@ internal static class CanonicalSourceDocuments
                CASE document.source
                    WHEN 'entreprises' THEN split_part(key.id, ':', 2)
                    WHEN 'decp' THEN split_part(key.id, ':', 2)
+                   WHEN 'senat-amendments' THEN split_part(document.version, ':', 1)
                    ELSE document.external_id END AS ExternalId,
                document.url AS Url,
                document.license AS License, document.sha256 AS Sha256, document.collected_at AS CollectedAt,
                document.published_on::text AS PublishedAt, document.provider_updated_at AS UpdatedAt,
-               CASE WHEN document.external_id ~ '^[^:/]+\.(json|zip|xml|csv|pdf|tar\.gz)$' THEN document.external_id
+               CASE WHEN document.source = 'senat-amendments' THEN '{AmendmentsConnector.AmeliEntry}'
+                    WHEN document.external_id ~ '^[^:/]+\.(json|zip|xml|csv|pdf|tar\.gz)$' THEN document.external_id
                     ELSE substring(document.url FROM '/([^/?#]+\.(?:json|zip|xml|csv|pdf|tar\.gz))$') END AS Filename
         FROM ingestion.document AS document
         CROSS JOIN LATERAL (
@@ -162,7 +165,11 @@ internal static class CanonicalSourceDocuments
         public string Sha256 { get; init; } = "";
         public DateTime CollectedAt { get; init; }
         public DateTime? UpdatedAt { get; init; }
-        public string? PublishedAt { get; init; }
+        public string? PublishedAt
+        {
+            get => Connector == AmendmentsConnector.SenatSource ? UpdatedAt?.ToString("O", CultureInfo.InvariantCulture) : field;
+            init;
+        }
         public string? Filename { get; init; }
         public bool Imported => true;
     }

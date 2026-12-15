@@ -9,33 +9,45 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal static class ParliamentAmendments
 {
-    private const int MinimumYear = 2024;
+    // Include the first filing locator even when AMELI rectifies the text on the same day.
+    internal const string SenatVersionSuffix = ":v3";
     private const int GroupSize = 2_000;
 
-    internal static bool TryYear(string selector, int currentYear, out int year) =>
+    internal static int MinimumYear(string source) => source == AmendmentsConnector.SenatSource ? 2001 : 2024;
+
+    internal static bool TryYear(string source, string selector, int currentYear, out int year) =>
         int.TryParse(selector, NumberStyles.None, CultureInfo.InvariantCulture, out year) &&
-        selector.Length == 4 && year >= MinimumYear && year <= currentYear;
+        selector.Length == 4 && year >= MinimumYear(source) && year <= currentYear;
 
     internal static string Scope(int year) => year.ToString("D4", CultureInfo.InvariantCulture);
 
-    internal static async Task<SnapshotResult> ImportAsync(SnapshotStore store, AmendmentsConnector connector, int year,
-        CancellationToken token)
+    internal static async Task<SnapshotResult> ImportAsync(SnapshotStore store, AmendmentsConnector connector,
+        string source, int year, CancellationToken token)
     {
-        var source = AmendmentsConnector.AssembleeSource;
+        var start = new DateOnly(year, 1, 1);
+        var end = new DateOnly(year, 12, 31);
+        var (stream, url) = source switch
+        {
+            AmendmentsConnector.AssembleeSource => (connector.ReadAssembleeAsync(start, end, token), AmendmentsConnector.AssembleeUrl),
+            AmendmentsConnector.SenatSource => (connector.ReadSenatAsync(start, end, token), AmendmentsConnector.SenatUrl),
+            _ => throw new ArgumentOutOfRangeException(nameof(source))
+        };
         var scope = Scope(year);
-        await using var cursor = connector.ReadAssembleeAsync(new DateOnly(year, 1, 1), new DateOnly(year, 12, 31), token)
-            .GetAsyncEnumerator(token);
+        await using var cursor = stream.GetAsyncEnumerator(token);
         if (!await cursor.MoveNextAsync())
             throw new InvalidDataException("Aucun amendement parlementaire exploitable dans cette édition.");
 
         var file = cursor.Current.Document;
         const DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
-        if (file.Id != $"{source}:{file.Sha256}" || file.Url != AmendmentsConnector.AssembleeUrl ||
+        if (file.Id != $"{source}:{file.Sha256}" || file.Url != url ||
             !DateTimeOffset.TryParse(file.PublishedAt, CultureInfo.InvariantCulture, styles, out var updatedAt))
             throw new InvalidDataException("L’archive d’amendements ou sa date de modification est invalide.");
 
         var edition = updatedAt.ToString("O", CultureInfo.InvariantCulture);
-        var document = new ObservationDocument($"archive:{source}:{scope}", $"{file.ExternalId}:{scope}:{edition}",
+        var version = $"{file.ExternalId}:{scope}:{edition}";
+        if (source == AmendmentsConnector.SenatSource)
+            version += SenatVersionSuffix;
+        var document = new ObservationDocument($"archive:{source}:{scope}", version,
             file.Producer, file.Title, file.Url, file.License,
             DateTimeOffset.Parse(file.CollectedAt, CultureInfo.InvariantCulture, styles), null, file.Sha256, updatedAt);
         var snapshot = new ObservationSnapshot(source, document, [], 0, 0,
@@ -44,10 +56,11 @@ internal static class ParliamentAmendments
     }
 
     internal static async Task<(int Amendments, int Authors, int Saved)> WriteAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, Guid batchId, IAsyncEnumerator<ParliamentaryAmendment> cursor,
+        NpgsqlTransaction transaction, Guid batchId, string source, IAsyncEnumerator<ParliamentaryAmendment> cursor,
         CancellationToken token)
     {
-        const string source = AmendmentsConnector.AssembleeSource;
+        var isSenat = source == AmendmentsConnector.SenatSource;
+        var chamber = isSenat ? SenatConnector.Source : AssembleeConnector.Source;
         var file = cursor.Current.Document;
         var excludedAuthors = (await connection.QueryAsync<string>(new CommandDefinition("""
             SELECT external_id
@@ -58,7 +71,7 @@ internal static class ParliamentAmendments
         var amendments = 0;
         var authors = 0;
         var saved = 0;
-        var group = new List<ParliamentaryAmendment>(GroupSize);
+        var group = new List<(string Key, ParliamentaryAmendment Amendment)>(GroupSize);
         var more = true;
         while (more)
         {
@@ -68,26 +81,31 @@ internal static class ParliamentAmendments
                 var row = cursor.Current;
                 if (row.Document != file || row.Date is null)
                     throw new InvalidDataException("L’amendement doit appartenir à l’archive en cours et avoir une date de dépôt.");
-                group.Add(row);
+                var key = isSenat ? $"{Uri.EscapeDataString(row.TextId)}:{Uri.EscapeDataString(row.Number)}" : row.ExternalId;
+                group.Add((key, row));
                 amendments++;
                 authors += row.Signatories.Count;
                 more = await cursor.MoveNextAsync();
             } while (more && group.Count < GroupSize);
 
-            var keys = group.Select(row => row.ExternalId).ToArray();
+            var aliases = group.SelectMany(row => (row.Amendment.ProviderIds ?? [row.Amendment.ExternalId])
+                .Select(providerId => (ProviderId: providerId, row.Key))).ToArray();
+            var providerIds = aliases.Select(alias => alias.ProviderId).ToArray();
+            var amendmentKeys = aliases.Select(alias => alias.Key).ToArray();
             var rows = JsonSerializer.Serialize(group.Select(row => new
             {
-                id = row.ExternalId,
-                text_key = row.TextId,
-                number = row.Number,
-                filed_on = row.Date,
-                result = row.Status,
-                url = row.Url,
-                locator = row.Locator
+                id = row.Key,
+                provider_id = row.Amendment.ExternalId,
+                text_key = row.Amendment.TextId,
+                number = row.Amendment.Number,
+                filed_on = row.Amendment.Date,
+                result = row.Amendment.Status,
+                url = row.Amendment.Url,
+                locator = row.Amendment.Locator
             }));
             Dictionary<string, long> ids;
             using (var written = await connection.QueryMultipleAsync(new CommandDefinition(WriteAmendments,
-                new { batchId, source, keys, rows }, transaction, cancellationToken: token)))
+                new { batchId, source, providerIds, amendmentKeys, rows }, transaction, cancellationToken: token)))
             {
                 if (await written.ReadSingleAsync<bool>())
                     throw new InvalidDataException("Un identifiant d’amendement officiel désigne plusieurs amendements dans la source.");
@@ -102,15 +120,15 @@ internal static class ParliamentAmendments
                     (batch_id, amendment_id, actor_key, external_id, role, locator, provider_rank)
                 FROM STDIN (FORMAT BINARY)
                 """, token);
-            foreach (var amendment in group)
+            foreach (var (amendmentKey, amendment) in group)
             {
-                if (!ids.TryGetValue(amendment.ExternalId, out var amendmentId))
+                if (!ids.TryGetValue(amendmentKey, out var amendmentId))
                     continue;
 
                 foreach (var signatory in amendment.Signatories)
                 {
-                    var actorKey = $"{AssembleeConnector.Source}:person:{signatory.ActorId}";
-                    var key = $"amendment-author:{amendment.ExternalId}:{actorKey}";
+                    var actorKey = $"{chamber}:person:{signatory.ActorId}";
+                    var key = $"amendment-author:{amendmentKey}:{actorKey}";
                     if (excludedAuthors.Contains(key))
                         continue;
 
@@ -137,35 +155,45 @@ internal static class ParliamentAmendments
 
     private const string WriteAmendments = """
         INSERT INTO ingestion.parliament_amendment_provider_key (source, provider_id, amendment_key)
-        SELECT @source, uid, uid FROM unnest(@keys) AS official(uid)
+        SELECT @source, official.provider_id, official.amendment_key
+        FROM unnest(@providerIds, @amendmentKeys) AS official(provider_id, amendment_key)
         ON CONFLICT (source, provider_id) DO NOTHING;
 
         SELECT EXISTS (
-            SELECT FROM ingestion.parliament_amendment_provider_key
-            WHERE source = @source AND provider_id = ANY(@keys) AND provider_id <> amendment_key
+            SELECT FROM unnest(@providerIds, @amendmentKeys) AS official(provider_id, amendment_key)
+            JOIN ingestion.parliament_amendment_provider_key AS alias
+              ON (alias.source, alias.provider_id) = (@source, official.provider_id)
+            WHERE alias.amendment_key <> official.amendment_key
         );
+
+        INSERT INTO ingestion.withdrawal (source, scope, external_id, recorded_at)
+        SELECT @source, 'observation', alias.amendment_key, min(withdrawal.recorded_at)
+        FROM ingestion.withdrawal AS withdrawal
+        JOIN ingestion.parliament_amendment_provider_key AS alias
+          ON (alias.source, alias.provider_id) = (withdrawal.source, withdrawal.external_id)
+        WHERE withdrawal.source = @source AND alias.amendment_key <> alias.provider_id
+          AND alias.amendment_key = ANY(@amendmentKeys)
+        GROUP BY alias.amendment_key
+        ON CONFLICT DO NOTHING;
 
         WITH supplied AS (
             SELECT * FROM jsonb_to_recordset(@rows::jsonb) AS a(
-                id text, text_key text, number text, filed_on date, result text, url text, locator text)
+                id text, provider_id text, text_key text, number text, filed_on date, result text, url text, locator text)
         ), inserted AS (
             INSERT INTO ingestion.observation (batch_id, external_id, source_record_id, kind, locator,
                 assertion_kind, visibility, document_references)
-            SELECT @batchId, id, id, 'amendment', locator, 'official_record', 'public', '{}'
+            SELECT @batchId, id, provider_id, 'amendment', locator, 'official_record', 'public', '{}'
             FROM supplied
             WHERE NOT EXISTS (
-                SELECT FROM ingestion.withdrawal AS w WHERE w.source = @source AND w.external_id = supplied.id
-            ) AND NOT EXISTS (
                 SELECT FROM ingestion.withdrawal AS w
-                JOIN ingestion.parliament_amendment_provider_key AS alias
-                  ON (alias.source, alias.provider_id) = (w.source, w.external_id)
-                WHERE w.source = @source AND alias.amendment_key = supplied.id
+                WHERE w.source = @source AND w.external_id IN (supplied.id, supplied.provider_id)
             )
             RETURNING id, external_id
         ), details AS (
             INSERT INTO ingestion.parliament_amendment_observation
                 (observation_id, batch_id, provider_id, text_key, amendment_number, filed_on, result, record_url)
-            SELECT inserted.id, @batchId, supplied.id, supplied.text_key, supplied.number, supplied.filed_on, supplied.result, supplied.url
+            SELECT inserted.id, @batchId, supplied.provider_id, supplied.text_key, supplied.number,
+                   supplied.filed_on, supplied.result, supplied.url
             FROM inserted JOIN supplied ON supplied.id = inserted.external_id
         )
         SELECT external_id, id FROM inserted;

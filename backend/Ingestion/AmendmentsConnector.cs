@@ -9,7 +9,8 @@ namespace Demotrack.Ingestion;
 
 internal sealed record ParliamentaryAmendment(
     SourceDocument Document, string ExternalId, string TextId, string Number, DateOnly? Date,
-    string? Status, string Url, string Locator, IReadOnlyList<AmendmentSignatory> Signatories);
+    string? Status, string Url, string Locator, IReadOnlyList<AmendmentSignatory> Signatories,
+    IReadOnlyList<string>? ProviderIds = null);
 
 internal sealed record AmendmentSignatory(string ActorId, string Role, string Locator, int? ProviderRank = null);
 
@@ -26,8 +27,7 @@ internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, Ti
         ReadAssembleeAsync(null, token);
 
     public IAsyncEnumerable<ParliamentaryAmendment> ReadAssembleeAsync(DateOnly start, DateOnly end,
-        CancellationToken token) => ReadAssembleeAsync(start <= end ? (start, end) :
-            throw new ArgumentOutOfRangeException(nameof(end), "La fin doit suivre le début de la période d’amendements."), token);
+        CancellationToken token) => ReadAssembleeAsync(DateWindow(start, end), token);
 
     private async IAsyncEnumerable<ParliamentaryAmendment> ReadAssembleeAsync(
         (DateOnly Start, DateOnly End)? window,
@@ -46,8 +46,7 @@ internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, Ti
             throw new InvalidDataException("L’archive des amendements de l’Assemblée est vide ou hors limites.");
         }
 
-        var today = Today();
-        var (start, end) = window ?? (today.AddDays(1 - CoverageDays), today);
+        var (start, end) = window ?? RecentDates();
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var received = 0;
         foreach (var entry in archive.Entries)
@@ -202,7 +201,15 @@ internal sealed partial class AmendmentsConnector(IHttpClientFactory clients, Ti
     private static FileStream CreateSpool() => new(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()),
         FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
 
-    private DateOnly Today() => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+    private (DateOnly Start, DateOnly End) RecentDates()
+    {
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        return (today.AddDays(1 - CoverageDays), today);
+    }
+
+    private static (DateOnly Start, DateOnly End) DateWindow(DateOnly start, DateOnly end) => start <= end
+        ? (start, end)
+        : throw new ArgumentOutOfRangeException(nameof(end), "La fin doit suivre le début de la période d’amendements.");
 
     private static DateOnly? Date(string? value) => DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
         DateTimeStyles.None, out var date) ? date : null;

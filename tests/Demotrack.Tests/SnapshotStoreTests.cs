@@ -905,19 +905,7 @@ public sealed class SnapshotStoreTests
                 "Adopté", "https://example.test/3", "texte/3", [
                     new("PA1", "auteur", "texte/3/auteur"), new("PA2", "cosignataire", "texte/3/cosignataires/0")
                 ]);
-            await using var cursor = new[] { act }.ToAsyncEnumerable().GetAsyncEnumerator();
-            Assert.True(await cursor.MoveNextAsync());
-            var store = new SnapshotStore(dataSource);
-            var document = Edition(1, 'a').Document with
-            {
-                ExternalId = $"archive:{source}:2026",
-                Url = file.Url,
-                ProviderUpdatedAt = DateTimeOffset.UtcNow
-            };
-            var accepted = await store.AcceptAsync(new(source, document, [], 0, 0,
-                new Dictionary<string, int> { ["amendment"] = 1 }), default, amendments: cursor, scope: "2026");
-            await new IdentityProjection(dataSource).ProjectAsync(
-                ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+            var store = await PublishAmendment(dataSource, source, act);
 
             await using var app = await StartApiAsync(dataSource);
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -939,6 +927,54 @@ public sealed class SnapshotStoreTests
             var acts = await http.GetFromJsonAsync<JsonElement>(list + "?year=2026&text=T1");
             Assert.Equal(key, Assert.Single(acts.GetProperty("items").EnumerateArray()).GetProperty("observationKey").GetString());
         });
+
+    [PostgreSqlFact]
+    public Task SenateAmendmentRetiresWithItsOriginalFilingAfterRectification() =>
+        WithDatabase(async (dataSource, _) =>
+        {
+            const string source = AmendmentsConnector.SenatSource;
+            var file = new SourceDocument("edition", "Sénat", "AMELI", "ameli.zip", AmendmentsConnector.SenatUrl,
+                "Amendements", "2026-03-02T08:00:00Z", null, AmendmentsConnector.AmeliEntry, "Licence ouverte", new string('a', 64));
+            var act = new ParliamentaryAmendment(file, "52", "42", "7", new DateOnly(2026, 3, 1),
+                "Adopté", "https://example.test/7", "amd:52; amd:51", [new("12345A", "cosignataire", "amdsen:52", 3)], ["51", "52"]);
+            var store = await PublishAmendment(dataSource, source, act);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string url = $"/api/canonical/amendments/{source}/42:7";
+            var detail = await http.GetFromJsonAsync<JsonElement>(url);
+            Assert.Equal("52", detail.GetProperty("providerId").GetString());
+            var authors = await http.GetFromJsonAsync<JsonElement>(url + "/authors");
+            var author = Assert.Single(authors.GetProperty("items").EnumerateArray());
+            Assert.Equal(3, author.GetProperty("providerRank").GetInt32());
+            var proof = $"/api/canonical/sources/{author.GetProperty("sourceReference").GetString()}";
+            var evidence = await http.GetFromJsonAsync<JsonElement>(proof);
+            Assert.Equal(act.Locator, evidence.GetProperty("locators")[0].GetString());
+            var archive = await http.GetFromJsonAsync<JsonElement>($"/api/sources/{source}:{file.Sha256}");
+            Assert.Equal(archive.GetProperty("updatedAt").GetDateTimeOffset(), archive.GetProperty("publishedAt").GetDateTimeOffset());
+
+            await store.WithdrawAsync(source, "observation", "51", default);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(url)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(proof)).StatusCode);
+        });
+
+    private static async Task<SnapshotStore> PublishAmendment(NpgsqlDataSource dataSource, string source, ParliamentaryAmendment act)
+    {
+        await using var cursor = new[] { act }.ToAsyncEnumerable().GetAsyncEnumerator();
+        Assert.True(await cursor.MoveNextAsync());
+        var store = new SnapshotStore(dataSource);
+        var document = Edition(1, 'a').Document with
+        {
+            ExternalId = $"archive:{source}:2026",
+            Url = act.Document.Url,
+            ProviderUpdatedAt = DateTimeOffset.UtcNow
+        };
+        var accepted = await store.AcceptAsync(new(source, document, [], 0, 0,
+            new Dictionary<string, int> { ["amendment"] = 1 }), default, amendments: cursor, scope: "2026");
+        await new IdentityProjection(dataSource).ProjectAsync(
+            ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+        return store;
+    }
 
     private static async Task PublishBallot(NpgsqlDataSource dataSource, string source, ParliamentaryBallot ballot)
     {

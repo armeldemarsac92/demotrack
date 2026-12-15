@@ -193,7 +193,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (amendments is not null)
             {
                 (counts["amendment"], counts["amendment_author"], count) = await ParliamentAmendments.WriteAsync(
-                    connection, transaction, batchId, amendments, cancellationToken);
+                    connection, transaction, batchId, snapshot.Source, amendments, cancellationToken);
             }
             else
             {

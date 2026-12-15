@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { CursorPagination, Empty, Pagination } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
 import { entityPath, externalLink, getApi, isCanonicalEntityId, readEntitySegment, readPage, type Evidence, type Paged, type Query, withQuery } from "@/lib/api";
-import { amendmentEvidence, assemblyAmendmentActor, hasParliamentCursor, incompleteParliamentLink, readAmendmentFilters, readParliamentAmendments } from "@/lib/canonical-parliament";
+import { amendmentChambers, amendmentEvidence, hasParliamentCursor, incompleteParliamentLink, readAmendmentFilters, readParliamentAmendments } from "@/lib/canonical-parliament";
 import { displayStatus, formatDate } from "@/lib/format";
 import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 
@@ -12,6 +12,7 @@ type Amendment = {
   id: string;
   number: string;
   textId: string;
+  chamber?: string;
   year?: string;
   date?: string | null;
   status?: string | null;
@@ -35,20 +36,19 @@ export default async function AmendmentsPage({ params, searchParams }: Props) {
   const query = await searchParams;
   const filters = readAmendmentFilters(query);
   const hasCursor = hasParliamentCursor(query);
-  const isUuid = isCanonicalEntityId(id);
-  const assemblyId = profile.canonical && assemblyAmendmentActor(profile.canonical);
-  const canonicalQuery = isUuid || hasCursor ? query : { ...query, page: query.page ?? "1" };
-  const canonical = assemblyId ? await readParliamentAmendments(person.id, canonicalQuery) : null;
-  const historicalId = isUuid ? assemblyId || profile.canonical?.sourceId || id : id;
-  const historical = canonical ? null : await getApi<Paged<Amendment>>(withQuery(
-    `${legacyProfileEndpoint(historicalId, "person")}/amendments`, { page: readPage(query), pageSize: 24 },
+  const numbered = !isCanonicalEntityId(id) && !hasCursor;
+  const canonical = profile.canonical && await readParliamentAmendments(person.id, numbered ? { page: "1", ...query } : query);
+  const incomplete = profile.legacy && hasCursor;
+  const historical = profile.legacy && !incomplete && await getApi<Paged<Amendment>>(withQuery(
+    `${legacyProfileEndpoint(id, "person")}/amendments`, { page: readPage(query), pageSize: 24 },
   ));
-  if (!canonical && !historical) notFound();
-  const restart = canonical ? canonical.restart : hasCursor ? incompleteParliamentLink : undefined;
+  if (canonical === null || historical === null) notFound();
+  const restart = canonical?.restart ?? (incomplete ? incompleteParliamentLink : undefined);
   const items = canonical ? canonical.items.map((row): Amendment => ({
-    id: row.observationKey,
+    id: `${row.source}:${row.observationKey}`,
     number: row.amendmentNumber,
     textId: row.textKey,
+    chamber: amendmentChambers[row.source],
     year: row.publicationScope,
     date: row.filedOn,
     status: row.result,
@@ -56,7 +56,7 @@ export default async function AmendmentsPage({ params, searchParams }: Props) {
     rank: row.providerRank,
     recordUrl: row.recordUrl,
     sources: [amendmentEvidence(row)],
-  })) : historical?.items ?? [];
+  })) : historical ? historical.items : [];
 
   return (
     <div className="frame standard-page narrow">
@@ -69,6 +69,10 @@ export default async function AmendmentsPage({ params, searchParams }: Props) {
         <form className="search-form search-with-career-filters" action={path} method="get">
           <fieldset className="career-filters">
             <legend>Filtrer les amendements</legend>
+            <label>Chambre <select name="source" defaultValue={filters.source ?? ""}>
+              <option value="">Toutes les chambres</option>
+              {Object.entries(amendmentChambers).map(([source, label]) => <option key={source} value={source}>{label}</option>)}
+            </select></label>
             <label>Identifiant du texte <input name="text" defaultValue={filters.text} maxLength={512} /></label>
             <label>Année <input name="year" type="number" min="1" max="9999" defaultValue={filters.year} /></label>
           </fieldset>
@@ -100,7 +104,7 @@ function AmendmentRows({ items }: { items: Amendment[] }) {
           <li key={amendment.id}>
             {amendment.role && <div className="position-tags"><span className="tag">{displayStatus(amendment.role, roleLabels)}</span></div>}
             <h2>Amendement {amendment.number}</h2>
-            <p>Texte {amendment.textId} · {amendment.year && `${amendment.year} · `}{formatDate(amendment.date)}</p>
+            <p>{amendment.chamber && `${amendment.chamber} · `}Texte {amendment.textId} · {amendment.year && `${amendment.year} · `}{formatDate(amendment.date)}</p>
             {amendment.status && <p>{amendment.status}</p>}
             {amendment.rank != null && <p>Rang publié · {amendment.rank}</p>}
             {notice && <p><a className="text-link" href={notice}>Notice officielle de l’amendement</a></p>}
