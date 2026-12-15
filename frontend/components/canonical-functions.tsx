@@ -11,6 +11,10 @@ const temporalStatusLabels = {
   unknown: "Statut inconnu",
 };
 const sectorLabels = { public: "Secteur public", private: "Secteur privé" };
+const registryRoleLabels: Readonly<Partial<Record<string, string>>> = {
+  registered_management: "Fonction dirigeante déclarée au répertoire HATVP",
+  lobbying_representative: "Représentation d’intérêts déclarée au répertoire HATVP",
+};
 const declaredPositionLabels: Record<string, string> = {
   declared_profession: "Profession déclarée",
   professional: "Activité professionnelle déclarée",
@@ -54,14 +58,18 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
         <ol className="timeline">
           {page.items.map((position) => {
             const documentUrl = externalLink(position.documentUrl);
+            const registryRole = registryRoleLabels[position.positionKind];
             const profession = position.positionKind === "declared_profession";
-            const declared = position.assertionKind === "declaration";
+            const declared = registryRole !== undefined || position.assertionKind === "declaration";
             const hearingOn = position.hearing?.on ?? position.affiliationHearingOn;
-            const hearing = position.hearing != null || hearingOn != null;
+            const hearing = !registryRole && (position.hearing != null || hearingOn != null);
             const from = position.effectiveFrom || position.effectiveFromRaw;
             const to = position.effectiveTo || position.effectiveToRaw;
+            const showUndatedBounds = !registryRole && !profession && !hearing;
+            const showDates = !registryRole || from || to || position.filedOn || position.observedOn || position.publishedOn;
             let label = displayStatus(position.temporalStatus, temporalStatusLabels);
-            if (hearing) label = "Affiliation citée en audition";
+            if (registryRole) label = registryRole;
+            else if (hearing) label = "Affiliation citée en audition";
             else if (declared && position.temporalStatus === "planned") label = "Projet déclaré";
             else if (declared || profession) label = declaredPositionLabels[position.positionKind] ?? "Fonction déclarée";
             const kind = entity.kind === "person" ? "organization" : "person";
@@ -77,25 +85,25 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
                 {counterpartName && (
                   <p>{counterpartId ? <Link className="text-link" href={entityPath({ kind, id: counterpartId })} prefetch={false}>{counterpartName}</Link> : counterpartName}</p>
                 )}
-                <dl className="position-dates">
+                {showDates && <dl className="position-dates">
                   {hearing && <div><dt>Date de l’audition</dt><dd>{formatCivilDate(hearingOn)}</dd></div>}
-                  {((!profession && !hearing) || from) && <div>
+                  {(showUndatedBounds || from) && <div>
                     <dt>{declared ? "Début déclaré" : "Début"}</dt>
                     <dd>{declared
                       ? <DeclaredDate value={position.effectiveFrom} raw={position.effectiveFromRaw} precision={position.effectiveFromPrecision} />
                       : formatCivilDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd>
                   </div>}
-                  {((!profession && !hearing) || to) && <div>
+                  {(showUndatedBounds || to) && <div>
                     <dt>{declared ? "Fin déclarée" : "Fin"}</dt>
                     <dd>{declared
                       ? <DeclaredDate value={position.effectiveTo} raw={position.effectiveToRaw} precision={position.effectiveToPrecision} />
                       : formatCivilDate(position.effectiveTo, position.effectiveToPrecision)}</dd>
                   </div>}
-                  {declared && (!position.isDeclarationReading || typeof position.declaredRetained === "boolean") && <DeclaredRetention value={position.declaredRetained} />}
+                  {declared && !registryRole && (!position.isDeclarationReading || typeof position.declaredRetained === "boolean") && <DeclaredRetention value={position.declaredRetained} />}
                   {position.filedOn && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(position.filedOn, position.filedPrecision)}</dd></div>}
-                  <div><dt>Observation</dt><dd>{formatCivilDate(position.observedOn)}</dd></div>
+                  {(!registryRole || position.observedOn) && <div><dt>Observation</dt><dd>{formatCivilDate(position.observedOn)}</dd></div>}
                   {position.publishedOn && <div><dt>Publication</dt><dd>{formatCivilDate(position.publishedOn)}</dd></div>}
-                </dl>
+                </dl>}
                 {position.temporalConflict && (
                   <p className="note">{declared ? "Les dates déclarées sont contradictoires." : "Les dates documentées sont contradictoires."}</p>
                 )}

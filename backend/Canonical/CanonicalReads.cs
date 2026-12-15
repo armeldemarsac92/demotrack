@@ -268,7 +268,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
               AND CASE WHEN proof.source = 'entreprises'
                   THEN read_model.search_registration(proof.observation_id, proof.source_entity_id)
                   ELSE EXISTS (
-                      SELECT FROM read_model.directory_current_revision AS current
+                      SELECT FROM read_model.career_revision AS current
                       WHERE (current.source, current.revision) = (proof.source, proof.revision)
                   ) END
             HAVING count(DISTINCT target.entity_id) = 1
@@ -339,7 +339,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
               AND CASE WHEN identity.source = 'entreprises'
                   THEN read_model.search_registration(identity.observation_id, identity.source_entity_id)
                   ELSE EXISTS (
-                      SELECT FROM read_model.directory_current_revision AS current
+                      SELECT FROM read_model.career_revision AS current
                       WHERE (current.source, current.revision) = (identity.source, identity.revision)
                   ) END AND
             """ + "\n" + VisibleIdentityConditions, new { id, observed }, token)).SingleOrDefault();
@@ -378,7 +378,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
               AND organization_id IS NOT DISTINCT FROM candidate.organization_id
             LIMIT 1
         ) AS position
-        JOIN knowledge.published_revision AS current ON current.visible AND (current.source, current.revision) = (position.source, position.revision)
+        JOIN read_model.career_revision AS current ON (current.source, current.revision) = (position.source, position.revision)
         """ + "\n" + PositionEvidence;
 
     // A verified reading cites the exact XML row and edition, even in a later cumulative batch.
@@ -432,7 +432,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
             SELECT unnest(links.members)
             FROM read_model.resolve_public_graph_node(@id) AS root
             JOIN read_model.projected_identity AS profile ON profile.entity_id = root.entity_id
-            JOIN read_model.directory_current_revision AS current USING (source, revision)
+            JOIN read_model.career_revision AS current USING (source, revision)
             CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, root.kind, 0) AS links
             """, new { id }, transaction, commandTimeout: 2, cancellationToken: token))).ToArray();
         if (members.Length == 0 && chronological)
@@ -567,7 +567,7 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
               AND relationship_type IN ('DIRECTORY_GROUPING', 'PART_OF') AND subject_id <> object_id
             LIMIT 1
         ) AS relationship
-        JOIN knowledge.source_projection AS published
+        JOIN read_model.career_revision AS published
           ON (published.source, published.revision) = (relationship.source, relationship.revision)
         JOIN read_model.projected_identity AS subject
           ON (subject.entity_id, subject.source, subject.revision, subject.document_id) =
@@ -810,7 +810,10 @@ internal sealed class CanonicalReads(NpgsqlDataSource canonicalDataSource)
         WHERE (EXISTS (
             SELECT FROM read_model.directory_current_revision AS current
             WHERE (current.source, current.revision) = (key.source, key.revision)
-        ) OR (@Kind = 'entity' AND key.publication_scope <> ''
+        ) OR (@Kind IN ('person', 'organization') AND key.publication_scope <> '' AND EXISTS (
+            SELECT FROM read_model.career_revision AS current
+            WHERE (current.source, current.revision) = (key.source, key.revision)
+        )) OR (@Kind = 'entity' AND key.publication_scope <> ''
             AND read_model.source_document_scoped_proof_is_public(key.id, 'organization')))
         """;
 

@@ -13,8 +13,9 @@ internal static class CanonicalIdentityReads
             NpgsqlDataSource dataSource, HttpResponse response, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
-            if (id.Length is < 1 or > 128 ||
-                id.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not (':' or '-' or '_' or ' ')))
+            // A publication can carry a URL in its source key. Routing leaves encoded slashes intact.
+            id = id.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
+            if (id.Length is < 1 or > 2048 || id.Any(char.IsControl))
                 return Results.BadRequest(new { message = "Identifiant invalide." });
 
             var key = Guid.TryParse(id, out var guid) ? guid : await reads.ResolveAsync("person", id, token);
@@ -34,13 +35,31 @@ internal static class CanonicalIdentityReads
                                   WHERE disputed.entity_id = person.entity_id) AS ambiguous
                 FROM read_model.identity AS person WHERE person.entity_id = @id AND person.kind = 'person'
             ), root AS MATERIALIZED (
-                SELECT requested.*, coalesce(anchor.unique_id, requested.entity_id) AS canonical_id
+                SELECT requested.*, coalesce(anchor.unique_id, requested.entity_id) AS canonical_id, anchor.conflict
                 FROM requested CROSS JOIN LATERAL (
-                    SELECT CASE WHEN count(DISTINCT canonical_id) = 1 THEN (array_agg(canonical_id))[1] END AS unique_id
+                    SELECT CASE WHEN count(DISTINCT canonical_id) = 1 THEN (array_agg(canonical_id))[1] END AS unique_id,
+                           count(DISTINCT canonical_id) > 1 AS conflict
                     FROM read_model.current_person_link WHERE alias_id = requested.entity_id
                 ) AS anchor
+            ), links AS MATERIALIZED (
+                SELECT d.claimant_id AS canonical_id, d.subject_id AS alias_id, d.method, d.rule_version, d.reference_id,
+                       d.claim_observation_id AS canonical_observation_id, d.decision_observation_id AS alias_observation_id,
+                       false AS is_career
+                FROM root
+                JOIN knowledge.identity_candidate AS d ON d.claimant_id = root.canonical_id
+                    AND d.method IN ('exact_provider_id', 'exact_hatvp_parliament_declaration')
+                    AND (d.state, d.rule_version) = ('confirmed', 1)
+                WHERE NOT root.conflict
+                UNION ALL
+                SELECT d.canonical_id, d.alias_id, d.method, d.rule_version, d.reference_id,
+                       d.canonical_observation_id, d.alias_observation_id, true
+                FROM root
+                CROSS JOIN LATERAL (
+                    SELECT * FROM read_model.career_identity WHERE canonical_id = root.canonical_id OFFSET 0
+                ) d
+                WHERE NOT root.conflict
             ), pairs AS MATERIALIZED (
-                SELECT d.*, actor.source_entity_id AS actor_key, actor.source AS actor_source,
+                SELECT link.*, actor.source_entity_id AS actor_key, actor.source AS actor_source,
                        actor.display_name AS actor_name, author.source AS alias_source,
                        author.source_entity_id AS alias_key, author.display_name AS alias_name,
                        actor.document_id AS actor_document_id, author.document_id AS alias_document_id,
@@ -49,48 +68,87 @@ internal static class CanonicalIdentityReads
                        p.reference_id AS checked_id, p.index_document_id, p.index_locator, p.xml_document_id, p.dossier_url,
                        p.declaration_observation_id, p.declaration_locator, p.declaration_id, p.declaration_version, p.valid_until,
                        roster.profile_url AS profile_url
-                FROM root
-                JOIN knowledge.identity_candidate AS d ON d.claimant_id = root.canonical_id
-                    AND d.method IN ('exact_provider_id', 'exact_hatvp_parliament_declaration')
-                    AND (d.state, d.rule_version) = ('confirmed', 1)
-                JOIN read_model.projected_identity AS actor
-                  ON (actor.entity_id, actor.observation_id) = (d.claimant_id, d.claim_observation_id)
-                JOIN read_model.projected_identity AS author
-                  ON (author.entity_id, author.observation_id) = (d.subject_id, d.decision_observation_id)
-                JOIN ingestion.person_observation AS roster ON roster.observation_id = actor.observation_id
+                FROM links AS link
+                CROSS JOIN LATERAL (
+                    SELECT * FROM read_model.projected_identity
+                    WHERE (entity_id, observation_id) = (link.canonical_id, link.canonical_observation_id) LIMIT 1
+                ) AS actor
+                CROSS JOIN LATERAL (
+                    SELECT * FROM read_model.projected_identity
+                    WHERE (entity_id, observation_id) = (link.alias_id, link.alias_observation_id) LIMIT 1
+                ) AS author
+                LEFT JOIN ingestion.person_observation AS roster ON roster.observation_id = actor.observation_id
                 JOIN ingestion.observation AS a ON a.id = actor.observation_id
                 JOIN ingestion.observation AS f ON f.id = author.observation_id
                 LEFT JOIN LATERAL (
-                    SELECT * FROM read_model.parliament_proofs_for_pair(d.claimant_id, d.subject_id)
-                    WHERE d.method = 'exact_hatvp_parliament_declaration' OFFSET 0
+                    SELECT * FROM read_model.parliament_proofs_for_pair(link.canonical_id, link.alias_id)
+                    WHERE link.method = 'exact_hatvp_parliament_declaration' OFFSET 0
                 ) AS p ON true
-                WHERE (p.reference_id IS NOT NULL OR d.method = 'exact_provider_id')
-                  AND EXISTS (SELECT FROM read_model.current_person_link
-                              WHERE (canonical_id, alias_id) = (d.claimant_id, d.subject_id) OFFSET 0)
+                WHERE CASE WHEN link.is_career THEN EXISTS (
+                          SELECT FROM ingestion.public_observation WHERE id = actor.observation_id OFFSET 0)
+                      AND EXISTS (
+                          SELECT FROM ingestion.public_observation WHERE id = author.observation_id OFFSET 0)
+                  ELSE roster.observation_id IS NOT NULL AND (p.reference_id IS NOT NULL OR link.method = 'exact_provider_id')
+                  END
+                  AND CASE WHEN link.is_career THEN NOT EXISTS (
+                      SELECT FROM read_model.identified_person_link AS other
+                      WHERE other.alias_id = link.alias_id AND other.canonical_id <> link.canonical_id)
+                    ELSE EXISTS (
+                      SELECT FROM read_model.current_person_link AS published WHERE published.alias_id = link.alias_id
+                      HAVING count(DISTINCT published.canonical_id) = 1 AND bool_or(published.canonical_id = link.canonical_id))
+                    END
             )
             SELECT root.source_entity_id AS RequestedKey, root.display_name AS RequestedName, root.source AS RequestedSource,
-                   root.state, root.ambiguous, p.claimant_id AS CanonicalId, p.actor_key AS ActorKey, p.actor_name AS ActorName,
-                   p.actor_source AS ActorSource, p.subject_id AS AliasId, p.alias_key AS AliasKey, p.alias_name AS AliasName,
+                   root.state, root.ambiguous OR root.conflict AS Ambiguous,
+                   p.canonical_id AS CanonicalId, p.actor_key AS ActorKey, p.actor_name AS ActorName,
+                   p.actor_source AS ActorSource, p.alias_id AS AliasId, p.alias_key AS AliasKey, p.alias_name AS AliasName,
                    p.alias_source AS AliasSource, p.method, p.rule_version AS RuleVersion,
                    coalesce(p.checked_id, p.reference_id) AS ReferenceId,
-                   p.claim_observation_id AS ActorEvidenceId, p.decision_observation_id AS AliasEvidenceId,
+                   p.canonical_observation_id AS ActorEvidenceId, p.alias_observation_id AS AliasEvidenceId,
                    p.actor_locator AS ActorLocator, p.alias_locator AS AliasLocator, p.valid_until AS ValidUntil,
                    p.declaration_id AS DeclarationId, p.declaration_version AS DeclarationVersion, p.dossier_url AS DossierUrl,
                    coalesce(p.profile_url = p.dossier_url, false) AS ProfileConfirms,
                    piece.role, doc.id AS DocumentId, doc.external_id AS DocumentKey, doc.source AS Dataset, doc.producer, doc.title,
                    doc.url, doc.version, doc.sha256, doc.license, doc.collected_at AS CollectedAt,
-                   piece.locator, piece.revision, piece.external_id AS ObservationKey
+                   coalesce(piece.locator, observation.locator) AS Locator, coalesce(piece.revision, batch.revision) AS Revision,
+                   coalesce(piece.external_id, observation.external_id) AS ObservationKey,
+                   coalesce(p.is_career, false) AS IsCareer, observation.id AS ObservationId,
+                   observation.kind AS ObservationKind, observation.assertion_kind AS AssertionKind,
+                   batch.source AS ObservationSource, piece.context_locator AS ContextLocator, piece.record_url AS RecordUrl
             FROM root LEFT JOIN pairs AS p ON true
             LEFT JOIN ingestion.observation AS filing ON filing.id = p.declaration_observation_id
-            LEFT JOIN LATERAL (VALUES
-                ('actor', p.actor_document_id, p.actor_locator, p.actor_revision, p.actor_record),
-                ('index', p.index_document_id, p.index_locator, NULL, NULL),
-                ('xml', p.xml_document_id, '/declaration/uuid', NULL, NULL),
-                ('filing', p.alias_document_id, coalesce(p.declaration_locator, p.alias_locator),
-                 p.alias_revision, coalesce(filing.external_id, p.alias_record))
-            ) AS piece(role, document_id, locator, revision, external_id) ON piece.document_id IS NOT NULL
-            LEFT JOIN ingestion.document AS doc ON doc.id = piece.document_id
-            ORDER BY p.subject_id, p.checked_id, doc.id
+            LEFT JOIN LATERAL (
+                SELECT parliamentary.*, NULL::bigint AS observation_id, NULL::integer AS ordinal,
+                       NULL::text AS context_locator, NULL::text AS record_url
+                FROM (VALUES
+                    ('actor', p.actor_document_id, p.actor_locator, p.actor_revision, p.actor_record),
+                    ('index', p.index_document_id, p.index_locator, NULL, NULL),
+                    ('xml', p.xml_document_id, '/declaration/uuid', NULL, NULL),
+                    ('filing', p.alias_document_id, coalesce(p.declaration_locator, p.alias_locator),
+                     p.alias_revision, coalesce(filing.external_id, p.alias_record))
+                ) AS parliamentary(role, document_id, locator, revision, external_id)
+                WHERE NOT p.is_career AND parliamentary.document_id IS NOT NULL
+                UNION ALL
+                SELECT endpoint.role, NULL, NULL, NULL, NULL, endpoint.observation_id, endpoint.ordinal, NULL, NULL
+                FROM (VALUES ('actor', p.canonical_observation_id, -2), ('filing', p.alias_observation_id, -1))
+                    AS endpoint(role, observation_id, ordinal)
+                WHERE p.is_career
+                UNION ALL
+                SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
+                       proof.context_locator, proof.record_url
+                FROM read_model.career_proof_pieces(p.canonical_id, p.alias_id) AS proof
+                WHERE p.is_career
+            ) AS piece ON true
+            LEFT JOIN LATERAL (
+                SELECT id, batch_id, kind, assertion_kind, external_id, locator
+                FROM ingestion.public_observation WHERE id = piece.observation_id LIMIT 1
+            ) AS observation ON true
+            LEFT JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
+            LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
+            LEFT JOIN ingestion.document AS doc ON doc.id = coalesce(piece.document_id, linked.document_id, batch.document_id)
+                AND (NOT p.is_career OR NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = doc.id OFFSET 0))
+            WHERE p.is_career IS NOT TRUE OR doc.id IS NOT NULL
+            ORDER BY p.is_career, p.alias_id, p.checked_id, piece.ordinal, doc.id
             """, new { id }, token);
         if (rows.Count == 0)
             return Results.NotFound();
@@ -111,6 +169,9 @@ internal static class CanonicalIdentityReads
             kind = "person"
         }).DistinctBy(person => person.id);
 
+        var links = rows.Where(p => p.AliasId.HasValue)
+            .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.ActorEvidenceId, p.AliasEvidenceId))
+            .Select(group => Link(group.ToArray()));
         if (legacy)
             return !confirmed ? Results.NotFound() : Results.Ok(new
             {
@@ -118,7 +179,11 @@ internal static class CanonicalIdentityReads
                 name = head.ActorName,
                 kind = "person",
                 identities = members,
-                sources = rows.Select(row => row.Evidence()).DistinctBy(piece => piece.Id)
+                links,
+                sources = rows.Select(row => (Row: row, Evidence: row.Evidence()))
+                    .DistinctBy(piece => (piece.Evidence.Id, piece.Row.IsCareer ? piece.Row.Role : null,
+                        piece.Row.IsCareer ? piece.Evidence.Locator : null, piece.Row.ContextLocator))
+                    .Select(piece => piece.Evidence)
             });
 
         return Results.Ok(new
@@ -128,8 +193,7 @@ internal static class CanonicalIdentityReads
             state = confirmed ? "corroborated" : head.Ambiguous ? "ambiguous"
                 : head.State == "provisional" ? "provisional" : "source_identity",
             identities = members,
-            links = rows.Where(p => p.AliasId.HasValue)
-                .GroupBy(p => (p.AliasId, p.Method, p.ReferenceId)).Select(group => Link(group.ToArray()))
+            links
         });
     }
 
@@ -165,6 +229,9 @@ internal static class CanonicalIdentityReads
                 actor = new { actor.Url, actor.Sha256, actor.Locator, dossierLocator = actor.DossierLocator },
                 actor.ValidUntil
             },
+            documentaryProofs = actor.IsCareer
+                ? rows.Where(p => p.Role is not ("actor" or "filing")).Select(p => p.DocumentaryProof())
+                : null,
             sources = rows.Select(p => p.Evidence())
         };
     }
@@ -177,16 +244,48 @@ internal static class CanonicalIdentityReads
         string? ReferenceId, long? ActorEvidenceId, long? AliasEvidenceId, string? ActorLocator, string? AliasLocator,
         DateTime? ValidUntil, string? DeclarationId, string? DeclarationVersion, string? DossierUrl, bool ProfileConfirms, string? Role,
         long? DocumentId, string? DocumentKey, string? Dataset, string? Producer, string? Title, string? Url, string? Version,
-        string? Sha256, string? License, DateTime? CollectedAt, string? Locator, long? Revision, string? ObservationKey)
+        string? Sha256, string? License, DateTime? CollectedAt, string? Locator, long? Revision, string? ObservationKey,
+        bool IsCareer, long? ObservationId, string? ObservationKind, string? AssertionKind, string? ObservationSource,
+        string? ContextLocator, string? RecordUrl)
     {
         public string? DossierLocator => ProfileConfirms && ActorLocator is not null
             ? ActorLocator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal) : null;
 
+        public object DocumentaryProof() => new
+        {
+            kind = Role,
+            ObservationId,
+            key = DocumentKey,
+            Producer,
+            document = Title,
+            source = Dataset,
+            License,
+            Version,
+            Sha256,
+            CollectedAt,
+            Locator,
+            documentUrl = Url,
+            ContextLocator,
+            url = RecordUrl ?? Url
+        };
+
         public Evidence Evidence()
         {
             var declaration = Role == "filing" && DeclarationId is not null;
+            var kind = ObservationKind switch
+            {
+                "nominal_decision" => "decision",
+                string observationKind => observationKind,
+                _ => declaration ? "declaration" : "person"
+            };
             var target = Revision is { } revision && ObservationKey is not null
-                ? CanonicalReads.Reference(declaration ? "declaration" : "person", Dataset!, revision, ObservationKey) : null;
+                ? CanonicalReads.Reference(kind, ObservationSource ?? Dataset!, revision, ObservationKey) : null;
+            if (IsCareer)
+                return new Evidence(target ?? $"{DocumentKey}:{ReferenceId}", target is not null, Dataset, Producer,
+                    DocumentKey, Title, Url, License, CollectedAt, Locator,
+                    ContextLocator is { } context ? [Locator!, context] : null,
+                    CanonicalReads.EvidenceNature(AssertionKind!), RecordUrl, Version, Sha256);
+
             return new Evidence(target ?? $"{DocumentKey}:{ReferenceId}", target is not null, Dataset, Producer,
                 DocumentKey, Title, Url, License, CollectedAt, Locator,
                 Role == "xml" ? [Locator!, VersionLocator]
