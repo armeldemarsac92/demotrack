@@ -45,6 +45,7 @@ internal static class RegistryFollowup
             }
             else if (!await connection.ExecuteScalarAsync<bool>(Command(
                 "SELECT knowledge.recheck_registry_careers(@Batch)", job)) ||
+                !await connection.ExecuteScalarAsync<bool>(Command("SELECT knowledge.project_registry_careers()")) ||
                 !await connection.ExecuteScalarAsync<bool>(Command(
                     "SELECT knowledge.request_registry_employers(@Batch, @EventId)", job)))
                 return false;

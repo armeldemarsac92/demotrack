@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -6,6 +7,7 @@ using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
 using Npgsql;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
@@ -123,6 +125,94 @@ public sealed class DatedMandateTests
         });
 
     [PostgreSqlFact]
+    public Task LaRepriseAttesteeRelieLaCarriereEtSonRetraitConserveLaMentionDuRegistre() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string cabinet = "Cabinet de Madame Alix Blanc, alors ministre déléguée chargée de la formation";
+            const string employer = "Atelier des Rivages";
+            const string title = "Chargée des relations institutionnelles";
+            const string siren = "123456782";
+            var opinionDate = End.AddDays(1);
+            var employmentStart = opinionDate.AddMonths(1);
+            var employmentPublication = employmentStart.AddDays(1);
+
+            await Publish(dataSource, "act", CabinetMandates.Appointment(JorfCabinetAppointmentTests.Appointment()));
+            var exercise = Assert.IsType<MandateEvidence>(CabinetMandates.Exercise("conseillère sociale", cabinet));
+            await Publish(dataSource, "opinion",
+            [
+                .. Record(exercise, cabinet, End),
+                new OrganizationObservation(new("planned-employer", "page 2", "official_record", opinionDate, []),
+                    "employer", employer, "documented_organization", "private", null, [], []),
+                new PositionObservation(new("planned-role", "page 2", "official_record", opinionDate, []),
+                    "p", "employer", title, "professional_affiliation", "planned", SourcePublishedOn: opinionDate)
+            ]);
+            Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
+
+            using var register = new JsonProvider($$"""
+                {"publications":[{"typeIdentifiantNational":"SIREN","identifiantNational":"{{siren}}",
+                  "denomination":"{{employer}}","collaborateurs":[{"prenom":"Camille","nom":"Robin","fonction":"{{title}}"}]},
+                  {"typeIdentifiantNational":"SIREN","identifiantNational":"987654324","denomination":"{{employer}}",
+                   "collaborateurs":[{"prenom":"Camille","nom":"Robin","fonction":"{{title}}"}]}]}
+                """);
+            var directory = await new LobbyingPeopleObservations(new LobbyingConnector(register, TimeProvider.System))
+                .ReadAsync(default);
+            await Publish(dataSource, directory with
+            {
+                MinimumCoverage = new Dictionary<string, int> { ["organization"] = 1, ["position"] = 1 }
+            });
+
+            using var companies = new JsonProvider($$"""
+                {"total_results":1,"results":[{"siren":"{{siren}}","nom_raison_sociale":"{{employer}}",
+                  "statut_diffusion":"O","nature_juridique":"5710","etat_administratif":"A"}]}
+                """);
+            using var enrichment = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(companies, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Equal("checked", await enrichment.ImportAsync(siren, default));
+            await new IdentityProjection(dataSource).ProjectAsync(await db.QuerySingleAsync<ObservationBatchAccepted>("""
+                SELECT event_id AS "EventId", import_id AS "ImportId", source AS "Source", revision AS "Revision",
+                       contract_version AS "ContractVersion"
+                FROM events.event_journal WHERE source = 'entreprises'
+                """), default);
+            Assert.Equal(siren, await db.QuerySingleAsync<string>("""
+                SELECT siren FROM read_model.verified_legal_unit_registration WHERE source = 'entreprises'
+                """));
+            const string career = """
+                SELECT anchor.source, linked.source, link.method, link.rule_version
+                FROM read_model.career_identity AS link
+                LEFT JOIN read_model.identity AS anchor ON anchor.entity_id = link.canonical_id
+                LEFT JOIN read_model.identity AS linked ON linked.entity_id = link.alias_id
+                ORDER BY linked.source
+                """;
+            Assert.Empty(await db.QueryAsync(career));
+
+            ObservationEvidence Declaration(string id) =>
+                new(id, "page 1", "declaration", employmentPublication, [], SourceRecordId: "employment");
+            await Publish(dataSource, "employment",
+            [
+                new PersonObservation(Declaration("holder"), "p", "Camille", "Robin"),
+                new OrganizationObservation(Declaration("employer"), "employer", employer,
+                    "declared_organization", "private", null, [], []),
+                new PositionObservation(Declaration("role"), "p", "employer", title, "professional_affiliation",
+                    "observed_current", employmentStart, EffectiveFromPrecision: "day", SourcePublishedOn: employmentPublication)
+            ], publishedOn: employmentPublication);
+            // The second registration has no directory answer yet. It still prevents a unique choice.
+            Assert.Empty(await db.QueryAsync(career));
+            var store = new SnapshotStore(dataSource);
+            await store.WithdrawAsync("lobbying", "observation", "lobbying:org:SIREN:987654324", default);
+            Assert.Equal(
+                [("opinion", "employment", "lobbying_documented_cabinet", 2),
+                 ("opinion", "lobbying", "lobbying_documented_cabinet", 2)],
+                (await db.QueryAsync<(string, string, string, int)>(career)).ToArray());
+
+            await store.WithdrawAsync("employment", "document", "employment", default);
+            Assert.Empty(await db.QueryAsync(career));
+            Assert.Equal(title, await db.QuerySingleAsync<string>("""
+                SELECT title FROM read_model.position
+                WHERE source = 'lobbying' AND position_kind = 'lobbying_representative'
+                """));
+        });
+
+    [PostgreSqlFact]
     public Task UneFinContrediteLaisseLIdentiteMaisUnHomonymeSuspendLaDecision() =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -191,14 +281,32 @@ public sealed class DatedMandateTests
         ];
     }
 
-    private static async Task Publish(NpgsqlDataSource dataSource, string source, Observation[] observations, int edition = 1)
+    private static Task Publish(NpgsqlDataSource dataSource, string source, Observation[] observations, int edition = 1,
+        DateOnly? publishedOn = null)
     {
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(source + edition)));
         var document = new ObservationDocument(source, edition.ToString(), source, source, $"https://example.test/{source}",
-            "Test", DateTimeOffset.UtcNow, End.AddDays(edition), hash);
-        var accepted = await new SnapshotStore(dataSource).AcceptAsync(
-            new(source, document, observations, observations.Length, 0, new Dictionary<string, int>()), default);
+            "Test", DateTimeOffset.UtcNow, publishedOn ?? End.AddDays(edition), hash);
+        return Publish(dataSource, new ObservationSnapshot(source, document, observations, observations.Length, 0,
+            new Dictionary<string, int>()));
+    }
+
+    private static async Task Publish(NpgsqlDataSource dataSource, ObservationSnapshot snapshot)
+    {
+        var accepted = await new SnapshotStore(dataSource).AcceptAsync(snapshot, default);
+        Assert.Equal("accepted", accepted.Outcome);
         await new IdentityProjection(dataSource).ProjectAsync(
-            ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+            ObservationBatchAccepted.Create(accepted.BatchId!.Value, snapshot.Source, accepted.Revision), default);
+    }
+
+    private sealed class JsonProvider(string payload) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            });
     }
 }

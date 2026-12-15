@@ -1,5 +1,15 @@
 import { isEntityId, sourcePath, type Evidence } from "@/lib/api";
 
+export const documentarySourceLabels: Record<string, string> = {
+  "hatvp-mobility-opinions": "Avis de mobilité de la HATVP",
+  lobbying: "Répertoire HATVP des représentants d’intérêts",
+  "assemblee-hearings": "Auditions de l’Assemblée nationale",
+  "senat-hearings": "Auditions du Sénat",
+  "employer-affiliation": "Site de l’employeur",
+  "groupe-sos-news": "Publications du Groupe SOS",
+  "france-invest-studies": "Études de France Invest",
+};
+
 const canonicalId = /^pg1:(?:person|organization|relationship|entity|position|decision|declaration|interest|ballot|vote|amendment|amendment-author|declared-employment|lobbying_activity|lobbying_exercise|lobbying_client|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
 
 export function readSourceSegment(segment: string) {

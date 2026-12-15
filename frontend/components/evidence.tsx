@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
 import { externalLink, sourcePath, type Evidence } from "@/lib/api";
 import { displayStatus, formatCivilDate, formatDate, formatNumber } from "@/lib/format";
-import { sourcePermalink } from "@/lib/source-evidence";
+import { documentarySourceLabels, sourcePermalink } from "@/lib/source-evidence";
 
 const natureLabels = {
   fact: "Fait documenté",
@@ -57,11 +57,13 @@ function SourceLink({ value }: { value: string }) {
 
 export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evidence; permalink?: boolean }) {
   const href = permalink ? sourcePermalink(evidence) : null;
+  const showsDeclaredRetention = evidence.dataset !== "lobbying" &&
+    ((!evidence.isDeclarationReading && evidence.isDeclaredPosition) || typeof evidence.declaredRetained === "boolean");
   return (
     <>
       <dl className="metadata">
         <div><dt>Producteur</dt><dd>{evidence.producer || "Non précisé"}</dd></div>
-        <div><dt>Jeu de données</dt><dd>{evidence.dataset || "Non précisé"}</dd></div>
+        <div><dt>Jeu de données</dt><dd>{(documentarySourceLabels[evidence.dataset] ?? evidence.dataset) || "Non précisé"}</dd></div>
         <div><dt>{evidence.observationKey ? "Référence du document" : "Identifiant source"}</dt><dd>{evidence.externalId || "Non précisé"}</dd></div>
         {evidence.observationKey && <div><dt>Identifiant de l’observation</dt><dd>{evidence.observationKey}</dd></div>}
         <div><dt>Nature</dt><dd>{evidence.nature ? displayStatus(evidence.nature, natureLabels) : "Non précisée"}</dd></div>
@@ -73,7 +75,7 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         {evidence.declarationId && <div className="metadata-full"><dt>Identifiant HATVP</dt><dd>{evidence.declarationId}</dd></div>}
         {evidence.declarationVersion && <div><dt>Version HATVP</dt><dd>{evidence.declarationVersion}</dd></div>}
         {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(evidence.filedAt, evidence.filedPrecision)}</dd></div>}
-        {((!evidence.isDeclarationReading && evidence.isDeclaredPosition) || typeof evidence.declaredRetained === "boolean") && (
+        {showsDeclaredRetention && (
           <DeclaredRetention value={evidence.declaredRetained} />
         )}
         {(evidence.declaredStartDate || evidence.declaredStartDateRaw) && <div>

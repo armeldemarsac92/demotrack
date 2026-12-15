@@ -10,6 +10,7 @@ import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/co
 import { type Entity, type Evidence, type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
 import { displayStatus } from "@/lib/format";
 import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
+import { documentarySourceLabels } from "@/lib/source-evidence";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
 
@@ -49,6 +50,7 @@ type CanonicalIdentity = {
 };
 
 const canonicalIdentitySourceLabels: Record<string, string> = {
+  ...documentarySourceLabels,
   assemblee: "Fiche de l’Assemblée nationale",
   "assemblee-archives": "Fiche des archives de l’Assemblée nationale",
   hatvp: "Fiche de la déclaration HATVP",
@@ -59,12 +61,15 @@ function identityProofLabel(method: string) {
   switch (method) {
     case "exact_hatvp_parliament_declaration": return "Voir le rapprochement avec la déclaration HATVP";
     case "exact_provider_id": return "Voir la preuve du même identifiant parlementaire";
+    case "lobbying_documented_cabinet": return "Voir les pièces du parcours après le cabinet";
+    case "lobbying_documented_management": return "Voir les pièces du rapprochement avec le répertoire HATVP";
     default: return "Voir les pièces du rapprochement";
   }
 }
 
-function CanonicalPersonIdentity({ identity }: { identity: CanonicalIdentity | null }) {
+function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIdentity | null; source: string }) {
   const confirmed = identity?.state === "corroborated" ? identity : null;
+  const registryMention = source === "lobbying" && identity?.state === "source_identity";
   const consolidated = confirmed?.identities.find((item) => item.id === confirmed.canonicalId);
   const sourceProfiles = confirmed && confirmed.id === confirmed.canonicalId
     ? confirmed.identities.filter((item) => item.id !== confirmed.id)
@@ -74,7 +79,10 @@ function CanonicalPersonIdentity({ identity }: { identity: CanonicalIdentity | n
     <aside className="profile-sidebar" aria-labelledby="identite-professionnelle">
       <h2 id="identite-professionnelle">Identité professionnelle</h2>
       {identity ? <dl className="metadata">
-        <div className="metadata-full"><dt>État du rapprochement</dt><dd>{canonicalIdentityStates[identity.state]}</dd></div>
+        <div className="metadata-full">
+          <dt>État du rapprochement</dt>
+          <dd>{registryMention ? "Mention nominative dans le répertoire HATVP" : canonicalIdentityStates[identity.state]}</dd>
+        </div>
       </dl> : <p className="muted note">Pièces du rapprochement indisponibles.</p>}
       {consolidated && confirmed && confirmed.id !== consolidated.id && (
         <p className="note"><Link className="text-link" href={entityPath(consolidated)} prefetch={false}>Voir le parcours consolidé</Link></p>
@@ -160,7 +168,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
             {!!interests?.items.length && <CanonicalInterestsPreview items={interests.items} path={path} />}
           </div>
           <div>
-            <CanonicalPersonIdentity identity={identity} />
+            <CanonicalPersonIdentity identity={identity} source={person.source} />
             <CanonicalProfileSource entity={person} showIdentityStatus={false} />
           </div>
         </div>
