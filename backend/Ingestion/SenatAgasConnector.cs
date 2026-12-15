@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
@@ -144,4 +145,26 @@ internal sealed record SenatAgasEmployerCandidate(string SenatId, string Directo
 
 internal sealed record SenatAgasSnapshot(DateOnly Edition, DateTimeOffset AcquiredAt, int Pages,
     string PdfSha256, string AlphabeticalSha256, string DirectorySha256, string SenateExportSha256,
-    IReadOnlyList<SenatAgasRow> Rows);
+    IReadOnlyList<SenatAgasRow> Rows)
+{
+    internal string DocumentId
+    {
+        get
+        {
+            // Keep historical document and withdrawal keys across Senate mapping revisions.
+            var hashes = Encoding.ASCII.GetBytes(PdfSha256 + AlphabeticalSha256 + DirectorySha256 + SenateExportSha256 + ":mandates-v2");
+            return $"{SenatAgasConnector.Source}:v2:{Convert.ToHexStringLower(SHA256.HashData(hashes))}";
+        }
+    }
+
+    internal static (string Id, string WithdrawalKey, string Name) Mention(string documentId, SenatAgasRow row)
+    {
+        static string Hash(params string[] values) =>
+            Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(values)));
+
+        var name = row.CollaboratorDisplayName[(row.CollaboratorDisplayName.IndexOf(' ') + 1)..];
+        var normalized = name.Replace('’', '\'').Normalize().ToUpperInvariant();
+        return ($"{SenatAgasConnector.Source}:collaboration:{Hash(documentId, row.Locator)}",
+            $"{SenatAgasConnector.Source}:collaboration-withdrawal:{Hash(row.EmployerCandidate!.SenatId, normalized)}", name);
+    }
+}

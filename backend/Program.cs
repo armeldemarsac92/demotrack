@@ -104,36 +104,12 @@ await using var app = builder.Build();
 if (args is ["verify" or "import", SenatAgasConnector.Source] or ["projection", "rebuild", SenatAgasConnector.Source]
     && !builder.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey))
 {
-    Console.Error.WriteLine("Configurer SenatAgas__Enabled=true sur une instance de qualification interne.");
+    Console.Error.WriteLine(CanonicalHost.SenatAgasActivationRequired);
     return 2;
 }
 
-if (args is ["verify", "senat-agas"])
-{
-    try
-    {
-        var snapshot = await app.Services.GetRequiredService<SenatAgasConnector>()
-            .ReadAsync(app.Lifetime.ApplicationStopping);
-        var corroborated = snapshot.Rows.Count(row => row.EmployerCandidate is not null);
-        var collaborators = snapshot.Rows.ToLookup(row => row.CollaboratorDisplayName, StringComparer.Ordinal);
-        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
-        {
-            snapshot.Edition, snapshot.AcquiredAt, snapshot.Pages, Rows = snapshot.Rows.Count,
-            EmployerLabels = snapshot.Rows.Select(row => row.EmployerLabel).Distinct(StringComparer.Ordinal).Count(),
-            CollaboratorLabels = collaborators.Count,
-            LabelsSharedAcrossEmployers = collaborators.Count(group =>
-                group.Select(row => row.EmployerLabel).Distinct(StringComparer.Ordinal).Skip(1).Any()),
-            CorroboratedRows = corroborated, UnresolvedRows = snapshot.Rows.Count - corroborated,
-            snapshot.PdfSha256, snapshot.AlphabeticalSha256, snapshot.DirectorySha256, snapshot.SenateExportSha256
-        }));
-        return 0;
-    }
-    catch (Exception exception)
-    {
-        Console.Error.WriteLine($"Échec de la qualification AGAS ({exception.GetType().Name}).");
-        return 1;
-    }
-}
+if (args is ["verify", SenatAgasConnector.Source])
+    return await CanonicalHost.VerifySenatAgasAsync(app, requireUniqueMandate: false);
 
 var graph = app.Services.GetRequiredService<GraphStore>();
 

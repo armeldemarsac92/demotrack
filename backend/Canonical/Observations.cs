@@ -12,6 +12,7 @@ internal sealed record ObservationSnapshot(
     int Received, int Rejected, IReadOnlyDictionary<string, int> MinimumCoverage)
 {
     public const int ContractVersion = 1;
+    public bool ReviewOnly { get; init; }
 }
 
 internal sealed record CapturedStatement(Ingestion.DocumentApproval Approval, string[] References,
