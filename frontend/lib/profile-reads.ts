@@ -22,7 +22,7 @@ export const readProfileEntity = cache(async <K extends Kind>(
 ): Promise<Profile<K> | null> => {
   const isUuid = isCanonicalEntityId(id);
   if (isUuid) {
-    const canonical = await readCanonicalEntity(id);
+    const canonical = await readCanonicalEntity(id, kind === "person");
     if (canonical) return canonical.kind === kind ? { canonical } : null;
     // Historical organization routes also used UUIDs. Check whether the canonical API is present.
     if (kind === "person" || await readCanonicalDirectory("organization", "roots", 1) !== null) return null;

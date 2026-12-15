@@ -327,6 +327,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         """,
         """
         SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
+        SELECT knowledge.recheck_provider_links('observation_batch') WHERE @Scope = '';
         SELECT knowledge.index_candidates(@ImportId);
 
         SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],

@@ -75,6 +75,7 @@ internal static class CanonicalWorker
             CollectionSchedule[] schedules =
             [
                 new(HatvpConnector.Source, HatvpObservations.MappingVersion, TimeSpan.FromDays(1)),
+                new(HatvpParliamentChecks.Source, "", TimeSpan.FromHours(1)),
                 new(DilaConnector.Source, DilaObservations.MappingVersion, TimeSpan.FromDays(1)),
                 new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12)),
                 new(AssembleeConnector.ArchiveSource,
@@ -88,7 +89,8 @@ internal static class CanonicalWorker
             ];
             var enabled = schedules.Where(schedule =>
                 (schedule.Source != SenatAgasConnector.Source || worker.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey)) &&
-                worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}", true)).ToArray();
+                worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}",
+                    schedule.Source != HatvpParliamentChecks.Source || worker.Configuration.GetValue("Sync:Sources:hatvp", true))).ToArray();
             if (enabled.Length > 0)
             {
                 CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
@@ -99,6 +101,8 @@ internal static class CanonicalWorker
 
         using var host = worker.Build();
         await host.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(CancellationToken.None);
+        await HatvpParliamentChecks.RecheckAsync(host.Services.GetRequiredService<NpgsqlDataSource>(),
+            "startup_recheck", CancellationToken.None);
         await host.RunAsync();
         return 0;
     }
@@ -135,6 +139,11 @@ internal static class CanonicalWorker
                             delay = next;
                     }
                 }
+                catch (HatvpRateLimitedException error) when (!stoppingToken.IsCancellationRequested)
+                {
+                    delay = error.RetryAfter < schedule.Interval ? error.RetryAfter : schedule.Interval;
+                    logger.LogWarning("Collecte {Source} différée de {RetryAfter}", schedule.Source, error.RetryAfter);
+                }
                 catch (Exception error) when (!stoppingToken.IsCancellationRequested)
                 {
                     logger.LogWarning("Collecte {Source} interrompue ({ExceptionType})", schedule.Source, error.GetType().Name);
@@ -147,6 +156,16 @@ internal static class CanonicalWorker
         {
             if (schedule.Source == SenatAgasConnector.Source)
                 return await ReviewAsync(schedule, token);
+            if (schedule.Source == HatvpParliamentChecks.Source)
+            {
+                var configuration = services.GetRequiredService<IConfiguration>();
+                var limit = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchSize", HatvpParliamentChecks.DefaultBatchSize),
+                    1, HatvpParliamentChecks.BatchLimit);
+                var batches = Math.Clamp(configuration.GetValue("Sync:HatvpParliamentBatchesPerRun", 1),
+                    1, HatvpParliamentChecks.MaxBatches);
+                await services.GetRequiredService<HatvpParliamentChecks>().CollectAsync(limit, batches, token, scheduled: true);
+                return schedule.Interval;
+            }
 
             int? year = schedule.Source is AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource
                 ? clock.GetUtcNow().Year : null;

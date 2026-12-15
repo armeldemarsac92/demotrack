@@ -834,6 +834,133 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task HatvpParliamentLinkRecoversWhenTheCompetingChamberReferenceIsWithdrawn() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = "hatvp-parliament-proofs";
+            const string uuid = "00000000-0000-4000-8000-000000000017";
+            const string version = "1";
+            const string actorId = "PA999991";
+            const string actorKey = "assemblee:person:" + actorId;
+            const string actorPath = "json/acteur/" + actorId + ".json#$.acteur";
+            const string filingLocator = "/declarations/declaration[1]";
+            var collected = new DateTimeOffset(2026, 3, 3, 8, 0, 0, TimeSpan.Zero);
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+
+            async Task<Guid> PublishAsync(ObservationSnapshot edition)
+            {
+                var accepted = await store.AcceptAsync(edition, default);
+                Assert.Equal("accepted", accepted.Outcome);
+                var batch = ObservationBatchAccepted.Create(accepted.BatchId!.Value, edition.Source, accepted.Revision);
+                await projection.ProjectAsync(batch, default);
+                return batch.ImportId;
+            }
+
+            var assemblyDocument = new SourceDocument("assemblee-test", "Assemblée nationale", "Mandats et organes", "assemblee-test",
+                AssembleeConnector.ExportUrl, "Mandats et organes", collected.ToString("O"), null, "amo.json.zip", "Licence ouverte Etalab", new string('a', 64));
+            var actor = new AssembleeActor(actorId, "Alba", "Rivage-Exemple", actorPath + ".etatCivil.ident", null, null);
+            var chamber = new AssembleeBody("PO999991", "Assemblée nationale", "ASSEMBLEE", "json/organe/PO999991.json#$.organe");
+            var mandate = new AssembleeMandate("PM999991", actorId, chamber.ExternalId, chamber.Type, "Députée",
+                new DateOnly(2024, 7, 8), null, null, actorPath + ".mandats.mandat[0]");
+            await PublishAsync(AssembleeObservations.Map(new AssembleeSnapshot(assemblyDocument, [actor], [chamber], [mandate], [],
+                Received: 1, Excluded: 0, Rejected: 0, VersionUpdatedAt: collected.ToString("O"))) with
+            {
+                MinimumCoverage = new Dictionary<string, int> { ["parliamentary_actor"] = 1, ["parliamentary_mandate"] = 1 }
+            });
+
+            var export = new SourceDocument("hatvp-test", "HATVP", "Déclarations publiques", "hatvp-test", HatvpConnector.ExportUrl,
+                "Déclarations publiques", collected.ToString("O"), null, "declarations.xml", "Licence ouverte Etalab", new string('b', 64));
+            HatvpField Field(string value, string name) => new(value, $"{filingLocator}/{name}");
+            var filingDate = collected.Date.AddDays(-1);
+            var filing = new HatvpDeclaration(Field(uuid, "uuid"), Field(version, "declarationVersion"), Field("DI", "general/typeDeclaration/id"),
+                null, new HatvpDate("02/03/2026", "2026-03-02", "day", filingDate, filingDate.AddDays(1).AddTicks(-1)),
+                Field(actor.GivenName, "general/declarant/prenom"), Field(actor.FamilyName, "general/declarant/nom"),
+                null, null, null, null, null, null, null, null, null, filingLocator, []);
+            var hatvp = HatvpObservations.BuildSnapshot(new HatvpSnapshot(export, collected, [filing], 1, 0, 0, 0), default) with
+            {
+                MinimumCoverage = new Dictionary<string, int> { ["declaration"] = 1 }
+            };
+            var exportBatch = await PublishAsync(hatvp);
+
+            Task<long> ArchiveAsync(string key, string url, string digest) => db.QuerySingleAsync<long>("""
+                INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
+                VALUES (@source, @key, '1', 'HATVP', 'Preuve parlementaire', @url, 'Licence ouverte Etalab', now(), @digest) RETURNING id
+                """, new { source, key, url, digest });
+            var indexId = await ArchiveAsync("hatvp:parliament-references:liste.csv:" + new string('c', 64),
+                HatvpParliamentReferences.ListUrl, new string('c', 64));
+            await db.ExecuteAsync("INSERT INTO ingestion.hatvp_parliament_index (source, document_id, observed_at) VALUES (@source, @indexId, now())",
+                new { source, indexId });
+
+            async Task AddReferenceAsync(HatvpParliamentReference reference, string digest)
+            {
+                var xmlId = await ArchiveAsync("hatvp:parliament-xml:" + digest,
+                    "https://www.hatvp.fr/livraison/dossiers/" + reference.XmlFilename, digest);
+                await db.ExecuteAsync("""
+                    INSERT INTO ingestion.hatvp_parliament_reference (id, actor_key, dossier_url, xml_filename, last_index_id, active_since)
+                    VALUES (@Id, @ActorId, @DossierUrl, @XmlFilename, @indexId, now());
+                    INSERT INTO ingestion.hatvp_parliament_index_entry (index_id, reference_id, locator) VALUES (@indexId, @Id, @Locator);
+                    INSERT INTO ingestion.hatvp_parliament_xml_proof (reference_id, document_id, declaration_id, declaration_version)
+                    VALUES (@Id, @xmlId, @uuid, @version);
+                    UPDATE ingestion.hatvp_parliament_reference
+                    SET check_revision = 1, outcome = 'checked', checked_at = now(), xml_document_id = @xmlId, proved_at = now(),
+                        valid_until = now() + interval '45 days', checked_export_batch_id = @exportBatch, checked_export_matched = true
+                    WHERE id = @Id;
+                    SELECT knowledge.recheck_provider_links();
+                    """, new
+                {
+                    reference.Id,
+                    reference.ActorId,
+                    reference.DossierUrl,
+                    reference.XmlFilename,
+                    reference.Locator,
+                    indexId,
+                    xmlId,
+                    uuid,
+                    version,
+                    exportBatch
+                });
+            }
+
+            Task<Guid> PersonIdAsync(string key) => db.QuerySingleAsync<Guid>(
+                "SELECT entity_id FROM read_model.identity WHERE source_entity_id = @key", new { key });
+            var canonical = await PersonIdAsync(actorKey);
+            var alias = await PersonIdAsync(Assert.Single(hatvp.Observations.OfType<PersonObservation>()).SourceEntityId);
+            Task<IEnumerable<Guid>> PublicLinksAsync() => db.QueryAsync<Guid>(
+                "SELECT canonical_id FROM read_model.current_person_link WHERE alias_id = @alias", new { alias });
+            Task<IEnumerable<(string Reference, string Uuid, string Version)>> PublicProofsAsync() =>
+                db.QueryAsync<(string, string, string)>("""
+                    SELECT reference_id, declaration_id, declaration_version FROM read_model.hatvp_parliament_identity_link_evidence
+                    WHERE (canonical_id, alias_id) = (@canonical, @alias)
+                    """, new { canonical, alias });
+
+            var first = new HatvpParliamentReference(actorKey, "https://www.hatvp.fr/pages_nominatives/rivage-exemple", "deputee-exemple.xml", "csv:row:2");
+            var competing = new HatvpParliamentReference("senat:person:99999F", "https://www.hatvp.fr/pages_nominatives/verger-exemple", "senateur-exemple.xml", "csv:row:3");
+            var firstDigest = new string('d', 64);
+            await AddReferenceAsync(first, firstDigest);
+            Assert.Equal(canonical, Assert.Single(await PublicLinksAsync()));
+            Assert.Equal((first.Id, uuid, version), Assert.Single(await PublicProofsAsync()));
+
+            var sameDossier = new HatvpParliamentReference(competing.ActorId, first.DossierUrl, "autre-exemple.xml", "csv:row:4");
+            foreach (var (conflict, digest) in new[] { (competing, 'e'), (sameDossier, 'f') })
+            {
+                await AddReferenceAsync(conflict, new string(digest, 64));
+                Assert.Empty(await PublicLinksAsync());
+                Assert.Empty(await PublicProofsAsync());
+                Assert.Equal(alias, await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.disputed_filing"));
+
+                await store.WithdrawAsync(source, "observation", conflict.Id, default);
+                Assert.Equal(canonical, Assert.Single(await PublicLinksAsync()));
+                Assert.Equal((first.Id, uuid, version), Assert.Single(await PublicProofsAsync()));
+                Assert.False(await db.QuerySingleAsync<bool>("SELECT EXISTS (SELECT FROM read_model.disputed_filing)"));
+            }
+
+            await store.WithdrawAsync(source, "document", $"hatvp:parliament-references:{first.XmlFilename}:{firstDigest}", default);
+            Assert.Empty(await PublicLinksAsync());
+            Assert.Empty(await PublicProofsAsync());
+        });
+
+    [PostgreSqlFact]
     public Task SenatMandateWithdrawalPreservesTheDeclaredProfessionAndItsProof() =>
         WithDatabase(async (dataSource, db) =>
         {
