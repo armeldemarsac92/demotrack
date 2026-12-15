@@ -61,7 +61,7 @@ internal sealed partial class CanonicalGraph
             return Results.NotFound();
 
         var proofs = rows.Skip(1).Take(size).ToArray();
-        Notice[]? notices = null;
+        CanonicalReads.BodaccNotice[]? notices = null;
         string? next = null;
         if (rows.Count > size + 1)
         {
@@ -70,7 +70,7 @@ internal sealed partial class CanonicalGraph
         else if (key.MandateBatchId is { } batch)
         {
             var remaining = size - proofs.Length;
-            var documents = (await connection.QueryAsync<Notice>(Query(NoticesSql, new
+            var documents = (await connection.QueryAsync<CanonicalReads.BodaccNotice>(Query(NoticesSql, new
             {
                 batch,
                 key.ObservationId,
@@ -91,17 +91,13 @@ internal sealed partial class CanonicalGraph
     private sealed record ProofKey(Guid FromId, Guid ToId, long ObservationId, long? UnitId, Guid? MandateBatchId);
     private sealed record EvidencePage(long EdgeId, Proof Proof, Support[] CorroboratingProofs,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        Notice[]? CorporateMandateNotices, string? Next);
+        CanonicalReads.BodaccNotice[]? CorporateMandateNotices, string? Next);
 
     private sealed record Support(long EdgeId, Proof Proof);
     private sealed record Proof(long EvidenceId, string FactKind, string Source, long Revision, string? Title, string? ObservedOn,
         string? EffectiveFrom, string? EffectiveTo, string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict,
         string AssertionKind, string Locator, string ObservationKey, string Document, string DocumentKey, string DocumentVersion,
         string DocumentUrl, string DocumentSha256, string Producer, string License, Array OtherReferences);
-
-    private sealed record Notice(string EvidenceId, long DocumentId, string DocumentKey, string DocumentUrl,
-        string DocumentSha256, string Producer, string Document, string License, string? PublishedOn,
-        DateTime CollectedAt, string RecordUrl, string Locator, string Nature);
 
     private readonly record struct Cursor(bool IsNotice, long Id)
     {
@@ -169,7 +165,7 @@ internal sealed partial class CanonicalGraph
         ORDER BY candidate.priority, candidate.observation_id
         """;
 
-    private const string NoticesSql = """
+    private const string NoticesSql = $$"""
         WITH page AS MATERIALIZED (
             SELECT DISTINCT ON (proof.document_id) proof.*
             FROM read_model.bodacc_mandate AS mandate
@@ -180,10 +176,7 @@ internal sealed partial class CanonicalGraph
             ORDER BY proof.document_id, proof.ordinal
             LIMIT @Limit
         )
-        SELECT document.version AS EvidenceId, document.id AS DocumentId, document.external_id AS DocumentKey,
-               document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer,
-               document.title AS Document, document.license, document.published_on::text AS PublishedOn,
-               document.collected_at AS CollectedAt, proof.record_url AS RecordUrl, proof.locator, proof.nature
+        SELECT {{CanonicalReads.BodaccNoticeColumns}}
         FROM page AS proof JOIN ingestion.document AS document ON document.id = proof.document_id
         ORDER BY document.id
         """;

@@ -260,11 +260,37 @@ internal sealed partial class CanonicalReads
         endPrecision = row.EffectiveToPrecision,
         dateConflict = row.TemporalConflict,
         observedAt = row.ObservedOn ?? row.PublishedOn,
+        row.Hearing,
+        row.DeclaredRetained,
+        row.CorporateMandate,
+        row.CorporateMandateOrganization,
         person = new { id = row.PersonId, name = row.PersonName, kind = "person" },
+        employer = row.CorporateMandateOrganization is { } unit ? new { id = unit.LegalUnitId, unit.Name, kind = "organization" } : null,
         organization = row.OrganizationId is { } id ? new { id, name = row.OrganizationName, kind = "organization" } : null,
-        legalIdentity,
+        legalIdentity = legalIdentity ?? (row.ConfirmedMandate is { LegalUnitProof: { } proof } mandate
+            ? new { mandate.Siren, sources = new[] { RegistrationProofItem(proof) } } : null),
         row.MunicipalMandate,
-        sources = new[] { PositionProof(row) }
+        sources = new[] { PositionProof(row) }.Concat(row.ConfirmedMandate?.Notices.Select(BodaccProfileProof) ?? [])
+    };
+
+    private static object BodaccProfileProof(BodaccNotice notice) => new
+    {
+        id = notice.EvidenceId,
+        publicReference = false,
+        notice.Producer,
+        dataset = "bodacc",
+        title = notice.Document,
+        externalId = notice.DocumentKey,
+        url = notice.DocumentUrl,
+        sha256 = notice.DocumentSha256,
+        notice.License,
+        notice.CollectedAt,
+        publishedAt = notice.PublishedOn,
+        notice.RecordUrl,
+        notice.Locator,
+        notice.Nature,
+        sourceStatus = notice.Transition,
+        notice.EffectiveOn
     };
 
     private static object PositionProof(PositionDetail row) => new
@@ -287,7 +313,14 @@ internal sealed partial class CanonicalReads
         references = row.OtherReferences,
         locators = row.MunicipalityCodeLocator is null ? null : new[] { row.Locator, row.MunicipalityCodeLocator },
         nature = EvidenceNature(row.AssertionKind),
+        isDeclaredPosition = row.AssertionKind == "declaration",
         row.DeclaredRetained,
+        declaredStartDate = row.AssertionKind == "declaration" ? row.EffectiveFrom : null,
+        declaredStartDateRaw = row.EffectiveFromRaw,
+        declaredStartDatePrecision = row.AssertionKind == "declaration" ? row.EffectiveFromPrecision : null,
+        declaredEndDate = row.AssertionKind == "declaration" ? row.EffectiveTo : null,
+        declaredEndDateRaw = row.EffectiveToRaw,
+        declaredEndDatePrecision = row.AssertionKind == "declaration" ? row.EffectiveToPrecision : null,
         filedAt = row.FiledOn,
         row.FiledPrecision,
         row.DeclarationReference,
@@ -449,16 +482,27 @@ internal sealed partial class CanonicalReads
             person && !consolidated ? $"(detail.position_kind = 'declared_profession') DESC, {observed} DESC NULLS LAST, role.external_id" :
             $"(detail.position_kind = 'declared_profession') DESC, detail.effective_from DESC NULLS LAST, {observed} DESC NULLS LAST, actor.source_entity_id, role.external_id";
         var predicate = person ? "role.person_id" : "role.organization_id";
+        var corporate = !person && (preview is null || preview.Source == "entreprises");
+        var roles = corporate ? $"""
+            (
+                SELECT observation_id FROM read_model.projected_position WHERE organization_id = ANY(@members)
+                UNION
+                {CorporateBoundPositions}
+            ) AS requested JOIN read_model.projected_position AS role USING (observation_id)
+            """ : "read_model.projected_position AS role";
+        var membership = corporate ? "true" : $"{predicate} = ANY(@members)";
+        var otherOrganization = corporate ? "OR role.organization_id <> ALL(@members)" : "";
         var selected = await VisibleKeysAsync(connection, transaction, $"""
             SELECT role.observation_id, NULL::text, NULL::text
-            FROM read_model.projected_position AS role
+            FROM {roles}
             JOIN read_model.projected_identity AS actor ON actor.entity_id = role.person_id
             JOIN ingestion.position_observation AS detail ON detail.observation_id = role.observation_id
             JOIN ingestion.observation AS proof ON proof.id = role.observation_id
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = role.observation_id
             JOIN ingestion.document AS doc ON doc.id = coalesce(linked.document_id, role.document_id)
-            WHERE {predicate} = ANY(@members)
-              AND (@documentId::bigint IS NULL OR (doc.id, role.source, role.revision) = (@documentId, @source, @revision))
+            WHERE {membership}
+              AND (@documentId::bigint IS NULL OR (doc.id, role.source, role.revision) = (@documentId, @source, @revision)
+                   {otherOrganization})
             ORDER BY {order}, role.observation_id
             """, new { members, documentId = members.Length == 1 ? preview?.DocumentId : null, source = preview?.Source, revision = preview?.Revision },
             first, take, token);

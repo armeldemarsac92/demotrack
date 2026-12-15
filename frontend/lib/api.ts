@@ -156,6 +156,22 @@ export type CanonicalRelationship = {
 
 export type Hearing = { on: string | null };
 
+export type BodaccNotice = {
+  evidenceId: string;
+  document: string;
+  documentKey: string;
+  documentUrl: string;
+  recordUrl: string;
+  producer: string;
+  license: string;
+  locator: string;
+  collectedAt: string;
+  publishedOn: string | null;
+  nature: string;
+  transition?: string | null;
+  effectiveOn?: string | null;
+};
+
 type CanonicalPosition = {
   positionKind: string;
   evidenceId: number;
@@ -188,6 +204,8 @@ type CanonicalPosition = {
   documentUrl: string;
   sourceReference: string | null;
   supportingSourceReference: string | null;
+  corporateMandateOrganization?: { legalUnitId: string; name: string; siren: string; sourceReference: string } | null;
+  corporateMandate?: { siren: string; notices: BodaccNotice[] } | null;
   municipalMandate?: {
     municipalityCode: string;
     municipalityCodeLocator: string;

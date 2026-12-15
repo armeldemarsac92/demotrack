@@ -36,11 +36,11 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
 
     // Always follow the binding of this exact question, including an offline replay.
     internal async Task<(string Outcome, string? Request)> ReadAsync(DocumentApproval approval, Func<bool> permitted,
-        CancellationToken token)
+        CancellationToken token, bool requireCurrentEdition = true)
     {
         if (!permitted())
             return ("transfer-pending", null);
-        var extraction = await RunStageAsync(approval, token, null, permitted);
+        var extraction = await RunStageAsync(approval, token, null, permitted, requireCurrentEdition: requireCurrentEdition);
         if (extraction.Outcome != "documented")
             return extraction;
 
@@ -51,7 +51,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             """, new { approval.DocumentId, extraction.Request }, cancellationToken: token));
         if (raw is null || !permitted())
             return ("withdrawn", null);
-        return await RunStageAsync(approval, token, raw, permitted);
+        return await RunStageAsync(approval, token, raw, permitted, requireCurrentEdition: requireCurrentEdition);
     }
 
     // Ask a separate question against the original passages, without the proposed employer,
@@ -77,7 +77,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     }
 
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
-        Guid? rawAttemptId, Func<bool>? permitted = null, string? verification = null, bool repeated = false)
+        Guid? rawAttemptId, Func<bool>? permitted = null, string? verification = null, bool repeated = false,
+        bool requireCurrentEdition = true)
     {
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -89,7 +90,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             return ("withdrawn", null);
 
         var scope = JsonSerializer.Deserialize<Capture>(capture, Strict);
-        if (scope is null || string.IsNullOrWhiteSpace(scope.Authorization) || scope.Passages.Length == 0 ||
+        if (scope is null || scope.RequiresPermission && permitted is null ||
+            string.IsNullOrWhiteSpace(scope.Authorization) || scope.Passages.Length == 0 ||
             scope.Passages.Any(string.IsNullOrWhiteSpace) || string.IsNullOrWhiteSpace(scope.Destination) ||
             scope.Notice is { } notice && (string.IsNullOrWhiteSpace(notice.Source) ||
                 string.IsNullOrWhiteSpace(notice.Reproduction)))
@@ -188,12 +190,15 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             (!permitted() || !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
                 SELECT EXISTS (
                     SELECT FROM ingestion.available_document_reading field
-                    JOIN knowledge.source_projection current USING (source)
-                    JOIN ingestion.batch b ON (b.source, b.revision) = (current.source, current.revision)
-                    JOIN ingestion.document doc ON doc.id = b.document_id AND doc.sha256 = field.sha256
                     WHERE (field.id, field.sha256, field.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
-                      AND NOT EXISTS (SELECT FROM knowledge.superseded_edition n WHERE n.source = field.source))
-                """, approval, cancellationToken: token))))
+                      AND (NOT @requireCurrentEdition OR EXISTS (
+                          SELECT FROM knowledge.source_projection current
+                          JOIN ingestion.batch b ON (b.source, b.revision) = (current.source, current.revision)
+                          JOIN ingestion.document doc ON doc.id = b.document_id AND doc.sha256 = field.sha256
+                          WHERE current.source = field.source AND NOT EXISTS (
+                              SELECT FROM knowledge.superseded_edition n WHERE n.source = field.source))))
+                """, new { approval.DocumentId, approval.Sha256, approval.InputSha256, requireCurrentEdition },
+                cancellationToken: token))))
         {
             await store.RejectAsync(claim, attempt.Id, "transfer-pending", DateTimeOffset.UtcNow, token);
             return ("transfer-pending", null);
@@ -367,5 +372,5 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     }
 
     private sealed record Capture(string Authorization, string Destination, string[] Passages, string ContentKey,
-        DocumentNotice? Notice = null);
+        DocumentNotice? Notice = null, bool RequiresPermission = false);
 }
