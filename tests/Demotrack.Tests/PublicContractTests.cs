@@ -120,15 +120,94 @@ public sealed class PublicContractTests
             Assert.Single(retained.GetProperty("items").EnumerateArray());
         });
 
+    [PostgreSqlFact]
+    public Task SupplierOfAModificationKeepsOneRegisterRequestUntilBothMonthlyEditionsAreWithdrawn() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string siren = "552100554";
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var contract = ("market-1", 'a', 100m);
+            var january = await AcceptEditionAsync(store, "2026-01", JanuaryRelease, 'a', contract);
+            await ProjectAsync(projection, january);
+
+            var admitted = await ReadRequestAsync();
+            Assert.Equal(january.BatchId, admitted.AdmittedBatch);
+            Assert.NotNull(admitted.NextAttemptAt);
+
+            var february = await AcceptEditionAsync(store, "2026-02", JanuaryRelease.AddMonths(1), 'b', contract);
+            await ProjectAsync(projection, february);
+            Assert.NotNull((await ReadRequestAsync()).NextAttemptAt);
+
+            await store.WithdrawAsync(DecpConnector.Source, "document", "archive:decp:2026-01", default);
+            var remaining = await ReadRequestAsync();
+            Assert.NotNull(remaining.AdmittedBatch);
+            Assert.NotNull(remaining.NextAttemptAt);
+            Assert.Equal(february.BatchId!.Value, await db.QuerySingleAsync<Guid>("""
+                SELECT batch_id FROM knowledge.directory_sponsor WHERE source = 'decp' AND siren = @siren
+                """, new { siren }));
+
+            var url = await db.QuerySingleAsync<string>(
+                "SELECT url FROM ingestion.document WHERE source = 'decp' AND external_id = 'archive:decp:2026-02'");
+            await store.WithdrawAsync(DecpConnector.Source, "document", url, default);
+            var withdrawn = await ReadRequestAsync();
+            Assert.Equal("withdrawn", withdrawn.Outcome);
+            Assert.Null(withdrawn.NextAttemptAt);
+
+            Task<(Guid? AdmittedBatch, DateTime? NextAttemptAt, string? Outcome)> ReadRequestAsync() =>
+                db.QuerySingleAsync<(Guid?, DateTime?, string?)>("""
+                    SELECT event.import_id, request.next_attempt_at, request.outcome
+                    FROM knowledge.enrichment_request AS request
+                    LEFT JOIN events.event_journal AS event ON event.event_id = request.admission_event_id AND event.source = 'decp'
+                    WHERE request.kind = 'entreprises' AND request.request_key = @siren
+                    """, new { siren });
+        });
+
+    [PostgreSqlFact]
+    public Task RestrictedBuyerLosesItsMarketsAndTheHoldersLeaseButKeepsItsOwnRenewal() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string buyer = "732829320";
+            const string holder = "552100554";
+            var projection = new IdentityProjection(dataSource);
+            await ProjectAsync(projection, await AcceptEditionAsync(new SnapshotStore(dataSource),
+                "2026-01", JanuaryRelease, 'a', ("market-1", 'a', 100m)));
+            var queue = new EnrichmentQueue(dataSource);
+            Assert.NotNull(await queue.ClaimAsync(EntrepriseConnector.Source, default, holder, requireAdmission: true, archivedOnly: false));
+
+            var proof = new SourceDocument("restriction", "DINUM", "Annuaire", buyer,
+                $"https://recherche-entreprises.api.gouv.fr/search?q={buyer}", "Contrôle de diffusion",
+                JanuaryRelease.ToString("O"), null, "search.json", "Licence Ouverte", new string('b', 64));
+            await using var tx = await db.BeginTransactionAsync();
+            var restricted = await LegalUnitObservation.AcceptAsync(db, tx,
+                new(buyer, EntrepriseObservation.Restricted, proof), default);
+            await tx.CommitAsync();
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(
+                restricted.BatchId!.Value, EntrepriseConnector.Source, restricted.Revision), default);
+
+            Assert.Empty(await db.QueryAsync<long>("SELECT observation_id FROM read_model.public_contract_evidence"));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT outcome = 'withdrawn' AND lease_token IS NULL AND next_attempt_at IS NULL
+                FROM knowledge.enrichment_request WHERE kind = 'entreprises' AND request_key = @holder
+                """, new { holder }));
+            Assert.NotNull(await queue.ClaimAsync(EntrepriseConnector.Source, default, buyer, requireAdmission: true, archivedOnly: false));
+            Assert.Equal(buyer, await db.QuerySingleAsync<string>(
+                "SELECT siren FROM knowledge.directory_sponsor WHERE source = 'decp'"));
+        });
+
     private static async Task<SnapshotResult> AcceptEditionAsync(SnapshotStore store, string period, DateTimeOffset releasedAt,
         char archiveHash, params (string MarketId, char Version, decimal Amount)[] markets)
     {
         var filename = $"decp-{period}.json";
         var sha256 = new string(archiveHash, 64);
         var timestamp = releasedAt.ToString("O", CultureInfo.InvariantCulture);
-        var source = new SourceDocument(filename, "DECP", "Marchés publics", filename, $"https://example.test/{filename}",
-            filename, timestamp, timestamp, filename, "Licence Ouverte", sha256);
-        var document = new ObservationDocument($"archive:decp:{period}", sha256, source.Producer, source.Title,
+        var resourceId = Guid.NewGuid().ToString("D");
+        var url = "https://static.data.gouv.fr/resources/donnees-essentielles-de-la-commande-publique-fichiers-consolides/"
+            + $"{releasedAt:yyyyMMdd-HHmmss}/{filename}";
+        var source = new SourceDocument($"decp:{resourceId}:{sha256}", "Ministères économiques et financiers",
+            "Données essentielles de la commande publique - fichiers consolidés", resourceId, url,
+            filename, timestamp, timestamp, filename, "Licence Ouverte / Open Licence", sha256);
+        var document = new ObservationDocument($"archive:decp:{period}", $"{resourceId}:{timestamp}:{sha256}", source.Producer, source.Title,
             source.Url, source.License, releasedAt, null, sha256, releasedAt);
         var records = markets.Select((market, index) =>
         {
