@@ -35,12 +35,11 @@ public sealed class PublicContractTests
             await store.WithdrawAsync(DecpConnector.Source, "document", "archive:decp:2022-02", default);
 
             await using var tx = await db.BeginTransactionAsync();
-            await SnapshotStore.LockSourceAsync(db, tx, DecpConnector.Source, default);
-            await PublicContracts.RecoverJournalAsync(db, tx, default, month.BatchId);
+            await PublicContracts.Journal.RecoverAsync(db, tx, default, month.BatchId);
             Assert.Equal([month.BatchId!.Value], await PendingAsync());
-            await PublicContracts.RecoverJournalAsync(db, tx, default);
+            await PublicContracts.Journal.RecoverAsync(db, tx, default);
             Assert.Equal([month.BatchId.Value, third.BatchId!.Value], await PendingAsync());
-            await PublicContracts.RecoverJournalAsync(db, tx, default, year.BatchId);
+            await PublicContracts.Journal.RecoverAsync(db, tx, default, year.BatchId);
             Assert.Equal([year.BatchId!.Value, month.BatchId.Value, third.BatchId.Value], await PendingAsync());
             await tx.CommitAsync();
 

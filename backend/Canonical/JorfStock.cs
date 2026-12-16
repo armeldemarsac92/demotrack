@@ -233,28 +233,11 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
     // An edition accepted before the journal may already be visible. Publish
     // its original receipt, never a new revision or a reconstructed snapshot.
-    internal static async Task<int> RecoverJournalAsync(NpgsqlDataSource dataSource, CancellationToken token)
-    {
-        const string source = JorfConnector.Source;
-        await using var db = await dataSource.OpenConnectionAsync(token);
-        await using var tx = await db.BeginTransactionAsync(token);
-        if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT true FROM ingestion.source WHERE key = @source AND EXISTS (
-                SELECT FROM ingestion.batch b WHERE b.source = @source
-                  AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
-            ) FOR NO KEY UPDATE
-            """, new { source }, tx, cancellationToken: token)))
-            return 0;
-
-        var missing = (await db.QueryAsync<(Guid Id, long Revision)>(new CommandDefinition("""
-            SELECT b.id, b.revision
-            FROM ingestion.overlapping_edition e
-            JOIN ingestion.batch b ON b.id = e.id
-            JOIN ingestion.document d ON d.id = b.document_id AND d.source = b.source
+    internal static readonly JournalSource Journal = new(JorfConnector.Source, """
+        b.rejected = 0 AND EXISTS (
+            SELECT FROM ingestion.overlapping_edition e
             CROSS JOIN LATERAL (SELECT split_part(d.version, ':', 3) AS kind) AS archive
-            WHERE b.source = @source AND b.contract_version = @ContractVersion AND b.rejected = 0
-              AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
-              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
+            WHERE e.id = b.id
               AND d.url = @ExportBaseUrl || d.external_id AND d.published_on = b.edition_order::date
               AND d.version ~ '^rules:[0-9]{1,9}:(stock(:.*)?|daily|daily-removals)$'
               AND d.external_id = CASE archive.kind WHEN 'stock' THEN 'Freemium_jorf_global_' ELSE 'JORF_' END
@@ -288,16 +271,11 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                   -- Only the old schema attests a complete structure with no named objects.
                   OR (archive.kind = 'daily' AND to_jsonb(b) @> '{"nominal_text_scope_complete": true}'))
               END
-            ORDER BY b.revision
-            """, new { source, ObservationSnapshot.ContractVersion, JorfConnector.ExportBaseUrl }, tx, cancellationToken: token))).AsList();
-        foreach (var (id, revision) in missing)
-            await PostgreSqlOutbox.RecordAsync(db, tx, ObservationBatchAccepted.Create(id, source, revision), token);
-        await tx.CommitAsync(token);
-        return missing.Count;
-    }
+        )
+        """, new { JorfConnector.ExportBaseUrl });
+
     public async Task<SnapshotResult> ImportAsync(string? selector, CancellationToken token)
     {
-        await RecoverJournalAsync(dataSource, token);
         if (selector is null or "auto")
             return (await RefreshAsync(await LastStockAsync(false, token), recent: false, checkStock: true,
                 dailyLimit: selector == "auto" ? CatchUpLimit : 0, now: null, incomplete: false, token)).Result;

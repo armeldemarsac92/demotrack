@@ -83,12 +83,17 @@ internal static class CanonicalWorker
         }
 
         using var host = worker.Build();
-        await CanonicalHost.InitializeDatabaseAsync(host.Services, CancellationToken.None);
-        await JorfStock.RecoverJournalAsync(host.Services.GetRequiredService<NpgsqlDataSource>(), CancellationToken.None);
+        await InitializeAsync(host.Services, CancellationToken.None);
         await HatvpParliamentChecks.RecheckAsync(host.Services.GetRequiredService<NpgsqlDataSource>(),
             "startup_recheck", CancellationToken.None);
         await host.RunAsync();
         return 0;
+    }
+
+    internal static async Task InitializeAsync(IServiceProvider services, CancellationToken token)
+    {
+        await CanonicalHost.InitializeDatabaseAsync(services, token);
+        await CanonicalHost.RecoverJournalAsync(services, null, token);
     }
 
     internal sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval,
@@ -186,6 +191,7 @@ internal static class CanonicalWorker
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
+            await CanonicalHost.RecoverJournalAsync(services, schedule.Source, token);
             if (schedule.Collect is { } collect)
             {
                 var (delay, outcome) = await collect(services, clock.GetUtcNow(), token);
@@ -248,8 +254,7 @@ internal static class CanonicalWorker
             var source = schedule.Source;
             await using (var connection = await dataSource.OpenConnectionAsync(token))
             {
-                await using var transaction = await connection.BeginTransactionAsync(token);
-                await PublicContracts.RecoverJournalAsync(connection, transaction, token);
+                await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
                 using var state = await connection.QueryMultipleAsync(new CommandDefinition("""
                     SELECT batch.publication_scope AS "Month", batch.id AS "BatchId", document.url AS "Url",
                            document.provider_updated_at AS "ProviderUpdatedAt",

@@ -73,6 +73,91 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task RebuildAndStartupRecoverOnlyEligibleEventsFromRegisteredSources() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = "fictional-journal";
+            const string neighbor = "fictional-journal-neighbor";
+            const string completeEdition = """
+                b.rejected = 0 AND EXISTS (
+                    SELECT FROM ingestion.batch_coverage c
+                    WHERE c.batch_id = b.id AND c.kind = 'position' AND c.observed = b.received
+                )
+                """;
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            await using var services = new ServiceCollection()
+                .AddLogging()
+                .AddSingleton(dataSource)
+                .AddSingleton<PostgreSqlMigrator>()
+                .AddSingleton<PostgreSqlOutbox>()
+                .AddSingleton(new JournalSource(source, completeEdition))
+                .AddSingleton(new JournalSource(neighbor, completeEdition))
+                .BuildServiceProvider();
+            var outbox = services.GetRequiredService<PostgreSqlOutbox>();
+
+            async Task<ObservationBatchAccepted> AcceptEditionAsync(string producer, string documentKey, int day, char digest)
+            {
+                var edition = Edition(day, digest);
+                var result = await store.AcceptAsync(edition with
+                {
+                    Source = producer,
+                    Document = edition.Document with { ExternalId = documentKey, Url = $"https://example.test/{documentKey}" }
+                }, default);
+                Assert.Equal("accepted", result.Outcome);
+                return ObservationBatchAccepted.Create(result.BatchId!.Value, producer, result.Revision);
+            }
+
+            Task<IEnumerable<ObservationBatchAccepted>> JournalAsync() => db.QueryAsync<ObservationBatchAccepted>("""
+                SELECT event_id AS "EventId", import_id AS "ImportId", source AS "Source",
+                       revision AS "Revision", contract_version AS "ContractVersion"
+                FROM events.event_journal ORDER BY source, revision
+                """);
+
+            var withdrawn = await AcceptEditionAsync(source, "withdrawn", 1, 'a');
+            var incomplete = await AcceptEditionAsync(source, "incomplete", 2, 'b');
+            var expected = await AcceptEditionAsync(source, "complete", 3, 'c');
+            var separate = await AcceptEditionAsync(neighbor, "complete", 1, 'a');
+            await store.WithdrawAsync(source, "document", "https://example.test/withdrawn", default);
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE ingestion.batch_coverage SET observed = 0 WHERE batch_id = @ImportId AND kind = 'position'
+                """, new { incomplete.ImportId }));
+
+            // Simulate legacy editions accepted before the journal existed, before any delivery or receipt.
+            async Task ForgetAsync(params Guid[] eventIds)
+            {
+                Assert.Equal(eventIds.Length, await db.ExecuteAsync("DELETE FROM events.outbox WHERE event_id = ANY(@eventIds)", new { eventIds }));
+                Assert.Equal(eventIds.Length, await db.ExecuteAsync("DELETE FROM events.event_journal WHERE event_id = ANY(@eventIds)", new { eventIds }));
+            }
+
+            await ForgetAsync(expected.EventId, separate.EventId, withdrawn.EventId, incomplete.EventId);
+
+            Assert.Equal(0, await CanonicalHost.RunCommandAsync(["rebuild", source], services, default));
+            Assert.Equal(expected, Assert.Single(await JournalAsync()));
+            var claim = Assert.IsType<OutboxClaim>(await outbox.ClaimAsync(default));
+            Assert.Equal(expected.EventId, claim.EventId);
+            Assert.Equal(ObservationBatchAccepted.EventType, claim.EventType);
+            await projection.ProjectAsync(expected, default, claim.ProjectionGeneration);
+            Assert.Equal("published", await outbox.SettleAsync(claim, null, retryable: false, default));
+
+            var counts = await Task.WhenAll(CanonicalHost.RecoverJournalAsync(services, neighbor, default),
+                CanonicalHost.RecoverJournalAsync(services, neighbor, default));
+            Assert.Equal([0, 1], counts.Order());
+            Assert.Equal(new[] { expected, separate }, await JournalAsync());
+
+            await ForgetAsync(separate.EventId);
+            await CanonicalWorker.InitializeAsync(services, default);
+
+            Assert.Equal(new[] { expected, separate }, await JournalAsync());
+            Assert.Equal((expected.EventId, claim.ProjectionGeneration), await db.QuerySingleAsync<(Guid, long)>("""
+                SELECT event_id, applied_projection_generation FROM events.consumer_receipts
+                """));
+            Assert.Equal(separate.EventId, (await outbox.ClaimAsync(default))?.EventId);
+            Assert.Null(await outbox.ClaimAsync(default));
+            await AssertReplayAsync(db, projection, source);
+        });
+
+    [PostgreSqlFact]
     public Task EmptySupplementCommitsOnceAndRequiresAnAvailableOriginal() =>
         WithDatabase(async (dataSource, db) =>
         {

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
@@ -146,7 +147,7 @@ internal static class CanonicalHost
         if (importSource is not null)
             return await RunImportAsync(app.Services, importSource, amendmentYear, contractPeriod, archive, token);
         if (!runApi)
-            return await RunCommandAsync(args, app.Services.GetRequiredService<NpgsqlDataSource>(), token);
+            return await RunCommandAsync(args, app.Services, token);
 
         app.UseExceptionHandler();
         app.UseRateLimiter();
@@ -266,6 +267,25 @@ internal static class CanonicalHost
         }
     }
 
+    internal static async Task<int> RecoverJournalAsync(IServiceProvider services, string? source, CancellationToken token,
+        bool importing = false)
+    {
+        var recovered = 0;
+        foreach (var journal in services.GetServices<JournalSource>())
+        {
+            if ((source is not null && source != journal.Source) || (importing && journal.ExactReplay))
+                continue;
+
+            await using var db = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(token);
+            await using var tx = await db.BeginTransactionAsync(token);
+            var count = await journal.RecoverAsync(db, tx, token);
+            await tx.CommitAsync(token);
+            journal.LogRecovery(services.GetRequiredService<ILogger<PostgreSqlOutbox>>(), count);
+            recovered += count;
+        }
+        return recovered;
+    }
+
     private static async Task<int> RunImportAsync(IServiceProvider services, string source, int? amendmentYear,
         string? contractPeriod, string? archive, CancellationToken token)
     {
@@ -286,14 +306,18 @@ internal static class CanonicalHost
     }
 
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
-        DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null, string? archive = null) => source switch
+        DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null, string? archive = null)
+    {
+        await RecoverJournalAsync(services, source, token, importing: true);
+        return source switch
         {
             JorfConnector.Source => await services.GetRequiredService<JorfStock>().ImportAsync(archive, token),
             HatvpConnector.Source => await HatvpDeclarationFields.ImportAsync(services, token),
             LobbyingConnector.Source => await services.GetRequiredService<SnapshotStore>().AcceptAsync(
                 await services.GetRequiredService<LobbyingPeopleObservations>().ReadAsync(token), token),
             DecpConnector.Source => await PublicContracts.ImportAsync(services.GetRequiredService<NpgsqlDataSource>(),
-                services.GetRequiredService<DecpConnector>(), services.GetRequiredService<TimeProvider>(), contractPeriod, token),
+                services.GetRequiredService<DecpConnector>(), services.GetRequiredService<TimeProvider>(),
+                services.GetRequiredService<ILogger<PostgreSqlOutbox>>(), contractPeriod, token),
             DilaConnector.Source when archive is not null => await services.GetRequiredService<DilaObservations>()
                 .ImportAttachmentsAsync(DateOnly.ParseExact(archive, "yyyy-MM-dd", CultureInfo.InvariantCulture), token),
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
@@ -311,6 +335,7 @@ internal static class CanonicalHost
                 source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token),
             _ => throw new ArgumentOutOfRangeException(nameof(source))
         };
+    }
 
     internal static void RegisterImports(IServiceCollection services, IEnumerable<string> sources)
     {
@@ -465,8 +490,9 @@ internal static class CanonicalHost
         public override string ToString() => nameof(MobilityPilot);
     }
 
-    private static async Task<int> RunCommandAsync(string[] args, NpgsqlDataSource dataSource, CancellationToken token)
+    internal static async Task<int> RunCommandAsync(string[] args, IServiceProvider services, CancellationToken token)
     {
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
         if (args is ["retry-registry-followup", var kind])
         {
             if (await RegistryFollowup.RetryAsync(dataSource, kind, token))
@@ -494,9 +520,7 @@ internal static class CanonicalHost
 
         if (args is ["rebuild", var source])
         {
-            var queued = source == JorfConnector.Source ? await JorfStock.RecoverJournalAsync(dataSource, token) : 0;
-            if (queued > 0)
-                Console.WriteLine($"{queued} édition(s) JORF en attente de projection.");
+            var queued = await RecoverJournalAsync(services, source, token);
             var rebuilt = await new IdentityProjection(dataSource).RebuildAsync(source, token);
             return rebuilt || queued > 0 ? 0 : 1;
         }
@@ -521,6 +545,8 @@ internal static class CanonicalHost
     {
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(ConnectionString(builder.Configuration, maxPoolSize, prepareReads)));
         builder.Services.AddSingleton<PostgreSqlMigrator>();
+        builder.Services.AddSingleton(JorfStock.Journal);
+        builder.Services.AddSingleton(PublicContracts.Journal);
         builder.Services.AddHttpClient(nameof(LunaResponses), http => http.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers()
