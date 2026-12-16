@@ -120,6 +120,48 @@ public sealed class JorfStockTests
         });
 
     [PostgreSqlFact]
+    public Task LeRejeuRespecteLesSegmentsConsecutifsDuContexteMemeQuandUnIntituleSeRepete() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string decisions = "SELECT article_id FROM read_model.jorf_decision ORDER BY article_id";
+            const string service = "Au service technique";
+            var projection = new IdentityProjection(dataSource);
+            var stock = Stock('a');
+            var act = stock.Acts.Single();
+            var fact = act.Facts[0];
+            var heading = fact.ContextExcerpt!;
+            var cited = fact with
+            {
+                ContextLocator = "article 1, segments 3 à 4",
+                ContextExcerpt = service + "\n" + heading,
+                Locator = "article 1, segment 5"
+            };
+            var scope = FirstScope(act) with { Segments = [service, "Alinéa précédent.", service, heading, fact.Excerpt] };
+            await AcceptAndProjectAsync(dataSource, projection, stock with { Acts = [act with { Facts = [cited, act.Facts[1]] }] });
+            await AcceptAndProjectAsync(dataSource, projection, Daily('b', 9) with { ReplacedArticles = [scope] });
+            Assert.Equal(new[] { FirstArticle, SecondArticle }, await db.QueryAsync<string>(decisions));
+
+            // Earlier readers discarded order and repetition. Only a missing line disproves the passage.
+            Assert.Equal((true, false), await db.QuerySingleAsync<(bool, bool)>("""
+                SELECT ingestion.cites_passage(ARRAY[citations[4], citations[1]], false, @Title, @ContextExcerpt),
+                       ingestion.cites_passage(ARRAY[citations[4]], false, @Title, @ContextExcerpt)
+                FROM ingestion.nominal_article_scope
+                """, new { act.Title, cited.ContextExcerpt }));
+
+            var amended = scope with { Segments = [service, "Alinéa précédent.", heading, service, fact.Excerpt] };
+            await AcceptAndProjectAsync(dataSource, projection, Daily('c', 11) with { ReplacedArticles = [amended] });
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>(decisions));
+
+            await AcceptAndProjectAsync(dataSource, projection, Daily('d', 10) with
+            {
+                Acts = [act with { Facts = [cited] }],
+                ReplacedArticles = [scope]
+            });
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>(decisions));
+        });
+
+    [PostgreSqlFact]
     public Task UnStockBorneA2025NePrimePasSurLaQuotidienneCorrigeantUnArticleDe2026() =>
         WithDatabase(async (dataSource, db) =>
         {
