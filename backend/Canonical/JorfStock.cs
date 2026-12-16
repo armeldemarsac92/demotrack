@@ -282,13 +282,14 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
         if (JorfConnector.ReadStockArticleSelection(selector) is { } articles)
         {
-            string? filename;
+            (Guid Id, string Filename) stock;
             await using (var db = await dataSource.OpenConnectionAsync(token))
-                filename = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
-                PublishedStock, cancellationToken: token));
-            if (filename is null)
+                stock = await db.QuerySingleOrDefaultAsync<(Guid, string)>(new CommandDefinition(
+                    "SELECT latest.id, d.external_id " + PublishedStock, cancellationToken: token));
+            if (stock.Filename is null)
                 throw new InvalidDataException("Aucun stock intégral publié pour relire ces articles.");
-            return await AcceptAsync(dataSource, await connector.ReadStockAsync(filename, recent: false, token), token, articles);
+            var snapshot = await connector.ReadStockAsync(stock.Filename, recent: false, token);
+            return await AcceptAsync(dataSource, snapshot, token, (stock.Id, articles));
         }
         return await ImportArchiveAsync(selector, token);
     }
@@ -305,20 +306,20 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         JOIN ingestion.document d ON d.id = latest.document_id
         """;
 
-    private static readonly string PublishedStock = "SELECT d.external_id, d.sha256 " + LatestStock(false) + "\n" + """
+    private static readonly string PublishedStock = LatestStock(false) + "\n" + """
         JOIN read_model.directory_current_revision live ON (live.source, live.revision) = (latest.source, latest.revision)
         WHERE NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
         """;
 
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlDataSource dataSource, JorfSnapshot snapshot,
-        CancellationToken token, string[]? articles = null)
+        CancellationToken token, (Guid BaseId, string[] Articles)? selection = null)
     {
         var document = snapshot.Document;
         var window = snapshot.Stock;
         DateTime edition;
         if (window is null)
         {
-            if (articles is not null || !JorfConnector.TryDailyEditionOrder(document.ExternalId, out edition))
+            if (selection is not null || !JorfConnector.TryDailyEditionOrder(document.ExternalId, out edition))
                 throw new InvalidDataException("Le nom de l’édition quotidienne JORF est invalide.");
         }
         else if (snapshot.Texts <= 0 || snapshot.Articles <= 0 ||
@@ -326,7 +327,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             window.End > DateOnly.FromDateTime(edition) || window.Start > window.End)
             throw new InvalidDataException("Le stock JORF est incomplet ou sa période est invalide.");
 
-        var selected = articles?.ToHashSet(StringComparer.Ordinal);
+        var selected = selection?.Articles.ToHashSet(StringComparer.Ordinal);
         var (observations, proofs) = Decisions(snapshot, selected, token);
         var decisions = observations.OfType<NominalDecisionObservation>();
         var received = decisions.Count();
@@ -334,18 +335,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             throw new InvalidDataException("Aucune mesure nominative vérifiable dans le stock.");
 
         var version = window is null ? DailyVersion : MappingVersion + window.Selector["stock".Length..];
-        if (selected is not null)
-        {
-            var keys = string.Join('\n', selected.Order(StringComparer.Ordinal));
-            version += ":articles:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(keys)));
-        }
-        var input = new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
-            document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
-            DateOnly.FromDateTime(edition), document.Sha256, snapshot.ProviderUpdatedAt)
-        {
-            WithdrawalAliases = [snapshot.ArchiveKey, $"{snapshot.ArchiveKey}:rules:{MappingRevision}"]
-        };
-
+        var publication = DateOnly.FromDateTime(edition);
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
         CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
@@ -365,14 +355,33 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 proofs.RemoveAll(p => covered.Contains(p.ExternalId));
             }
         }
-        else if (selected is not null)
+        else if (selection is { } pick)
         {
-            var stock = await db.QuerySingleOrDefaultAsync<(string Filename, string Hash)>(Command(
-                PublishedStock, new { }));
-            if (stock != (document.ExternalId, document.Sha256) || window.Start != new DateOnly(1990, 1, 1) ||
-                window.End != input.PublishedOn ||
-                !selected.SetEquals(decisions.Select(o => o.ArticleId)))
-                throw new InvalidDataException("La sélection ne correspond pas au dernier stock intégral publié.");
+            if (window.Start != new DateOnly(1990, 1, 1) || window.End != publication ||
+                !selected!.SetEquals(decisions.Select(o => o.ArticleId)))
+                throw new InvalidDataException("La sélection ne correspond pas au stock intégral.");
+
+            var keys = string.Join('\n', selected.Order(StringComparer.Ordinal));
+            var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(keys)));
+            // Keep a pre-upgrade receipt only if it was accepted on this same stock.
+            version = await db.QuerySingleOrDefaultAsync<string>(Command($"""
+                SELECT CASE WHEN EXISTS (
+                    SELECT FROM ingestion.source_scope s WHERE s.source = 'jorf'
+                      AND s.scope = 'stock:' || d.sha256 || ':' || @legacy AND s.revision > latest.revision
+                ) THEN @legacy ELSE @pinned END
+                {PublishedStock}
+                  AND (latest.id, d.external_id, d.sha256, d.url, latest.edition_order)
+                    = (@BaseId, @ExternalId, @Sha256, @Url, @edition)
+                """, new
+            {
+                pick.BaseId,
+                document.ExternalId,
+                document.Sha256,
+                document.Url,
+                edition,
+                legacy = $"{version}:articles:{digest}",
+                pinned = $"{version}:articles:{pick.BaseId:D}:{digest}"
+            })) ?? throw new InvalidDataException("Le stock intégral publié a changé depuis la sélection des articles.");
         }
         else
         {
@@ -391,12 +400,19 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 WHERE b.source = 'jorf' AND b.coverage_start = @Start
                   AND (b.coverage_end = @End OR (@Full AND b.coverage_end = d.published_on))
                 ORDER BY b.edition_order DESC, b.revision DESC LIMIT 1
-                """, new { Start = window.Start.ToDateTime(TimeOnly.MinValue), End = window.End.ToDateTime(TimeOnly.MinValue), Full = window.Start == new DateOnly(1990, 1, 1) && window.End == input.PublishedOn }));
+                """, new { Start = window.Start.ToDateTime(TimeOnly.MinValue), End = window.End.ToDateTime(TimeOnly.MinValue), Full = window.Start == new DateOnly(1990, 1, 1) && window.End == publication }));
             if (latest.Edition > edition)
                 return new(null, revision, "superseded", 0);
             if (latest.Count * 0.8 > received && latest.Hash != document.Sha256)
                 throw new InvalidDataException("La couverture du stock JORF est anormalement réduite.");
         }
+
+        var input = new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
+            document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
+            publication, document.Sha256, snapshot.ProviderUpdatedAt)
+        {
+            WithdrawalAliases = [snapshot.ArchiveKey, $"{snapshot.ArchiveKey}:rules:{MappingRevision}"]
+        };
 
         // Separate archive and selection receipts. An omitted fact is not a withdrawal.
         var scope = changes is null ? "stock:" + document.Sha256 + ":" + version :
