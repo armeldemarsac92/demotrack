@@ -21,35 +21,15 @@ internal sealed partial record JorfReading
         DocumentExtraction extraction, HashSet<string> articles, CancellationToken token)
     {
         await using var db = dataSource.CreateConnection();
-        var publicIds = configuration.GetSection(JorfStock.Authorizations).GetChildren()
-            .Where(item => bool.TryParse(item["MayPublish"], out var publish) && publish)
-            .Select(item => item["Id"]).OfType<string>().ToArray();
-        var due = await db.QueryAsync<(long Id, string? Json)>(new CommandDefinition("""
-            SELECT d.id, d.analysis_input::text
-            FROM knowledge.enrichment_request work
-            JOIN ingestion.document d ON d.id = work.input_revision
-            WHERE work.kind = 'document-admission' AND d.source = 'jorf'
-              AND (work.next_attempt_at IS NOT NULL OR work.outcome = 'publication-pending')
-              AND (d.analysis_input IS NULL OR
-                d.analysis_input ->> 'ArticleId' = ANY(@ids)
-                AND (work.next_attempt_at <= statement_timestamp() OR
-                     work.outcome = 'publication-pending' AND d.analysis_input ->> 'ArticleId' = ANY(@publicIds))
-                AND NOT EXISTS (
-                    SELECT FROM knowledge.enrichment_request q
-                    WHERE q.kind = 'document-facts' AND q.input_revision = d.id
-                      AND (q.lease_expires_at > statement_timestamp()
-                           OR q.next_attempt_at > statement_timestamp() AND q.analysis_budget_wait_usd IS NULL
-                           OR EXISTS (SELECT FROM knowledge.document_analysis_attempt a
-                               WHERE a.id = CASE WHEN pg_input_is_valid(q.continuation, 'uuid') THEN q.continuation::uuid END
-                                 AND a.status IN ('submission_started', 'outcome_unknown')))))
-            ORDER BY d.id
-            """, new { ids = articles.ToArray(), publicIds }, cancellationToken: token));
+        var grants = configuration.GetSection(JorfStock.Authorizations).GetChildren()
+            .Where(item => item["Id"] is { } id && articles.Contains(id)).ToArray();
+        var due = await DocumentAdmission.DueAsync(db, JorfConnector.Source, "ArticleId", "ArchiveSha256", grants, token);
         SnapshotResult? latest = null;
         foreach (var (id, json) in due)
         {
             if (json is null)
             {
-                await FinishAsync(db, null, [id], "withdrawn", token);
+                await DocumentAdmission.FinishAsync(db, null, [id], "withdrawn", token);
                 continue;
             }
             var stored = JsonSerializer.Deserialize<Capture>(json)!;
@@ -62,10 +42,8 @@ internal sealed partial record JorfReading
                 Path = stored.Path,
                 Issuer = stored.Issuer
             };
-            var full = archive.Stock is { } stock && stock.Start == new DateOnly(1990, 1, 1) &&
-                stock.End.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) == archive.Document.PublishedAt;
             if (await PrepareAsync(dataSource, configuration, extraction, archive, stored.BatchId, act, article,
-                    full, token, id) is not { } input)
+                    false, token, id) is not { } input)
                 continue;
 
             var replay = archive with { Acts = [], ReplacedArticles = archive.Stock is null ? [article] : null };
@@ -73,22 +51,31 @@ internal sealed partial record JorfReading
             if (result.Outcome == "accepted")
                 latest = result;
             else if (result.Outcome is "superseded" or "withdrawn" && input.Permitted())
-                await FinishAsync(db, null, [id], result.Outcome, token);
+                await DocumentAdmission.FinishAsync(db, null, [id], result.Outcome, token);
         }
         return latest;
     }
 
-    internal static Task FinishAsync(NpgsqlConnection db, NpgsqlTransaction? tx, long[] ids, string outcome,
-        CancellationToken token, Guid? eventId = null) =>
-        db.ExecuteAsync(new CommandDefinition("""
-            UPDATE knowledge.enrichment_request work
-            SET outcome = @outcome, admission_event_id = @eventId, next_attempt_at = NULL
-            WHERE kind = 'document-admission' AND request_key = ANY(@keys) AND admission_event_id IS NULL
-              AND (@outcome <> 'openai-rejected' OR NOT EXISTS (
-                  SELECT FROM knowledge.enrichment_request q WHERE q.kind = 'document-facts'
-                    AND q.input_revision = work.input_revision AND q.next_attempt_at IS NOT NULL))
-            """, new { keys = ids.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToArray(), outcome, eventId },
-            tx, cancellationToken: token));
+    // Check under the source lock, before reading and again before acceptance.
+    // Annual, recent and full stocks cover only their actual publication days.
+    internal static Task<IEnumerable<(long Id, bool Pending)>> CoveringStocksAsync(
+        NpgsqlConnection db, NpgsqlTransaction tx, Guid batch, long[] documents, CancellationToken token) =>
+        db.QueryAsync<(long, bool)>(new CommandDefinition("""
+            SELECT d.id, live.revision IS NULL
+            FROM ingestion.document d
+            JOIN ingestion.batch origin ON origin.id = @batch
+            CROSS JOIN LATERAL (
+                SELECT b.source, b.revision
+                FROM ingestion.batch b
+                WHERE b.source = origin.source AND d.published_on BETWEEN b.coverage_start AND b.coverage_end
+                  AND (b.edition_order, b.revision) > (origin.edition_order, origin.revision)
+                  AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = b.document_id)
+                ORDER BY b.edition_order DESC, b.revision DESC LIMIT 1
+            ) newer
+            LEFT JOIN read_model.directory_current_revision live
+              ON (live.source, live.revision) = (newer.source, newer.revision)
+            WHERE d.id = ANY(@documents)
+            """, new { batch, documents }, tx, cancellationToken: token));
 
     internal static async Task<Input?> PrepareAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
         DocumentExtraction extraction, JorfSnapshot snapshot, Guid batchId, JorfAct act, JorfArticleScope article,
@@ -104,26 +91,41 @@ internal sealed partial record JorfReading
         var url = "https://www.legifrance.gouv.fr/jorf/article_jo/" + article.ArticleId;
         await using var db = await dataSource.OpenConnectionAsync(token);
         DocumentApproval? approval;
+        var historical = false;
         await using (var tx = await db.BeginTransactionAsync(token))
         {
             await SnapshotStore.LockSourceAsync(db, tx, JorfConnector.Source, token);
-            var (edition, archiveVersion, keys, collected) = await db.QuerySingleOrDefaultAsync<(DateTime, string, string[], DateTime)>(
+            async Task<Input?> StopAsync(long? documentId, string outcome)
+            {
+                if (documentId is { } id)
+                {
+                    await DocumentAdmission.FinishAsync(db, tx, [id], outcome, token);
+                    await tx.CommitAsync(token);
+                }
+                return null;
+            }
+
+            var (edition, archiveVersion, keys, collected, removed) = await db.QuerySingleOrDefaultAsync<(DateTime, string, string[], DateTime, bool)>(
                 new CommandDefinition($"""
                     SELECT b.edition_order, split_part(split_part(d.version, ':articles:', 1), ':readings:', 1),
                            array_remove(ingestion.edition_keys(d.source, d.external_id, d.version, d.sha256, d.url)
-                               || d.withdrawal_aliases, NULL), d.collected_at
+                               || d.withdrawal_aliases, NULL), d.collected_at,
+                           EXISTS (SELECT FROM ingestion.jorf_removed_nominal_object r JOIN ingestion.batch newer ON newer.id = r.batch_id
+                               WHERE r.object_id IN (@ArticleId, @TextId) AND newer.edition_order >= b.edition_order)
                     FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
                     WHERE b.id = @batchId AND b.source = 'jorf'
                       {(selection ? "AND b.id = (SELECT latest.id " + JorfStock.PublishedStock + ")" : "")}
+                      AND (b.coverage_start IS NOT NULL OR EXISTS (
+                          SELECT FROM ingestion.nominal_article_scope s
+                          WHERE (s.batch_id, s.text_id, s.article_id) = (b.id, @TextId, @ArticleId)))
                       AND (d.external_id, d.url, d.sha256) = (@ExternalId, @Url, @Sha256)
                       AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
-                      AND NOT EXISTS (
-                          SELECT FROM ingestion.jorf_removed_nominal_object r JOIN ingestion.batch newer ON newer.id = r.batch_id
-                          WHERE r.object_id IN (@ArticleId, @TextId) AND newer.edition_order >= b.edition_order)
                     """, new { batchId, document.ExternalId, document.Url, document.Sha256, article.ArticleId, article.TextId },
                     tx, cancellationToken: token));
-            if (keys is null || !Permitted())
+            if (!Permitted())
                 return null;
+            if (keys is null || removed)
+                return await StopAsync(capturedId, removed ? "superseded" : "withdrawn");
 
             string[] passages = [act.Title, .. segments];
             var input = JsonSerializer.Serialize(new
@@ -179,13 +181,18 @@ internal sealed partial record JorfReading
                 """, args, tx, cancellationToken: token));
             // A changed grant or destination identifies a different capture. Only an
             // explicit new import may authorize new questions for that document.
-            if (approval is null || capturedId is not null && approval.DocumentId != capturedId)
+            if (approval is null)
+                return await StopAsync(capturedId, "withdrawn");
+            if (capturedId is not null && approval.DocumentId != capturedId)
                 return null;
-            await db.ExecuteAsync(new CommandDefinition("""
-                INSERT INTO knowledge.enrichment_request(kind, request_key, input_revision, priority)
-                VALUES ('document-admission', @DocumentId::text, @DocumentId, 1)
-                ON CONFLICT DO NOTHING
-                """, approval, tx, cancellationToken: token));
+            await DocumentAdmission.ScheduleAsync(db, tx, approval, token);
+            if (!selection)
+            {
+                var newer = (await CoveringStocksAsync(db, tx, batchId, [approval.DocumentId], token)).AsList();
+                if (newer is [{ Pending: true }])
+                    return await StopAsync(approval.DocumentId, "projection-pending");
+                historical = newer.Count != 0;
+            }
             await tx.CommitAsync(token);
         }
 
@@ -194,16 +201,18 @@ internal sealed partial record JorfReading
         {
             // A live client can outlast its configuration. Offline approvals
             // can bind archived answers but can never prepare a submission.
-            var reader = authorization.Online ? extraction : new DocumentExtraction(dataSource, null);
+            var reader = authorization.Online && !historical ? extraction : new DocumentExtraction(dataSource, null);
             var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false);
-            if (reading.Outcome is "no-anchored-fact" or "openai-rejected")
-                await FinishAsync(db, null, [approval.DocumentId], reading.Outcome, token);
+            if (historical && reading.Outcome == "transfer-pending")
+                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
+            if (reading.Outcome is "no-anchored-fact" or "openai-rejected" or "withdrawn" && Permitted())
+                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], reading.Outcome, token);
             if (reading is not ("normalized", { } request) || !Permitted() ||
                 await DocumentExtraction.ReconcileAsync(db, approval, request, token) != "normalized")
                 return null;
             if (!authorization.MayPublish)
             {
-                await FinishAsync(db, null, [approval.DocumentId], "publication-pending", token);
+                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "publication-pending", token);
                 return null;
             }
             return new(batchId, act, article, approval, request, Permitted);

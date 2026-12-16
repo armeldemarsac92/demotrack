@@ -14,9 +14,10 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
         .Concat(Texts.Select(t => t.TextId)).Concat(Removed.Select(r => r.Id)).ToHashSet(StringComparer.Ordinal);
 
     internal static async Task<JorfChanges?> ReadAsync(NpgsqlConnection db, NpgsqlTransaction tx, JorfSnapshot snapshot,
-        IEnumerable<NominalDecisionObservation> decisions, DateTime edition, CancellationToken token)
+        IEnumerable<NominalDecisionObservation> decisions, DateTime edition, CancellationToken token,
+        JorfArticleScope[]? supplement = null)
     {
-        var articles = snapshot.ReplacedArticles ?? [];
+        var articles = supplement ?? snapshot.ReplacedArticles ?? [];
         var scopes = articles.Select(a => (a.TextId, a.ArticleId, a.PublishedOn)).ToHashSet();
         if (scopes.Count != articles.Count || decisions.Any(d => !scopes.Contains((d.TextId, d.ArticleId, d.PublishedOn))))
             throw new InvalidDataException("La décision n’est pas attestée par l’article de l’édition quotidienne.");
@@ -36,6 +37,11 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
             throw new InvalidDataException("L’archive quotidienne exige un stock JORF accepté.");
         if (previous.Any(p => p.Conflict || p.Reader > JorfStock.MappingRevision))
             throw new InvalidDataException("Cette édition quotidienne a un autre contenu ou un lecteur plus récent.");
+
+        // A reading supplements its own articles. Only the original edition
+        // can replace other articles, change a text or announce a removal.
+        if (supplement is not null)
+            return new(articles, [], []);
 
         // A historical window only covers its own publication days. A delayed
         // removal still revokes its earlier evidence, even after a new stock.

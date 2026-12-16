@@ -1252,14 +1252,51 @@ public sealed class JorfStockTests
             configuration[grant + "Reference"] = "qualification-jorf";
             Assert.Equal("interrupted", (await Assert.ThrowsAsync<PostgresException>(Resume)).MessageText);
             await db.ExecuteAsync("DROP TRIGGER admission ON ingestion.batch");
-            var resumed = Assert.IsType<SnapshotResult>(await Resume());
-            Assert.Equal("admitted", await db.QuerySingleAsync<string>(work));
+
+            var next = Stock('b', day: 9);
+            next = next with { Acts = [next.Acts.Single() with { Facts = [native] }] };
+            var replacement = await JorfStock.AcceptAsync(dataSource, next, default);
+            Assert.Equal("accepted", replacement.Outcome);
+
             Assert.Null(await Resume());
+            const string waiting = """
+                SELECT outcome, next_attempt_at, coalesce(next_attempt_at > statement_timestamp(), false), admission_event_id
+                FROM knowledge.enrichment_request WHERE kind = 'document-admission'
+                """;
+            var pending = await db.QuerySingleAsync<(string Outcome, DateTime? Due, bool Future, Guid? Receipt)>(waiting);
+            Assert.Equal("projection-pending", pending.Outcome);
+            Assert.True(pending.Future);
+            Assert.Null(pending.Receipt);
+            Assert.Null(await Resume());
+            Assert.Equal(pending, await db.QuerySingleAsync<(string, DateTime?, bool, Guid?)>(waiting));
             Assert.Equal(3, transport.Calls);
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
+
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(replacement.BatchId!.Value, "jorf", replacement.Revision), default);
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE kind = 'document-admission' AND outcome = 'projection-pending'
+                """));
+            var resumed = Assert.IsType<SnapshotResult>(await Resume());
+            Assert.Equal("admitted", await db.QuerySingleAsync<string>(work));
+            Assert.Equal(resumed.BatchId!.Value, await db.QuerySingleAsync<Guid>("""
+                SELECT receipt.import_id FROM knowledge.enrichment_request work
+                JOIN events.event_journal receipt ON receipt.event_id = work.admission_event_id
+                WHERE work.kind = 'document-admission'
+                """));
+            Assert.Null(await Resume());
+            Assert.Null(await Resume());
+            Assert.Equal(3, transport.Calls);
+            Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
             await projection.ProjectAsync(ObservationBatchAccepted.Create(resumed.BatchId!.Value, "jorf", resumed.Revision), default);
-            Assert.Equal([FirstArticle, SecondArticle], await db.QueryAsync<string>(
-                "SELECT article_id FROM read_model.jorf_decision ORDER BY article_id"));
+            Assert.Equal([
+                (FirstArticle, snapshot.Document.ExternalId, native.ExtractedRoleTitle),
+                (FirstArticle, next.Document.ExternalId, native.ExtractedRoleTitle),
+                (SecondArticle, snapshot.Document.ExternalId, role)
+            ], await db.QueryAsync<(string, string, string?)>("""
+                SELECT article_id, document_key, extracted_role_title FROM read_model.jorf_decision
+                ORDER BY article_id, revision
+                """));
         });
 
     private sealed class CollectionClock : TimeProvider
