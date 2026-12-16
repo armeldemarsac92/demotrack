@@ -9,6 +9,33 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record DocumentApproval(long DocumentId, string Sha256, string InputSha256);
 
+internal sealed record DocumentTransfer(string Reference, string Destination, bool MayPublish, bool Online)
+{
+    internal static DocumentTransfer? Find(IConfiguration configuration, string section, string id, string sha256,
+        bool publication = false)
+    {
+        var settings = configuration.GetSection("Canonical:DocumentAnalysis");
+        var destination = settings["Region"] is "Europe" or "Global" && !string.IsNullOrWhiteSpace(settings["ProjectId"])
+            ? DocumentExtraction.Digest(settings["Region"] + ":" + settings["ProjectId"]) : null;
+        var matches = configuration.GetSection(section).GetChildren()
+            .Where(item => item["Id"] == id && item["Sha256"] == sha256).Take(2).ToArray();
+        string[] fields = ["Id", "Sha256", "Destination", "Reference"];
+        if (publication)
+            fields = [.. fields, "MayPublish"];
+        // An explicitly approved publication can reuse its original destination offline.
+        // Submission still requires Luna's live destination to match the capture.
+        if (matches is not [var approval] || approval["Destination"] is not { Length: 64 } approved ||
+            !approved.All(char.IsAsciiHexDigit) ||
+            approved != destination && !(publication && settings["Region"] is null && settings["ProjectId"] is null) ||
+            approval["Reference"] is not { } reference || string.IsNullOrWhiteSpace(reference) ||
+            approval.GetChildren().Any(item => !fields.Contains(item.Key, StringComparer.OrdinalIgnoreCase)))
+            return null;
+
+        return new DocumentTransfer(reference, approved,
+            publication && bool.TryParse(approval["MayPublish"], out var publish) && publish, destination is not null);
+    }
+}
+
 internal sealed record RawCitation([property: JsonPropertyName("passage")] int Passage,
     [property: JsonPropertyName("citation")] string Quote);
 
@@ -46,8 +73,9 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
 
         await using var db = dataSource.CreateConnection();
         var raw = await db.ExecuteScalarAsync<Guid?>(new CommandDefinition("""
-            SELECT attempt_id FROM knowledge.document_analysis_binding
-            WHERE (input_document_id, request_key) = (@DocumentId, @Request) AND withdrawn_at IS NULL
+            SELECT b.attempt_id FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_raw_facts a ON (a.id, a.input_document_id) = (b.attempt_id, b.input_document_id)
+            WHERE (b.input_document_id, b.request_key) = (@DocumentId, @Request) AND b.withdrawn_at IS NULL
             """, new { approval.DocumentId, extraction.Request }, cancellationToken: token));
         if (raw is null || !permitted())
             return ("withdrawn", null);
@@ -70,7 +98,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             SELECT a.id, a.anchored_facts::text FROM knowledge.document_analysis_binding b
             JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
             WHERE (b.input_document_id, b.request_key) = (@DocumentId, @key) AND b.withdrawn_at IS NULL
-              AND a.contract_version = 'verified-positions-v1' AND a.payload_redacted_at IS NULL
+              AND a.contract_version = 'verified-positions-v1' AND a.status = 'response_received' AND a.payload_redacted_at IS NULL
             """, new { approval.DocumentId, key }, cancellationToken: token));
         return answer.Facts is null ? ("withdrawn", null, []) :
             (outcome, answer.Id, JsonSerializer.Deserialize<PositionReview[]>(answer.Facts, Fields)!);
@@ -130,8 +158,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             instructions = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
                 SELECT a.request_json::jsonb->>'instructions'
                 FROM ingestion.document current
-                JOIN ingestion.document prior ON (prior.source, prior.external_id, prior.sha256) =
-                    (current.source, current.external_id, current.sha256)
+                JOIN ingestion.document prior ON prior.source = current.source AND
+                    ((prior.external_id, prior.sha256) = (current.external_id, current.sha256) OR prior.url = current.url)
                 JOIN ingestion.available_document_reading field ON field.id = prior.id
                 JOIN knowledge.document_raw_facts facts ON facts.input_document_id = field.id
                 JOIN knowledge.document_analysis_attempt a ON a.id = facts.id

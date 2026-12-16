@@ -34,7 +34,7 @@ internal static partial class BodaccAdministration
         var configuration = services.GetRequiredService<IConfiguration>();
         var sha256 = Fingerprint(notice);
         var siren = registration.Replace(" ", "");
-        if (Find(configuration, id, sha256) is not { } authorization ||
+        if (DocumentTransfer.Find(configuration, Authorizations, id, sha256) is not { } authorization ||
             !EntrepriseConnector.IsSiren(siren) || notice.Registry.Any(value => value?.Replace(" ", "") != siren) ||
             BodaccNotices.ReadEmbedded<BodaccPeople>(notice.People)?.Company is not
             { Type: "pm", Registration.Identifier: { } noticeRegistration, Administration: { } noticeExcerpt } ||
@@ -42,7 +42,7 @@ internal static partial class BodaccAdministration
             services.GetService<DocumentExtraction>() is not { } extraction)
             return [];
 
-        bool Permitted() => Find(configuration, id, sha256) == authorization;
+        bool Permitted() => DocumentTransfer.Find(configuration, Authorizations, id, sha256) == authorization;
         var sourceUrl = BodaccNotices.EvidenceUrl(id, includesModification: false);
         var input = JsonSerializer.Serialize(new
         {
@@ -123,25 +123,6 @@ internal static partial class BodaccAdministration
             }).ToArray();
     }
 
-    private static Transfer? Find(IConfiguration configuration, string id, string sha256)
-    {
-        var settings = configuration.GetSection("Canonical:DocumentAnalysis");
-        if (settings["Region"] is not ("Europe" or "Global") ||
-            string.IsNullOrWhiteSpace(settings["ProjectId"]))
-            return null;
-
-        var destination = DocumentExtraction.Digest(settings["Region"] + ":" + settings["ProjectId"]);
-        var matches = configuration.GetSection(Authorizations).GetChildren()
-            .Where(item => item["Id"] == id && item["Sha256"] == sha256).Take(2).ToArray();
-        string[] fields = ["Id", "Sha256", "Destination", "Reference"];
-        if (matches is not [var approval] || approval["Destination"] != destination ||
-            approval["Reference"] is not { } reference || string.IsNullOrWhiteSpace(reference) ||
-            approval.GetChildren().Any(item => !fields.Contains(item.Key, StringComparer.OrdinalIgnoreCase)))
-            return null;
-
-        return new Transfer(reference, destination);
-    }
-
     private static BodaccAdministrationFact? VerifiedFact(NormalizedFact fact, RawFact[] raw, string excerpt)
     {
         if (fact is not { Modalite: "affirme", Titulaire: { } holder, Fonction: { } role } ||
@@ -209,8 +190,6 @@ internal static partial class BodaccAdministration
 
     private static string LiteralPattern(string value) =>
         string.Join(@"\s+", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape));
-
-    private sealed record Transfer(string Reference, string Destination);
 
     [GeneratedRegex(@"@|https?://|\b(?:né(?:e)?\s+(?:le|à|en|de)|date de naissance|demeurant|domicilié(?:e)?|domicile personnel|résidant|habitant|adresse personnelle|numéro de sécurité sociale|téléphone|courriel|condamnation|condamné(?:e)?|incarcéré(?:e)?|état de santé)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]

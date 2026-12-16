@@ -10,7 +10,8 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector connector, JorfCatalogueReader catalogue)
+internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector connector, JorfCatalogueReader catalogue,
+    IConfiguration? configuration = null, DocumentExtraction? extraction = null)
 {
     internal const int MappingRevision = 36;
     private const int CatchUpLimit = 3;
@@ -108,7 +109,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         {
             try
             {
-                var stock = await AcceptAsync(dataSource, await connector.ReadStockAsync(listing.LatestStock, recent, token), token);
+                var stock = await ImportSnapshotAsync(await connector.ReadStockAsync(listing.LatestStock, recent, token, Requested()), token);
                 if (stock.Outcome is "accepted" or "unchanged" || result is null || dailyLimit == 0)
                     result = stock;
                 else
@@ -133,6 +134,9 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 UPDATE ingestion.batch SET last_confirmed_at = @now
                 WHERE id = @BatchId AND (last_confirmed_at IS NULL OR last_confirmed_at < @now)
                 """, new { result.BatchId, now }, cancellationToken: token));
+        if (configuration is not null && extraction is not null && Requested() is { } articles &&
+            await JorfReading.ResumeAsync(dataSource, configuration, extraction, articles, token) is { } resumed)
+            result = resumed;
         if (dailyLimit == 0)
             return (result, false);
 
@@ -225,7 +229,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
     private async Task<SnapshotResult> ImportArchiveAsync(string selector, CancellationToken token)
     {
-        var result = await AcceptAsync(dataSource, await connector.ReadAsync(selector, token), token);
+        var result = await ImportSnapshotAsync(await connector.ReadAsync(selector, token, Requested()), token);
         if (result.Outcome is ("withdrawn" or "superseded") && JorfConnector.TryDailyEditionOrder(selector, out _))
             await RecordIssueAsync(selector, result.Outcome == "withdrawn" ? "withdrawn" : "covered-by-stock", token);
         return result;
@@ -289,10 +293,57 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                     "SELECT latest.id, d.external_id " + PublishedStock, cancellationToken: token));
             if (stock.Filename is null)
                 throw new InvalidDataException("Aucun stock intégral publié pour relire ces articles.");
-            var snapshot = await connector.ReadStockAsync(stock.Filename, recent: false, token);
-            return await AcceptAsync(dataSource, snapshot, token, (stock.Id, articles));
+            var snapshot = await connector.ReadStockAsync(stock.Filename, recent: false, token, Requested(articles));
+            return await ImportSnapshotAsync(snapshot, token, (stock.Id, articles));
         }
         return await ImportArchiveAsync(selector, token);
+    }
+
+    internal const string Authorizations = "Canonical:JorfReading:Authorizations";
+
+    private HashSet<string>? Requested(string[]? selected = null)
+    {
+        if (extraction is null || configuration is null)
+            return null;
+        var ids = configuration.GetSection(Authorizations).GetChildren()
+            .Select(item => item["Id"]).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        if (selected is not null)
+            ids.IntersectWith(selected);
+        return ids.Count > 0 ? ids : null;
+    }
+
+    internal async Task<SnapshotResult> ImportSnapshotAsync(JorfSnapshot snapshot, CancellationToken token,
+        (Guid BaseId, string[] Articles)? selection = null)
+    {
+        if (configuration is null || extraction is null || !snapshot.Acts.Any(a => a.Readings is { Count: > 0 }))
+            return await AcceptAsync(dataSource, snapshot, token, selection);
+
+        // A selection may consist entirely of new facts. Its evidence is the pinned,
+        // published stock. For a new edition, commit native facts and corrections first.
+        var native = selection is null ? await AcceptAsync(dataSource, snapshot, token) : null;
+        if (native is not null && native is not { Outcome: "accepted" or "unchanged", BatchId: not null })
+            return native;
+
+        var id = selection?.BaseId ?? native!.BatchId!.Value;
+        List<JorfReading.Input> prepared = [];
+        foreach (var act in snapshot.Acts)
+        {
+            foreach (var article in act.Readings ?? [])
+            {
+                if (selection is { } pick && !pick.Articles.Contains(article.ArticleId))
+                    continue;
+                if (await JorfReading.PrepareAsync(dataSource, configuration, extraction, snapshot, id, act, article,
+                    selection is not null, token) is { } input)
+                    prepared.Add(input);
+            }
+        }
+        if (selection is not null)
+            return await AcceptAsync(dataSource, snapshot, token, selection, prepared.Count == 0 ? null : prepared);
+        if (prepared.Count == 0)
+            return native!;
+
+        var result = await AcceptAsync(dataSource, snapshot with { Acts = [] }, token, prepared: prepared);
+        return result.Outcome == "accepted" ? result : native!;
     }
 
     private static string LatestStock(bool recent) => $"""
@@ -307,13 +358,14 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         JOIN ingestion.document d ON d.id = latest.document_id
         """;
 
-    private static readonly string PublishedStock = LatestStock(false) + "\n" + """
+    internal static readonly string PublishedStock = LatestStock(false) + "\n" + """
         JOIN read_model.directory_current_revision live ON (live.source, live.revision) = (latest.source, latest.revision)
         WHERE NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
         """;
 
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlDataSource dataSource, JorfSnapshot snapshot,
-        CancellationToken token, (Guid BaseId, string[] Articles)? selection = null)
+        CancellationToken token, (Guid BaseId, string[] Articles)? selection = null,
+        List<JorfReading.Input>? prepared = null)
     {
         var document = snapshot.Document;
         var window = snapshot.Stock;
@@ -335,7 +387,16 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
         var revision = await SnapshotStore.LockSourceAsync(db, tx, JorfConnector.Source, token);
 
-        var readings = await JorfReading.ReadAsync(db, tx, snapshot, edition, selection?.Articles, token);
+        var readings = prepared is null || selection is not null
+            ? await JorfReading.ReadAsync(db, tx, snapshot, edition, selection?.Articles, token)
+            : [];
+        if (prepared is not null)
+        {
+            foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, token))
+                readings.TryAdd(key, reading);
+            if (selection is null && readings.Count == 0)
+                return new(null, revision, "unverified", 0);
+        }
         var selected = selection?.Articles.ToHashSet(StringComparer.Ordinal);
         var (observations, proofs) = Decisions(snapshot, selected, readings, token);
         var decisions = observations.OfType<NominalDecisionObservation>();
@@ -357,6 +418,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                     readings.Remove(key);
                 observations.RemoveAll(o => covered.Contains(o.Evidence.SourceRecordId!));
                 proofs.RemoveAll(p => covered.Contains(p.ExternalId));
+                if (prepared is not null && readings.Count == 0)
+                    return new(null, revision, "superseded", 0);
             }
         }
         else if (selection is { } pick)
@@ -365,7 +428,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 !selected!.SetEquals(decisions.Select(o => o.ArticleId)))
                 throw new InvalidDataException("La sélection ne correspond pas au stock intégral.");
 
-            var keys = string.Join('\n', selected.Order(StringComparer.Ordinal));
+            var keys = string.Join('\n', selected!.Order(StringComparer.Ordinal));
             var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(keys)));
             // Keep a pre-upgrade receipt only if it was accepted on this same stock.
             version = await db.QuerySingleOrDefaultAsync<string>(Command($"""
@@ -407,10 +470,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 """, new { Start = window.Start.ToDateTime(TimeOnly.MinValue), End = window.End.ToDateTime(TimeOnly.MinValue), Full = window.Start == new DateOnly(1990, 1, 1) && window.End == publication }));
             if (latest.Edition > edition)
                 return new(null, revision, "superseded", 0);
-            if (latest.Count * 0.8 > received && latest.Hash != document.Sha256)
+            if (prepared is null && latest.Count * 0.8 > received && latest.Hash != document.Sha256)
                 throw new InvalidDataException("La couverture du stock JORF est anormalement réduite.");
         }
 
+        if (prepared is not null && window is not null && selected is null)
+            version += $":articles:{prepared[0].BatchId:D}";
         if (readings.Count > 0)
         {
             var supports = string.Join('\n', readings.OrderBy(r => r.Key, StringComparer.Ordinal)
@@ -459,8 +524,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         {
             result.BatchId,
             edition,
-            start = selected is null ? window?.Start.ToDateTime(TimeOnly.MinValue) : null,
-            end = selected is null ? window?.End.ToDateTime(TimeOnly.MinValue) : null
+            start = selected is null && prepared is null ? window?.Start.ToDateTime(TimeOnly.MinValue) : null,
+            end = selected is null && prepared is null ? window?.End.ToDateTime(TimeOnly.MinValue) : null
         }));
 
         if (readings.Count > 0)
