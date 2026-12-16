@@ -29,7 +29,20 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
     {
         // Check the stock before requesting an edition. No personal data is sent to the provider.
         await using var db = dataSource.CreateConnection();
-        var needed = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+        var scope = FormattableString.Invariant($"attachments:{edition:yyyyMMdd}");
+        var stored = await db.QuerySingleOrDefaultAsync<(Guid? Batch, long Revision, bool Withdrawn, string? Pending)>(
+            new CommandDefinition("""
+                SELECT b.id, b.revision, w.id IS NOT NULL, legacy.sha256
+                FROM ingestion.batch b
+                LEFT JOIN ingestion.withdrawn_document w ON w.id = b.document_id
+                LEFT JOIN ingestion.incomplete_identifier_register legacy ON legacy.batch_id = b.id
+                WHERE b.source = @source AND b.publication_scope IN (@scope, @scope || ':identifiers')
+                ORDER BY b.revision DESC LIMIT 1
+                """, new { source = DilaConnector.Source, scope }, cancellationToken: token));
+        if (stored.Batch.HasValue && (stored.Withdrawn || stored.Pending is null))
+            return new SnapshotResult(stored.Batch, stored.Revision, stored.Withdrawn ? "withdrawn" : "unchanged", 0);
+
+        if (stored.Pending is null && !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT true
             FROM knowledge.identity_candidate c
             JOIN ingestion.assignment_proof act ON act.observation_id = c.decision_observation_id
@@ -39,37 +52,35 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
               AND org.source = @source AND act.institution IS NOT NULL
               AND NOT EXISTS (SELECT FROM knowledge.assignment_context(c.claim_observation_id, act.institution))
             LIMIT 1
-            """, new { source = DilaConnector.Source }, cancellationToken: token));
-        if (!needed)
+            """, new { source = DilaConnector.Source }, cancellationToken: token)))
             return null;
 
-        var scope = FormattableString.Invariant($"attachments:{edition:yyyyMMdd}");
-        var stored = await db.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition("""
-            SELECT b.id AS "BatchId", b.revision AS "Revision",
-                   CASE WHEN w.id IS NULL THEN 'unchanged' ELSE 'withdrawn' END AS "Outcome", 0 AS "Observations"
-            FROM ingestion.batch b
-            LEFT JOIN ingestion.withdrawn_document w ON w.id = b.document_id
-            WHERE b.source = @source AND b.publication_scope = @scope LIMIT 1
-            """, new { source = DilaConnector.Source, scope }, cancellationToken: token));
-        if (stored is not null)
-            return stored;
-
         var (document, attachments) = await connector.ReadAttachmentsAsync(edition, token);
-        // Keep the institutional register, including renamed services and competing identifiers,
-        // so the outcome does not depend on which edition arrived first.
+        if (stored.Pending is not null)
+        {
+            // Complete the earlier receipt without restating its parent relationships.
+            if (document.Sha256 != stored.Pending)
+                throw new InvalidDataException("L’empreinte de l’édition DILA à compléter a changé.");
+            scope += ":identifiers";
+        }
+
         var rows = new List<Observation>(attachments.Count);
         foreach (var item in attachments)
         {
-            var id = $"attachment:{document.Sha256}:{item.OfficeKey}:{item.ParentKey}";
+            if (stored.Pending is not null && item.AlternateKey is null)
+                continue;
+            var id = item.ParentKey is null ? $"identifier:{document.Sha256}:{item.OfficeKey}"
+                : $"attachment:{document.Sha256}:{item.OfficeKey}:{item.ParentKey}";
             rows.Add(new InstitutionalAttachmentObservation(
-                new(id, item.Locator, "official_record", edition, [], WithdrawalAliases: [item.OfficeKey, item.ParentKey]),
+                new(id, item.Locator, "official_record", edition, [],
+                    WithdrawalAliases: [item.OfficeKey, item.ParentKey ?? item.AlternateKey!]),
                 item.OfficeKey, item.AlternateKey, item.OfficeName, item.ParentKey, item.Institution, item.UpdatedOn));
         }
-        if (rows.Count == 0)
+        if (rows.Count == 0 && stored.Pending is null)
             return null;
 
         var snapshot = new ObservationSnapshot(DilaConnector.Source,
-            new(document.ExternalId, MappingVersion + document.Filename, document.Producer, document.Title,
+            new(document.ExternalId, "rules:3:" + document.Filename, document.Producer, document.Title,
                 document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
                 edition, document.Sha256), rows, rows.Count, 0, new Dictionary<string, int>())
         { Overlapping = true };

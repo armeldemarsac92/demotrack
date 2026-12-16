@@ -34,8 +34,8 @@ internal sealed partial class DilaConnector
     private static IReadOnlyList<DilaAttachment> ReadJsonAttachments(
         JsonElement services, CancellationToken cancellationToken)
     {
-        var offices = new Dictionary<string, (DilaService Service, string? AlternateKey)>(StringComparer.Ordinal);
-        var alternateCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var offices = new Dictionary<string, DilaService>(StringComparer.Ordinal);
+        var attachments = new List<DilaAttachment>();
         var links = new Dictionary<(string Child, string Parent), DilaHierarchy>();
         var index = -1;
         foreach (var service in services.EnumerateArray())
@@ -47,14 +47,20 @@ internal sealed partial class DilaConnector
                 && value.ValueKind == JsonValueKind.Number)
                 legacyId = value.GetRawText();
 
-            var alternateKey = IsNumericIdentifier(legacyId.AsSpan()) ? DirectoryUri + legacyId : null;
-            if (alternateKey is not null)
-                alternateCounts[alternateKey] = alternateCounts.GetValueOrDefault(alternateKey) + 1;
-
+            var hasIdentifier = IsNumericIdentifier(legacyId.AsSpan());
             if (ReadService(service, index) is not { } office)
+            {
+                if (hasIdentifier)
+                    throw new InvalidDataException("Identifiant historique DILA sans notice de service exploitable.");
                 continue;
-            if (!offices.TryAdd(office.Id, (office, alternateKey)))
+            }
+            if (!offices.TryAdd(office.Id, office))
                 throw new InvalidDataException("Le référentiel DILA contient un identifiant de service en double.");
+
+            // An identifier is evidence even on an unparented or competing service.
+            if (hasIdentifier)
+                attachments.Add(new DilaAttachment(office.Id, DirectoryUri + legacyId, office.Name, null, null,
+                    $"{office.Locator} · itm_identifiant {legacyId}", null));
 
             if (office.IsDirectory)
                 continue;
@@ -65,18 +71,14 @@ internal sealed partial class DilaConnector
             }
         }
 
-        var attachments = new List<DilaAttachment>();
         foreach (var link in links.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!offices.TryGetValue(link.ChildId, out var child) || child.Service.IsDirectory)
+            if (!offices.TryGetValue(link.ChildId, out var child) || child.IsDirectory)
                 continue;
-            var parent = offices[link.ParentId].Service;
-            var alternateKey = child.AlternateKey is { } key && alternateCounts[key] == 1 ? key : null;
-            var alternateLocator = alternateKey is null ? "" : $" · itm_identifiant {alternateKey}";
-            var locator = $"{child.Service.Locator}{alternateLocator} · {link.Locator} · parent {parent.Id} ({parent.Name})";
-            attachments.Add(new DilaAttachment(
-                child.Service.Id, alternateKey, child.Service.Name, parent.Id, parent.Name, locator, null));
+            var parent = offices[link.ParentId];
+            var locator = $"{child.Locator} · {link.Locator} · parent {parent.Id} ({parent.Name})";
+            attachments.Add(new DilaAttachment(child.Id, null, child.Name, parent.Id, parent.Name, locator, null));
         }
         return attachments;
     }
