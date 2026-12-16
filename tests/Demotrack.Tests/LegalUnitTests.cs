@@ -100,6 +100,33 @@ public sealed class LegalUnitTests
             var edge = Assert.Single(page.GetProperty("items").EnumerateArray());
             Assert.Equal(service, edge.GetProperty("from").GetProperty("id").GetGuid());
             Assert.Equal(alias, edge.GetProperty("to").GetProperty("id").GetGuid());
+            var reverse = $"/api/canonical/graph/{alias}/neighbors?relationshipType=REGISTERED_UNDER";
+            var evidence = $"/api/canonical/graph/edges/{edge.GetProperty("edgeId").GetInt64()}/evidence?rootId={alias}";
+            Assert.Single((await http.GetFromJsonAsync<JsonElement>(reverse)).GetProperty("items").EnumerateArray());
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(evidence)).StatusCode);
+
+            // The mapping stays confirmed. Only the publication contract changes.
+            await db.ExecuteAsync($"""
+                ALTER VIEW read_model.published_identity RENAME TO original_publication;
+                CREATE VIEW read_model.published_identity AS
+                SELECT * FROM read_model.original_publication WHERE entity_id <> '{alias}';
+                """);
+            var fallback = await http.GetFromJsonAsync<JsonElement>(neighbors);
+            Assert.Equal(unit, Assert.Single(fallback.GetProperty("items").EnumerateArray())
+                .GetProperty("to").GetProperty("id").GetGuid());
+
+            await db.ExecuteAsync($"""
+                CREATE OR REPLACE VIEW read_model.published_identity AS
+                SELECT * FROM read_model.original_publication WHERE entity_id <> '{unit}';
+                """);
+            Assert.Empty((await http.GetFromJsonAsync<JsonElement>(neighbors)).GetProperty("items").EnumerateArray());
+            Assert.Empty((await http.GetFromJsonAsync<JsonElement>(reverse)).GetProperty("items").EnumerateArray());
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(evidence)).StatusCode);
+            await db.ExecuteAsync("""
+                DROP VIEW read_model.published_identity;
+                ALTER VIEW read_model.original_publication RENAME TO published_identity;
+                """);
+
             // The same registry event also re-examines the declarant's identity.
             var confirmed = await http.GetFromJsonAsync<JsonElement>(Path(alias));
             var identifier = confirmed.GetProperty("identifierProof");
