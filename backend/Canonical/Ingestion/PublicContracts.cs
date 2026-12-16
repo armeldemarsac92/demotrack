@@ -39,10 +39,8 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
             contracts: new PublicContracts(cursor, () => totals));
         if (result.Outcome is "accepted" or "unchanged")
         {
-            // Earlier archives can predate the journal. Recover the same event without changing the edition.
-            if (period.Length == 4 && result is { Outcome: "unchanged", BatchId: { } id })
-                await PostgreSqlOutbox.RecordAsync(connection, transaction,
-                    ObservationBatchAccepted.Create(id, DecpConnector.Source, result.Revision), token);
+            if (result is { Outcome: "unchanged", BatchId: { } id })
+                await RecoverJournalAsync(connection, transaction, token, id);
             if (archive is { CatalogSha1: not null })
                 await connection.ExecuteAsync(new CommandDefinition("""
                     UPDATE ingestion.document AS doc SET catalog_sha1 = lower(@CatalogSha1), byte_length = @Size
@@ -85,6 +83,33 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
             }, cancellationToken: checkToken));
             return prior is not null;
         }
+    }
+
+    // The collector checks current months before fetching the catalogue. An explicit replay targets its exact batch.
+    internal static async Task RecoverJournalAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        CancellationToken token, Guid? batchId = null)
+    {
+        const string source = DecpConnector.Source;
+        if (batchId is null) // Explicit replay already holds the source lock through SnapshotStore.AcceptAsync.
+            await SnapshotStore.LockSourceAsync(connection, transaction, source, token);
+
+        var missing = await connection.QueryAsync<(Guid Id, long Revision)>(new CommandDefinition("""
+            SELECT batch.id, batch.revision
+            FROM ingestion.source_scope AS current
+            JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
+                = (current.source, current.scope, current.revision)
+            JOIN ingestion.document AS document ON document.id = batch.document_id AND document.source = @source
+            JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id AND coverage.kind = 'contract_occurrence'
+            WHERE current.source = @source AND current.scope ~ '^[0-9]{4}(-(0[1-9]|1[0-2]))?$'
+              AND (batch.id = @batchId OR (@batchId IS NULL AND length(current.scope) = 7))
+              AND document.external_id = 'archive:decp:' || current.scope AND batch.contract_version = @ContractVersion
+              AND coverage.observed > 0 AND coverage.observed = batch.received - batch.rejected
+              AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = batch.id)
+              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id)
+            ORDER BY batch.revision
+            """, new { source, batchId, ObservationSnapshot.ContractVersion }, transaction, cancellationToken: token));
+        foreach (var (id, revision) in missing)
+            await PostgreSqlOutbox.RecordAsync(connection, transaction, ObservationBatchAccepted.Create(id, source, revision), token);
     }
 
     private const DateTimeStyles DateStyles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;

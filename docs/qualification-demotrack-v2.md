@@ -1849,3 +1849,20 @@ Le lot comporte 3 368 preuves de nomination et aucune observation d’exercice. 
 - 50 tests réussis, dont conflit de titulaires, retrait et réouverture après dépassement. Essai sur la copie V2, empreintes des 16 tables et 907 reçus inchangés. Une fonction commune remplacée, une migration de 82 lignes, aucun chemin par source ajouté.
 
 En cas de retour, suspendre les livraisons concurrentes et restaurer la fonction de 390 sous son nom de 458. Garder les reçus et les preuves. Reprendre 18.08-29-r02 uniquement après le contrôle de cette concurrence sur `main`.
+
+## 18.08-29-c03 · Reprendre les marchés antérieurs au journal
+
+Le [retour de #180](https://github.com/armeldemarsac92/demotrack/pull/180#issuecomment-7757117244) est reproduit sur `230601e`. La commande aboutissait avec `unchanged` mais aucun événement après deux rejeux de février 2024. Le collecteur pouvait même recréer l’événement mensuel après retrait du document. La publication d’un marché retiré n’a pas été constatée.
+
+`PublicContracts.RecoverJournalAsync` remplace la branche annuelle de l’import et la troisième requête du collecteur. L’import limite la reprise au lot courant reconnu après contrôle du fichier. Le collecteur vérifie les mois avant le catalogue. Tous deux tiennent le verrou de source pendant la vérification de la portée, du contrat d’archive, de la couverture et du retrait et pendant l’écriture du journal et de l’outbox. Aucune nouvelle révision ni table.
+
+Deux fichiers officiels conservés, servis par transport local sur PostgreSQL isolé, couvrent les deux entrées. Pour chaque lot, on retire uniquement l’événement et son envoi avant projection pour reproduire une édition antérieure au journal. La commande passe par `CanonicalHost.ImportAsync` avec le worker arrêté.
+
+| Fichier | Lignes reçues | Occurrences | Événements après un puis deux rejeux | Révision conservée |
+| --- | ---: | ---: | ---: | ---: |
+| Février 2024 | 920 | 920 | 1 puis 1 | 1 |
+| Année 2022 | 8 756 | 8 732 | 1 puis 1 | 2 |
+
+Après une nouvelle simulation, la course import et collecte donne un seul envoi, avec un téléchargement par l’import et aucun par le collecteur. Après retrait du mois, les deux voies le laissent sans événement. L’année reste intacte, le second rejeu annuel évite le téléchargement. Sur la copie V2, trois lots et 173 333 lignes reçues, la requête mensuelle prend 0,538 ms. Elle lit les clés des trois portées et parcourt les 907 événements sans parcourir les marchés. Les 32 tests de stockage et de marchés passent, puis le cas de reprise renforcé vérifie un autre mois valide, le mois retiré et l’année.
+
+Le retour arrière rétablit les deux appelants en conservant les événements valides. Suspendre d’abord la reprise automatique des lots retirés. Ce contrôle local ne vaut ni collecte en production ni qualification des paliers de 19.
