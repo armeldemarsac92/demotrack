@@ -29,7 +29,7 @@ internal static class DecisionEndpoints
         app.MapGet("/api/jorf/coverage", async (NpgsqlDataSource dataSource, HttpResponse response, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
-            return Results.Ok(new { items = await DecisionRepository.CoverageAsync(dataSource, token) });
+            return Results.Ok(await DecisionRepository.CoverageAsync(dataSource, token));
         });
     }
 }

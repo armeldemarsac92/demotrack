@@ -5,7 +5,11 @@ internal static class DecisionQueries
     internal const string Coverage = """
         SELECT document_id AS DocumentId, coverage_start::text AS CoverageStart, coverage_end::text AS CoverageEnd, filename
         FROM read_model.jorf_coverage
-        ORDER BY coverage_start, coverage_end, document_id
+        WHERE coverage_start IS NOT NULL AND coverage_end IS NOT NULL
+        ORDER BY coverage_start, coverage_end, document_id;
+        SELECT archive AS Filename, outcome
+        FROM ingestion.pending_jorf_daily_issues(@MappingRevision)
+        ORDER BY edition_order
         """;
 
     private const string VisibleDecisions = """

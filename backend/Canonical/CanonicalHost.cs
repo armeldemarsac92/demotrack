@@ -276,7 +276,7 @@ internal static class CanonicalHost
                 return 1;
 
             Console.WriteLine($"Demotrack canonical {source} {result.Outcome}, revision {result.Revision}");
-            return result.Outcome is "accepted" or "unchanged" or "preserved-current-edition" ? 0 : 1;
+            return result.Outcome is "accepted" or "unchanged" or "preserved-current-edition" or "catch-up" ? 0 : 1;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {

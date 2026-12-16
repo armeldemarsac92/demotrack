@@ -8,13 +8,25 @@ import { formatDate, formatNumber } from "@/lib/format";
 export const metadata = { title: "Sources et méthode" };
 export const dynamic = "force-dynamic";
 
+const dailyIssueReasons = {
+  announced: "Édition annoncée, en attente d’intégration.",
+  "archive-unavailable": "Archive indisponible auprès de la DILA.",
+  "invalid-edition": "Édition impossible à valider.",
+};
+
+type JorfCoverage = {
+  items: { documentId: string; coverageStart: string; coverageEnd: string; filename: string }[];
+  dailyIssues?: { filename: string; outcome: keyof typeof dailyIssueReasons }[];
+};
+
 export default async function MethodPage() {
   const [statistics, freshness, jorfCoverage, quality] = await Promise.allSettled([
     readApi<Statistics>("/api/statistics"),
     readApi<{ items: ImportRun[]; checks?: SourceCheck[] }>("/api/data-freshness"),
-    readApi<{ items: { documentId: string; coverageStart: string; coverageEnd: string; filename: string }[] }>("/api/jorf/coverage"),
+    readApi<JorfCoverage>("/api/jorf/coverage"),
     readApi<GraphQuality>("/api/quality"),
   ]);
+  const dailyIssues = jorfCoverage.status === "fulfilled" ? jorfCoverage.value.dailyIssues ?? [] : [];
   const contact = process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
   return (
     <div className="frame standard-page">
@@ -60,6 +72,25 @@ export default async function MethodPage() {
                 ))}
               </dl>
             ) : <Empty>Aucune période de stock publiée.</Empty>}
+            {dailyIssues.length > 0 && (
+              <>
+                <h3>Éditions quotidiennes du JORF</h3>
+                <p>{dailyIssues.every(issue => issue.outcome === "announced")
+                  ? "Des éditions quotidiennes annoncées sont en attente de rattrapage."
+                  : "La couverture des éditions quotidiennes est incomplète."}</p>
+                <details open={dailyIssues.length <= 3}>
+                  <summary>Fichiers concernés</summary>
+                  <dl className="definitions">
+                    {dailyIssues.map(issue => (
+                      <div key={issue.filename}>
+                        <dt>{issue.filename}</dt>
+                        <dd>{dailyIssueReasons[issue.outcome]}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
+              </>
+            )}
           </section>
           <section id="identites">
             <h2>Identités et preuves</h2>

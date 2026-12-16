@@ -145,6 +145,8 @@ public sealed class JorfRemovalManifestTests
         <SIGNATAIRES><CONTENU><p>Fait le 9 décembre 2026.</p><p>{signer}</p></CONTENU></SIGNATAIRES>
         """);
 
+    internal static byte[] StructureArchive() => Archive(Structure());
+
     private static byte[] Cabinet() => Archive(
         Structure(), CabinetVersion("Nestor IMAGINAIRE"),
         Article("ARRETE", CabinetTitle, """
