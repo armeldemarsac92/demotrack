@@ -9,9 +9,69 @@ internal sealed record JorfAppointmentClause(string Role, DateOnly? EffectiveDat
 internal static partial class JorfAppointmentEvidence
 {
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+    private const string OnRequest = ", à sa demande";
+    private const string AdministrativeLocation =
+        @"(?:du conseil d'etat|(?:a l'administration centrale|a la direction generale|au sein) " +
+        @"(?:du |de la |de l'|des |d')" +
+        @"(?![^,;:.]*\b(?:qui|ou|pour|avec|sous|est|sera|chargee? (?:de|d')|et (?:exerce|assure|mene))\b)[^,;:.!?]+)";
 
-    public static bool SameName(string left, string right) =>
-        string.Equals(Normalize(left, foldAccents: false), Normalize(right, foldAccents: false), StringComparison.Ordinal);
+    public static string Holder(string name) => Normalize(name, foldAccents: false);
+
+    public static bool SameName(string left, string right) => Holder(left) == Holder(right);
+
+    public static string? Assignment(string role, string organization)
+    {
+        role = Normalize(role);
+        organization = Normalize(OrganizationAcronym().Replace(organization, ""));
+        if (role.Length == 0 || organization.Length == 0)
+            return null;
+
+        // The title may already name the same cabinet as the organization's label.
+        var includesCabinet = organization.StartsWith("cabinet ", StringComparison.Ordinal)
+            && (role.EndsWith(" au " + organization, StringComparison.Ordinal)
+                || role.EndsWith(" du " + organization, StringComparison.Ordinal));
+        var assignment = includesCabinet ? role : RoleAtOrganization(role, organization);
+        return assignment is null ? null : CitationKey(assignment);
+    }
+
+    public static JorfAppointmentClause? Measure(string excerpt, string personName, string kind)
+    {
+        var holder = Holder(personName);
+        if (holder.Length == 0 || kind is not ("nomination" or "fin_fonctions"))
+            return null;
+
+        excerpt = Whitespace().Replace(excerpt.Trim().Normalize(NormalizationForm.FormC), " ");
+        if (ConditionalOrFixedTerm().IsMatch(Normalize(excerpt))
+            || ReadIndividualRole(excerpt, holder, kind) is not { } role)
+            return null;
+
+        var clause = role.TrimEnd();
+        if (clause.EndsWith('.'))
+            clause = clause[..^1].TrimEnd();
+
+        if (kind == "fin_fonctions" && clause.EndsWith(OnRequest, StringComparison.Ordinal))
+            clause = clause[..^OnRequest.Length];
+
+        var dates = EffectiveDate().Matches(clause);
+        DateOnly? effective = null;
+        if (dates.Count == 1)
+        {
+            var date = dates[0];
+            if (date.Index == 0 || clause[date.Index - 1] != ' ' || date.Index + date.Length != clause.Length
+                || ParseEffectiveDate(date) is not { } day)
+                return null;
+
+            effective = day;
+            clause = clause[..date.Index].TrimEnd().TrimEnd(',').TrimEnd();
+        }
+        else if (dates.Count > 1 || kind == "nomination")
+        {
+            return null;
+        }
+
+        return CitationKey(Normalize(clause), allowLocation: true) is { } key
+            ? new JorfAppointmentClause(key, effective) : null;
+    }
 
     public static JorfAppointmentClause? Read(string excerpt, string personName, string kind, string dilaRole, string dilaOrganization)
     {
@@ -47,10 +107,26 @@ internal static partial class JorfAppointmentEvidence
             return null;
         }
 
-        var effective = dates.Count == 1 && DateOnly.TryParseExact(
-            dates[0].Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal), "d MMMM yyyy",
-            French, DateTimeStyles.None, out var date) ? (DateOnly?)date : null;
+        var effective = dates.Count == 1 ? ParseEffectiveDate(dates[0]) : null;
         return new JorfAppointmentClause(clause, effective);
+    }
+
+    private static DateOnly? ParseEffectiveDate(Match match) => DateOnly.TryParseExact(
+        match.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal), "d MMMM yyyy",
+        French, DateTimeStyles.None, out var date) ? date : null;
+
+    private static string? CitationKey(string role, bool allowLocation = false)
+    {
+        if (PreviousAssignment().IsMatch(role) || EffectiveDateMention().IsMatch(role)
+            || ConditionalOrFixedTerm().IsMatch(role) || OtherPerson().IsMatch(role))
+            return null;
+
+        // The measure may append an administrative location to the office itself.
+        if (allowLocation && AssignmentLocationSuffix().Match(role) is { Success: true, Index: > 0 } location)
+            role = role[..location.Index];
+
+        // The entire title and office must agree, including lists and repeated terms.
+        return role.Length == 0 ? null : role.Replace(", au cabinet ", " au cabinet ", StringComparison.Ordinal);
     }
 
     private static string? ReadIndividualRole(string excerpt, string personName, string kind)
@@ -143,7 +219,7 @@ internal static partial class JorfAppointmentEvidence
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex Discharge();
 
-    [GeneratedRegex(@"\AIl est mis fin(?:, à sa demande,)? aux fonctions de ", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\AIl est mis fin(?:" + OnRequest + ",)? aux fonctions de ", RegexOptions.CultureInvariant)]
     private static partial Regex Cessation();
 
     [GeneratedRegex(@"\A(?:M\.|Mme)\s+", RegexOptions.CultureInvariant)]
@@ -155,6 +231,21 @@ internal static partial class JorfAppointmentEvidence
 
     [GeneratedRegex(@"\bà compter du (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})\b", RegexOptions.CultureInvariant)]
     private static partial Regex EffectiveDate();
+
+    [GeneratedRegex(@"\b(?:a compter|a partir|avec effet)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex EffectiveDateMention();
+
+    [GeneratedRegex(@"\b(?:sous (?:reserve|condition)|a (?:la )?condition|pour autant que|si (?:elle|il|l'interessee?)|" +
+        @"pour une duree|pendant|durant|jusqu'(?:au|aux|en|a)|a titre (?:temporaire|provisoire))\b", RegexOptions.CultureInvariant)]
+    private static partial Regex ConditionalOrFixedTerm();
+
+    [GeneratedRegex(@"\b(?:anciennement|auparavant|precedemment|jusqu'alors)\b|\bancien(?:ne)? (?:directeur|directrice|chef|cheffe|president|presidente|conseiller|conseillere)\b",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex PreviousAssignment();
+
+    [GeneratedRegex(@"(?: \(groupe [ivx]+\)(?:,? " + AdministrativeLocation + @"(?:, " + AdministrativeLocation + @")*)?|" +
+        @",? " + AdministrativeLocation + @"(?:, " + AdministrativeLocation + @")*)\z", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AssignmentLocationSuffix();
 
     [GeneratedRegex(@"(?: \([A-Z0-9][A-Z0-9/-]{1,14}\)| - [A-Z0-9][A-Z0-9/-]{1,14})\z", RegexOptions.CultureInvariant)]
     private static partial Regex OrganizationAcronym();

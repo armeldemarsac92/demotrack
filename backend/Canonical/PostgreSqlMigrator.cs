@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -55,6 +56,10 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
 
             await connection.ExecuteAsync(new CommandDefinition(sql, transaction: transaction,
                 commandTimeout: 120, cancellationToken: cancellationToken));
+            // The same normalization as live delivery, including already published unscoped archives.
+            if (filename == "482_cited_assignments.sql")
+                await DocumentedAssignments.IndexAsync(connection, transaction, null, null, cancellationToken);
+
             await connection.ExecuteAsync(new CommandDefinition(
                 "INSERT INTO operations.schema_migration (filename, sha256) VALUES (@filename, @sha256)",
                 new { filename, sha256 }, transaction, cancellationToken: cancellationToken));

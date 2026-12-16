@@ -340,6 +340,7 @@ export type Person = Entity & {
 
 export type VerifiedIdentity = Entity & {
   identities: Entity[];
+  links?: { method: string; referenceId: string | null }[];
   sources: Evidence[];
 };
 

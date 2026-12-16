@@ -62,6 +62,7 @@ function identityProofLabel(method: string) {
   switch (method) {
     case "exact_hatvp_parliament_declaration": return "Voir le rapprochement avec la déclaration HATVP";
     case "exact_provider_id": return "Voir la preuve du même identifiant parlementaire";
+    case "nominal_document": return "Voir la nomination et l’affectation";
     case "lobbying_documented_cabinet": return "Voir les pièces du parcours après le cabinet";
     case "lobbying_documented_management": return "Voir les pièces du rapprochement avec le répertoire HATVP";
     default: return "Voir les pièces du rapprochement";
@@ -234,7 +235,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
           )}
           {identity && identity.id === person.id && (
             <>
-              {identity.identities.some(observed => observed.id.startsWith("dila:")) && (
+              {person.links?.some(link => link.method === "nominal_document" && link.referenceId) && (
                 <p>L’affectation dans l’annuaire renvoie à l’acte de nomination. Les pièces concordent sur la personne, la fonction et l’organisme.</p>
               )}
               {identity.identities.some(observed => observed.id.startsWith("hatvp:")) && (

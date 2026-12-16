@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -131,6 +132,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         // Keep the receipt and all writes atomic. Each set operation has its own ordinary command timeout.
         foreach (var sql in Projection)
             await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
+        await DocumentedAssignments.IndexAsync(connection, transaction, edition.ImportId, edition.PreviousImport, token);
     }
 
     private static readonly string[] Projection =
@@ -349,7 +351,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                       + greatest(relation.reltuples, 0) * current_setting('autovacuum_analyze_scale_factor')::real
             ) THEN
                 -- Candidate blocks join both the incoming roles and their proofs before autovacuum may see them.
-                ANALYZE ingestion.observation (id), ingestion.position_observation (batch_id, temporal_status), ingestion.withdrawal,
+                ANALYZE ingestion.observation (id), ingestion.position_observation (batch_id, temporal_status),
+                        ingestion.person_observation (batch_id, source_entity_id),
+                        ingestion.organization_observation (batch_id, source_entity_id), ingestion.withdrawal,
                         read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
             END IF;
         END $projection$;

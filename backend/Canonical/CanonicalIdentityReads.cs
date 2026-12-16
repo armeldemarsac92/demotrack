@@ -61,9 +61,9 @@ internal static class CanonicalIdentityReads
         var head = rows[0];
         var members = rows.Where(row => row.AliasId.HasValue).Select(row => row.AliasId!.Value)
             .Prepend(canonicalId).Distinct().ToArray();
-        var sources = rows.Select(row => (Row: row, Evidence: row.Evidence()))
-            .DistinctBy(piece => (piece.Evidence.Id, piece.Row.IsCareer ? piece.Row.Role : null,
-                piece.Row.IsCareer ? piece.Evidence.Locator : null, piece.Row.ContextLocator))
+        var sources = rows.Where(row => row.IsEvidenceSource).Select(row => (Row: row, Evidence: row.Evidence()))
+            .DistinctBy(piece => (piece.Evidence.Id, piece.Row.IsDocumentary ? piece.Row.Role : null,
+                piece.Row.IsDocumentary ? piece.Evidence.Locator : null, piece.Row.ContextLocator))
             .Select(piece => piece.Evidence);
         return new VerifiedProfile(canonicalId, members, "canonical:person:" + head.ActorKey, head.ActorName!,
             Identities(rows, canonicalId, legacy: true), Links(rows), sources);
@@ -122,7 +122,7 @@ internal static class CanonicalIdentityReads
             ), links AS MATERIALIZED (
                 SELECT d.claimant_id AS canonical_id, d.subject_id AS alias_id, d.method, d.rule_version, d.reference_id,
                        d.claim_observation_id AS canonical_observation_id, d.decision_observation_id AS alias_observation_id,
-                       false AS is_career
+                       false AS is_documentary
                 FROM root
                 JOIN knowledge.identity_candidate AS d ON d.claimant_id = root.canonical_id
                     AND d.method IN ('exact_provider_id', 'exact_hatvp_parliament_declaration')
@@ -133,7 +133,10 @@ internal static class CanonicalIdentityReads
                        d.canonical_observation_id, d.alias_observation_id, true
                 FROM root
                 CROSS JOIN LATERAL (
-                    SELECT * FROM read_model.career_identity WHERE canonical_id = root.canonical_id OFFSET 0
+                    SELECT * FROM read_model.career_identity WHERE canonical_id = root.canonical_id
+                    UNION ALL
+                    SELECT * FROM read_model.cited_identity WHERE canonical_id = root.canonical_id
+                    OFFSET 0
                 ) d
                 WHERE NOT root.conflict
             ), pairs AS MATERIALIZED (
@@ -162,19 +165,15 @@ internal static class CanonicalIdentityReads
                     SELECT * FROM read_model.parliament_proofs_for_pair(link.canonical_id, link.alias_id)
                     WHERE link.method = 'exact_hatvp_parliament_declaration' OFFSET 0
                 ) AS p ON true
-                WHERE CASE WHEN link.is_career THEN EXISTS (
+                WHERE CASE WHEN link.is_documentary THEN EXISTS (
                           SELECT FROM ingestion.public_observation WHERE id = actor.observation_id OFFSET 0)
                       AND EXISTS (
                           SELECT FROM ingestion.public_observation WHERE id = author.observation_id OFFSET 0)
                   ELSE roster.observation_id IS NOT NULL AND (p.reference_id IS NOT NULL OR link.method = 'exact_provider_id')
                   END
-                  AND CASE WHEN link.is_career THEN NOT EXISTS (
-                      SELECT FROM read_model.identified_person_link AS other
-                      WHERE other.alias_id = link.alias_id AND other.canonical_id <> link.canonical_id)
-                    ELSE EXISTS (
+                  AND EXISTS (
                       SELECT FROM read_model.current_person_link AS published WHERE published.alias_id = link.alias_id
                       HAVING count(DISTINCT published.canonical_id) = 1 AND bool_or(published.canonical_id = link.canonical_id))
-                    END
             )
             SELECT root.source_entity_id AS RequestedKey, root.display_name AS RequestedName, root.source AS RequestedSource,
                    root.state, root.ambiguous OR root.conflict AS Ambiguous,
@@ -190,7 +189,7 @@ internal static class CanonicalIdentityReads
                    doc.url, doc.version, doc.sha256, doc.license, doc.collected_at AS CollectedAt,
                    coalesce(piece.locator, observation.locator) AS Locator, coalesce(piece.revision, batch.revision) AS Revision,
                    coalesce(piece.external_id, observation.external_id) AS ObservationKey,
-                   coalesce(p.is_career, false) AS IsCareer, observation.id AS ObservationId,
+                   coalesce(p.is_documentary, false) AS IsDocumentary, observation.id AS ObservationId,
                    observation.kind AS ObservationKind, observation.assertion_kind AS AssertionKind,
                    batch.source AS ObservationSource, piece.context_locator AS ContextLocator, piece.record_url AS RecordUrl
             FROM root LEFT JOIN pairs AS p ON true
@@ -205,17 +204,22 @@ internal static class CanonicalIdentityReads
                     ('filing', p.alias_document_id, coalesce(p.declaration_locator, p.alias_locator),
                      p.alias_revision, coalesce(filing.external_id, p.alias_record))
                 ) AS parliamentary(role, document_id, locator, revision, external_id)
-                WHERE NOT p.is_career AND parliamentary.document_id IS NOT NULL
+                WHERE NOT p.is_documentary AND parliamentary.document_id IS NOT NULL
                 UNION ALL
                 SELECT endpoint.role, NULL, NULL, NULL, NULL, endpoint.observation_id, endpoint.ordinal, NULL, NULL
                 FROM (VALUES ('actor', p.canonical_observation_id, -2), ('filing', p.alias_observation_id, -1))
                     AS endpoint(role, observation_id, ordinal)
-                WHERE p.is_career
+                WHERE p.is_documentary
                 UNION ALL
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
                        proof.context_locator, proof.record_url
                 FROM read_model.career_proof_pieces(p.canonical_id, p.alias_id) AS proof
-                WHERE p.is_career
+                WHERE p.is_documentary AND p.method <> 'nominal_document'
+                UNION ALL
+                SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
+                       proof.context_locator, proof.record_url
+                FROM read_model.cited_assignment_pieces(p.canonical_id, p.alias_id) AS proof
+                WHERE p.method = 'nominal_document'
             ) AS piece ON true
             LEFT JOIN LATERAL (
                 SELECT id, batch_id, kind, assertion_kind, external_id, locator
@@ -224,9 +228,9 @@ internal static class CanonicalIdentityReads
             LEFT JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
             LEFT JOIN ingestion.document AS doc ON doc.id = coalesce(piece.document_id, linked.document_id, batch.document_id)
-                AND (NOT p.is_career OR NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = doc.id OFFSET 0))
-            WHERE p.is_career IS NOT TRUE OR doc.id IS NOT NULL
-            ORDER BY p.is_career, p.alias_id, p.checked_id, piece.ordinal, doc.id
+                AND (NOT p.is_documentary OR NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = doc.id OFFSET 0))
+            WHERE p.is_documentary IS NOT TRUE OR doc.id IS NOT NULL
+            ORDER BY p.is_documentary, p.alias_id, p.checked_id, piece.ordinal, doc.id
             """;
 
     private static object Link(Piece[] rows)
@@ -261,10 +265,10 @@ internal static class CanonicalIdentityReads
                 actor = new { actor.Url, actor.Sha256, actor.Locator, dossierLocator = actor.DossierLocator },
                 actor.ValidUntil
             },
-            documentaryProofs = actor.IsCareer
-                ? rows.Where(p => p.Role is not ("actor" or "filing")).Select(p => p.DocumentaryProof())
+            documentaryProofs = actor.IsDocumentary
+                ? rows.Where(p => !p.IsEndpoint).Select(p => p.DocumentaryProof())
                 : null,
-            sources = rows.Select(p => p.Evidence())
+            sources = rows.Where(p => p.IsEvidenceSource).Select(p => p.Evidence())
         };
     }
 
@@ -277,9 +281,12 @@ internal static class CanonicalIdentityReads
         DateTime? ValidUntil, string? DeclarationId, string? DeclarationVersion, string? DossierUrl, bool ProfileConfirms, string? Role,
         long? DocumentId, string? DocumentKey, string? Dataset, string? Producer, string? Title, string? Url, string? Version,
         string? Sha256, string? License, DateTime? CollectedAt, string? Locator, long? Revision, string? ObservationKey,
-        bool IsCareer, long? ObservationId, string? ObservationKind, string? AssertionKind, string? ObservationSource,
+        bool IsDocumentary, long? ObservationId, string? ObservationKind, string? AssertionKind, string? ObservationSource,
         string? ContextLocator, string? RecordUrl)
     {
+        public bool IsEndpoint => Role is "actor" or "filing";
+        public bool IsEvidenceSource => Method != "nominal_document" || !IsEndpoint;
+
         public string? DossierLocator => ProfileConfirms && ActorLocator is not null
             ? ActorLocator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal) : null;
 
@@ -312,7 +319,7 @@ internal static class CanonicalIdentityReads
             };
             var target = Revision is { } revision && ObservationKey is not null
                 ? CanonicalReads.Reference(kind, ObservationSource ?? Dataset!, revision, ObservationKey) : null;
-            if (IsCareer)
+            if (IsDocumentary)
                 return new Evidence(target ?? $"{DocumentKey}:{ReferenceId}", target is not null, Dataset, Producer,
                     DocumentKey, Title, Url, License, CollectedAt, Locator,
                     ContextLocator is { } context ? [Locator!, context] : null,
