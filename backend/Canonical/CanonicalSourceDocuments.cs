@@ -60,8 +60,8 @@ internal static class CanonicalSourceDocuments
                document.license AS License, document.sha256 AS Sha256, document.collected_at AS CollectedAt,
                document.published_on::text AS PublishedAt, document.provider_updated_at AS UpdatedAt,
                CASE WHEN document.source = 'senat-amendments' THEN '{AmendmentsConnector.AmeliEntry}'
-                    WHEN document.external_id ~ '^[^:/]+\.(json|zip|xml|csv|pdf|tar\.gz)$' THEN document.external_id
-                    ELSE substring(document.url FROM '/([^/?#]+\.(?:json|zip|xml|csv|pdf|tar\.gz))$') END AS Filename
+                    WHEN document.external_id ~ '^[^:/]+\.(json|rdf|zip|xml|csv|pdf|tar\.gz)$' THEN document.external_id
+                    ELSE substring(document.url FROM '/([^/?#]+\.(?:json|rdf|zip|xml|csv|pdf|tar\.gz))$') END AS Filename
         FROM ingestion.document AS document
         CROSS JOIN LATERAL (
             SELECT ingestion.legacy_public_document_key(document.source, document.external_id, document.version,
@@ -129,6 +129,8 @@ internal static class CanonicalSourceDocuments
                       WHEN 'person' THEN EXISTS (SELECT FROM read_model.identity WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'organization' THEN EXISTS (SELECT FROM read_model.identity WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'position' THEN read_model.career_position_is_public(proof.id)
+                      WHEN 'institutional_attachment' THEN EXISTS (
+                          SELECT FROM read_model.institutional_attachment WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'relationship' THEN EXISTS (SELECT FROM read_model.relationship WHERE observation_id = proof.id OFFSET 0)
                       ELSE read_model.source_document_typed_proof_is_public(proof.id, proof.kind) END
                   ELSE false END

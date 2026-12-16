@@ -406,6 +406,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         OrganizationObservation => "organization",
         PositionObservation => "position",
         RelationshipObservation => "relationship",
+        InstitutionalAttachmentObservation => "institutional_attachment",
         DeclarationObservation => "declaration",
         InterestObservation => "interest",
         LobbyingExerciseObservation => "lobbying_exercise",
@@ -424,6 +425,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var organization = observation as OrganizationObservation;
             var position = observation as PositionObservation;
             var link = observation as RelationshipObservation;
+            var attachment = observation as InstitutionalAttachmentObservation;
             var declaration = observation as DeclarationObservation;
             var interest = observation as InterestObservation;
             var exercise = observation as LobbyingExerciseObservation;
@@ -435,6 +437,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 PersonObservation holder => $"{holder.GivenName} {holder.FamilyName}",
                 OrganizationObservation entity => entity.DisplayName,
                 PositionObservation office => office.Title,
+                InstitutionalAttachmentObservation dated => dated.OfficeName,
                 LobbyingActivityObservation activity => $"{activity.Subject} {string.Join(' ', activity.Domains)}",
                 LobbyingClientObservation mention => $"{mention.Name} {mention.Identifier}",
                 RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation
@@ -469,7 +472,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                     : new[] { ObservationNames.Normalize(person.GivenName), ObservationNames.Normalize(person.FamilyName) },
                 display_name = organization?.DisplayName,
                 title = position?.Title ?? decision?.Title,
-                normalized_label = ObservationNames.Normalize(label),
+                normalized_label = attachment is null ? ObservationNames.Normalize(label) : ObservationNames.Institution(label),
                 institution_key = organization is null ? null : ObservationNames.InstitutionalVariant(label),
                 organization_kind = organization?.OrganizationKind,
                 sector = organization?.Sector,
@@ -485,8 +488,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 lobbying_sectors = organization?.LobbyingSectors,
                 lobbying_categories = organization?.LobbyingCategories,
                 lobbying_locators = organization?.LobbyingLocators,
-                subject_key = link?.SubjectKey,
-                object_key = link?.ObjectKey,
+                subject_key = link?.SubjectKey ?? attachment?.OfficeKey,
+                object_key = link?.ObjectKey ?? attachment?.ParentKey,
+                alternate_key = attachment?.AlternateKey,
+                institution = attachment is null ? null : ObservationNames.Institution(attachment.Institution),
+                updated_on = attachment?.UpdatedOn,
                 relationship_type = link?.RelationshipType,
                 person_key = position?.PersonKey ?? declaration?.PersonKey ?? interest?.PersonKey ?? decision?.PersonKey,
                 decision_kind = decision?.DecisionKind,
@@ -614,6 +620,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 published_acronym text, mission text, website text, usage_name text,
                 lobbying_sectors text[], lobbying_categories text[], lobbying_locators text[],
                 subject_key text, object_key text, relationship_type text,
+                alternate_key text, institution text, updated_on date,
                 position_kind text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
                 effective_from_precision text, effective_to_precision text, source_published_on date,
                 temporal_conflict boolean, elected_at date, source_status text, mandate_basis text, mandate_role text, mandate_authorities text[],
@@ -677,6 +684,12 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                    mission, website, usage_name, lobbying_sectors, lobbying_categories, lobbying_locators
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'organization'
+        ), attachments AS (
+            INSERT INTO ingestion.institutional_attachment (
+                observation_id, office_key, alternate_key, office_name, parent_key, institution, updated_on)
+            SELECT observed.id, subject_key, alternate_key, normalized_label, object_key, institution, updated_on
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'institutional_attachment'
         ), declarations AS (
             INSERT INTO ingestion.declaration_observation (
                 observation_id, batch_id, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision)

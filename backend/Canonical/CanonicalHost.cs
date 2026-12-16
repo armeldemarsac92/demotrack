@@ -37,8 +37,15 @@ internal static class CanonicalHost
         }
         var importContracts = args is ["import", DecpConnector.Source] or ["import", DecpConnector.Source, _];
         var jorf = args is ["import", JorfConnector.Source] or ["import", JorfConnector.Source, _];
-        var archive = jorf && args.Length == 3 ? args[2] : null;
-        if (archive is not null and not "auto" &&
+        var directoryArchive = args is ["import", DilaConnector.Source, _];
+        if (directoryArchive && !DateOnly.TryParseExact(args[2], "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out _))
+        {
+            Console.Error.WriteLine("Indiquer la date d’édition de l’annuaire au format AAAA-MM-JJ.");
+            return 2;
+        }
+        var archive = (jorf || directoryArchive) && args.Length == 3 ? args[2] : null;
+        if (jorf && archive is not null and not "auto" &&
             (!archive.StartsWith("stock", StringComparison.Ordinal) || !JorfConnector.IsArchiveSelector(archive)))
         {
             Console.Error.WriteLine("Indiquer auto, stock, stock:AAAA, stock:AAAA-AAAA ou stock:articles:JORFARTI…");
@@ -50,7 +57,7 @@ internal static class CanonicalHost
             Console.Error.WriteLine("Indiquer une période DECP au format AAAA ou AAAA-MM.");
             return 2;
         }
-        var importSource = verifyAgas || importProofs || importContracts || jorf || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
+        var importSource = verifyAgas || importProofs || importContracts || jorf || directoryArchive || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
             or HatvpConnector.Source or HatvpMunicipalChecks.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
             or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
             or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
@@ -71,7 +78,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -288,6 +295,8 @@ internal static class CanonicalHost
                 await services.GetRequiredService<LobbyingPeopleObservations>().ReadAsync(token), token),
             DecpConnector.Source => await PublicContracts.ImportAsync(services.GetRequiredService<NpgsqlDataSource>(),
                 services.GetRequiredService<DecpConnector>(), services.GetRequiredService<TimeProvider>(), contractPeriod, token),
+            DilaConnector.Source when archive is not null => await services.GetRequiredService<DilaObservations>()
+                .ImportAttachmentsAsync(DateOnly.ParseExact(archive, "yyyy-MM-dd", CultureInfo.InvariantCulture), token),
             DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
             AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
                 await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),

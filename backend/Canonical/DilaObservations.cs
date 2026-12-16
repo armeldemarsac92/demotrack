@@ -1,10 +1,12 @@
 using System.Globalization;
+using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
+using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class DilaObservations(DilaConnector connector, SnapshotStore store)
+internal sealed class DilaObservations(DilaConnector connector, SnapshotStore store, NpgsqlDataSource dataSource)
 {
     internal const string MappingVersion = "rules:2:";
 
@@ -21,6 +23,57 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
             return null;
 
         return await store.AcceptAsync(Map(download.Snapshot, download.LastModified), token);
+    }
+
+    internal async Task<SnapshotResult?> ImportAttachmentsAsync(DateOnly edition, CancellationToken token)
+    {
+        // Check the stock before requesting an edition. No personal data is sent to the provider.
+        await using var db = dataSource.CreateConnection();
+        var needed = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT true
+            FROM knowledge.identity_candidate c
+            JOIN ingestion.assignment_proof act ON act.observation_id = c.decision_observation_id
+            JOIN read_model.projected_position p ON p.observation_id = c.claim_observation_id
+            JOIN read_model.projected_identity org ON org.entity_id = p.organization_id
+            WHERE (c.method, c.rule_version) = ('nominal_document', 3) AND c.state <> 'superseded'
+              AND org.source = @source AND act.institution IS NOT NULL
+              AND NOT EXISTS (SELECT FROM knowledge.assignment_context(c.claim_observation_id, act.institution))
+            LIMIT 1
+            """, new { source = DilaConnector.Source }, cancellationToken: token));
+        if (!needed)
+            return null;
+
+        var scope = FormattableString.Invariant($"attachments:{edition:yyyyMMdd}");
+        var stored = await db.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition("""
+            SELECT b.id AS "BatchId", b.revision AS "Revision",
+                   CASE WHEN w.id IS NULL THEN 'unchanged' ELSE 'withdrawn' END AS "Outcome", 0 AS "Observations"
+            FROM ingestion.batch b
+            LEFT JOIN ingestion.withdrawn_document w ON w.id = b.document_id
+            WHERE b.source = @source AND b.publication_scope = @scope LIMIT 1
+            """, new { source = DilaConnector.Source, scope }, cancellationToken: token));
+        if (stored is not null)
+            return stored;
+
+        var (document, attachments) = await connector.ReadAttachmentsAsync(edition, token);
+        // Keep the institutional register, including renamed services and competing identifiers,
+        // so the outcome does not depend on which edition arrived first.
+        var rows = new List<Observation>(attachments.Count);
+        foreach (var item in attachments)
+        {
+            var id = $"attachment:{document.Sha256}:{item.OfficeKey}:{item.ParentKey}";
+            rows.Add(new InstitutionalAttachmentObservation(
+                new(id, item.Locator, "official_record", edition, [], WithdrawalAliases: [item.OfficeKey, item.ParentKey]),
+                item.OfficeKey, item.AlternateKey, item.OfficeName, item.ParentKey, item.Institution, item.UpdatedOn));
+        }
+        if (rows.Count == 0)
+            return null;
+
+        var snapshot = new ObservationSnapshot(DilaConnector.Source,
+            new(document.ExternalId, MappingVersion + document.Filename, document.Producer, document.Title,
+                document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
+                edition, document.Sha256), rows, rows.Count, 0, new Dictionary<string, int>())
+        { Overlapping = true };
+        return await store.AcceptAsync(snapshot, token, scope: scope);
     }
 
     internal static ObservationSnapshot Map(DilaSnapshot snapshot, DateTimeOffset? providerUpdatedAt = null)
