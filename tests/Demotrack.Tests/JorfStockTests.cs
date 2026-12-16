@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -86,6 +89,14 @@ public sealed class JorfStockTests
             var store = new SnapshotStore(dataSource);
             var original = Stock('a');
             var next = Stock('b', day: 9);
+            var act = next.Acts.Single();
+            var newerFact = act.Facts[0] with
+            {
+                EffectiveAt = null,
+                ExtractedRoleTitle = null,
+                Locator = "article 1, segment 3"
+            };
+            next = next with { Acts = [act with { Nor = null, SignedAt = null, Facts = [newerFact, act.Facts[1]] }] };
             foreach (var stock in new[] { original, next })
             {
                 var result = await JorfStock.AcceptAsync(dataSource, stock, default);
@@ -97,14 +108,85 @@ public sealed class JorfStockTests
                 JOIN read_model.identity subject ON subject.entity_id = decision.subject_id
                 """;
             Assert.Equal(4, await db.ExecuteScalarAsync<int>(subjects));
+            var personKey = "jorf:person:" + newerFact.Id;
+            var subject = await db.QuerySingleAsync<Guid>("""
+                SELECT entity_id FROM read_model.published_identity
+                WHERE source = 'jorf' AND source_entity_id = @personKey
+                """, new { personKey });
+            await using var app = await StartApiAsync(dataSource);
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var profileUrl = $"/api/persons/{personKey}";
+            var entityDecisionsUrl = $"/api/canonical/entities/{subject}/decisions";
+            await CheckDecisionsAsync(withSupplement: true);
+
             await store.WithdrawAsync("jorf", "document", original.ArchiveKey!, default);
             Assert.Equal(2, await db.ExecuteScalarAsync<int>(subjects));
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT min(revision) FROM read_model.jorf_decision"));
+            await CheckDecisionsAsync(withSupplement: false);
+
+            using var invalidCursor = await client.GetAsync(entityDecisionsUrl + "?after=-1");
+            Assert.Equal(HttpStatusCode.BadRequest, invalidCursor.StatusCode);
 
             await store.WithdrawAsync("jorf", "document", $"jorf:{next.Document.Sha256}:year:2026:rules:8", default);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>(subjects));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.jorf_decision"));
             Assert.Empty(await db.QueryAsync<string>("SELECT filename FROM read_model.jorf_coverage"));
+            using var missingPerson = await client.GetAsync(profileUrl + "/decisions");
+            using var missingEntity = await client.GetAsync(entityDecisionsUrl);
+            Assert.Equal(HttpStatusCode.NotFound, missingPerson.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, missingEntity.StatusCode);
+
+            async Task CheckDecisionsAsync(bool withSupplement)
+            {
+                var decisions = await client.GetFromJsonAsync<JsonElement>(profileUrl + "/decisions");
+                var profile = await client.GetFromJsonAsync<JsonElement>(profileUrl);
+                Assert.True(JsonElement.DeepEquals(decisions, profile.GetProperty("decisions")));
+                var profileDecision = Assert.Single(decisions.EnumerateArray());
+                var page = await client.GetFromJsonAsync<JsonElement>(entityDecisionsUrl + "?limit=1");
+                var entityDecision = Assert.Single(page.GetProperty("items").EnumerateArray());
+                Assert.Equal(JsonValueKind.Null, page.GetProperty("next").ValueKind);
+
+                var decisionKey = "jorf:decision:" + newerFact.Id;
+                Assert.Equal(decisionKey, profileDecision.GetProperty("id").GetString());
+                Assert.Equal(decisionKey, entityDecision.GetProperty("observationKey").GetString());
+                foreach (var (decision, signed, effective) in new[]
+                {
+                    (profileDecision, "signedAt", "effectiveAt"), (entityDecision, "signedOn", "effectiveOn")
+                })
+                {
+                    Assert.Equal(withSupplement ? "TESX2600001D" : null, decision.GetProperty("nor").GetString());
+                    Assert.Equal(withSupplement ? "2026-10-28" : null, decision.GetProperty(signed).GetString());
+                    Assert.Equal(withSupplement ? "2026-11-04" : null, decision.GetProperty(effective).GetString());
+                    Assert.False(decision.TryGetProperty("head", out _));
+                    Assert.False(decision.TryGetProperty("proofOrder", out _));
+                }
+
+                Assert.Equal(withSupplement ? "chargée de mission" : null, profileDecision.GetProperty("extractedRoleTitle").GetString());
+                Assert.Equal(withSupplement, entityDecision.TryGetProperty("extractedRoleTitle", out var roleTitle));
+                if (withSupplement)
+                    Assert.Equal("chargée de mission", roleTitle.GetString());
+
+                var proofs = profileDecision.GetProperty("sources").EnumerateArray().ToArray();
+                Assert.Equal(withSupplement ? 2 : 1, proofs.Length);
+                Assert.Equal(next.Document.ExternalId, proofs[0].GetProperty("externalId").GetString());
+                Assert.Equal(newerFact.Locator, proofs[0].GetProperty("locator").GetString());
+                Assert.Equal(entityDecision.GetProperty("sourceReference").GetString(), proofs[0].GetProperty("id").GetString());
+                Assert.Equal(withSupplement, entityDecision.TryGetProperty("supplements", out var supplements));
+                if (withSupplement)
+                {
+                    var supplement = Assert.Single(supplements.EnumerateArray());
+                    Assert.Equal(original.Document.ExternalId, proofs[1].GetProperty("externalId").GetString());
+                    Assert.Equal(supplement.GetProperty("sourceReference").GetString(), proofs[1].GetProperty("id").GetString());
+                    Assert.NotEqual(proofs[0].GetProperty("id").GetString(), proofs[1].GetProperty("id").GetString());
+                    Assert.False(supplement.TryGetProperty("head", out _));
+                    Assert.False(supplement.TryGetProperty("proofOrder", out _));
+                }
+
+                var after = entityDecision.GetProperty("evidenceId").GetInt64();
+                var exhausted = await client.GetFromJsonAsync<JsonElement>($"{entityDecisionsUrl}?after={after}");
+                Assert.Empty(exhausted.GetProperty("items").EnumerateArray());
+                Assert.Equal(JsonValueKind.Null, exhausted.GetProperty("next").ValueKind);
+            }
         });
 
     [PostgreSqlFact]

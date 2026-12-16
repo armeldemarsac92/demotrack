@@ -9,7 +9,6 @@ internal sealed partial class CanonicalReads
 {
     private static void MapProfiles(WebApplication app)
     {
-        MapDecisionReads(app);
         app.MapGet("/api/persons/{id}", (string id, CanonicalReads reads, HttpResponse response, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
@@ -426,33 +425,41 @@ internal sealed partial class CanonicalReads
         nature = "observed"
     };
 
-    private async Task<IResult> PersonProfileAsync(string id, CancellationToken token, bool decisionsOnly = false)
+    internal static bool ValidPersonId(string id) =>
+        ValidProfileId(id) || id.Length is > 128 and <= 2048 && id.Contains(':') && !id.Any(char.IsControl);
+
+    internal static async Task<Guid[]?> PersonMembersAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string id, CancellationToken token) =>
+        (await ResolvePersonAsync(connection, transaction, id, token))?.Members;
+
+    private static async Task<(EntityDetail Entry, CanonicalIdentityReads.VerifiedProfile? Identity, Guid[] Members)?>
+        ResolvePersonAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string id, CancellationToken token)
     {
-        if (!ValidProfileId(id) && (id.Length is <= 128 or > 2048 || !id.Contains(':') || id.Any(char.IsControl)))
+        var (entry, originals) = await ProfileAsync(connection, transaction, "person", id, token);
+        if (entry is null)
+            return null;
+        if (!id.StartsWith("canonical:person:", StringComparison.Ordinal))
+            return (entry, null, originals);
+
+        var verified = await CanonicalIdentityReads.VerifiedProfileAsync(connection, transaction, entry.Id, token);
+        return verified is null ? null : (entry, verified, verified.Members);
+    }
+
+    private async Task<IResult> PersonProfileAsync(string id, CancellationToken token)
+    {
+        if (!ValidPersonId(id))
             return Results.BadRequest();
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var (entry, originals) = await ProfileAsync(connection, transaction, "person", id, token);
-        if (entry is null)
+        var person = await ResolvePersonAsync(connection, transaction, id, token);
+        if (person is null)
             return Results.NotFound();
 
-        var consolidated = id.StartsWith("canonical:person:", StringComparison.Ordinal);
-        var verified = consolidated
-            ? await CanonicalIdentityReads.VerifiedProfileAsync(connection, transaction, entry.Id, token) : null;
-        if (consolidated && verified is null)
-            return Results.NotFound();
-
-        var members = verified?.Members ?? originals;
-        var decisions = await ProfileDecisionsAsync(connection, transaction, members, token);
-        if (decisionsOnly)
-        {
-            await transaction.CommitAsync(token);
-            return Results.Ok(decisions.Select(ProfileDecision));
-        }
-
+        var (entry, verified, members) = person.Value;
+        var decisions = await DecisionReads.ProfileAsync(connection, transaction, members, token);
         var positions = await ProfilePositionsAsync(connection, transaction, members, person: true,
-            first: 0, take: 100 + entry.DeclaredProfessions.Count(), token, consolidated: consolidated);
+            first: 0, take: 100 + entry.DeclaredProfessions.Count(), token, consolidated: verified is not null);
         var professions = positions.Where(p => p.PositionKind == "declared_profession");
         await transaction.CommitAsync(token);
 
@@ -472,7 +479,7 @@ internal sealed partial class CanonicalReads
             links = verified?.Links,
             sources = verified?.Sources ?? [ProfileProof(entry)],
             declaredProfessions = professions.Select(p => new { label = p.Title, evidence = PositionProof(p) }),
-            decisions = decisions.Select(ProfileDecision),
+            decisions,
             positions = positions.Where(p => p.PositionKind != "declared_profession").Take(100).Select(row => ProfilePosition(row))
         });
     }
