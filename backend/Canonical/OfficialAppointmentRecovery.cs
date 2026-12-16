@@ -33,32 +33,47 @@ internal static class OfficialAppointmentRecovery
             WHERE o.observation_id = v.id AND o.institution_key IS DISTINCT FROM v.key
             """, new { ids = variants.Select(o => o.Id).ToArray(), keys = variants.Select(o => o.Key).ToArray() }));
 
-        // A pending native batch will use its own receipt. Of the unscoped
-        // archives, only the retained observations can still support a proof.
+        // Scoped editions plus the latest unscoped edition may still be
+        // awaiting their first delivery. Also keep the live projected rows.
+        var rejected = new List<long>();
         var roles = await db.QueryAsync<Assignment>(Command(Assignments, new { source = DilaConnector.Source }));
         foreach (var group in roles.GroupBy(r => r.Batch))
-        {
-            var proofs = group.Select(r => OfficialAppointments.Assignment(r.Id, r.Holder, r.Title, r.Office,
-                r.Links.Cast<string>())).OfType<AssignmentProof>().ToArray();
-            await SnapshotStore.SaveAssignmentsAsync(db, tx, group.Key, proofs, token);
-        }
+            await ReviseAsync(group.Key, group.Select(r => (r.Observation, OfficialAppointments.Assignment(
+                r.Id, r.Holder, r.Title, r.Office, r.Links.Cast<string>()))));
+
         var acts = await db.QueryAsync<Measure>(Command(Measures, new { source = JorfConnector.Source }));
         foreach (var group in acts.GroupBy(a => a.Batch))
-        {
-            var proofs = group.Select(a => OfficialAppointments.Measure(a.Id, a.Holder, a.Kind, a.Excerpt,
-                a.TextId, a.ArticleId, a.EffectiveOn)).OfType<AssignmentProof>().ToArray();
-            await SnapshotStore.SaveAssignmentsAsync(db, tx, group.Key, proofs, token);
-        }
+            await ReviseAsync(group.Key, group.Select(a => (a.Observation, OfficialAppointments.Measure(
+                a.Id, a.Holder, a.Kind, a.Excerpt, a.TextId, a.ArticleId, a.EffectiveOn))));
+
+        // Only a deterministic rereading of the same stored piece can disprove
+        // its earlier mapping. An unexamined observation keeps its support.
+        if (rejected.Count != 0)
+            await db.ExecuteAsync(Command("""
+                DELETE FROM ingestion.assignment_proof
+                WHERE version < @version AND observation_id = ANY(@ids)
+                """, new { version, ids = rejected.ToArray() }));
         await db.ExecuteAsync(Command("SELECT knowledge.index_assignments(NULL, NULL)"));
         await tx.CommitAsync(token);
+
+        async Task ReviseAsync(Guid batch, IEnumerable<(long Observation, AssignmentProof? Proof)> readings)
+        {
+            var accepted = new List<AssignmentProof>();
+            foreach (var (observation, proof) in readings)
+                if (proof is null)
+                    rejected.Add(observation);
+                else
+                    accepted.Add(proof);
+            await SnapshotStore.SaveAssignmentsAsync(db, tx, batch, accepted, token);
+        }
     }
 
-    private sealed record Assignment(Guid Batch, string Id, string Holder, string Title, string Office, Array Links);
-    private sealed record Measure(Guid Batch, string Id, string Holder, string Kind, string Excerpt, string TextId,
+    private sealed record Assignment(Guid Batch, long Observation, string Id, string Holder, string Title, string Office, Array Links);
+    private sealed record Measure(Guid Batch, long Observation, string Id, string Holder, string Kind, string Excerpt, string TextId,
         string ArticleId, DateOnly? EffectiveOn);
 
     private const string Assignments = """
-        SELECT p.batch_id AS Batch, proof.external_id AS Id,
+        SELECT p.batch_id AS Batch, proof.id AS Observation, proof.external_id AS Id,
                btrim(concat_ws(' ', holder.given_name, holder.family_name)) AS Holder,
                p.title, office.display_name AS Office, proof.document_references AS Links
         FROM ingestion.position_observation p
@@ -68,12 +83,16 @@ internal static class OfficialAppointmentRecovery
         JOIN ingestion.observation proof ON proof.id = p.observation_id
         WHERE b.source = @source AND p.position_kind = 'administrative_assignment'
           AND proof.visibility = 'public' AND cardinality(proof.document_references) > 0
-          AND (b.native_publication OR EXISTS (
+          AND btrim(p.title) <> '' AND btrim(office.display_name) <> ''
+          AND btrim(proof.locator) <> '' AND btrim(concat_ws(' ', holder.given_name, holder.family_name)) <> ''
+          AND (b.native_publication OR b.revision = (
+              SELECT max(revision) FROM ingestion.batch WHERE source = @source AND publication_scope = ''
+          ) OR EXISTS (
               SELECT FROM read_model.projected_position WHERE observation_id = p.observation_id))
         """;
 
     private const string Measures = """
-        SELECT d.batch_id AS Batch, proof.external_id AS Id,
+        SELECT d.batch_id AS Batch, proof.id AS Observation, proof.external_id AS Id,
                btrim(concat_ws(' ', holder.given_name, holder.family_name)) AS Holder,
                d.decision_kind AS Kind, d.excerpt, d.text_id AS TextId, d.article_id AS ArticleId,
                d.effective_on AS EffectiveOn
@@ -82,7 +101,11 @@ internal static class OfficialAppointmentRecovery
         JOIN ingestion.person_observation holder ON (holder.batch_id, holder.source_entity_id) = (d.batch_id, d.person_key)
         JOIN ingestion.observation proof ON proof.id = d.observation_id
         WHERE b.source = @source AND proof.visibility = 'public' AND d.decision_kind IN ('nomination', 'fin_fonctions')
-          AND (b.native_publication OR EXISTS (
+          AND btrim(d.excerpt) <> '' AND btrim(d.text_id) <> '' AND btrim(d.article_id) <> ''
+          AND btrim(proof.locator) <> '' AND btrim(concat_ws(' ', holder.given_name, holder.family_name)) <> ''
+          AND (b.native_publication OR b.revision = (
+              SELECT max(revision) FROM ingestion.batch WHERE source = @source AND publication_scope = ''
+          ) OR EXISTS (
               SELECT FROM read_model.projected_nominal_decision WHERE observation_id = d.observation_id))
         """;
 }

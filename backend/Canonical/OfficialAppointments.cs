@@ -8,7 +8,7 @@ internal static class OfficialAppointments
 {
     // Bump when changing the reading of either piece. Older editions are
     // normalized from their persisted observations, without a new import.
-    internal const int Version = 1;
+    internal const int Version = 2;
 
     internal static IReadOnlyList<AssignmentProof> Directory(IEnumerable<Observation> rows)
     {

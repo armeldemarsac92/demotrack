@@ -108,7 +108,7 @@ internal static class CanonicalWorker
         }
 
         using var host = worker.Build();
-        await host.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(CancellationToken.None);
+        await CanonicalHost.InitializeDatabaseAsync(host.Services, CancellationToken.None);
         await HatvpParliamentChecks.RecheckAsync(host.Services.GetRequiredService<NpgsqlDataSource>(),
             "startup_recheck", CancellationToken.None);
         await host.RunAsync();
