@@ -15,6 +15,67 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
 {
     private static readonly JsonSerializerOptions Fields = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
+    internal static Task ScheduleAsync(NpgsqlConnection db, NpgsqlTransaction tx, DocumentApproval capture,
+        CancellationToken token) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO knowledge.enrichment_request(kind, request_key, input_revision, priority)
+            VALUES ('document-admission', @DocumentId::text, @DocumentId, 1)
+            ON CONFLICT DO NOTHING
+            """, capture, tx, cancellationToken: token));
+
+    // Only the source knows which fields of the stored capture identify the grant.
+    // The analysis queue owns retries, active leases and unresolved submissions.
+    internal static Task<IEnumerable<(long Id, string? Json)>> DueAsync(NpgsqlConnection db, string source,
+        string subject, string fingerprint, IConfigurationSection[] grants, CancellationToken token) =>
+        db.QueryAsync<(long, string?)>(new CommandDefinition("""
+            SELECT d.id, d.analysis_input::text
+            FROM knowledge.enrichment_request work
+            JOIN ingestion.document d ON d.id = work.input_revision
+            LEFT JOIN unnest(@ids, @hashes, @approvals, @destinations, @publication)
+                g(id, hash, approval, destination, publish)
+              ON (g.id, g.hash, g.approval, g.destination) =
+                 (d.analysis_input ->> @subject, d.analysis_input ->> @fingerprint,
+                  d.analysis_input ->> 'Authorization', d.analysis_input ->> 'Destination')
+            WHERE work.kind = 'document-admission' AND d.source = @source
+              AND (work.next_attempt_at IS NOT NULL OR work.outcome = 'publication-pending')
+              AND (d.analysis_input IS NULL OR g.id IS NOT NULL
+                AND (work.next_attempt_at <= statement_timestamp()
+                     OR work.outcome = 'publication-pending' AND g.publish)
+                AND NOT EXISTS (
+                    SELECT FROM knowledge.enrichment_request q
+                    WHERE q.kind = 'document-facts' AND q.input_revision = d.id
+                      AND (q.lease_expires_at > statement_timestamp()
+                           OR q.next_attempt_at > statement_timestamp() AND q.analysis_budget_wait_usd IS NULL
+                           OR EXISTS (SELECT FROM knowledge.document_analysis_attempt a
+                               WHERE a.id = CASE WHEN pg_input_is_valid(q.continuation, 'uuid') THEN q.continuation::uuid END
+                                 AND a.status IN ('submission_started', 'outcome_unknown')))))
+            ORDER BY d.id
+            """, new
+        {
+            source,
+            subject,
+            fingerprint,
+            ids = grants.Select(g => g["Id"]).ToArray(),
+            hashes = grants.Select(g => g["Sha256"]).ToArray(),
+            approvals = grants.Select(g => g["Reference"]).ToArray(),
+            destinations = grants.Select(g => g["Destination"]).ToArray(),
+            publication = grants.Select(g => bool.TryParse(g["MayPublish"], out var publish) && publish).ToArray()
+        }, cancellationToken: token));
+
+    internal static Task FinishAsync(NpgsqlConnection db, NpgsqlTransaction? tx, long[] ids, string outcome,
+        CancellationToken token, Guid? eventId = null) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            UPDATE knowledge.enrichment_request work
+            SET outcome = @outcome, admission_event_id = @eventId, next_attempt_at = CASE @outcome
+                WHEN 'projection-pending' THEN statement_timestamp() + interval '15 seconds'
+                WHEN 'evidence-pending' THEN statement_timestamp() + interval '1 hour' END
+            WHERE kind = 'document-admission' AND request_key = ANY(@keys) AND admission_event_id IS NULL
+              AND (@outcome <> 'openai-rejected' OR NOT EXISTS (
+                  SELECT FROM knowledge.enrichment_request q WHERE q.kind = 'document-facts'
+                    AND q.input_revision = work.input_revision AND q.next_attempt_at IS NOT NULL))
+            """, new { keys = ids.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToArray(), outcome, eventId },
+            tx, cancellationToken: token));
+
     internal async Task<SnapshotResult?> AcceptAsync(DocumentApproval document, DocumentPublication publication,
         CancellationToken token, Func<string, bool>? releaseDeclaration = null)
     {
