@@ -1902,3 +1902,11 @@ Le [premier retour de #165](https://github.com/armeldemarsac92/demotrack/pull/16
 - Un premier arrêt à la vidange du courtier laissait deux travaux locaux. Au redémarrage, ils terminent en 1,14 s sans doublon. Le contrôle final attend la livraison et la fin du suivi séparément.
 
 Un retour restaure la composition précédente et le constructeur du relais ensemble, sans modifier les travaux ni les reçus. Le second point de #165 sur le contrat de lecture est indépendant.
+
+## 18.08-29-c07 · Lire la relation attestée de l’unité légale
+
+Sur `03946e2`, le [second point de #165](https://github.com/armeldemarsac92/demotrack/pull/165#issuecomment-7757125053) se reproduit avec le même dossier présenté par un quatrième producteur simulé. La page répond 200 sans demander la relation et omet toute la rubrique. Le client lit désormais `identifierProof.relation` et le producteur de la pièce. Deux fichiers client, quatre lignes ajoutées et cinq supprimées. Les règles d’admission et de publication du serveur restent identiques.
+
+- Sur la copie PostgreSQL V, rattachement DILA, unité du registre et identité confirmée donnent les trois présentations attendues. Deux API, 18 réponses 200, maximum 898,4 ms. Les deux pièces de chaque réponse ont la bonne observation, version, clé de document et référence publique. Trois pages rendues avec le libellé attendu.
+- Avec l’API locale et le transport simulé, trois affichages attendus sur neuf et six refus vérifiés pour relation inconnue, identifiant, SIREN, entité, enregistrement ou pièce incohérents. Chrome à 390 et 1 280 px, dix actions et seize contrôles sur le producteur, les liens, les deux preuves et l’unité légale. Aucune erreur ni débordement.
+- Compilation Next.js, TypeScript et ESLint ciblé réussis. Retour possible en rétablissant les deux fichiers client. Aucune migration, aucune ouverture de droits.
